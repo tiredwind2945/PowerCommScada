@@ -410,8 +410,12 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             }
             if (cursor > through) fail(DbErrorCode::InvalidData,"IAM_AUDIT_CURSOR_INVALID");
             result.throughAuditId = QString::number(through);
-            QString sql = QStringLiteral("SELECT audit_sequence,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256,audit_id FROM iam_administration_audit WHERE (project_id=? OR (project_id IS NULL AND actor_id='anonymous')) AND audit_sequence>? AND audit_sequence<=?");
-            QVariantList values{context.projectId,version(cursor),version(through)};
+            QString sql = QStringLiteral("SELECT audit_sequence,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256,audit_id FROM iam_administration_audit WHERE (project_id=? OR (project_id IS NULL AND actor_id='anonymous')) AND audit_sequence<=?");
+            QVariantList values{context.projectId,version(through)};
+            if (!request.after.isEmpty()) {
+                sql += request.auditDescending ? QStringLiteral(" AND audit_sequence<?") : QStringLiteral(" AND audit_sequence>?");
+                values.push_back(version(cursor));
+            }
             if (request.fromUtc.isValid()) { sql += QStringLiteral(" AND occurred_at>=?"); values.push_back(request.fromUtc); }
             if (request.untilUtc.isValid()) { sql += QStringLiteral(" AND occurred_at<?"); values.push_back(request.untilUtc); }
             const auto add = [&](const QString &column, const QString &value) { if (!value.isEmpty()) { sql += QStringLiteral(" AND ")+column+QStringLiteral("=?"); values.push_back(value); } };
@@ -422,7 +426,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
                 sql += QStringLiteral(" AND (actor_id=? OR (subject_type='human_user' AND subject_id=?) OR JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.subjectId'))=? OR JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.targetUserId'))=?)");
                 values << request.relatedUserId << request.relatedUserId << request.relatedUserId << request.relatedUserId;
             }
-            sql += QStringLiteral(" ORDER BY audit_sequence LIMIT ?"); values.push_back(request.limit+1);
+            sql += request.auditDescending ? QStringLiteral(" ORDER BY audit_sequence DESC LIMIT ?") : QStringLiteral(" ORDER BY audit_sequence ASC LIMIT ?"); values.push_back(request.limit+1);
             auto rows = query(db,sql,values); while(rows.next()) {
                 IdentityAuditRecord record{rows.value(0).toString(),rows.value(1).toString(),rows.value(2).toString(),rows.value(3).toString(),rows.value(4).toString(),rows.value(5).toString(),rows.value(6).toString(),utc(rows.value(7)),QJsonDocument::fromJson(rows.value(8).toByteArray()).object()};
                 record.moduleId = rows.value(9).toString();

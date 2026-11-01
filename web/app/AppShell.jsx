@@ -366,7 +366,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const maintenanceTabs = [
     ...(maintenanceEntries.some(item=>item.path==='/engineering') ? [['engineering','工程配置','/engineering']] : []),
     ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('pointDiagnostics') ? [['point','点位诊断','/diagnostics']] : []),
-    ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('identity') ? [['audit','操作记录','/diagnostics']] : [])
+    ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('identity') ? [['audit','操作与事件','/diagnostics']] : [])
   ];
   const currentWorkspace = state.context?.workspaces.find(item => item.id === route.workspace);
   const showBusinesses = businessSetting?.state !== 'fixed' && requiresBusinessSelection(registry, state.session, state.context, route, selectedBusiness);

@@ -65,3 +65,9 @@ assert.equal(compactValueLabel({kind:'uint64',value:'18446744073709551615'}), '1
 assert.equal(compactValueLabel({kind:'decimal',coefficient:'123456789123456789',scale:9}), '123456789.123456789');
 
 assert.equal(compactValueLabel({kind:'float64',value:Number.MAX_VALUE}), String(Number.MAX_VALUE));
+
+test('history wall-clock inputs always mean Beijing time regardless of browser timezone', () => {
+  const range = historyRange('2026-11-01T08:00:00', '2026-11-01T09:00:00');
+  assert.equal(range.from.seconds, String(Date.parse('2026-11-01T00:00:00Z')/1000));
+  assert.equal(range.through.seconds, String(Date.parse('2026-11-01T01:00:00Z')/1000));
+});

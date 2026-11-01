@@ -28,8 +28,8 @@ export function DiagnosticsWorkspace({context}) {
   const selectedTab = context.maintenanceTab || tab;
   const current = selectedTab === 'point' && !context.canDiagnose ? 'audit' : selectedTab === 'audit' && !context.canAudit ? 'point' : selectedTab;
   return <div className="pc-maintenance">{!context.maintenanceTab && <div className="pc-maintenance-tabs" role="tablist" aria-label="调试维护功能">
-    {[[context.canDiagnose, 'point', '点位诊断'], [context.canAudit, 'audit', '操作记录']].filter(([allowed]) => allowed).map(([, key, title]) => <button key={key} id={`maintenance-tab-${key}`} type="button" role="tab" aria-selected={current === key} aria-controls="maintenance-content" onClick={() => setTab(key)}>{title}</button>)}
-  </div>}<div id="maintenance-content" role="tabpanel" aria-label={current === 'point' ? '点位诊断' : '操作记录'}>
+    {[[context.canDiagnose, 'point', '点位诊断'], [context.canAudit, 'audit', '操作与事件']].filter(([allowed]) => allowed).map(([, key, title]) => <button key={key} id={`maintenance-tab-${key}`} type="button" role="tab" aria-selected={current === key} aria-controls="maintenance-content" onClick={() => setTab(key)}>{title}</button>)}
+  </div>}<div id="maintenance-content" role="tabpanel" aria-label={current === 'point' ? '点位诊断' : '操作与事件'}>
     {!projectId ? <p role="status">{projectMessage}</p> : current === 'point' ? <PointDiagnostics key={projectId} context={scopedContext}/> : <IdentityAuditWorkspace key={projectId} context={scopedContext}/>}
   </div></div>;
 }

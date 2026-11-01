@@ -6,3 +6,9 @@
 .ps-issue-advice{line-height:1.7;color:#5d5140}.ps-issues>div>button{margin-bottom:4px}.ps-source:focus{outline:2px solid #95bcff;outline-offset:2px}
 .ps-quick-sheet>summary{cursor:pointer;color:#315b93;font-size:13px;font-weight:600}.ps-quick-sheet[open]>summary{margin-bottom:12px}
 .ps-publication-recovery{margin-bottom:20px;border-color:#e6c98c;background:#fffaf0}.ps-publication-recovery h2{margin-bottom:8px}.ps-publication-recovery p{margin:0 0 14px;color:#665532;line-height:1.6}
+.ps-published-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 40px;margin:24px 0;padding:24px;background:#f6f8fc;border:1px solid #e4eaf2;border-radius:10px}
+.ps-published-facts dt{font-size:13px;color:#63758b;margin-bottom:8px}
+.ps-published-facts dd{margin:0;font-size:15px;color:#263f5d;overflow-wrap:anywhere}
+.ps-published-facts dd>span{display:block;margin-bottom:6px}.ps-published-facts small{display:block;color:#63758b;font-size:12px;margin-top:4px}.ps-published-facts strong{font-size:24px;font-variant-numeric:tabular-nums}
+.ps-published-note{font-size:13px;color:#63758b}
+@media(max-width:650px){.ps-published-facts{grid-template-columns:1fr;padding:18px}}

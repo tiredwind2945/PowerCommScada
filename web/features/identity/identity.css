@@ -97,3 +97,5 @@
   .pc-iam-picker-search { flex-wrap: wrap; }
   .pc-iam-panel dl > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 }
+.pc-audit-outcome[data-outcome=warning]{background:#fff2df;color:#915715}
+.pc-audit-outcome[data-outcome=event]{background:#edf2f7;color:#51677d}

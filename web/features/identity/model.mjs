@@ -45,7 +45,7 @@ export function validatePage(body, section, projectId, after = '', limit = 50, q
   if (!Array.isArray(rows) || rows.length > limit || section === 'memberCandidate' && rows.length > 1 || rows.some(row => !validateRecord(section, row, projectId, query.userId))) return false;
   if (section === 'memberCandidate' && body.targetUserId !== (rows[0]?.userId || '')) return false;
   const ids = rows.map(row => recordId(section, row));
-  if (section === 'audit' && (!validUnsigned(body.throughAuditId) || (after && (!validUnsigned(after) || BigInt(after) > BigInt(body.throughAuditId))) || ids.some((id, index) => BigInt(id) > BigInt(body.throughAuditId) || (index > 0 && BigInt(id) <= BigInt(ids[index - 1])) || (after && BigInt(id) <= BigInt(after))))) return false;
+  if (section === 'audit' && (!validUnsigned(body.throughAuditId) || (after && (!validUnsigned(after) || BigInt(after) > BigInt(body.throughAuditId))) || ids.some((id, index) => BigInt(id) > BigInt(body.throughAuditId) || (index > 0 && (query.order === 'desc' ? BigInt(id) >= BigInt(ids[index - 1]) : BigInt(id) <= BigInt(ids[index - 1]))) || (after && (query.order === 'desc' ? BigInt(id) >= BigInt(after) : BigInt(id) <= BigInt(after)))))) return false;
   if (new Set(ids).size !== ids.length || typeof body.nextAfter !== 'string' || (body.nextAfter && (!validId(body.nextAfter) || !rows.length || body.nextAfter !== ids.at(-1) || body.nextAfter === after))) return false;
   return !body.permissions || validPermissions(body.permissions);
 }

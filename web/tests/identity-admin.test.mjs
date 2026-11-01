@@ -338,3 +338,23 @@ test('scope policy is explicit, old responses default exact, and inherited polic
   }
   assert.equal(validatePage(page('bindings', [{...inherited, scopeMatchPolicy: 'descendant_write_v1'}]), 'bindings', projectId), false);
 });
+
+test('descending audit validates both within-page and cross-page order under the same watermark', async () => {
+  const rows = ['903', '902'].map(auditId => ({...audit(), auditId}));
+  const body = page('audit', rows, {nextAfter: '902'});
+  assert.equal(validatePage(body, 'audit', projectId, '904', 50, {order:'desc'}), true);
+  assert.equal(validatePage(body, 'audit', projectId, '902', 50, {order:'desc'}), false);
+  assert.equal(validatePage({...body, audit:[...rows].reverse(), nextAfter:'903'}, 'audit', projectId, '', 50, {order:'desc'}), false);
+  const client = createIdentityClient({projectId}, async url => {
+    assert.equal(new URL(url,'http://localhost').searchParams.get('order'), 'desc');
+    return response(body);
+  });
+  await client.list('audit', {order:'desc', after:'904', throughAuditId:'999'});
+  await assert.rejects(() => client.list('audit', {order:'invalid'}), /排序/);
+});
+
+test('a recorded connection loss is shown as an event rather than a successful connection', async () => {
+  const {auditOutcome} = await import('../features/identity/audit-presentation.mjs');
+  assert.deepEqual(auditOutcome({action:'forward.connection.observed', outcome:'success', context:{reasonCode:'transport_disconnected'}}), {label:'连接断开',tone:'warning'});
+  assert.deepEqual(auditOutcome({action:'iam.user.update', outcome:'failed'}), {label:'失败',tone:'failed'});
+});

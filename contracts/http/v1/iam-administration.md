@@ -2,7 +2,7 @@
 
 `GET /api/v1/iam/administration` 与 `POST /api/v1/iam/administration` 使用当前 SCADA Cookie 会话。写请求还须精确 Origin、JSON Content-Type 与会话派生 `X-CSRF-Token`。每次请求按同一角色绑定校验动作及工程范围；菜单不构成授权。载荷 `schemaVersion` 为数字 `1`，版本号/审计序号用十进制字符串以保留 uint64 精度。服务端时间不接受客户端覆盖。
 
-GET 必填 `schemaVersion=1`、`projectId`、`section=users|roles|bindings|systems|audit|permissions`，可选 `limit=1..100`（默认 50）及 `after`。用户目录包括已停用与尚未绑定角色的工程成员；不得枚举其他工程用户。角色、绑定、系统主体逐工程查询。审计按递增持久序号分页；首页返回 `throughAuditId`，后续页必须携带该上界以保持同一次查询的有限历史范围；自身查询审计与后续新增记录不进入原上界，可选 `fromUtc`、`untilUtc`（UTC ISO8601，半开区间）、`actorId`、`action`、`outcome`、`subjectId`，无默认最近一天限制。`export=true` 仅用于 audit，独立要求 `audit.export`，每页重新鉴权。
+GET 必填 `schemaVersion=1`、`projectId`、`section=users|roles|bindings|systems|audit|permissions`，可选 `limit=1..100`（默认 50）及 `after`。用户目录包括已停用与尚未绑定角色的工程成员；不得枚举其他工程用户。角色、绑定、系统主体逐工程查询。审计支持 `order=asc|desc`（默认 `asc`，保持兼容），按持久序号全局正序或倒序分页；倒序的 `after` 为上页最后一条序号，后续查询严格小于该序号，同一次查询保持排序方向；首页返回 `throughAuditId`，后续页必须携带该上界以保持同一次查询的有限历史范围；自身查询审计与后续新增记录不进入原上界，可选 `fromUtc`、`untilUtc`（UTC ISO8601，半开区间）、`actorId`、`action`、`outcome`、`subjectId`，无默认最近一天限制。`export=true` 仅用于 audit，独立要求 `audit.export`，每页重新鉴权。
 
 POST 必填 `schemaVersion:1`、`projectId`、`operation`，操作取 `createUser|updateUser|createRole|updateRole|createBinding|updateBinding|createSystem|updateSystem`。对应实体位于 `user|role|binding|system` 对象，更新必填顶层 `expectedRowVersion`，创建可省略 ID 由服务端生成。未声明的键拒绝。
 

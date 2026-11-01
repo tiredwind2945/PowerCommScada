@@ -79,11 +79,12 @@ export function readingStatus(point, reading) {
 }
 export const qualityTone = quality => quality?.validity === 'bad' || quality?.freshness === 'stale' ? 'bad' : quality?.validity === 'good' && quality?.freshness === 'fresh' && !quality?.test && !quality?.substituted ? 'good' : 'suspect';
 export function inputDate(milliseconds = Date.now()) {
-  const date = new Date(milliseconds - new Date(milliseconds).getTimezoneOffset() * 60000);
+  const date = new Date(milliseconds + 8 * 3600000);
   return date.toISOString().slice(0, 19);
 }
 export function historyRange(from, through) {
-  const a = new Date(from).getTime(), b = new Date(through).getTime();
+  const parse = value => new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + '+08:00').getTime();
+  const a = parse(from), b = parse(through);
   if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) throw new Error('起始时间必须早于结束时间。');
   const time = millis => ({seconds: String(Math.floor(millis / 1000)), nanos: ((millis % 1000) + 1000) % 1000 * 1000000});
   return {from: time(a), through: time(b)};

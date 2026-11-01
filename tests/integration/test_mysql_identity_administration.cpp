@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
@@ -191,6 +192,22 @@ void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailu
     auto system=QJsonObject{{"systemId","upstream-1"},{"displayName","上级平台"},{"nodeId","node-1"},{"channelId","channel-1"},{"peerIdentity",""},{"trustMode","unverified"},{"enabled",false}};auto systemCreated=save("createSystem","system",system);QVERIFY2(systemCreated.status==200,systemCreated.body.constData());QCOMPARE(read("systems").status,200);
     binding["bindingId"]="system-binding";binding["subjectType"]="system";binding["subjectId"]="upstream-1";QCOMPARE(save("createBinding","binding",binding).status,200);QCOMPARE(login("upstream-1","any-password").outcome,identity::AuthenticationOutcome::InvalidCredentials);
     auto audit=read("audit","&limit=2");QVERIFY2(audit.status==200,audit.body.constData());QCOMPARE(json(audit)["audit"].toArray().size(),2);QVERIFY(!json(audit)["nextAfter"].toString().isEmpty());auto next=read("audit","&limit=2&after="+json(audit)["nextAfter"].toString()+"&throughAuditId="+json(audit)["throughAuditId"].toString());QCOMPARE(next.status,200);QVERIFY(json(next)["audit"].toArray().first().toObject()["auditId"]!=json(audit)["audit"].toArray().last().toObject()["auditId"]);
+    // Descending traversal must cover exactly the frozen ascending set despite new read audits.
+    const auto frozen=json(audit)["throughAuditId"].toString();
+    QStringList ascIds,descIds;
+    for (const auto &order : {QString("asc"),QString("desc")}) {
+        QString cursor; int pages=0;
+        do {
+            auto part=read("audit","&limit=2&order="+order+"&throughAuditId="+frozen+(cursor.isEmpty()?QString():"&after="+cursor));
+            QCOMPARE(part.status,200);
+            for(const auto &record:json(part)["audit"].toArray()) (order=="asc"?ascIds:descIds).append(record.toObject()["auditId"].toString());
+            cursor=json(part)["nextAfter"].toString();
+            QVERIFY(++pages<500);
+        } while(!cursor.isEmpty());
+    }
+    std::reverse(ascIds.begin(),ascIds.end());QCOMPARE(descIds,ascIds);
+    QCOMPARE(read("audit","&order=invalid").status,400);
+    QCOMPARE(read("users","&order=desc").status,400);
     auto filtered=read("audit","&action=iam.user.create&outcome=success&subjectId=operator-1");QCOMPARE(filtered.status,200);QCOMPARE(json(filtered)["audit"].toArray().size(),1);QCOMPARE(read("audit","&export=true").status,200);
     // Querying is itself audited; a fixed upper sequence must still make limit=1 traversal terminate.
     auto one=read("audit","&limit=1");QCOMPARE(one.status,200);const auto watermark=json(one)["throughAuditId"].toString();

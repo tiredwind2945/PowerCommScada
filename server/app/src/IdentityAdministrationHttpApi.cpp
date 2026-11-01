@@ -48,7 +48,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     if (http.query.size() > 4096) return false;
     const QUrlQuery query(http.query);
     QHash<QString, QString> values;
-    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("relatedUserId")};
+    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("order"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("relatedUserId")};
     for (const auto &pair : query.queryItems(QUrl::FullyDecoded)) {
         if (!allowed.contains(pair.first) || values.contains(pair.first) || pair.second.size() > 1024) return false;
         values.insert(pair.first,pair.second);
@@ -75,6 +75,11 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     }
     out->after=values.value(QStringLiteral("after"),QStringLiteral(""));
     out->throughAuditId=values.value(QStringLiteral("throughAuditId"));
+    if (values.contains(QStringLiteral("order"))) {
+        const auto order = values.value(QStringLiteral("order"));
+        if (section != u"audit" || (order != u"asc" && order != u"desc")) return false;
+        out->auditDescending = order == u"desc";
+    }
     out->actorId=values.value(QStringLiteral("actorId"));
     out->action=values.value(QStringLiteral("action"));
     out->outcome=values.value(QStringLiteral("outcome"));

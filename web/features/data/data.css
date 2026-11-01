@@ -197,3 +197,10 @@
 .pc-data-app .pc-data-history form.pc-data-history-form:not(:has([aria-label="历史查询方式"]))>label:first-of-type{grid-column:1/-1}
 /* Realtime point tables fill the available viewport; scrolling stays in the table. */
 .pc-data-app .pc-data-virtual:not(.pc-data-history-directory){max-height:none;min-height:240px;}
+/* Keep normal telemetry quiet; reserve stronger contrast for exceptions. */
+.pc-data-table .pc-data-state[data-current=true],.pc-data-table .pc-data-quality[data-tone=good]{background:transparent;color:#416859}
+.pc-data-table th,.pc-data-table .pc-data-value small,.pc-data-table .pc-data-time small,.pc-data-quality,.pc-data-state,.pc-data-time-empty{font-size:12px}
+.pc-data-table .pc-data-time small,.pc-data-time-empty{color:#62748b}
+.pc-history-query-advanced{grid-column:1/-1;order:2;border-top:1px solid #e5ebf3;padding-top:12px;color:#536780}
+.pc-history-query-advanced>summary{cursor:pointer;font-size:13px}.pc-history-query-advanced>label{display:block;margin-top:12px}
+.pc-data-history-form>label:first-of-type{grid-column:1/-1}

@@ -76,6 +76,7 @@ struct AdministrationRequest {
     int limit = 50;
     QString after;
     QString throughAuditId;
+    bool auditDescending = false;
     QDateTime fromUtc;
     QDateTime untilUtc;
     QString actorId;

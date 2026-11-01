@@ -2363,7 +2363,7 @@ function renderOpsViews() {
     data.setAttribute("aria-labelledby", `ops-tab-${state.opsView === "history" ? "history" : "realtime"}`);
   }
   if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
-  if (advanced) advanced.hidden = state.opsView !== "realtime";
+  if (advanced) advanced.hidden = true;
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
   ui?.updateDataBrowser?.({epoch: state.epoch, visible: visible && !data?.hidden,
     actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken,
