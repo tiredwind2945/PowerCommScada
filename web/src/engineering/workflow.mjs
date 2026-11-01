@@ -1,3 +1,4 @@
+import {readMappingReview} from './forward-mapping-review.mjs';
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const versionPattern = /^[1-9][0-9]*$/;
 const statuses = new Set(['pending_authorization', 'preparing', 'prepared', 'activating', 'node_applied_pending_commit', 'completed', 'rejected', 'failed', 'actual_unknown', 'expired']);
@@ -123,13 +124,15 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     requireValid(task.publicationId === publicationId && validId(task.revisionId) && validId(task.nodeId));
     return taskValid(task, {publicationId, revisionId: task.revisionId, nodeId: task.nodeId});
   }
-  async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64}) {
+  async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64, reviewForwarding = false}) {
     requireValid(validId(revisionId) && validId(nodeId) && Array.isArray(channels) && validVersion(revisionRowVersion)
       && validBase(expectedActiveRevisionId));
     const nodeChannels = channels.filter(channel => channel.nodeId === nodeId);
     if (!nodeChannels.length) throw new EngineeringFlowError('此编辑版本没有属于该节点的通道。', 422);
     if (!runtimeModelBase64 && nodeChannels.some(channel => channel.protocolId !== 'iec104'))
       throw new EngineeringFlowError('此节点包含高级协议，请在高级详情中选择完整运行模型后检查。', 422);
+    const mappingReview = reviewForwarding ? await readMappingReview({projectId, revisionId, csrfToken}, revisionRowVersion, undefined, fetchImpl) : null;
+    current();
     progress('正在检查配置并生成节点配置…');
     const artifact = await get('/api/v1/draft-artifacts', {revisionId, nodeId});
     requireValid(artifact.revisionId === revisionId && artifact.nodeId === nodeId && validVersion(artifact.revisionRowVersion)
@@ -163,7 +166,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     }
     requireValid(task.status === 'pending_authorization' && task.expectedActualRevision === source.expectedActualRevision);
     const review = Object.freeze({task: Object.freeze(task), source: Object.freeze(source), channels: Object.freeze(structuredClone(nodeChannels)),
-      revisionRowVersion, artifactRowVersion, activationRequired: source.activationRequired});
+      revisionRowVersion, artifactRowVersion, mappingReview, activationRequired: source.activationRequired});
     reviews.add(review); progress('检查通过，请核对配置后确认发布。');
     return review;
   }

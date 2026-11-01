@@ -289,6 +289,22 @@ class ForwardingHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void runtimeIsPublishedScopedAndReauthorized() {
+        Harness h;
+        auto config=configuration();config.destinations[0].nodeId="node-1";
+        h.addConfiguration("revision-live",config);
+        auto request=h.request(false,true);request.path="/api/v1/forwarding/runtime";
+        const auto response=wait(h.api.runtime(request));QCOMPARE(response.status,200);
+        QCOMPARE(json(response)["revisionId"],QJsonValue("revision-live"));
+        const auto nodes=json(response)["nodes"].toArray();QCOMPARE(nodes.size(),1);
+        QCOMPARE(nodes[0].toObject()["observation"].toObject()["status"],QJsonValue("unknown"));
+        h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"}),binding({"forwarding.read"})};
+        QCOMPARE(wait(h.api.runtime(request)).status,403);
+        h.state->authorization.bindings={binding({"workspace.ops.enter","point.read","forwarding.read"})};
+        QCOMPARE(wait(h.api.runtime(request)).status,200);
+        h.state->revokeOnRead=true;
+        QCOMPARE(wait(h.api.runtime(request)).status,403);
+    }
     void requiresSessionOriginAndCsrfBeforeStorage()
     {
         Harness h;

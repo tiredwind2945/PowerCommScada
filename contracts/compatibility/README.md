@@ -52,3 +52,5 @@ schema 的开发摘要。逐提交核对输入后，两产品回归、正式工�
 2026-10-23：累计量输入新增 `scada-0.1-forward-0.1-app-0.9-model6` 开发行，声明 Core1.5/App0.9，检查器复核显式 Core 版本。原 App0.7 行保留历史含义；当前选择和共享点表/绑定组件摘要已同步。源构建拒绝 Core<1.5 或 App<0.9，安装包至少要求 App0.9。该锁继续是 development-migration，原 frameworkRevision 不冒充本次尚未提交的外部工作树；正式冻结仍须新精确修订、干净输入及发布门禁。只读输入与暂缓范围见[累计量契约](../forward/v1/iec104-counter.md)。
 
 2026-10-24：辅控计算派生输出开发组合新增 `scada-0.1-forward-0.1-app-0.10-external-input1-model6`，要求Core1.5/App0.10的外部输入API v1；源与安装包均拒绝旧App。本轮外部源码仍为未提交开发工作树，锁的frameworkRevision保留来源，不伪造已提交发布基线。旧App0.9行保留旧证据。
+
+2026-11-01：`forwardingStateV1` 为通道状态的可选有界运行统计扩展；`configEmptyStateV1` 为首次启用失败的可靠空配置证明。均须显式协商，旧节点继续报告未知；不依赖旧节点解释新枚举。空证明只终结原失败任务，不触发激活。见 [接口说明](../../docs/interfaces/采集转发运行状态与空配置核查.md)。

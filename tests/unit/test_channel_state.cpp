@@ -30,6 +30,21 @@ private slots:
         QJsonArray maximum;for(int i=0;i<1024;++i)maximum.append(QJsonObject{{"channelId",QString("c-%1").arg(i)},{"generation","1"},{"state","stopped"}});
         bad=value;bad["channels"]=maximum;QVERIFY(validChannelStateBatch(bad));maximum.append(QJsonObject{{"channelId","extra"},{"generation","1"},{"state","running"}});bad["channels"]=maximum;QVERIFY(!validChannelStateBatch(bad));
     }
+    void runtimeStatisticsExpireAndCannotLeakIntoAlarmEvidence() {
+        auto value=batch();const QJsonObject row{{"channelId","channel"},{"generation","1"},{"state","running"},{"receivedPoints","18446744073709551615"},
+            {"submittedRequests","0"},{"completedRequests","0"},{"failedRequests","0"},{"queuedRequests",0},{"lastReceiveTime",QJsonValue::Null},{"lastSubmitTime",QJsonValue::Null},
+            {"udp",QJsonObject{{"sentDatagrams","7"},{"rejectedRequests","2"},{"lastSendTime","2026-11-01T00:00:00.000Z"}}}};
+        value["runtimeStatistics"]=QJsonArray{row};QVERIFY(validChannelStateBatch(value));
+        const auto evidence=channelEvidence(value,value["channels"].toArray()[0].toObject());QVERIFY(validChannelEvidence(evidence));QVERIFY(!evidence.contains("runtimeStatistics"));
+        qint64 now=100;ForwardChannelStateMonitor monitor([&]{return now;});QVERIFY(monitor.reset({"node"}));QVERIFY(monitor.begin("node",7));QVERIFY(monitor.accept(value,1000));
+        auto read=[&]{return monitor.runtime(u"node",u"project",u"revision");};
+        QCOMPARE(read()["status"],QJsonValue("current"));QCOMPARE(read()["validForMillis"],QJsonValue(5000));QCOMPARE(read()["runtimeStatistics"],value["runtimeStatistics"]);
+        QCOMPARE(monitor.runtime(u"node",u"project",u"other")["status"],QJsonValue("unknown"));
+        now+=5000;QCOMPARE(read()["status"],QJsonValue("stale"));monitor.invalidate("node",7,true);QCOMPARE(read()["reason"],QJsonValue("configuration_changed"));
+        QVERIFY(monitor.begin("node",8));QCOMPARE(read()["status"],QJsonValue("unknown"));
+        auto bad=row;bad["receivedPoints"]=1;value["runtimeStatistics"]=QJsonArray{bad};QVERIFY(!validChannelStateBatch(value));
+        value["runtimeStatistics"]=QJsonArray{row,row};QVERIFY(!validChannelStateBatch(value));
+    }
     void monoExpiryAndSessionReplacementNeverInventDisconnect() {
         qint64 now=100;ForwardChannelStateMonitor monitor([&]{return now;});QVERIFY(monitor.reset({"node"}));
         auto read=[&]{return monitor.read(u"node",u"project",u"revision",u"channel");};

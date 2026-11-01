@@ -32,3 +32,12 @@ test('directory budget refuses truncation and repeated cursors',async()=>{
   n=0;
   await assert.rejects(readContinuousDirectory({points:async()=>({activeRevisionId:'r',points:[{pointId:String(++n)}],nextAfterPointId:'stuck'})},{},signal),/游标/);
 });
+test('compact monitoring rows remain covered across scroll offsets',()=>{
+  for(const rowHeight of [60,72]) for(const height of [240,620,1500]) for(let y=0;y<1252*rowHeight;y+=313) {
+    const w=virtualWindow(1252,y,height,rowHeight);
+    const first=Math.min(1251,Math.max(0,Math.floor((y-40)/rowHeight)));
+    assert.ok(w.start<=first&&w.end>first);
+    assert.ok(w.end-w.start<=31);
+  }
+  assert.deepEqual(virtualWindow(1252,1252*60,620,60),{start:1228,end:1252});
+});

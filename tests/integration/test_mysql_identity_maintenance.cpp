@@ -145,6 +145,7 @@ private slots:
     void initTestCase();
     void leaseCasRecoveryAndAuditRollback();
     void publicationTransitionAndInterruptedRecoveryAreAuditedAtomically();
+    void emptyPublicationRecoveryIsAtomicAndReleasesGate();
     void unsettledPublicationBlocksOtherTasksAcrossConnections();
     void committedScopeGraphLoaderFailureNeverReopensOldView();
     void heldPasswordJobKeepsNativeSqlLeaseProofCurrent();
@@ -461,6 +462,33 @@ void TestMySqlIdentityMaintenance::unsettledPublicationBlocksOtherTasksAcrossCon
     const auto ar=a.get(), br=b.get();
     QVERIFY2((ar=="OK" && br=="PUBLICATION_UNSETTLED_TASK/gate-race-a") ||
              (br=="OK" && ar=="PUBLICATION_UNSETTLED_TASK/gate-race-b"), qPrintable(ar+" / "+br));
+}
+
+void TestMySqlIdentityMaintenance::emptyPublicationRecoveryIsAtomicAndReleasesGate() {
+    using Status=project::PublicationTaskStatus;
+    SqlFixture fixture(m_config,m_password);QVERIFY(fixture.db.isOpen());QSqlQuery sql(fixture.db);
+    QVERIFY(sql.exec("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES('empty-project','Empty recovery','pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('empty-draft','empty-project',1,'draft','empty recovery',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+    const QByteArray model("{\"schemaVersion\":6,\"channels\":[]}");const auto hash=QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex();
+    sql.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('empty-draft','empty-node',1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(model);sql.addBindValue(hash);QVERIFY(sql.exec());
+    sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES('empty-task','empty-project','empty-draft','empty-node','test-actor','',1,1,?,1,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(hash);QVERIFY(sql.exec());
+    QVERIFY(fixture.db.transaction());auto head=MySqlEquipmentScopeRepository::lockHeadInTransaction(fixture.db,u"empty-project");QVERIFY(head);QVERIFY(fixture.db.commit());
+    QVERIFY(sql.exec("UPDATE project_scope_security_heads SET pending_publication_id='empty-task' WHERE project_id='empty-project'"));QCOMPARE(sql.numRowsAffected(),1);
+    auto tasks=MySqlPublicationTaskRepository::connect(m_config,m_password);QVERIFY(tasks);
+    QVERIFY(!tasks.value()->reconcileObservedEmptyNode(u"empty-task",2,1));QVERIFY(!tasks.value()->reconcileObservedEmptyNode(u"empty-task",1,2));
+    QVERIFY(sql.exec("CREATE TRIGGER deny_empty_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit unavailable'"));
+    QVERIFY(!tasks.value()->reconcileObservedEmptyNode(u"empty-task",1,1));
+    auto original=tasks.value()->find(u"empty-task");QVERIFY(original&&original.value());QCOMPARE(original.value()->status,Status::ActualUnknown);
+    QVERIFY(sql.exec("SELECT pending_publication_id FROM project_scope_security_heads WHERE project_id='empty-project'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toString(),QString("empty-task"));sql.finish();
+    QVERIFY(sql.exec("DROP TRIGGER deny_empty_audit"));
+    const auto result=tasks.value()->reconcileObservedEmptyNode(u"empty-task",1,1);QVERIFY2(result,result?"":qPrintable(result.error().diagnosticCode));QCOMPARE(result.value().status,Status::Failed);
+    QVERIFY(!tasks.value()->reconcileObservedEmptyNode(u"empty-task",1,1));
+    QVERIFY(sql.exec("SELECT p.active_revision_id,p.project_status,h.pending_publication_id FROM projects p JOIN project_scope_security_heads h ON h.project_id=p.project_id WHERE p.project_id='empty-project'"));QVERIFY(sql.next());QVERIFY(sql.value(0).isNull());QCOMPARE(sql.value(1).toString(),QString("pending_activation"));QVERIFY(sql.value(2).isNull());sql.finish();
+    auto audit=MySqlAuditRepository::connect(m_config,m_password);QVERIFY(audit);auto records=audit.value()->readPage({"empty-project",0,0,1000});QVERIFY(records);QCOMPARE(records.value().records.size(),1);QCOMPARE(records.value().records[0].record.event.context.reasonCode,QString("CONFIG_STATE_CONFIRMED_EMPTY_RUNTIME"));
+    // Seed the next pending task as in the existing gate persistence fixture;
+    // protocol artifact construction is covered by the runtime publication tests.
+    QVERIFY(sql.exec("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) SELECT 'empty-retry',project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,'pending_authorization',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM project_publication_tasks WHERE publication_id='empty-task'"));
+    auto preparing=tasks.value()->transition(u"empty-retry",Status::PendingAuthorization,Status::Preparing,1);QVERIFY2(preparing,preparing?"":qPrintable(preparing.error().diagnosticCode));
 }
 
 void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAreAuditedAtomically() {

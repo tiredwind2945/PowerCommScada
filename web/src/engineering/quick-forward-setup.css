@@ -47,6 +47,9 @@
 .quick-forward-browse > p:first-child { margin-top: 0; }
 .quick-forward-browse .quick-forward-browse-table { max-height: min(60vh, 560px); overflow: auto; border: 1px solid #e5ecf3; border-radius: 6px; }
 .quick-forward-browse .quick-forward-browse-table th { position: sticky; top: 0; z-index: 1; background: #f7f9fc; }
+.project-setup .ps-address-confirmation{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid #e2e8ef}
+.project-setup .ps-address-confirmation p{flex-basis:100%;margin:0 0 2px;color:#53677c;font-size:13px;line-height:1.6}
+.project-setup .ps-address-confirmation button{min-height:38px}
 
 /* A compact, consistent grid for the single-page forward setup. */
 .scada-workspace #engineering-panel.pc-single-engineering #engineering-main:has(.quick-forward){max-width:1120px;margin:0 auto}
@@ -123,3 +126,7 @@
   .quick-forward .quick-setup-row-content details .quick-forward-fields{grid-template-columns:1fr}
   .quick-forward .ps-files>div>span{flex-basis:100%}
 }
+
+.forward-mapping-review-table{min-width:1280px;width:100%;border-collapse:collapse;table-layout:auto!important;font-size:13px}.forward-mapping-review-table th,.forward-mapping-review-table td{padding:10px 12px!important;text-align:left;vertical-align:top;white-space:nowrap;border-bottom:1px solid #e4e9f0}.forward-mapping-review-table th:first-child,.forward-mapping-review-table td:first-child{min-width:240px;max-width:340px;white-space:normal}.forward-mapping-review-table th{position:sticky;top:0;background:#f4f7fb;z-index:1}.forward-mapping-review-table tbody tr:hover{background:#f0f6ff}
+.pc-mapping-review .pc-mapping-tools{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0}.pc-mapping-tools label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#536b84}.pc-mapping-tools input,.pc-mapping-tools select{height:36px;padding:0 10px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#263e58;font:inherit}.pc-mapping-tools input{width:min(300px,70vw)}.pc-mapping-tools button{height:36px;padding:0 12px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#2c608f;cursor:pointer}.pc-mapping-review .pc-mapping-note,.pc-mapping-review>[role=status]{font-size:12px;color:#61758b;line-height:1.7;margin:8px 0}.pc-mapping-table{max-height:360px;overflow:auto;border:1px solid #e0e7ef;border-radius:6px}.pc-mapping-table tr[data-attention=true]{background:#fff9ef}.pc-mapping-review input:focus-visible,.pc-mapping-review select:focus-visible,.pc-mapping-review button:focus-visible,.pc-mapping-table:focus-visible{outline:2px solid #4484ce;outline-offset:2px}
+.ps-runtime-context{padding:12px 16px;margin:12px 0;border:1px solid #bcd4ef;border-radius:8px;background:#f0f6fe;color:#345b86;font-size:13px}.ps-runtime-context p{font-size:12px;line-height:1.7}.ps-source.ps-runtime-target{outline:2px solid #69a4df;outline-offset:4px;border-radius:8px}

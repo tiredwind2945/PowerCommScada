@@ -1,6 +1,7 @@
 #include "ev8000pointendpoint.h"
 
 #include <cmath>
+#include <QMutexLocker>
 #include <utility>
 
 namespace PowerCommForwarder {
@@ -70,23 +71,27 @@ AppStatus Ev8000PointEndpoint::stop()
 
 AppStatus Ev8000PointEndpoint::submit(const EndpointRequest &request)
 {
+    const auto rejected = [this](AppErrorCode code, const QString &message) {
+        if (m_config.statistics) {QMutexLocker lock(&m_config.statistics->mutex); ++m_config.statistics->rejectedRequests;}
+        return fail(code, message);
+    };
     if (state() != ChannelState::Running || request.kind != RequestKind::Publish)
-        return fail(AppErrorCode::InvalidState, QStringLiteral("巡视点值端点未运行或请求类型错误"));
+        return rejected(AppErrorCode::InvalidState, QStringLiteral("巡视点值端点未运行或请求类型错误"));
     if (!request.id.value || !m_pending.isEmpty())
-        return fail(AppErrorCode::QueueFull, QStringLiteral("巡视点值端点请求上限为 1"));
+        return rejected(AppErrorCode::QueueFull, QStringLiteral("巡视点值端点请求上限为 1"));
     const auto *payload = std::get_if<PublishRequest>(&request.payload);
-    if (!payload) return fail(AppErrorCode::InvalidArgument, QStringLiteral("缺少点值"));
+    if (!payload) return rejected(AppErrorCode::InvalidArgument, QStringLiteral("缺少点值"));
     const Ev8000PointMapping *mapping = nullptr;
     for (const auto &candidate : m_config.mappings)
         if (candidate.binding.id == payload->bindingId && candidate.binding.address == payload->address) {
             mapping = &candidate;
             break;
         }
-    if (!mapping) return fail(AppErrorCode::ReferenceNotFound, QStringLiteral("点值未匹配巡视索引"));
+    if (!mapping) return rejected(AppErrorCode::ReferenceNotFound, QStringLiteral("点值未匹配巡视索引"));
     // The reference wire format has no quality field. Do not silently turn
     // invalid, stale, substituted or test values into ordinary measurements.
     if (!representableQuality(payload->quality))
-        return fail(AppErrorCode::Unsupported, QStringLiteral("巡视报文无法表达该点值质量"));
+        return rejected(AppErrorCode::Unsupported, QStringLiteral("巡视报文无法表达该点值质量"));
     Ev8000PointValue point;
     point.station = mapping->station;
     point.monitor = mapping->monitor;
@@ -95,31 +100,32 @@ AppStatus Ev8000PointEndpoint::submit(const EndpointRequest &request)
         const auto &time = *payload->sourceTimestamp;
         if (time.kind != TimestampKind::AbsoluteUtc || !time.isValid() || time.quality.invalid
             || time.quality.clockFailure || time.quality.clockNotSynchronized)
-            return fail(AppErrorCode::Unsupported, QStringLiteral("巡视报文需要可信的绝对源时标"));
+            return rejected(AppErrorCode::Unsupported, QStringLiteral("巡视报文需要可信的绝对源时标"));
         point.timestamp = time.absoluteUtc.toTimeZone(m_config.timestampZone);
     } else if (m_config.missingSourceTime == Ev8000MissingSourceTimePolicy::EncodeSendTime) {
         // This field denotes transmission time, not an invented source time.
         point.timestamp = QDateTime::currentDateTimeUtc().toTimeZone(m_config.timestampZone);
     } else {
-        return fail(AppErrorCode::Unsupported, QStringLiteral("点值没有源时标，且未选择发送时刻"));
+        return rejected(AppErrorCode::Unsupported, QStringLiteral("点值没有源时标，且未选择发送时刻"));
     }
     if (point.kind == Ev8000PointKind::Status) {
         const auto *value = std::get_if<bool>(&payload->value);
-        if (!value) return fail(AppErrorCode::TypeMismatch, QStringLiteral("遥信值不是布尔类型"));
+        if (!value) return rejected(AppErrorCode::TypeMismatch, QStringLiteral("遥信值不是布尔类型"));
         point.closed = *value;
     } else if (const auto *value = std::get_if<double>(&payload->value)) {
         point.analog = *value;
     } else if (const auto *value = std::get_if<qint64>(&payload->value)) {
         constexpr qint64 maxExact = 9007199254740992LL;
         if (*value < -maxExact || *value > maxExact)
-            return fail(AppErrorCode::Unsupported, QStringLiteral("整数无法精确转换为遥测"));
+            return rejected(AppErrorCode::Unsupported, QStringLiteral("整数无法精确转换为遥测"));
         point.analog = static_cast<double>(*value);
-    } else return fail(AppErrorCode::TypeMismatch, QStringLiteral("遥测值不是数值类型"));
-    if (!std::isfinite(point.analog)) return fail(AppErrorCode::InvalidArgument, QStringLiteral("遥测值不是有限数"));
+    } else return rejected(AppErrorCode::TypeMismatch, QStringLiteral("遥测值不是数值类型"));
+    if (!std::isfinite(point.analog)) return rejected(AppErrorCode::InvalidArgument, QStringLiteral("遥测值不是有限数"));
     // The EV8000 wire format rounds analog values to six decimal places.
     // This does not alter the source observation held by the runtime.
     QString error;
-    if (!m_sender.sendPointValue(point, &error)) return fail(AppErrorCode::ProtocolFailure, error);
+    if (!m_sender.sendPointValue(point, &error)) return rejected(AppErrorCode::ProtocolFailure, error);
+    if (m_config.statistics) {QMutexLocker lock(&m_config.statistics->mutex); ++m_config.statistics->sentDatagrams; m_config.statistics->lastSendTime=QDateTime::currentDateTimeUtc();}
     m_pending.insert(request.id.value);
     QMetaObject::invokeMethod(this, [this, id = request.id] {
         if (m_pending.remove(id.value))

@@ -2455,6 +2455,18 @@ void RuntimeTests::configStateProofRequiresScopedQueryAndCommittedRuntime()
         QByteArray response;
         QVERIFY(service.configStateResponse(query,welcome,&response));
         QCOMPARE(QJsonDocument::fromJson(response).object().value("state"),QJsonValue("unknown"));
+        auto emptyWelcome=welcome;emptyWelcome.negotiatedCapabilities.insert("configEmptyStateV1");
+        emptyWelcome.expectedConfigRevisions["project-a"]={};
+        QVERIFY(service.configStateResponse(query,emptyWelcome,&response));
+        QCOMPARE(QJsonDocument::fromJson(response).object().value("state"),QJsonValue("empty"));
+        {QFile corrupt(path);QVERIFY(corrupt.open(QIODevice::WriteOnly));corrupt.write("corrupt");}
+        QVERIFY(service.configStateResponse(query,emptyWelcome,&response));
+        QCOMPARE(QJsonDocument::fromJson(response).object().value("state"),QJsonValue("unknown"));
+        Scada::ManagedConfigService failedRestore(1000,path);QVERIFY(!failedRestore.restore(u"node-1"));
+        QVERIFY(QFile::remove(path));
+        QVERIFY(failedRestore.configStateResponse(query,emptyWelcome,&response));
+        QCOMPARE(QJsonDocument::fromJson(response).object().value("state"),QJsonValue("unknown"));
+
         for (const auto &field : {QStringLiteral("nodeId"),QStringLiteral("instanceId"),
                                  QStringLiteral("sessionEpoch"),QStringLiteral("projectId")}) {
             auto invalid=queryObject;invalid[field]="wrong";
@@ -2978,6 +2990,19 @@ void RuntimeTests::activationTimeoutDoesNotClaimApplied()
     QVERIFY(unknown.value(QStringLiteral("actualRevision")).isNull());
     QVERIFY(service.actualRevision().isEmpty());
     QVERIFY(!QFile::exists(snapshotPath));
+    QTRY_COMPARE(service.runtime().state(),ProjectRuntimeState::Stopped);
+    auto welcome=configWelcome();welcome.negotiatedCapabilities.insert("configEmptyStateV1");
+    const auto query=QJsonDocument(QJsonObject{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","QueryConfigState"},
+        {"requestId","empty-check"},{"projectId","project-a"},{"nodeId","node-1"},{"instanceId","instance-1"},{"sessionEpoch","7"}}).toJson(QJsonDocument::Compact);
+    QByteArray response;QVERIFY(service.configStateResponse(query,welcome,&response));
+    QCOMPARE(QJsonDocument::fromJson(response).object()["state"],QJsonValue("empty"));
+    // A new explicitly confirmed attempt is possible; the failed candidate is not replayed.
+    QVERIFY(service.prepare(prepare,welcome,&result,std::make_shared<SimulatedFactory>()));
+    QCOMPARE(QJsonDocument::fromJson(result).object()["phase"],QJsonValue("prepared"));
+    QVERIFY(service.activate(activatePayload(prepare),welcome));
+    QTRY_COMPARE(service.actualRevision(),QStringLiteral("revision-4"));
+    QVERIFY(service.runtime().stop());
+
 }
 
 

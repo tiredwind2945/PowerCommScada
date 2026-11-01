@@ -8,6 +8,7 @@
 #include <QJsonParseError>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <filesystem>
 
 namespace PowerCommForwarder::Scada {
 namespace {
@@ -32,6 +33,18 @@ bool validModel(const QByteArray &model)
 }
 
 } // namespace
+
+bool ManagedConfigSnapshotStore::confirmedAbsent() const
+{
+    if (!enabled()) return false;
+    std::error_code error;
+    const auto path=std::filesystem::u8path(m_path.toUtf8().constData());
+    const auto status=std::filesystem::symlink_status(path,error);
+    if (status.type()!=std::filesystem::file_type::not_found || (error && error!=std::errc::no_such_file_or_directory)) return false;
+    error.clear();
+    // Missing parent, permission errors and dangling links cannot prove absence.
+    return std::filesystem::is_directory(path.parent_path(),error) && !error;
+}
 
 bool ManagedConfigSnapshotStore::save(const PrepareConfig &request,
                                       QString *error) const

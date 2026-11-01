@@ -439,7 +439,7 @@ int main(int argc, char *argv[])
             if (managedService->isApplying()) { reconnectTimer.start(250); return; }
             // A fresh client creates a fresh instance ID for each authenticated session.
             scadaClient.reset();
-            if (managedService->pointSource()->needsResubscribe()
+            if (!managedService->actualRevision().isEmpty() && managedService->pointSource()->needsResubscribe()
                 && !managedService->pointSource()->attach(&managedService->runtime())) {
                 qCritical().noquote() << "Managed point source resubscription failed";
                 result = 4;
@@ -455,7 +455,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.insert(QStringLiteral("ev8000PointOutputV1"));
+            hello.capabilities.unite({QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));
@@ -468,7 +468,7 @@ int main(int argc, char *argv[])
                 hello.capabilities.insert(QStringLiteral("controlContextV1"));
                 QSet<QString> observedChannels;
                 for(const auto &binding:managedService->pointSource()->bindings())observedChannels.insert(binding.channelId.value);
-                if(!observedChannels.isEmpty()&&observedChannels.size()<=1024)hello.capabilities.insert(QStringLiteral("channelStateV1"));
+                if(!observedChannels.isEmpty()&&observedChannels.size()<=1024)hello.capabilities.unite({QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1")});
                 hello.capabilities.insert(QStringLiteral("pointUpdateBatch"));
                 hello.capabilities.insert(QStringLiteral("pointSnapshotCursor"));
                 if (managedService->canRecoveryAnchor())

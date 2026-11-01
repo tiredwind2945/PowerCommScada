@@ -13,6 +13,7 @@ struct ConfigState {
     bool committed = false;
     QString publicationId, actualRevision;
     QByteArray modelSha256;
+    bool empty = false;
 };
 class ConfigStateCodec final {
 public:

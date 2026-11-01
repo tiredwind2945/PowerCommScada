@@ -24,6 +24,7 @@ public:
 
     bool save(const PrepareConfig &request, QString *error = nullptr) const;
     bool load(ManagedConfigSnapshot *snapshot, QString *error = nullptr) const;
+    bool confirmedAbsent() const;
     bool enabled() const noexcept { return !m_path.isEmpty(); }
 
 private:

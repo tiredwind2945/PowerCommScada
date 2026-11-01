@@ -39,6 +39,7 @@ bool ConfigStateCodec::decodeState(QByteArrayView bytes, ConfigState *out) {
     const auto epoch = o.value("sessionEpoch").toString();
     s.query.sessionEpoch = epoch.toULongLong(&ok);
     if (!ok || QString::number(s.query.sessionEpoch) != epoch || !valid(s.query)) return false;
+    s.empty = o.value("state") == "empty";
     s.committed = o.value("state") == "committed";
     if (s.committed) {
         s.publicationId = o.value("publicationId").toString();
@@ -47,7 +48,7 @@ bool ConfigStateCodec::decodeState(QByteArrayView bytes, ConfigState *out) {
         static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
         if (!id(s.publicationId) || !id(s.actualRevision)
             || !hash.match(QString::fromLatin1(s.modelSha256)).hasMatch()) return false;
-    } else if (o.value("state") != "unknown" || !o.value("publicationId").isNull()
+    } else if ((o.value("state") != "unknown" && !s.empty) || !o.value("publicationId").isNull()
                || !o.value("actualRevision").isNull() || !o.value("modelSha256").isNull()) return false;
     *out = std::move(s);
     return true;

@@ -42,6 +42,7 @@ public:
         QStringView publicationId, project::PublicationTaskStatus expectedStatus,
         project::PublicationTaskStatus nextStatus,
         quint64 expectedTaskRowVersion) override;
+    DbResult<project::PublicationTask> reconcileObservedEmptyNode(QStringView, quint64, quint64) override;
     DbResult<project::PublicationTask> reconcileObservedSingleNode(
         QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
         QStringView observedRevision, QStringView observedPublication,

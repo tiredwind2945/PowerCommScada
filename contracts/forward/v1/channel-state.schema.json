@@ -58,6 +58,14 @@
     },
     "requestId": {
       "$ref": "#/$defs/requestId"
+    },
+    "runtimeStatistics": {
+      "description": "Only when forwardingStateV1 negotiated; omit entire extension if the combined batch exceeds 256 KiB.",
+      "type": "array",
+      "maxItems": 1280,
+      "items": {
+        "$ref": "#/$defs/runtimeStatistics"
+      }
     }
   },
   "$defs": {
@@ -150,6 +158,152 @@
       "not": {
         "const": "00000000-0000-0000-0000-000000000000"
       }
+    },
+    "runtimeStatistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId",
+        "generation",
+        "state",
+        "receivedPoints",
+        "submittedRequests",
+        "completedRequests",
+        "failedRequests",
+        "queuedRequests",
+        "lastReceiveTime",
+        "lastSubmitTime",
+        "udp"
+      ],
+      "properties": {
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "stopped",
+            "starting",
+            "connecting",
+            "initializing",
+            "running",
+            "disconnected",
+            "stopping",
+            "error",
+            "unavailable"
+          ]
+        },
+        "receivedPoints": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "submittedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "completedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "failedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+        },
+        "queuedRequests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lastReceiveTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          ]
+        },
+        "lastSubmitTime": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "format": "date-time",
+              "maxLength": 40
+            }
+          ]
+        },
+        "udp": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sentDatagrams",
+                "rejectedRequests",
+                "lastSendTime"
+              ],
+              "properties": {
+                "sentDatagrams": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+                },
+                "rejectedRequests": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$(?![\\s\\S])"
+                },
+                "lastSendTime": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "maxLength": 40
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "generation": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "generation": {
+                "$ref": "#/$defs/nonzero"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

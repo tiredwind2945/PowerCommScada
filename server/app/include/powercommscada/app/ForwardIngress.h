@@ -71,6 +71,7 @@ public:
     ForwardNodeConnectionObservation nodeConnection(QStringView node) const { return m_connections.read(node); }
     QJsonObject channelState(QStringView node,QStringView project,QStringView revision,QStringView channel) const
     { return m_channelStates.read(node,project,revision,channel); }
+    QJsonObject forwardingState(QStringView node,QStringView project,QStringView revision)const {return m_channelStates.runtime(node,project,revision);}
     ForwardChannelStateMonitor::Stats channelStateStats()const{return m_channelStates.stats();}
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(

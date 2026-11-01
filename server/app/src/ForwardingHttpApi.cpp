@@ -190,7 +190,7 @@ ForwardingHttpBackendFactory createMySqlForwardingHttpBackendFactory(AppConfig::
     };
 }
 ForwardingHttpApi::ForwardingHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
-    ForwardingHttpBackendFactory backend):m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)) {
+    ForwardingHttpBackendFactory backend, std::function<QJsonObject(QStringView,QStringView,QStringView)> runtime):m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_runtime(std::move(runtime)) {
     m_pool.setMaxThreadCount(2); m_pool.setExpiryTimeout(-1);
 }
 ForwardingHttpApi::~ForwardingHttpApi(){stop();}
@@ -199,6 +199,7 @@ void ForwardingHttpApi::stop(){ {QMutexLocker lock(&m_mutex);m_stopping=true;} m
 qsizetype ForwardingHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
 quint64 ForwardingHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> ForwardingHttpApi::draft(const transport::HttpRequest&r){return handle(r,Mode::Draft);}
+QFuture<transport::HttpResponse> ForwardingHttpApi::runtime(const transport::HttpRequest&r){return handle(r,Mode::Runtime);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::published(const transport::HttpRequest&r){return handle(r,Mode::Published);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::saveDraft(const transport::HttpRequest&r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::operation(const transport::HttpRequest&r){return handle(r,Mode::Operation);}
@@ -206,7 +207,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::sources(const transport::Htt
 QFuture<transport::HttpResponse> ForwardingHttpApi::inspectRcd(const transport::HttpRequest&r){return handle(r,Mode::InspectRcd);}
 
 QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::HttpRequest &request, Mode mode) {
-    const bool save=mode==Mode::Save, published=mode==Mode::Published, operation=mode==Mode::Operation, sources=mode==Mode::Sources, inspect=mode==Mode::InspectRcd;
+    const bool save=mode==Mode::Save, runtime=mode==Mode::Runtime, published=mode==Mode::Published||runtime, operation=mode==Mode::Operation, sources=mode==Mode::Sources, inspect=mode==Mode::InspectRcd;
     const auto context=responseContext(request);
     if ((save||inspect) && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
@@ -219,7 +220,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
-    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,operation,sources,inspect,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,runtime,operation,sources,inspect,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
         struct End {ForwardingHttpApi*self;QString&token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}} guard{this,token};
         const auto execute=[&]()->transport::HttpResponse{
             {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
@@ -333,6 +334,21 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
             project::ForwardingConfiguration configuration;configuration.projectId=query.projectId;quint64 row=0;
             if(found.value()){const auto&r=*found.value();if(r.projectId!=query.projectId||r.revisionId!=query.revisionId
                 ||!project::validateForwardingConfigurationRecord(r)||!project::decodeForwardingConfiguration(r.configurationJson,&configuration))return unavailableResponse(context,false);row=r.rowVersion;}
+            QJsonArray runtimeNodes;
+            if(runtime) {
+                QSet<QString> nodes;
+                for(const auto &destination:configuration.destinations) nodes.insert(destination.nodeId);
+                nodes.remove(QString{});
+                for(const auto &node:nodes) {
+                    auto observation=m_runtime?m_runtime(node,query.projectId,query.revisionId):QJsonObject{{"status","unknown"},{"validForMillis",0},{"runtimeStatistics",QJsonArray{}}};
+                    QJsonArray outputs;
+                    for(const auto &destination:configuration.destinations) if(destination.nodeId==node) {
+                        const auto bytes=QJsonDocument(QJsonArray{"channel",query.projectId,destination.destinationId,QString{}}).toJson(QJsonDocument::Compact);
+                        outputs.append(QJsonObject{{"destinationId",destination.destinationId},{"channelId","fw-channel-"+QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().left(40))}});
+                    }
+                    runtimeNodes.append(QJsonObject{{"nodeId",node},{"outputs",outputs},{"observation",observation}});
+                }
+            }
             auto latestProject=backend->project(query.projectId);auto latestRevision=backend->revision(query.revisionId);
             if(!latestProject)return storageError(context,latestProject.error());if(!latestRevision)return storageError(context,latestRevision.error());
             if(!latestProject.value()||!latestRevision.value()||latestProject.value()->activeRevisionId!=project.value()->activeRevisionId
@@ -340,6 +356,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 ||latestRevision.value()->status!=revision.value()->status)return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("工程版本已变化"));
             authorization=current();if(!sessionValid(authorization))return authError(authorization);
             if(!allows(authorization,query,false,published,false)||deadline.hasExpired())return denied(context);
+            if(runtime) return transport::HttpResponse::json({{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},{"nodes",runtimeNodes}});
             return transport::HttpResponse::json({{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
                 {"revisionRowVersion",QString::number(revision.value()->rowVersion)},{"configurationRowVersion",QString::number(row)},
                 {"contentSha256",QString::fromLatin1(QCryptographicHash::hash(project::encodeForwardingConfiguration(configuration),QCryptographicHash::Sha256).toHex())},

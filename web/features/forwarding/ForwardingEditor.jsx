@@ -1,3 +1,4 @@
+import {runtimeFocus} from './runtime-focus.mjs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {importForwardingCsv} from './csv-import.mjs';
@@ -50,7 +51,8 @@ export function ForwardingEditor({context}) {
   }
   function install(body) {
     setPage(body); setConfiguration(body.configuration); setBaseline(JSON.stringify(body.configuration)); setConflict(false);
-    setSelectedId(current => body.configuration.destinations.some(item => item.destinationId === current) ? current : body.configuration.destinations[0]?.destinationId || '');
+    const focus=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:body.configuration.destinations}):null;
+    setSelectedId(current=>focus?focus.status==='found'?focus.item.destinationId:'':body.configuration.destinations.some(item=>item.destinationId===current)?current:body.configuration.destinations[0]?.destinationId||'');
     setPoints([]); setKnownPoints([]); setSourceNodes([]); setPointCursor(''); setSourceVersion(''); setSourceTrail([]); setSourceAfter(''); setSourceQuery({nodeId: '', q: ''}); setMappingPage(0);
   }
   async function load() {
@@ -152,10 +154,12 @@ export function ForwardingEditor({context}) {
   }
   const field = (label, key, options = {}) => <label key={key}>{label}<input aria-label={label} type={options.number ? 'number' : 'text'} value={selected[selected.protocol][key]} min={options.min} max={options.max} step="1" maxLength={options.number ? undefined : 255} disabled={!editable} onChange={event => patchSettings({[key]: options.number ? Number(event.target.value) : event.target.value})}/></label>;
   const filteredPoints = points;
+  const runtimeTarget=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:configuration?.destinations||[]}):null;
 
   return <section className="pc-forwarding-panel" aria-label="中心转发草稿">
     <header><div><h2>中心转发配置</h2><p>由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" className="pc-forwarding-primary" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button></div></header>
     <p role="status" className={conflict || unknown ? 'pc-forwarding-error' : ''}>{message}</p>
+    {runtimeTarget&&<div className="ps-runtime-context" role="status"><strong>来自运行排障：{context.runtimeReference.name}</strong><p>{!configuration?'正在读取对应草稿。':runtimeTarget.status==='found'?'已选中原转发目标。草稿可能与运行版本不同；保存后仍需发布。':runtimeTarget.message}</p><button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>返回运行排障</button></div>}
     {accessBlocked&&<button type="button" disabled={busy} onClick={()=>{suspended.current=null;setAccessBlocked(false);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}>放弃受限的本地未保存配置</button>}
     {page && <p className="pc-forwarding-muted">草稿 {page.revisionId} · 修订版本 {page.revisionRowVersion} · 转发配置版本 {page.configurationRowVersion}{dirty ? ' · 有未保存改动' : ''}</p>}
     {unknown && <ForwardingUnknownSave operationId={unknown.operationId} busy={busy} onVerify={() => void verify()} onCopy={() => { const clipboard = globalThis.navigator?.clipboard; if (!clipboard?.writeText) { setMessage('请选中操作 ID 复制后保留。'); return; } void clipboard.writeText(unknown.operationId).then(() => setMessage('原操作 ID 已复制。')).catch(() => setMessage('请选中操作 ID 复制后保留。')); }}/>}

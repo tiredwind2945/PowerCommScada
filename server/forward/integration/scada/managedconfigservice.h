@@ -40,6 +40,7 @@ public:
                  QString *error = nullptr);
     void revokeSession();
     bool derivedInputsAvailable()const{return ForwardRuntimeHost::externalInputsAvailable();}
+    QJsonArray runtimeStatistics(){return m_host.runtimeStatistics();}
     QJsonObject acceptDerivedInput(const QJsonObject &input){return m_host.acceptDerivedInput(input);}
     void invalidateDerivedInputs(){m_host.invalidateDerivedInputs();}
     bool isApplying() const { return m_activating || m_restoring; }
@@ -70,7 +71,7 @@ public:
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_forwardQueue=std::move(queue);m_host.setForwardQueue(m_forwardQueue); }
     QJsonObject eventCaptureStatus() const { return m_eventCollector.status(); }
     QString actualRevision() const { return m_actualRevision; }
-    bool configStateResponse(QByteArrayView query, const ForwardWelcome &welcome, QByteArray *response) const;
+    bool configStateResponse(QByteArrayView query, const ForwardWelcome &welcome, QByteArray *response);
     QString activeProjectId() const { return m_activeProjectId; }
     ManagedPointSource *pointSource() noexcept { return &m_pointSource; }
     PowerComm::App::ProjectRuntime &runtime() noexcept { return m_host.runtime(); }
@@ -99,6 +100,7 @@ private:
                      QString *error = nullptr) const;
 
     ForwardRuntimeHost m_host;
+    bool m_restoreAttempted=false;
     std::shared_ptr<DurableForwardQueue> m_forwardQueue;
     std::optional<PrepareConfig> m_prepared;
     QString m_actualRevision;

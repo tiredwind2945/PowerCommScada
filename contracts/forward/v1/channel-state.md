@@ -11,3 +11,5 @@
 中心当前缓存至多65536条通道记录、每节点至多1024条；容量不足清空该节点当前观测并计数，返回未知，不阻塞原点流。缓存不持久化、无ACK/补发或targetCommitted。完整通信事件、离线告警的发生/确认/恢复、持久重建和现场/容量验收另行实施。
 
 告警当前状态API为授权规则的锚点通道增加可选 channelState。只投影该规则已授权的工程/节点/版本/通道，不返回整批其他通道。current含可信证据、中心receivedTime及剩余单调有效期validForMillis（1～6000ms）；浏览器从请求开始计时扣除传输/展示耗时，到期立即转未知，不依赖轮询刷新。stale保留最近证据并标注expired/session_unavailable/configuration_changed；unknown无证据。该诊断不改变告警判定状态、点质量或控制链路。
+
+2026-11-01：协商 `forwardingStateV1` 后可携带 `runtimeStatistics`，具体字段、权限及容量见 [运行状态与空配置核验](../runtime/v1/运行状态与空配置核验.md)。旧告警通道证据继续剥离统计扩展，未协商时拒绝扩展。

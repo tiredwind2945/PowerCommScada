@@ -1,3 +1,4 @@
+#include <QMutexLocker>
 #include "forwardruntimehost.h"
 #include "ev8000pointendpoint.h"
 #include "../application/iec61850resources.h"
@@ -96,6 +97,30 @@ bool patrolConfigs(const QJsonValue &extension, const ProjectModel &model, Endpo
 }
 }
 
+QJsonArray ForwardRuntimeHost::runtimeStatistics()
+{
+    QJsonArray rows;
+    for (const auto &channel : m_runtime.project().channels) {
+        if (rows.size() >= 1280) return {};
+        const auto result=m_runtime.channelManager()->statistics(channel.id);
+        if (!result || !result.value().generation) continue;
+        const auto &v=result.value();
+        static const QHash<ChannelState,QString> states{{ChannelState::Stopped,"stopped"},{ChannelState::Starting,"starting"},{ChannelState::Connecting,"connecting"},{ChannelState::Initializing,"initializing"},{ChannelState::Running,"running"},{ChannelState::Disconnected,"disconnected"},{ChannelState::Stopping,"stopping"},{ChannelState::Error,"error"}};
+        const auto time=[](const auto &t)->QJsonValue {return t && t->absoluteUtc.isValid()?QJsonValue(t->absoluteUtc.toUTC().toString(Qt::ISODateWithMs)):QJsonValue(QJsonValue::Null);};
+        QJsonValue udp(QJsonValue::Null);
+        if (const auto stats=m_sendStatistics.value(channel.id.value)) {
+            QMutexLocker lock(&stats->mutex);
+            udp=QJsonObject{{"sentDatagrams",QString::number(stats->sentDatagrams)},{"rejectedRequests",QString::number(stats->rejectedRequests)},
+                {"lastSendTime",stats->lastSendTime.isValid()?QJsonValue(stats->lastSendTime.toString(Qt::ISODateWithMs)):QJsonValue(QJsonValue::Null)}};
+        }
+        rows.append(QJsonObject{{"channelId",channel.id.value},{"generation",QString::number(v.generation)},{"state",states.value(v.state,"unavailable")},
+            {"receivedPoints",QString::number(v.receivedPointCount)},{"submittedRequests",QString::number(v.submittedRequestCount)},
+            {"completedRequests",QString::number(v.completedRequestCount)},{"failedRequests",QString::number(v.failedRequestCount)},
+            {"queuedRequests",qMax(0,v.queuedRequestCount)},{"lastReceiveTime",time(v.lastReceiveTime)},{"lastSubmitTime",time(v.lastSubmitTime)},{"udp",udp}});
+    }
+    return rows;
+}
+
 AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                                    std::shared_ptr<EndpointFactory> factory, bool validationOnly)
 {
@@ -143,6 +168,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
         return AppStatus::failure({AppErrorCode::InvalidProject,
                                    QStringLiteral("运行工程须为 schemaVersion=6"), {}, {}});
     EndpointConfigs configs;
+    QHash<QString,std::shared_ptr<Ev8000SendStatistics>> sendStatistics;
     if (!patrolExtension.isUndefined()) {
         if (!patrolConfigs(patrolExtension, decoded.value(), &configs))
             return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP 配置或点位映射无效"), {}, {}});
@@ -150,6 +176,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
         if (QSet<QString>(keys.begin(), keys.end()) != patrolChannelIds)
             return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP profile 与配置不一致"), {}, {}});
         if (!factory) factory = std::make_shared<DefaultEndpointFactory>(decoded.value().points);
+        for (auto it=configs.cbegin();it!=configs.cend();++it) sendStatistics.insert(it.key(),it->statistics);
         factory = std::make_shared<PatrolEndpointFactory>(std::move(configs), std::move(factory));
     } else if (!patrolChannelIds.isEmpty())
         return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("巡视 UDP 通道缺少专用配置"), {}, {}});
@@ -180,6 +207,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                 : AppStatus::failure({AppErrorCode::InvalidState,"预检不执行持久转发",{}, {}});
         }) : ProjectRuntime::OutputDispatcher{});
     if (!dispatcher) return dispatcher;
+    m_sendStatistics.clear();
     const auto loaded=m_runtime.load(decoded.value(), resources.value().resources, std::move(factory));
     if (!loaded) return loaded;
 #if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
@@ -188,6 +216,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
         if(!configured)return configured;
     }
 #endif
+    m_sendStatistics=std::move(sendStatistics);
     m_derivedLeases=std::move(derivedLeases);m_derivedClock.start();
     m_resourceDirectory = resources.value().directory;
     m_replay.reset();m_validationOnly=validationOnly;

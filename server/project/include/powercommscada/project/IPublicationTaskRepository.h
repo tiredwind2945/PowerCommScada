@@ -106,6 +106,10 @@ public:
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion) = 0;
     // Only a fresh authenticated ConfigState observation can resolve Unknown.
     // This separate entry point keeps generic state transitions unable to do so.
+    virtual persistence::DbResult<PublicationTask> reconcileObservedEmptyNode(QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion) {
+        Q_UNUSED(publicationId); Q_UNUSED(taskRowVersion); Q_UNUSED(projectRowVersion);
+        return persistence::DbResult<PublicationTask>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("空配置核查不可用"),QStringLiteral("PUBLICATION_RECONCILE_UNAVAILABLE"),false});
+    }
     virtual persistence::DbResult<PublicationTask> reconcileObservedSingleNode(
         QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
         QStringView observedRevision, QStringView observedPublication,

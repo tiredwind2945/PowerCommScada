@@ -2,6 +2,7 @@
 
 #include <powercomm/app/powercommapp.h>
 #include "forwardreplay.h"
+#include "ev8000pointendpoint.h"
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QSet>
@@ -19,6 +20,7 @@ public:
         bool validationOnly = false);
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_queue = std::move(queue); }
     QJsonObject forwardQueueStatus() const;
+    QJsonArray runtimeStatistics();
     DurableForwardQueue::Protection forwardQueueProtection() const;
     static bool externalInputsAvailable();
     QJsonObject acceptDerivedInput(const QJsonObject &input);
@@ -34,6 +36,7 @@ private:
     std::shared_ptr<DurableForwardQueue> m_queue;
     std::unique_ptr<ForwardReplay> m_replay;
     bool m_validationOnly = false;
+    QHash<QString,std::shared_ptr<Ev8000SendStatistics>> m_sendStatistics;
     struct DerivedLease {
         QString pointId, definitionSha256, executionId;
         quint64 generation=0, sequence=0;

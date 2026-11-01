@@ -1,20 +1,130 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ConfigState v1",
-  "description": "回复同一认证会话的 QueryConfigState。committed 只在当前运行配置与已提交快照一致且未在替换/恢复时返回；unknown 不得推进任务。",
-  "type": "object", "additionalProperties": false,
-  "required": ["protocolVersion", "schemaVersion", "messageType", "requestId", "projectId", "nodeId", "instanceId", "sessionEpoch", "state", "publicationId", "actualRevision", "modelSha256"],
+  "description": "回复同一认证会话的 QueryConfigState。committed 只在当前运行配置与已提交快照一致且未在替换/恢复时返回；unknown 不得推进任务。 empty 仅在协商 configEmptyStateV1 后提供，并仅用于终结期望空版本的首次发布未知任务。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "requestId",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "sessionEpoch",
+    "state",
+    "publicationId",
+    "actualRevision",
+    "modelSha256"
+  ],
   "properties": {
-    "protocolVersion": {"const": "1"}, "schemaVersion": {"const": 1},
-    "messageType": {"const": "ConfigState"},
-    "requestId": {"$ref": "#/$defs/id"}, "projectId": {"$ref": "#/$defs/id"},
-    "nodeId": {"$ref": "#/$defs/id"}, "instanceId": {"$ref": "#/$defs/id"},
-    "sessionEpoch": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
-    "state": {"enum": ["committed", "unknown"]},
-    "publicationId": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
-    "actualRevision": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
-    "modelSha256": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]}
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "const": "ConfigState"
+    },
+    "requestId": {
+      "$ref": "#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "sessionEpoch": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "state": {
+      "enum": [
+        "committed",
+        "unknown",
+        "empty"
+      ]
+    },
+    "publicationId": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/id"
+        }
+      ]
+    },
+    "actualRevision": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/id"
+        }
+      ]
+    },
+    "modelSha256": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      ]
+    }
   },
-  "allOf": [{"if": {"properties": {"state": {"const": "committed"}}}, "then": {"properties": {"publicationId": {"$ref": "#/$defs/id"}, "actualRevision": {"$ref": "#/$defs/id"}, "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}, "else": {"properties": {"publicationId": {"type": "null"}, "actualRevision": {"type": "null"}, "modelSha256": {"type": "null"}}}}],
-  "$defs": {"id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}}
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "committed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "publicationId": {
+            "$ref": "#/$defs/id"
+          },
+          "actualRevision": {
+            "$ref": "#/$defs/id"
+          },
+          "modelSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "publicationId": {
+            "type": "null"
+          },
+          "actualRevision": {
+            "type": "null"
+          },
+          "modelSha256": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    }
+  }
 }

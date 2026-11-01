@@ -46,8 +46,24 @@ inline bool channel(const QJsonValue &value) {
         && c["state"].isString() && states.contains(state)
         && (state=="unavailable" ? c["generation"]==QJsonValue("0") : uint64(c["generation"]));
 }
+inline bool runtimeStatistics(const QJsonValue &value) {
+    if (!value.isArray() || value.toArray().size()>1280) return false;
+    QSet<QString> ids;
+    const auto time=[](const QJsonValue &v){return v.isNull() || (v.isString() && v.toString().endsWith(u'Z') && QDateTime::fromString(v.toString(),Qt::ISODateWithMs).isValid());};
+    for (const auto &entry:value.toArray()) {
+        const auto row=entry.toObject();
+        if(row.size()!=11 || !channel(QJsonObject{{"channelId",row["channelId"]},{"generation",row["generation"]},{"state",row["state"]}})
+            || ids.contains(row["channelId"].toString()))return false;
+        ids.insert(row["channelId"].toString());
+        for(const auto key:{"receivedPoints","submittedRequests","completedRequests","failedRequests"}) if(!uint64(row[key],false))return false;
+        if(!row["queuedRequests"].isDouble()||row["queuedRequests"].toDouble()!=row["queuedRequests"].toInt(-1)||row["queuedRequests"].toInt(-1)<0
+            ||!time(row["lastReceiveTime"])||!time(row["lastSubmitTime"]))return false;
+        if(!row["udp"].isNull()) {const auto udp=row["udp"].toObject();if(udp.size()!=3||!uint64(udp["sentDatagrams"],false)||!uint64(udp["rejectedRequests"],false)||!time(udp["lastSendTime"]))return false;}
+    }
+    return true;
+}
 inline bool validChannelStateBatch(const QJsonObject &o) {
-    if (o.size()!=12 || o["protocolVersion"]!=QJsonValue("1") || o["schemaVersion"]!=QJsonValue(1) || o["messageType"]!=QJsonValue("ChannelStateBatch") || !requestId(o["requestId"])
+    if (o.size()!=(o.contains("runtimeStatistics")?13:12) || (o.contains("runtimeStatistics")&&!runtimeStatistics(o["runtimeStatistics"])) || o["protocolVersion"]!=QJsonValue("1") || o["schemaVersion"]!=QJsonValue(1) || o["messageType"]!=QJsonValue("ChannelStateBatch") || !requestId(o["requestId"])
         || !uint64(o["sessionEpoch"]) || !uint64(o["sequence"]) || !instant(o["sampledTime"]) || !o["channels"].isArray()) return false;
     for (const auto key:{"projectId","nodeId","instanceId","configRevision"})
         if (!o[key].isString() || !identifier(o[key].toString())) return false;
@@ -63,7 +79,7 @@ inline bool validChannelStateBatch(const QJsonObject &o) {
     return QJsonDocument(o).toJson(QJsonDocument::Compact).size()<=MaximumChannelStateBytes;
 }
 inline QJsonObject channelEvidence(const QJsonObject &batch,const QJsonObject &row) {
-    auto result=batch; result.remove("protocolVersion");result.remove("schemaVersion");result.remove("messageType");result.remove("channels");result["channel"]=row;return result;
+    auto result=batch; result.remove("runtimeStatistics"); result.remove("protocolVersion");result.remove("schemaVersion");result.remove("messageType");result.remove("channels");result["channel"]=row;return result;
 }
 inline bool validChannelEvidence(const QJsonObject &evidence) {
     if (evidence.size()!=9) return false;

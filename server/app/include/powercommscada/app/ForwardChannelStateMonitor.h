@@ -51,8 +51,9 @@ public:
             const auto row=v.toObject();const auto key=project+u'/' +row["channelId"].toString();
             const auto old=node->entries.constFind(key);const auto generation=row["generation"].toString().toULongLong();
             if(old!=node->entries.cend()&&old->evidence["configRevision"]==QJsonValue(revision)&&generation&&generation<old->generation)return false;
-            const auto evidence=channelEvidence(batch,row);const auto bytes=QJsonDocument(evidence).toJson(QJsonDocument::Compact).size()+128;
-            next.insert(key,{evidence,received,now-qint64(roundTripMillis),bytes,generation?generation:old!=node->entries.cend()?old->generation:0});addedBytes+=bytes;
+            const auto evidence=channelEvidence(batch,row);const auto telemetry=next.isEmpty()?batch.value("runtimeStatistics"):QJsonValue();
+            const auto bytes=QJsonDocument(evidence).toJson(QJsonDocument::Compact).size()+128+(telemetry.isArray()?QJsonDocument(telemetry.toArray()).toJson(QJsonDocument::Compact).size():0);
+            next.insert(key,{evidence,received,now-qint64(roundTripMillis),bytes,generation?generation:old!=node->entries.cend()?old->generation:0,telemetry});addedBytes+=bytes;
         }
         for(auto it=node->entries.cbegin();it!=node->entries.cend();++it)
             if(it->evidence["projectId"]==QJsonValue(project)){removedBytes+=it->bytes;++removedCount;}
@@ -74,9 +75,24 @@ public:
         return {{"schemaVersion",1},{"status",reason.isEmpty()?"current":"stale"},{"reason",reason},
             {"evidence",it->evidence},{"receivedTime",it->received},{"validForMillis",reason.isEmpty()?int(PowerComm::ForwardWire::ChannelStateValidityMillis-elapsed):0}};
     }
+    QJsonObject runtime(QStringView nodeId,QStringView project,QStringView revision) const {
+        QMutexLocker lock(&m_mutex); const auto node=m_nodes.constFind(nodeId.toString());
+        auto result=unknown(); result["runtimeStatistics"]=QJsonArray{};
+        if(node==m_nodes.cend())return result;
+        for(const auto &entry:node->entries) {
+            if(!entry.telemetry.isArray()||entry.evidence["projectId"]!=QJsonValue(project.toString())||entry.evidence["configRevision"]!=QJsonValue(revision.toString()))continue;
+            const auto elapsed=tick()-entry.tick;
+            const auto reason=!node->active?node->reason:elapsed<0||elapsed>=PowerComm::ForwardWire::ChannelStateValidityMillis?QStringLiteral("expired"):QString{};
+            result["status"]=reason.isEmpty()?"current":"stale";result["reason"]=reason;
+            result["validForMillis"]=reason.isEmpty()?int(PowerComm::ForwardWire::ChannelStateValidityMillis-elapsed):0;
+            auto scope=entry.evidence;scope.remove("channel");result["evidence"]=scope;
+            result["receivedTime"]=entry.received;result["runtimeStatistics"]=entry.telemetry;return result;
+        }
+        return result;
+    }
     Stats stats()const{QMutexLocker lock(&m_mutex);return m_stats;}
 private:
-    struct Entry {QJsonObject evidence,received;qint64 tick=0;qsizetype bytes=0;quint64 generation=0;};
+    struct Entry {QJsonObject evidence,received;qint64 tick=0;qsizetype bytes=0;quint64 generation=0;QJsonValue telemetry;};
     struct Node {quint64 epoch=0;bool active=false;QString reason;QHash<QString,Entry> entries;QHash<QString,quint64> sequences;};
     void clear(Node &node){for(const auto &e:node.entries){--m_stats.entries;m_stats.encodedBytes-=e.bytes;}node.entries.clear();node.sequences.clear();}
     qint64 tick()const{return m_clock?m_clock():m_elapsed.elapsed();}

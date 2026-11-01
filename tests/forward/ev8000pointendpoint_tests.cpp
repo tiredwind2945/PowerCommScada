@@ -43,7 +43,8 @@ void Ev8000PointEndpointTests::forwardsPointValuesAndSnapshots()
 {
     QUdpSocket receiver;
     QVERIFY(receiver.bind(QHostAddress::LocalHost, quint16(0)));
-    Ev8000PointEndpoint endpoint(config(receiver.localPort()));
+    const auto settings=config(receiver.localPort());
+    Ev8000PointEndpoint endpoint(settings);
     QVERIFY(endpoint.start());
     QVector<EffectCertainty> effects;
     QVector<CompletionEvidence> evidence;
@@ -71,6 +72,9 @@ void Ev8000PointEndpointTests::forwardsPointValuesAndSnapshots()
         QVERIFY(encodeEv8000PointValue(points[i], &expected, &error));
         QCOMPARE(received, expected);
     }
+    QCOMPARE(settings.statistics->sentDatagrams,quint64(3));
+    QCOMPARE(settings.statistics->rejectedRequests,quint64(0));
+    QVERIFY(settings.statistics->lastSendTime.isValid());
     QVERIFY(endpoint.stop());
 }
 
@@ -78,7 +82,8 @@ void Ev8000PointEndpointTests::rejectsUnrepresentableValues()
 {
     QUdpSocket receiver;
     QVERIFY(receiver.bind(QHostAddress::LocalHost, quint16(0)));
-    Ev8000PointEndpoint endpoint(config(receiver.localPort()));
+    const auto settings=config(receiver.localPort());
+    Ev8000PointEndpoint endpoint(settings);
     QVERIFY(endpoint.start());
     auto r = request(1, binding("status"), true);
     auto &p = std::get<PublishRequest>(r.payload);
@@ -92,6 +97,9 @@ void Ev8000PointEndpointTests::rejectsUnrepresentableValues()
     QVERIFY(!endpoint.submit(r));
     r = request(4, binding("analog"), qint64(9007199254740993LL));
     QVERIFY(!endpoint.submit(r));
+    QCOMPARE(settings.statistics->sentDatagrams,quint64(0));
+    QCOMPARE(settings.statistics->rejectedRequests,quint64(4));
+    QVERIFY(!settings.statistics->lastSendTime.isValid());
     QVERIFY(!receiver.waitForReadyRead(50));
     QVERIFY(endpoint.stop());
 }

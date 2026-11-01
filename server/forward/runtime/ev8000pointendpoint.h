@@ -4,6 +4,8 @@
 #include <powercomm/app/protocol/iprotocolendpoint.h>
 #include <QSet>
 #include <QTimeZone>
+#include <QMutex>
+#include <memory>
 
 namespace PowerCommForwarder {
 
@@ -20,6 +22,12 @@ struct Ev8000PointMapping {
 // source timestamp is never silently replaced by the local sending time.
 enum class Ev8000MissingSourceTimePolicy { Reject, EncodeSendTime };
 
+struct Ev8000SendStatistics {
+    QMutex mutex;
+    quint64 sentDatagrams=0, rejectedRequests=0;
+    QDateTime lastSendTime;
+};
+
 struct Ev8000PointEndpointConfig {
     PowerComm::App::ChannelId channelId;
     QString localAddress;
@@ -29,6 +37,7 @@ struct Ev8000PointEndpointConfig {
     QTimeZone timestampZone;
     QVector<Ev8000PointMapping> mappings;
     Ev8000MissingSourceTimePolicy missingSourceTime = Ev8000MissingSourceTimePolicy::Reject;
+    std::shared_ptr<Ev8000SendStatistics> statistics = std::make_shared<Ev8000SendStatistics>();
 };
 
 class Ev8000PointEndpoint final : public PowerComm::App::IProtocolEndpoint

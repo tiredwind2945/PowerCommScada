@@ -444,6 +444,7 @@ bool ManagedConfigService::restore(
     if (m_restoring || m_activating || !m_actualRevision.isEmpty()
         || m_actualUnknown || m_prepared)
         return false;
+    m_restoreAttempted=true;
     ManagedConfigSnapshot snapshot;
     if (!m_snapshotStore.load(&snapshot, error)) {
         m_actualUnknown = true;
@@ -564,7 +565,7 @@ void ManagedConfigService::finish(ConfigPhase phase, QString errorCode)
 }
 
 bool ManagedConfigService::configStateResponse(
-    QByteArrayView query, const ForwardWelcome &welcome, QByteArray *response) const
+    QByteArrayView query, const ForwardWelcome &welcome, QByteArray *response)
 {
     if (!response || query.empty() || query.size() > 4096) return false;
     const auto document = QJsonDocument::fromJson(query.toByteArray());
@@ -587,9 +588,16 @@ bool ManagedConfigService::configStateResponse(
         && id.match(m_committed->context.publicationId).hasMatch()
         && m_actualRevision == m_committed->context.configRevision
         && m_host.runtime().state() == PowerComm::App::ProjectRuntimeState::Running;
+    const auto runtimeState=m_host.runtime().state();
+    const bool empty=welcome.negotiatedCapabilities.contains("configEmptyStateV1")
+        && welcome.expectedConfigRevisions.value(projectId).isEmpty() && !m_restoreAttempted
+        && !m_committed && !isApplying() && m_actualRevision.isEmpty() && m_activeProjectId.isEmpty()
+        && (runtimeState==PowerComm::App::ProjectRuntimeState::Stopped || runtimeState==PowerComm::App::ProjectRuntimeState::Empty)
+        && m_snapshotStore.confirmedAbsent();
+    if(empty) {m_actualUnknown=false; m_prepared.reset();}
     QJsonObject result = object;
     result["messageType"] = "ConfigState";
-    result["state"] = committed ? "committed" : "unknown";
+    result["state"] = committed ? "committed" : empty ? "empty" : "unknown";
     result["publicationId"] = committed ? QJsonValue(m_committed->context.publicationId) : QJsonValue(QJsonValue::Null);
     result["actualRevision"] = committed ? QJsonValue(m_actualRevision) : QJsonValue(QJsonValue::Null);
     result["modelSha256"] = committed

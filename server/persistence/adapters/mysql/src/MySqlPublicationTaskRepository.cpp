@@ -1099,4 +1099,63 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     return Result::success(*result.value());
 }
 
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedEmptyNode(
+    QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion)
+{
+    using Result = DbResult<project::PublicationTask>;
+    auto source = loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    if (!source) return Result::failure(source.error());
+    const auto &task = source.value().task;
+    const auto conflict = [] {
+        return Result::failure(error(DbErrorCode::Conflict,
+            QStringLiteral("节点实际配置与发布核查证据不一致"),
+            QStringLiteral("PUBLICATION_RECONCILE_CONFLICT")));
+    };
+    if(task.rowVersion!=taskRowVersion || source.value().projectRowVersion!=projectRowVersion
+        || !task.activationRequired || !task.expectedActualRevision.isEmpty()) return conflict();
+    // Keep the authoritative baseline CAS and its audit in one transaction.
+    // Unknown never transitions on a claim of the revision name alone.
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始发布核查事务"),
+            m_impl->database.lastError(), QStringLiteral("PUBLICATION_RECONCILE_BEGIN_FAILED")));
+    const auto fail = [this](DbError failure) -> Result {
+        if (!m_impl->database.rollback()) m_impl->database.close();
+        return Result::failure(std::move(failure));
+    };
+    const auto lockedHead=MySqlEquipmentScopeRepository::lockHeadInTransaction(m_impl->database,task.projectId);
+    if(!lockedHead)return fail(lockedHead.error());
+    QSqlQuery update(m_impl->database);
+    update.prepare(QStringLiteral(
+        "UPDATE project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "SET t.task_status='failed', t.row_version=t.row_version+1, t.updated_at=UTC_TIMESTAMP(6) "
+        "WHERE t.publication_id=? AND t.task_status='actual_unknown' AND t.row_version=? "
+        "AND p.row_version=? AND p.active_revision_id IS NULL AND p.project_status='pending_activation' "
+        "AND t.activation_required=1 AND (t.expected_actual_revision IS NULL OR t.expected_actual_revision='')"));
+    update.addBindValue(publicationId.toString());
+    update.addBindValue(QVariant::fromValue(taskRowVersion));
+    update.addBindValue(QVariant::fromValue(projectRowVersion));
+    if (!update.exec()) return fail(sqlError(QStringLiteral("无法保存发布核查结果"),
+        update.lastError(), QStringLiteral("PUBLICATION_RECONCILE_WRITE_FAILED")));
+    if (update.numRowsAffected() != 1) return fail(conflict().error());
+    update.finish();
+    const auto result = find(publicationId);
+    if (!result) return fail(result.error());
+    if (!result.value()) return fail(error(DbErrorCode::Internal,
+        QStringLiteral("无法确认发布核查结果"), QStringLiteral("PUBLICATION_RECONCILE_READ_FAILED")));
+    const auto cleared=MySqlEquipmentScopeRepository::clearFailedInstallationInTransaction(m_impl->database,
+        task.projectId,task.revisionId,publicationId,task.expectedActualRevision);
+    if(!cleared)return fail(cleared.error());
+    identity::audit::AuditContext context;
+    context.reasonCode = QStringLiteral("CONFIG_STATE_CONFIRMED_EMPTY_RUNTIME");
+    const auto audit = appendPublicationAudit(m_impl->database, *result.value(),
+        u"project.publication.reconcile", project::publicationTaskStatusName(project::PublicationTaskStatus::ActualUnknown), context);
+    if (!audit) return fail(audit.error());
+    if (!m_impl->database.commit()) {
+        m_impl->database.close();
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            QStringLiteral("发布核查提交结果未知，请按任务 ID 查证"), QStringLiteral("PUBLICATION_RECONCILE_COMMIT_UNKNOWN")));
+    }
+    return Result::success(*result.value());
+}
+
 } // namespace powercommscada::persistence::mysql

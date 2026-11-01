@@ -17,6 +17,12 @@ class ChannelStateContracts(unittest.TestCase):
         for field,replacement in [('generation','0'),('state','offline'),('channelId','../other')]:
             invalid=deepcopy(value);invalid['channels'][0][field]=replacement;self.assertFalse(check.is_valid(invalid),field)
         zero=deepcopy(value);zero['channels'][0].update(generation='0',state='unavailable');check.validate(zero)
+    def test_optional_runtime_statistics(self):
+        check=validator('forward/v1/channel-state.schema.json');value=deepcopy(self.fixture['batch'])
+        row=dict(channelId='channel',generation='1',state='running',receivedPoints='7',submittedRequests='8',completedRequests='6',failedRequests='2',queuedRequests=0,lastReceiveTime=None,lastSubmitTime=None,udp=dict(sentDatagrams='6',rejectedRequests='2',lastSendTime=None))
+        value['runtimeStatistics']=[row];check.validate(value)
+        row['receivedPoints']=7;self.assertFalse(check.is_valid(value))
+        row['receivedPoints']='7';row['udp']['remoteConfirmed']=True;self.assertFalse(check.is_valid(value))
     def test_public_expiry_null_and_current_invariants(self):
         check=validator('alarm/channel-state.schema.json');value=self.fixture['public'];check.validate(value)
         check.validate(dict(schemaVersion=1,status='unknown',reason='not_observed',evidence=None,receivedTime=None,validForMillis=0))

@@ -643,7 +643,7 @@ bool Application::start(QString *error)
             if (error) *error = QStringLiteral("恢复观测边界持久化装配失败");
             return false;
         }
-        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1")};
+        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1")};
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -1174,7 +1174,8 @@ void Application::registerRoutes()
         m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
             createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
         m_forwardingHttpApi = std::make_unique<ForwardingHttpApi>(*m_authentication, policy,
-            createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets));
+            createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets),
+            [this](QStringView node,QStringView project,QStringView revision){if(m_forwardIngress)return m_forwardIngress->forwardingState(node,project,revision);auto value=ForwardChannelStateMonitor::unknown();value["runtimeStatistics"]=QJsonArray{};return value;});
         m_observationRecoveryHttpApi=std::make_unique<ObservationRecoveryHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,
             [this](QString project,QString node,QString revision,QString operation,QString installation,std::function<bool()> authorized,QString actor,identity::audit::AuditContext audit){
                 using Result=persistence::DbResult<AlarmObservationInstallResult>;
@@ -1253,6 +1254,7 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->inspectRcd(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/sources"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->sources(request); });
+        m_transport->addAsyncRoute("GET", "/api/v1/forwarding/runtime", [this](const auto &request){return m_forwardingHttpApi->runtime(request);});
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/published"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->published(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/operations"),

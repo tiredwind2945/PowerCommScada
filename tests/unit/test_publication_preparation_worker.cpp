@@ -140,6 +140,10 @@ public:
         ++current.task.rowVersion;
         return persistence::DbResult<project::PublicationTask>::success(current.task);
     }
+    persistence::DbResult<project::PublicationTask> reconcileObservedEmptyNode(QStringView,quint64,quint64) override {
+        ++activity->reconciliations;current.task.status=project::PublicationTaskStatus::Failed;
+        return persistence::DbResult<project::PublicationTask>::success(current.task);
+    }
     persistence::DbResult<project::PublicationTask> reconcileObservedSingleNode(
         QStringView id, quint64 taskVersion, quint64 projectVersion,
         QStringView observedRevision, QStringView observedPublication,
@@ -223,6 +227,7 @@ private slots:
     void reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite_data();
     void reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite();
     void reconciliationCommitsOnRepositoryThread();
+    void emptyProofRequiresFirstActivationAndCapability();
 };
 
 void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
@@ -426,6 +431,23 @@ void TestPublicationPreparationWorker::reconciliationRejectsUntrustedEvidenceBef
     QCOMPARE(activity->reconciliations.load(),0);
     QCOMPARE(activity->reconciliationOn.load(),quintptr{0});
     QVERIFY(worker.stop());
+}
+
+void TestPublicationPreparationWorker::emptyProofRequiresFirstActivationAndCapability()
+{
+    for(int scenario=0;scenario<4;++scenario) {
+        const auto now=QDateTime::currentDateTimeUtc();auto activity=std::make_shared<Activity>();activity->readDelayMilliseconds=0;
+        project::BoundedPublicationPreparationWorker worker([activity,now,scenario](QString*)->std::unique_ptr<project::IPublicationTaskRepository>{
+            auto repository=std::make_unique<FakeTasks>(activity,now);repository->current.task.status=project::PublicationTaskStatus::ActualUnknown;
+            repository->current.task.activationRequired=scenario!=1;return repository;});
+        QVERIFY(worker.start());auto current=session(now);current.success->authorization.bindings[0].permissions.insert("project.activate");
+        auto admitted=welcome();if(scenario!=2)admitted.negotiatedCapabilities.insert("configEmptyStateV1");
+        integration::forward_::ConfigState observation;observation.query={"query-1","project-1","node-1","instance-1",1};observation.empty=true;
+        const auto observed=scenario==3?now.addSecs(-3):now;
+        auto request=worker.submitReconcile("publication-1",current,admitted,{"configStateQuery"},observation,observed);
+        QVERIFY(request.accepted());request.result.waitForFinished();
+        QCOMPARE(bool(request.result.result()),scenario==0);QCOMPARE(activity->reconciliations.load(),scenario==0?1:0);QVERIFY(worker.stop());
+    }
 }
 
 void TestPublicationPreparationWorker::reconciliationCommitsOnRepositoryThread()

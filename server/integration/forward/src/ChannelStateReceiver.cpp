@@ -26,6 +26,7 @@ void ForwardTlsSession::receiveChannelStates(const QJsonObject &o)
     using namespace PowerComm::ForwardWire;
     const auto w=welcome();const auto project=o["projectId"].toString();
     if(!w||!w->negotiatedCapabilities.contains("channelStateV1")||!validChannelStateBatch(o)
+        ||(o.contains("runtimeStatistics")&&!w->negotiatedCapabilities.contains("forwardingStateV1"))
         ||o["nodeId"]!=QJsonValue(w->nodeId)||o["instanceId"]!=QJsonValue(w->instanceId)
         ||o["sessionEpoch"]!=QJsonValue(QString::number(w->sessionEpoch))
         ||o["configRevision"]!=QJsonValue(w->expectedConfigRevisions.value(project))

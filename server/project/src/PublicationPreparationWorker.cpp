@@ -236,7 +236,7 @@ public:
                     if (!authorized) item.transitionCompletion->addResult(TaskResult::failure(authorized.error()));
                     else if (item.session.evaluatedAtUtc > now
                         || item.session.evaluatedAtUtc.msecsTo(now) > 2000
-                        || !observation.committed || !item.observedAtUtc.isValid()
+                        || (!observation.committed && !(observation.empty && item.admittedSession.negotiatedCapabilities.contains("configEmptyStateV1") && authorized.value().publication.activationRequired && authorized.value().publication.expectedActualRevision.isEmpty())) || !item.observedAtUtc.isValid()
                         || item.observedAtUtc.timeSpec() != Qt::UTC || item.observedAtUtc > now
                         || item.observedAtUtc.msecsTo(now) > 2000
                         || observation.query.nodeId != item.admittedSession.nodeId
@@ -246,6 +246,8 @@ public:
                         item.transitionCompletion->addResult(TaskResult::failure({
                             persistence::DbErrorCode::Conflict, QStringLiteral("发布核查证据失效"),
                             QStringLiteral("PUBLICATION_OBSERVATION_STALE"), false}));
+                    else if(observation.empty) item.transitionCompletion->addResult(repository->reconcileObservedEmptyNode(
+                        item.publicationId, authorized.value().taskRowVersion, authorized.value().publication.projectRowVersion));
                     else item.transitionCompletion->addResult(repository->reconcileObservedSingleNode(
                         item.publicationId, authorized.value().taskRowVersion,
                         authorized.value().publication.projectRowVersion, observation.actualRevision,

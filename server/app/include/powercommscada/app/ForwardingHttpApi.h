@@ -40,9 +40,10 @@ public:
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumBodyBytes = project::MaximumForwardingConfigurationBytes + 4096;
     ForwardingHttpApi(identity::BoundedAuthenticationWorker &, AuthenticationHttpPolicy,
-                     ForwardingHttpBackendFactory);
+                     ForwardingHttpBackendFactory, std::function<QJsonObject(QStringView,QStringView,QStringView)> runtime = {});
     ~ForwardingHttpApi();
     QFuture<transport::HttpResponse> draft(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> runtime(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
@@ -53,11 +54,12 @@ public:
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
-    enum class Mode { Draft, Published, Save, Operation, Sources, InspectRcd };
+    enum class Mode { Draft, Published, Runtime, Save, Operation, Sources, InspectRcd };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Mode);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ForwardingHttpBackendFactory m_backend;
+    std::function<QJsonObject(QStringView,QStringView,QStringView)> m_runtime;
     QThreadPool m_pool;
     mutable QMutex m_mutex;
     qsizetype m_inFlight = 0;

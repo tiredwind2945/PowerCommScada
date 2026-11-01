@@ -36,7 +36,7 @@ bool PublicationReconciliation::begin(project::PublicationTask task, QString tok
     connect(session, &integration::forward_::ForwardTlsSession::configStateReceived, this,
         [this](const integration::forward_::ConfigState &state) {
             if (m_finished) return;
-            if (!state.committed) { fail(QStringLiteral("PUBLICATION_NODE_STATE_UNKNOWN")); return; }
+            if (!state.committed && !(state.empty && m_task.activationRequired && m_task.expectedActualRevision.isEmpty())) { fail(QStringLiteral("PUBLICATION_NODE_STATE_UNKNOWN")); return; }
             m_observation = state; m_observedAt = QDateTime::currentDateTimeUtc();
             authorize(true);
         });

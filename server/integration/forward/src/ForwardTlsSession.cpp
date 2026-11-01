@@ -594,6 +594,7 @@ void ForwardTlsSession::receive(const QByteArray &payload)
         ConfigState state;
         if (m_stage != Stage::Ready || !m_stateQuery || m_stateReplyReceived
             || !ConfigStateCodec::decodeState(payload, &state)
+            || (state.empty && (!welcome() || !welcome()->negotiatedCapabilities.contains("configEmptyStateV1")))
             || !ConfigStateCodec::matches(state.query, *m_stateQuery)) { close(); return; }
         m_stateReplyReceived = true;
         emit configStateReceived(state);

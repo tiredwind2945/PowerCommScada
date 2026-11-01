@@ -41,10 +41,12 @@ void ManagedScadaTlsClient::pumpChannelStates(const QJsonObject &request)
     // current sample; the next challenge samples anew. Point/event queues retain priority.
     if(m_socket.bytesToWrite()>MaximumFrameBytes/2)return;
     if(m_channelStateSequence==std::numeric_limits<quint64>::max()){close();return;}
-    const QJsonObject batch{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ChannelStateBatch"},{"projectId",project},
+    QJsonObject batch{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ChannelStateBatch"},{"projectId",project},
         {"configRevision",revision},{"nodeId",m_welcome->nodeId},{"instanceId",m_welcome->instanceId},
         {"sessionEpoch",QString::number(m_welcome->sessionEpoch)},{"sequence",QString::number(m_channelStateSequence+1)},
         {"sampledTime",instant(QDateTime::currentDateTimeUtc())},{"requestId",request["requestId"]},{"channels",rows}};
+    if(m_welcome->negotiatedCapabilities.contains("forwardingStateV1")) batch["runtimeStatistics"]=m_configService->runtimeStatistics();
+    if(!validChannelStateBatch(batch) && batch.contains("runtimeStatistics")) batch.remove("runtimeStatistics");
     if(!validChannelStateBatch(batch)){close();return;}
     if(!send(QJsonDocument(batch).toJson(QJsonDocument::Compact))){close();return;}
     ++m_channelStateSequence;

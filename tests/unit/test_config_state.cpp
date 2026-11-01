@@ -38,7 +38,10 @@ private slots:
         QVERIFY(!ConfigStateCodec::decodeState(QJsonDocument(object).toJson(), &proof));
         for (const auto &field : {"publicationId", "actualRevision", "modelSha256"}) object[field] = QJsonValue::Null;
         QVERIFY(ConfigStateCodec::decodeState(QJsonDocument(object).toJson(), &proof));
-        QVERIFY(!proof.committed); QVERIFY(proof.modelSha256.isEmpty());
+        QVERIFY(!proof.committed); QVERIFY(proof.modelSha256.isEmpty()); QVERIFY(!proof.empty);
+        object["state"]="empty"; QVERIFY(ConfigStateCodec::decodeState(QJsonDocument(object).toJson(), &proof));
+        QVERIFY(proof.empty); QVERIFY(!proof.committed);
+        object["actualRevision"]="revision-1"; QVERIFY(!ConfigStateCodec::decodeState(QJsonDocument(object).toJson(), &proof));
     }
 };
 QTEST_APPLESS_MAIN(TestConfigState)
