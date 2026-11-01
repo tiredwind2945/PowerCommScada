@@ -1,3 +1,4 @@
+import {RuntimeChannelList} from './RuntimeChannelList.jsx';
 import {createPublishedConfigurationClient} from '../../src/engineering/published-client.mjs';
 import {RuntimeTroubleshooting} from './RuntimeTroubleshooting.jsx';
 import {Icon} from '../screens/ScreenUI.jsx';
@@ -18,7 +19,7 @@ function Status({fresh, state, disabled = false}) {
 function Metric({label, value, unit, warning = false}) {
   return <div className="pc-runtime-metric" data-warning={warning}><span>{label}<small> · {unit}</small></span><div><strong>{count(value)}</strong></div></div>;
 }
-export function RuntimeStatus({projectId, channels = [], visible, onSessionExpired, onPoints, onConfigure, openReference}) {
+export function RuntimeStatus({projectId, channels = [], visible, onSessionExpired, onPoints, onConfigure, openReference, selectedTarget}) {
   const [collapsed,setCollapsed]=useState(false);
   const overviewId=useId();
   const [publishedInputs,setPublishedInputs]=useState(null);
@@ -58,6 +59,7 @@ export function RuntimeStatus({projectId, channels = [], visible, onSessionExpir
   const inputConfiguration=publishedInputs?.projectId===projectId&&publishedInputs?.revisionId===revisionId?publishedInputs:null;
   if(!visible||!projectId)return null;
   const destinations=state.config?.configuration.destinations||[];
+  const multi=(state.result?.nodes.reduce((n,node)=>n+node.outputs.length,0)||0)>1||(state.result?.nodes.reduce((n,node)=>n+node.observation.runtimeStatistics.filter(r=>!node.outputs.some(o=>o.channelId===r.channelId)).length,0)||0)>1;
   return <section className="pc-forward-runtime" aria-label="采集与转发运行状态">
     <div className="pc-runtime-section-heading"><h2><button type="button" className="pc-runtime-toggle" aria-expanded={!collapsed} aria-controls={overviewId} onClick={()=>{setCollapsed(v=>!v);setSelected(null);}}><Icon name="chevron" size={14}/><span>通信概览</span><small>{collapsed?'展开':'收起'}</small></button></h2><span>基于已发布配置 · 每 3 秒刷新</span></div>
     <div id={overviewId} hidden={collapsed}>
@@ -69,17 +71,24 @@ export function RuntimeStatus({projectId, channels = [], visible, onSessionExpir
       const inputs=o.runtimeStatistics.filter(row=>!outputs.has(row.channelId));
       return <div className="pc-runtime-node" key={node.nodeId}>
         {!fresh && <p className="pc-runtime-stale" role="status"><Icon name="warning" size={16}/>{o.status==='unknown'?'节点状态未知，正在等待有效观测。':'观测已过期，请检查节点连接。以下为上次观测。'}</p>}
-        <div className="pc-forward-runtime-grid">
+        <div className={`pc-forward-runtime-grid${multi?' pc-runtime-multi':''}`}>
           <article className="pc-runtime-card pc-runtime-input">
             <header><span className="pc-runtime-icon"><Icon name="binding" size={20}/></span><h3>采集输入</h3><span className="pc-runtime-direction">现场装置</span></header>
-            {inputs.length ? inputs.map((row,index) => <div className="pc-runtime-channel" key={row.channelId}>
+            {multi ? <RuntimeChannelList selectedTarget={selectedTarget} onSelect={onPoints} onDetails={setSelected} rows={inputs.map((row,index)=>{
+              const name=channelDisplayName(channels.find(c=>c.nodeId===node.nodeId&&c.channelId===row.channelId)||{},index,inputs.length);
+              const settings=inputConfiguration?.channels?.find(c=>c.id===row.channelId&&c.nodeId===node.nodeId)?.settings;
+              return {target:{projectId,revisionId,nodeId:node.nodeId,channelId:row.channelId,name},address:settings?.remoteAddress?`${settings.remoteAddress}:${settings.port}`:inputConfiguration?.error||'采集地址待核验',status:<Status fresh={fresh} state={row.state}/>,countLabel:'累计接收 · 点值',count:count(row.receivedPoints),timeLabel:'最近接收',time:displayTime(row.lastReceiveTime),fullTime:fullTime(row.lastReceiveTime)};
+            })}/> : inputs.length ? inputs.map((row,index) => <div className="pc-runtime-channel" key={row.channelId}>
               <div className="pc-runtime-channel-heading"><button className="pc-runtime-open" type="button" title="查看采集通道排障详情" onClick={()=>setSelected({projectId,revisionId:state.result.revisionId,nodeId:node.nodeId,channelId:row.channelId,name:channelDisplayName(channels.find(c=>c.nodeId===node.nodeId&&c.channelId===row.channelId)||{},index,inputs.length)})}>{channelDisplayName(channels.find(c=>c.nodeId===node.nodeId&&c.channelId===row.channelId)||{},index,inputs.length)}<small title={inputConfiguration?.error}>{(()=>{const settings=inputConfiguration?.channels?.find(c=>c.id===row.channelId&&c.nodeId===node.nodeId)?.settings;return settings?.remoteAddress?`${settings.remoteAddress}:${settings.port}`:inputConfiguration?.error||(!inputConfiguration?'读取采集地址…':'采集地址未提供');})()}</small><Icon name="chevron" size={12}/></button><Status fresh={fresh} state={row.state}/></div>
               <div className="pc-runtime-metrics"><Metric label="累计接收" value={row.receivedPoints} unit="点值"/><div className="pc-runtime-time"><span>最近接收</span><time title={fullTime(row.lastReceiveTime)}>{displayTime(row.lastReceiveTime)}</time></div></div>
             </div>) : <p className="pc-runtime-empty">暂无有效采集观测</p>}
           </article>
           <article className="pc-runtime-card pc-runtime-output">
             <header><span className="pc-runtime-icon"><Icon name="upload" size={20}/></span><h3>转发输出</h3><span className="pc-runtime-direction">接收端装置</span></header>
-            {node.outputs.map(output => {
+            {multi ? <RuntimeChannelList selectedTarget={selectedTarget} onSelect={onPoints} onDetails={setSelected} rows={node.outputs.map(output=>{
+              const d=destinations.find(v=>v.destinationId===output.destinationId),row=o.runtimeStatistics.find(v=>v.channelId===output.channelId),p=d?.[d.protocol],time=row?.udp?.lastSendTime??row?.lastSubmitTime;
+              return {target:{projectId,revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name||'转发目标',pointIds:state.config.configuration.mappings.filter(m=>m.destinationId===output.destinationId).map(m=>m.sourcePointId)},address:p?`${p.remoteAddress||p.listenAddress}:${p.remotePort||p.port}`:'地址待核验',status:<Status fresh={fresh&&!!row} state={row?.state} disabled={d?.enabled===false}/>,countLabel:row?.udp?'本机已发送 · 数据报':'已提交请求 · 次',count:count(row?.udp?.sentDatagrams??row?.submittedRequests),timeLabel:row?.udp?'最近发送':'最近提交',time:displayTime(time),fullTime:fullTime(time)};
+            })}/> : node.outputs.map(output => {
               const d=destinations.find(v=>v.destinationId===output.destinationId),row=o.runtimeStatistics.find(v=>v.channelId===output.channelId),p=d?.[d.protocol];
               return <div className="pc-runtime-channel" key={output.destinationId}>
                 <div className="pc-runtime-channel-heading"><button className="pc-runtime-open" type="button" title="查看转发目标排障详情" onClick={()=>setSelected({projectId,revisionId:state.result.revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name})}>{d?.name||'转发目标'}<small>{p?.remoteAddress||p?.listenAddress}:{p?.remotePort||p?.port}</small><Icon name="chevron" size={12}/></button><Status fresh={fresh&&!!row} state={row?.state} disabled={d?.enabled===false}/></div>
