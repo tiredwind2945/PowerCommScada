@@ -47,7 +47,9 @@ def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
                   config_dir: Path = Path("/etc/powercomm"),
                   data_dir: Path = Path("/var/lib/powercomm")) -> dict:
     role = role or "combined"
-    if scenario not in {"forward", "auxiliary", "central"} or role not in {"combined", "center", "node"}:
+    if (scenario not in {"forward", "auxiliary", "central", "unconfigured"}
+            or role not in {"combined", "center", "node"}
+            or (scenario == "unconfigured" and role != "combined")):
         raise ValueError("Use combined, center or node with the unified management entry; standalone is retired")
     components = {"combined": ["Forward", "Scada"], "center": ["Scada"], "node": ["Forward"]}[role]
     if mode not in {"user", "systemd"}:
@@ -79,7 +81,7 @@ def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
     actions = [{"component": component, "service": services[component],
                 "action": "register-unit" if mode == "systemd" else "install-reference",
                 "startsService": False} for component in components]
-    return {"schemaVersion": 2, "scenario": scenario, "role": role, "components": components,
+    return {"schemaVersion": 3 if scenario == "unconfigured" else 2, "scenario": scenario, "role": role, "components": components,
             "mode": mode, "directories": {"prefix": str(prefix), "config": str(config_dir), "data": str(data_dir)},
             "requirements": requirements, "serviceActions": actions,
             "operations": operations, "startsServices": False, "modifiesDatabase": False,
@@ -171,7 +173,7 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
             refs["scada"] = str(config / name / "server.json")
             refs["scadaSecrets"] = str(config / name / "secrets.env")
             settings = {
-                "schemaVersion": 1, "businessPresentation": plan["scenario"], "http": {"listenAddress": "127.0.0.1", "port": 8000},
+                "schemaVersion": 1, "http": {"listenAddress": "127.0.0.1", "port": 8000},
                 "identity": {"enabled": True, "bootstrapDefaultAdministrator": True,
                              "allowedOrigins": ["http://127.0.0.1:8000"],
                              "mysql": {"host": "127.0.0.1", "port": 3306, "databaseName": "powercommscada",
@@ -180,6 +182,8 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
                 "forwardIngress": {"enabled": False}, "control": {"enabled": False, "protocolEnabled": False,
                                                                            "automaticProtocolEnabled": False,
                                                                            "protocolReleaseEnabled": False}}
+            if plan["scenario"] != "unconfigured":
+                settings["businessPresentation"] = plan["scenario"]
             write_private(Path(refs["scada"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
             write_private(Path(refs["scadaSecrets"]),
                           "# Provision the database/schema and administrator explicitly before startup.\n"
@@ -289,11 +293,14 @@ def provision_system(record: dict, unit_dir: Path) -> None:
 
 def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                     provision_system_services: bool = False,
+                    allow_unconfigured: bool = False,
                     unit_dir: Path = Path("/etc/systemd/system")) -> dict:
     prefix, config_dir, data_dir = [Path(plan["directories"][key]) for key in ("prefix", "config", "data")]
     if plan != scenario_plan(plan["scenario"], plan["role"], mode=plan["mode"], prefix=prefix,
                              config_dir=config_dir, data_dir=data_dir):
         raise ValueError("Deployment plan was modified")
+    if plan["scenario"] == "unconfigured" and allow_unconfigured is not True:
+        raise ValueError("Unconfigured installation requires the one-click business selection workflow")
     if plan["mode"] == "systemd":
         if not provision_system_services or os.geteuid() != 0:
             raise ValueError("Systemd installation requires root and explicit --provision-system")
@@ -328,7 +335,7 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
             installed = select_release(source, release, manifest, plan["components"])
             verify_package(release, check_runtime=check_runtime)
             refs, services = create_configuration(plan)
-            record = {"schemaVersion": 2, "scenario": plan["scenario"], "role": plan["role"],
+            record = {"schemaVersion": plan["schemaVersion"], "scenario": plan["scenario"], "role": plan["role"],
                       "components": plan["components"], "packageId": manifest["packageId"],
                       "productVersion": manifest["productVersion"], "mode": plan["mode"],
                       "prefix": str(prefix), "configDir": str(config_dir), "dataDir": str(data_dir),
@@ -352,7 +359,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["verify", "plan", "install", "start", "stop", "status"])
     parser.add_argument("--package", type=Path)
-    parser.add_argument("--scenario", choices=["forward", "auxiliary", "central"])
+    parser.add_argument("--scenario", choices=["forward", "auxiliary", "central", "unconfigured"])
     parser.add_argument("--role", choices=["combined", "center", "node"])
     parser.add_argument("--mode", choices=["user", "systemd"])
     parser.add_argument("--prefix", type=Path, default=Path("/opt/powercomm"))

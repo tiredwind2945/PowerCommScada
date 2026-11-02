@@ -93,7 +93,7 @@ def load_deployment(path: Path) -> tuple[dict, Path, dict]:
                 "prefix", "configDir", "dataDir", "configRefs", "services", "sourceManifestSha256", "installedAt"}
     if set(record) != required:
         raise ValueError("Invalid deployment record fields")
-    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] != 2
+    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] not in {2, 3}
             or record.get("mode") not in {"user", "systemd"}):
         raise ValueError("Unsupported deployment record")
     for key in ("scenario", "role", "packageId", "productVersion", "prefix", "configDir", "dataDir", "installedAt"):
@@ -106,6 +106,8 @@ def load_deployment(path: Path) -> tuple[dict, Path, dict]:
     expected = scenario_plan(record["scenario"], record["role"], mode=record["mode"],
                              prefix=Path(record["prefix"]), config_dir=Path(record["configDir"]),
                              data_dir=Path(record["dataDir"]))
+    if record["schemaVersion"] != expected["schemaVersion"]:
+        raise ValueError("Deployment record version does not match its initial scenario")
     if record["components"] != expected["components"]:
         raise ValueError("Deployment components do not match its scenario")
     if record["services"] != services_for(record["components"], record["scenario"]):

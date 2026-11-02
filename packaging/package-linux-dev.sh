@@ -9,7 +9,8 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
 用法：packaging/package-linux-dev.sh
 
 配置并构建 Linux Release 开发包，不运行测试、不安装或启动服务。
-输出为 .build/delivery-artifacts/powercommscada-linux-dev.tar.gz，不保留单独的校验文件。
+输出为 .build/delivery-artifacts/powercommscada-linux-dev.tar.gz 和单文件安装器
+.build/delivery-artifacts/powercommscada-linux-dev.pyz，不保留单独的校验文件。
 环境变量：
   QT_ROOT                         Qt 6.10 安装目录；未设置时尝试复用 .build/linux 的 Qt 配置
   POWERCOMMSCADA_QT_SQL_PLUGIN_PATH  Qt SQL 插件目录，按需指定
@@ -57,10 +58,13 @@ python3 "$root_dir/packaging/product/build_linux_package.py" \
     --parallel "$jobs" --development-evidence
 shopt -s nullglob
 packages=("$temporary_dir"/*.tar.gz)
-if (( ${#packages[@]} != 1 )); then
-    printf '打包器未生成唯一的开发包。\n' >&2
+installers=("$temporary_dir"/*.pyz)
+if (( ${#packages[@]} != 1 || ${#installers[@]} != 1 )); then
+    printf '打包器未生成唯一的开发包及单文件安装器。\n' >&2
     exit 1
 fi
 mkdir -p -- "$(dirname -- "$output_file")"
 mv -f -- "${packages[0]}" "$output_file"
+mv -f -- "${installers[0]}" "$root_dir/.build/delivery-artifacts/powercommscada-linux-dev.pyz"
 printf '开发包生成完成：%s\n未运行测试，不能作为正式发布包。\n' "$output_file"
+printf '单文件安装器：%s\n' "$root_dir/.build/delivery-artifacts/powercommscada-linux-dev.pyz"

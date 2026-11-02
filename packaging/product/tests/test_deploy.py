@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import deploy, install_fixture, make_package, package
+import runtime
 
 
 class DeployTests(unittest.TestCase):
@@ -28,6 +29,38 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()),[])
         with self.assertRaises(ValueError): deploy.scenario_plan('forward','standalone')
         with self.assertRaises(ValueError): deploy.scenario_plan('central','standalone')
+
+    def test_unconfigured_install_requires_one_click_opt_in(self):
+        plan = deploy.scenario_plan('unconfigured', 'combined', prefix=self.directory/'prefix',
+                                    config_dir=self.directory/'config', data_dir=self.directory/'data')
+        with self.assertRaisesRegex(ValueError, 'one-click'):
+            deploy.install_package(self.directory/'unused', plan, check_runtime=False)
+        self.assertFalse((self.directory/'prefix').exists())
+
+    def test_unconfigured_combined_uses_v3_without_fixed_business(self):
+        for role in ('center', 'node'):
+            with self.assertRaises(ValueError):
+                deploy.scenario_plan('unconfigured', role, prefix=self.directory/'p',
+                                     config_dir=self.directory/'c', data_dir=self.directory/'d')
+        record, _ = install_fixture(self.directory, 'unconfigured', 'combined')
+        self.assertEqual(record['schemaVersion'], 3)
+        self.assertEqual(record['components'], ['Forward', 'Scada'])
+        self.assertNotIn('businessPresentation', json.loads(Path(record['configRefs']['scada']).read_text()))
+        path = Path(record['prefix']) / 'deployment.json'
+        self.assertEqual(runtime.load_deployment(path)[0]['scenario'], 'unconfigured')
+        record['schemaVersion'] = 2
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, 'version'):
+            runtime.load_deployment(path)
+
+    def test_fixed_v2_cannot_claim_v3(self):
+        record, _ = install_fixture(self.directory, 'forward', 'combined')
+        path = Path(record['prefix']) / 'deployment.json'
+        self.assertEqual(runtime.load_deployment(path)[0]['schemaVersion'], 2)
+        record['schemaVersion'] = 3
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, 'version'):
+            runtime.load_deployment(path)
 
     def test_selective_center_install_has_no_forward_files_or_configuration(self):
         record,release=install_fixture(self.directory)

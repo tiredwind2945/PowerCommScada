@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,17 @@ class BuildOriginTests(unittest.TestCase):
     def cache(self, *lines):
         (self.build / "CMakeCache.txt").write_text(
             f"CMAKE_HOME_DIRECTORY:INTERNAL={self.root}\n" + "\n".join(lines) + "\n")
+
+    def test_installer_checksum_and_sidecar_do_not_overwrite(self):
+        installer = self.root / 'installer.pyz'
+        installer.write_bytes(b'installer content')
+        expected = hashlib.sha256(installer.read_bytes()).hexdigest()
+        self.assertEqual(builder.write_installer_sha256(installer), expected)
+        sidecar = self.root / 'installer.pyz.sha256'
+        self.assertEqual(sidecar.read_text(), expected + '  installer.pyz\n')
+        with self.assertRaises(FileExistsError):
+            builder.write_installer_sha256(installer)
+        self.assertEqual(sidecar.read_text(), expected + '  installer.pyz\n')
 
     def test_unified_cache_and_explicit_release_configuration(self):
         self.cache("POWERCOMM_BUILD_LAYOUT_VERSION:INTERNAL=1", "CMAKE_BUILD_TYPE:STRING=Debug")

@@ -21,6 +21,38 @@ class UnifiedEntryDeployment(unittest.TestCase):
                 self.assertNotIn('powercomm-forwarder.service',result.stdout)
         rejected=subprocess.run([sys.executable,str(ROOT/'packaging/product/deploy.py'),'plan','--scenario','forward','--role','standalone'],capture_output=True)
         self.assertNotEqual(rejected.returncode,0)
+    def test_unconfigured_plan_is_v3_combined_only(self):
+        schemas = {v: json.loads((ROOT/f'contracts/deployment/v{v}/plan.schema.json').read_text()) for v in (2, 3)}
+        for schema in schemas.values():
+            Draft202012Validator.check_schema(schema)
+        command = [sys.executable, str(ROOT/'packaging/product/deploy.py'), 'plan', '--scenario', 'unconfigured']
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan['schemaVersion'], 3)
+        self.assertEqual(plan['role'], 'combined')
+        self.assertEqual(list(Draft202012Validator(schemas[3]).iter_errors(plan)), [])
+        self.assertTrue(list(Draft202012Validator(schemas[2]).iter_errors(plan)))
+        disguised = {**plan, 'schemaVersion': 2}
+        self.assertTrue(list(Draft202012Validator(schemas[2]).iter_errors(disguised)))
+        for role in ('center', 'node'):
+            self.assertNotEqual(subprocess.run(command + ['--role', role], capture_output=True).returncode, 0)
+
+    def test_unconfigured_deployment_record_rejects_cross_version_and_roles(self):
+        from test_deployment import deployment
+        schemas = {v: json.loads((ROOT/f'contracts/deployment/v{v}/deployment.schema.json').read_text()) for v in (2, 3)}
+        for schema in schemas.values():
+            Draft202012Validator.check_schema(schema)
+        value = deployment()
+        value.update(schemaVersion=3, scenario='unconfigured', role='combined', components=['Forward', 'Scada'],
+                     services={'Forward':'powercomm-forwarder-managed.service', 'Scada':'powercomm-scada.service'},
+                     configRefs={'forward':'/tmp/powercomm/config/forward/runtime.json',
+                                 'scada':'/tmp/powercomm/config/scada/server.json',
+                                 'scadaSecrets':'/tmp/powercomm/config/scada/secrets.env'})
+        self.assertEqual(list(Draft202012Validator(schemas[3]).iter_errors(value)), [])
+        self.assertTrue(list(Draft202012Validator(schemas[2]).iter_errors({**value, 'schemaVersion': 2})))
+        self.assertTrue(list(Draft202012Validator(schemas[3]).iter_errors({**value, 'scenario': 'forward'})))
+        self.assertTrue(list(Draft202012Validator(schemas[3]).iter_errors({**value, 'role': 'node'})))
+
     def test_layout_two_rejects_legacy_web_artifacts(self):
         from test_deployment import manifest
         schema=json.loads((ROOT/'contracts/deployment/v2/manifest.schema.json').read_text())

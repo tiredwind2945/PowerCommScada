@@ -24,6 +24,19 @@ import build_support
 COMPONENTS = ("Forward", "Scada")
 
 
+def write_installer_sha256(installer: Path) -> str:
+    """Create a non-overwriting checksum sidecar for the completed installer."""
+    digest = hashlib.sha256()
+    with Path(installer).open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    value = digest.hexdigest()
+    sidecar = Path(installer).with_suffix(Path(installer).suffix + '.sha256')
+    with sidecar.open('x', encoding='ascii') as stream:
+        stream.write(f'{value}  {Path(installer).name}\n')
+    return value
+
+
 def release_eligibility(lock: dict, sources: dict, configuration: str,
                         release_requested: bool, development_evidence: bool) -> bool:
     # A normal development package has not completed the forced release rebuild
@@ -206,6 +219,9 @@ def main(argv=None) -> int:
         }
         for names in required.values():
             names.extend("share/powercomm/product/" + name for name in ("deploy.py", "package.py", "runtime.py"))
+        required["Scada"].extend("share/powercomm/product/" + name for name in
+                                 ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
+                                  "preflight.py", "prepare_mysql.py"))
         web = json.loads((root / "web/package.json").read_text())
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],
@@ -238,7 +254,12 @@ def main(argv=None) -> int:
                 archive.add(path, arcname=path.relative_to(stage).as_posix(), recursive=False)
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         destination.with_suffix(destination.suffix + ".sha256").write_text(f"{digest}  {destination.name}\n")
-        print(json.dumps({"package": str(destination), "sha256": digest, "releaseEligible": eligible,
+        from build_bundle import build_bundle
+        installer = output / f"powercommscada-installer-{manifest['packageId']}-{platform.machine()}.pyz"
+        build_bundle(destination, installer)
+        installer_digest = write_installer_sha256(installer)
+        build_support.assert_unchanged_sources(directories, sources)
+        print(json.dumps({"package": str(destination), "sha256": digest, "installer": str(installer), "installerSha256": installer_digest, "releaseEligible": eligible,
                           "components": list(COMPONENTS), "runtime": runtime}, ensure_ascii=False))
     return 0
 
