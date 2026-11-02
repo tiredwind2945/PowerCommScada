@@ -23,6 +23,7 @@ void useModbus(ForwardingConfiguration&c)
 class ForwardingConfigurationTest final:public QObject {
     Q_OBJECT
 private slots:
+    void untimedAddressesRoundTripAndPreserveNumericFamilies();
     void strictBoundedIdentityAndLosslessRoundTrip();
     void rejectsUnknownFieldsWrongTypesAndUnsupportedControl();
     void bindingsReserveAddressesEvenWhenDisabled();
@@ -51,6 +52,17 @@ void ForwardingConfigurationTest::rejectsUnknownFieldsWrongTypesAndUnsupportedCo
     c=sample();c.destinations[0].iec104Server->stationTimeZone="unknown/timezone";QVERIFY(!validateForwardingConfiguration(c));
     c=sample();c.destinations[0].sendPolicy.durable=true;QVERIFY(!validateForwardingConfiguration(c));
     c=sample();c.mappings[0].scale=std::numeric_limits<double>::infinity();QVERIFY(!validateForwardingConfiguration(c));QVERIFY(encodeForwardingConfiguration(c).isEmpty());
+}
+void ForwardingConfigurationTest::untimedAddressesRoundTripAndPreserveNumericFamilies()
+{
+    for(int type:{1,13}) {
+        auto c=sample();auto &m=c.mappings[0];m.iec104Address->typeId=type;
+        if(type==13)m.expectedPointType=LogicalPointType::Analog;
+        ForwardingConfiguration decoded;QVERIFY(decodeForwardingConfiguration(encodeForwardingConfiguration(c),&decoded));
+        QCOMPARE(decoded.mappings[0].iec104Address->typeId,type);
+        QVERIFY(validateForwardingSourcePoint(m,point(m.expectedPointType,type)));
+        if(type==13)QVERIFY(!validateForwardingSourcePoint(m,point(LogicalPointType::Analog,11)));
+    }
 }
 void ForwardingConfigurationTest::bindingsReserveAddressesEvenWhenDisabled()
 {

@@ -1,5 +1,7 @@
 # 中心转发工程契约 v1
 
+2026-11-02 增量：IEC104 输出地址兼容新增 ASDU 1（无时标单点）、13（无时标短浮点）；执行器支持 1/13/30/36，31/35 仍拒绝生成运行工件。1/13 输入默认生成 1/13 输出，30/36 输入保留带源时标输出。13 与 36 同为实数类型族，允许实数线性变换，禁止整数隐式转换；不补造源时标。高级编辑保留显式选择，已有映射不静默改写。schemaVersion 仍为 1，既有配置保持兼容。
+
 本契约属于 SCADA 正式工程权威，配置经已授权草稿、派生运行工件和既有发布流程部署到本仓 Forward 独立进程。浏览器不访问纳管节点的本地管理 API。保存只改变草稿，不启用网络、不修改 activeRevision、不授权任何控制。
 
 源点选择使用专用只读 `GET /api/v1/forwarding/sources`，同一绑定核验 `forwarding.read + project.edit + point.read` 和工程工作区入口，不要求点位或采集通道写权限。查询包含 projectId/revisionId、limit（1～128，默认64）、afterPointId、nodeId 和 q（点名或ID，最多128字符）。响应携带 revisionRowVersion、nodes、points、nextAfterPointId；每点源状态为 active/disabled/unbound/ambiguous/unsupported，并保留 bindingId/channelId/nodeId/enabled/IOA/typeId 明细，不能把有配置来源描述为在线通信。前后修订与当前授权复核失败不返回混合页。该接口不生成新采集来源、不读取现场实时值。
@@ -14,7 +16,7 @@
 
 映射只引用既有逻辑点，不创建第二个采集来源。保存始终核验源点存在、expectedPointType 和协议地址相容；同时启用的映射/去向要求唯一已启用 IEC104 输入来源、启用采集通道和同节点归属。仅支持 single_point/double_point/analog。direct 保持源值类型；scaleOffset 仅用于 real Analog，禁止整数来源强制转 double；boolInvert 仅用于 single_point；双点保持 0～3 原语义。
 
-IEC104 配置允许 CP56 ASDU 30/31/35/36（IOA 从 1 开始），分别表达单点、双点、scaled 整数 Analog、float Analog，目标站点时区必须有效。当前外部 Framework 的发送适配仅具备 30/36 的完整时标路径，31/35 在工件生成时明确拒绝并返回 `MODEL_FORWARD_OUTPUT_UNSUPPORTED`，不能将草稿表达能力描述为运行支持；双点和整数模拟量当前使用 UDP 或 Modbus。ASDU 36 编码为 Float32；线性变换结果可能按该协议精度舍入，保留 Float64 数值编码可选 UDP 原生载荷或 Modbus Float64。Modbus 地址按 unit/table/register 区间拒绝重叠，类型和寄存器数必须一致，单点为 Boolean、双点为 UInt16、整数 Analog 为 Int16/Int32、real Analog 为 Float64；双点不能编码为 Boolean。Modbus 无质量与时标字段，质量损失策略必须明确，默认 reject 可保存草稿但禁止生成运行工件，选择 allowWithDiagnostic 后才允许生成，不能宣称无损转发。框架进程内映射保留源时标和质量对象，接收时间独立记录；线上发送仍受目标协议的编码能力约束。
+IEC104 配置允许无时标 ASDU 1/13 及 CP56 ASDU 30/31/35/36（IOA 从 1 开始），分别表达单点、双点、scaled 整数 Analog、float Analog，目标站点时区必须有效。当前外部 Framework 的发送适配仅具备 30/36 的完整时标路径，31/35 在工件生成时明确拒绝并返回 `MODEL_FORWARD_OUTPUT_UNSUPPORTED`，不能将草稿表达能力描述为运行支持；双点和整数模拟量当前使用 UDP 或 Modbus。ASDU 36 编码为 Float32；线性变换结果可能按该协议精度舍入，保留 Float64 数值编码可选 UDP 原生载荷或 Modbus Float64。Modbus 地址按 unit/table/register 区间拒绝重叠，类型和寄存器数必须一致，单点为 Boolean、双点为 UInt16、整数 Analog 为 Int16/Int32、real Analog 为 Float64；双点不能编码为 Boolean。Modbus 无质量与时标字段，质量损失策略必须明确，默认 reject 可保存草稿但禁止生成运行工件，选择 allowWithDiagnostic 后才允许生成，不能宣称无损转发。框架进程内映射保留源时标和质量对象，接收时间独立记录；线上发送仍受目标协议的编码能力约束。
 
 UDP `powercomm.point.v1` 当前编码 bool/int64/float64 值、数据质量 validity/11 个标志/原始质量码，以及可选源时标的种类和毫秒值。它不编码完整 TimeQuality（夏令时、时钟故障/未同步、闰秒、accuracy 和原始时间质量码等）、原始 precisionBits、源接收时间或业务点类别；解码后时标精度设置为固定值。缺失源时标以 kind=0 表达，原生 codec 拒绝显式无效时标，不用接收时间补造源时标。双点保持 int64 的 0～3 数值，双点类别由工程 `expectedPointType` 约定，报文自身不携带该业务类型。`qualityLossPolicy` 复用 Framework 的数据质量策略，不代表这些时间元数据细节可以完整往返；本切片不改写或分叉外部 profile，也不宣称 UDP 保存完整中心点语义。
 

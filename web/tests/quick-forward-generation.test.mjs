@@ -79,7 +79,7 @@ test('IEC 104 shortcut uses source IOAs and preserves the existing mapping and t
   await generateQuickForwarding(context,settings104,candidates,()=>f.client);
   const original=structuredClone(f.saved[0][0]);
   assert.equal(original.destinations[0].protocol,'iec104Server');
-  assert.deepEqual(original.mappings.map(m=>[m.sourcePointId,m.iec104Address.ioa,m.iec104Address.typeId]),[['p0001',101,30],['p0002',102,36]]);
+  assert.deepEqual(original.mappings.map(m=>[m.sourcePointId,m.iec104Address.ioa,m.iec104Address.typeId]),[['p0001',101,1],['p0002',102,13]]);
   assert.equal(original.destinations[0].iec104Server.commonAddress,5);
   f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:original});
   await generateQuickForwarding(context,{...settings104,port:2405},candidates.reverse(),()=>f.client);

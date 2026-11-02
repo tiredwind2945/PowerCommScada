@@ -167,8 +167,8 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
                 const auto address=mapping.value("iec104Address").toObject();const auto type=address.value("typeId").toInt(),ioa=address.value("ioa").toInt();
                 // The locked external Framework version has real CP56 support
                 // for 30/36. A configured 31/35 must not produce false success.
-                if(type!=30&&type!=36)return QStringLiteral("MODEL_FORWARD_OUTPUT_UNSUPPORTED");
-                if(ioa<1||ioa>0xffffff||(type==30&&derived.valueType!=ValueType::Boolean)||(type==36&&(derived.kind!=PointKind::Measurement||derived.valueType!=ValueType::Real)))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");
+                if(type!=1&&type!=13&&type!=30&&type!=36)return QStringLiteral("MODEL_FORWARD_OUTPUT_UNSUPPORTED");
+                if(ioa<1||ioa>0xffffff||((type==1||type==30)&&derived.valueType!=ValueType::Boolean)||((type==13||type==36)&&(derived.kind!=PointKind::Measurement||derived.valueType!=ValueType::Real)))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");
                 output.address=Iec104Address{quint32(ioa),quint8(type)};
             }else if(protocol==u"modbusTcpServer"){
                 const auto a=mapping.value("modbusAddress").toObject();ModbusAddress address;address.unitId=quint8(a.value("unitId").toInt());address.offset=quint16(a.value("offset").toInt());address.registerCount=quint16(a.value("registerCount").toInt());

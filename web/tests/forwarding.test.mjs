@@ -168,3 +168,14 @@ test('unavailable session storage prevents sending a new write and equipment ref
   store.setItem('powercomm.equipment.pending:' + JSON.stringify([context.actorUserId, context.projectId, context.revisionId]), JSON.stringify({...context, operationId: 'equipment-operation'}));
   assert.equal(readPendingForwardingOperation(context, store), null);
 });
+
+test('untimed 104 input defaults to untimed output while CP56 sources retain timestamps', () => {
+  for (const [inputType, type, expected] of [[1,'single_point',1],[13,'analog',13],[30,'single_point',30],[36,'analog',36]]) {
+    const cfg=fixture('iec104Server'), d=cfg.destinations[0];
+    cfg.mappings=[createMapping(d,{...point,type,inputs:[{...point.inputs[0],typeId:inputType}]})];
+    assert.equal(cfg.mappings[0].iec104Address.typeId,expected);
+    assert.equal(cfg.mappings[0].enabled,true);
+    assert.deepEqual(validateConfiguration(cfg),[]);
+    if(type==='analog') {cfg.mappings[0].operation='scaleOffset';cfg.mappings[0].scale=2;assert.deepEqual(validateConfiguration(cfg),[]);}
+  }
+});

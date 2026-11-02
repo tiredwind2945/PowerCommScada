@@ -322,6 +322,8 @@
         "typeId": {
           "type": "integer",
           "enum": [
+            1,
+            13,
             30,
             31,
             35,

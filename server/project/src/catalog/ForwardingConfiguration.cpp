@@ -48,8 +48,8 @@ bool validateAddress(const ForwardingMapping&m,const ForwardingDestination&d,QSt
         return fail(error,QStringLiteral("映射必须有且仅有一个类型化输出地址"));
     if(d.protocol==ForwardingProtocol::Iec104Server){
         if(!m.iec104Address)return fail(error,QStringLiteral("IEC104去向地址类型不匹配"));const auto&a=*m.iec104Address;
-        const bool compatible=(m.expectedPointType==LogicalPointType::SinglePoint&&a.typeId==30)||(m.expectedPointType==LogicalPointType::DoublePoint&&a.typeId==31)||(m.expectedPointType==LogicalPointType::Analog&&(a.typeId==35||a.typeId==36));
-        if(a.ioa==0||a.ioa>0xffffff||!compatible||(m.operation==ForwardingOperation::ScaleOffset&&a.typeId!=36))return fail(error,QStringLiteral("IEC104输出只支持相容的CP56数据ASDU30/31/35/36，IOA从1开始"));
+        const bool compatible=(m.expectedPointType==LogicalPointType::SinglePoint&&(a.typeId==1||a.typeId==30))||(m.expectedPointType==LogicalPointType::DoublePoint&&a.typeId==31)||(m.expectedPointType==LogicalPointType::Analog&&(a.typeId==13||a.typeId==35||a.typeId==36));
+        if(a.ioa==0||a.ioa>0xffffff||!compatible||(m.operation==ForwardingOperation::ScaleOffset&&a.typeId!=13&&a.typeId!=36))return fail(error,QStringLiteral("IEC104输出需使用相容的ASDU1/13/30/31/35/36，IOA从1开始；带时标类型需要有效源时标"));
     }else if(d.protocol==ForwardingProtocol::ModbusTcpServer){
         if(!m.modbusAddress)return fail(error,QStringLiteral("Modbus去向地址类型不匹配"));const auto&a=*m.modbusAddress;
         const bool bits=a.table==ForwardingModbusTable::Coil||a.table==ForwardingModbusTable::DiscreteInput;
@@ -212,7 +212,7 @@ bool validateForwardingSourcePoint(const ForwardingMapping&m,const LogicalPoint&
         if(p.type!=LogicalPointType::Analog)continue;
         if(!realInput(i.typeId)&&!integerInput(i.typeId))return fail(error,QStringLiteral("模拟量输入源类型无效"));
         if(m.operation==ForwardingOperation::ScaleOffset&&!realInput(i.typeId))return fail(error,QStringLiteral("整数模拟量禁止转换为double执行线性变换"));
-        if(m.iec104Address&&((m.iec104Address->typeId==35&&!integerInput(i.typeId))||(m.iec104Address->typeId==36&&!realInput(i.typeId))))return fail(error,QStringLiteral("IEC104输出整数/实数类型族与输入不同"));
+        if(m.iec104Address&&((m.iec104Address->typeId==35&&!integerInput(i.typeId))||((m.iec104Address->typeId==13||m.iec104Address->typeId==36)&&!realInput(i.typeId))))return fail(error,QStringLiteral("IEC104输出整数/实数类型族与输入不同"));
         if(m.modbusAddress&&((m.modbusAddress->valueEncoding==ForwardingModbusEncoding::Float64&&!realInput(i.typeId))||(m.modbusAddress->valueEncoding!=ForwardingModbusEncoding::Float64&&!integerInput(i.typeId))))return fail(error,QStringLiteral("Modbus输出整数/实数类型族与输入不同"));
     }return true;
 }

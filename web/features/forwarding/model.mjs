@@ -26,7 +26,10 @@ export function createDestination(protocol = 'iec104Server', nodeId = '') {
 
 export function createMapping(destination, point, index = 0) {
   const integerAnalog = point.type === 'analog' && (point.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId));
-  const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? 30 : point.type === 'double_point' ? 31 : integerAnalog ? 35 : 36}} :
+  const inputType = point.inputs?.find(input => input.enabled)?.typeId;
+  // Untimed inputs must not acquire a fabricated CP56 source timestamp.
+  const untimed = [1, 9, 13, 21].includes(inputType);
+  const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? (untimed ? 1 : 30) : point.type === 'double_point' ? 31 : integerAnalog ? 35 : (untimed ? 13 : 36)}} :
     destination.protocol === 'modbusTcpServer' ? {modbusAddress: {unitId: destination.modbusTcpServer.defaultUnitId, table: point.type === 'single_point' ? 'discreteInput' : 'inputRegister', offset: index * 4, valueEncoding: point.type === 'single_point' ? 'boolean' : point.type === 'double_point' ? 'uint16' : integerAnalog ? 'int16' : 'float64', registerCount: point.type === 'single_point' || point.type === 'double_point' || integerAnalog ? 1 : 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}} :
       {udpAddress: {key: point.id, ...(destination.udpSender?.payloadProfileId === 'ev8000.point.v1' ? {monitorIndex: 0} : {})}};
   const mapping = {mappingId: newStableId('mapping'), destinationId: destination.destinationId, sourcePointId: point.id, expectedPointType: point.type, enabled: true, operation: 'direct', scale: 1, offset: 0, ...address};
@@ -36,7 +39,7 @@ export function createMapping(destination, point, index = 0) {
 }
 
 export function mappingCanRun(mapping, destination) {
-  return destination.protocol !== 'iec104Server' || [30, 36].includes(mapping.iec104Address?.typeId);
+  return destination.protocol !== 'iec104Server' || [1, 13, 30, 36].includes(mapping.iec104Address?.typeId);
 }
 export function configurationRuntimeIssues(value) {
   const issues = [];
@@ -105,8 +108,8 @@ export function validateConfiguration(value) {
     if (mapping.operation === 'boolInvert' && mapping.expectedPointType !== 'single_point' || mapping.operation === 'scaleOffset' && mapping.expectedPointType !== 'analog' || mapping.operation !== 'scaleOffset' && (mapping.scale !== 1 || mapping.offset !== 0)) errors.push('转换必须符合源点类型；直接映射与单点取反保持比例 1、偏移 0。');
     const address = mapping[addressKey];
     if (destination.protocol === 'iec104Server') {
-      const types = mapping.expectedPointType === 'single_point' ? [30] : mapping.expectedPointType === 'double_point' ? [31] : [35, 36];
-      if (!exact(address, ['ioa', 'typeId']) || !integer(address.ioa, 1, 16777215) || !types.includes(address.typeId) || mapping.operation === 'scaleOffset' && address.typeId !== 36) errors.push('IEC 104 输出必须使用匹配源语义的 CP56 时标类型，IOA 从 1 开始。');
+      const types = mapping.expectedPointType === 'single_point' ? [1, 30] : mapping.expectedPointType === 'double_point' ? [31] : [13, 35, 36];
+      if (!exact(address, ['ioa', 'typeId']) || !integer(address.ioa, 1, 16777215) || !types.includes(address.typeId) || mapping.operation === 'scaleOffset' && ![13,36].includes(address.typeId)) errors.push('IEC 104 输出必须匹配源语义，带时标类型需要有效源时标，IOA 从 1 开始。');
       else { const key = `${destination.destinationId}/ioa/${address.ioa}`; if (addresses.has(key)) errors.push('同目标 IEC 104 输出 IOA 重复。'); addresses.set(key, mapping.mappingId); }
     } else if (destination.protocol === 'modbusTcpServer') {
       const widths = {boolean: 1, uint16: 1, int16: 1, uint32: 2, int32: 2, float64: 4};

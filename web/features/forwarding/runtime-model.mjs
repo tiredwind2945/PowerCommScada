@@ -17,3 +17,11 @@ export function validateRuntime(body, projectId, revisionId) {
   }
   return body;
 }
+
+// Keep process state separate from evidence that no output has been accepted.
+export function outputDisplayState(row) {
+  if (!row || row.state !== 'running') return row?.state;
+  const failed = BigInt(row.udp?.rejectedRequests ?? row.failedRequests ?? '0');
+  const sent = BigInt(row.udp?.sentDatagrams ?? row.submittedRequests ?? '0');
+  return failed > 0n && sent === 0n ? 'outputBlocked' : row.state;
+}

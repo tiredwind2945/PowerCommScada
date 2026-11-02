@@ -32,7 +32,7 @@ export function importForwardingCsv({configuration, destinationId, points, text,
     if (!sourceEligibility(point, destination.nodeId).eligible) throw Error(`第 ${row} 行的源点不属于所选节点或来源不可用。`);
     const mapping = createMapping(destination, point);
     if (destination.protocol === 'iec104Server') {
-      if (!/^[1-9][0-9]*$/.test(address) || !/^(30|36)$/.test(type) || Number(address)>16777215 || mapping.iec104Address.typeId !== Number(type)) throw Error(`第 ${row} 行的 IOA 或类型与源点和当前执行器不匹配。`);
+      if (!/^[1-9][0-9]*$/.test(address) || !/^(1|13|30|36)$/.test(type) || Number(address)>16777215 || !([1,30].includes(mapping.iec104Address.typeId) ? [1,30] : [13,36].includes(mapping.iec104Address.typeId) ? [13,36] : []).includes(Number(type))) throw Error(`第 ${row} 行的 IOA 或类型与源点和当前执行器不匹配。`);
       mapping.iec104Address = {ioa:Number(address),typeId:Number(type)};
     } else {
       if (!address || address.length>128) throw Error(`第 ${row} 行的 UDP 输出键无效。`);

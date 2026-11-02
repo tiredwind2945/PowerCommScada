@@ -6,14 +6,14 @@ import {channelDisplayName} from '../data/directory-labels.mjs';
 import React, {useEffect, useId, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {createScadaRequester} from '../../shared/http/scada-http.mjs';
-import {validateRuntime} from './runtime-model.mjs';
+import {validateRuntime, outputDisplayState} from './runtime-model.mjs';
 import './runtime-status.css';
-const states = {running:'运行中',connecting:'连接中',initializing:'初始化中',starting:'启动中',disconnected:'连接中断',error:'异常',stopped:'已停止',stopping:'停止中',unavailable:'无法观测'};
+const states = {outputBlocked:'输出受阻',running:'运行中',connecting:'连接中',initializing:'初始化中',starting:'启动中',disconnected:'连接中断',error:'异常',stopped:'已停止',stopping:'停止中',unavailable:'无法观测'};
 const displayTime = time => time ? new Date(time).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '暂无';
 const fullTime = time => time ? new Date(time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) + ' UTC+8' : '尚无记录';
 const count = value => {try {return BigInt(value).toLocaleString('en-US');} catch {return '—';}};
 function Status({fresh, state, disabled = false}) {
-  const tone = disabled ? 'neutral' : !fresh ? 'waiting' : state === 'running' ? 'good' : ['error','disconnected'].includes(state) ? 'bad' : 'waiting';
+  const tone = disabled ? 'neutral' : !fresh ? 'waiting' : state === 'running' ? 'good' : ['error','disconnected','outputBlocked'].includes(state) ? 'bad' : 'waiting';
   return <span className="pc-runtime-badge" data-tone={tone}>{disabled ? '配置停用' : !fresh ? '待核验' : states[state] || '状态未知'}</span>;
 }
 function Metric({label, value, unit, warning = false}) {
@@ -87,20 +87,20 @@ export function RuntimeStatus({projectId, channels = [], visible, onSessionExpir
             <header><span className="pc-runtime-icon"><Icon name="upload" size={20}/></span><h3>转发输出</h3><span className="pc-runtime-direction">接收端装置</span></header>
             {multi ? <RuntimeChannelList selectedTarget={selectedTarget} onSelect={onPoints} onDetails={setSelected} rows={node.outputs.map(output=>{
               const d=destinations.find(v=>v.destinationId===output.destinationId),row=o.runtimeStatistics.find(v=>v.channelId===output.channelId),p=d?.[d.protocol],time=row?.udp?.lastSendTime??row?.lastSubmitTime;
-              return {target:{projectId,revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name||'转发目标',pointIds:state.config.configuration.mappings.filter(m=>m.destinationId===output.destinationId).map(m=>m.sourcePointId)},address:p?`${p.remoteAddress||p.listenAddress}:${p.remotePort||p.port}`:'地址待核验',status:<Status fresh={fresh&&!!row} state={row?.state} disabled={d?.enabled===false}/>,countLabel:row?.udp?'本机已发送 · 数据报':'已提交请求 · 次',count:count(row?.udp?.sentDatagrams??row?.submittedRequests),timeLabel:row?.udp?'最近发送':'最近提交',time:displayTime(time),fullTime:fullTime(time)};
+              return {target:{projectId,revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name||'转发目标',pointIds:state.config.configuration.mappings.filter(m=>m.destinationId===output.destinationId).map(m=>m.sourcePointId)},address:p?`${p.remoteAddress||p.listenAddress}:${p.remotePort||p.port}`:'地址待核验',status:<Status fresh={fresh&&!!row} state={outputDisplayState(row)} disabled={d?.enabled===false}/>,countLabel:row?.udp?'本机已发送 · 数据报':`已提交请求 · 次（累计失败 ${count(row?.failedRequests)}）`,count:count(row?.udp?.sentDatagrams??row?.submittedRequests),timeLabel:row?.udp?'最近发送':'最近提交',time:displayTime(time),fullTime:fullTime(time)};
             })}/> : node.outputs.map(output => {
               const d=destinations.find(v=>v.destinationId===output.destinationId),row=o.runtimeStatistics.find(v=>v.channelId===output.channelId),p=d?.[d.protocol];
               return <div className="pc-runtime-channel" key={output.destinationId}>
-                <div className="pc-runtime-channel-heading"><button className="pc-runtime-open" type="button" title="查看转发目标排障详情" onClick={()=>setSelected({projectId,revisionId:state.result.revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name})}>{d?.name||'转发目标'}<small>{p?.remoteAddress||p?.listenAddress}:{p?.remotePort||p?.port}</small><Icon name="chevron" size={12}/></button><Status fresh={fresh&&!!row} state={row?.state} disabled={d?.enabled===false}/></div>
+                <div className="pc-runtime-channel-heading"><button className="pc-runtime-open" type="button" title="查看转发目标排障详情" onClick={()=>setSelected({projectId,revisionId:state.result.revisionId,nodeId:node.nodeId,channelId:output.channelId,destinationId:output.destinationId,name:d?.name})}>{d?.name||'转发目标'}<small>{p?.remoteAddress||p?.listenAddress}:{p?.remotePort||p?.port}</small><Icon name="chevron" size={12}/></button><Status fresh={fresh&&!!row} state={outputDisplayState(row)} disabled={d?.enabled===false}/></div>
                 {row ? <><div className="pc-runtime-metrics"><Metric label={row.udp?'本机已发送':'已提交请求'} value={row.udp?.sentDatagrams??row.submittedRequests} unit={row.udp?'数据报':'次'}/><div className="pc-runtime-time"><span>最近{row.udp?'发送':'提交'}</span><time title={fullTime(row.udp?.lastSendTime??row.lastSubmitTime)}>{displayTime(row.udp?.lastSendTime??row.lastSubmitTime)}</time></div></div>
-                {!row.udp&&<div className="pc-runtime-output-foot"><span>排队 {count(row.queuedRequests)} 次</span></div>}</> : <p className="pc-runtime-empty">暂无发送观测</p>}
+                {!row.udp&&<div className="pc-runtime-output-foot"><span>排队 {count(row.queuedRequests)} 次</span><span>累计失败 {count(row.failedRequests)} 次</span></div>}</> : <p className="pc-runtime-empty">暂无发送观测</p>}
               </div>;
             })}
             {!node.outputs.length && <p className="pc-runtime-empty">此节点没有转发目标</p>}
           </article>
         </div>
         <div className="pc-runtime-footnote">
-          <p><Icon name="info" size={15}/>UDP 无接收确认，本机发送成功不代表远端收到。</p>
+          {node.outputs.some(output=>destinations.find(d=>d.destinationId===output.destinationId)?.protocol==='udpSender')&&<p><Icon name="info" size={15}/>UDP 无接收确认，本机发送成功不代表远端收到。</p>}
           <details><summary>版本与统计说明</summary><dl><dt>节点</dt><dd>{node.nodeId}</dd><dt>已发布版本</dt><dd>{state.result.revisionId}</dd></dl><p>统计自本次运行装载起累计；端点拒绝包括质量、类型、时标和发送错误，未到达端点的过滤不计入。{!fresh&&'当前数字为上次观测，请勿作为实时状态。'}</p></details>
         </div>
       </div>;
