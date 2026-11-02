@@ -128,8 +128,8 @@ function BusinessIcon({kind}) {
 
 export function WorkspaceSelector({workspaces, onSelect, business, modules = []}) {
   const items = workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath}));
-  const quickSetup = ['forward', 'auxiliary'].includes(business) && modules.includes('configuration')
-    ? workspaces.find(item => item.id === 'engineering') : null;
+  const quickSetup = ['forward', 'auxiliary', 'central'].includes(business) && modules.includes('configuration')
+    ? workspaces.find(item => item.id === 'engineering' && item.entryPath === '/engineering') : null;
   return <div className={workspaces.length ? 'pc-workspace-layout' : ''}>
     {!!workspaces.length && <WorkspaceNavigation id="workspace-list" items={items} modules={[]} path="/workspaces" business={business}
       onNavigate={path => {const item = workspaces.find(workspace => workspace.entryPath === path); if (item) onSelect(item);}}/>}

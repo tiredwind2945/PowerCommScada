@@ -32,14 +32,15 @@ test('business routing never creates capabilities or accepts unselected deep lin
 });
 test('quick setup defaults only for supported businesses with both workspace and module', () => {
   const context={modules,workspaces:[workspace('ops'),workspace('engineering'),workspace('diagnostics')]};
-  for(const business of ['forward','auxiliary']) {
+  for(const business of ['forward','auxiliary','central']) {
     const selected=quickSetupWorkspace(registry,context,business);
     assert.equal(selected.id,'engineering');
     assert.equal(resolveRoute({registry,session,context,path:selected.entryPath,selectedWorkspaceId:selected.id}).workspace,'engineering');
   }
-  assert.equal(quickSetupWorkspace(registry,context,'central'),null);
   assert.equal(quickSetupWorkspace(registry,{...context,modules:['monitoring']},'forward'),null);
+  assert.equal(quickSetupWorkspace(registry,{...context,modules:['monitoring']},'central'),null);
   assert.equal(quickSetupWorkspace(registry,{...context,workspaces:[workspace('ops')]},'auxiliary'),null);
+  assert.equal(quickSetupWorkspace(registry,{...context,workspaces:[workspace('ops')]},'central'),null);
   assert.equal(quickSetupWorkspace({hostKind:'forwardLocal'},context,'forward'),null);
 });
 test('SCADA collection presentation excludes screens, controls and auxiliary modules without mutating grants', () => {

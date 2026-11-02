@@ -35,6 +35,13 @@ test('publication permission denial leaves configuration editing available and o
  assert.match(html,/<button type="button">重新核验发布权限<\/button>/);
  assert.match(html,/disabled=""[^>]*>发布/);
 });
+test('central setup explains the shared draft workflow without a second business selection',()=>{
+ const html=render(ProjectSetup,{context:{business:'central',visible:true,project:{projectId:'p',name:'集控工程',status:'pending_activation'}}});
+ assert.match(html,/配置采集、转发和一次接线图/);
+ assert.match(html,/各部分使用当前工程的同一草稿/);
+ assert.match(html,/画面和转发修改需要先保存/);
+ assert.doesNotMatch(html,/选择业务类型|更换业务类型/);
+});
 test('legacy unspecified business retains selection while forward published overview excludes auxiliary modules',()=>{
  const html=render(ProjectSetup,{context:{visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});
  assert.match(html,/选择业务类型/);assert.match(html,/辅控系统/);

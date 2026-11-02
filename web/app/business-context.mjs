@@ -18,7 +18,7 @@ export function businessAvailable(context, business) {
 // A business entry can default to engineering only when the server actually
 // granted both the workspace and its configuration module.
 export function quickSetupWorkspace(registry, context, business) {
-  if (registry.hostKind !== 'scada' || !['forward', 'auxiliary'].includes(business)
+  if (registry.hostKind !== 'scada' || !['forward', 'auxiliary', 'central'].includes(business)
       || !businessAvailable(context, business) || !context.modules.includes('configuration')) return null;
   return context.workspaces.find(item => item.id === 'engineering' && item.entryPath === '/engineering') || null;
 }

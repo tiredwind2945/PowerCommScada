@@ -761,7 +761,6 @@ async function main() {
     }
     if (process.env.POWERCOMMSCADA_LOOP_SCREENS === "1") {
       await page.locator("#ops-tab-screen").click();
-      await page.getByLabel("画面工程 ID", {exact: true}).fill("default-project");
       await clickApi('#screen-runtime-root [aria-label="读取已发布画面"]', "/api/v1/screens/published", "GET");
       const waitingScreen = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/screens/published" && new URL(response.url()).searchParams.get("screenId") === "loop-screen");
       await page.getByLabel("已发布画面", {exact: true}).selectOption("loop-screen");

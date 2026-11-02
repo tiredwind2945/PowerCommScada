@@ -376,6 +376,7 @@ function renderEngineering() {
   };
   ui?.updateProjectSetup?.({
     business:callbacks.context?.business, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
+    canOpenForwarding:activeModules.has('forwarding'), canOpenScreens:activeModules.has('screens'),
     singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
     publicationPhase:data.flow.phase, publicationDenied:!!data.flow.publishDenied,
     onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
@@ -2807,7 +2808,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
       // The business entry opens setup, including when the chosen project
       // already has an active revision. ProjectSetup still requires an
       // explicit draft before editing an active project.
-      if (nextPath === '/engineering' && ['forward', 'auxiliary'].includes(next.context?.business)
+      if (nextPath === '/engineering' && ['forward', 'auxiliary', 'central'].includes(next.context?.business)
           && nextModules.has('configuration')) {
         state.engineering.view = 'setup';
         state.engineering.browsingPublished = false;

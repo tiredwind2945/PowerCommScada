@@ -20,6 +20,10 @@
 /* State presets are a subpage of the single-page engineering workspace. */
 .state-defaults-page{min-width:0}
 .state-defaults-page>.ps-card+.ps-card{margin-top:16px}
+.ps-central-guide{margin-bottom:16px;background:#f6f9fe;border-color:#d6e3f5}
+.ps-central-guide h2{margin-bottom:8px}
+.ps-central-guide p,.ps-central-preview-note{margin:6px 0;color:#526984;font-size:13px;line-height:1.7}
+.ps-preview-bar>div{flex-wrap:wrap}
 .state-defaults-page>.ps-card>p{color:#60748c;font-size:13px;line-height:1.7}
 .state-defaults-page .ps-card h2{margin-bottom:10px}
 .state-defaults-page .ps-map-table{max-width:100%;min-width:0;border:1px solid #e1e8f1;border-radius:8px;overflow-x:auto}

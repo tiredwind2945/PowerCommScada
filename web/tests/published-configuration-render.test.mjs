@@ -11,10 +11,10 @@ import {build} from 'esbuild';
 import {publishedFixture} from './fixtures/published-configuration.mjs';
 import {validatePublishedConfiguration} from '../features/project/published-client.mjs';
 const require = createRequire(import.meta.url), temporary = await mkdtemp(join(tmpdir(), 'powercomm-published-render-'));
-let PublishedConfigurationContent;
+let PublishedConfiguration, PublishedConfigurationContent;
 try {
   const compiled = await build({entryPoints: [new URL('../workspaces/engineering/PublishedConfiguration.jsx', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg': 'dataurl'}, plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-  const file = join(temporary, 'published.mjs');await writeFile(file, compiled.outputFiles[0].text);({PublishedConfigurationContent} = await import(pathToFileURL(file).href));
+  const file = join(temporary, 'published.mjs');await writeFile(file, compiled.outputFiles[0].text);({PublishedConfiguration, PublishedConfigurationContent} = await import(pathToFileURL(file).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = section => renderToStaticMarkup(React.createElement(PublishedConfigurationContent, {data: validatePublishedConfiguration(publishedFixture(), 'project-1', 'published-1'), section}));
 test('published overview offers browsing without initialization, upload, saving or control actions', () => {
@@ -29,4 +29,13 @@ test('read-only acquisition shows stored connection and input addresses without 
 test('read-only equipment uses the same stable point and slot without a second binding editor', () => {
   const html = render('equipment');assert.match(html, /门开启/);assert.match(html, /point-1/);assert.match(html, /已发布设备点位绑定/);
   assert.doesNotMatch(html, /绑定逻辑点<select|保存|移除槽|解除绑定|当前有效/);
+});
+test('central published configuration opens equipment without auxiliary-only labels', () => {
+  const data = validatePublishedConfiguration(publishedFixture(), 'project-1', 'published-1');
+  const overview = renderToStaticMarkup(React.createElement(PublishedConfigurationContent, {data, business: 'central'}));
+  assert.match(overview, /查看站点与设备/);assert.doesNotMatch(overview, /辅控模块/);
+  const auxiliary = renderToStaticMarkup(React.createElement(PublishedConfigurationContent, {data, business: 'auxiliary'}));
+  assert.match(auxiliary, /辅控模块/);
+  const page = renderToStaticMarkup(React.createElement(PublishedConfiguration, {context: {visible: true, section: 'equipment', business: 'central', project: {projectId: 'project-1', activeRevisionId: 'published-1'}}}));
+  assert.match(page, /<h1>站点与设备<\/h1>/);
 });
