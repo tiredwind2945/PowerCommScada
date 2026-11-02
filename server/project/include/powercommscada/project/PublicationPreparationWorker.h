@@ -123,7 +123,7 @@ public:
         integration::forward_::ForwardWelcome admittedSession,
         QSet<QString> capabilities, integration::forward_::ConfigState observation,
         QDateTime observedAtUtc);
-    PublicationTaskLookupSubmission submitFind(QString publicationId);
+    PublicationTaskLookupSubmission submitFind(QString publicationId, QString projectId = {});
     PublicationSourceSubmission submitPublicationSource(
         QString projectId, QString revisionId, QString nodeId);
     bool stop(QString *error = nullptr);

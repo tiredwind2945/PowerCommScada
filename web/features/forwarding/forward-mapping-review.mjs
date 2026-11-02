@@ -3,29 +3,31 @@ import {createScadaChannelClient} from '../channels/scada-client.mjs';
 import {createForwardingClient} from './client.mjs';
 import {sendModeLabels} from './model.mjs';
 
+const configurationIssue = message => Object.assign(new Error(message), {configurationIssue:true});
+
 export async function readMappingReview(context, revisionRowVersion, signal, fetcher) {
   const client = createForwardingClient(context, fetcher);
   const saved = await client.draft(signal);
-  if (saved.revisionRowVersion !== revisionRowVersion) throw Error('映射与当前草稿版本不一致，请重新检查。');
+  if (saved.revisionRowVersion !== revisionRowVersion) throw configurationIssue('映射与当前草稿版本不一致，请重新检查。');
   const channels=[];let channelCursor='';const channelClient=createScadaChannelClient(context,fetcher);
   do {
     const page=await channelClient.list(context.revisionId,channelCursor,signal);
-    if(page.revisionRowVersion!==revisionRowVersion)throw Error('采集通道版本已变化，请重新检查。');
-    channels.push(...page.channels);if(channels.length>256)throw Error('通道超过完整核对上限。');channelCursor=page.nextAfterChannelId;
+    if(page.revisionRowVersion!==revisionRowVersion)throw configurationIssue('采集通道版本已变化，请重新检查。');
+    channels.push(...page.channels);if(channels.length>256)throw configurationIssue('通道超过完整核对上限。');channelCursor=page.nextAfterChannelId;
   }while(channelCursor);
   let cursor = ''; const points = [];
   do {
     const page = await client.sources({afterPointId: cursor, limit: 128}, signal);
-    if (page.revisionRowVersion !== revisionRowVersion) throw Error('读取期间配置已变化，请重新检查。');
+    if (page.revisionRowVersion !== revisionRowVersion) throw configurationIssue('读取期间配置已变化，请重新检查。');
     points.push(...page.points);
-    if (points.length > 2048) throw Error('完整映射核对超过 2048 点上限。');
+    if (points.length > 2048) throw configurationIssue('完整映射核对超过 2048 点上限。');
     cursor = page.nextAfterPointId;
   } while (cursor);
   let published=null,comparisonAvailable=true;
   try{published=await client.published(signal);}catch(error){if(error.status===401||signal?.aborted)throw error;if(error.status!==404)comparisonAvailable=false;}
   // Re-read the CAS at the end: never combine pages from an earlier draft with a newer mapping.
   const latest = await client.draft(signal);
-  if (latest.revisionRowVersion !== revisionRowVersion || latest.contentSha256 !== saved.contentSha256) throw Error('读取期间映射已变化，请重新检查。');
+  if (latest.revisionRowVersion !== revisionRowVersion || latest.contentSha256 !== saved.contentSha256) throw configurationIssue('读取期间映射已变化，请重新检查。');
   return {projectId: context.projectId, revisionId: context.revisionId, revisionRowVersion,
     configurationRowVersion: saved.configurationRowVersion, contentSha256: saved.contentSha256,
     published,comparisonAvailable,configuration: saved.configuration, points: sortDraftPointRows(points.map(point=>({point}))).map(row=>row.point), channels};

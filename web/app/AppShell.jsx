@@ -252,10 +252,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     const active = createContextRevalidator({client, scope, getSession: () => stateRef.current.session,
       getContext: () => stateRef.current.context, onUnauthorized: expire,
       onError: () => setContextNotice('暂时无法重新核验工作区权限；所有操作仍由服务端逐次检查。'),
-      onChange: async context => {
+      onChange: async (context, isCurrent) => {
         const session = registry.authKind === 'sessionCookie' ? await client.restore() : stateRef.current.session;
+        if (!isCurrent()) return;
         scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
         setState(current => ({...current, session, context}));
+        setAuthorityPaused(false);
         setContextNotice('授权上下文已变化，正在使用当前可用的工作区。');
         router.current?.navigate('/workspaces', {replace: true, force: true});
       }});
@@ -351,6 +353,18 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       else setState(current => ({...current, busy: false, message: error.message || '修改密码失败。'}));
     }
   };
+  const [authorityChecking, setAuthorityChecking] = useState(false);
+  const resumeAuthority = async () => {
+    if (authorityChecking) return;
+    const generation = scope.generation;
+    setAuthorityChecking(true);
+    try {
+      const verified = await revalidator.current?.refresh();
+      if (verified && scope.current(generation)) {
+        scope.advance(); setContextNotice(''); setAuthorityPaused(false);
+      }
+    } finally {setAuthorityChecking(false);}
+  };
   const refreshAuthorizationContext = useCallback(() => revalidator.current?.refresh(), []);
   const requestGeneration = scope.generation;
   const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness,
@@ -389,7 +403,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{if(to===path || navigate(to)!==false) setMaintenanceTab(key === 'engineering' ? 'point' : key);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" onClick={()=>{scope.advance();setAuthorityPaused(false);refreshAuthorizationContext();}}>重新核验并读取</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{if(to===path || navigate(to)!==false) setMaintenanceTab(key === 'engineering' ? 'point' : key);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

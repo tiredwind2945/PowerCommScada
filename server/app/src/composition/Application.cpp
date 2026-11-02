@@ -1462,6 +1462,9 @@ void Application::registerRoutes()
                 if (!m_publicationDispatch)
                     return QtFuture::makeReadyValueFuture(PublicationDispatchStartResult::Unavailable);
                 return m_publicationDispatch->reconcile(std::move(task), std::move(rawSessionToken));
+            }, [this](QString projectId, QString nodeId) {
+                if (!m_publicationDispatch) return QtFuture::makeReadyValueFuture(false);
+                return m_publicationDispatch->nodeOnline(std::move(projectId), std::move(nodeId));
             });
         m_historyQueryHttpApi = std::make_unique<HistoryQueryHttpApi>(
             *m_authentication,

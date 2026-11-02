@@ -124,12 +124,38 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     requireValid(task.publicationId === publicationId && validId(task.revisionId) && validId(task.nodeId));
     return taskValid(task, {publicationId, revisionId: task.revisionId, nodeId: task.nodeId});
   }
-  async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64, reviewForwarding = false}) {
+  async function currentTask() {
+    let task;
+    try {task = await get('/api/v1/publication-tasks', {});}
+    catch (error) {if (error.status === 404 && error.code === 'PUBLICATION_TASK_NOT_FOUND') return null; throw error;}
+    requireValid(validId(task.publicationId) && validId(task.revisionId) && validId(task.nodeId));
+    return taskValid(task, task);
+  }
+  async function restoreTask(cached) {
+    const task = await currentTask();
+    if (task || !cached?.publicationId) return task;
+    // A replacement database can reuse the origin, user and default project ID.
+    // Only a fresh, authorized empty-project read may retire that browser hint.
+    // Missing tasks alone must not release an unresolved dispatch in an existing project.
+    const drafts = await listDrafts();
+    requireValid(drafts.projectRowVersion === '1' && drafts.activeRevisionId === null
+      && drafts.drafts.length === 0 && drafts.nextBeforeRevisionNumber === null);
+    // Another session may have prepared a task while we checked the empty project.
+    return currentTask();
+  }
+  async function reviewExisting(publicationId, {projectStatus, expectedActiveRevisionId, reviewForwarding = false}) {
+    const task = await queryById(publicationId);
+    if (task.status !== 'pending_authorization') throw new EngineeringFlowError('原任务状态已变化，请先查询原任务进度。', 409);
+    const target = await targets(task.revisionId);
+    return prepare({...target, revisionId:task.revisionId, nodeId:task.nodeId, projectStatus,
+      expectedActiveRevisionId, reviewForwarding, existingTask:task});
+  }
+  async function prepare({revisionId, nodeId, channels, revisionRowVersion, projectStatus, expectedActiveRevisionId, runtimeModelBase64, reviewForwarding = false, existingTask = null}) {
     requireValid(validId(revisionId) && validId(nodeId) && Array.isArray(channels) && validVersion(revisionRowVersion)
       && validBase(expectedActiveRevisionId));
     const nodeChannels = channels.filter(channel => channel.nodeId === nodeId);
     if (!nodeChannels.length) throw new EngineeringFlowError('此编辑版本没有属于该节点的通道。', 422);
-    if (!runtimeModelBase64 && nodeChannels.some(channel => channel.protocolId !== 'iec104'))
+    if (!existingTask && !runtimeModelBase64 && nodeChannels.some(channel => channel.protocolId !== 'iec104'))
       throw new EngineeringFlowError('此节点包含高级协议，请在高级详情中选择完整运行模型后检查。', 422);
     const mappingReview = reviewForwarding ? await readMappingReview({projectId, revisionId, csrfToken}, revisionRowVersion, undefined, fetchImpl) : null;
     current();
@@ -139,6 +165,9 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       && (artifact.artifactRowVersion === '0' || validVersion(artifact.artifactRowVersion)) && typeof artifact.artifactCurrent === 'boolean');
     if (artifact.revisionRowVersion !== revisionRowVersion) throw new EngineeringFlowError('配置已变化，请重新检查。', 409);
     let artifactRowVersion = artifact.artifactRowVersion;
+    if (existingTask && (!artifact.artifactCurrent || runtimeModelBase64
+        || existingTask.sourceRowVersion !== revisionRowVersion || existingTask.artifactRowVersion !== artifactRowVersion))
+      throw new EngineeringFlowError('原任务的配置来源已变化，请重新检查当前草稿并确认新的发布任务；原任务不会下发。', 409, {stalePending:true});
     if (!artifact.artifactCurrent || runtimeModelBase64) {
       const saved = await post('/api/v1/draft-artifacts', {revisionId, nodeId, expectedRevisionRowVersion: revisionRowVersion,
         expectedArtifactRowVersion: artifactRowVersion, ...(runtimeModelBase64 ? {runtimeModelBase64} : {})});
@@ -151,13 +180,22 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       && source.artifactRowVersion === artifactRowVersion && typeof source.activationRequired === 'boolean'
       && source.activationRequired === (projectStatus === 'pending_activation')
       && (source.activationRequired ? source.expectedActualRevision === null : validId(source.expectedActualRevision)));
+    requireValid(source.nodeOnline === undefined || typeof source.nodeOnline === 'boolean');
+    if (source.nodeOnline === false) throw new EngineeringFlowError(
+      `执行节点 ${nodeId} 离线，暂不能发布。请启动该节点的采集转发服务，并恢复与平台的连接，再点击“重新检查节点连接”。已保存的配置无需重做。`,
+      409, {code:'PUBLICATION_NODE_OFFLINE'});
     if (source.expectedActualRevision !== expectedActiveRevisionId)
       throw new EngineeringFlowError('工程已发布版本已变化，请重新读取工程并检查配置。', 409);
-    const publicationId = makeId('publish'); requireValid(validId(publicationId));
+    const publicationId = existingTask?.publicationId || makeId('publish'); requireValid(validId(publicationId));
     const identity = {projectId, publicationId, revisionId, nodeId};
     const fields = {...identity, sourceRowVersion: source.sourceRowVersion, artifactRowVersion, expectedActualRevision: source.expectedActualRevision};
     let task;
-    try {task = taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
+    if (existingTask) {
+      task = await query(existingTask);
+      if (task.status !== 'pending_authorization' || task.rowVersion !== existingTask.rowVersion
+          || task.sourceRowVersion !== source.sourceRowVersion || task.artifactRowVersion !== artifactRowVersion)
+        throw new EngineeringFlowError('原任务状态或来源已变化，请查询原任务后重新核对。', 409);
+    } else try {task = taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
     catch (error) {
       if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
       try {task = await query(identity);} catch (lookup) {
@@ -184,5 +222,5 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
   }
-  return {listDrafts, readDraft, createDraft, targets, prepare, dispatch, query, queryById, reconcile};
+  return {listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, query, queryById, reconcile};
 }

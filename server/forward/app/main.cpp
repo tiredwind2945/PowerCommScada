@@ -502,13 +502,11 @@ int main(int argc, char *argv[])
                 &app, [&] {
                     qWarning().noquote() << "SCADA managed session disconnected";
                     if (stopRequested) return;
-                    if (managedService->actualRevision().isEmpty()) {
-                        result = 4;
-                        stopRequested = 1;
-                    } else {
-                        reconnectTimer.start(reconnectDelayMs);
-                        reconnectDelayMs = std::min(reconnectDelayMs * 2, 30000);
-                    }
+                    // An explicitly allowed empty node must survive a platform
+                    // restart too. Reconnect only; configuration still requires
+                    // an authorized prepare/activate from the platform.
+                    reconnectTimer.start(reconnectDelayMs);
+                    reconnectDelayMs = std::min(reconnectDelayMs * 2, 30000);
                 });
             if (!scadaClient->connectToScada(
                     parser.value(QStringLiteral("scada-host")), quint16(requestedPort),

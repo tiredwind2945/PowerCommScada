@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEngineeringWorkflow} from '../features/project/workflow.mjs';
+import {publicationDispatchRejected,pendingPublicationState,publicationEditingLocked} from '../features/project/publication-recovery.mjs';
 
 const projectId = 'project-1';
 const revisionId = 'draft-1';
@@ -509,4 +510,108 @@ test('an empty draft list is a truthful read and never creates a draft', async (
   const h = harness([endpoint('GET', '/api/v1/draft-revisions/list', json(draftPage([], {activeRevisionId: null})))]);
   const result = await h.workflow.listDrafts();
   assert.deepEqual(result.drafts, []); assert.equal(result.activeRevisionId, null); h.done();
+});
+
+test('fresh sessions discover the original task with a read-only project query', async () => {
+  const {workflow,done}=harness([endpoint('GET','/api/v1/publication-tasks',json(task({status:'actual_unknown'})),{query:{}})]);
+  assert.equal((await workflow.currentTask()).publicationId,publicationId);done();
+});
+test('only an explicit no-task response is an empty publication history', async () => {
+  const missing=harness([endpoint('GET','/api/v1/publication-tasks',json({code:'PUBLICATION_TASK_NOT_FOUND'},404))]);
+  assert.equal(await missing.workflow.currentTask(),null);missing.done();
+  for(const status of [403,404,503]) {
+    const h=harness([endpoint('GET','/api/v1/publication-tasks',json({code:'UNAVAILABLE'},status))]);
+    await assert.rejects(h.workflow.currentTask());h.done();
+  }
+});
+test('a replacement empty project retires an old browser publication hint using only authorized reads', async () => {
+  const absent = () => endpoint('GET','/api/v1/publication-tasks',json({code:'PUBLICATION_TASK_NOT_FOUND'},404));
+  const empty = () => endpoint('GET','/api/v1/draft-revisions/list',json(draftPage([], {activeRevisionId:null,projectRowVersion:'1'})));
+  for (const dispatchAttempted of [false,true]) {
+    const h=harness([absent(),empty(),absent()]);
+    assert.equal(await h.workflow.restoreTask({publicationId:'retired-task',dispatchAttempted}),null);h.done();
+  }
+  const concurrent=harness([absent(),empty(),endpoint('GET','/api/v1/publication-tasks',json(task({status:'actual_unknown'})))]);
+  assert.equal((await concurrent.workflow.restoreTask({publicationId:'retired-task'})).status,'actual_unknown');concurrent.done();
+  const existing=harness([endpoint('GET','/api/v1/publication-tasks',json(task({status:'actual_unknown'})))]);
+  assert.equal((await existing.workflow.restoreTask({publicationId})).publicationId,publicationId);existing.done();
+});
+test('missing task plus nonempty, changed or unverifiable project never retires a cached task', async () => {
+  const absent = () => endpoint('GET','/api/v1/publication-tasks',json({code:'PUBLICATION_TASK_NOT_FOUND'},404));
+  for(const payload of [draftPage([draftItem({basedOnRevisionId:null})],{activeRevisionId:null,projectRowVersion:'1'}),
+    draftPage([],{projectRowVersion:'1'}), draftPage([],{activeRevisionId:null,projectRowVersion:'2'}),
+    draftPage([],{activeRevisionId:null,projectRowVersion:'1',nextBeforeRevisionNumber:'1'})]) {
+    const h=harness([absent(),endpoint('GET','/api/v1/draft-revisions/list',json(payload))]);
+    await assert.rejects(h.workflow.restoreTask({publicationId,dispatchAttempted:true}));h.done();
+  }
+  for(const status of [401,403,404,503]) {
+    const h=harness([absent(),endpoint('GET','/api/v1/draft-revisions/list',json({code:'UNAVAILABLE'},status))]);
+    await assert.rejects(h.workflow.restoreTask({publicationId,dispatchAttempted:true}));h.done();
+    const second=harness([absent(),endpoint('GET','/api/v1/draft-revisions/list',json(draftPage([],{activeRevisionId:null,projectRowVersion:'1'}))),
+      endpoint('GET','/api/v1/publication-tasks',json({code:'UNAVAILABLE'},status))]);
+    await assert.rejects(second.workflow.restoreTask({publicationId,dispatchAttempted:true}));second.done();
+  }
+});
+const originalTask=fields=>task({sourceRowVersion:revisionRowVersion,artifactRowVersion,...fields});
+const originalSteps=()=>[
+  endpoint('GET','/api/v1/publication-tasks',json(originalTask())),
+  endpoint('GET','/api/v1/draft-channels/list',json(channelPage([channel()]))),
+  endpoint('GET','/api/v1/draft-artifacts',json(artifact())),
+  endpoint('GET','/api/v1/publication-sources',json(source())),
+  endpoint('GET','/api/v1/publication-tasks',json(originalTask())),
+];
+test('original pending task is re-reviewed read-only and dispatched once only after explicit confirmation', async () => {
+  const h=harness([...originalSteps(),endpoint('POST','/api/v1/publication-tasks/dispatch',json(accepted()),{body:{publicationId,nodeId}})]);
+  const review=await h.workflow.reviewExisting(publicationId,{projectStatus:'active',expectedActiveRevisionId:activeRevisionId});
+  assert.equal(review.task.publicationId,publicationId);assert.ok(h.calls.every(call=>call.method==='GET'));
+  await h.workflow.dispatch(review);await assert.rejects(h.workflow.dispatch(review));h.done();
+});
+test('stale original artifact blocks re-review without generating or dispatching a replacement', async () => {
+  const steps=originalSteps().slice(0,3);steps[2]=endpoint('GET','/api/v1/draft-artifacts',json(artifact({artifactCurrent:false})));
+  const h=harness(steps);await assert.rejects(h.workflow.reviewExisting(publicationId,{projectStatus:'active',expectedActiveRevisionId:activeRevisionId}),error=>error.stalePending===true);h.done();
+});
+test('original task changed during re-review cannot be confirmed', async () => {
+  const steps=originalSteps();steps[4]=endpoint('GET','/api/v1/publication-tasks',json(originalTask({status:'preparing',rowVersion:'2'})));
+  const h=harness(steps);await assert.rejects(h.workflow.reviewExisting(publicationId,{projectStatus:'active',expectedActiveRevisionId:activeRevisionId}));h.done();
+});
+
+test('offline dispatch rejection plus fresh pending task restores editing without replaying dispatch', async()=>{
+  const h=harness([...readySteps(),endpoint('POST','/api/v1/publication-tasks/dispatch',json({code:'PUBLICATION_NODE_OFFLINE',message:'目标节点当前不在线'},409)),endpoint('GET','/api/v1/publication-tasks',json(task()))]);
+  const review=await h.workflow.prepare(prepareInput());let rejected;
+  try{await h.workflow.dispatch(review);assert.fail('offline dispatch must reject');}catch(error){rejected=error;}
+  assert.equal(publicationDispatchRejected(rejected),true);
+  const fresh=await h.workflow.query(review.task);assert.equal(fresh.status,'pending_authorization');
+  const cache=JSON.parse(JSON.stringify({dispatchAttempted:true,dispatchRejection:{status:rejected.status,code:rejected.code},dispatchFailure:rejected.message}));
+  const recovered=pendingPublicationState(cache);
+  assert.equal(recovered.phase,'pending');assert.equal(recovered.dispatchAttempted,false);
+  assert.equal(publicationEditingLocked(recovered),false);assert.match(recovered.message,/执行节点离线.*未受理.*重新检查节点连接/);
+  assert.match(pendingPublicationState({...cache,...recovered}).message,/执行节点离线.*重新检查节点连接/);
+  await assert.rejects(h.workflow.dispatch(review),{status:409});h.done();
+});
+
+
+test('offline target stops before confirmation and creating another publication', async () => {
+  const h = harness([
+    endpoint('GET', '/api/v1/draft-artifacts', json(artifact())),
+    endpoint('GET', '/api/v1/publication-sources', json(source({nodeOnline:false}))),
+    ...readySteps({source:{nodeOnline:true}}),
+  ]);
+  await assert.rejects(h.workflow.prepare(prepareInput()), {code:'PUBLICATION_NODE_OFFLINE'});
+  assert.equal(h.calls.some(call=>call.method==='POST'), false);
+  const review = await h.workflow.prepare(prepareInput());
+  assert.equal(review.task.publicationId, publicationId);
+  assert.equal(h.calls.some(call=>call.path.endsWith('/dispatch')), false);
+  h.done();
+});
+
+test('offline original task recheck is read-only and resumes the same task once online', async () => {
+  const steps = originalSteps().slice(0, -1);
+  steps[3] = endpoint('GET', '/api/v1/publication-sources', json(source({nodeOnline:false})));
+  const h = harness([...steps, ...originalSteps()]);
+  const input = {projectStatus:'active', expectedActiveRevisionId:activeRevisionId};
+  await assert.rejects(h.workflow.reviewExisting(publicationId, input), {code:'PUBLICATION_NODE_OFFLINE'});
+  const review = await h.workflow.reviewExisting(publicationId, input);
+  assert.equal(review.task.publicationId, publicationId);
+  assert.ok(h.calls.every(call=>call.method==='GET'));
+  h.done();
 });

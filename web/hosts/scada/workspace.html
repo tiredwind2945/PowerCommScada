@@ -160,7 +160,7 @@
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
                 <div class="eg-page-heading">
-                  <div><h1 id="publication-flow-title">发布配置</h1><p>检查已保存的配置，确认后发布到目标节点。</p></div>
+                  <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">检查已保存的配置，确认后发布到目标节点。</p></div>
                 </div>
                 <section id="publication-flow-panel" class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
                   <p id="publication-flow-status" class="eg-note" role="status" aria-live="polite">选择已保存的配置后，检查发布目标。</p>
@@ -168,15 +168,16 @@
                     <label class="eg-field" for="publication-target-select"><span>发布目标节点</span><select id="publication-target-select" aria-label="发布目标节点"></select></label>
                     <button id="publication-flow-prepare" class="eg-button eg-button-secondary" type="button" disabled>检查配置</button>
                   </div>
-                  <section id="publication-flow-review" class="publication-flow-review" hidden aria-labelledby="publication-flow-review-title">
-                    <h2 id="publication-flow-review-title">核对发布内容</h2>
-                    <div id="publication-flow-summary" class="publication-flow-summary"></div>
-                  </section>
                   <div class="eg-editor-actions publication-flow-actions">
                     <button id="publication-flow-confirm" class="eg-button eg-button-primary" type="button" disabled hidden>确认发布</button>
                     <button id="publication-flow-runtime" class="eg-button eg-button-primary" type="button" hidden>进入运行监控</button>
                     <button id="publication-flow-cancel" class="eg-button eg-button-secondary" type="button">返回编辑</button>
                   </div>
+                  <section id="publication-flow-review" class="publication-flow-review" hidden aria-labelledby="publication-flow-review-title">
+                    <h2 id="publication-flow-review-title">核对发布内容</h2>
+                    <div id="publication-flow-summary" class="publication-flow-summary"></div>
+                  </section>
+
                 </section>
                 <details id="publication-advanced" class="eg-advanced publication-advanced">
                   <summary>高级详情与多节点发布</summary>

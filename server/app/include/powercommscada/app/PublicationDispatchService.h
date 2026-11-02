@@ -53,6 +53,7 @@ public:
     QFuture<PublicationDispatchStartResult> reconcile(
         project::PublicationTask task, QString rawSessionToken);
     QFuture<PublicationDispatchStartResult> startBatchMember(project::PublicationTask task,QString rawSessionToken);
+    QFuture<bool> nodeOnline(QString projectId, QString nodeId);
     void stop();
     void resume();
     PublicationDispatchMetrics metrics() const;

@@ -15,6 +15,7 @@ import {MonitorWorkspace} from '../../workspaces/ops/MonitorWorkspace.jsx';
 import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
 import {WorkspaceAlarmReminder} from '../../features/alarms/WorkspaceAlarmReminder.jsx';
 import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
+import {ForwardRuntimeWorkspace} from '../../features/data/ForwardRuntimeWorkspace.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
 import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
 import {EquipmentWorkspace} from '../../workspaces/engineering/EquipmentWorkspace.jsx';
@@ -64,7 +65,7 @@ export function createScadaViews(container) {
     updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipment(context) { render("equipment-management-root", EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipmentRuntime(context) { render("equipment-runtime-root", EquipmentRuntime, context, context.epoch); },
-    updateDataBrowser(context) { render("data-browser-root", DataBrowser, context, context.epoch); },
+    updateDataBrowser(context) { render("data-browser-root", context.business === 'forward' && context.mode !== 'history' ? ForwardRuntimeWorkspace : DataBrowser, context, context.epoch); },
     updateAlarms(context) { render("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateAlarmRuntime(context) { render("alarm-runtime-root", AlarmRuntime, context, `${context.epoch}:${context.projectId||""}`); },
     updateScreens(context) { render("screen-management-root", ScreenEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },

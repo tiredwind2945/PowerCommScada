@@ -26,7 +26,7 @@ test('full saved mapping can be reloaded without transient generation evidence a
   review.points.push({id:'unmapped',name:'未转发',inputs:[],sourceStatus:'unbound'});assert.equal(mappingRows(review)[1][8],'未配置映射');
 });
 test('a draft change during full mapping read rejects the entire review',async()=>{
-  await assert.rejects(readMappingReview(context,'2',undefined,fixture(true)),/变化/);
+  await assert.rejects(readMappingReview(context,'2',undefined,fixture(true)),error=>error.configurationIssue===true&&/变化/.test(error.message));
 });
 test('runtime telemetry must belong to the published version and fresh node scope',()=>{
   const value={schemaVersion:1,projectId:'project',revisionId:'live',nodes:[{nodeId:'node',outputs:[],observation:{status:'current',validForMillis:5000,evidence:{nodeId:'node',projectId:'project',configRevision:'live'},runtimeStatistics:[]}}]};

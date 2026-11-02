@@ -152,3 +152,13 @@ test('deployment business selection is validated, read anonymously, and cannot i
   let called=false;const local=createHostClient(forward,{transport:async()=>{called=true;throw Error('unexpected');}});
   assert.equal((await local.businessSetting()).business,'forward');assert.equal(called,false);
 });
+
+test('authority recovery returns success only for a current verified context', async () => {
+  const scope=createRequestScope();let failure=false,complete;
+  const checker=createContextRevalidator({scope,getSession:()=>session,getContext:()=>context,
+    client:{context:()=>failure?Promise.reject(Error('offline')):new Promise(resolve=>{complete=resolve;})},onError:()=>{}});
+  let pending=checker.refresh();complete(context);assert.equal(await pending,true);
+  failure=true;assert.notEqual(await checker.refresh(),true);
+  failure=false;pending=checker.refresh();scope.advance();complete(context);assert.notEqual(await pending,true);
+  checker.close();
+});

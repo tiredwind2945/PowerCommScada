@@ -6,6 +6,9 @@ target_include_directories(powercomm_simulator_support PUBLIC "${CMAKE_CURRENT_S
 add_executable(powercomm_device_simulator main.cpp)
 set_target_properties(powercomm_device_simulator PROPERTIES OUTPUT_NAME powercomm-device-simulator)
 target_link_libraries(powercomm_device_simulator PRIVATE powercomm_simulator_support)
+add_executable(powercomm_104_receiver receiver104.cpp)
+set_target_properties(powercomm_104_receiver PROPERTIES OUTPUT_NAME powercomm-104-receiver)
+target_link_libraries(powercomm_104_receiver PRIVATE Qt6::Core Qt6::Network PowerComm::IEC104)
 
 if(POWERCOMMSCADA_BUILD_TESTS)
     find_package(Python3 QUIET COMPONENTS Interpreter)

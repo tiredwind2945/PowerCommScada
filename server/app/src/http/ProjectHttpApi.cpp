@@ -94,7 +94,7 @@ std::optional<QPair<QString, QString>> parsePublicationTaskQuery(
     if (!request.body.isEmpty() || request.query.size() > 420)
         return std::nullopt;
     const auto fields = QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
-    if (fields.size() != 2) return std::nullopt;
+    if (fields.size() != 1 && fields.size() != 2) return std::nullopt;
     QString projectId;
     QString publicationId;
     for (const auto &field : fields) {
@@ -109,7 +109,7 @@ std::optional<QPair<QString, QString>> parsePublicationTaskQuery(
     static const QRegularExpression idPattern(
         QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
     if (!idPattern.match(projectId).hasMatch()
-        || !idPattern.match(publicationId).hasMatch()) return std::nullopt;
+        || (fields.size() == 2 && !idPattern.match(publicationId).hasMatch())) return std::nullopt;
     return QPair<QString, QString>{projectId, publicationId};
 }
 
@@ -820,6 +820,8 @@ transport::HttpResponse publicationTaskResponse(
         {QStringLiteral("status"),
          project::publicationTaskStatusName(task.status)},
         {QStringLiteral("rowVersion"), QString::number(task.rowVersion)},
+        {QStringLiteral("sourceRowVersion"), QString::number(task.sourceRowVersion)},
+        {QStringLiteral("artifactRowVersion"), QString::number(task.artifactRowVersion)},
         {QStringLiteral("createdAt"),
          task.createdAtUtc.toString(Qt::ISODateWithMs)},
         {QStringLiteral("updatedAt"),
@@ -837,9 +839,9 @@ ProjectHttpApi::ProjectHttpApi(
     project::BoundedPublicationPreparationWorker *publications,
     PublicationDispatchStarter dispatch,
     project::BoundedDraftArtifactWorker *draftArtifacts,
-    PublicationDispatchStarter reconcile)
+    PublicationDispatchStarter reconcile, PublicationNodeOnline nodeOnline)
     : m_worker(worker), m_policy(std::move(policy)), m_publications(publications),
-      m_dispatch(std::move(dispatch)), m_reconcile(std::move(reconcile)), m_draftArtifacts(draftArtifacts)
+      m_dispatch(std::move(dispatch)), m_reconcile(std::move(reconcile)), m_nodeOnline(std::move(nodeOnline)), m_draftArtifacts(draftArtifacts)
 {
 }
 
@@ -935,6 +937,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
         addClearedCookies(&response);
         return ready(std::move(response));
     }
+    auto retainedToken = std::shared_ptr<QByteArray>(new QByteArray(session.value), [](QByteArray *value) {
+        wipe(*value); delete value;
+    });
     auto current = m_worker.submit(identity::CurrentSessionRequest{
         QString::fromLatin1(session.value), {}, false});
     wipe(session.value);
@@ -943,7 +948,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
             current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
     auto *publications = m_publications;
     return current.result.then(QtFuture::Launch::Sync,
-        [context, query = *query, publications](identity::CurrentSessionResult result)
+        [context, query = *query, publications, identities = &m_worker, retainedToken](identity::CurrentSessionResult result)
             -> QFuture<transport::HttpResponse> {
             if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
                 auto response = publicError(context, 401,
@@ -972,13 +977,37 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
                     QStringLiteral("无权读取该工程发布任务")));
             if (!publications)
                 return ready(unavailableResponse(context, false));
-            auto lookup = publications->submitFind(query.second);
+            auto lookup = publications->submitFind(query.second, query.first);
             if (!lookup.accepted())
                 return ready(unavailableResponse(context,
                     lookup.status == project::PublicationPreparationSubmitStatus::CapacityExceeded));
             return lookup.result.then(QtFuture::Launch::Sync,
-                [context, projectId = query.first](
-                    persistence::DbResult<std::optional<project::PublicationTask>> stored) {
+                [context, projectId = query.first, identities, retainedToken](
+                    persistence::DbResult<std::optional<project::PublicationTask>> stored) -> QFuture<transport::HttpResponse> {
+                    auto refreshed = identities->submit(identity::CurrentSessionRequest{
+                        QString::fromLatin1(*retainedToken), {}, false});
+                    if (!refreshed.accepted()) return ready(unavailableResponse(context,
+                        refreshed.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+                    return refreshed.result.then(QtFuture::Launch::Sync,
+                        [context, projectId, stored = std::move(stored)](identity::CurrentSessionResult current) {
+                    if (current.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                        auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"),
+                            QStringLiteral("登录会话无效或已过期"));
+                        addClearedCookies(&response); return response;
+                    }
+                    const auto now = QDateTime::currentDateTimeUtc();
+                    if (!current.succeeded() || !current.evaluatedAtUtc.isValid()
+                        || current.evaluatedAtUtc.timeSpec() != Qt::UTC || current.evaluatedAtUtc > now
+                        || current.evaluatedAtUtc.msecsTo(now) > 2000) return unavailableResponse(context, false);
+                    const auto &session = *current.success;
+                    identity::ResourceContext resource; resource.projectId = projectId;
+                    if (session.authorization.authzVersion == 0
+                        || session.authorization.authzVersion != session.user.authzVersion
+                        || identity::SessionTokenService{}.evaluate(session.session, session.user, now) != identity::SessionState::Active
+                        || !identity::AuthorizationEvaluator{}.allows(session.user.userId, session.authorization.bindings,
+                            QStringLiteral("project.publish"), resource, now))
+                        return publicError(context, 403, QStringLiteral("PUBLICATION_ACCESS_DENIED"),
+                            QStringLiteral("无权读取该工程发布任务"));
                     if (!stored) {
                         if (stored.error().code == persistence::DbErrorCode::NotFound)
                             return publicError(context, 404,
@@ -994,7 +1023,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationTask(
                     if (!project::validatePublicationTask(task))
                         return unavailableResponse(context, false);
                     return publicationTaskResponse(task);
-                });
+                    });
+                }).unwrap();
         }).unwrap();
 }
 
@@ -2261,7 +2291,17 @@ QFuture<transport::HttpResponse> ProjectHttpApi::publicationSource(
                     disableCaching(&response);
                     return response;
                 });
-        }).unwrap();
+        }).unwrap().then(QtFuture::Launch::Sync,
+            [nodeOnline = m_nodeOnline, projectId = query->projectId, nodeId = query->nodeId](transport::HttpResponse response) {
+                if (response.status != 200 || !nodeOnline) return ready(std::move(response));
+                return nodeOnline(projectId, nodeId).then(QtFuture::Launch::Sync,
+                    [response = std::move(response)](bool online) mutable {
+                        auto body = QJsonDocument::fromJson(response.body).object();
+                        body.insert(QStringLiteral("nodeOnline"), online);
+                        response.body = QJsonDocument(body).toJson(QJsonDocument::Compact);
+                        return response;
+                    });
+            }).unwrap();
 }
 
 QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTask(

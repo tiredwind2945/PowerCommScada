@@ -13,6 +13,7 @@
     "sourceRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
     "artifactRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
     "expectedActualRevision": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}]},
-    "activationRequired": {"type": "boolean"}
+    "activationRequired": {"type": "boolean"},
+    "nodeOnline": {"type": "boolean", "description": "读取时目标节点已认证且登记当前工程；仅为即时连接提示，派发仍重新核验。旧服务可能不返回。"}
   }
 }

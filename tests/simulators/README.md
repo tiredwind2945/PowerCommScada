@@ -2,6 +2,22 @@
 
 独立无界面进程，经外部 Framework Core 提供真实104/MMS服务，供Forward采集。既有六模块演示与MMS验收夹具继续保留；本工具独立维护自己的配置和生命周期，适合持续修改辅控工程时使用。
 
+## 104 转发接收主站
+
+`powercomm-104-receiver` 是开发用上级主站，复用 Framework `Iec104Client`，主动连接本机 Forward 的 104 监听端口。不是另一个监听服务器，不发送遥控、遥调、对时或发布请求。
+
+```bash
+cmake --build --preset linux --target powercomm_104_receiver
+.build/linux/tests/simulators/powercomm-104-receiver \
+  --port 2405 --common-address 1 --state-dir /tmp/powercomm-104-receiver
+```
+
+构建仍需启用 `POWERCOMM_BUILD_SIMULATORS`，此工具不安装进产品组件。只连接 `127.0.0.1`，端口缺省 2405，公共地址缺省 1；两者必须与工程转发监听配置一致，且监听端口不能和采集模拟装置冲突。每 2 秒自动重连，每次连接后发总召。可用 `--run-for 10` 定时退出，默认常驻；Ctrl+C/SIGTERM 优雅退出。状态目录有独占锁，后台启动应记录并核验 PID 与命令行后再停止。
+
+`status.json` 每 250ms 原子更新，包含连接状态、连接次数、总召完成次数、接收/写入/丢弃计数及最后一个样本。未发布工程时显示 `waiting_for_server` 是正常等待，不代表已连通。`samples.jsonl` 和 `samples.previous.jsonl` 为轮换接收记录，每份最多 4 MiB；内存待写缓冲最多 1 MiB，溢出丢弃新日志记录并递增 `samplesDropped`。文件写入失败以退出码 3 停止。该有界开发观察记录不是完整 SOE/历史归档。
+
+记录包含类型、公共地址、IOA、值、质量、COT、测试标记、原始源时标及独立接收时间，不用接收时间填补缺失源时标。实测边界见[接收主站验证记录](../../docs/verification/104转发接收模拟主站-2026-11-02.md)。
+
 ## 构建
 
 ```bash

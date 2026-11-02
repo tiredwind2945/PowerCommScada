@@ -61,8 +61,10 @@
 .project-setup .ps-main-toolbar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px;margin:0 0 18px}
 .project-setup .ps-main-toolbar:empty{display:none}
 .project-setup .ps-main-toolbar>button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;white-space:normal}
-.project-setup .ps-main-toolbar>.ps-add-source{border-color:#a9c9ec;background:#eef5ff;color:#205b9f;font-weight:600}
-.project-setup .ps-main-toolbar>.ps-add-source:not(:disabled):hover{background:#e1efff;border-color:#79ace3}
+.project-setup .ps-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.project-setup .ps-heading .ps-title-row h1{margin:0}
+.project-setup .ps-title-row>.ps-add-source{min-height:30px;padding:4px 10px;font-size:12px;line-height:20px;border-color:#a9c9ec;background:#eef5ff;color:#205b9f;font-weight:600;white-space:nowrap}
+.project-setup .ps-title-row>.ps-add-source:not(:disabled):hover{background:#e1efff;border-color:#79ace3}
 .project-setup .ps-forward-card{padding:0;border:0;background:transparent;box-shadow:none}
 .project-setup .ps-forward-card>.ps-card-title:empty{display:none}
 .quick-forward .ps-source{padding:0;margin:0 0 10px;border:1px solid #dde5ef;border-radius:8px;background:#fff}

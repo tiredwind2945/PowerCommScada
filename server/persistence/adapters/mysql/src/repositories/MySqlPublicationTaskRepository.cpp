@@ -622,6 +622,29 @@ MySqlPublicationTaskRepository::find(QStringView publicationId)
     return Result::success(std::move(task));
 }
 
+DbResult<std::optional<project::PublicationTask>>
+MySqlPublicationTaskRepository::findCurrent(QStringView projectId)
+{
+    using Result = DbResult<std::optional<project::PublicationTask>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(projectId)) return Result::failure(error(DbErrorCode::InvalidData,
+        QStringLiteral("工程 ID 无效"), QStringLiteral("PUBLICATION_TASK_QUERY_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral(
+        "SELECT publication_id FROM project_publication_tasks WHERE project_id=? "
+        "ORDER BY CASE WHEN task_status IN ('preparing','prepared','activating',"
+        "'node_applied_pending_commit','actual_unknown') THEN 0 ELSE 1 END, "
+        "created_at DESC, publication_id DESC LIMIT 1"));
+    query.addBindValue(projectId.toString());
+    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取原发布任务"),
+        query.lastError(), QStringLiteral("PUBLICATION_TASK_READ_FAILED")));
+    if (!query.next()) return Result::success(std::nullopt);
+    const QString publicationId = query.value(0).toString();
+    query.finish();
+    return find(publicationId);
+}
+
 DbResult<project::CurrentPublicationSource>
 MySqlPublicationTaskRepository::loadCurrentSource(
     QStringView publicationId, project::PublicationTaskStatus expectedStatus)

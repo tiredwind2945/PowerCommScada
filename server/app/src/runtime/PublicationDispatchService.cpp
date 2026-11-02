@@ -29,6 +29,19 @@ PublicationDispatchService::~PublicationDispatchService()
     stop();
 }
 
+QFuture<bool> PublicationDispatchService::nodeOnline(QString projectId, QString nodeId)
+{
+    // Observe the authenticated session on its owning thread. This is only a
+    // preflight hint; startOnThread still checks the live session before dispatch.
+    return QtFuture::makeReadyValueFuture(true).then(this,
+        [this, projectId = std::move(projectId), nodeId = std::move(nodeId)](bool) {
+            if (m_stopped) return false;
+            const auto session = m_ingress.activeSession(nodeId);
+            return session && session->welcome()
+                && session->welcome()->expectedConfigRevisions.contains(projectId);
+        });
+}
+
 QFuture<PublicationDispatchStartResult> PublicationDispatchService::start(
     project::PublicationTask task, QString rawSessionToken)
 {

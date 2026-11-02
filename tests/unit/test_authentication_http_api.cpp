@@ -346,6 +346,10 @@ public:
              activationRequired ? QString{} : QStringLiteral("revision-current"),
              activationRequired});
     }
+    persistence::DbResult<std::optional<project::PublicationTask>> findCurrent(QStringView projectId) override
+    {
+        return find(projectId == m_task.projectId ? m_task.publicationId : QStringLiteral("missing"));
+    }
     persistence::DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override
     {
@@ -1352,8 +1356,15 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
         });
     QVERIFY(identities.start());
     QVERIFY(publications.start());
-    app::ProjectHttpApi api(identities, {},
-                                   &publications);
+    int onlineReads = 0;
+    bool nodeOnline = false;
+    app::ProjectHttpApi api(identities, {}, &publications, {}, nullptr, {},
+        [&](QString projectId, QString nodeId) {
+            ++onlineReads;
+            if (projectId != QStringLiteral("project-1") || nodeId != QStringLiteral("node-1"))
+                return QtFuture::makeReadyValueFuture(false);
+            return QtFuture::makeReadyValueFuture(nodeOnline);
+        });
     auto query = request(QStringLiteral("GET"),
                          QStringLiteral("/api/v1/publication-tasks"));
     query.query = QStringLiteral("projectId=project-1&publicationId=publication-1");
@@ -1399,6 +1410,7 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
     QVERIFY(responseHeaders(allowed, QByteArrayLiteral("Cache-Control"))
                 .contains(QByteArrayLiteral("no-store")));
     QCOMPARE(reads->load(), 1);
+    QCOMPARE(onlineReads, 0); // Invalid/unauthorized source reads cannot observe a node.
     const auto sourceResponse = waitFor(api.publicationSource(source));
     QCOMPARE(sourceResponse.status, 200);
     const auto sourcePayload = QJsonDocument::fromJson(sourceResponse.body).object();
@@ -1407,22 +1419,49 @@ void TestAuthenticationHttpApi::publicationTaskRequiresCurrentProjectPublish()
     QCOMPARE(sourcePayload.value(QStringLiteral("expectedActualRevision")),
              QJsonValue(QStringLiteral("revision-current")));
     QCOMPARE(sourcePayload.value(QStringLiteral("activationRequired")), QJsonValue(false));
-    QCOMPARE(reads->load(), 2);
+    QCOMPARE(sourcePayload.value(QStringLiteral("nodeOnline")), QJsonValue(false));
+    QCOMPARE(onlineReads, 1);
+    nodeOnline = true;
+    const auto onlineSource = waitFor(api.publicationSource(source));
+    QCOMPARE(onlineSource.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(onlineSource.body).object().value(QStringLiteral("nodeOnline")), QJsonValue(true));
+    QCOMPARE(onlineReads, 2);
+    QCOMPARE(reads->load(), 3);
 
     query.query = QStringLiteral("projectId=project%2D1&publicationId=publication%2D1");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 200);
-    QCOMPARE(reads->load(), 3);
+    QCOMPARE(reads->load(), 4);
 
     query.query = QStringLiteral("projectId=project-1&publicationId=missing");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 404);
     query.query = QStringLiteral("projectId=project-2&publicationId=publication-1");
     QCOMPARE(waitFor(api.publicationTask(query)).status, 403);
-    QCOMPARE(reads->load(), 4);
+    QCOMPARE(reads->load(), 5);
     binding.projectId = QStringLiteral("project-2");
     binding.scopeId = binding.projectId;
     backendState->authorization.bindings.append(binding);
     QCOMPARE(waitFor(api.publicationTask(query)).status, 404);
-    QCOMPARE(reads->load(), 5);
+    QCOMPARE(reads->load(), 6);
+    query.query = QStringLiteral("projectId=project-1");
+    const auto restored = waitFor(api.publicationTask(query));
+    QCOMPARE(restored.status, 200);
+    const auto restoredPayload = QJsonDocument::fromJson(restored.body).object();
+    QCOMPARE(restoredPayload.value(QStringLiteral("publicationId")), QJsonValue(QStringLiteral("publication-1")));
+    QCOMPARE(restoredPayload.value(QStringLiteral("sourceRowVersion")), QJsonValue(QStringLiteral("2")));
+    query.query = QStringLiteral("projectId=project-2");
+    QCOMPARE(waitFor(api.publicationTask(query)).status, 404);
+    query.query = QStringLiteral("projectId=project-1&publicationId=");
+    QCOMPARE(waitFor(api.publicationTask(query)).status, 400);
+    query.query = QStringLiteral("projectId=project-1&projectId=project-1");
+    QCOMPARE(waitFor(api.publicationTask(query)).status, 400);
+    query.query = QStringLiteral("projectId=project-1");
+    // Revoke between repository lookup and final response: no task metadata leaves.
+    backendState->revokePublishOnCurrentSessionCall = backendState->currentSessionCalls.load() + 2;
+    const auto revokedDuringRead = waitFor(api.publicationTask(query));
+    QCOMPARE(revokedDuringRead.status, 403);
+    QVERIFY(!revokedDuringRead.body.contains("publication-1"));
+    backendState->authorization.bindings.clear();
+    QCOMPARE(waitFor(api.publicationTask(query)).status, 403);
     backendState->loggedIn = false;
     QCOMPARE(waitFor(api.publicationTask(query)).status, 401);
     QVERIFY(publications.stop());

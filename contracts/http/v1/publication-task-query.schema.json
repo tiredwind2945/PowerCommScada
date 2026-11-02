@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/http/v1/publication-task-query.schema.json",
   "title": "GET /api/v1/publication-tasks 查询参数",
+  "description": "省略 publicationId 时，只读查询该工程待承接任务：执行未决优先，其次按 createdAt、publicationId 降序；无任务返回 404 PUBLICATION_TASK_NOT_FOUND。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["projectId", "publicationId"],
+  "required": ["projectId"],
   "properties": {
     "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
     "publicationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}

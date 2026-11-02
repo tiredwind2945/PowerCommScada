@@ -20,12 +20,14 @@ class ProjectHttpApi final
 public:
     using PublicationDispatchStarter = std::function<
         QFuture<PublicationDispatchStartResult>(project::PublicationTask, QString)>;
+    using PublicationNodeOnline = std::function<QFuture<bool>(QString, QString)>;
     ProjectHttpApi(identity::BoundedAuthenticationWorker &worker,
                    AuthenticationHttpPolicy policy,
                    project::BoundedPublicationPreparationWorker *publications = nullptr,
                    PublicationDispatchStarter dispatch = {},
                    project::BoundedDraftArtifactWorker *draftArtifacts = nullptr,
-                   PublicationDispatchStarter reconcile = {});
+                   PublicationDispatchStarter reconcile = {},
+                   PublicationNodeOnline nodeOnline = {});
 
     QFuture<transport::HttpResponse> listProjects(
         const transport::HttpRequest &request);
@@ -93,6 +95,7 @@ private:
     project::BoundedPublicationPreparationWorker *m_publications = nullptr;
     PublicationDispatchStarter m_dispatch;
     PublicationDispatchStarter m_reconcile;
+    PublicationNodeOnline m_nodeOnline;
     project::BoundedDraftArtifactWorker *m_draftArtifacts = nullptr;
 };
 

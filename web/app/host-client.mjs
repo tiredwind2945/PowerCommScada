@@ -137,7 +137,9 @@ export function createContextRevalidator({client, scope, getSession, getContext,
       pending = (async () => {
         try {
           const context = await client.context(session);
-          if (current() && contextSignature(context) !== contextSignature(getContext())) await onChange(context);
+          if (!current()) return false;
+          if (contextSignature(context) !== contextSignature(getContext())) {await onChange(context, current); return false;}
+          return true;
         } catch (error) {
           if (!current()) return;
           if (error.status === 401) onUnauthorized();

@@ -91,6 +91,15 @@ public:
     }
     virtual persistence::DbResult<std::optional<PublicationTask>> find(
         QStringView publicationId) = 0;
+    // Unsettled execution first, otherwise the newest task. Read-only recovery
+    // discovery; it never authorizes or replays a dispatch.
+    virtual persistence::DbResult<std::optional<PublicationTask>> findCurrent(QStringView projectId)
+    {
+        Q_UNUSED(projectId);
+        return persistence::DbResult<std::optional<PublicationTask>>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("发布任务承接查询不可用"),
+            QStringLiteral("PUBLICATION_LOOKUP_UNAVAILABLE"), false});
+    }
     // One consistent database read. Conflict means the task or its source has
     // changed; this result must be reloaded immediately before each dispatch.
     virtual persistence::DbResult<CurrentPublicationSource> loadCurrentSource(

@@ -30,6 +30,7 @@ public:
     DbResult<project::PublicationSourceSummary> publicationSource(
         QStringView projectId, QStringView revisionId,
         QStringView nodeId) override;
+    DbResult<std::optional<project::PublicationTask>> findCurrent(QStringView projectId) override;
     DbResult<std::optional<project::PublicationTask>> find(
         QStringView publicationId) override;
     DbResult<project::CurrentPublicationSource> loadCurrentSource(

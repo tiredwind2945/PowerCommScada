@@ -254,8 +254,8 @@ public:
                         observation.publicationId, observation.modelSha256));
                 }
                 else if (item.kind == Pending::Kind::Find)
-                    item.lookupCompletion->addResult(repository->find(
-                        item.publicationId));
+                    item.lookupCompletion->addResult(item.publicationId.isEmpty()
+                        ? repository->findCurrent(item.projectId) : repository->find(item.publicationId));
                 else if (item.kind == Pending::Kind::PublicationSource)
                     item.sourceCompletion->addResult(repository->publicationSource(
                         item.projectId, item.revisionId, item.nodeId));
@@ -547,7 +547,7 @@ BoundedPublicationPreparationWorker::submitCommitAppliedSingleNode(
 }
 
 PublicationTaskLookupSubmission
-BoundedPublicationPreparationWorker::submitFind(QString publicationId)
+BoundedPublicationPreparationWorker::submitFind(QString publicationId, QString projectId)
 {
     QMutexLocker locker(&m_impl->mutex);
     if (m_impl->state != Impl::State::Running
@@ -569,6 +569,7 @@ BoundedPublicationPreparationWorker::submitFind(QString publicationId)
     ++m_impl->inFlight;
     Impl::Pending item;
     item.kind = Impl::Pending::Kind::Find;
+    item.projectId = std::move(projectId);
     item.publicationId = std::move(publicationId);
     item.lookupCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));

@@ -96,6 +96,16 @@ void TestForwardProcessPublication::firstApplyAndReconnectThroughScadaIngress()
         QStringLiteral("--allow-first-activation")});
     QVERIFY(process.waitForStarted(5000));
     QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"), 5000);
+    const auto emptyInstance = ingress.activeSession(u"node-1")->welcome()->instanceId;
+    ingress.stop();
+    QTest::qWait(1500); // Exercise a failed reconnect before the platform returns.
+    QCOMPARE(process.state(), QProcess::Running);
+    QVERIFY(!QFile::exists(snapshotPath));
+    QVERIFY2(ingress.start(settings, {}, &error, bindingsLoader), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"), 10000);
+    QVERIFY(ingress.activeSession(u"node-1")->welcome()->instanceId != emptyInstance);
+    QVERIFY(ingress.activeSession(u"node-1")->reportedActualRevision().isEmpty());
+    QVERIFY(!QFile::exists(snapshotPath)); // Reconnection does not activate anything.
     auto session = ingress.activeSession(u"node-1");
     QVERIFY(session && session->welcome());
     QVERIFY(session->capabilities().contains(QStringLiteral("configFirstApply")));
