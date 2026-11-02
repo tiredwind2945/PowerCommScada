@@ -31,8 +31,14 @@ export function ValueDisplay({value, compact = false, stateSemantics, current = 
   const numeric = ['int64', 'uint64', 'float64', 'decimal'].includes(value?.kind);
   const single = value?.kind === 'singlePoint' && typeof value.value === 'boolean';
   const mapped = single && current && stateSemantics && validStateSemantics(stateSemantics);
-  const display = raw && single ? (value.value ? '1' : '0') : mapped ? `${value.value ? stateSemantics.trueText : stateSemantics.falseText}（${value.value ? '1' : '0'}${stateSemantics.origin==='default'?' · 默认待核对':''}）` : single ? `${value.value ? '1' : '0'}（${stateSemantics ? '状态待同步' : '含义未配置'}）` : compact ? compactValueLabel(value) : valueLabel(value);
-  const title = raw && single ? '单点原始值' : mapped ? `${stateSemantics.origin==='default'?'默认预设，待现场核对':'已发布状态含义'}；单点原始值 ${value.value ? '1' : '0'}` : single ? stateSemantics ? '当前值或质量未确认，暂不解释状态含义' : '单点原始值；0 和 1 对应的现场含义尚未配置' : valueLabel(value);
+  const compactState = !single ? '' : mapped ? `${value.value ? stateSemantics.trueText : stateSemantics.falseText}${stateSemantics.origin==='default'?'（预设）':''}`
+    : current && !stateSemantics ? `${value.value ? '置位' : '复归'}（未配置）` : '状态待同步';
+  const display = raw ? single ? (value.value ? '1' : '0') : valueLabel(value)
+    : compact && single ? compactState
+    : mapped ? `${value.value ? stateSemantics.trueText : stateSemantics.falseText}（${value.value ? '1' : '0'}${stateSemantics.origin==='default'?' · 默认待核对':''}）`
+    : single ? `${value.value ? '1' : '0'}（${stateSemantics ? '状态待同步' : '含义未配置'}）` : compact ? compactValueLabel(value) : valueLabel(value);
+  const title = raw && single ? '单点原始值' : mapped ? `${stateSemantics.origin==='default'?'默认预设，待现场核对':'已发布状态含义'}；单点原始值 ${value.value ? '1' : '0'}`
+    : single ? `单点原始值 ${value.value ? '1' : '0'}；${!current || stateSemantics ? '当前值、质量或状态含义未确认，暂不解释状态含义' : '置位/复归仅表示通用布尔状态；0 和 1 对应的现场含义尚未配置'}` : valueLabel(value);
   return <span title={title} className={numeric ? 'pc-data-exact-number' : undefined}>{display}</span>;
 }
 function PointTime({time}) {

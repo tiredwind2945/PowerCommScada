@@ -58,14 +58,24 @@ test('Beijing display crosses midnight without losing nanoseconds or source meta
 });
 
 const {compactValueLabel} = await import('../features/data/model.mjs');
-assert.equal(compactValueLabel({kind:'float64',value:12.345678}), '12.345678');
-assert.equal(compactValueLabel({kind:'float64',value:0.000000123456}), '1.23456e-7');
-assert.equal(compactValueLabel({kind:'float64',value:-1.23456}), '-1.23456');
+assert.equal(compactValueLabel({kind:'float64',value:12.345678}), '12.35');
+assert.equal(compactValueLabel({kind:'float64',value:0.000000123456}), '1.23e-7');
+assert.equal(compactValueLabel({kind:'float64',value:-1.23456}), '-1.23');
 assert.equal(compactValueLabel({kind:'uint64',value:'18446744073709551615'}), '18446744073709551615');
-assert.equal(compactValueLabel({kind:'decimal',coefficient:'123456789123456789',scale:9}), '123456789.123456789');
+assert.equal(compactValueLabel({kind:'decimal',coefficient:'123456789123456789',scale:9}), '123456789.12');
 
-assert.equal(compactValueLabel({kind:'float64',value:Number.MAX_VALUE}), String(Number.MAX_VALUE));
+assert.equal(compactValueLabel({kind:'float64',value:Number.MAX_VALUE}), '1.80e+308');
 assert.equal(compactValueLabel({kind:'float64',value:Infinity}), '—');
+
+test('compact numbers round only the presentation while exact readings and large integers remain available',()=>{
+  for (const [input,expected] of [[-0,'0'],[12.1,'12.1'],[9.999,'10'],[-0.000001234,'-1.23e-6']])
+    assert.equal(compactValueLabel({kind:'float64',value:input}),expected);
+  for (const [coefficient,scale,expected] of [['9999',3,'10'],['-9999',3,'-10'],['9223372036854775807',3,'9223372036854775.81'],['1',18,'1.00e-18'],['0',9,'0']])
+    assert.equal(compactValueLabel({kind:'decimal',coefficient,scale}),expected);
+  const input={kind:'float64',value:24.808916091918945};
+  assert.equal(compactValueLabel(input),'24.81');assert.equal(valueLabel(input),'24.808916091918945');
+  assert.equal(compactValueLabel({kind:'int64',value:'-9223372036854775808'}),'-9223372036854775808');
+});
 
 test('history wall-clock inputs always mean Beijing time regardless of browser timezone', () => {
   const range = historyRange('2026-11-01T08:00:00', '2026-11-01T09:00:00');

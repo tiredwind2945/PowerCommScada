@@ -34,13 +34,26 @@ test('通道目录使用简洁名称，完整标识仅保留在折叠详情，�
   assert.doesNotMatch(empty,/查看完整标识/);
 });
 
-test('单点显示原始值并提示含义未配置，双点与枚举保留原有类型语义',()=>{
-  const value=(kind,v)=>renderToStaticMarkup(React.createElement(ValueDisplay,{value:kind==='enumeration'?{kind,code:v}:{kind,value:v},compact:true}));
-  assert.match(value('singlePoint',false),/>0（含义未配置）</);
-  assert.match(value('singlePoint',true),/>1（含义未配置）</);
-  assert.match(value('singlePoint',true),/单点原始值；0 和 1 对应的现场含义尚未配置/);
+test('未配置的单点显示通用置位复归，双点与枚举保留原有类型语义',()=>{
+  const value=(kind,v)=>renderToStaticMarkup(React.createElement(ValueDisplay,{value:kind==='enumeration'?{kind,code:v}:{kind,value:v},compact:true,current:true}));
+  assert.match(value('singlePoint',false),/>复归（未配置）</);
+  assert.match(value('singlePoint',true),/>置位（未配置）</);
+  assert.match(value('singlePoint',true),/单点原始值 1；置位\/复归仅表示通用布尔状态/);
   for(const [input,label] of [['on','合位'],['off','分位'],['intermediate','中间态'],['indeterminate','不确定态']]) assert.match(value('doublePoint',input),new RegExp(`>${label}<`));
   assert.match(value('enumeration','alarm'),/>alarm</);
+});
+
+test('列表简化状态文字和小数，悬停及原始值保留精度和预设来源',()=>{
+ const show=props=>renderToStaticMarkup(React.createElement(ValueDisplay,{compact:true,...props}));
+ const value={kind:'singlePoint',value:true},stateSemantics={schemaVersion:1,falseText:'正常',trueText:'告警',origin:'default',ruleVersion:'1',category:'alarm'};
+ assert.match(show({value,stateSemantics,current:true}),/>告警（预设）</);
+ assert.match(show({value,stateSemantics,current:true}),/默认预设，待现场核对；单点原始值 1/);
+ assert.match(show({value,stateSemantics,current:false}),/>状态待同步</);
+ assert.match(show({value,current:false}),/>状态待同步</);
+ assert.match(show({value,stateSemantics,current:true,raw:true}),/>1</);
+ assert.match(show({value:{kind:'float64',value:24.808916091918945}}),/title="24.808916091918945"[^>]*>24.81</);
+ assert.match(show({value:{kind:'float64',value:24.808916091918945},raw:true}),/>24.808916091918945</);
+ assert.match(show({current:true}),/>—</);
 });
 
 test('单点状态仅按已发布且当前有效的映射显示，并保留原始值',()=>{

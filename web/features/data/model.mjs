@@ -133,5 +133,23 @@ export const normalizeHistorySample = sample => sample.sourceKind === 'calculate
 
 // Keep the received value intact in the list as well as in point details.
 export function compactValueLabel(value) {
+  if (!validValue(value)) return '—';
+  if (value.kind === 'float64') {
+    const number = value.value;
+    if (number !== 0 && (Math.abs(number) < 0.01 || Math.abs(number) >= 1e12))
+      return number.toExponential(2);
+    return Number(number.toFixed(2)).toString();
+  }
+  if (value.kind === 'decimal' && value.scale > 2) {
+    // Round the coefficient as an integer; never lose large decimal digits via Number.
+    const coefficient = BigInt(value.coefficient), magnitude = coefficient < 0n ? -coefficient : coefficient;
+    const divisor = 10n ** BigInt(value.scale - 2);
+    const rounded = (magnitude + divisor / 2n) / divisor;
+    if (magnitude !== 0n && magnitude < divisor)
+      return Number(valueLabel(value)).toExponential(2);
+    const digits = rounded.toString().padStart(3, '0');
+    const fraction = digits.slice(-2).replace(/0+$/, '');
+    return `${coefficient < 0n && rounded !== 0n ? '-' : ''}${digits.slice(0,-2)}${fraction ? '.' + fraction : ''}`;
+  }
   return valueLabel(value);
 }
