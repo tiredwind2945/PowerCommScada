@@ -113,8 +113,8 @@ EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::Identi
         auto connected=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);return connected?connected.takeValue():nullptr;
     };
 }
-EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness)
-    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)) {
+EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,std::function<QString()> businessSelection)
+    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)),m_businessSelection(std::move(businessSelection)) {
     m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
@@ -160,6 +160,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         auto execute=[&]()->transport::HttpResponse{
+            const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation,download=mode==Mode::File;
             auto authorization=current();
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
@@ -232,7 +233,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     if(r.actorUserId!=writeContext.actorUserId||r.requestSha256!=writeContext.requestSha256||r.revisionId!=revisionId||r.action!=action)return publicError(context,409,"ENGINEERING_OPERATION_CONFLICT",QStringLiteral("操作 ID 已用于其他内容"));
                     return final(transport::HttpResponse::json(receipt(r,true)));}}
             const auto businessConflict=[&](){return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("工程业务类型与服务固定的业务不一致"));};
-            if(mode==Mode::Initialize){if(!m_fixedBusiness.isEmpty()&&body.value("scheme").toString()!=m_fixedBusiness)return businessConflict();
+            if(mode==Mode::Initialize){if(!fixedBusiness.isEmpty()&&body.value("scheme").toString()!=fixedBusiness)return businessConflict();
                 auto result=backend->initialize(projectId,revisionId,expectedProject,body.value("name").toString(),body.value("scheme").toString(),writeContext);
                 return savedResponse(result,"initialize");}
             auto loaded=backend->snapshot(projectId,revisionId);if(!loaded)return storage(context,loaded.error());const auto &snapshot=loaded.value();
@@ -285,11 +286,11 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 response.headers.append(qMakePair(QByteArrayLiteral("X-Content-Type-Options"),QByteArrayLiteral("nosniff")));return final(std::move(response));}
             if(snapshot.revision.rowVersion!=expectedRevision||snapshot.setup.rowVersion!=expectedSetup||snapshot.revision.status!=ProjectRevisionStatus::Draft||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId)
                 return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程或草稿已变化，请重新读取"));
-            if(!m_fixedBusiness.isEmpty()&&snapshot.setup.rowVersion&&data.value("scheme").toString()!=m_fixedBusiness)return businessConflict();
+            if(!fixedBusiness.isEmpty()&&snapshot.setup.rowVersion&&data.value("scheme").toString()!=fixedBusiness)return businessConflict();
             if(mode==Mode::Save){QElapsedTimer timer;timer.start();auto input=body.value("setup").toObject();if(!materialize(&input,data,[&](const QJsonObject &file){return m_pdfUploads.resolve(uploadOwner,file.value("uploadId").toString(),file.value("fileId").toString(),file.value("sha256").toString()).bytes;})||input.value("projectId")!=projectId)return invalid(QStringLiteral("输入资料或原文件引用无效"));
                 qCDebug(engineeringLog)<<"materialized input ms="<<timer.elapsed();
                 const auto serialized=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;QString error;if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
-                if(!m_fixedBusiness.isEmpty()&&checked.value("scheme").toString()!=m_fixedBusiness)return businessConflict();
+                if(!fixedBusiness.isEmpty()&&checked.value("scheme").toString()!=fixedBusiness)return businessConflict();
                 qCDebug(engineeringLog)<<"validated input bytes="<<serialized.size()<<" ms="<<timer.elapsed();
                 auto result=backend->save(snapshot,expectedSetup,serialized,writeContext);
                 qCDebug(engineeringLog)<<"repository completed ms="<<timer.elapsed();

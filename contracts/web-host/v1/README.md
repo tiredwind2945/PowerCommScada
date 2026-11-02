@@ -6,9 +6,9 @@
 
 公开、只读、no-store。响应包含 `schemaVersion: "1"`、`webContractVersion: "1"`、`hostKind: "forwardLocal" | "scada"`、`authKind: "bearerToken" | "sessionCookie"`、`serviceVersion`。不包含工程、用户、凭据、节点拓扑。宿主类型与编译的 Web registry 或契约主版本不匹配时停止装配，不降级到演示或另一宿主。
 
-## GET /api/v1/web/business（SCADA 只读首片）
+## GET /api/v1/web/business（SCADA）
 
-公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；固定值限制工程快捷初始化、保存、检查和生成的业务类型，不改变安装场景、组件或授权。服务不提供写接口、不在登录时保存首选业务；须由部署人员修改受保护启动配置并重启方可变更。此接口尚未实现首次创建工程自动固定。Forward 本地宿主仅支持采集转发，不提供本接口。
+公开、只读、no-store，无查询参数或正文。服务启动配置可由部署人员显式指定 `businessPresentation` 为 `forward`、`auxiliary` 或 `central`；响应为 `{"schemaVersion":"1","state":"fixed","business":"auxiliary","writable":false}`（业务值为配置值）。未指定时返回 `{"schemaVersion":"1","state":"unconfigured","business":null,"writable":false}`。配置类型或值不合法时启动失败，不静默回退；固定值限制工程快捷初始化、保存、检查和生成的业务类型，不改变安装场景、组件或授权。2026-11-02 增加可选 `businessSelection: {instanceId,directory}`，在部署方预置私有存储及有效实例 grant 后，首次登录可通过 `POST /api/v1/web/business` 固定业务；查询增加 version，未选择时 writable 为 true，固定后 false。操作结果未知只查询原 operationId。显式 businessPresentation 始终优先，默认未启用存储的服务仍只读。正文、授权与存储边界见 [首次选择契约](business-selection.md)。Forward 本地宿主仅支持采集转发，不提供本接口。
 
 ## GET /api/v1/web/context
 

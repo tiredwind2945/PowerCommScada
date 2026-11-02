@@ -28,7 +28,8 @@ export function validateHost(payload, registry) {
 }
 
 export function validateBusinessSetting(payload) {
-  if (!payload || payload.schemaVersion !== '1' || payload.writable !== false
+  if (!payload || payload.schemaVersion !== '1' || typeof payload.writable !== 'boolean'
+      || (payload.state === 'fixed' && payload.writable !== false)
       || !['fixed', 'unconfigured'].includes(payload.state)
       || (payload.state === 'fixed' && !['forward', 'auxiliary', 'central'].includes(payload.business))
       || (payload.state === 'unconfigured' && payload.business !== null))
@@ -113,6 +114,22 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
       if (registry.hostKind === 'forwardLocal') return {schemaVersion:'1',state:'fixed',business:'forward',writable:false};
       try {return validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));}
       catch (error) {if (error.status === 404) return {schemaVersion:'1',state:'unconfigured',business:null,writable:false}; throw error;}
+    },
+    initializeBusiness: async (session, business, operationId) => {
+      const generation=scope.generation;
+      try {
+        return validateBusinessSetting(await request('/api/v1/web/business', {method:'POST', session,
+          body:{schemaVersion:'1',business,expectedVersion:'0',operationId}}));
+      } catch (error) {
+        if (!scope.current(generation)) throw error;
+        // Never repeat an uncertain mutation. Resolve only the original operation.
+        if (error.status === 409) return validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
+        if (!error.status || error.status >= 500) {
+          try {return validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
+          catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
+        }
+        throw error;
+      }
     },
     context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),
     restore: async () => validateSession(await request('/api/v1/auth/me')),

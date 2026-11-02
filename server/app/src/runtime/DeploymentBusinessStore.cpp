@@ -63,12 +63,19 @@ int openDirectory(const QString &path){
     struct stat finalStat{}; if (::fstat(current.fd, &finalStat)!=0 || finalStat.st_uid!=::geteuid() || (finalStat.st_mode & 0777)!=0700) return -1;
     return ::dup(current.fd);
 }
-bool readFile(int dir, QByteArray *data){Fd f(::openat(dir,"state.json",O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK));if(f.fd<0||!fileSafe(f.fd))return false; char buffer[4096]; while(true){ssize_t n=::read(f.fd,buffer,sizeof(buffer));if(n<0&&errno==EINTR)continue;if(n<0)return false;if(n==0)break;data->append(buffer,int(n));if(data->size()>MaxBytes)return false;}return true;}
+bool readFile(int dir, QByteArray *data,const char *name="state.json"){Fd f(::openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK));if(f.fd<0||!fileSafe(f.fd))return false; char buffer[4096]; while(true){ssize_t n=::read(f.fd,buffer,sizeof(buffer));if(n<0&&errno==EINTR)continue;if(n<0)return false;if(n==0)break;data->append(buffer,int(n));if(data->size()>MaxBytes)return false;}return true;}
 bool writeAll(int fd,const QByteArray &data){qsizetype done=0;while(done<data.size()){ssize_t n=::write(fd,data.constData()+done,size_t(data.size()-done));if(n<0&&errno==EINTR)continue;if(n<=0)return false;done+=n;}return true;}
 struct Locked { Fd dir; Fd lock; explicit Locked(const QString &path):dir(openDirectory(path)),lock(dir.fd<0 ? -1 : ::openat(dir.fd,"state.lock",O_RDWR|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)){if(lock.fd>=0&&(!fileSafe(lock.fd)||::flock(lock.fd,LOCK_EX|LOCK_NB)!=0)){::close(lock.fd);lock.fd=-1;}} bool ok()const{return dir.fd>=0&&lock.fd>=0;} };
 #endif
 }
 DeploymentBusinessStore::DeploymentBusinessStore(QString directory,QString instanceId):m_directory(std::move(directory)),m_instanceId(std::move(instanceId)){}
+QByteArray DeploymentBusinessStore::grants() const {
+#ifdef Q_OS_UNIX
+    Fd dir(openDirectory(m_directory));QByteArray bytes;
+    if(dir.fd>=0&&readFile(dir.fd,&bytes,"grants.json"))return bytes;
+#endif
+    return {};
+}
 DeploymentBusinessStore::Result DeploymentBusinessStore::read() const {
 #ifdef Q_OS_UNIX
     Locked l(m_directory);QByteArray bytes;State s;if(!l.ok()||!readFile(l.dir.fd,&bytes)||!parse(bytes,m_instanceId,&s)||::fsync(l.dir.fd)!=0)return {};return {Status::Ok,s.current,s.version,{}};

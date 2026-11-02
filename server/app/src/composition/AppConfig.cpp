@@ -526,6 +526,13 @@ AppConfigLoadResult loadAppConfig(const QString &path)
         else
             result.config.businessPresentation = business.toString();
     }
+    if (root.contains("businessSelection")) {
+        const auto selection=root.value("businessSelection").toObject();
+        const auto directory=selection.value("directory").toString(), instanceId=selection.value("instanceId").toString();
+        if(selection.size()!=2||!QFileInfo(directory).isAbsolute()||!QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$").match(instanceId).hasMatch())
+            result.errors.append(QStringLiteral("businessSelection 必须指定绝对 directory 和有效 instanceId"));
+        else result.config.businessSelection={directory,instanceId};
+    }
     readHttpSettings(root, &result.config, &result.errors);
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);

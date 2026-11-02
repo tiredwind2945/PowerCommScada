@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QByteArray>
 #include <functional>
 #include <optional>
 
@@ -23,6 +24,7 @@ public:
     };
     DeploymentBusinessStore(QString directory, QString instanceId);
     Result read() const;
+    QByteArray grants() const;
     // Internal only; caller must independently authorize read/lookup. An operation
     // ID is not an authorization token.
     Result lookup(const QString &operationId) const;

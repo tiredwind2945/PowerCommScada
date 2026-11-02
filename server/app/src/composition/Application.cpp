@@ -1,3 +1,4 @@
+#include "powercommscada/app/BusinessSelectionHttpApi.h"
 #include "powercommscada/app/CalculatedAlarmPipeline.h"
 #include "powercommscada/app/PublicationBatchService.h"
 #include "powercommscada/app/PublicationBatchHttpApi.h"
@@ -349,7 +350,11 @@ bool Application::start(QString *error)
             stop();QCoreApplication::exit(4);
         });
         if(!m_scopeRuntime->start(error)){m_authentication->stop();m_modules.stopAll();return false;}
-        m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime]{return scopes->authorizationMutation();});
+        m_authentication->setAuthorizationMutationFence([scopes=m_scopeRuntime,gate=m_businessCommitGate]() -> std::shared_ptr<void> {
+            struct Fence { std::unique_lock<std::mutex> lock;std::shared_ptr<void> scope;explicit Fence(std::mutex &m):lock(m,std::try_to_lock){} };
+            auto fence=std::make_shared<Fence>(*gate);if(!fence->lock.owns_lock())return {};
+            fence->scope=scopes->authorizationMutation();return fence->scope?fence:std::shared_ptr<void>{};
+        });
         if(!m_scopeTransportWrapped){m_transport=guardScopeTransport(std::move(m_transport),m_scopeRuntime,*m_authentication);m_scopeTransportWrapped=true;}
         QObject::disconnect(m_scopeInvalidationConnection);
         m_scopeInvalidationConnection=connect(m_scopeRuntime.get(),&ScopeRuntime::invalidated,this,[this](const QString &project){
@@ -779,6 +784,7 @@ bool Application::start(QString *error)
         if (m_screenHttpApi) m_screenHttpApi->stop();
         if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
         if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
+    if (m_businessSelectionHttpApi) m_businessSelectionHttpApi->stop();
         if (m_controlFeedback) m_controlFeedback->stop();
     if (m_automaticScenes) m_automaticScenes->stop();
         if (m_controlHttpApi) m_controlHttpApi->stop();
@@ -846,6 +852,7 @@ void Application::stop()
     if (m_screenHttpApi) m_screenHttpApi->stop();
     if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
     if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
+    if (m_businessSelectionHttpApi) m_businessSelectionHttpApi->stop();
     if (m_controlFeedback) m_controlFeedback->stop();
     if (m_automaticScenes) m_automaticScenes->stop();
     if (m_controlHttpApi) m_controlHttpApi->stop();
@@ -1002,9 +1009,10 @@ void Application::registerRoutes()
             return AuthenticationHttpApi::webHost(request);
         });
 
-    m_transport->addRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/business"),
+    m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/business"),
         [this](const transport::HttpRequest &request) {
-            return AuthenticationHttpApi::webBusiness(request, m_config.businessPresentation);
+            if(m_businessSelectionHttpApi)return m_businessSelectionHttpApi->read(request);
+            return QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(request, m_config.businessPresentation));
         });
 
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/context"),
@@ -1143,6 +1151,14 @@ void Application::registerRoutes()
             *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
             m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
             m_config.patrolUdpSimulation.simulatedInputDeclared);
+        if(m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty()) {
+            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate);
+            m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
+                m_businessSelectionHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
+                QStringLiteral("capacity=4; workers=1; inFlight=%1; rejected=%2").arg(m_businessSelectionHttpApi->inFlight()).arg(m_businessSelectionHttpApi->rejectedCount())};});
+            m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->initialize(r);});
+            m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/web/business/operation"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->operation(r);});
+        }
         m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy);
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/iam/administration"),
             [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->read(request); });
@@ -1318,7 +1334,8 @@ void Application::registerRoutes()
                     if (registration.projectIds.contains(projectId.toString())) nodes.append(registration.nodeId);
                 nodes.removeDuplicates();nodes.sort();return nodes;
             },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{},
-            m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},m_config.businessPresentation);
+            m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},m_config.businessPresentation,
+            [this]{return m_businessSelectionHttpApi?m_businessSelectionHttpApi->fixedBusiness():m_config.businessPresentation;});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});

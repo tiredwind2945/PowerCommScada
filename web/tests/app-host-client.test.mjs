@@ -162,3 +162,23 @@ test('authority recovery returns success only for a current verified context', a
   failure=false;pending=checker.refresh();scope.advance();complete(context);assert.notEqual(await pending,true);
   checker.close();
 });
+
+test('first business selection submits once and resolves an uncertain reply by original operation',async()=>{
+  const calls=[],fixed={schemaVersion:'1',state:'fixed',business:'forward',writable:false,version:'1'};
+  const client=createHostClient(scada,{transport:async(url,options)=>{
+    calls.push({url,options});
+    if(options.method==='POST')throw Error('response lost');
+    return json({...fixed,operationId:'op-first'});
+  }});
+  assert.equal((await client.initializeBusiness(session,'forward','op-first')).business,'forward');
+  assert.equal(calls.length,2);assert.equal(calls[0].options.method,'POST');
+  assert.deepEqual(JSON.parse(calls[0].options.body),{schemaVersion:'1',business:'forward',expectedVersion:'0',operationId:'op-first'});
+  assert.equal(calls[1].url,'/api/v1/web/business/operation?operationId=op-first');
+  assert.equal(calls[1].options.method,'GET');
+});
+test('concurrent first selections adopt the authoritative fixed setting without another mutation',async()=>{
+  const calls=[];
+  const client=createHostClient(scada,{transport:async(url,options)=>{calls.push(options.method);return options.method==='POST'?json({code:'WEB_BUSINESS_FIXED'},409):json({schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false});}});
+  assert.equal((await client.initializeBusiness(session,'forward','op-later')).business,'auxiliary');
+  assert.deepEqual(calls,['POST','GET']);
+});

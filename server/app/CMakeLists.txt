@@ -168,3 +168,5 @@ target_sources(powercommscada_app PRIVATE src/runtime/DeploymentBusinessStore.cp
 target_sources(powercommscada_app PRIVATE src/runtime/RcdInspectionWorker.cpp include/powercommscada/app/RcdInspectionWorker.h)
 
 target_sources(powercommscada_app PRIVATE src/composition/CalculationComposition.cpp)
+
+target_sources(powercommscada_app PRIVATE src/http/BusinessSelectionHttpApi.cpp include/powercommscada/app/BusinessSelectionHttpApi.h)

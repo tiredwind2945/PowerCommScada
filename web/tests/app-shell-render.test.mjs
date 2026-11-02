@@ -84,7 +84,7 @@ test('fixed deployment business is shown read-only on login without offering oth
  const html=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary'}});
  assert.match(html,/当前业务/);assert.match(html,/辅控系统/);assert.doesNotMatch(html,/name="business"/);
  const unset=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'unconfigured',business:null}});
- assert.match(unset,/尚未固定/);assert.match(unset,/name="business"/);
+ assert.match(unset,/首次登录选择业务后固定/);assert.match(unset,/name="business"/);
 });
 
 

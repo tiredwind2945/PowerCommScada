@@ -1,0 +1,35 @@
+#pragma once
+#include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/DeploymentBusinessStore.h"
+#include <QThreadPool>
+#include <atomic>
+#include <mutex>
+
+namespace powercommscada::app {
+class BusinessSelectionHttpApi final {
+public:
+    BusinessSelectionHttpApi(identity::BoundedAuthenticationWorker &, AuthenticationHttpPolicy,
+        QString directory, QString instanceId, std::shared_ptr<std::mutex> commitGate);
+    ~BusinessSelectionHttpApi();
+    QFuture<transport::HttpResponse> read(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
+    // Called from the bounded engineering worker. Failure is a nonmatching sentinel,
+    // never permission to create an arbitrary business while storage is unavailable.
+    QString fixedBusiness() const;
+    void stop();
+    int inFlight() const {return m_inFlight.load();}
+    quint64 rejectedCount() const {return m_rejected.load();}
+private:
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, int mode);
+    identity::BoundedAuthenticationWorker &m_auth;
+    AuthenticationHttpPolicy m_policy;
+    DeploymentBusinessStore m_store;
+    QString m_instanceId;
+    std::shared_ptr<std::mutex> m_commitGate;
+    QThreadPool m_pool;
+    std::atomic<int> m_inFlight{0};
+    std::atomic<quint64> m_rejected{0};
+    std::atomic_bool m_stopping{false};
+};
+}

@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <memory>
+#include <mutex>
 
 namespace powercommscada::transport {
 class IHttpTransport;
@@ -26,6 +27,7 @@ class ISecretProvider;
 class ScopeRuntime;
 class EquipmentScopeHttpApi;
 class AuthenticationHttpApi;
+class BusinessSelectionHttpApi;
 class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
@@ -112,6 +114,8 @@ private:
     std::unique_ptr<identity::BoundedAuthenticationWorker> m_authentication;
     std::unique_ptr<project::BoundedPublicationPreparationWorker> m_publicationPreparation;
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
+    std::shared_ptr<std::mutex> m_businessCommitGate = std::make_shared<std::mutex>();
+    std::unique_ptr<BusinessSelectionHttpApi> m_businessSelectionHttpApi;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;

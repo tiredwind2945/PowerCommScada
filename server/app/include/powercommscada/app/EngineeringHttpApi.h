@@ -18,7 +18,7 @@ public:
     static constexpr qsizetype MaximumInFlight=1;
     static constexpr qsizetype MaximumBodyBytes=project::MaximumEngineeringSetupBytes+8192;
     using NodesForProject=std::function<QStringList(QStringView)>;
-    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={});
+    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={},std::function<QString()> businessSelection={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
@@ -39,6 +39,7 @@ private:
     integration::cad::DwgConverter m_dwgConverter;
     integration::cad::PdfReader m_pdfReader;
     QString m_fixedBusiness;
+    std::function<QString()> m_businessSelection;
     integration::cad::PdfUploadStore m_pdfUploads;
     QThreadPool m_pool;mutable QMutex m_mutex;qsizetype m_inFlight=0;quint64 m_rejected=0;bool m_stopping=false;
 };

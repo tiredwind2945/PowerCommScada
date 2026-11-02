@@ -1,3 +1,21 @@
+# 首次登录固定业务（2026-11-02）
+
+本轮将既有实例 grant 和原子部署存储接入首次登录。只支持从未选择到固定业务；固定后不提供修改、清空或后台选择入口。以下早期草案中的“后续修改”不在本轮实现范围。
+
+启动配置可选 `businessSelection: {instanceId, directory}`，目录须由部署方预建为服务用户所有的 0700，`state.lock`、`state.json`、`grants.json` 为 0600 普通文件；状态格式沿用 DeploymentBusinessStore。默认关闭，显式 `businessPresentation` 优先且关闭写入。安装方为首次管理员配置当前实例/主体/authzVersion 的 `deployment.manage` grant，工程角色不扩权。
+
+`GET /api/v1/web/business` 返回 schemaVersion="1"、state、business、writable，并在启用存储时返回 version 字符串。存储损坏返回 503，不当作未配置。
+
+`POST /api/v1/web/business` 正文严格为 `{schemaVersion:"1", business, expectedVersion:"0", operationId}`；认证、Origin、CSRF、实例 grant 与有效租约均须通过。只初始化，不接受非零预期版本。重复原操作可核验结果，不同业务/操作与已固定状态冲突返回 409。
+
+`GET /api/v1/web/business/operation?operationId=...` 在当前有效实例授权下查询原操作，仅返回该会话主体的操作号、业务和版本，不返回 grant 或身份材料。网络失败后先查原号，不自动重发；重新登录从权威 GET 恢复固定值。
+
+部署状态、操作与审计共享原子提交；身份变更与提交共享进程内栅栏，跨进程状态及 grant 维护必须持有 state.lock。Unix 安全目录句柄、拒绝符号链接、文件/目录同步沿用存储实现。文件 I/O 和身份检查使用有界工作池（1 线程、4 请求、10 秒请求期限）；存储最多 512 条/512 KiB，本接口仅产生一条初始化审计。部署文件须单独备份，尚不包含在工程包或数据库快照。Windows 写入未实现，不能宣称支持。
+
+---
+
+以下保留早期设计边界供追溯：
+
 # 部署业务呈现：后续受控写入契约草案
 
 此文档冻结待实施的部署级业务写入边界；目前只有启动配置支持 [只读查询](README.md)，本文的写入请求尚不可用。用户已决定服务固定一种业务：启动配置固定时，工程快捷初始化、保存、检查与生成必须匹配；此选择不改变安装场景、组件、配置权威或授权，也不绕过工作区授权。
