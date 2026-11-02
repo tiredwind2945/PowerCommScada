@@ -13,3 +13,5 @@ target_sources(powercommscada_realtime PRIVATE
 )
 
 target_link_libraries(powercommscada_realtime PUBLIC powercommscada_persistence)
+
+target_sources(powercommscada_realtime PRIVATE src/PointStateJson.cpp)

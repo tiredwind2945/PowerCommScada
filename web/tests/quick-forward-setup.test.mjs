@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require=createRequire(import.meta.url);
-const out=await build({entryPoints:[new URL('../src/engineering/QuickForwardSetup.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(b){b.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
+const out=await build({entryPoints:[new URL('../workspaces/engineering/QuickForwardSetup.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(b){b.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
 const dir=await mkdtemp(join(tmpdir(),'quick-forward-'));let QuickForwardSetup;
 try{const file=join(dir,'component.mjs');await writeFile(file,out.outputFiles[0].text);({QuickForwardSetup}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
 const render=props=>renderToStaticMarkup(React.createElement(QuickForwardSetup,{onForwarding(){},...props}));

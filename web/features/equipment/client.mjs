@@ -1,5 +1,5 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
-import {createScadaPointClient} from '../../src/points/scada-client.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
+import {createScadaPointClient} from '../points/scada-client.mjs';
 import {validId,validVersion,validateDirectory} from './model.mjs';
 const exact=(value,fields)=>value && typeof value==='object' && !Array.isArray(value) && Object.keys(value).length===fields.length && fields.every(field=>Object.hasOwn(value,field));
 const fail=message=>{throw new ScadaApiError(502,message);};

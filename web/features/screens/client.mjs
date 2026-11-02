@@ -1,4 +1,4 @@
-import { createScadaRequester, ScadaApiError } from '../../src/common/scada-http.mjs';
+import { createScadaRequester, ScadaApiError } from '../../shared/http/scada-http.mjs';
 import { validateScene } from './model.mjs';
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);

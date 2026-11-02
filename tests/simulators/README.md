@@ -19,20 +19,20 @@ Python回归同时核对配置/场景/实际状态schema，使用现有`POWERCOM
 以下命令均在仓库根目录执行。默认私有目录为 `runtime/device-simulator/`，首次初始化生成配置、SCL、完整点表和独立Forward采集模型。
 
 ```bash
-python3 tests/tools/device_simulator.py init
-python3 tests/tools/device_simulator.py start
-python3 tests/tools/device_simulator.py status
-python3 tests/tools/device_simulator.py scenario alarm
-python3 tests/tools/device_simulator.py scenario normal
-python3 tests/tools/device_simulator.py quality bad 104.smoke mms.temperature
-python3 tests/tools/device_simulator.py quality good 104.smoke mms.temperature
-python3 tests/tools/device_simulator.py set 104.temperature 28.5
-python3 tests/tools/device_simulator.py set mms.smoke true
-python3 tests/tools/device_simulator.py clear --point mms.smoke
-python3 tests/tools/device_simulator.py scenario bad-quality
-python3 tests/tools/device_simulator.py scenario offline --device auxmms
-python3 tests/tools/device_simulator.py scenario normal
-python3 tests/tools/device_simulator.py stop
+python3 tests/support/device_simulator.py init
+python3 tests/support/device_simulator.py start
+python3 tests/support/device_simulator.py status
+python3 tests/support/device_simulator.py scenario alarm
+python3 tests/support/device_simulator.py scenario normal
+python3 tests/support/device_simulator.py quality bad 104.smoke mms.temperature
+python3 tests/support/device_simulator.py quality good 104.smoke mms.temperature
+python3 tests/support/device_simulator.py set 104.temperature 28.5
+python3 tests/support/device_simulator.py set mms.smoke true
+python3 tests/support/device_simulator.py clear --point mms.smoke
+python3 tests/support/device_simulator.py scenario bad-quality
+python3 tests/support/device_simulator.py scenario offline --device auxmms
+python3 tests/support/device_simulator.py scenario normal
+python3 tests/support/device_simulator.py stop
 ```
 
 `start`在退出终端后继续运行，`stop`核对保存的PID、启动代次、可执行路径和状态目录后发送SIGTERM。重启沿用相同配置和最后保存场景。状态 `ready` 表示应在线装置初始化完成，离线场景下需同时查看每台 `scenarioOffline/online`；本地更新完成不能代替采集方收数证明。配置改动后 `stop`再`start`；重复`init`拒绝覆盖。
@@ -44,8 +44,8 @@ python3 tests/tools/device_simulator.py stop
 需要六模块98点时，用另一目录初始化（需要Node读取已有显式设备目录）：
 
 ```bash
-python3 tests/tools/device_simulator.py --state-dir runtime/auxiliary-simulator init --six-modules
-python3 tests/tools/device_simulator.py --state-dir runtime/auxiliary-simulator start
+python3 tests/support/device_simulator.py --state-dir runtime/auxiliary-simulator init --six-modules
+python3 tests/support/device_simulator.py --state-dir runtime/auxiliary-simulator start
 ```
 
 这会生成六个104端点 `24041..24046`，共98点，以及上述6点MMS端点；六个104异常点复用已有演示选择。两套示例的MMS端口相同，如需同时运行，请先编辑其中一份config.json。初始化不修改或发布任何SCADA工程。
@@ -95,4 +95,4 @@ WantedBy=default.target
 
 文件边界、背压、退出码和完成语义见[接口](../../docs/interfaces/开发模拟装置接口.md)。本机双协议集成测试、短期进程验证与72小时长稳、真实装置互操作分别记录，不能互相替代。
 
-当前构建、回归、接收侧验证及本机数据源清单见[2026-10-17验证记录](../../docs/architecture/开发模拟装置验证记录-2026-10-17.md)。
+当前构建、回归、接收侧验证及本机数据源清单见[2026-10-17验证记录](../../docs/verification/开发模拟装置验证记录-2026-10-17.md)。

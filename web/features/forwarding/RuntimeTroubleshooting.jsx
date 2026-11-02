@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createDataClient} from '../data/client.mjs';
 import {readContinuousDirectory} from '../data/continuous.mjs';
-import {createPublishedConfigurationClient} from '../../src/engineering/published-client.mjs';
+import {createPublishedConfigurationClient} from '../project/published-client.mjs';
 import {Icon} from '../screens/ScreenUI.jsx';
 const stateNames={running:'运行中',connecting:'连接中',initializing:'初始化中',starting:'启动中',disconnected:'连接中断',error:'异常',stopped:'已停止',stopping:'停止中',unavailable:'无法观测'};
 export function RuntimeTroubleshooting({target,config,result,fresh,onClose,onPoints,onConfigure,onSessionExpired}) {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectProject,inspectionIds,classifyInspectionPoint} from '../features/data/inspection.mjs';
 import {runtimeFocus} from '../features/forwarding/runtime-focus.mjs';
-import {mappingReviewRecords,filterMappingRecords,mappingCsv} from '../src/engineering/forward-mapping-review.mjs';
+import {mappingReviewRecords,filterMappingRecords,mappingCsv} from '../features/forwarding/forward-mapping-review.mjs';
 const signal=()=>new AbortController().signal;
 function fixture(){
   const points=Array.from({length:65},(_,i)=>({pointId:String(i),name:`点 ${i}`,sourceStatus:'active',metadataRevisionId:'r',canReadRealtime:true,sources:[{enabled:true,nodeId:'n',channelId:'c'}]}));

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import copy, hashlib, importlib.util, json, pathlib, tempfile, unittest
-source=pathlib.Path(__file__).resolve().parents[1]/'tools'/'audit_archive.py'
+source=pathlib.Path(__file__).resolve().parents[2]/'tools'/'ops'/'audit_archive.py'
 spec=importlib.util.spec_from_file_location('audit_archive',source);archive=importlib.util.module_from_spec(spec);spec.loader.exec_module(archive)
 def row(sequence,legacy=False):
  e={'recordType':'auditEvent','schemaVersion':1,'stableId':'audit-'+str(sequence),'moduleId':'identity','projectId':'project-a','actorId':'user-a','action':'iam.role.update','subjectType':'role','subjectId':'role-a','outcome':'success','occurredAt':'2026-10-13T08:00:00.123Z','context':{'requestId':'request-'+str(sequence),'sessionId':'11111111-1111-4111-8111-111111111111','sourceId':'http.loopback','reasonCode':'ROLE_UPDATED','taskId':'','commandId':'','configRevision':'','authzVersion':'9007199254740993'},'details':{'enabled':False}}

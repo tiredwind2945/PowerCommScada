@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {suggestPointUnits} from '../shared/point-ui/model.mjs';
-import {savePointUnits} from '../src/points/bulk-units.mjs';
+import {savePointUnits} from '../features/points/bulk-units.mjs';
 test('unit suggestions distinguish explicit notation, ambiguous scale and status',()=>{
  for(const [name,type,explicit,candidates] of [['电压(kV)','analog','kV',[]],['电流（A）','analog','A',[]],['温度[℃]','analog','℃',[]],['母线电压','analog','',['V','kV']],['电流越限(A)','single_point','',[]],['电流告警(A)','analog','',[]],['功率因数','analog','',[]],['功率(mw)','analog','',['W','kW','MW']]])assert.deepEqual(suggestPointUnits({name,type}),{explicit,candidates});
 });

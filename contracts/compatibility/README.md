@@ -34,7 +34,7 @@ SCADA Git 修订锁。Framework 仍为独立依赖，正式发布要求其精确
 
 2026-10-13 补齐此前工程工作台 `compact/advancedOnly` 组件与两份告警恢复锚点
 schema 的开发摘要。逐提交核对输入后，两产品回归、正式工程浏览器流程及真实
-锚点持久化均通过；详见[能力修复记录](../../docs/architecture/SCADA恢复能力协商修复与验证记录.md)。
+锚点持久化均通过；详见[能力修复记录](../../docs/verification/SCADA恢复能力协商修复与验证记录.md)。
 这里只同步现有兼容扩展输入，`releaseBaseline=development-migration` 和矩阵版本
 不变。`test_compatibility.py` 使用重算摘要的临时夹具；仓库实际锁是否匹配须另行
 运行上面的真实 `verify_compatibility.py --framework-dir ...`，不能由夹具测试代替。

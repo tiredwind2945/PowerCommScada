@@ -1,4 +1,4 @@
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validateConfiguration} from './model.mjs';
 
 const exact = (value, fields) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));

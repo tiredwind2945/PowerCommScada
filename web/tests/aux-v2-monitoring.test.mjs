@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEVICES} from '../prototypes/aux-control-review-v2/demo-data.mjs';
-import {monitoringItem,monitoringOverview,monitoringHistory} from '../prototypes/aux-control-review-v2/monitoring-presentation.mjs';
-import {renderMonitoringDetail,renderMonitoringItems} from '../prototypes/aux-control-review-v2/monitoring-view.mjs';
-import {dataQuality} from '../prototypes/aux-control-review-v2/measurement-presentation.mjs';
+import {DEVICES} from '../dev/prototypes/aux-control-review-v2/demo-data.mjs';
+import {monitoringItem,monitoringOverview,monitoringHistory} from '../dev/prototypes/aux-control-review-v2/monitoring-presentation.mjs';
+import {renderMonitoringDetail,renderMonitoringItems} from '../dev/prototypes/aux-control-review-v2/monitoring-view.mjs';
+import {dataQuality} from '../dev/prototypes/aux-control-review-v2/measurement-presentation.mjs';
 
 const fresh=id=>structuredClone(DEVICES.find(device=>device.id===id));
 const esc=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));

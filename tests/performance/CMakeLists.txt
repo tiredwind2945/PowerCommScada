@@ -39,7 +39,7 @@ powercomm_capacity_target(powercommscada-trend-benchmark
     server/history/src/HistoryTrendReducer.cpp)
 powercomm_capacity_target(powercommscada-history-mysql-benchmark
     history_mysql_benchmark.cpp powercommscada_persistence_mysql
-    server/persistence/adapters/mysql/src/MySqlHistorySampleRepository.cpp)
+    server/persistence/adapters/mysql/src/repositories/MySqlHistorySampleRepository.cpp)
 target_link_libraries(powercommscada-history-mysql-benchmark PRIVATE Qt6::Sql)
 if(TARGET powercommscada-history-mysql-benchmark-baseline)
     target_link_libraries(powercommscada-history-mysql-benchmark-baseline PRIVATE Qt6::Sql)

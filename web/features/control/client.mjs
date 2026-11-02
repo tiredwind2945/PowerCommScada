@@ -1,4 +1,4 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,validControlEnvelope,sceneCommandId} from './model.mjs';
 import {validateInvestigation,validateReleaseOperation,validateReleaseRequest,validateReleaseApproval} from './release-model.mjs';
 import {validPoint} from '../data/model.mjs';

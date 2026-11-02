@@ -134,8 +134,8 @@ class RecoveryPlanContractTest(unittest.TestCase):
             for value in (0, 2, "1", True):
                 report = example(); report[field] = value; self.reject(report)
 
-    def test_source_30_to_45_and_target_31_to_45_remain_non_executable(self):
-        for node, versions in (("source", range(30, 46)), ("target", range(31, 46))):
+    def test_source_30_to_46_and_target_31_to_46_remain_non_executable(self):
+        for node, versions in (("source", range(30, 47)), ("target", range(31, 47))):
             for value in versions:
                 with self.subTest(supported=node, version=value):
                     report = example(); report[node]["schemaVersion"] = value
@@ -143,8 +143,8 @@ class RecoveryPlanContractTest(unittest.TestCase):
                     check_report(report)
                     self.assertIs(report["executionEligible"], False)
                     self.assertIs(report["activationEligible"], False)
-        for node, versions in (("source", (0, 29, 46, 100, "32", "unknown", True, None)),
-                               ("target", (0, 29, 30, 46, 100, "32", "unknown", True, None))):
+        for node, versions in (("source", (0, 29, 47, 100, "32", "unknown", True, None)),
+                               ("target", (0, 29, 30, 47, 100, "32", "unknown", True, None))):
             for value in versions:
                 with self.subTest(rejected=node, version=value):
                     report = example(); report[node]["schemaVersion"] = value; self.reject(report)

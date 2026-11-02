@@ -13,7 +13,9 @@ function controllerSource() {
   // Flatten only the factory boundary for its existing white-box VM assertions;
   // production still has a scoped mount with no exported application state.
   const navigation = fs.readFileSync(path.join(__dirname, '../../web/features/common/configuration-navigation.mjs'), 'utf8').replace(/^export /gm, '');
-  return navigation + `\nconst initial = controllerInitial; const container = initial.container;
+  const setupGuard = fs.readFileSync(path.join(__dirname, "../../web/workspaces/engineering/first-forward-setup.mjs"), "utf8").replace(/^export /gm, "");
+  const runtimeEntry = fs.readFileSync(path.join(__dirname, "../../web/features/project/runtime-entry.mjs"), "utf8").replace(/^export /gm, "");
+  return navigation + setupGuard + runtimeEntry + `\nconst initial = controllerInitial; const container = initial.container;
 let ui = Object.assign({reset(){}, dispose(){}}, initial.views);
 ` + source.slice(start + opening.length, end);
 }

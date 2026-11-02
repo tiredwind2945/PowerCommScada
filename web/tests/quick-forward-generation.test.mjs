@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareQuickForwarding,saveQuickForwarding,generateQuickForwarding,generateSimulationForwarding,unsupportedQuickCandidates} from '../src/engineering/quick-forward-generation.mjs';
+import {prepareQuickForwarding,saveQuickForwarding,generateQuickForwarding,generateSimulationForwarding,unsupportedQuickCandidates} from '../workspaces/engineering/quick-forward-generation.mjs';
 const context={projectId:'project',revisionId:'draft',actorUserId:'user',csrfToken:'token'};
 function storage(){const data=new Map();return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};}
 const point=i=>({id:`p${String(i).padStart(4,'0')}`,name:`点${i}`,type:i%2?'single_point':'analog',sourceStatus:'active',inputs:[{enabled:true,nodeId:'node',channelId:'channel',ioa:i+100,typeId:i%2?1:13}]});

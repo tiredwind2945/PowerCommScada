@@ -1,4 +1,4 @@
-import {invalidateAuthorityViews} from '../../app/authority-events.mjs';
+import {invalidateAuthorityViews} from '../../shared/lifecycle/authority-events.mjs';
 import {createDataClient, validatePointSet} from './client.mjs';
 import {referenceKey, pageReferences, validCalculatedHistory, historyProjection} from './model.mjs';
 // A visible page owns one authenticated socket, with a hard 32-reference bound.

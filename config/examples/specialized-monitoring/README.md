@@ -39,4 +39,4 @@ python3 tests/tools/run_auxiliary_demo.py stop --scenario-profile specialized-mo
 
 此输入与脚本只证明隔离模拟范围。现场设备、实际对端、Windows、国产数据库、容量和长稳均待独立验证。
 
-专业设备汇总续验使用正式Chrome入口 `node tests/tools/run_specialized_monitoring_browser.cjs STATE_DIR --professional-overview-only`。它检查七类筛选、31角色、反向极性、空结果后恢复、坏质量转未知、持续刷新焦点及原设备详情/趋势入口；只改变模拟遥测并恢复，证据单独保存在 `browser-evidence/professional-overview-evidence.json`，不覆盖原工程/运行/撤权报告。实现与当前结果见[专项记录](../../../docs/architecture/第三批专业设备分类与角色汇总验证-2026-10-23.md)。
+专业设备汇总续验使用正式Chrome入口 `node tests/tools/run_specialized_monitoring_browser.cjs STATE_DIR --professional-overview-only`。它检查七类筛选、31角色、反向极性、空结果后恢复、坏质量转未知、持续刷新焦点及原设备详情/趋势入口；只改变模拟遥测并恢复，证据单独保存在 `browser-evidence/professional-overview-evidence.json`，不覆盖原工程/运行/撤权报告。实现与当前结果见[专项记录](../../../docs/verification/第三批专业设备分类与角色汇总验证-2026-10-23.md)。

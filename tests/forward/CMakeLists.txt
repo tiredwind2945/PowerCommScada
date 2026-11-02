@@ -122,7 +122,7 @@ target_link_libraries(powercommforwarder_iec104_acceptance PRIVATE powercommforw
 target_compile_definitions(powercommforwarder_iec104_acceptance PRIVATE
     FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
     FORWARDER_WEB_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/web-fixture"
-    PATROL_RECEIVER_SCRIPT="${CMAKE_SOURCE_DIR}/tests/tools/patrol_udp_receiver.py")
+    PATROL_RECEIVER_SCRIPT="${CMAKE_SOURCE_DIR}/tests/acceptance/patrol_udp_receiver.py")
 add_dependencies(powercommforwarder_iec104_acceptance powercommforwarder)
 add_test(NAME powercommforwarder_iec104_acceptance COMMAND powercommforwarder_iec104_acceptance twoChannelsTwoHundredPoints)
 set_tests_properties(powercommforwarder_iec104_acceptance PROPERTIES TIMEOUT 180)

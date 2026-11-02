@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import {convertDwgFile} from '../features/screens/cad-conversion-client.mjs';
-import {readSetupFile} from '../src/engineering/setup-client.mjs';
+import {readSetupFile} from '../features/project/setup-client.mjs';
 import {parseCadDxf} from '../features/screens/cad-layout.mjs';
 globalThis.crypto ||= webcrypto;
 const raw=await readFile(new URL('../../tests/fixtures/cad/simple-floor-2018.dwg',import.meta.url));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {completeAddressSamples,sequentialAddressFiles} from '../src/engineering/quick-forward-address-review.mjs';
+import {completeAddressSamples,sequentialAddressFiles} from '../workspaces/engineering/quick-forward-address-review.mjs';
 
 const setup={sources:[{channelId:'c1',files:[{fileId:'f1',ioaStart:1},{fileId:'explicit'}]},{channelId:'c2',files:[{fileId:'f2',ioaStart:10}]}]};
 const sample={plannedIoa:1,resultIoa:1};

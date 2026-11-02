@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runtimeRows,runtimeCsv,importRuntimeCsv} from '../src/engineering/auxiliary-runtime.mjs';
+import {runtimeRows,runtimeCsv,importRuntimeCsv} from '../features/auxiliary/engineering/auxiliary-runtime.mjs';
 const records=[{disposition:'input_slot',equipmentId:'e',slotId:'s',channelId:'c',fileId:'f',recordId:'r',sheet:'遥信',row:2}];
 const directory={equipment:[{equipmentId:'e',name:'A,"B"',slots:[{slotId:'s',name:'状态',unit:''}]}]};
 test('mapping template never infers IOA from row number; CSV preserves quoted names and canonical identities',()=>{
@@ -22,7 +22,7 @@ test('confirmed mapping identities survive reuse even when clone changes recogni
 });
 
 test('明确表头和字段提供地址与类型候选，歧义、空值和历史映射均不自动推断',async()=>{
- const {suggestRuntimeMappings,runtimeMappingsHaveDuplicateAddresses}=await import('../src/engineering/auxiliary-runtime.mjs');
+ const {suggestRuntimeMappings,runtimeMappingsHaveDuplicateAddresses}=await import('../features/auxiliary/engineering/auxiliary-runtime.mjs');
  const rec={...records[0],cells:['7','113','30','℃']},file={channelId:'c',fileId:'f',sheetName:'遥信',headers:[{index:0,name:'序号'},{index:1,name:'信息体地址'},{index:2,name:'ASDU 类型'},{index:3,name:'单位'}]};
  const sources=[{channelId:'c',files:[{fileId:'f',mapping:{}}]}],rows=runtimeRows([rec],directory,[],p=>p+'-id');
  const suggested=suggestRuntimeMappings(rows,[rec],[file],sources);assert.equal(suggested[0].mapping.ioa,113);assert.equal(suggested[0].mapping.typeId,30);assert.equal(suggested[0].mapping.unit,'℃');

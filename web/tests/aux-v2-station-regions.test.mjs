@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEVICES,ALARMS} from '../prototypes/aux-control-review-v2/demo-data.mjs';
-import {buildStationRegions,summarizeStationRegion} from '../prototypes/aux-control-review-v2/station-regions.mjs';
-import {renderRegionStatus} from '../prototypes/aux-control-review-v2/station-regions-view.mjs';
-import {expandControlDemoDevices} from '../prototypes/aux-control-review-v2/control-usability.mjs';
-import {dataQuality} from '../prototypes/aux-control-review-v2/measurement-presentation.mjs';
+import {DEVICES,ALARMS} from '../dev/prototypes/aux-control-review-v2/demo-data.mjs';
+import {buildStationRegions,summarizeStationRegion} from '../dev/prototypes/aux-control-review-v2/station-regions.mjs';
+import {renderRegionStatus} from '../dev/prototypes/aux-control-review-v2/station-regions-view.mjs';
+import {expandControlDemoDevices} from '../dev/prototypes/aux-control-review-v2/control-usability.mjs';
+import {dataQuality} from '../dev/prototypes/aux-control-review-v2/measurement-presentation.mjs';
 
 const fresh=()=>({devices:structuredClone(DEVICES),alarms:structuredClone(ALARMS)});
 const esc=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));

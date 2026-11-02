@@ -7,7 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 
-path = Path(__file__).resolve().parents[1] / "tools" / "patrol_udp_receiver.py"
+path = Path(__file__).resolve().parents[1] / "acceptance" / "patrol_udp_receiver.py"
 spec = importlib.util.spec_from_file_location("patrol_udp_receiver", path)
 receiver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(receiver)

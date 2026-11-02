@@ -3,28 +3,40 @@ add_subdirectory(forward)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME powercommscada_tool_capacity_baseline
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_capacity_baseline_runner.py")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_capacity_baseline_runner.py")
     set_tests_properties(powercommscada_tool_capacity_baseline PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
     add_test(NAME powercommscada_tool_capacity_mysql
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_capacity_mysql_runner.py")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_capacity_mysql_runner.py")
     set_tests_properties(powercommscada_tool_capacity_mysql PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
     add_test(NAME powercommscada_tool_realtime_sustained
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_realtime_sustained_runner.py")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_realtime_sustained_runner.py")
     set_tests_properties(powercommscada_tool_realtime_sustained PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
     set(POWERCOMMSCADA_CONTRACT_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with tests/contracts/requirements.txt for package schema tests")
     add_test(NAME powercommscada_contract_equipment_scope
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_equipment_scope_contract.py")
     add_test(NAME powercommscada_scope_commit_proxy
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_mysql_commit_proxy.py")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/support/test_mysql_commit_proxy.py")
     set_tests_properties(powercommscada_scope_commit_proxy PROPERTIES TIMEOUT 15 LABELS "scope;fault;tcp")
     set(POWERCOMMSCADA_ACCEPTANCE_PYTHON "${Python3_EXECUTABLE}" CACHE FILEPATH
         "Python interpreter with cryptography and jsonschema for installed-package acceptance tools")
-    foreach(_closure_tool IN ITEMS installed_runtime package_snapshot_runner unified_deployment_runner)
+    foreach(_closure_tool IN ITEMS package_snapshot_runner unified_deployment_runner)
         add_test(NAME powercommscada_tool_${_closure_tool}
-            COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_${_closure_tool}.py")
+            COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_${_closure_tool}.py")
         set_tests_properties(powercommscada_tool_${_closure_tool} PROPERTIES TIMEOUT 30 LABELS "deployment;tools")
     endforeach()
+    add_test(NAME powercommscada_tool_installed_runtime
+        COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/support/test_installed_runtime.py")
+    add_test(NAME powercommscada_contract_unified_entry
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_unified_entry_deployment.py")
+    add_test(NAME powercommscada_test_registration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_test_registration.py" "${PROJECT_BINARY_DIR}")
+    add_test(NAME powercommscada_tool_auxiliary_demo
+        COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_auxiliary_demo_runner.py")
+    add_test(NAME powercommscada_tool_cad_conversion
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/ops/test_convert_cad_for_screens.py")
+    add_test(NAME powercommscada_tool_template_cross_project
+        COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/e2e/template-cross-project/test_driver.py")
     add_test(NAME powercommscada_contract_unbound_point
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_unbound_point.py")
     add_test(NAME powercommscada_contract_calculated_alarm
@@ -85,7 +97,7 @@ add_subdirectory(integration)
 find_program(POWERCOMMSCADA_NODE_EXECUTABLE node)
 if(TARGET powercommscada_test_point_names AND POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_point_name_parity COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
-        "${PROJECT_SOURCE_DIR}/tests/tools/verify_point_name_parity.mjs" "$<TARGET_FILE:powercommscada_test_point_names>")
+        "${PROJECT_SOURCE_DIR}/tests/support/verify_point_name_parity.mjs" "$<TARGET_FILE:powercommscada_test_point_names>")
     set_tests_properties(powercommscada_point_name_parity PROPERTIES TIMEOUT 60)
 endif()
 if(POWERCOMMSCADA_NODE_EXECUTABLE)

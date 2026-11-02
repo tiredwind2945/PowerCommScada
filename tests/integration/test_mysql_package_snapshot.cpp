@@ -10,7 +10,7 @@
 #include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
 #include "powercommscada/alarm/AlarmEventRecovery.h"
-#include "../../server/persistence/adapters/mysql/src/HistoryRetentionPrivate.h"
+#include "../../server/persistence/adapters/mysql/src/infrastructure/HistoryRetentionPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"

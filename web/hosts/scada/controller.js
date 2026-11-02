@@ -1,7 +1,7 @@
-import {renderMappingReview} from '../../src/engineering/forward-mapping-review.mjs';
+import {renderMappingReview} from '../../features/forwarding/forward-mapping-review.mjs';
 import {canSwitchConfigurationSection, configurationSectionLabels} from '../../features/common/configuration-navigation.mjs';
-import {firstForwardSetupIncomplete} from '../../src/engineering/first-forward-setup.mjs';
-import {runtimeEntry} from '../../src/engineering/runtime-entry.mjs';
+import {firstForwardSetupIncomplete} from '../../workspaces/engineering/first-forward-setup.mjs';
+import {runtimeEntry} from '../../features/project/runtime-entry.mjs';
 /** Native SCADA business controller hosted by the shared React AppShell.
  * Authentication, account forms, workspace selection and browser history are not owned here.
  */

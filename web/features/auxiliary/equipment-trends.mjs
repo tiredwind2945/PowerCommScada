@@ -1,4 +1,4 @@
-import {ScadaApiError} from '../../src/common/scada-http.mjs';
+import {ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validUnsigned,validTime,validPoint,validValue,valueLabel} from '../data/model.mjs';
 import {equipmentEventChoices} from './equipment-events.mjs';
 

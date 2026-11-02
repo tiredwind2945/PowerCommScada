@@ -1,4 +1,4 @@
-// Generated from the original SVG designs in tests/tools/generate_drawicon_catalog.mjs.
+// Generated from the original SVG designs in tools/dev/generate_drawicon_catalog.mjs.
 // Category references only; these are newly drawn static electrical symbols.
 export const drawiconCatalog = {
   "schemaVersion": 1,

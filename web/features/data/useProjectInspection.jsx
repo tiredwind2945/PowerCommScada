@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
 import {createDataClient} from './client.mjs';
 import {createForwardingClient} from '../forwarding/client.mjs';
-import {createScadaRequester} from '../../src/common/scada-http.mjs';
+import {createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {validateRuntime} from '../forwarding/runtime-model.mjs';
-import {subscribeAuthorityInvalidation} from '../../app/authority-events.mjs';
+import {subscribeAuthorityInvalidation} from '../../shared/lifecycle/authority-events.mjs';
 import {inspectProject,INSPECTION_TTL} from './inspection.mjs';
 export function useProjectInspection({projectId,revisionId,visible,onAccessLost,refresh}) {
   const [state,setState]=useState({}),[tick,setTick]=useState(Date.now()),[generation,setGeneration]=useState(0);

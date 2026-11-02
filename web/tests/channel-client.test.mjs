@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createScadaChannelClient} from '../src/channels/scada-client.mjs';
+import {createScadaChannelClient} from '../features/channels/scada-client.mjs';
 const channel = {channelId:'channel-a',nodeId:'node-1',protocolId:'iec104',role:'acquisition',enabled:false,rowVersion:'9007199254740993',iec104Client:{remoteAddress:'127.0.0.1',port:2404}};
 const json = (value,status=200)=>new Response(JSON.stringify(value),{status});
 const page = {schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',revisionRowVersion:'9007199254740995',channels:[channel],nextAfterChannelId:null};

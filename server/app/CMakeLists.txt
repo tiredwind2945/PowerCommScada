@@ -20,7 +20,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/PublicationDispatchService.h
     include/powercommscada/app/PublicationBatchService.h
     include/powercommscada/app/PublicationBatchHttpApi.h
-    src/PublicationBatchService.cpp src/PublicationBatchHttpApi.cpp
+    src/runtime/PublicationBatchService.cpp src/http/PublicationBatchHttpApi.cpp
     include/powercommscada/app/RealtimePointHttpApi.h
     include/powercommscada/app/RealtimePointSetHttpApi.h
     include/powercommscada/app/RealtimePointSetWebSocketApi.h
@@ -35,71 +35,71 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/SecretProvider.h
     include/powercommscada/app/TrustedRequestSource.h
     include/powercommscada/app/WebShellHttpApi.h
-    src/AppConfig.cpp
-    src/DeploymentBusinessGrant.cpp
-    src/AuthenticationComposition.cpp
-    src/EventHistoryConsumer.cpp
-    src/HistoryEventComposition.cpp
-    src/EventInputComposition.cpp
-    src/ForwardEventInputService.cpp
-    src/DraftArtifactComposition.cpp
-    src/ProjectHttpApi.cpp
-    src/ScreenHttpApi.cpp
-    src/ControlFeedbackPipeline.cpp
-    src/AutomaticScenePipeline.cpp
-    src/ControlHttpApi.cpp
-    src/ControlForwardBridge.cpp
-    src/ProtocolControlDispatch.cpp
+    src/composition/AppConfig.cpp
+    src/runtime/DeploymentBusinessGrant.cpp
+    src/composition/AuthenticationComposition.cpp
+    src/runtime/EventHistoryConsumer.cpp
+    src/composition/HistoryEventComposition.cpp
+    src/composition/EventInputComposition.cpp
+    src/runtime/ForwardEventInputService.cpp
+    src/composition/DraftArtifactComposition.cpp
+    src/http/ProjectHttpApi.cpp
+    src/http/ScreenHttpApi.cpp
+    src/runtime/ControlFeedbackPipeline.cpp
+    src/runtime/AutomaticScenePipeline.cpp
+    src/http/ControlHttpApi.cpp
+    src/runtime/ControlForwardBridge.cpp
+    src/runtime/ProtocolControlDispatch.cpp
     include/powercommscada/app/ControlHttpApi.h
     include/powercommscada/app/ControlForwardBridge.h
-    src/EquipmentHttpApi.cpp
+    src/http/EquipmentHttpApi.cpp
     include/powercommscada/app/EquipmentHttpApi.h
-    src/EngineeringHttpApi.cpp
+    src/http/EngineeringHttpApi.cpp
     include/powercommscada/app/EngineeringHttpApi.h
-    src/ForwardingHttpApi.cpp
-    src/CalculationHttpApi.cpp
+    src/http/ForwardingHttpApi.cpp
+    src/http/CalculationHttpApi.cpp
     include/powercommscada/app/CalculationHttpApi.h
     include/powercommscada/app/CalculationRuntime.h
-    src/CalculationRuntime.cpp
+    src/runtime/CalculationRuntime.cpp
     include/powercommscada/app/ForwardingHttpApi.h
-    src/AlarmHttpApi.cpp
-    src/ForwardConnectionJournal.cpp
-    src/AlarmPipeline.cpp
-    src/AlarmEventComposition.cpp
+    src/http/AlarmHttpApi.cpp
+    src/runtime/ForwardConnectionJournal.cpp
+    src/runtime/AlarmPipeline.cpp
+    src/composition/AlarmEventComposition.cpp
     include/powercommscada/app/AlarmEventComposition.h
-    src/SessionHttpSecurity.cpp
+    src/http/SessionHttpSecurity.cpp
     include/powercommscada/app/IdentityAdministrationHttpApi.h
-    src/IdentityAdministrationHttpApi.cpp
-    src/AuthenticationHttpApi.cpp
-    src/AuthenticationHttpMapping.cpp
-    src/ForwardIngress.cpp
-    src/ForwardPublicationDispatch.cpp
-    src/ForwardPublicationCoordinator.cpp
-    src/ForwardPublicationResultRecorder.cpp
-    src/PublicationComposition.cpp
-    src/PublicationDispatchService.cpp
-    src/PublicationReconciliation.cpp
+    src/http/IdentityAdministrationHttpApi.cpp
+    src/http/AuthenticationHttpApi.cpp
+    src/http/AuthenticationHttpMapping.cpp
+    src/runtime/ForwardIngress.cpp
+    src/runtime/ForwardPublicationDispatch.cpp
+    src/runtime/ForwardPublicationCoordinator.cpp
+    src/runtime/ForwardPublicationResultRecorder.cpp
+    src/composition/PublicationComposition.cpp
+    src/runtime/PublicationDispatchService.cpp
+    src/runtime/PublicationReconciliation.cpp
     include/powercommscada/app/PublicationReconciliation.h
-    src/RealtimePointHttpApi.cpp
-    src/RealtimePointSetHttpApi.cpp
-    src/RealtimePointSetWebSocketApi.cpp
-    src/RuntimeCatalogHttpApi.cpp
-    src/PointDiagnosticsHttpApi.cpp
-    src/HistoryQueryHttpApi.cpp
-    src/HistoryReadComposition.cpp
-    src/RecoveryObservationComposition.cpp
-    src/RealtimePointWebSocketApi.cpp
-    src/PointCheckpointService.cpp
-    src/ScopeRuntime.cpp
-    src/EquipmentScopeHttpApi.cpp
+    src/http/RealtimePointHttpApi.cpp
+    src/http/RealtimePointSetHttpApi.cpp
+    src/http/RealtimePointSetWebSocketApi.cpp
+    src/http/RuntimeCatalogHttpApi.cpp
+    src/http/PointDiagnosticsHttpApi.cpp
+    src/http/HistoryQueryHttpApi.cpp
+    src/composition/HistoryReadComposition.cpp
+    src/composition/RecoveryObservationComposition.cpp
+    src/http/RealtimePointWebSocketApi.cpp
+    src/runtime/PointCheckpointService.cpp
+    src/runtime/ScopeRuntime.cpp
+    src/http/EquipmentScopeHttpApi.cpp
     include/powercommscada/app/ScopeRuntime.h
     include/powercommscada/app/EquipmentScopeHttpApi.h
-    src/Application.cpp
-    src/HealthService.cpp
+    src/composition/Application.cpp
+    src/runtime/HealthService.cpp
     src/ModuleRegistry.cpp
-    src/SecretProvider.cpp
-    src/TrustedRequestSource.cpp
-    src/WebShellHttpApi.cpp
+    src/composition/SecretProvider.cpp
+    src/http/TrustedRequestSource.cpp
+    src/http/WebShellHttpApi.cpp
 )
 
 target_include_directories(powercommscada_app PUBLIC include)
@@ -153,16 +153,18 @@ target_compile_definitions(powercommscada-server PRIVATE
 target_sources(powercommscada_app PRIVATE "${POWERCOMM_WEB_RCC}")
 add_dependencies(powercommscada_app powercomm_web_rcc)
 
-target_sources(powercommscada_app PRIVATE src/CalculatedPointWebSocketApi.cpp include/powercommscada/app/CalculatedPointWebSocketApi.h)
+target_sources(powercommscada_app PRIVATE src/http/CalculatedPointWebSocketApi.cpp include/powercommscada/app/CalculatedPointWebSocketApi.h)
 
-target_sources(powercommscada_app PRIVATE src/CalculationHistoryWriter.cpp include/powercommscada/app/CalculationHistoryWriter.h)
+target_sources(powercommscada_app PRIVATE src/runtime/CalculationHistoryWriter.cpp include/powercommscada/app/CalculationHistoryWriter.h)
 
-target_sources(powercommscada_app PRIVATE src/DerivedOutputCoordinator.cpp include/powercommscada/app/DerivedOutputCoordinator.h)
+target_sources(powercommscada_app PRIVATE src/runtime/DerivedOutputCoordinator.cpp include/powercommscada/app/DerivedOutputCoordinator.h)
 
-target_sources(powercommscada_app PRIVATE src/ObservationRecoveryHttpApi.cpp include/powercommscada/app/ObservationRecoveryHttpApi.h)
+target_sources(powercommscada_app PRIVATE src/http/ObservationRecoveryHttpApi.cpp include/powercommscada/app/ObservationRecoveryHttpApi.h)
 
-target_sources(powercommscada_app PRIVATE src/CalculatedAlarmPipeline.cpp include/powercommscada/app/CalculatedAlarmPipeline.h)
+target_sources(powercommscada_app PRIVATE src/runtime/CalculatedAlarmPipeline.cpp include/powercommscada/app/CalculatedAlarmPipeline.h)
 
-target_sources(powercommscada_app PRIVATE src/DeploymentBusinessStore.cpp include/powercommscada/app/DeploymentBusinessStore.h)
+target_sources(powercommscada_app PRIVATE src/runtime/DeploymentBusinessStore.cpp include/powercommscada/app/DeploymentBusinessStore.h)
 
-target_sources(powercommscada_app PRIVATE src/RcdInspectionWorker.cpp include/powercommscada/app/RcdInspectionWorker.h)
+target_sources(powercommscada_app PRIVATE src/runtime/RcdInspectionWorker.cpp include/powercommscada/app/RcdInspectionWorker.h)
+
+target_sources(powercommscada_app PRIVATE src/composition/CalculationComposition.cpp)

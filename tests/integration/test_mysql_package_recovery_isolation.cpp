@@ -13,8 +13,8 @@
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/EventHistorySamplePackageCodec.h"
-#include "../../server/persistence/adapters/mysql/src/PackageRecoveryAuthorizationPrivate.h"
-#include "../../server/persistence/adapters/mysql/src/PackageRecoveryLockedSourcePrivate.h"
+#include "../../server/persistence/adapters/mysql/src/package/PackageRecoveryAuthorizationPrivate.h"
+#include "../../server/persistence/adapters/mysql/src/package/PackageRecoveryLockedSourcePrivate.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>

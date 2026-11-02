@@ -372,7 +372,7 @@ powercommscada_add_unit_test(powercommscada_unit_package_recovery_stored_source 
 target_link_libraries(powercommscada_unit_package_recovery_stored_source PRIVATE powercommscada_project)
 
 # Real C++ / browser vocabulary parity, including the reviewed Framework names.
-add_executable(powercommscada_test_point_names ../tools/point_name_recognition_driver.cpp)
+add_executable(powercommscada_test_point_names ../support/point_name_recognition_driver.cpp)
 target_link_libraries(powercommscada_test_point_names PRIVATE powercommscada_auxiliary_engineering)
 
 powercommscada_add_unit_test(powercommscada_unit_automatic_scenes test_automatic_scenes.cpp)

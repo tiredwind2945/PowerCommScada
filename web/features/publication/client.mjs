@@ -1,4 +1,4 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validPublicationBatchIntent} from './pending.mjs';
 const identifier=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/;
 const positive=/^[1-9][0-9]*$(?![\s\S])/;

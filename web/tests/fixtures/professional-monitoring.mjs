@@ -1,5 +1,5 @@
 // Explicit in-memory input through the production projection; no API or equipment traffic.
-import {catalog} from '../../../tests/tools/specialized-monitoring/catalog.mjs';
+import {catalog} from '../../../tests/e2e/specialized-monitoring/catalog.mjs';
 import {createMonitoring} from '../../features/auxiliary/monitoring.mjs';
 import {projectAuxiliarySnapshot} from '../../features/auxiliary/projection.mjs';
 export function professionalFixture(){

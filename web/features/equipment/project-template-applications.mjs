@@ -1,4 +1,4 @@
-import {createScadaPointClient} from '../../src/points/scada-client.mjs';
+import {createScadaPointClient} from '../points/scada-client.mjs';
 import {findRecord} from '../alarms/source.mjs';
 import {newStableId} from './model.mjs';
 import {projectTemplateVersion} from './project-templates.mjs';

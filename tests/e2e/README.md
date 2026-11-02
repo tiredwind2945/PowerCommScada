@@ -1,30 +1,30 @@
 # 单节点首次激活与二次发布验收
 
-2026-10-23：当前只需一个 `linux` 统一构建目录 `.build/linux`，测试从同一产物启动两个独立服务；旧两 profile 的历史结果与计数不回写。场景部署专项见[统一构建验证记录](../../docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
+2026-10-23：当前只需一个 `linux` 统一构建目录 `.build/linux`，测试从同一产物启动两个独立服务；旧两 profile 的历史结果与计数不回写。场景部署专项见[统一构建验证记录](../../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。
 
 
 ## 当前源码联合开发基线（2026-10-13）
 
 ```sh
 cmake --build --preset linux --parallel 3
-python3 tests/tools/run_scada_baseline.py --plan
-python3 tests/tools/run_scada_baseline.py --output-dir /tmp/powercommscada-joint-baseline
+python3 tests/acceptance/run_scada_baseline.py --plan
+python3 tests/acceptance/run_scada_baseline.py --output-dir /tmp/powercommscada-joint-baseline
 ```
 
 输出目录必须新建；运行器从统一构建执行一次常规 CTest、两套当前 Web 与全部当前 MySQL 专项和联合 Chrome/控制/诊断/MMS 检查，清除继承数据库口令与产品测试环境，保留命令、源码差异/新文件摘要、结果和日志。每个实库 runner 创建自己的回环 MySQL/空库，关闭后删除临时数据；常规 CTest 的环境跳过不计实库通过。MMS 是真实 API 链路，不宣称 Chrome UI。超时先向隔离进程组发中断，使 Python runner 执行数据库关闭清理，仍不退出时再终止该组。
 
 联合浏览器新增 `--cad`（同时启用 `--screens`）：从正式 Qt 页面加载独立 Worker、读取 ASCII DXF 图层/几何、生成未保存场景、MySQL 草稿往返和授权发布。多个画面必须明确选择，原单画面自动选择断言保留。已受理的高级发布任务由公共流程接管，恢复核查使用正常“核查节点状态”操作，不能点击被防并发机制禁用的旧高级按钮。不能删除实际未知、无 CSRF、失败恢复或撤权断言来追求通过。
 
-独立运行目录实库专项可用 `python3 tests/tools/run_runtime_catalog_mysql.py --build-dir .build/linux`。本轮实际结果、首次失败与针对性复验及范围见[实施收口顺序与联合验收](../../docs/architecture/实施收口顺序与联合验收.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
+独立运行目录实库专项可用 `python3 tests/acceptance/run_runtime_catalog_mysql.py --build-dir .build/linux`。本轮实际结果、首次失败与针对性复验及范围见[实施收口顺序与联合验收](../../docs/plans/实施收口顺序与联合验收.md)。开发基线通过不关闭完整工程包、完整恢复、现场设备、容量、国产库或正式发布验收。
 
 中心转发配置在同一真实链路追加验收：
 
 ```sh
 POWERCOMMSCADA_FORWARDING_ARTIFACT=/tmp/powercommscada-forwarding-browser/responses.json \
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --forwarding --browser /usr/bin/google-chrome
 /usr/bin/python3 tests/contracts/validate_forwarding.py /tmp/powercommscada-forwarding-browser/responses.json
-python3 tests/tools/run_forwarding_mysql.py --build-dir .build/linux
+python3 tests/acceptance/run_forwarding_mysql.py --build-dir .build/linux
 ```
 
 `--forwarding` 从正式页面创建 UDP 目标、查询实际草稿采集点、选择映射并保存；核对双 CAS 和原操作证据、保存不发送、已发布读取和源点正式 schema。授权发布后接收真实 Framework 原生 UDP 报文，核验布尔值、数据质量与 UTC 毫秒源时标；中心停止和两服务重启后继续验证实际输出与唯一采集。保留既有首次/二次发布及失败恢复断言，不拦截接口、不注入工件或运行状态。截图位于 `/tmp/powercommscada-forwarding-browser/`，可选响应只保存业务载荷，不含 Cookie/CSRF。IEC104/Modbus 输出的现场互操作不由该 UDP 测试代替，范围见 [中心转发接口](../../docs/interfaces/中心转发配置接口.md)。
@@ -41,10 +41,10 @@ node tests/e2e/identity_administration.cjs http://127.0.0.1:48125
 
 ```sh
 POWERCOMMSCADA_EQUIPMENT_ARTIFACT=/tmp/powercommscada-equipment-browser/responses.json \
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --equipment --browser /usr/bin/google-chrome
 /usr/bin/python3 tests/contracts/validate_equipment.py /tmp/powercommscada-equipment-browser/responses.json
-python3 tests/tools/run_equipment_mysql.py --build-dir .build/linux
+python3 tests/acceptance/run_equipment_mysql.py --build-dir .build/linux
 ```
 
 `--equipment` 从实际页面创建站点、区域、手工设备和无损属性，选择真实草稿点位并保存；读取持久操作回执，确认保存不安装运行目录，再经授权发布验证设备详情及既有实时点浏览。截图位于 `/tmp/powercommscada-equipment-browser/`；可选响应文件只记录设备业务载荷，不含会话/CSRF。独立 MySQL 用例验证 CAS、回滚、结果未知、引用保护及重启查证。当前只支持工程范围设备授权，模板、主归属、祖先授权、完整包任务和国产库仍待建设，详见 [设备接口](../../docs/interfaces/设备目录与手工设备接口.md)。
@@ -67,7 +67,7 @@ SCADA 和 Forward 均使用独立服务进程，MySQL 使用真实的临时 MySQ
 ```bash
 cmake --preset linux -DQt6_ROOT="$QT_ROOT"
 cmake --build --preset linux --parallel 2
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --browser /usr/bin/google-chrome
 ```
 
@@ -107,9 +107,9 @@ CTest 中的 `powercommscada_integration_minimal_loop` 为显式启用项：未�
 完整复现本轮增量：
 
 ```sh
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --browser /usr/bin/google-chrome --events --reconcile
-python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux
+python3 tests/acceptance/run_event_history_mysql.py --build-dir .build/linux
 ```
 
 事件确认仍为 `locallyPersisted`；此处历史消费者恢复不代表告警/通知或 `targetCommitted` 已交付。
@@ -122,7 +122,7 @@ python3 tests/tools/run_event_history_mysql.py --build-dir .build/linux
 先按上述 `linux` 预设生成两个服务与 MMS 源夹具（`tests/forward/powercommforwarder_iec61850_fixture`），再运行：
 
 ```sh
-python3 tests/tools/run_managed_iec61850.py \
+python3 tests/acceptance/run_managed_iec61850.py \
   --scada-build-dir .build/linux \
   --responses /tmp/mms-managed-responses.json
 python3 tests/contracts/validate_managed_iec61850.py /tmp/mms-managed-responses.json
@@ -134,49 +134,49 @@ python3 tests/contracts/validate_managed_iec61850.py /tmp/mms-managed-responses.
 
 需要临时手工页面复核时，可在运行器前设置 `POWERCOMMSCADA_MMS_PREVIEW_SECONDS=600 POWERCOMMSCADA_LOOP_LIFETIME_MS=900000`。脚本在功能断言之后打印独立 URL、测试账号、草稿/节点范围和 `/tmp/mms-managed-model.json`；最多保留十分钟后清理。HTTPS 代理使用独立自签测试证书，机器双向 TLS 仍严格验证。浏览器无法使用该证书时，夹具专用 `POWERCOMMSCADA_LOOP_HTTP_PREVIEW=1` 仅添加该次随机 `http://127.0.0.1:端口` 的精确 Origin；不禁用校验，也不改变产品或其他测试的 Origin 与 Cookie 策略。
 
-当前高级入口限定单节点 MMS Observe、Boolean/Real 草稿类型，普通生成器仍仅生成 IEC104 工件。现场 IED、控制/GOOSE、多节点补偿、7×24、异常断电、真实 systemd 和国产数据库不在本项短测范围内。详细结果见 [IEC61850纳管验证记录](../../docs/architecture/IEC61850纳管验证记录.md)。
+当前高级入口限定单节点 MMS Observe、Boolean/Real 草稿类型，普通生成器仍仅生成 IEC104 工件。现场 IED、控制/GOOSE、多节点补偿、7×24、异常断电、真实 systemd 和国产数据库不在本项短测范围内。详细结果见 [IEC61850纳管验证记录](../../docs/verification/IEC61850纳管验证记录.md)。
 
 ## 图形编辑与运行闭环（2026-10-12）
 
 ```sh
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --screens --browser /usr/bin/google-chrome
-python3 tests/tools/run_screen_scene_mysql.py --build-dir .build/linux
+python3 tests/acceptance/run_screen_scene_mysql.py --build-dir .build/linux
 ```
 
-`--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；国产库、现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/architecture/图形功能实现记录.md)。
+`--screens` 在原真实链路中从页面创建接线图、选择授权点位、保存草稿、验证预览与草稿/运行隔离，随后经授权激活读取运行图及真实点流，并检查画面继承和二次发布。测试不拦截接口，不注入页面状态。截图默认在 `/tmp/powercommscada-screen-browser/`，可通过 `POWERCOMMSCADA_SCREEN_ARTIFACT_DIR` 指定输出目录。第二条命令是独立真实 MySQL 场景仓储/CAS/引用保护与资源继承验证。两者均只创建一次性本地测试库和模拟进程；国产库、现场设备及完整工程包验收范围见 [图形功能实现记录](../../docs/verification/图形功能实现记录.md)。
 
 ## 告警规则与运行确认闭环（2026-10-12）
 
 ```sh
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --alarms --browser /opt/google/chrome/chrome
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux --runtime-test
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux --runtime-test
 ```
 
-`--alarms` 从工程页面创建布尔告警规则，验证精确绑定及草稿保存不生效；授权发布后用唯一 Forward 的模拟 IEC104 点流触发激活，从运行页面确认，再恢复点值并核对活动态、确认保留和三条转换。二次发布验证规则继承，进程重启验证持久状态显示为陈旧。页面操作正常展开工程和运行工具，不操作隐藏控件；未拦截 API、注入运行状态或预置发布版本。第二条命令在两个独立临时 MySQL 8 库验证规则与运行仓储，包括 CAS、引用保护、容量、原子回滚、摘要重试、转换关联和无游标首屏。实际结果及未完成范围见 [告警运行切片验证记录](../../docs/architecture/SCADA告警运行切片验证记录.md)；不构成告警补发重建、通知、国产库或完整工程包验收。
+`--alarms` 从工程页面创建布尔告警规则，验证精确绑定及草稿保存不生效；授权发布后用唯一 Forward 的模拟 IEC104 点流触发激活，从运行页面确认，再恢复点值并核对活动态、确认保留和三条转换。二次发布验证规则继承，进程重启验证持久状态显示为陈旧。页面操作正常展开工程和运行工具，不操作隐藏控件；未拦截 API、注入运行状态或预置发布版本。第二条命令在两个独立临时 MySQL 8 库验证规则与运行仓储，包括 CAS、引用保护、容量、原子回滚、摘要重试、转换关联和无游标首屏。实际结果及未完成范围见 [告警运行切片验证记录](../../docs/verification/SCADA告警运行切片验证记录.md)；不构成告警补发重建、通知、国产库或完整工程包验收。
 
 告警隔离历史增量组合运行：
 
 ```sh
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --alarms --events --browser /opt/google/chrome/chrome
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux --runtime-test --recovery-test
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux --runtime-test --recovery-test
 ```
 
-`--alarms --events` 增加生产后台的持久事件历史重建，正常→异常→正常生成原修订历史转换，同时记录初始基线缺口；浏览器显示原类型、质量、独立源/接收/处理时间及 `complete=false`。断言隔离重建保留当前人工确认、二次发布/重启保留原修订且记录 ID 不重复，退出会话后查询拒绝。独立 MySQL 回归验证原子回滚、遗漏/篡改候选拒绝、同证据重试、备份消费位置重置后的重放与分页。该范围只覆盖受限历史证据，完整恢复边界、隔离状态安装、通知、告警消费者完成确认和现场设备见 [隔离重建记录](../../docs/architecture/SCADA告警隔离重建验证记录.md)。
+`--alarms --events` 增加生产后台的持久事件历史重建，正常→异常→正常生成原修订历史转换，同时记录初始基线缺口；浏览器显示原类型、质量、独立源/接收/处理时间及 `complete=false`。断言隔离重建保留当前人工确认、二次发布/重启保留原修订且记录 ID 不重复，退出会话后查询拒绝。独立 MySQL 回归验证原子回滚、遗漏/篡改候选拒绝、同证据重试、备份消费位置重置后的重放与分页。该范围只覆盖受限历史证据，完整恢复边界、隔离状态安装、通知、告警消费者完成确认和现场设备见 [隔离重建记录](../../docs/verification/SCADA告警隔离重建验证记录.md)。
 
 告警恢复边界增量沿用该浏览器组合。跳过已执行的专项事件验收时，也可显式启用浏览器中的 SOE 输入：
 
 ```sh
-POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/tools/run_minimal_loop.py \
+POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/acceptance/run_minimal_loop.py \
   --build-dir .build/linux --only-browser --alarms \
   --browser /opt/google/chrome/chrome
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux \
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux \
   --runtime-test --recovery-test --anchor-test
 ```
 
-生产 Forward 在同一捕获顺序冻结点快照并读取持久 SOE 游标，经认证 TLS 交接边界；SCADA 保存原点值与规则证据后才回执。浏览器通过“查询恢复边界”核对原修订、目标点范围、输入和消费者的独立水位、`coverage=soeOnly` 与 `complete=false`，并验证人工确认不变、二次发布和双方重启后证据唯一且保留原修订、退出后拒绝查询。仓储用例覆盖原子回滚、来源/原规则校验、幂等重试、缺口、点范围及备份往返；仅重跑此项可使用 `--only-anchor-test`。结果和范围见 [恢复边界验证记录](../../docs/architecture/SCADA告警恢复边界验证记录.md)。该证据尚不安装恢复状态，也不证明普通当前值、全部品质变化和延时规则输入完整。
+生产 Forward 在同一捕获顺序冻结点快照并读取持久 SOE 游标，经认证 TLS 交接边界；SCADA 保存原点值与规则证据后才回执。浏览器通过“查询恢复边界”核对原修订、目标点范围、输入和消费者的独立水位、`coverage=soeOnly` 与 `complete=false`，并验证人工确认不变、二次发布和双方重启后证据唯一且保留原修订、退出后拒绝查询。仓储用例覆盖原子回滚、来源/原规则校验、幂等重试、缺口、点范围及备份往返；仅重跑此项可使用 `--only-anchor-test`。结果和范围见 [恢复边界验证记录](../../docs/verification/SCADA告警恢复边界验证记录.md)。该证据尚不安装恢复状态，也不证明普通当前值、全部品质变化和延时规则输入完整。
 
 双边界隔离核对沿用同一浏览器组合：第二次发布后仅重启 SCADA，Forward 继续唯一采集，从两个不同 TLS 实例但同一运行捕获的归档边界选取区间。通过页面“起始边界 / 结束边界 / 隔离核对”验证原规则、候选与终点条件、目标点计数、稳定转换、显式不完整且不可安装；核对前后当前确认/状态行版本保持不变，两个服务再次重启后转换 ID 不变，退出会话后核对拒绝。
 
@@ -185,13 +185,13 @@ python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux \
 ```sh
 POWERCOMMSCADA_LOOP_EVENTS=1 \
 POWERCOMMSCADA_ALARM_REPLAY_ARTIFACT=/tmp/powercommscada-alarm-replay/report.json \
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --only-browser --alarms --browser /opt/google/chrome/chrome
 python3 tests/contracts/validate_alarm_anchor_replay.py /tmp/powercommscada-alarm-replay/report.json
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux --only-anchor-test
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux --only-anchor-test
 ```
 
-此处为只读有界原证据重算，不安装恢复状态、不推进任何消费者。原窗口取证及核对限制见 [双边界隔离核对记录](../../docs/architecture/SCADA双边界隔离核对验证记录.md)。
+此处为只读有界原证据重算，不安装恢复状态、不推进任何消费者。原窗口取证及核对限制见 [双边界隔离核对记录](../../docs/verification/SCADA双边界隔离核对验证记录.md)。
 
 同步后检查点增量将页面查询升级为 v2，并另查 v1 验证响应兼容。断言每个新边界的 postBoundary 状态对应原 TLS 实例、点流序号及完整点证据；候选不带 synchronized/rowVersion，核对不改当前确认或状态行版本；双方重启后归档 checkpointId 及转换 ID 保持，撤权后 v2 返回 401。`validate_alarm_anchor_replay.py` 按 schemaVersion 独立选择 v1/v2 正式 schema，校验真实生产响应及 checkpoint 发生引用。
 
@@ -200,32 +200,32 @@ python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux --only-anch
 ```sh
 POWERCOMMSCADA_LOOP_EVENTS=1 \
 POWERCOMMSCADA_ALARM_REPLAY_ARTIFACT=/tmp/powercommscada-alarm-replay/report-v2.json \
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --alarms --browser /opt/google/chrome/chrome
 python3 tests/contracts/validate_alarm_anchor_replay.py /tmp/powercommscada-alarm-replay/report-v2.json
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux \
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux \
   --runtime-test --recovery-test --anchor-test
 ```
 
-回差、待定计时与旧发生 ID 由领域/仓储用例验证；此浏览器夹具使用布尔点，不表示真实模拟设备的模拟量回差或完整延时恢复已验收。记录级往返不等于完整备份任务。证据见 [边界检查点记录](../../docs/architecture/SCADA告警边界检查点验证记录.md)。
+回差、待定计时与旧发生 ID 由领域/仓储用例验证；此浏览器夹具使用布尔点，不表示真实模拟设备的模拟量回差或完整延时恢复已验收。记录级往返不等于完整备份任务。证据见 [边界检查点记录](../../docs/verification/SCADA告警边界检查点验证记录.md)。
 
 2026-10-13 查询筛选增量验证三个当前显示条件不写状态；二次发布后从页面检索原修订的激活、确认、恢复，切换处理/输入接收时间依据，核对完整原规则与三种时标。单条分页不丢不重，双方重启后旧转换身份保留，退出后历史查询拒绝。原始扫描预算/过滤空页续读由领域和真实 MySQL 用例验证。
 
 ```sh
 POWERCOMMSCADA_LOOP_EVENTS=1 \
 POWERCOMMSCADA_ALARM_HISTORY_ARTIFACT=/tmp/powercommscada-alarm-history/report.json \
-python3 tests/tools/run_minimal_loop.py --build-dir .build/linux \
+python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux \
   --alarms --browser /opt/google/chrome/chrome
 python3 tests/contracts/validate_alarm_history.py /tmp/powercommscada-alarm-history/report.json
-python3 tests/tools/run_alarm_rule_mysql.py --build-dir .build/linux \
+python3 tests/acceptance/run_alarm_rule_mysql.py --build-dir .build/linux \
   --runtime-test --recovery-test --anchor-test
 ```
 
-分页为有界 ordinal 扫描，每页即时读，不构成全历史高效索引或快照一致性验收。证据与未关闭项见 [查询筛选记录](../../docs/architecture/SCADA告警查询筛选验证记录.md)。
+分页为有界 ordinal 扫描，每页即时读，不构成全历史高效索引或快照一致性验收。证据与未关闭项见 [查询筛选记录](../../docs/verification/SCADA告警查询筛选验证记录.md)。
 
 ## 身份管理页面验收（2026-10-13）
 
-先运行 `python3 tests/tools/run_identity_administration_mysql.py --build-dir .build/linux --serve-for-review`，待隔离 MySQL/API 回归通过并输出本机 URL 后，再执行：
+先运行 `python3 tests/acceptance/run_identity_administration_mysql.py --build-dir .build/linux --serve-for-review`，待隔离 MySQL/API 回归通过并输出本机 URL 后，再执行：
 
 ```sh
 node tests/e2e/identity_administration.cjs http://127.0.0.1:<输出端口> /tmp/powercommscada-identity-ui
@@ -236,7 +236,7 @@ node tests/e2e/identity_administration.cjs http://127.0.0.1:<输出端口> /tmp/
 ## 单点诊断页面与真实链路
 
 ```sh
-python3 tests/tools/run_point_diagnostics_loop.py --build-dir .build/linux --browser /usr/bin/google-chrome
+python3 tests/acceptance/run_point_diagnostics_loop.py --build-dir .build/linux --browser /usr/bin/google-chrome
 python3 tests/contracts/validate_point_diagnostics.py /tmp/powercommscada-diagnostics-browser/evidence.json
 ```
 
@@ -247,10 +247,10 @@ python3 tests/contracts/validate_point_diagnostics.py /tmp/powercommscada-diagno
 `minimal_loop.cjs` 在真实会话退出后额外核验普通/事件历史和raw/preserveBreaks趋势四入口均401，无样本、点集、游标或扫描计数。正常历史/事件链路可用：
 
 ```sh
-POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/tools/run_minimal_loop.py --build-dir .build/linux --browser /usr/bin/google-chrome --only-browser
+POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/acceptance/run_minimal_loop.py --build-dir .build/linux --browser /usr/bin/google-chrome --only-browser
 ```
 
-该环境变量只启用浏览器夹具的事件链路；`--events` 还会先运行独立600条断线恢复专项，两者分别登记。本轮独立专项450/600未通过，不能以浏览器正常7条SOE替代。读取期间撤权、错误覆盖和停止时序另由 `test_history_query_http_api.cpp` 受控回归验证；完整证据见[修复记录](../../docs/architecture/SCADA历史读取授权修复与验证记录.md)。
+该环境变量只启用浏览器夹具的事件链路；`--events` 还会先运行独立600条断线恢复专项，两者分别登记。本轮独立专项450/600未通过，不能以浏览器正常7条SOE替代。读取期间撤权、错误覆盖和停止时序另由 `test_history_query_http_api.cpp` 受控回归验证；完整证据见[修复记录](../../docs/verification/SCADA历史读取授权修复与验证记录.md)。
 
 ## 独立 SOE 持久交接与故障回归
 
@@ -258,7 +258,7 @@ POWERCOMMSCADA_LOOP_EVENTS=1 python3 tests/tools/run_minimal_loop.py --build-dir
 
 ```sh
 cmake --build --preset linux --parallel 2 --target powercommscada_integration_forward_event_delivery
-python3 tests/tools/run_forward_event_delivery_mysql.py --build-dir .build/linux
+python3 tests/acceptance/run_forward_event_delivery_mysql.py --build-dir .build/linux
 ```
 
 运行器要求 Linux、非 root 用户、真实 MySQL 8 的 `mysqld` / `mysql`、OpenSSL、Python 3

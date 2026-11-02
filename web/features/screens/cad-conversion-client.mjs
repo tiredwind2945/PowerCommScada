@@ -1,4 +1,4 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 const maxInput=2*1024*1024,maxOutput=8*1024*1024;
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 const base64=bytes=>{let result='';for(let n=0;n<bytes.length;n+=32768)result+=String.fromCharCode(...bytes.subarray(n,n+32768));return btoa(result);};

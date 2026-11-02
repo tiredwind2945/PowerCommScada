@@ -1,4 +1,4 @@
-import {subscribeAuthorityInvalidation} from './authority-events.mjs';
+import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, User, LockKey} from '@phosphor-icons/react';
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';

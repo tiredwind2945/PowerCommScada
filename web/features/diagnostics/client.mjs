@@ -1,4 +1,4 @@
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validateDiagnosticReport} from './model.mjs';
 
 export function createDiagnosticsClient(fetcher = globalThis.fetch) {

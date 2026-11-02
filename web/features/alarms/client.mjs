@@ -1,6 +1,6 @@
 import {validNodeConnection} from './node-connection.mjs';
 import {validChannelState,markChannelStateReceived} from './channel-state.mjs';
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validVersion, validateRule, sameAlarmRule, validateState, validateRecoveryRecord, validateRecoveryAnchor, validateAnchorReplayReport, validateCheckpointReplayReport, normalizeAlarmHistoryQuery,validateAlarmHistoryPage,validateAlarmHistorySnapshot,validId,validInhibitionRecord,validCalculatedAlarmTransition,validateRuleDependencies,validObservationMonoTransition} from './model.mjs';
 export function createAlarmClient(context, fetcher=globalThis.fetch) {
   const request=createScadaRequester(fetcher);

@@ -1,5 +1,5 @@
 // One product vocabulary for the browser and the server. Keep rule IDs stable.
-import data from './rules.json' with {type:'json'};
+import data from './../../../contracts/point-recognition/v1/rules.json' with {type:'json'};
 export const ruleVersion=data.ruleVersion;
 const compile=rules=>Object.freeze(rules.map(rule=>Object.freeze({...rule,pattern:new RegExp(rule.pattern,rule.flags)})));
 export const deviceRules=compile(data.deviceRules);

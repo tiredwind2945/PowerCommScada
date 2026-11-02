@@ -1,14 +1,15 @@
-# One dependency installation and one complete Web build for both service hosts.
+# One dependency installation and one platform Web build.
 find_program(POWERCOMM_WEB_NPM_EXECUTABLE npm REQUIRED)
 set(POWERCOMM_WEB_ROOT "${PROJECT_SOURCE_DIR}/web")
 set(POWERCOMM_WEB_OUTPUT "${PROJECT_BINARY_DIR}/web")
 file(GLOB_RECURSE _powercomm_web_sources CONFIGURE_DEPENDS
     "${POWERCOMM_WEB_ROOT}/app/*" "${POWERCOMM_WEB_ROOT}/hosts/*"
-    "${POWERCOMM_WEB_ROOT}/src/*" "${POWERCOMM_WEB_ROOT}/features/*"
+    "${POWERCOMM_WEB_ROOT}/workspaces/*" "${POWERCOMM_WEB_ROOT}/features/*"
     "${POWERCOMM_WEB_ROOT}/shell/*" "${POWERCOMM_WEB_ROOT}/forward/src/*"
-    "${POWERCOMM_WEB_ROOT}/shared/*" "${POWERCOMM_WEB_ROOT}/prototypes/*"
+    "${POWERCOMM_WEB_ROOT}/shared/*"
     "${POWERCOMM_WEB_ROOT}/scripts/*")
-file(GLOB _powercomm_web_contracts CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/*.json")
+file(GLOB _powercomm_web_contracts CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/equipment/v1/*.json"
+    "${PROJECT_SOURCE_DIR}/contracts/point-recognition/v1/*.json")
 file(GLOB _powercomm_web_shared_manifests CONFIGURE_DEPENDS "${POWERCOMM_WEB_ROOT}/shared/*/package.json")
 add_custom_command(OUTPUT "${POWERCOMM_WEB_OUTPUT}/dependencies.stamp"
     COMMAND "${POWERCOMM_WEB_NPM_EXECUTABLE}" ci --no-audit --no-fund

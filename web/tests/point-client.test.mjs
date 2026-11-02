@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createScadaPointClient} from '../src/points/scada-client.mjs';
+import {createScadaPointClient} from '../features/points/scada-client.mjs';
 const policy={schemaVersion:1,onValueChange:true,onQualityChange:true,periodicMillis:5000,maximumGapMillis:12000,floatDeadband:0,inputSource:'events'};
 const input={bindingId:'binding-1',channelId:'channel-a',ioa:1,typeId:1,enabled:false};
 const point={pointId:'point-a',type:'single_point',name:'开关位置',unit:'',iec104Inputs:[input],historyPolicy:policy,rowVersion:'9007199254740993'};

@@ -2,7 +2,7 @@
 
 SCADA 产品层的纯函数模块。格式读取继续使用现有点表输入；本模块处理读取后的点名、间隔上下文和工作表名称，不依赖 React、DOM、协议、数据库或实时值。
 
-`rules.json` 集中设备/信号词典、结构编号规则、稳定规则 ID 和版本，`rules.mjs`为Web编译适配；`index.mjs` 提供名称归一、明确主机前缀处理、设备与信号独立匹配、上下文和歧义结果。调用方不再自行维护名称正则。
+[共享规则](../../../contracts/point-recognition/v1/rules.json) 集中设备/信号词典、结构编号规则、稳定规则 ID 和版本，`rules.mjs`为Web编译适配；`index.mjs` 提供名称归一、明确主机前缀处理、设备与信号独立匹配、上下文和歧义结果。调用方不再自行维护名称正则。
 
 ```js
 import {recognizePointName,recognizePointSet} from './index.mjs';
@@ -24,7 +24,7 @@ const item=recognizePointName({name:'SF6_110KVGIS室#110KVGIS室风机开关',sh
 
 识别结果是核对建议。类型/单位提示不改变源类型、单位或比例，不声明布尔极性、设备启停、报警事实或授权；不生成IOA、不改稳定ID，不创建绑定或控制。服务器计划报告逐行返回`recognition`和`structure.application`（自动生成、沿用、独立点槽、输出或备用资料），通过既有草稿生成事务落库。原表地址与类型明确且通过既有校验的普通导入，仍沿原流程建立输入绑定；名称识别自身不授予绑定资格。已有工程不因规则升级重分组，已发布概况保持只读。完整设备模板、任意厂家点表和自动绑定不因本模块宣称完成。
 
-详细规则与回放证据见[实现验证记录](../../../docs/architecture/点位名称识别模块实现与验证-2026-10-17.md)。
+详细规则与回放证据见[实现验证记录](../../../docs/verification/点位名称识别模块实现与验证-2026-10-17.md)。
 
 
 运行名称的只读呈现由`presentation.mjs`提供`equipmentNamePresentation(device, rows)`，输出displayName/shortName/context/originalName/source。它复用既有识别与结构建议，将空调附件名称统一为“空调+编号”、SF6末端监测编号与主机位置拆开；只有所有已绑定点名都明确且分组一致时，才为极简旧设备名补充名称上下文。上下文不是设备位置断言，不能写入areaId或坐标。模糊、未知或人工自定义通用名称保留。该适配只用于Web显示，不改变C++生成规则或原始工程名称。

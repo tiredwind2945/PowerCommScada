@@ -51,4 +51,4 @@ python3 packaging/product/build_linux_package.py --build-dir .build/linux --outp
 
 `tools/dev/build-qmysql-plugin.ps1` 用本机 Qt 源码和 MySQL 客户端开发文件构建 ABI 匹配的 QMYSQL Release 插件，输出仅进入 `.build/`。实际驱动与客户端运行库部署须按平台验证，不依赖开发机全局 Qt 目录。Windows 的 `windows` 配置和 `windows-debug` / `windows-release` 构建规则同步，实际安装与运行仍待验收。
 
-本轮证据统一登记在[验证记录](../docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。旧 [Forward 打包及验收](legacy/forward-v1/README.md) 保留原包格式和执行语境，不当作新统一软件包已通过的证明。
+本轮证据统一登记在[验证记录](../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。旧 [Forward 打包及验收](legacy/forward-v1/README.md) 保留原包格式和执行语境，不当作新统一软件包已通过的证明。

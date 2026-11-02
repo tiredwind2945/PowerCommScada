@@ -1,6 +1,4 @@
 #pragma once
-#include "powercommscada/app/AppConfig.h"
-#include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/realtime/PointPartitionStore.h"
 #include "powercommscada/rules/Calculation.h"
 #include "powercommscada/persistence/DbContracts.h"
@@ -11,6 +9,8 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <atomic>
+#include <functional>
+#include <memory>
 
 namespace powercommscada::app {
 struct CalculatedPointView {
@@ -27,7 +27,7 @@ public:
     using Reader = std::function<realtime::PointPartitionView(QStringView,QStringView)>;
     using Admission = std::function<bool(QStringView,QStringView)>;
     using Loader = std::function<persistence::DbResult<QVector<rules::CalculationConfiguration>>() >;
-    CalculationRuntime(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>,Reader,Admission,Loader = {},QObject *parent=nullptr);
+    CalculationRuntime(Reader,Admission,Loader,QObject *parent=nullptr);
     ~CalculationRuntime() override;
     void start();
     void stop();
@@ -45,8 +45,6 @@ private:
     void refreshBaselines();
     void drain();
     void calculate(QStringView projectId);
-    AppConfig::IdentitySettings m_settings;
-    std::shared_ptr<const ISecretProvider> m_secrets;
     Reader m_reader;
     Admission m_admit;
     Loader m_loader;

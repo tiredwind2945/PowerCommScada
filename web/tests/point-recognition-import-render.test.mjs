@@ -12,7 +12,7 @@ import {recognizePointName,pointStructure} from '../shared/point-recognition/ind
 const require=createRequire(import.meta.url),temporary=await mkdtemp(join(tmpdir(),'powercomm-recognition-import-'));
 let PointRecognitionPanel;
 try{
- const compiled=await build({entryPoints:[new URL('../src/engineering/PointRecognitionPanel.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
+ const compiled=await build({entryPoints:[new URL('../features/point-recognition/PointRecognitionPanel.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent',loader:{'.css':'empty'},plugins:[{name:'shared-react',setup(builder){builder.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
  const file=join(temporary,'panel.mjs');await writeFile(file,compiled.outputFiles[0].text);({PointRecognitionPanel}=await import(pathToFileURL(file).href));
 }finally{await rm(temporary,{recursive:true,force:true});}
 test('import review uses server results, shows automatic application and focuses unresolved records',()=>{

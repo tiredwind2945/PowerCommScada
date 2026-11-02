@@ -13,6 +13,7 @@ function element(selector) {
     const listeners = new Map();
     elements.set(selector, {
       hidden: false, value: "", textContent: "", disabled: false, children: [],
+      insertBefore(child) {child.parentNode=this;},
       classList: { toggle() {} },
       addEventListener(type, fn) { listeners.set(type, fn); },
       trigger(type) { listeners.get(type)?.({ preventDefault() {}, currentTarget: this }); },

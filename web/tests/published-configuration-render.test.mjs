@@ -9,11 +9,11 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 import {publishedFixture} from './fixtures/published-configuration.mjs';
-import {validatePublishedConfiguration} from '../src/engineering/published-client.mjs';
+import {validatePublishedConfiguration} from '../features/project/published-client.mjs';
 const require = createRequire(import.meta.url), temporary = await mkdtemp(join(tmpdir(), 'powercomm-published-render-'));
 let PublishedConfigurationContent;
 try {
-  const compiled = await build({entryPoints: [new URL('../src/engineering/PublishedConfiguration.jsx', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg': 'dataurl'}, plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
+  const compiled = await build({entryPoints: [new URL('../workspaces/engineering/PublishedConfiguration.jsx', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg': 'dataurl'}, plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
   const file = join(temporary, 'published.mjs');await writeFile(file, compiled.outputFiles[0].text);({PublishedConfigurationContent} = await import(pathToFileURL(file).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = section => renderToStaticMarkup(React.createElement(PublishedConfigurationContent, {data: validatePublishedConfiguration(publishedFixture(), 'project-1', 'published-1'), section}));

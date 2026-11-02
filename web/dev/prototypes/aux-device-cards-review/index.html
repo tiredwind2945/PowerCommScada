@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="辅控专属设备卡片评审原型：15类设备、点位角色、状态语义及72px总览卡片。">
+  <title>辅控设备卡片 · 设计评审</title>
+  <link rel="icon" href="../../../features/auxiliary/assets/brand.png">
+  <link rel="stylesheet" href="../../../features/auxiliary/native/themes.css">
+  <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="../../../features/auxiliary/device-cards/card-styles.css">
+  <link rel="stylesheet" href="../../../features/auxiliary/device-cards/device-visuals.css">
+  <script type="module" src="review.mjs"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="#gallery"><img src="../../../features/auxiliary/assets/brand.png" alt="PowerComm"><span><b>PowerComm</b><small>SCADA · 辅控设备卡片</small></span></a>
+    <nav aria-label="评审页面"><button class="nav-tab active" data-view="gallery">卡片展示</button><button class="nav-tab" data-view="inventory">设备清单</button><button class="nav-tab" data-view="states">状态对照</button><button class="nav-tab" data-view="review">评审依据</button></nav>
+    <div class="header-actions"><span class="prototype-badge">评审原型 · 示例数据</span><button class="btn" id="motion-button" aria-pressed="false" title="仅暂停图标动画，不改变设备状态；跟随系统减少动态效果设置">暂停动效</button><button class="btn icon-button" id="theme-button" aria-label="切换深浅色" title="切换深浅色"><img src="../../../features/auxiliary/assets/eye.svg" alt=""></button><button class="btn" id="export-button">导出评审意见</button></div>
+  </header>
+  <main id="main">
+    <div class="page-heading"><div><p class="eyebrow">设备类型与卡片规范 / 方案 v0.1</p><h1 id="page-title">辅控设备专属卡片</h1><p id="page-description">按设备组织读数与状态，保留紧凑总览，点击卡片查看点位定义和评审意见。</p></div><div class="scope-summary"><b>15<span>类专属卡片</span></b><b>33<span>台现有设备</span></b><b>98<span>个现有测点</span></b></div></div>
+    <aside class="review-notice"><img src="../../../features/auxiliary/assets/info.svg" alt=""><span>仅用于评审展示与交互。页面使用独立示例数据，状态切换和模拟操作仅作用于本页。</span><a href="http://127.0.0.1:18080/ops" target="_blank" rel="noopener">查看运行工程</a></aside>
+    <section id="gallery-view" class="view-panel">
+      <div class="section-toolbar"><div class="module-filters" id="module-filters" aria-label="按业务模块筛选"></div><div class="toolbar-controls"><label class="search"><img src="../../../features/auxiliary/assets/search.svg" alt=""><input id="search-input" type="search" placeholder="搜索设备类型、点位" aria-label="搜索设备类型、点位"></label></div></div>
+      <div class="display-toolbar"><div class="segmented" aria-label="卡片尺寸"><button data-size="standard" aria-pressed="true">模块卡片</button><button data-size="compact" aria-pressed="false">总览小卡 · 72px</button></div><label class="scenario-select">示例状态<select id="scenario-select"><option value="normal">正常运行</option><option value="stopped">正常停止／关闭</option><option value="alarm">报警／越限</option><option value="fault">故障／防拆</option><option value="offline">离线／待同步</option><option value="unbound">关键点未绑定</option></select></label><p id="result-count"></p><div class="legend"><span class="tone-label normal">正常</span><span class="tone-label warning">预警</span><span class="tone-label danger">报警／故障</span><span class="tone-label unknown">未知</span></div></div>
+      <div id="card-grid" class="card-grid"></div><div id="empty-state" class="empty-state" hidden>未找到匹配设备。可以调整模块或搜索条件。</div>
+      <p class="gallery-footnote">图标动效仅为状态示意，不表示实际转速、流量、采样频率或数值变化。故障、离线、缺关键点时静止；顶栏可暂停。点击卡片查看各类动效规则与点位定义。液位量程仅为本页示例。</p>
+    </section>
+    <section id="inventory-view" class="view-panel" hidden></section>
+    <section id="states-view" class="view-panel" hidden></section>
+    <section id="review-view" class="view-panel" hidden></section>
+  </main>
+  <footer class="page-footer"><span>依据当前六模块演示工程盘点 · 15类 / 33台 / 98点</span><span>评审意见仅保存在当前浏览器，可导出备份。</span></footer>
+  <dialog id="device-dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

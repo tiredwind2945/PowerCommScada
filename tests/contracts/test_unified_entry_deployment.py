@@ -28,3 +28,7 @@ class UnifiedEntryDeployment(unittest.TestCase):
         self.assertEqual(list(Draft202012Validator(schema).iter_errors(value)),[])
         value['files']['web/index.html']={'sha256':'a'*64,'size':1,'executable':False,'components':['Forward']}
         self.assertTrue(list(Draft202012Validator(schema).iter_errors(value)))
+
+
+if __name__ == "__main__":
+    unittest.main()

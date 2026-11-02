@@ -83,7 +83,7 @@ combined 新安装生成仅供本机互信的两张专用证书和私钥，私�
 
 默认 `--mode user`，可使用具有相应权限的私有用户目录或临时测试目录。systemd 模式保留 `ProtectHome` / `PrivateTmp` 隔离，因此安装、配置和数据目录均禁止位于 `/home`、`/root`、`/tmp`、`/var/tmp` 或 `/run/user` 下；不通过放松单元隔离绕过路径限制。`--mode systemd` 的安装需要显式 `--provision-system` 才能创建/复用服务账号与注册单元，安装不启动服务；实际主机注册、账号权限、启停与重启本轮仍单列待验证，不因单元文件生成而宣称通过。Windows 仅同步统一预设和角色规则，构建/运行库/安装与服务管理实际待验证。
 
-当前不提供升级、回滚、自动数据库准备、远程证书签发、自动续期、场景转换、旧配置归属接管或自动工程激活。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)，新部署入口不自动迁移它。实际结果、失败及未覆盖范围见[验证记录](../../docs/architecture/统一构建与场景部署验证记录-2026-10-23.md)。
+当前不提供升级、回滚、自动数据库准备、远程证书签发、自动续期、场景转换、旧配置归属接管或自动工程激活。已有 Forward 的归属维护沿[原流程](../../docs/forward/configuration-authority.md)，新部署入口不自动迁移它。实际结果、失败及未覆盖范围见[验证记录](../../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。
 
 ## 辅控开发包联合验收
 
@@ -109,4 +109,4 @@ python3 tests/tools/template-cross-project/run.py --package /absolute/path/to/pa
   --build-dir .build/linux --output-dir /absolute/new-template-reuse-evidence
 ```
 
-全实例备份捕获可单独使用`run_package_snapshot_mysql.py --capture-only`，该入口验证当前schema45、55参与器、SELECT-only捕获及独立认证，不运行或授予全实例恢复/激活。现有完整恢复事务的独立版本门禁仍保持；安装和包认证成功均不能替代恢复资格。具体范围与实际结果见[辅控安装包联合验收记录](../../docs/architecture/辅控开发安装包联合验收-2026-10-24.md)。
+全实例备份捕获可单独使用`run_package_snapshot_mysql.py --capture-only`，该入口验证当前schema45、55参与器、SELECT-only捕获及独立认证，不运行或授予全实例恢复/激活。现有完整恢复事务的独立版本门禁仍保持；安装和包认证成功均不能替代恢复资格。具体范围与实际结果见[辅控安装包联合验收记录](../../docs/verification/辅控开发安装包联合验收-2026-10-24.md)。

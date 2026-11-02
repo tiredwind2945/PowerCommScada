@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {PointDiagnostics} from './PointDiagnostics.jsx';
 import {IdentityAuditWorkspace} from '../identity/IdentityAdmin.jsx';
 import './workspace.css';
-import {createScadaRequester} from '../../src/common/scada-http.mjs';
+import {createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {validId} from '../identity/model.mjs';
 
 export function DiagnosticsWorkspace({context}) {

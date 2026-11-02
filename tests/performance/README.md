@@ -20,7 +20,7 @@ cmake --build .build/capacity/release --parallel 2 --target \
 ## 实时与趋势
 
 ```bash
-python3 tests/tools/run_capacity_baseline.py \
+python3 tests/acceptance/run_capacity_baseline.py \
   --binary-dir .build/capacity/release/tests/performance \
   --output .build/capacity/component-run-001 --repetitions 3
 ```
@@ -41,7 +41,7 @@ python3 tests/tools/run_capacity_baseline.py \
 ## 真实 MySQL
 
 ```bash
-python3 tests/tools/run_capacity_mysql.py \
+python3 tests/acceptance/run_capacity_mysql.py \
   --binary .build/capacity/release/tests/performance/powercommscada-history-mysql-benchmark \
   --output .build/capacity/mysql-candidate-001.json \
   --label candidate --samples-per-case 1024 --repetitions 1
@@ -57,7 +57,7 @@ python3 tests/tools/run_capacity_mysql.py \
 
 先用以上结果定位CPU、快照复制/析构、分配和SQL往返，再扩展到完整服务的N/U/Upeak/E/H/C/S/F/R矩阵、实际磁盘开销与72小时长稳。MySQL结果不替代KingbaseES/DM实库与跨库验证。
 
-mmap现纳入[集控高频容量推进方案](../../docs/architecture/集控高频容量推进方案-2026-10-25.md)的候选比较：先形成相同紧凑槽位/view语义，再比较进程内共享页和mmap；本轮没有mmap对照，不能声明更快或更慢，也不引入新服务或共享格式。
+mmap现纳入[集控高频容量推进方案](../../docs/plans/集控高频容量推进方案-2026-10-25.md)的候选比较：先形成相同紧凑槽位/view语义，再比较进程内共享页和mmap；本轮没有mmap对照，不能声明更快或更慢，也不引入新服务或共享格式。
 
 ## 集控持续更新首切片
 
@@ -65,7 +65,7 @@ mmap现纳入[集控高频容量推进方案](../../docs/architecture/集控高�
 
 ```bash
 cmake --build .build/capacity/release --target powercommscada-realtime-sustained-benchmark -j 4
-python3 tests/tools/run_realtime_sustained.py \
+python3 tests/acceptance/run_realtime_sustained.py \
   --binary-dir .build/capacity/release/tests/performance \
   --output .build/capacity/central-sustained-v1 --repetitions 1
 ```

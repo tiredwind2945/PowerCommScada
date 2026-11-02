@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import reference from '../../config/examples/specialized-monitoring/reference.json' with {type:'json'};
-import {assertIndependentTimes,SOURCE_TIME_EVIDENCE} from '../../tests/tools/specialized-monitoring/time-evidence.mjs';
+import {assertIndependentTimes,SOURCE_TIME_EVIDENCE} from '../../tests/e2e/specialized-monitoring/time-evidence.mjs';
 
 const simulation = reference;
 function point(typeId = 30) {

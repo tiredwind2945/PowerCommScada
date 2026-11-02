@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {catalog,pointCsv} from '../../tests/tools/counter-input/catalog.mjs';
-import {validateTrial} from '../../tests/tools/counter-input/session.mjs';
-import {catalog as specialized} from '../../tests/tools/specialized-monitoring/catalog.mjs';
+import {catalog,pointCsv} from '../../tests/e2e/counter-input/catalog.mjs';
+import {validateTrial} from '../../tests/e2e/counter-input/session.mjs';
+import {catalog as specialized} from '../../tests/e2e/specialized-monitoring/catalog.mjs';
 
 test('counter trial is independent, typed, exact and read-only',()=>{
   const fixture=catalog();assert.equal(fixture.readOnly,true);assert.equal(fixture.purpose,'simulation');

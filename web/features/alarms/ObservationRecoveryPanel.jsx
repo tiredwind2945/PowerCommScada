@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId} from './model.mjs';
 import {compatibleObservationBoundaries,validObservationBoundary,validObservationReport,validObservationInstallation} from './observation-recovery.mjs';
 export {compatibleObservationBoundaries} from './observation-recovery.mjs';

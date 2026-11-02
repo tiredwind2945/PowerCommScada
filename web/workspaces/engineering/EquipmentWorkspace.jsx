@@ -10,7 +10,7 @@ import {MonitoringEditor} from '../../features/auxiliary/MonitoringEditor.jsx';
 import {monitoringDirectoryChecks} from '../../features/auxiliary/monitoring-checks.mjs';
 import {MonitoringDirectoryChecks,MonitoringRoleChecks} from '../../features/auxiliary/MonitoringChecks.jsx';
 import {readEquipmentCheckCatalog} from '../../features/equipment/catalog-check.mjs';
-import {createScadaChannelClient} from '../../src/channels/scada-client.mjs';
+import {createScadaChannelClient} from '../../features/channels/scada-client.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {auxiliaryModules,moduleFor} from '../../features/auxiliary/model.mjs';
 import {cardDefinitions,cardDefinitionForCategory,configureCardType} from '../../features/auxiliary/device-cards/definitions.mjs';

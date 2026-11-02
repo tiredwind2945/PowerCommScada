@@ -271,8 +271,7 @@ private slots:
         for (const auto &issue : validation.issues) qWarning() << issue.objectId << issue.fieldPath << issue.message;
         QVERIFY(validation.isValid());
         apiPort = port(); const auto data = directory->filePath("forward");
-        forward.start(QStringLiteral(FORWARDER_EXECUTABLE), {"--management-port", QString::number(apiPort), "--data-dir", data,
-            "--web-root", QStringLiteral(FORWARDER_WEB_ROOT)});
+        forward.start(QStringLiteral(FORWARDER_EXECUTABLE), {"--management-port", QString::number(apiPort), "--data-dir", data});
         QVERIFY(forward.waitForStarted(5000));
         QVERIFY(wait([&] {
             QFile file(data + "/management.token"); if (!file.open(QIODevice::ReadOnly)) return false;

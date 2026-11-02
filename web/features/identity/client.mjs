@@ -1,4 +1,4 @@
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validUnsigned, validText, validatePassword, validatePage, validateMutation, entityPayload, recordId, collectionKey} from './model.mjs';
 const operations = {users: ['createUser', 'updateUser', 'user'], roles: ['createRole', 'updateRole', 'role'], bindings: ['createBinding', 'updateBinding', 'binding'], systems: ['createSystem', 'updateSystem', 'system']};
 const endpoint = '/api/v1/iam/administration';

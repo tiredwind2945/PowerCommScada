@@ -1,4 +1,4 @@
-import {ScadaApiError} from '../../src/common/scada-http.mjs';
+import {ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validUnsigned,validPoint,validTime} from '../data/model.mjs';
 import {monitoringProfile,compatibleMonitoringSlot} from './monitoring.mjs';
 

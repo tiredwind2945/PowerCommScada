@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindingView, bindingsOf, createScadaBindingClient} from '../src/bindings/scada-client.mjs';
+import {bindingView, bindingsOf, createScadaBindingClient} from '../features/bindings/scada-client.mjs';
 
 const context = {projectId: 'project-a', csrfToken: 'csrf'};
 const revisionVersion = '9007199254740995';

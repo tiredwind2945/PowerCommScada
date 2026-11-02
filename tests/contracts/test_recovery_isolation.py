@@ -264,7 +264,7 @@ class IsolationContractTests(unittest.TestCase):
             for field in list(frame[frame["recordType"]]):
                 changed = deepcopy(frame); del changed[changed["recordType"]][field]; self.reject(changed)
     def test_source_and_target_versions_do_not_claim_legacy_sql_support(self):
-        for version in range(30, 46):
+        for version in range(30, 47):
             with self.subTest(source=version):
                 value = response_example(); value["generation"]["source"]["schemaVersion"] = version
                 check_response(value)
@@ -277,14 +277,14 @@ class IsolationContractTests(unittest.TestCase):
                 generation["sourceManifest"] = base64.b64encode(raw).decode("ascii")
                 generation["source"].update(schemaVersion=version, manifestSha256=hashlib.sha256(raw).hexdigest())
                 check_frame(frame)
-        for version in range(31, 46):
+        for version in range(31, 47):
             with self.subTest(target=version):
                 value = response_example(); value["generation"]["target"]["schemaVersion"] = version
                 check_response(value)
                 frame = header_example(); frame["generation"]["target"]["schemaVersion"] = version
                 check_frame(frame)
-        for node, versions in (("source", (0, 29, 46, 100, "32", "unknown", True, None)),
-                               ("target", (0, 29, 30, 46, 100, "32", "unknown", True, None))):
+        for node, versions in (("source", (0, 29, 47, 100, "32", "unknown", True, None)),
+                               ("target", (0, 29, 30, 47, 100, "32", "unknown", True, None))):
             for version in versions:
                 with self.subTest(rejected=node, version=version):
                     value = response_example(); value["generation"][node]["schemaVersion"] = version; self.reject(value, True)

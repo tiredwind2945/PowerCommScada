@@ -7,6 +7,6 @@ export default defineConfig({
   plugins: [react()],
   css: {postcss: {plugins: [scopeAuxiliaryStyles()]}},
   build: {emptyOutDir: true, outDir: 'dist/engineering-review',
-    lib: {entry: 'src/engineering-review/entry.jsx', name: 'PowerCommEngineeringReview', formats: ['iife'], fileName: () => 'engineering-review.js', cssFileName: 'engineering-review'},
+    lib: {entry: './dev/engineering-review/entry.jsx', name: 'PowerCommEngineeringReview', formats: ['iife'], fileName: () => 'engineering-review.js', cssFileName: 'engineering-review'},
     rollupOptions: {output: {assetFileNames: 'engineering-review.[ext]'}}}
 });

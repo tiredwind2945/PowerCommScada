@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/realtime/PointStateJson.h"
 #include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/realtime/PointPartitionStore.h"
@@ -14,7 +15,7 @@ namespace powercommscada::identity { class BoundedAuthenticationWorker; }
 
 namespace powercommscada::app {
 
-QJsonObject pointStateJson(const realtime::PointState &point);
+using realtime::pointStateJson;
 
 /// 按当前会话逐次授权读取单点。快照读取回调始终在本对象所属线程调用。
 class RealtimePointHttpApi final : public QObject

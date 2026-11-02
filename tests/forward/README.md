@@ -50,7 +50,7 @@ ctest --preset linux --output-on-failure
   `POWERCOMMSCADA_FORWARD_CONTRACT_DIR`。发布工作流拒绝 required C++ 用例跳过。
 - Python 进程测试需要 Python 3.10+；打包测试注入假服务控制器，不会注册、启停真实 systemd 服务。
 - Web 管理测试覆盖认证信封、修订前提、错误传播、分页/票据、指标精度和不以演示替代错误；通道、点定义和映射模型测试覆盖新增/复制、编辑/删除影响、引用约束、字段保留、修订与文本冲突和有界分页。浏览器视觉与交互记录
-  另见 `docs/forward/prototype/design-qa.md`。Sites 测试只验证静态 Worker，不证明 C++ API。
+  另见 `docs/forward/prototype/docs/verification/视觉评审历史-2026-10-16.md`。Sites 测试只验证静态 Worker，不证明 C++ API。
 - 回环、模拟设备和进程强杀覆盖特定故障路径。强杀恢复证明相应用例中已提交 SQLite 事件或转发记录恢复，不证明断电、
   所有输入零丢失、真实工业设备互操作或 7×24 稳定性。
 - 本地队列测试不能作为 SCADA 持久接收或端到端续传证据；双方实际 TLS/MySQL 交接的独立记录见下方纳管增量。
@@ -68,7 +68,7 @@ ctest --preset linux --output-on-failure
 
 运行时回归新增全工程替换、启动超时后恢复旧快照及激活期间失联；队列回归覆盖严格持久回执、旧会话和超前水位拒绝。`tests/forward/systemd_acceptance.py` 仅在 root 显式 `--run-systemd` 时注册独立临时服务，验证真实 Watchdog 和部署回滚后清理。
 
-跨仓 `tests/tools/run_minimal_loop.py --events`（SCADA 仓库）使用真实临时 MySQL、生产浏览器流程和独立 Forwarder，覆盖 200 点/600 条 SOE、提交后回执丢失、注入持久化失败、进程强杀/恢复与实际 Application 持久确认。详见 [验收](../../docs/forward/acceptance/managed-systemd.md)。
+跨仓 `tests/acceptance/run_minimal_loop.py --events`（SCADA 仓库）使用真实临时 MySQL、生产浏览器流程和独立 Forwarder，覆盖 200 点/600 条 SOE、提交后回执丢失、注入持久化失败、进程强杀/恢复与实际 Application 持久确认。详见 [验收](../../docs/forward/acceptance/managed-systemd.md)。
 
 
 ## 持久配置归属回归（2026-09-27）
@@ -76,11 +76,11 @@ ctest --preset linux --output-on-failure
 `powercommforwarder_config_authority_tests` 使用真实服务子进程覆盖本地已应用→纳管→误切回本地拒绝；纳管实际恢复 IEC104 监听并 SIGKILL 后保留归属；显式解绑后旧监听关闭直至重新校验应用；代次、owner/node/path、目录锁冲突；旧本地/纳管数据显式迁移；损坏/未知版本/超限/软链接/不安全权限拒绝。切换保留旧事件库并使用新库。`tests/forward/systemd_acceptance.py` 已适配新参数及以服务用户执行的离线迁移；本增量不宣称重跑真实 systemd、断电或现场迁移验收。
 
 
-2026-10-03 Web 定义管理增量：通道模型 13 项、点定义模型 11 项覆盖完整 schema 6 字段范围、仅复制定义、精确引用删除、可达性预览与分页；`test:management` 同时执行管理客户端、映射、通道和点模型四个文件。浏览器实际创建/复制/编辑、生命周期与无效删除拒绝、IEC104 新派生点输出见 `docs/prototype/design-qa.md`。本次不新增后台 API 或 C++ 持久化能力。
+2026-10-03 Web 定义管理增量：通道模型 13 项、点定义模型 11 项覆盖完整 schema 6 字段范围、仅复制定义、精确引用删除、可达性预览与分页；`test:management` 同时执行管理客户端、映射、通道和点模型四个文件。浏览器实际创建/复制/编辑、生命周期与无效删除拒绝、IEC104 新派生点输出见 `docs/prototype/docs/verification/视觉评审历史-2026-10-16.md`。本次不新增后台 API 或 C++ 持久化能力。
 
 ## CSV/TSV 异步追加导入增量（2026-10-03）
 
-新增独立解析 QtTest 与真实 API 进程套件，CTest 合计八套。Web `test:management` 增加导入模型测试，覆盖服务器列选择、通道范围、提交前提、晚响应与错误报告截断。任务进度表示真实字节/逻辑记录扫描，预检与运行应用仍分开。真实浏览器流程与回环 IEC104 应用证据见 `docs/prototype/design-qa.md`；此增量不代表 Excel、物理断电或长测验收。
+新增独立解析 QtTest 与真实 API 进程套件，CTest 合计八套。Web `test:management` 增加导入模型测试，覆盖服务器列选择、通道范围、提交前提、晚响应与错误报告截断。任务进度表示真实字节/逻辑记录扫描，预检与运行应用仍分开。真实浏览器流程与回环 IEC104 应用证据见 `docs/prototype/docs/verification/视觉评审历史-2026-10-16.md`；此增量不代表 Excel、物理断电或长测验收。
 
 本批最终记录：解析 QtTest 13 passed（11 业务 slots + init/cleanup），真实导入进程 11 项、Web 导入模型 12 项通过，完整 CTest 8/8（88.34 秒）。可加 `--validate-openapi` 执行实际响应 Schema 核验（可选依赖 jsonschema）；本轮 95 份响应、22 种接口/状态组合通过。四个终态淘汰有进程覆盖；没有专门等待完整 15 分钟 TTL 或人为延长四个同时活动任务。历史测试计数继续按各次运行保留。
 
@@ -90,7 +90,7 @@ ctest --preset linux --output-on-failure
 
 真实管理进程套件增加5个XLSX场景至16项，覆盖原归档身份、选表/表头来源跨重启、全或无、取消、修订和坏文件保护。最终源码linux-ci构建/CTest9/9通过，81.76秒；XLSX QtTest12、CSV QtTest13 passed（均含init/cleanup）、导入模型15项。150份真实响应、22个接口状态组合通过OpenAPI Schema核验。该次记录无失败/跳过，后续修改仍须重新验证。
 
-浏览器到实际IEC104的独立短测和开发包内ZLIB闭包/XLSX读取证据见design-qa.md最新增量；包内探针和真实管理服务不依赖构建主机LD_LIBRARY_PATH。此记录不扩大正式协议矩阵、不代表已生成正式发布包、实际设备/物理断电或7×24验收。
+浏览器到实际IEC104的独立短测和开发包内ZLIB闭包/XLSX读取证据见docs/verification/视觉评审历史-2026-10-16.md最新增量；包内探针和真实管理服务不依赖构建主机LD_LIBRARY_PATH。此记录不扩大正式协议矩阵、不代表已生成正式发布包、实际设备/物理断电或7×24验收。
 
 ## 规则策略、普通补发与存储维护增量（2026-10-03）
 
@@ -155,7 +155,7 @@ Core MMS/IEC104真实TCP端点；两个业务场景加init/cleanup：
 `powercommforwarder_iec61850_fixture` 是测试专用MMS源/观察端：
 `--mode source|observer --port N --scd PATH --seconds N`；源实际提交bool/FLOAT32/质量/UTC，
 观察端实际启动URCB/GI并通过MMS读取值/q/t。最小SCD在 `tests/forward/data/iec61850_minimal.scd`。
-浏览器记录见design-qa.md，仅本机独立IED模型两数据点，不连接厂商或现场IED。
+浏览器记录见docs/verification/视觉评审历史-2026-10-16.md，仅本机独立IED模型两数据点，不连接厂商或现场IED。
 
 该验收发现并修复共享Framework的两项品质问题：typed IEC61850枚举须转换为后端位掩码
 （标准BER Invalid034000 / Reserved038000，decoder和enum保持），LEGACY同样识别raw invalid2；

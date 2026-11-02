@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {createSetupClient,emptySetup,readSetupFile} from '../src/engineering/setup-client.mjs';
+import {createSetupClient,emptySetup,readSetupFile} from '../features/project/setup-client.mjs';
 const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
 const receipt={schemaVersion:'1',projectId:'p',revisionId:'r',operationId:'op-1',action:'save',setupRowVersion:'2',revisionRowVersion:'3'};
 test('engineering save carries project query, csrf and optimistic versions',async()=>{

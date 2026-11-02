@@ -1,5 +1,5 @@
 import {quickSetupWorkspace} from './business-context.mjs';
-import {createScadaRequester} from '../src/common/scada-http.mjs';
+import {createScadaRequester} from '../shared/http/scada-http.mjs';
 export async function defaultWorkspace(registry, context, business, transport) {
   const setup = quickSetupWorkspace(registry, context, business);
   const ops = context?.workspaces?.find(item => item.id === 'ops' && item.entryPath === '/ops');

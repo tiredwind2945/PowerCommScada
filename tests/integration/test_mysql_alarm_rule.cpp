@@ -1,4 +1,4 @@
-#include "../../server/persistence/adapters/mysql/src/AlarmMmsSourcePrivate.h"
+#include "../../server/persistence/adapters/mysql/src/infrastructure/AlarmMmsSourcePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRuleRepository.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"

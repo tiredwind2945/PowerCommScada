@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createEquipmentScopeClient,saveScopePending,readScopePending,clearScopePending} from '../features/equipment/scope-client.mjs';
-import {subscribeAuthorityInvalidation,invalidateAuthorityViews} from '../app/authority-events.mjs';
+import {subscribeAuthorityInvalidation,invalidateAuthorityViews} from '../shared/lifecycle/authority-events.mjs';
 const context={projectId:'p',revisionId:'r',actorUserId:'u',csrfToken:'csrf'};
 const ok=body=>({ok:true,json:async()=>body});
 const profile=(next='',revision='r')=>({schemaVersion:2,projectId:'p',revisionId:revision,scopeGraphVersion:'3',projectionOnly:true,directory:{projectId:'p',stations:[],areas:[],equipment:[]},nextCursor:next});

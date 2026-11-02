@@ -1,15 +1,15 @@
 import '../../features/common/configuration-navigation.css';
 import {PublicationBatchEditor} from '../../features/publication/PublicationBatchEditor.jsx';
-import {EquipmentPlacement} from '../../src/engineering/EquipmentPlacement.jsx';
-import {ProjectSetup} from '../../src/engineering/ProjectSetup.jsx';
-import {PublishedConfiguration} from '../../src/engineering/PublishedConfiguration.jsx';
+import {EquipmentPlacement} from '../../workspaces/engineering/EquipmentPlacement.jsx';
+import {ProjectSetup} from '../../workspaces/engineering/ProjectSetup.jsx';
+import {PublishedConfiguration} from '../../workspaces/engineering/PublishedConfiguration.jsx';
 import {ControlEditor} from '../../features/control/ControlEditor.jsx';
 import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ScadaChannels} from '../../src/channels/ScadaChannels.jsx';
-import {ScadaPoints} from '../../src/points/ScadaPoints.jsx';
-import {ScadaBindings} from '../../src/bindings/ScadaBindings.jsx';
+import {ScadaChannels} from '../../features/channels/ScadaChannels.jsx';
+import {ScadaPoints} from '../../features/points/ScadaPoints.jsx';
+import {ScadaBindings} from '../../features/bindings/ScadaBindings.jsx';
 import {ScreenEditor} from '../../features/screens/ScreenEditor.jsx';
 import {MonitorWorkspace} from '../../workspaces/ops/MonitorWorkspace.jsx';
 import {AlarmEditor} from '../../features/alarms/AlarmEditor.jsx';
@@ -20,11 +20,11 @@ import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/Ide
 import {EquipmentWorkspace} from '../../workspaces/engineering/EquipmentWorkspace.jsx';
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
-import {ScadaAcquisition} from '../../src/engineering/ScadaAcquisition.jsx';
+import {ScadaAcquisition} from '../../workspaces/engineering/ScadaAcquisition.jsx';
 import {DiagnosticsWorkspace} from '../../features/diagnostics/DiagnosticsWorkspace.jsx';
 import '../../workspaces/engineering/engineering.css';
-import {engineeringIcons as icons} from '../../src/common/engineering-ui.jsx';
-import {createEngineeringWorkflow} from '../../src/engineering/workflow.mjs';
+import {engineeringIcons as icons} from '../../shared/ui/engineering-ui.jsx';
+import {createEngineeringWorkflow} from '../../features/project/workflow.mjs';
 export {icons, createEngineeringWorkflow};
 
 /** Scoped business-view adapters. Identity and routing belong to AppShell. */

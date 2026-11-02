@@ -25,7 +25,7 @@ async function main(){
   const origin=`https://127.0.0.1:${proxy.address().port}`;
   const control=async(action,fields={})=>{const response=await fetch(`http://127.0.0.1:${info.controlPort}/control`,{method:'POST',headers:{'X-Test-Token':info.controlToken,'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(15000)});assert.equal(response.status,200);return response.json();};
   try {
-    receiver=spawn('python3',[path.resolve(__dirname,'../tools/patrol_udp_receiver.py'),'--host','127.0.0.1','--port','0'],{stdio:['ignore','pipe','pipe']});
+    receiver=spawn('python3',[path.resolve(__dirname,'../acceptance/patrol_udp_receiver.py'),'--host','127.0.0.1','--port','0'],{stdio:['ignore','pipe','pipe']});
     receiver.stderr.on('data',x=>receiverErrors.push(String(x)));
     const lines=readline.createInterface({input:receiver.stdout});
     receiverPort=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('receiver startup timeout')),10000);receiver.once('exit',code=>reject(Error(`receiver exited ${code}`)));lines.on('line',line=>{const item=JSON.parse(line);if(item.status==='listening'){clearTimeout(timer);resolve(item.port);}else received.push(item);});});

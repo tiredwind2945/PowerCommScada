@@ -1,4 +1,4 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validVersion} from './model.mjs';
 const base='/api/v2/equipment/';
 export function createEquipmentScopeClient(context,fetcher=globalThis.fetch){

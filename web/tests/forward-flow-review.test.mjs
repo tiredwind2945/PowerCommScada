@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readMappingReview,mappingRows,mappingCsv} from '../src/engineering/forward-mapping-review.mjs';
+import {readMappingReview,mappingRows,mappingCsv} from '../features/forwarding/forward-mapping-review.mjs';
 import {createDestination,createMapping} from '../features/forwarding/model.mjs';
 import {validateRuntime} from '../features/forwarding/runtime-model.mjs';
 const context={projectId:'project',revisionId:'draft',csrfToken:'test'};

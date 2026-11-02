@@ -28,7 +28,7 @@ private slots:
         derived.inputs={{"maximum","",rules::CalculationValueType::Float64,"C",10000}};
         derived.expression=QJsonDocument::fromJson(R"({"op":"add","args":[{"op":"ref","pointId":"maximum"},{"op":"ref","pointId":"maximum"}]})").object();
         configuration.definitions.append(derived);int reads=0;
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){++reads;return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){++reads;return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
         QVector<double> values,derivedValues;QVector<quint64> sequences;
         connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
@@ -55,7 +55,7 @@ private slots:
     void nodeQualifiedDependenciesKeepEveryQualityObservation() {
         auto a=snapshot("node-a","a",31),b=snapshot("node-b","b",25);
         auto configuration=config();for(auto &d:configuration.definitions)for(auto &input:d.inputs)input.maxAgeMillis=10000;
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
         QVector<bool> current;QVector<quint64> sequences;
         connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
@@ -81,7 +81,7 @@ private slots:
         replacement.definitions[0].inputs[0].pointId="c";
         replacement.definitions[0].expression=QJsonDocument::fromJson(R"({"op":"max","args":[{"op":"ref","pointId":"c"},{"op":"ref","pointId":"b"}]})").object();
         std::atomic_bool replace{false};
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[&]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({replace.load()?replacement:original});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         const auto previous=*runtime.point(u"project",u"maximum");
@@ -102,7 +102,7 @@ private slots:
     }
     void baselineExpiryDoesNotRefreshFromUnchangedSnapshot() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);bool admitted=true;
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [&](QStringView,QStringView){return admitted;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({config()});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         auto point=*runtime.point(u"project",u"maximum");QVERIFY(point.result.succeeded());
@@ -115,7 +115,7 @@ private slots:
     }
     void staleQueuedStreamCannotReviveCurrentInputs() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({config()});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         auto old=a->points["a"];old.value=99.0;
@@ -130,7 +130,7 @@ private slots:
     void replacementBaselinePrecedesLiveAndNeverRewindsEvidence() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
         auto configuration=config();for(auto &d:configuration.definitions)for(auto &input:d.inputs)input.maxAgeMillis=10000;
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
         QVector<app::CalculatedPointView> changes;
         connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
@@ -174,7 +174,7 @@ private slots:
     }
     void byteBudgetAndExecutionInvalidationCloseOldProofs() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({config()});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         const auto first=*runtime.point(u"project",u"maximum");
@@ -191,7 +191,7 @@ private slots:
     }
     void lostQueueProofRemainsInvalidUntilExplicitRestart() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({config()});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         realtime::PointPartitionBatch batch{a->identity,1,{}};batch.updates.fill({1,a->points["a"]},8193);runtime.observe(batch);
@@ -202,7 +202,7 @@ private slots:
     void reconciledScopeCreatesNewExecutionWithoutRevivingOldQueuedInput() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);bool admitted=true;
         auto configuration=config();for(auto &definition:configuration.definitions)for(auto &input:definition.inputs)input.maxAgeMillis=10000;
-        app::CalculationRuntime runtime({}, {},[&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
             [&](QStringView,QStringView){return admitted;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
         runtime.start();QTRY_VERIFY(runtime.point(u"project",u"maximum").has_value());
         const auto original=*runtime.point(u"project",u"maximum");

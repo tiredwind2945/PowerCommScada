@@ -22,6 +22,7 @@ contracts/
 │   ├── v2/         工程修订、通道、逻辑点记录 v2 schema
 │   ├── v3/         带逐点历史策略的逻辑点记录 v3 schema
 │   └── operations/v1/ 显式部署实例授权，默认停用且尚未装配HTTP
+├── point-recognition/v1/  Web/C++ 点名识别共享规则（唯一输入）
 ├── project/v1/     草稿协议参数、输入绑定与历史策略 schema
 ├── project/forwarding/v1/  中心转发目标、映射、策略、草稿双 CAS 与操作回执
 ├── equipment/v1/   站点/区域/手工设备目录、双版本保存与持久操作回执
@@ -103,9 +104,9 @@ contracts/
 | 工程用户目录 | `http/v1/iam-user-directory-query.schema.json`、`http/v1/iam-user-directory-response.schema.json` | `GET /api/v1/iam/users?projectId=…&limit=…&afterUserId=…`；同一工程级 `iam.user.read` 授权，另须同工程至少一个工作区入口权限，按 userId 键集分页，默认 20/最多 100 条；不返回密码摘要 | `tests/unit/test_identity_administration.cpp`、`tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 授权工程目录 | `http/v1/project-directory-query.schema.json`、`http/v1/project-directory-response.schema.json` | `GET /api/v1/projects?limit=…&afterProjectId=…`；逐次会话复核，仅列出同一有效工程级绑定具有 `project.read` 的工程，按 projectId 键集分页，默认 20/最多 100 条 | `tests/unit/test_authentication_http_api.cpp`、`tests/integration/test_mysql_probe.cpp` |
 | 单点最新值 | `http/v1/realtime-point-query.schema.json`、`http/v1/realtime-point-response.schema.json` | `GET /api/v1/realtime/points/latest?projectId=…&nodeId=…&pointId=…`；当前会话逐次按同一角色绑定的 `point.read` 与工程/点范围授权后读取进程内快照。返回陈旧状态、类型化值、质量与独立源/接收时间；64 位数为十进制字符串。无快照或无点返回 404 | `tests/unit/test_authentication_http_api.cpp`；真实 Forward 联调待验证 |
-| 历史/SOE固定快照导出 | `http/v1/history-extensions.schema.json#/$defs/exportQuery` / `exportResponse`、`history/v1/query-export.md` | GET `/api/v1/history/points-export`、`events-export`；单线程同连接只读RR，逐页当前精确同条授权，31天/64页/16MiB/10秒，全有或全无，保留原类型、质量、双时标和retainedFrom；历史同条history.read+history.export，SOE同条event.read+event.export，必须成功审计 | `test_history_query_http_api`、`test_mysql_event_history`、`test_history_extensions.py`、`web/tests/data-client.test.mjs`；实际通过范围见[实施记录](../docs/architecture/历史导出聚合与受保护保留实施-2026-10-24.md) |
-| 中心计算历史来源 | `http/v1/calculated-history.schema.json`、`history-point-response.schema.json` | 原样calculated来源，executionId/sequence/calculatedAt、定义摘要与依赖证据；失败值保留null，无伪采集身份。schema41独立表与包参与器，查询/游标/导出/聚合/目录/保留接入，结果及依赖同条授权 | `test_history_sample`、`test_mysql_event_history`、`test_runtime_catalog_http_api`；[记录](../docs/architecture/中心计算历史与普通告警实施-2026-10-24.md) |
-| 中心计算普通告警 | `alarm/v10/rule.schema.json` / `state.schema.json` / `transition.schema.json`、`calculation/v1/calculated-alarms.md` | 显式计算来源，Boolean/int64/float64零延时普通条件，完整计算证据；可信baseline无转换，连续live才激活/恢复；提交核权、同条完整依赖范围，ACK与共享审计同事务，无通知/自动控制资格。schema42仅使采集列可为NULL | `test_calculated_alarm_pipeline`、`test_alarm_http_api`、`test_mysql_alarm_runtime`、`test_calculated_alarm.py`；[记录](../docs/architecture/中心计算历史与普通告警实施-2026-10-24.md) |
+| 历史/SOE固定快照导出 | `http/v1/history-extensions.schema.json#/$defs/exportQuery` / `exportResponse`、`history/v1/query-export.md` | GET `/api/v1/history/points-export`、`events-export`；单线程同连接只读RR，逐页当前精确同条授权，31天/64页/16MiB/10秒，全有或全无，保留原类型、质量、双时标和retainedFrom；历史同条history.read+history.export，SOE同条event.read+event.export，必须成功审计 | `test_history_query_http_api`、`test_mysql_event_history`、`test_history_extensions.py`、`web/tests/data-client.test.mjs`；实际通过范围见[实施记录](../docs/verification/历史导出聚合与受保护保留实施-2026-10-24.md) |
+| 中心计算历史来源 | `http/v1/calculated-history.schema.json`、`history-point-response.schema.json` | 原样calculated来源，executionId/sequence/calculatedAt、定义摘要与依赖证据；失败值保留null，无伪采集身份。schema41独立表与包参与器，查询/游标/导出/聚合/目录/保留接入，结果及依赖同条授权 | `test_history_sample`、`test_mysql_event_history`、`test_runtime_catalog_http_api`；[记录](../docs/verification/中心计算历史与普通告警实施-2026-10-24.md) |
+| 中心计算普通告警 | `alarm/v10/rule.schema.json` / `state.schema.json` / `transition.schema.json`、`calculation/v1/calculated-alarms.md` | 显式计算来源，Boolean/int64/float64零延时普通条件，完整计算证据；可信baseline无转换，连续live才激活/恢复；提交核权、同条完整依赖范围，ACK与共享审计同事务，无通知/自动控制资格。schema42仅使采集列可为NULL | `test_calculated_alarm_pipeline`、`test_alarm_http_api`、`test_mysql_alarm_runtime`、`test_calculated_alarm.py`；[记录](../docs/verification/中心计算历史与普通告警实施-2026-10-24.md) |
 | 类型化大窗分桶 | `http/v1/history-extensions.schema.json#/$defs/aggregateQuery` / `aggregateResponse` | GET `/api/v1/history/aggregate`；单点原接收时间分桶，字符串计数、精确64位/定点极值原样本、来源/质量/类型/源时标/缺测断段，最多3650天/31天桶/512桶/1024段，复用快照扫描预算 | `test_history_trend_reducer`、`test_history_query_http_api`、`test_history_extensions.py`、`web/tests/data-client.test.mjs` |
 | 历史保留预检与清理 | `http/v1/history-extensions.schema.json#/$defs/retentionQuery` / `retentionAction` / `retentionResponse`、`history/v1/aggregation-retention.md` | GET/POST `/api/v1/history/retention`；默认关闭，实际计数/字节/消费者水位/pin/任务保护，持久冻结候选和retainedFrom/基线/回执，配置与执行权限分离，写入及删除共用guard；本轮只删三张派生历史表（采集、计算、SOE），原始流水不删 | `test_mysql_event_history`、`test_history_query_http_api`、`test_history_extensions.py`；[接口与限制](../docs/interfaces/历史导出聚合与保留清理.md) |
 | 单点历史查询 | `http/v1/history-point-query.schema.json`、`http/v1/history-point-response.schema.json` | `GET /api/v1/history/points`；读取前和返回前分别重读当前会话，按同一角色绑定的 `history.read` 与工程/点范围逐次核权后，按接收时标 `[from, through)` 查询。参数包含秒/纳秒上下界与 1～500 的 `limit`，返回原类型、质量、双时标与 `truncated`；`truncated=true` 时返回 `nextAfter`，续读须同时提交完整的 7 个 `after*` 字段并保持工程、点、时间窗不变，游标按接收时标/节点/实例/流/会话代次/序号排他排序。最多 16 个在途查询、2 个数据库线程，连接在查询线程内创建和释放。MySQL SELECT 设 5 秒执行上限，连接超时仍取决于部署驱动配置。`/ops` 按最近 1/24 小时逐页展示，每页 100 条；浮点值提供按质量着色的原始样本散点视图，其他类型保留在表格中。跨页不提供一致性快照，并发补写到已越过排序键的位置可能不在后续页出现 | `tests/unit/test_authentication_http_api.cpp`、`tests/web/test_ops_monitor.js`、`tests/integration/test_mysql_probe.cpp`；实库路由待验证 |
@@ -141,7 +142,7 @@ contracts/
 2026-09-26 验证补充：上表的草稿/通道/单点、节点工件、发布来源、首次激活任务、
 派发、任务状态、实时 HTTP/WS 和单点历史接口，已在 Chrome + 独立 SCADA/Forward
 进程 + 临时 MySQL 8 的单节点首次闭环中验证。见
-[首次闭环记录](../docs/architecture/M1单节点首次闭环验证记录.md)。
+[首次闭环记录](../docs/verification/M1单节点首次闭环验证记录.md)。
 该记录更新表中相应“实库路由/真实 Forward 联调待验证”的限定场景；多点历史/缩减、
 二次发布及其他未覆盖路线仍不能据此视为实库整链通过，D3 仍未整体冻结。
 
@@ -310,13 +311,13 @@ Prepare 只校验；Activate 对同一工程全量停启，无无缝热更新承
 （非空）才构成已证实失败，不推进 SCADA 生效版本；其余失败、未知、回执丢失仍按
 `actual_unknown` 处理。失败终态不可重派，新的尝试需新任务和新授权。
 终态失败结束会话并重新快照，成功则在数据库提交后装载新绑定和历史策略。
-相关实测见 [二次发布记录](../docs/architecture/M1单节点二次发布验证记录.md)。
+相关实测见 [二次发布记录](../docs/verification/M1单节点二次发布验证记录.md)。
 
 ## 2026-09-26 EventBatch 持久输入接入
 
 既有 v1 EventBatch/DataAck 线字段未改变。实际 TLS 入站现已接入按节点/历史已发布修订的归属与类型校验、MySQL 原始事件和连续水位的事务去重；只有提交完成后回 `locallyPersisted`。每会话一批、接收每批至多 100 条/1 MiB（并受 Welcome 限额约束）、全局待写至多 16 批；当前 Forwarder 每批最多 50 条。确认实例/会话代次/流/已发送水位必须完全匹配，`received` 不触发删除。
 
-事件不触发下游动作，也不宣称消费者 `targetCommitted`；点流仍使用 received。旧文段关于事件“仅 Codec/纯闸门”的描述在原始输入范围已由此次实现替代，消费者恢复、缺口运维与其他数据库仍待完成。详见 [验证记录](../docs/architecture/Forward事件持久交接验证.md)。
+事件不触发下游动作，也不宣称消费者 `targetCommitted`；点流仍使用 received。旧文段关于事件“仅 Codec/纯闸门”的描述在原始输入范围已由此次实现替代，消费者恢复、缺口运维与其他数据库仍待完成。详见 [验证记录](../docs/verification/Forward事件持久交接验证.md)。
 
 
 ## 2026-09-27 持久事件历史消费
@@ -354,7 +355,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 新增画面业务错误 `SCREEN_INVALID`、`SCREEN_BINDING_INVALID`、`SCREEN_LINK_INVALID`（400），`SCREEN_ACCESS_DENIED`（403），`SCREEN_NOT_FOUND`、`SCREEN_NOT_PUBLISHED`（404），`SCREEN_REVISION_CONFLICT`、`SCREEN_VERSION_CONFLICT`（409），`SCREEN_POINT_SCAN_LIMIT`、`SCREEN_SAVE_RESULT_UNKNOWN`（503）。提交结果未知需读取核验，不自动重试。身份、同源和容量复用现有认证错误。
 
-`screens.scenes` v1 包记录参与器覆盖完整工程、完整备份与脱敏模板，原始场景与资源一同编解码，克隆重写引用；不是完整工程包任务已验收的声明。具体载荷、版本、授权、资源与验证边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)与[实现记录](../docs/architecture/图形功能实现记录.md)。
+`screens.scenes` v1 包记录参与器覆盖完整工程、完整备份与脱敏模板，原始场景与资源一同编解码，克隆重写引用；不是完整工程包任务已验收的声明。具体载荷、版本、授权、资源与验证边界见 [图形场景接口](../docs/interfaces/图形场景与画面接口.md)与[实现记录](../docs/verification/图形功能实现记录.md)。
 
 
 ## 2026-10-12 告警运行切片
@@ -365,7 +366,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `package/v1/alarm-rule.schema.json` 的 `alarm.rules` v1 覆盖 FullProject/FullBackup；`alarm-runtime-state.schema.json` 与 `alarm-transition.schema.json` 分别对应仅 FullBackup 的 `alarm.runtimeStates` 和 `alarm.transitions`。定义克隆重写稳定引用并禁用/清物理节点，运行记录不随普通导入或克隆获得活动资格。点模板会移除来源绑定，因此告警 SanitizedTemplate 参与尚未交付，不输出悬空来源引用。记录参与器不表示完整包任务已实现。
 
-运行消费只接收认证且连续的当前点流，失败不推进状态，快照不补造离线告警；没有新增 Forward 线消息、告警 WebSocket 订阅或 targetCommitted。迁移 v20/v21 同步三库输入，只有相应真实 MySQL 测试能作为当前仓储验证证据，国产库不以迁移文件声明适配可用。实现、预算与验证见 [告警运行切片记录](../docs/architecture/SCADA告警运行切片验证记录.md)。
+运行消费只接收认证且连续的当前点流，失败不推进状态，快照不补造离线告警；没有新增 Forward 线消息、告警 WebSocket 订阅或 targetCommitted。迁移 v20/v21 同步三库输入，只有相应真实 MySQL 测试能作为当前仓储验证证据，国产库不以迁移文件声明适配可用。实现、预算与验证见 [告警运行切片记录](../docs/verification/SCADA告警运行切片验证记录.md)。
 
 ## 2026-10-12 告警隔离历史重建
 
@@ -373,7 +374,7 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `GET /api/v1/alarms/recovery` 必填 `projectId` 与稳定 `pointId`，按 ordinal 有界分页跨保留修订查询，查询前及返回前重新核验同一角色绑定的 `alarm.read` 与点范围。响应不缓存，不返回其他点的计数，不提供历史确认或执行入口。
 
-`package/v1/alarm-recovery-record.schema.json` 对应仅 FullBackup 的 `alarm.recoveryRecords`。`event.consumerCheckpoints` 接受 `history-events-v1` 与 `alarm-events-v1`；完整恢复仍从原始输入起点重新验证，重复证据保留首次处理时间，普通导入/克隆丢弃运行记录。v22 同步三库迁移输入，实际证据与未完成边界见 [隔离重建记录](../docs/architecture/SCADA告警隔离重建验证记录.md)。当前运行状态与人工确认保持独立，原事件确认仍为 `locallyPersisted`，没有新增 Forward 线消息、RecoveryBoundary、告警 `targetCommitted` 或通知动作。
+`package/v1/alarm-recovery-record.schema.json` 对应仅 FullBackup 的 `alarm.recoveryRecords`。`event.consumerCheckpoints` 接受 `history-events-v1` 与 `alarm-events-v1`；完整恢复仍从原始输入起点重新验证，重复证据保留首次处理时间，普通导入/克隆丢弃运行记录。v22 同步三库迁移输入，实际证据与未完成边界见 [隔离重建记录](../docs/verification/SCADA告警隔离重建验证记录.md)。当前运行状态与人工确认保持独立，原事件确认仍为 `locallyPersisted`，没有新增 Forward 线消息、RecoveryBoundary、告警 `targetCommitted` 或通知动作。
 
 ## 2026-10-12 告警恢复快照与输入游标映射
 
@@ -381,9 +382,9 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 `GET /api/v1/alarms/anchors` 在读前和返回前按同一 `alarm.read` 绑定的点范围授权，按点索引返回快照证据、原规则指纹及各自输入/消费水位。`pending/covered/gap` 与 `complete=false` 分开表达，不将输入入库当作告警完成。原始 `RecoveryBoundary` v1 及点流续传语义不变。
 
-`package/v1/alarm-recovery-anchor.schema.json` 对应仅 FullBackup 的 `alarm.recoveryAnchors`，普通导入/克隆丢弃，备份解码始终陈旧，不能恢复会话或当前活动执行。v23 同步三库父表和点索引迁移输入；实现及实际验证见 [恢复边界记录](../docs/architecture/SCADA告警恢复边界验证记录.md)。隔离状态安装、全输入覆盖和 `targetCommitted` 仍待后续。
+`package/v1/alarm-recovery-anchor.schema.json` 对应仅 FullBackup 的 `alarm.recoveryAnchors`，普通导入/克隆丢弃，备份解码始终陈旧，不能恢复会话或当前活动执行。v23 同步三库父表和点索引迁移输入；实现及实际验证见 [恢复边界记录](../docs/verification/SCADA告警恢复边界验证记录.md)。隔离状态安装、全输入覆盖和 `targetCommitted` 仍待后续。
 
-[双边界核对契约](alarm/v1/anchor-replay.md) 与 [响应 schema](alarm/v1/anchor-replay.schema.json) 登记按点只读 `GET /api/v1/alarms/anchor-replay`。从起始原快照重算两个同捕获/事件流/原修订边界之间的 SOE，核对终点原快照；实例可随 TLS 重连变化。返回原规则、候选证据、稳定隔离转换与缺口，始终 `soeOnly / complete=false / installable=false`；同一 `alarm.read` 绑定在查询前、返回前核验，不推进消费者或改写当前确认。复用 v23 归档和原输入，没有新增持久实体，限额及实测见 [双边界隔离核对记录](../docs/architecture/SCADA双边界隔离核对验证记录.md)。
+[双边界核对契约](alarm/v1/anchor-replay.md) 与 [响应 schema](alarm/v1/anchor-replay.schema.json) 登记按点只读 `GET /api/v1/alarms/anchor-replay`。从起始原快照重算两个同捕获/事件流/原修订边界之间的 SOE，核对终点原快照；实例可随 TLS 重连变化。返回原规则、候选证据、稳定隔离转换与缺口，始终 `soeOnly / complete=false / installable=false`；同一 `alarm.read` 绑定在查询前、返回前核验，不推进消费者或改写当前确认。复用 v23 归档和原输入，没有新增持久实体，限额及实测见 [双边界隔离核对记录](../docs/verification/SCADA双边界隔离核对验证记录.md)。
 
 ## 2026-10-12 同步后告警检查点与核对 v2
 
@@ -393,13 +394,13 @@ Forward v1 保持旧九字段欢迎与原点/事件对象；协商节点的欢�
 
 [检查点 schema](alarm/v1/recovery-checkpoint.schema.json) 及 [包记录](package/v1/alarm-recovery-checkpoint.schema.json) 对应 v24 和仅 FullBackup 的 `alarm.recoveryCheckpoints`。完整发生、确认及 pending 为 `postBoundary` 原证据：新同步会清除旧计时并可能按快照原接收时标重新播种，不能声称断线计时连续。备份保留原证据，普通导入/克隆验证后丢弃；不能进入实时恢复资格。
 
-v2 支持用原 active 状态播种零延时回差，保留原发生与确认，并列起止冻结状态和候选摘要；延时、缺失检查点及输入缺口明确显示。同一真实发生的确认变化独立报告，核对不重放确认操作。所有结果继续 `soeOnly / complete=false / installable=false`，不写当前状态或消费者，不触发通知/动作。实际验证与未关闭范围见 [边界检查点记录](../docs/architecture/SCADA告警边界检查点验证记录.md)。
+v2 支持用原 active 状态播种零延时回差，保留原发生与确认，并列起止冻结状态和候选摘要；延时、缺失检查点及输入缺口明确显示。同一真实发生的确认变化独立报告，核对不重放确认操作。所有结果继续 `soeOnly / complete=false / installable=false`，不写当前状态或消费者，不触发通知/动作。实际验证与未关闭范围见 [边界检查点记录](../docs/verification/SCADA告警边界检查点验证记录.md)。
 
 ## 2026-10-13 告警显示筛选与保留转换查询
 
 [历史查询契约](alarm/v1/history.md) 及 [查询](alarm/v1/history-query.schema.json)/[响应](alarm/v1/history-response.schema.json) 登记独立 `GET /api/v1/alarms/history`：按稳定逻辑点跨原已发布修订/规则检索真实激活、恢复及确认。明确选择处理时间或原输入接收时间，可限定原修订、规则和转换类型；逐次核验同一 `alarm.read` 绑定与点范围，保留完整原规则和三种时标，不依赖当前活动修订。
 
-分页按不可变 ordinal 有界扫描，公开扫描计数只涉及授权点；过滤后的空页可有继续游标，不提供总数或跨页快照声明。v25 只增加三库工程/ordinal 索引输入，不改变原转换格式或 FullBackup 参与器。当前状态提供活动、确认、判定三条件显示筛选，非同步视为不确定，未确认包含正常无发生记录。实现、预算和实测见 [查询筛选记录](../docs/architecture/SCADA告警查询筛选验证记录.md)。
+分页按不可变 ordinal 有界扫描，公开扫描计数只涉及授权点；过滤后的空页可有继续游标，不提供总数或跨页快照声明。v25 只增加三库工程/ordinal 索引输入，不改变原转换格式或 FullBackup 参与器。当前状态提供活动、确认、判定三条件显示筛选，非同步视为不确定，未确认包含正常无发生记录。实现、预算和实测见 [查询筛选记录](../docs/verification/SCADA告警查询筛选验证记录.md)。
 
 ## 2026-10-12 通道点表与历史入口
 
@@ -421,7 +422,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 [控制 v1](control/v1/README.md) 登记工程目标双 CAS/保存查证、已发布目标、命令申请/逐条读取、不同身份审批和发送前取消，以及认证 TLS 的模拟执行请求/回执。新增 `control.read` / `control.edit`；既有 request/approve/cancel 独立授权。默认关闭，发送前持久意图/双方最新授权，Forward 最终期限/版本/来源代次校验，不以普通点 Publish 执行控制。未知不重发，同来源绑定未知不自动解锁；备份命令归档不可执行。
 
-本轮真实范围及未交付现场协议、上级控制、互锁与反馈等边界见[实施记录](../docs/architecture/SCADA控制与运行操作实施记录.md)和[接口](../docs/interfaces/控制与运行操作.md)。不将模拟回执或记录级包参与器声明为现场控制/完整备份。
+本轮真实范围及未交付现场协议、上级控制、互锁与反馈等边界见[实施记录](../docs/verification/SCADA控制与运行操作实施记录.md)和[接口](../docs/interfaces/控制与运行操作.md)。不将模拟回执或记录级包参与器声明为现场控制/完整备份。
 
 ## 2026-10-13 历史读取授权修复
 
@@ -437,7 +438,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 中心实际装配集合的交集；缺少告警持久器不接受恢复锚点，默认关闭控制不接受
 模拟控制。双方准备前核验必需扩展已经协商，非空扩展含双方协商标记。线字段、
 版本与 ACK 等级不变，未新增实体/用户动作。真实 600 条 SOE 恢复及生产装配验证
-见[修复记录](../docs/architecture/SCADA恢复能力协商修复与验证记录.md)。
+见[修复记录](../docs/verification/SCADA恢复能力协商修复与验证记录.md)。
 
 ## 2026-10-15 当前工程初始化、点表导入与自动组态
 
@@ -494,29 +495,29 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 - [节点连接观测持久日志](alarm/connection-journal.md)：复用共享审计事件与完整备份参与器，明确连接代次、中心观测、队列及缺口语义，不等同离线告警状态机。
 
-2026-10-20：新增内部[封存恢复源重开与重新规划](package/v2/stored-recovery-source.md)，从当前 Isolated/Sealed SQL 代次独立认证原始载荷，不依赖已清理的上传或来源密钥；计划绑定当前代次、目标和授权，仍无业务安装或激活资格。隔离单记录预算与捕获对齐为192MiB、每块1MiB，SQL约束通过新增v35迁移扩展，旧迁移及旧封存AAD保持不变；验证范围见[专项记录](../docs/architecture/封存恢复源重开与大记录验证-2026-10-20.md)。
+2026-10-20：新增内部[封存恢复源重开与重新规划](package/v2/stored-recovery-source.md)，从当前 Isolated/Sealed SQL 代次独立认证原始载荷，不依赖已清理的上传或来源密钥；计划绑定当前代次、目标和授权，仍无业务安装或激活资格。隔离单记录预算与捕获对齐为192MiB、每块1MiB，SQL约束通过新增v35迁移扩展，旧迁移及旧封存AAD保持不变；验证范围见[专项记录](../docs/verification/封存恢复源重开与大记录验证-2026-10-20.md)。
 
-2026-10-20：新增[恢复来源跨记录一致性](package/v2/recovery-relations.md)，共用来源投影器核对派生历史与原始事件完整内容、检查点实际所属边界/规则/点证据及对应SQL自然键；临时摘要索引有界，错误来源整次拒绝。无新包字段/实体/动作，既有恢复安装与激活门槛保留；见[接口](../docs/interfaces/恢复来源跨记录一致性.md)与[验证记录](../docs/architecture/恢复来源跨记录一致性验证-2026-10-20.md)。
+2026-10-20：新增[恢复来源跨记录一致性](package/v2/recovery-relations.md)，共用来源投影器核对派生历史与原始事件完整内容、检查点实际所属边界/规则/点证据及对应SQL自然键；临时摘要索引有界，错误来源整次拒绝。无新包字段/实体/动作，既有恢复安装与激活门槛保留；见[接口](../docs/interfaces/恢复来源跨记录一致性.md)与[验证记录](../docs/verification/恢复来源跨记录一致性验证-2026-10-20.md)。
 
-2026-10-20：新增[MySQL恢复排他存储事务](package/v2/recovery-storage-transaction.md)，45表WRITE锁、共享迁移排他锁、同连接最终门禁、回滚和提交结果未知处理。SQL适配器私有原语，无业务安装/HTTP或激活资格；见[接口](../docs/interfaces/MySQL恢复排他存储事务.md)与[实库记录](../docs/architecture/恢复排他存储事务验证-2026-10-20.md)。
+2026-10-20：新增[MySQL恢复排他存储事务](package/v2/recovery-storage-transaction.md)，45表WRITE锁、共享迁移排他锁、同连接最终门禁、回滚和提交结果未知处理。SQL适配器私有原语，无业务安装/HTTP或激活资格；见[接口](../docs/interfaces/MySQL恢复排他存储事务.md)与[实库记录](../docs/verification/恢复排他存储事务验证-2026-10-20.md)。
 
-2026-10-20：新增[恢复持锁授权与目标目录](package/v2/recovery-locked-context.md)，同连接当前人类会话及固定grant、原截止/取消钉住、完整native目录盘点与25个固定查询别名登记；无HTTP/DDL/包格式变化，执行资格保持false，见[接口](../docs/interfaces/恢复持锁授权与目标盘点.md)和[实库记录](../docs/architecture/恢复持锁上下文验证-2026-10-20.md)。
+2026-10-20：新增[恢复持锁授权与目标目录](package/v2/recovery-locked-context.md)，同连接当前人类会话及固定grant、原截止/取消钉住、完整native目录盘点与25个固定查询别名登记；无HTTP/DDL/包格式变化，执行资格保持false，见[接口](../docs/interfaces/恢复持锁授权与目标盘点.md)和[实库记录](../docs/verification/恢复持锁上下文验证-2026-10-20.md)。
 
-2026-10-21：新增[恢复持锁源重验](package/v2/recovery-locked-source.md)，同一排他连接重新认证Sealed源/Isolated任务、密文和typed关系并比较当前目标与原计划；逐块查询结束后复核当前授权/密钥，失败回滚，成功仍无安装/激活资格。见[接口](../docs/interfaces/恢复持锁源与计划复核.md)及[验证](../docs/architecture/恢复持锁源重验验证-2026-10-21.md)。
+2026-10-21：新增[恢复持锁源重验](package/v2/recovery-locked-source.md)，同一排他连接重新认证Sealed源/Isolated任务、密文和typed关系并比较当前目标与原计划；逐块查询结束后复核当前授权/密钥，失败回滚，成功仍无安装/激活资格。见[接口](../docs/interfaces/恢复持锁源与计划复核.md)及[验证](../docs/verification/恢复持锁源重验验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复应用停机门禁](package/v2/recovery-runtime-maintenance.md)：真实Application关闭入口/等待现有工作线程并汇总排空缺口，生命周期/截止/数据库定位门禁与当前SQL授权绑定维护事务，争用原身份实例租约；原对象永久禁止重启。无新HTTP/DDL或执行资格，跨进程/部署维护证明仍保留，见[接口](../docs/interfaces/恢复应用停机门禁.md)及[验证](../docs/architecture/恢复应用停机门禁验证-2026-10-21.md)。
+2026-10-21：新增[恢复应用停机门禁](package/v2/recovery-runtime-maintenance.md)：真实Application关闭入口/等待现有工作线程并汇总排空缺口，生命周期/截止/数据库定位门禁与当前SQL授权绑定维护事务，争用原身份实例租约；原对象永久禁止重启。无新HTTP/DDL或执行资格，跨进程/部署维护证明仍保留，见[接口](../docs/interfaces/恢复应用停机门禁.md)及[验证](../docs/verification/恢复应用停机门禁验证-2026-10-21.md)。
 
-2026-10-21：新增[工程/修订类型化写入验证](package/v2/recovery-project-installation.md)：完整认证封存源与原计划后，在维护事务内将新工程写为待启用、按依赖写入修订并读回核对，随后强制回滚；相同目标只读保留，冲突拒绝。当前仅验证35项参与器中的2项，无部分工程提交或用户入口，执行/登记/激活资格仍false，见[接口](../docs/interfaces/恢复工程骨架类型化写入验证.md)与[验证](../docs/architecture/恢复工程骨架写入验证-2026-10-21.md)。
+2026-10-21：新增[工程/修订类型化写入验证](package/v2/recovery-project-installation.md)：完整认证封存源与原计划后，在维护事务内将新工程写为待启用、按依赖写入修订并读回核对，随后强制回滚；相同目标只读保留，冲突拒绝。当前仅验证35项参与器中的2项，无部分工程提交或用户入口，执行/登记/激活资格仍false，见[接口](../docs/interfaces/恢复工程骨架类型化写入验证.md)与[验证](../docs/verification/恢复工程骨架写入验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复通道与逻辑点写入验证](package/v2/recovery-acquisition-installation.md)，在原维护事务内增加通道、点及来源绑定决策核对，保留协议参数/历史策略及跨修订稳定ID，禁止补写已有修订；当前共4项参与器进行实际SQL读回及强制回滚，无提交/激活资格。见[接口](../docs/interfaces/恢复通道与逻辑点类型化写入验证.md)及[验证](../docs/architecture/恢复通道与逻辑点写入验证-2026-10-21.md)。
+2026-10-21：新增[恢复通道与逻辑点写入验证](package/v2/recovery-acquisition-installation.md)，在原维护事务内增加通道、点及来源绑定决策核对，保留协议参数/历史策略及跨修订稳定ID，禁止补写已有修订；当前共4项参与器进行实际SQL读回及强制回滚，无提交/激活资格。见[接口](../docs/interfaces/恢复通道与逻辑点类型化写入验证.md)及[验证](../docs/verification/恢复通道与逻辑点写入验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复配置文档写入验证](package/v2/recovery-configuration-installation.md)，设备目录、画面、工程输入和转发配置增加至8项共同类型化预检/写入/读回；根及嵌入决策一致，设备/画面/转发引用在INSERT前核对。全部成功也强制回滚，无正式提交/激活资格；见[接口](../docs/interfaces/恢复配置文档类型化写入验证.md)及[验证](../docs/architecture/恢复配置文档写入验证-2026-10-21.md)。
+2026-10-21：新增[恢复配置文档写入验证](package/v2/recovery-configuration-installation.md)，设备目录、画面、工程输入和转发配置增加至8项共同类型化预检/写入/读回；根及嵌入决策一致，设备/画面/转发引用在INSERT前核对。全部成功也强制回滚，无正式提交/激活资格；见[接口](../docs/interfaces/恢复配置文档类型化写入验证.md)及[验证](../docs/verification/恢复配置文档写入验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复告警规则写入验证](package/v2/recovery-alarm-rule-installation.md)，累计9项；原维护事务在全部INSERT前核对规则决策、来源语义和容量，保留条件/版本并逐条读回。成功仍强制回滚，无告警运行或恢复完成资格；见[接口](../docs/interfaces/恢复告警规则类型化写入验证.md)及[本轮验证](../docs/architecture/恢复告警规则写入验证-2026-10-21.md)。
+2026-10-21：新增[恢复告警规则写入验证](package/v2/recovery-alarm-rule-installation.md)，累计9项；原维护事务在全部INSERT前核对规则决策、来源语义和容量，保留条件/版本并逐条读回。成功仍强制回滚，无告警运行或恢复完成资格；见[接口](../docs/interfaces/恢复告警规则类型化写入验证.md)及[本轮验证](../docs/verification/恢复告警规则写入验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复控制目标配置写入验证](package/v2/recovery-control-target-installation.md)，累计10项；核对根/子决策、父版本、设备/许可/反馈/协议与场景来源，并以只读系统主体证据校验自动条件。目标集写入读回，所有成功也强制回滚，不恢复主体信任或执行控制；见[接口](../docs/interfaces/恢复控制目标配置类型化写入验证.md)及[验证](../docs/architecture/恢复控制目标配置写入验证-2026-10-21.md)。
+2026-10-21：新增[恢复控制目标配置写入验证](package/v2/recovery-control-target-installation.md)，累计10项；核对根/子决策、父版本、设备/许可/反馈/协议与场景来源，并以只读系统主体证据校验自动条件。目标集写入读回，所有成功也强制回滚，不恢复主体信任或执行控制；见[接口](../docs/interfaces/恢复控制目标配置类型化写入验证.md)及[验证](../docs/verification/恢复控制目标配置写入验证-2026-10-21.md)。
 
-2026-10-21：新增[恢复控制历史写入验证](package/v2/recovery-control-history-installation.md)，增加命令及目标保存凭证，累计12项临时写入/读回。原包络重算数据集摘要，双唯一键检查，命令强制归档，凭证保留历史版本；既有工程缺项不补写，成功也回滚。来源命名空间与全部执行/登记/激活阻断保持，见[接口](../docs/interfaces/恢复控制历史类型化写入验证.md)和[验证](../docs/architecture/恢复控制历史写入验证-2026-10-21.md)。
+2026-10-21：新增[恢复控制历史写入验证](package/v2/recovery-control-history-installation.md)，增加命令及目标保存凭证，累计12项临时写入/读回。原包络重算数据集摘要，双唯一键检查，命令强制归档，凭证保留历史版本；既有工程缺项不补写，成功也回滚。来源命名空间与全部执行/登记/激活阻断保持，见[接口](../docs/interfaces/恢复控制历史类型化写入验证.md)和[验证](../docs/verification/恢复控制历史写入验证-2026-10-21.md)。
 
 2026-10-21：新增[节点连接中断告警 v6](alarm/v6/node-connection.md)，以独立中心认证会话证据复用既有规则/状态/转换和工程包；点位只作授权锚点，null点不造遥信/品质。管理原因和重启缺口不补造事件，双时钟延时、确认/恢复分离，不触发设备动作。接口及验证见[说明](../docs/interfaces/节点连接中断告警.md)。
 

@@ -12,19 +12,19 @@ SCADA 工程画面编辑与运行只读展示共用模块。`ScreenEditor.jsx` �
 
 在“工程配置 → 画面 → 生成 2.5D 子页面”创建动环等区域分图。该工具生成单张子页面，不替换工程首页。没有 CAD 时选择动环、电源或排水布局，调整房间名称、平面坐标、宽深与设备类型/位置；有 CAD 时导入 ASCII DXF，选择图层与源坐标范围，读取底图后框选房间或填写数值。附近 CAD 文字只作名称候选，设备由工程人员补录与核对。
 
-DWG 可先使用单独安装的 ODA File Converter 转换。本仓提供 `python3 tests/tools/convert_cad_for_screens.py input.dwg --output output.dxf`（无桌面的 Linux 可加 `--headless`）；在临时副本上转换，原图和已有输出不覆盖。浏览器导入和处理在本机 Worker 内完成，不上传原 CAD 或调用设备服务。ASCII DXF 不等于所有实体都支持：常用线、折线、圆弧、圆、文字和二维块展开可读，代理、填充等未支持实体明确报告；外部参照和阵列块需在 CAD 中处理后再导入。
+DWG 可先使用单独安装的 ODA File Converter 转换。本仓提供 `python3 tools/ops/convert_cad_for_screens.py input.dwg --output output.dxf`（无桌面的 Linux 可加 `--headless`）；在临时副本上转换，原图和已有输出不覆盖。浏览器导入和处理在本机 Worker 内完成，不上传原 CAD 或调用设备服务。ASCII DXF 不等于所有实体都支持：常用线、折线、圆弧、圆、文字和二维块展开可读，代理、填充等未支持实体明确报告；外部参照和阵列块需在 CAD 中处理后再导入。
 
 正式 SCADA 构建将 CAD Worker 及其依赖合并为独立 ES module `assets/cad-layout-worker.js`，与主 bundle 一起声明为 CMake 构建输出并编入 Qt Resource。服务只注册固定同源路径 `/assets/cad-layout-worker.js`，按 JavaScript MIME 返回并保留 `no-store`、`nosniff` 与 `same-origin` 头；页面 CSP 限制 `worker-src 'self'`。静态资源不是业务 API，不读取请求指定的文件路径。该交付路径需由 Application 资源集成测试和正式 Qt 页面的 DXF 读取共同验证，预览服务能读取产物不代表 Qt 已正确装配。
 
 `layout-25d.mjs` 严格校验本地布局 v1（[schema](../../../contracts/screens/layout/v1/layout.schema.json)），投影成普通 Scene v1 的地坪/墙面/文字和已有设备图元；局部比例保留，墙体及设备高度为示意。最多 24 房间、28 设备、96 墙段，绑定槽预算最多 32；最终仍受 2000 图元和 2 MiB 场景限制。布局可单独导出/导入 JSON，示例见 [动环布局](../../../config/screens/layout-25d.environment.example.json)。布局文件不是新的服务端实体；保存到工程的只有既有场景。
 
-生成回到编辑器时仍未保存，不自动发布或绑定真实点位。已有画面 ID、未保存编辑、只读上下文及画面数量上限均阻止覆盖/生成；保存继续复用现有当前授权、Origin/CSRF 和双 CAS。实际验证及未支持范围见 [生成实施记录](../../../docs/architecture/2.5D区域监控图生成实施记录.md)。
+生成回到编辑器时仍未保存，不自动发布或绑定真实点位。已有画面 ID、未保存编辑、只读上下文及画面数量上限均阻止覆盖/生成；保存继续复用现有当前授权、Origin/CSRF 和双 CAS。实际验证及未支持范围见 [生成实施记录](../../../docs/verification/2.5D区域监控图生成实施记录.md)。
 
 `model.mjs` 冻结场景 v1 的基础/电气图元、空白/接线/监控模板与纯编辑动作。`client.mjs` 访问 `/api/v1/screens`，校验返回工程/修订/场景范围，不把版本转换为浮点数。`live.mjs` 从当前画面按节点/点去重，最多订阅 32 个不同绑定点，初次查询并发最多 4 个；复用服务端逐次授权的实时 HTTP/WS，后台恢复、断线与 `ResyncRequired` 后重新同步。
 
 所有模板默认静态且未绑定；绑定经工程内逻辑点选择器完成。运行保留质量、陈旧/待同步状态、双点四态、精确 64 位值与源/接收时标，不从画面产生设备控制或执行表达式。图片仅接收内嵌 PNG/JPEG，压缩文件至多 512 KiB，声明宽高至多 4096、像素总量至多 16 Mi；外部 URL、HTML、SVG 文件导入和任意脚本不属于本版本。
 
-模型测试：`node --test web/tests/screens-model.test.mjs`。正式构建与统一外壳沿 `web/package.json`；实际验证与剩余边界见 [图形功能实现记录](../../../docs/architecture/图形功能实现记录.md)，接口见 [场景与画面接口](../../../docs/interfaces/图形场景与画面接口.md)。
+模型测试：`node --test web/tests/screens-model.test.mjs`。正式构建与统一外壳沿 `web/package.json`；实际验证与剩余边界见 [图形功能实现记录](../../../docs/verification/图形功能实现记录.md)，接口见 [场景与画面接口](../../../docs/interfaces/图形场景与画面接口.md)。
 
 
 2026-10-13 增加 `station/catalog.mjs` 与 `StationGraphic.jsx`：61 种原创二维站用图元，按环境、消防、安防、多状态电气、交直流、设备状态监测、二次通信、辅控工艺分类。图库合计 170 种类型，内置组件合计 20 个；新增十个组件均提供独立命名槽和中性占位，厂站告警计数须绑定权威来源点，不在浏览器统计。

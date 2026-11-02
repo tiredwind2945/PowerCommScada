@@ -1,6 +1,6 @@
 import {createEquipmentClient} from '../equipment/client.mjs';
-import {createScadaPointClient} from '../../src/points/scada-client.mjs';
-import {createScadaChannelClient} from '../../src/channels/scada-client.mjs';
+import {createScadaPointClient} from '../points/scada-client.mjs';
+import {createScadaChannelClient} from '../channels/scada-client.mjs';
 import {validateClient} from '@powercomm/channel-ui/model';
 import {createRule,integerKind,numericKind,ruleSchemaVersion} from './model.mjs';
 

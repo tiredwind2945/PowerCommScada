@@ -62,8 +62,8 @@ test('scan bounds, missing authorized source and nonadvancing cursors fail expli
 
 test('assisted source traverses real API clients using read-only scoped requests',async()=>{
   const {createEquipmentClient}=await import('../features/equipment/client.mjs');
-  const {createScadaPointClient}=await import('../src/points/scada-client.mjs');
-  const {createScadaChannelClient}=await import('../src/channels/scada-client.mjs');
+  const {createScadaPointClient}=await import('../features/points/scada-client.mjs');
+  const {createScadaChannelClient}=await import('../features/channels/scada-client.mjs');
   const f=fixture(),requests=[];
   const directory={schemaVersion:1,projectId:'p',stations:[{stationId:'station',name:'站点',code:'',description:''}],areas:[],equipment:[{...f.equipment.directory.equipment[0],stationId:'station',areaId:'',category:'general',code:'',description:'',configurationStatus:'pending',attributeDefinitions:[],attributeValues:[],slots:[{...f.slot,required:true}],pointBindings:[{slotId:'s',pointId:'point',bindingId:'equipment-binding'}]}]};
   const fetcher=async(url,options)=>{

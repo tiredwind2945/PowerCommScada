@@ -1,4 +1,4 @@
-import {createScadaRequester,ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 const keys=(v,list)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===list.length&&list.every(k=>Object.hasOwn(v,k));
 export const retentionId=v=>typeof v==='string'&&v.trim()===v&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v);
 const count=v=>typeof v==='string'&&v.trim()===v&&/^(0|[1-9][0-9]*)$/.test(v)&&BigInt(v)<=18446744073709551615n;

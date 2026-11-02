@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createEngineeringWorkflow} from '../src/engineering/workflow.mjs';
+import {createEngineeringWorkflow} from '../features/project/workflow.mjs';
 
 const projectId = 'project-1';
 const revisionId = 'draft-1';

@@ -1,8 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Badge,Field,Icon} from '../../../src/common/engineering-ui.jsx';
+import {Badge,Field,Icon} from '../../../shared/ui/engineering-ui.jsx';
 import {NEW_PROJECT_STORAGE,acquisitionProtocols,newAuxiliaryProject,newAcquisitionSource,newProjectIssues,reviewFileMetadata,mergeReviewFiles,serializeNewProject,restoreNewProject,auxiliaryQuickSetupUnsupported} from './new-project-model.mjs';
 import './new-project.css';
-import {PointRecognitionPanel} from '../../../src/engineering/PointRecognitionPanel.jsx';
+import {PointRecognitionPanel} from '../../point-recognition/PointRecognitionPanel.jsx';
 const steps=[{id:2,name:'导入资料',detail:'先选择点表与图纸'},{id:0,name:'工程信息',detail:'填写站点与使用方式'},{id:1,name:'采集与检查',detail:'填写连接并生成草稿'}];
 const fileSize=size=>size<1024*1024?`${(size/1024).toFixed(1)} KiB`:`${(size/1024/1024).toFixed(1)} MiB`;
 function NodeAssignment({label,nodeId,onReset,nodes,onChange}){

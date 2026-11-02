@@ -7,7 +7,7 @@
 #include "powercommscada/persistence/mysql/MySqlObservationMonoRepository.h"
 #include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
-#include "../../server/persistence/adapters/mysql/src/HistoryRetentionPrivate.h"
+#include "../../server/persistence/adapters/mysql/src/infrastructure/HistoryRetentionPrivate.h"
 #include "powercommscada/alarm/ObservationMonoMachine.h"
 #include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/alarm/AlarmInhibition.h"

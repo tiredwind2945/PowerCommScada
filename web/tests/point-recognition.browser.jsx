@@ -2,7 +2,7 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
-import {PointRecognitionPanel} from '../src/engineering/PointRecognitionPanel.jsx';
+import {PointRecognitionPanel} from '../features/point-recognition/PointRecognitionPanel.jsx';
 const examples=[
  ['红外空调适配器1#运行状态','遥信'],
  ['SF6_110KVGIS室#110KVGIS室风机开关','遥控'],

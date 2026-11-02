@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runtimeEntry} from '../src/engineering/runtime-entry.mjs';
+import {runtimeEntry} from '../features/project/runtime-entry.mjs';
 
 test('runtime destinations follow business and installed capabilities', () => {
   const full=new Set(['monitoring','screens']);

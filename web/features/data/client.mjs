@@ -1,4 +1,4 @@
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validStateSemantics, validId, validUnsigned, validTime, validPoint, rangeFields, channelKeyFor, validCalculatedHistory, historyProjection, normalizeHistorySample} from './model.mjs';
 const text = (value, maximum) => typeof value === 'string' && value.length <= maximum;
 const revision = value => value === '' || value === null || validId(value);

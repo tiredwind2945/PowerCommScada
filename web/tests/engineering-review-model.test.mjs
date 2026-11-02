@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {POINT_TYPES, cloneProject, createPoint, createReviewProject, createTarget,
-  deviceTargets, mappingPreview, pointTargets, reviewHostValid, validateReviewProject} from '../src/engineering-review/review-model.mjs';
+  deviceTargets, mappingPreview, pointTargets, reviewHostValid, validateReviewProject} from '../dev/engineering-review/review-model.mjs';
 
 const fresh = () => createReviewProject();
 const issuesFor = (project, view, id) => validateReviewProject(project).filter(issue => issue.view === view && (!id || issue.id === id));

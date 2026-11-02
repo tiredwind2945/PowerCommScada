@@ -1,0 +1,10 @@
+# 应用装配
+
+公开头文件、命名空间和目标 `powercommscada_app` 保持稳定。实现按职责分组：
+
+- `src/composition`：Application、启动配置、秘密解析、仓储和运行服务装配。
+- `src/http`：HTTP / WebSocket API、会话及请求来源适配。
+- `src/runtime`：跨领域运行协调、数据/恢复管线及生命周期服务。
+- `src/main.cpp`、模块注册：程序入口与模块清单。
+
+计算运行时通过必需的 Loader 接收配置，MySQL 和秘密解析放在 `CalculationComposition`；点值 JSON 编码共用于 `server/realtime`。本轮没有把全部运行协调器迁出 app，也没有将目录分组变成新进程或独立库。后续拆分应按依赖和生命周期边界推进，避免仅为目录名新增抽象。

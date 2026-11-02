@@ -30,3 +30,5 @@
 ```
 
 该入口只用于独立 Forward 管理 API / 协议回归，默认回环端口 8080、数据目录 `data/forward/`，不提供本地管理页面、不准备 SCADA 数据库。可显式传 Forward CLI 参数；`POWERCOMM_FORWARD_BUILD_DIR` / `POWERCOMM_FORWARD_EXECUTABLE` 可选择构建或可执行文件。产品部署使用统一包的 combined/center/node 角色。
+
+本目录同时收纳 `preview_*` 页面夹具和开发评审脚本；它们复用 `web/dev` 与正式组件，不进入生产 Web 模块图或安装包。自动验收编排和浏览器断言分别位于 `tests/acceptance`、`tests/e2e`。

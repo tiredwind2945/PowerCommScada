@@ -1,11 +1,11 @@
 import {RuntimeChannelList} from './RuntimeChannelList.jsx';
-import {createPublishedConfigurationClient} from '../../src/engineering/published-client.mjs';
+import {createPublishedConfigurationClient} from '../project/published-client.mjs';
 import {RuntimeTroubleshooting} from './RuntimeTroubleshooting.jsx';
 import {Icon} from '../screens/ScreenUI.jsx';
 import {channelDisplayName} from '../data/directory-labels.mjs';
 import React, {useEffect, useId, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
-import {createScadaRequester} from '../../src/common/scada-http.mjs';
+import {createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {validateRuntime} from './runtime-model.mjs';
 import './runtime-status.css';
 const states = {running:'运行中',connecting:'连接中',initializing:'初始化中',starting:'启动中',disconnected:'连接中断',error:'异常',stopped:'已停止',stopping:'停止中',unavailable:'无法观测'};

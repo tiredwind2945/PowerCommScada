@@ -1,43 +1,43 @@
 add_library(powercommscada_persistence_mysql STATIC
-    src/InstanceStoragePrivate.h
-    src/PackageRecoveryTransactionPrivate.h
-    src/PackageRecoveryTransaction.cpp
-    src/PackageRecoveryAuthorizationPrivate.h
-    src/PackageRecoveryAuthorization.cpp
-    src/PackageRecoveryLockedSourcePrivate.h
-    src/PackageRecoveryLockedSource.cpp
-    src/PackageRecoveryMaintenancePrivate.h
-    src/PackageRecoveryMaintenance.cpp
-    src/PackageRecoveryProjectInstallationPrivate.h
-    src/PackageRecoveryProjectInstallation.cpp
-    src/PackageRecoveryConfigurationInstallationPrivate.h
-    src/PackageRecoveryConfigurationInstallation.cpp
-    src/PackageRecoveryAlarmInstallationPrivate.h
-    src/PackageRecoveryAlarmInstallation.cpp
-    src/PackageRecoveryControlInstallationPrivate.h
-    src/PackageRecoveryControlInstallation.cpp
-    src/PackageRecoveryControlHistoryInstallationPrivate.h
-    src/PackageRecoveryControlHistoryInstallation.cpp
+    src/package/InstanceStoragePrivate.h
+    src/package/PackageRecoveryTransactionPrivate.h
+    src/package/PackageRecoveryTransaction.cpp
+    src/package/PackageRecoveryAuthorizationPrivate.h
+    src/package/PackageRecoveryAuthorization.cpp
+    src/package/PackageRecoveryLockedSourcePrivate.h
+    src/package/PackageRecoveryLockedSource.cpp
+    src/package/PackageRecoveryMaintenancePrivate.h
+    src/package/PackageRecoveryMaintenance.cpp
+    src/package/PackageRecoveryProjectInstallationPrivate.h
+    src/package/PackageRecoveryProjectInstallation.cpp
+    src/package/PackageRecoveryConfigurationInstallationPrivate.h
+    src/package/PackageRecoveryConfigurationInstallation.cpp
+    src/package/PackageRecoveryAlarmInstallationPrivate.h
+    src/package/PackageRecoveryAlarmInstallation.cpp
+    src/package/PackageRecoveryControlInstallationPrivate.h
+    src/package/PackageRecoveryControlInstallation.cpp
+    src/package/PackageRecoveryControlHistoryInstallationPrivate.h
+    src/package/PackageRecoveryControlHistoryInstallation.cpp
     include/powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h
-    src/MySqlEngineeringSetupRepository.cpp
+    src/repositories/MySqlEngineeringSetupRepository.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
-    src/MySqlPackageRecoveryIsolationRepository.cpp
-    src/PackageIsolationPersistencePrivate.h
-    src/PackageSnapshotIsolation.cpp
+    src/package/MySqlPackageRecoveryIsolationRepository.cpp
+    src/package/PackageIsolationPersistencePrivate.h
+    src/package/PackageSnapshotIsolation.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryTargetRepository.h
-    src/MySqlPackageRecoveryTargetRepository.cpp
+    src/package/MySqlPackageRecoveryTargetRepository.cpp
     include/powercommscada/persistence/mysql/MySqlPackageJobRepository.h
-    src/MySqlPackageJobRepository.cpp
-    src/PackageJobPersistencePrivate.h
-    src/PackageSnapshotJobs.cpp
+    src/package/MySqlPackageJobRepository.cpp
+    src/package/PackageJobPersistencePrivate.h
+    src/package/PackageSnapshotJobs.cpp
     include/powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h
-    src/MySqlPackageSnapshotRepository.cpp
-    src/PackageSnapshotPrivate.h
-    src/PackageSnapshotEngineering.cpp
-    src/PackageSnapshotIdentity.cpp
-    src/PackageSnapshotData.cpp
-    src/PackageSnapshotRuntime.cpp
-    src/PackageSnapshotValidation.cpp
+    src/package/MySqlPackageSnapshotRepository.cpp
+    src/package/PackageSnapshotPrivate.h
+    src/package/PackageSnapshotEngineering.cpp
+    src/package/PackageSnapshotIdentity.cpp
+    src/package/PackageSnapshotData.cpp
+    src/package/PackageSnapshotRuntime.cpp
+    src/package/PackageSnapshotValidation.cpp
     include/powercommscada/persistence/mysql/MySqlConnectionProbe.h
     include/powercommscada/persistence/mysql/MySqlDefaultAdministratorBootstrap.h
     include/powercommscada/persistence/mysql/MySqlIdentityMaintenance.h
@@ -58,45 +58,45 @@ add_library(powercommscada_persistence_mysql STATIC
     include/powercommscada/persistence/mysql/MySqlSessionRepository.h
     include/powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h
     include/powercommscada/persistence/mysql/MySqlHistorySampleRepository.h
-    src/MySqlConnectionProbe.cpp
-    src/MySqlDriverRegistration.h
-    src/MySqlDriverRegistration.cpp
-    src/MySqlDefaultAdministratorBootstrap.cpp
-    src/MySqlIdentityMaintenance.cpp
-    src/MySqlDialect.cpp
-    src/MySqlMigrationRunner.cpp
-    src/MySqlMigrations.cpp
-    src/MySqlAuthorizationRepository.cpp
-    src/MySqlIdentityRepository.cpp
+    src/infrastructure/MySqlConnectionProbe.cpp
+    src/infrastructure/MySqlDriverRegistration.h
+    src/infrastructure/MySqlDriverRegistration.cpp
+    src/infrastructure/MySqlDefaultAdministratorBootstrap.cpp
+    src/infrastructure/MySqlIdentityMaintenance.cpp
+    src/infrastructure/MySqlDialect.cpp
+    src/infrastructure/MySqlMigrationRunner.cpp
+    src/infrastructure/MySqlMigrations.cpp
+    src/repositories/MySqlAuthorizationRepository.cpp
+    src/repositories/MySqlIdentityRepository.cpp
     include/powercommscada/persistence/mysql/MySqlAuditAppend.h
     include/powercommscada/persistence/mysql/MySqlAuditRepository.h
-    src/MySqlAuditAppend.cpp
-    src/MySqlAuditRepository.cpp
-    src/MySqlIdentityAdministrationRepository.cpp
-    src/MySqlProjectRepository.cpp
-    src/MySqlProjectRevisionRepository.cpp
-    src/MySqlNodeRuntimeArtifactRepository.cpp
-    src/MySqlPublicationTaskRepository.cpp
-    src/MySqlLogicalPointRepository.cpp
-    src/MySqlRuntimeCatalogRepository.cpp
-    src/MySqlChannelRepository.cpp
-    src/MySqlScreenSceneRepository.cpp
-    src/MySqlEquipmentRepository.cpp
+    src/infrastructure/MySqlAuditAppend.cpp
+    src/repositories/MySqlAuditRepository.cpp
+    src/repositories/MySqlIdentityAdministrationRepository.cpp
+    src/repositories/MySqlProjectRepository.cpp
+    src/repositories/MySqlProjectRevisionRepository.cpp
+    src/repositories/MySqlNodeRuntimeArtifactRepository.cpp
+    src/repositories/MySqlPublicationTaskRepository.cpp
+    src/repositories/MySqlLogicalPointRepository.cpp
+    src/repositories/MySqlRuntimeCatalogRepository.cpp
+    src/repositories/MySqlChannelRepository.cpp
+    src/repositories/MySqlScreenSceneRepository.cpp
+    src/repositories/MySqlEquipmentRepository.cpp
     include/powercommscada/persistence/mysql/MySqlEquipmentRepository.h
-    src/MySqlForwardingRepository.cpp
+    src/repositories/MySqlForwardingRepository.cpp
     include/powercommscada/persistence/mysql/MySqlForwardingRepository.h
-    src/MySqlAlarmRuleRepository.cpp
-    src/MySqlAlarmRuntimeRepository.cpp
-    src/MySqlAlarmRecoveryRepository.cpp
-    src/MySqlAlarmRecoveryAnchorRepository.cpp
-    src/MySqlSessionRepository.cpp
-    src/MySqlPointCheckpointRepository.cpp
-    src/MySqlEventInboxRepository.cpp
-    src/MySqlEventConsumerRepository.cpp
-    src/MySqlEventHistorySampleRepository.cpp
-    src/MySqlHistorySampleRepository.cpp
+    src/repositories/MySqlAlarmRuleRepository.cpp
+    src/repositories/MySqlAlarmRuntimeRepository.cpp
+    src/repositories/MySqlAlarmRecoveryRepository.cpp
+    src/repositories/MySqlAlarmRecoveryAnchorRepository.cpp
+    src/repositories/MySqlSessionRepository.cpp
+    src/repositories/MySqlPointCheckpointRepository.cpp
+    src/repositories/MySqlEventInboxRepository.cpp
+    src/repositories/MySqlEventConsumerRepository.cpp
+    src/repositories/MySqlEventHistorySampleRepository.cpp
+    src/repositories/MySqlHistorySampleRepository.cpp
     include/powercommscada/persistence/mysql/MySqlControlRepository.h
-    src/MySqlControlRepository.cpp
+    src/repositories/MySqlControlRepository.cpp
 )
 
 foreach(_forwarding_migration IN ITEMS 0028_forwarding_configurations.sql 0028_forwarding_operations.sql)
@@ -319,9 +319,9 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_engineering_mi
 
 # Revisioned point ownership and independent current security state.
 target_sources(powercommscada_persistence_mysql PRIVATE
-    src/MySqlPublicationBatchRepository.cpp src/PackageSnapshotPublicationBatches.cpp src/MySqlRetentionTaskRepository.cpp src/PackageSnapshotRetentionTasks.cpp
+    src/repositories/MySqlPublicationBatchRepository.cpp src/package/PackageSnapshotPublicationBatches.cpp src/repositories/MySqlRetentionTaskRepository.cpp src/package/PackageSnapshotRetentionTasks.cpp
     include/powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h
-    src/MySqlEquipmentScopeRepository.cpp)
+    src/repositories/MySqlEquipmentScopeRepository.cpp)
 set(_scope_migrations)
 foreach(_file IN ITEMS 0037_01_point_assignment_sets.sql 0037_02_point_assignments.sql
     0037_03_scope_security_heads.sql 0037_04_scope_graphs.sql 0037_05_scope_plans.sql
@@ -333,11 +333,11 @@ endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_equipment_scope_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_scope_migrations})
 
-target_sources(powercommscada_persistence_mysql PRIVATE src/PackageSnapshotEquipmentScope.cpp)
-target_sources(powercommscada_persistence_mysql PRIVATE src/MySqlCalculationRepository.cpp src/PackageSnapshotCalculations.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotEquipmentScope.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE src/repositories/MySqlCalculationRepository.cpp src/package/PackageSnapshotCalculations.cpp)
 target_sources(powercommscada_persistence_mysql PRIVATE
-    src/MySqlRecoveryObservationRepository.cpp src/MySqlObservationMonoRepository.cpp src/PackageSnapshotRecoveryObservations.cpp src/PackageSnapshotObservationMono.cpp
-    src/MySqlHistoryRetentionRepository.cpp src/PackageSnapshotHistoryRetention.cpp)
+    src/repositories/MySqlRecoveryObservationRepository.cpp src/repositories/MySqlObservationMonoRepository.cpp src/package/PackageSnapshotRecoveryObservations.cpp src/package/PackageSnapshotObservationMono.cpp
+    src/repositories/MySqlHistoryRetentionRepository.cpp src/package/PackageSnapshotHistoryRetention.cpp)
 target_link_libraries(powercommscada_persistence_mysql PRIVATE powercomm_forwardwire)
 set(_auxiliary_increment_migrations)
 foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_operations.sql

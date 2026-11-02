@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require=createRequire(import.meta.url);
-const result=await build({entryPoints:[new URL('../src/engineering/QuickPatrolForward.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(builder){builder.onResolve({filter:/^react(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
+const result=await build({entryPoints:[new URL('../workspaces/engineering/QuickPatrolForward.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(builder){builder.onResolve({filter:/^react(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
 const dir=await mkdtemp(join(tmpdir(),'receiver-render-'));let QuickPatrolForward;
 try{const file=join(dir,'component.mjs');await writeFile(file,result.outputFiles[0].text);({QuickPatrolForward}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
 test('暂存接收端信息进入转发核对且仍需显式保存',()=>{

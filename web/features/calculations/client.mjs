@@ -1,4 +1,4 @@
-import {createScadaRequester, ScadaApiError} from '../../src/common/scada-http.mjs';
+import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validateConfiguration} from './model.mjs';
 export function createCalculationClient(context,fetcher=globalThis.fetch){
   const request=createScadaRequester(fetcher);

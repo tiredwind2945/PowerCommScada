@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {createScadaRequester} from '../../src/common/scada-http.mjs';
+import {createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {createScreenClient} from './client.mjs';
 import {subscribeScene} from './live.mjs';
 import {equipmentStatuses, sceneBindingDisplayRows} from './equipment-status.mjs';

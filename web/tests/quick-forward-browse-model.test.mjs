@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {draftPointAddress, sortDraftPointRows} from '../src/engineering/quick-forward-browse-model.mjs';
+import {draftPointAddress, sortDraftPointRows} from '../features/points/quick-forward-browse-model.mjs';
 
 const binding = (ioa, channelId='channel-1', enabled=true) => ({ioa, channelId, enabled});
 const point = (id, inputs, extra={}) => ({id, inputs, ...extra});

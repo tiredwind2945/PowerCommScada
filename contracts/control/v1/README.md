@@ -1,6 +1,6 @@
 # 控制 v1
 
-2026-10-23 当前增量为[有限协议场景](protocol-scenes.md)及[原日志查证与双人解除](../../forward/v1/protocol-control-recovery.md)，控制能力响应使用envelope v4，既有命令/目标/场景请求仍为v1。下文首切片限制按当时语境保留；当前实现与隔离实测范围见[第二批记录](../../../docs/architecture/第二批受控执行实施记录-2026-10-23.md)，不据此声明现场或完整恢复已验收。
+2026-10-23 当前增量为[有限协议场景](protocol-scenes.md)及[原日志查证与双人解除](../../forward/v1/protocol-control-recovery.md)，控制能力响应使用envelope v4，既有命令/目标/场景请求仍为v1。下文首切片限制按当时语境保留；当前实现与隔离实测范围见[第二批记录](../../../docs/verification/第二批受控执行实施记录-2026-10-23.md)，不据此声明现场或完整恢复已验收。
 
 本切片只执行显式启用的 Forward 模拟执行器。`protocol` 目标被拒绝为
 `CONTROL_PROTOCOL_UNSUPPORTED`，不会访问设备或改写实时点值。中心默认关闭。

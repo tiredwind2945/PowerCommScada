@@ -12,7 +12,7 @@ import unittest
 import jsonschema
 
 REPO = Path(__file__).resolve().parents[2]
-CONTROLLER = REPO / 'tests/tools/device_simulator.py'
+CONTROLLER = REPO / 'tests/support/device_simulator.py'
 
 
 class ControllerTests(unittest.TestCase):

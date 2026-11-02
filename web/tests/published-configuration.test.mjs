@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPublishedConfigurationClient, validatePublishedConfiguration} from '../src/engineering/published-client.mjs';
+import {createPublishedConfigurationClient, validatePublishedConfiguration} from '../features/project/published-client.mjs';
 import {publishedFixture} from './fixtures/published-configuration.mjs';
 
 test('published configuration reads actual connections, point bindings and directory using only GET', async () => {

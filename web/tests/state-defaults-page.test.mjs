@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require=createRequire(import.meta.url),dir=await mkdtemp(join(tmpdir(),'state-defaults-'));let StateDefaultsPage,defaultStateRules;
-try {const output=await build({entryPoints:[new URL('../src/engineering/StateDefaultsPage.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'react',setup(b){b.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});const file=join(dir,'page.mjs');await writeFile(file,output.outputFiles[0].text);({StateDefaultsPage,defaultStateRules}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
+try {const output=await build({entryPoints:[new URL('../workspaces/engineering/StateDefaultsPage.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'react',setup(b){b.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});const file=join(dir,'page.mjs');await writeFile(file,output.outputFiles[0].text);({StateDefaultsPage,defaultStateRules}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
 test('预设缺失显示内置值，显式关闭与修改保留',()=>{
  assert.equal(defaultStateRules()[0].falseText,'正常');
  const rules=defaultStateRules({rules:[{category:'fault',enabled:false,falseText:'无故障',trueText:'故障'}]});

@@ -26,7 +26,8 @@ class Element {
   setAttribute(name, value) {this.attributes.set(name, String(value));}
   getAttribute(name) {return this.attributes.get(name) ?? null;}
   removeAttribute(name) {this.attributes.delete(name);}
-  append(...children) {this.children.push(...children);}
+  append(...children) {this.children.push(...children); for (const child of children) if (typeof child === "object") child.parentNode=this;}
+  insertBefore(child, before) {const index=this.children.indexOf(before); if(index<0)this.append(child);else{this.children.splice(index,0,child);child.parentNode=this;}}
   replaceChildren(...children) {this._text = ""; this.children = [...children];}
   querySelector(tag) {let child = this.children.find(node => node.tagName === tag.toUpperCase()); if (!child) {child = new Element(tag); this.append(child);} return child;}
   addEventListener(type, callback) {this.listeners.set(type, callback);}
@@ -35,6 +36,7 @@ class Element {
   fire(type) {this.listeners.get(type)?.({preventDefault() {}, currentTarget: this});}
   dispatchEvent(event) {this.listeners.get(event.type)?.({preventDefault(){},currentTarget:this});}
   focus() {}
+  scrollIntoView() {}
 }
 
 function savedDraft(revisionId, revisionNumber = "2") {
@@ -71,6 +73,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   }
   let acquisitionContext, setupContext, nextTimer = 1, nextUuid = 1, queryIndex = 0, restoreIndex = 0;
   const element = selector => {
+    if (selector.includes(" ") && selector.startsWith("#")) {const [parent, child] = selector.split(" ");return element(parent).querySelector(child);}
     if (!elements.has(selector)) {
       const node = new Element(selector === "body" ? "body" : "div");
       if (selector.startsWith("#")) {
@@ -163,6 +166,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     throw Error(`Unexpected workflow request ${options.method || "GET"} ${url}`);
   };
   const window = {
+    requestAnimationFrame(callback) {callback();},
     businessViews: {createEngineeringWorkflow, reset() {}, updateAcquisition(context) {acquisitionContext = context;}, updateProjectSetup(context) {setupContext = context;}},
     location: {pathname: "/engineering", href: "http://127.0.0.1:8080/engineering"},
     history: {replaceState(_, __, route) {window.location.pathname = route;}, pushState(_, __, route) {window.location.pathname = route;}},
@@ -191,7 +195,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
 }
 
 (async () => {
-  const {createEngineeringWorkflow} = await import(pathToFileURL(path.join(__dirname, "../../web/src/engineering/workflow.mjs")));
+  const {createEngineeringWorkflow} = await import(pathToFileURL(path.join(__dirname, "../../web/features/project/workflow.mjs")));
   const moduleGuard = await harness(createEngineeringWorkflow, {drafts: [savedDraft('navigation-draft')]});
   await moduleGuard.click('#engineering-nav-forwarding');
   assert.equal(moduleGuard.evaluate('state.engineering.view'), 'forwarding');
@@ -305,6 +309,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   assert.equal(publication.element("#publication-flow-review").hidden, false);
   publication.evaluate("callbacks.context.business = 'forward'; renderEngineering()");
   assert.match(publication.element("#publication-flow-summary").textContent, /点表缺失时生成的是候选值/, "address uncertainty remains visible at the final confirmation");
+  publication.evaluate("callbacks.context.business = undefined; renderEngineering()"); // Restore the generic publication fixture after checking the forward warning.
   assert.match(markup, /<details id="publication-advanced"[^>]*>\s*<summary>[^<]*<\/summary>\s*<div id="publication-batch-root"><\/div>/, "multi-node publishing starts inside a closed advanced disclosure");
   assert.equal(publication.writes("/api/v1/publication-tasks").length, 1);
   assert.equal(publication.writes("/api/v1/publication-tasks/dispatch").length, 0, "preparing a review never dispatches");
