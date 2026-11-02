@@ -83,8 +83,10 @@
 .quick-forward .quick-setup-row-content>small{display:block;max-width:72ch;margin:8px 0 0;color:#60748c;font-size:12px;line-height:1.55}
 .quick-forward .quick-setup-row-content>button{margin-top:8px}
 .quick-forward .quick-setup-row-content :is(.quick-forward-fields,.quick-receiver-fields){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0}
+.quick-forward .quick-setup-row-content :is(.quick-forward-fields,.quick-receiver-fields)+:is(.quick-forward-fields,.quick-receiver-fields){margin-top:14px}
+.quick-forward .quick-setup-row-content .quick-acquisition-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr))}
 .quick-forward .quick-setup-row-content :is(.quick-forward-fields,.quick-receiver-fields) label{display:grid;gap:6px;font-size:13px;font-weight:600;line-height:1.4;color:#344c68}
-.quick-forward .quick-setup-row-content input:not([type=file]){min-height:38px}
+.quick-forward .quick-setup-row-content input:not([type=file]){min-width:0;min-height:38px}
 .quick-forward .quick-setup-row-content details .quick-forward-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 .quick-forward .ps-files>div{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:0 0 10px}
 .quick-forward .ps-files>div>span{flex:0 1 auto;min-width:0;margin-right:4px;line-height:1.5}

@@ -79,7 +79,6 @@ web/src/styles.css                已确认的科技蓝视觉系统和全局样�
 web/tests/                        管理客户端与 Sites 静态 Worker 测试
 packaging/                        依赖锁、隔离源码候选冻结、运行库打包、systemd、安装/升级/恢复及故障测试
 cmake/                            安装与交付资源集成
-.github/workflows/                受信任自托管 Linux runner 的手动发布验证工作流
 tests/                            C++ 运行时/队列和 Python 管理 API 进程测试
 ```
 
@@ -311,7 +310,7 @@ XLSX 读取通过 CMake 公共 `ZLIB::ZLIB` 链接，构建主机须提供 ZLIB 
 OpenSSL TLS 与 SQLite 驱动、启动/就绪探针、版本 manifest 和逐文件摘要。原始 CMake 安装不等于完整交付包。
 部署工具将版本放在 `/opt/powercomm/releases/<packageId>/`，原子切换 `current`，数据独立保存在
 `/var/lib/powercomm/`。升级先停服务并备份数据；启动/就绪失败可恢复旧程序和数据，中断事务须显式恢复。
-详情及权限边界见 [packaging/README.md](../../packaging/forward/README.md)。
+详情及权限边界见 [packaging/README.md](../../packaging/legacy/forward-v1/README.md)。
 
 systemd 单元使用 Type=notify、30 秒 Watchdog、启动就绪检查、异常重启和受控停止。WATCHDOG 心跳须经过主线程与管理工作线程；暂停进程时心跳停止，恢复后继续。只有通知套接字时才启用，不影响容器前台运行。纳管单元使用 LoadCredential 加载双向 TLS 凭据，已应用快照恢复成功或首次认证准入后发送 READY；纳管 WATCHDOG 心跳经过 SQLite 持久队列写线程和主线程，配置替换期间继续使用该存活检查。
 部署工具需要 Python 3.10+、systemd 和 `ldd`，服务运行本身不依赖 Python。纳管升级使用 `--readiness systemd` 核验 Type=notify 的 READY，不访问本地 HTTP；独立模式保留 HTTP 探针。
@@ -329,8 +328,8 @@ Vite与Node管理测试保留本地包符号链接身份，并从Forwarder自身
 2026-10-03 配套源码入库后，精确锁推进至 Framework `954a6ed50f6c85c591efa8ffce0fb07985d24f72` 与 SCADA `e77b8a1d125e07167f2b26d806fbedfcc5287b62`，包含兼容检查器、契约和所选共享包源码。`packaging/export_source_candidate.py` 保存三个 Git HEAD bundle 和当前非忽略源码，导出可重建的开发评审候选，始终 releaseEligible=false。
 `packaging/freeze_release_candidate.py` 在新的隔离目录保留原 HEAD 作为父提交，按当前源码字节创建三个私有候选提交，仅更新候选 Forwarder 的精确锁并复核兼容摘要。原仓库、索引、锁及未提交改动不变；候选源码、Git bundle 与 manifest 可供重建和评审。候选仍需实际干净构建、测试和 `--release` 门禁；通过门禁表示满足机器检查，不代表人工批准、远程 CI 或生产部署。
 
-`.github/workflows/linux-release.yml` 为手动触发的受信任自托管 Linux 验证任务；工作流文件存在不代表
-远程 CI 已成功执行。本机真实 systemd 已完成隔离安装、自动重启、Watchdog 与升级回滚；目标 CPU/glibc ABI、真实设备、断电和 7×24 稳定性仍待目标环境验收，
+历史上曾配置手动触发的自托管 Linux 验证工作流，现已移除；远程 CI 执行未作为已完成验收记录。
+本机真实 systemd 已完成隔离安装、自动重启、Watchdog 与升级回滚；目标 CPU/glibc ABI、真实设备、断电和 7×24 稳定性仍待目标环境验收，
 当前开发包不宣称可直接生产发布。
 
 ## 11. 验证记录与后续工作

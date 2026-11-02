@@ -99,17 +99,6 @@ add_library(powercommscada_persistence_mysql STATIC
     src/MySqlControlRepository.cpp
 )
 
-add_executable(powercommscada-migrate-mysql
-    "${PROJECT_SOURCE_DIR}/install/migrate-mysql.cpp")
-target_link_libraries(powercommscada-migrate-mysql PRIVATE
-    Qt6::Core Qt6::Sql powercommscada_persistence_mysql)
-
-add_executable(powercommscada-package-capture "${PROJECT_SOURCE_DIR}/install/package-capture.cpp")
-target_link_libraries(powercommscada-package-capture PRIVATE
-    Qt6::Core powercommscada_persistence_mysql powercommscada_project OpenSSL::Crypto)
-install(TARGETS powercommscada-migrate-mysql powercommscada-package-capture
-    RUNTIME DESTINATION bin COMPONENT Scada)
-
 foreach(_forwarding_migration IN ITEMS 0028_forwarding_configurations.sql 0028_forwarding_operations.sql)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../migrations/mysql/${_forwarding_migration}"
         PROPERTIES QT_RESOURCE_ALIAS "${_forwarding_migration}")

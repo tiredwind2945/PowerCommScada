@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import platform
@@ -19,26 +18,9 @@ from package import verify_package
 from compatibility import compatibility_evidence
 
 
-def load_legacy_helpers():
-    """Reuse the existing source/release/dependency gates without changing v1 tools."""
-    directory = Path(__file__).resolve().parents[1] / "forward"
-    def module(name, filename):
-        spec = importlib.util.spec_from_file_location(name, directory / filename)
-        value = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(value)
-        return value
-    previous = sys.modules.get("deploy")
-    sys.modules["deploy"] = module("_powercomm_v1_deploy", "deploy.py")
-    try:
-        return module("_powercomm_v1_builder", "build_linux_package.py")
-    finally:
-        if previous is None:
-            del sys.modules["deploy"]
-        else:
-            sys.modules["deploy"] = previous
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+import build_support
 
-
-legacy = load_legacy_helpers()
 COMPONENTS = ("Forward", "Scada")
 
 
@@ -47,29 +29,29 @@ def release_eligibility(lock: dict, sources: dict, configuration: str,
     # A normal development package has not completed the forced release rebuild
     # and committed-input gates, even if its source revisions match a release lock.
     return (release_requested and not development_evidence and configuration == "Release"
-            and legacy.release_eligibility(lock, sources))
+            and build_support.release_eligibility(lock, sources))
 
 
 def validate_build_origin(root: Path, build: Path, release: bool = False) -> None:
-    if Path(legacy.cmake_cache(build, "CMAKE_HOME_DIRECTORY")).resolve() != root.resolve():
+    if Path(build_support.cmake_cache(build, "CMAKE_HOME_DIRECTORY")).resolve() != root.resolve():
         raise ValueError("Build directory belongs to another product checkout")
     cache = (build / "CMakeCache.txt").read_text()
     if any(line.startswith("POWERCOMM_PRODUCT_PROFILE:") for line in cache.splitlines()):
         raise ValueError("Legacy product profile cache: configure a fresh unified build directory")
-    if legacy.cmake_cache(build, "POWERCOMM_BUILD_LAYOUT_VERSION") != "1":
+    if build_support.cmake_cache(build, "POWERCOMM_BUILD_LAYOUT_VERSION") != "1":
         raise ValueError("Unified build layout version 1 is required")
-    if release and legacy.cmake_cache(build, "CMAKE_BUILD_TYPE") != "Release":
+    if release and build_support.cmake_cache(build, "CMAKE_BUILD_TYPE") != "Release":
         raise ValueError("Release packaging requires a Release build")
 
 
 def validate_committed_sources(root: Path) -> None:
-    legacy.validate_committed_product_sources(root)
+    build_support.validate_committed_product_sources(root)
     required = ["CMakeLists.txt", "CMakePresets.json", "server/CMakeLists.txt"]
     # Every non-ignored implementation input in the unified product must belong
     # to the reviewed commit, including host registries, workers and build tools.
     inputs = subprocess.check_output(["git", "-C", str(root), "ls-files", "--cached",
         "--others", "--exclude-standard", "-z", "--", "server", "web", "contracts",
-        "packaging", "install", "config"])
+        "packaging", "tools", "config"])
     required.extend(name for name in inputs.decode().split("\0") if name)
     for name in required:
         result = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"HEAD:{name}"],
@@ -81,7 +63,7 @@ def validate_committed_sources(root: Path) -> None:
 def plugin_path(root: Path, build: Path, qt: Path, filename: str) -> Path:
     candidates = [qt / "plugins/sqldrivers" / filename]
     try:
-        configured = legacy.cmake_cache(build, "POWERCOMMSCADA_QT_SQL_PLUGIN_PATH")
+        configured = build_support.cmake_cache(build, "POWERCOMMSCADA_QT_SQL_PLUGIN_PATH")
         if configured:
             candidates.insert(0, Path(configured) / "sqldrivers" / filename)
     except ValueError:
@@ -108,7 +90,7 @@ def stage_payload(root: Path, build: Path, qt: Path, stage: Path) -> tuple[dict,
             shutil.copy2(source.resolve(), target)
         owners.setdefault(relative, set()).add(component)
 
-    ldconfig = legacy.command("/sbin/ldconfig", "-p")
+    ldconfig = build_support.command("/sbin/ldconfig", "-p")
     for component in COMPONENTS:
         with tempfile.TemporaryDirectory(prefix="powercomm-component-") as temporary:
             installed = Path(temporary)
@@ -129,9 +111,9 @@ def stage_payload(root: Path, build: Path, qt: Path, stage: Path) -> tuple[dict,
         binaries = [stage / name for name, value in owners.items() if component in value
                     and (stage / name).read_bytes()[:4] == b"\x7fELF"]
         for binary in binaries:
-            for name, source in legacy.dependencies(binary, qt / "lib").items():
-                if name not in legacy.SYSTEM_LIBRARIES:
-                    legacy.copy_library(source, name, library_dir, origins)
+            for name, source in build_support.dependencies(binary, qt / "lib").items():
+                if name not in build_support.SYSTEM_LIBRARIES:
+                    build_support.copy_library(source, name, library_dir, origins)
                     owners.setdefault("lib/" + name, set()).add(component)
         # The Qt TLS backend resolves OpenSSL dynamically, outside DT_NEEDED.
         for name in ("libssl.so.3", "libcrypto.so.3"):
@@ -139,11 +121,11 @@ def stage_payload(root: Path, build: Path, qt: Path, stage: Path) -> tuple[dict,
                            if line.strip().startswith(name + " ") and " => " in line), None)
             if source is None:
                 raise ValueError(f"Required OpenSSL 3 library missing: {name}")
-            legacy.copy_library(source, name, library_dir, origins)
+            build_support.copy_library(source, name, library_dir, origins)
             owners.setdefault("lib/" + name, set()).add(component)
-            for dependency, dependency_source in legacy.dependencies(source).items():
-                if dependency not in legacy.SYSTEM_LIBRARIES:
-                    legacy.copy_library(dependency_source, dependency, library_dir, origins)
+            for dependency, dependency_source in build_support.dependencies(source).items():
+                if dependency not in build_support.SYSTEM_LIBRARIES:
+                    build_support.copy_library(dependency_source, dependency, library_dir, origins)
                     owners.setdefault("lib/" + dependency, set()).add(component)
     return owners, origins
 
@@ -166,28 +148,28 @@ def main(argv=None) -> int:
     root = Path(__file__).resolve().parents[2]
     build = args.build_dir.resolve()
     validate_build_origin(root, build, args.release)
-    configured_framework = legacy.cmake_cache(build, "POWERCOMMFRAMEWORK_SOURCE_DIR")
+    configured_framework = build_support.cmake_cache(build, "POWERCOMMFRAMEWORK_SOURCE_DIR")
     if not configured_framework:
         raise ValueError("Exact Framework source checkout is required for package provenance")
     framework = Path(configured_framework).resolve()
     if args.framework_dir and args.framework_dir.resolve() != framework:
         raise ValueError("--framework-dir does not match CMake")
-    qt = Path(legacy.cmake_cache(build, "Qt6_DIR")).parents[2].resolve()
+    qt = Path(build_support.cmake_cache(build, "Qt6_DIR")).parents[2].resolve()
     if args.qt_prefix and args.qt_prefix.resolve() != qt:
         raise ValueError("--qt-prefix does not match CMake")
-    lock = json.loads((root / "packaging/forward/dependencies.lock.json").read_text())
+    lock = json.loads((root / "packaging/dependencies/dependencies.lock.json").read_text())
     if args.release:
         validate_committed_sources(root)
     directories = {"product": root, "framework": framework}
-    sources = {name: legacy.source_state(path) for name, path in directories.items()}
-    eligible = release_eligibility(lock, sources, legacy.cmake_cache(build, "CMAKE_BUILD_TYPE"),
+    sources = {name: build_support.source_state(path) for name, path in directories.items()}
+    eligible = release_eligibility(lock, sources, build_support.cmake_cache(build, "CMAKE_BUILD_TYPE"),
                                    args.release, args.development_evidence)
     if args.release and not eligible:
         raise ValueError("Release requires reviewed baseline, clean sources and exact Framework lock")
     compatibility = compatibility_evidence(root, framework, allow_development=args.development_evidence)
     if args.release:
         subprocess.run(["npm", "--prefix", str(root / "web"), "ci"], check=True)
-        # Force one complete rebuild of both hosts; ignored output cannot bypass
+        # Force one complete rebuild of the platform Web; ignored output cannot bypass
         # a release rebuild merely by carrying a newer timestamp.
         (build / "web/build.stamp").unlink(missing_ok=True)
     output = args.output_dir.resolve()
@@ -205,11 +187,11 @@ def main(argv=None) -> int:
             path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
         environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                        "LD_LIBRARY_PATH": str(stage / "lib"), "QT_PLUGIN_PATH": str(stage / "plugins")}
-        versions = {component: legacy.command(str(stage / "bin" / executable), "--version", env=environment).split()[-1]
+        versions = {component: build_support.command(str(stage / "bin" / executable), "--version", env=environment).split()[-1]
                     for component, executable in (("Forward", "powercomm-forwarderd"), ("Scada", "powercommscada-server"))}
         if len(set(versions.values())) != 1:
             raise ValueError("Forward and SCADA component versions differ")
-        runtime = {component: legacy.command(str(stage / "bin/powercomm-product-runtime-probe"),
+        runtime = {component: build_support.command(str(stage / "bin/powercomm-product-runtime-probe"),
                                             "--component", component, env=environment) for component in COMPONENTS}
         if any(f"Qt {lock['qtSeries']}." not in report for report in runtime.values()):
             raise ValueError("Packaged Qt runtime does not match the locked series")
@@ -228,7 +210,7 @@ def main(argv=None) -> int:
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],
             "packageId": f"{versions['Scada']}-{sources['product']['revision'][:12]}-{timestamp}",
-            "build": {"layoutVersion": 2, "webHostContractVersion": "1", "configuration": legacy.cmake_cache(build, "CMAKE_BUILD_TYPE")},
+            "build": {"layoutVersion": 2, "webHostContractVersion": "1", "configuration": build_support.cmake_cache(build, "CMAKE_BUILD_TYPE")},
             "components": list(COMPONENTS), "requiredFiles": required,
             "forwarderVersion": versions["Forward"], "scadaVersion": versions["Scada"],
             "apiVersion": lock["apiVersion"], "webVersion": web["version"],
@@ -237,7 +219,7 @@ def main(argv=None) -> int:
             "releaseBaseline": lock.get("releaseBaseline"), "compatibility": compatibility,
             "sources": sources, "runtimeProbe": runtime,
             "platform": {"system": "Linux", "machine": platform.machine(), "libc": list(platform.libc_ver())},
-            "systemLibraries": sorted(legacy.SYSTEM_LIBRARIES), "bundledLibraries": sorted(origins), "files": {},
+            "systemLibraries": sorted(build_support.SYSTEM_LIBRARIES), "bundledLibraries": sorted(origins), "files": {},
         }
         for name, components in sorted(owners.items()):
             path = stage / name
@@ -247,7 +229,7 @@ def main(argv=None) -> int:
         (stage / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
         (stage / "manifest.json").chmod(0o644)
         verify_package(stage, check_runtime=True)
-        legacy.assert_unchanged_sources(directories, sources)
+        build_support.assert_unchanged_sources(directories, sources)
         destination = output / f"powercommscada-{manifest['packageId']}-{platform.machine()}.tar.gz"
         if destination.exists():
             raise ValueError("Package destination already exists")

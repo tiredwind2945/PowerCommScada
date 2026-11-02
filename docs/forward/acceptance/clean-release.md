@@ -37,7 +37,7 @@ SHA-256：`e9e5568306be08427a8590f0d560bc9e5fe36f7a466aadd5fc89b1933af30507`。
 
 ## 复现
 
-在相邻目录分别 checkout 表中三个完整提交，按 [打包说明](../../../packaging/forward/README.md) 构建 `linux-ci`，执行：
+在相邻目录分别 checkout 表中三个完整提交，按 [打包说明](../../../packaging/legacy/forward-v1/README.md) 构建 `linux-ci`，执行：
 
 ```sh
 python3 packaging/build_linux_package.py --build-dir .build/linux-ci --release

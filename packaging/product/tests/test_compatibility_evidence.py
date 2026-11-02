@@ -43,7 +43,7 @@ class CompatibilityEvidenceTests(unittest.TestCase):
                   {"schemaVersion": 1, "combinations": [self.row]})
         selection = {"matrixId": "matched", **{field: "1.0.0" for field in compatibility._SHARED.values()},
                      **compatibility._CHECKER.digests(self.root)}
-        self.json(self.root / "packaging/forward/dependencies.lock.json", {"compatibility": selection})
+        self.json(self.root / "packaging/dependencies/dependencies.lock.json", {"compatibility": selection})
 
     def write(self, path, content):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,7 +79,7 @@ class CompatibilityEvidenceTests(unittest.TestCase):
         self.assertEqual(set(report["currentInputDigests"]), compatibility._DIGESTS)
 
     def test_changed_digest_is_recorded_without_altering_lock(self):
-        lock = self.root / "packaging/forward/dependencies.lock.json"
+        lock = self.root / "packaging/dependencies/dependencies.lock.json"
         original = lock.read_bytes()
         self.json(self.root / "contracts/forward/v1/extra.json", {"new": True})
         report = self.evidence(True)
@@ -139,7 +139,7 @@ class CompatibilityEvidenceTests(unittest.TestCase):
 
     def test_opt_in_rejects_unknown_matrix_selection(self):
         self.framework_version("0.8.0")
-        path = self.root / "packaging/forward/dependencies.lock.json"
+        path = self.root / "packaging/dependencies/dependencies.lock.json"
         value = json.loads(path.read_text())
         value["compatibility"]["matrixId"] = "unreviewed"
         self.json(path, value)

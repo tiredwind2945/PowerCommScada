@@ -71,3 +71,38 @@ test('changed or colliding explicit indexes and stale scope do not write',async(
   await assert.rejects(generateQuickForwarding({...context,isCurrent:()=>false},settings,[{pointId:'p0001'},{pointId:'p0002'}],()=>f.client),/会话已切换/);
   assert.equal(f.saved.length,1);
 });
+
+const settings104={protocol:'iec104Server',listenAddress:'127.0.0.1',port:2404,commonAddress:5};
+test('IEC 104 shortcut uses source IOAs and preserves the existing mapping and target identities',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(2);
+  const candidates=[{pointId:'p0002'},{pointId:'p0001'}];
+  await generateQuickForwarding(context,settings104,candidates,()=>f.client);
+  const original=structuredClone(f.saved[0][0]);
+  assert.equal(original.destinations[0].protocol,'iec104Server');
+  assert.deepEqual(original.mappings.map(m=>[m.sourcePointId,m.iec104Address.ioa,m.iec104Address.typeId]),[['p0001',101,30],['p0002',102,36]]);
+  assert.equal(original.destinations[0].iec104Server.commonAddress,5);
+  f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:original});
+  await generateQuickForwarding(context,{...settings104,port:2405},candidates.reverse(),()=>f.client);
+  assert.deepEqual(f.saved[1][0].mappings,original.mappings);
+  assert.equal(f.saved[1][0].destinations[0].destinationId,original.destinations[0].destinationId);
+  assert.equal(f.saved[1][0].destinations[0].iec104Server.port,2405);
+});
+test('IEC 104 shortcut refuses incompatible points, duplicate IOAs and protocol replacement',async()=>{
+  globalThis.sessionStorage=storage();const candidates=[{pointId:'p0001'},{pointId:'p0002'}];
+  for(const mutate of [points=>points[1].inputs[0].typeId=11,points=>points[1].inputs[0].ioa=101]){
+    const f=fixture(2),source=f.client.sources;
+    f.client.sources=async args=>{const page=await source(args);mutate(page.points);return page;};
+    await assert.rejects(generateQuickForwarding(context,settings104,candidates,()=>f.client));assert.equal(f.saved.length,0);
+  }
+  const f=fixture(2);await generateQuickForwarding(context,settings,candidates,()=>f.client);
+  f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:f.saved[0][0]});
+  await assert.rejects(generateQuickForwarding(context,settings104,candidates,()=>f.client),/其他协议/);
+  assert.equal(f.saved.length,1);
+});
+test('IEC 104 unknown result remains locked until the original operation is checked',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(1);let writes=0;
+  f.client.save=async()=>{writes++;throw Object.assign(Error('timeout'),{status:0});};
+  await assert.rejects(generateQuickForwarding(context,settings104,[{pointId:'p0001'}],()=>f.client),/结果未知/);
+  await assert.rejects(generateQuickForwarding(context,settings104,[{pointId:'p0001'}],()=>f.client),/上次转发保存结果/);
+  assert.equal(writes,1);
+});

@@ -17,7 +17,7 @@
 本机 MySQL Server 8.0.46 安装包含头文件和 `libmysql`，但 Qt 6.10.3 官方套件没有预装 QMYSQL。可在工作区构建 Release 插件：
 
 ```powershell
-./packaging/build-qmysql-plugin.ps1 `
+./tools/dev/build-qmysql-plugin.ps1 `
   -QtRoot 'C:\Qt\6.10.3\msvc2022_64' `
   -MySqlRoot 'C:\Program Files\MySQL\MySQL Server 8.0'
 

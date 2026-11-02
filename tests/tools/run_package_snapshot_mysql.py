@@ -153,7 +153,7 @@ def run(args):
     target = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_target"
     transaction = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_transaction"
     installation = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_package_recovery_installation"
-    capture = resolve_product_executable("capture", Path(args.build_dir).resolve() / "server/persistence/adapters/mysql/powercommscada-package-capture")
+    capture = resolve_product_executable("capture", Path(args.build_dir).resolve() / "server/tools/package-capture/powercommscada-package-capture")
     required = [(binary, "powercommscada_integration_mysql_package_snapshot"),
                 (transaction, "powercommscada_integration_mysql_package_recovery_transaction")]
     if args.capture_only:

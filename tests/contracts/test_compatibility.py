@@ -31,7 +31,7 @@ class CompatibilityTests(unittest.TestCase):
             "@powercomm/binding-ui": "file:shared/binding-ui"}})
         self.lock = {"compatibility": {"matrixId": "scada-0.1-forward-0.1-app-0.7-model6",
                      "sharedWebVersion": "1.0.0", "sharedChannelUiVersion": "1.0.0", "sharedPointUiVersion": "1.0.0", "sharedBindingUiVersion": "1.0.0", **compatibility.digests(self.scada)}}
-        self.write_json(self.scada / "packaging/forward/dependencies.lock.json", self.lock)
+        self.write_json(self.scada / "packaging/dependencies/dependencies.lock.json", self.lock)
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +124,7 @@ class CompatibilityTests(unittest.TestCase):
 
     def test_missing_point_ui_lock_version_is_rejected(self):
         del self.lock["compatibility"]["sharedPointUiVersion"]
-        self.write_json(self.scada / "packaging/forward/dependencies.lock.json", self.lock)
+        self.write_json(self.scada / "packaging/dependencies/dependencies.lock.json", self.lock)
         with self.assertRaisesRegex(ValueError, "lock shared point UI version mismatch"):
             self.verify()
 
@@ -152,7 +152,7 @@ class CompatibilityTests(unittest.TestCase):
 
     def test_missing_binding_ui_lock_version_is_rejected(self):
         del self.lock["compatibility"]["sharedBindingUiVersion"]
-        self.write_json(self.scada / "packaging/forward/dependencies.lock.json", self.lock)
+        self.write_json(self.scada / "packaging/dependencies/dependencies.lock.json", self.lock)
         with self.assertRaisesRegex(ValueError, "lock shared binding UI version mismatch"):
             self.verify()
 
@@ -171,7 +171,7 @@ class CompatibilityTests(unittest.TestCase):
 
     def test_unknown_combination_is_not_guessed(self):
         self.lock["compatibility"]["matrixId"] = "unknown"
-        self.write_json(self.scada / "packaging/forward/dependencies.lock.json", self.lock)
+        self.write_json(self.scada / "packaging/dependencies/dependencies.lock.json", self.lock)
         with self.assertRaisesRegex(ValueError, "Unknown or ambiguous"):
             self.verify()
 

@@ -6,7 +6,7 @@
 
 用户确认 Ubuntu 24.04 Docker + Qt6 为首版环境，一个采集通道、一个转发通道、200 个辅控点；SCADA 纳管另行验收。本版选择 100 个 TI=1 单点遥信、100 个 TI=13 短浮点遥测，检验值、品质、公共地址和 IOA。
 
-1. 按 [打包说明](../../../packaging/forward/README.md) 生成或验证包，解包后运行 `bin/powercomm-launch --management-port 8080 --data-dir <独立可写目录> --web-root <包目录>/web`。
+1. 按 [打包说明](../../../packaging/legacy/forward-v1/README.md) 生成或验证包，解包后运行 `bin/powercomm-launch --management-port 8080 --data-dir <独立可写目录> --web-root <包目录>/web`。
 2. 默认管理地址为本机 `127.0.0.1:8080`。从数据目录 `management.token` 获取令牌，在 Web 输入；远程监听须配置 TLS。
 3. 在“设置 → IEC104 首版配置”填写设备地址/端口/公共地址、转发监听地址/端口/公共地址。填入或导入 CSV，默认 200 点仅为待编辑示例，尚未运行。
 4. 点表表头为 `id,name,type,inputIoa,outputIoa`；类型为 1 或 13，ID 与方向内 IOA 不重复。点击“生成待保存配置”，检查工程，依次保存草稿、校验、应用。应用会停止旧工程，失败恢复旧版本。

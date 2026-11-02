@@ -20,7 +20,7 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 
 正式 `--release` 继续要求完整已提交、干净且稳定的产品与 Framework 源码、精确 Framework 锁、Release 构建、已评审发布基线以及实际兼容/依赖验证，并重新构建 Web 资源。只有显式 `--release` 完成这些检查且使用 Release 配置后，才可能生成 `releaseEligible=true`；普通打包始终为 false。`development-migration` / `development-candidate` 不等于正式发布。签名与可信分发属于部署环境，SHA-256 检查不独立证明发布者身份。
 
-完整归档使用 [manifest v2](../../contracts/deployment/v2/README.md)，含产品版本、实际构建配置、两个组件、按组件必需文件、逐文件归属/摘要及 provenance。安装后的选定清单仅含所选组件和实际文件，保留完整来源清单摘要；共享运行库按归属并集保留。v2 软件包不能交给旧 `packaging/forward/deploy.py` 当作 v1 Forward 包。
+完整归档使用 [manifest v2](../../contracts/deployment/v2/README.md)，含产品版本、实际构建配置、两个组件、按组件必需文件、逐文件归属/摘要及 provenance。安装后的选定清单仅含所选组件和实际文件，保留完整来源清单摘要；共享运行库按归属并集保留。v2 软件包不能交给旧 `packaging/legacy/forward-v1/deploy.py` 当作 v1 Forward 包。
 
 ## 只读计划与新安装
 

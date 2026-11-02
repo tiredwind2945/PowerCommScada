@@ -169,6 +169,6 @@ install(TARGETS powercommforwarder
     BUNDLE DESTINATION . COMPONENT Forward
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Forward
 )
-include("${PROJECT_SOURCE_DIR}/packaging/forward/PowerCommPackaging.cmake")
+include("${PROJECT_SOURCE_DIR}/packaging/product/forward/PowerCommPackaging.cmake")
 powercomm_install_delivery_assets(
     TARGET powercommforwarder)

@@ -3,7 +3,7 @@
 `matrix.json` 当前登记统一产品 0.1.0（SCADA 与 Forward 服务共用版本）/ Framework App 0.7.0、
 内部协议 v1、模型 schema 6 的组合。这是结构兼容范围，不是正式发布版本或独立升级承诺。
 
-本仓 `packaging/forward/dependencies.lock.json` 选择矩阵行并锁定五类内容摘要：
+本仓 `packaging/dependencies/dependencies.lock.json` 选择矩阵行并锁定五类内容摘要：
 
 - `contracts/forward/v1/` 全部 JSON schema 与共用示例；
 - `web/shared/communication-inputs/` 包声明、执行代码与字段 schema；

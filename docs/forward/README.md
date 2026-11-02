@@ -12,7 +12,7 @@
 | `api/` | `contracts/forward/management/v1/` |
 | `web/` | `web/forward/` |
 | `tests/` | `tests/forward/` |
-| `packaging/` | `packaging/forward/` |
+| `packaging/` | 现行 `packaging/product/`；旧包维护 `packaging/legacy/forward-v1/` |
 | `ARCHITECTURE.md` | `docs/forward/ARCHITECTURE.md` |
 | `docs/` | `docs/forward/` |
 
@@ -35,9 +35,9 @@ Windows 配置为 `windows`，构建/测试为 `windows-debug` 或 `windows-rele
 
 新的软件交付入口见 [统一打包部署](../../packaging/README.md) 和 [部署契约](../../contracts/deployment/v1/README.md)。旧两 profile 与预设已移除，不保留别名；迁移验收文档中的原命令和计数保持历史语境。
 
-管理端在 `web/forward/` 执行 `npm ci`、`npm run build`、`npm run test:management` 和 `npm run test:sites`；后者在构建后执行。输出为 `web/forward/dist/client/`，共享包从本仓 `web/shared/` 引用；见 [Web 说明](../../web/forward/README.md)。当前交付流程见 [统一打包说明](../../packaging/README.md)，旧 Forward 专项流程保留在 [历史打包说明](../../packaging/forward/README.md)，专项测试见 [测试说明](../../tests/forward/README.md)。本次源码迁移保留 CLI、数据库和契约格式，不自动迁移或启动现场部署。
+管理端在 `web/forward/` 执行 `npm ci`、`npm run build`、`npm run test:management` 和 `npm run test:sites`；后者在构建后执行。输出为 `web/forward/dist/client/`，共享包从本仓 `web/shared/` 引用；见 [Web 说明](../../web/forward/README.md)。当前交付流程见 [统一打包说明](../../packaging/README.md)，旧 Forward 专项流程保留在 [历史打包说明](../../packaging/legacy/forward-v1/README.md)，专项测试见 [测试说明](../../tests/forward/README.md)。本次源码迁移保留 CLI、数据库和契约格式，不自动迁移或启动现场部署。
 
-本机单转发入口为 [install/start-forward.sh](../../install/start-forward.sh)，默认只启动 Forward，无需创建或连接 MySQL；SCADA 与 Forward 的 CMake 安装组件分别选择对应服务产物。当前实际执行结果见 [单仓迁移验证记录](../architecture/Forward单仓迁移验证记录.md)，文档中列出预设不构成全部目标平台已验证。
+底层 API/协议回归入口为 [tools/dev/start-forward.sh](../../tools/dev/start-forward.sh)，默认只启动 Forward，不提供本地管理页面，无需创建或连接 MySQL；产品部署统一从 `packaging/product/deploy.py` 进入；SCADA 与 Forward 的 CMake 安装组件分别选择对应服务产物。当前实际执行结果见 [单仓迁移验证记录](../architecture/Forward单仓迁移验证记录.md)，文档中列出预设不构成全部目标平台已验证。
 
 ## 文档入口
 

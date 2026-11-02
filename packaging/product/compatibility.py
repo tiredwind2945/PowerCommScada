@@ -43,7 +43,7 @@ def _development_observations(root: Path, framework: Path) -> tuple[dict, dict, 
     matrix = _CHECKER.load(root / "contracts/compatibility/matrix.json")
     if type(matrix.get("schemaVersion")) is not int or matrix["schemaVersion"] != 1:
         raise ValueError("Unsupported compatibility matrix schema")
-    selection = _CHECKER.load(root / "packaging/forward/dependencies.lock.json").get("compatibility")
+    selection = _CHECKER.load(root / "packaging/dependencies/dependencies.lock.json").get("compatibility")
     if not isinstance(selection, dict) or not isinstance(selection.get("matrixId"), str):
         raise ValueError("Missing locked compatibility selection")
     rows = matrix.get("combinations")

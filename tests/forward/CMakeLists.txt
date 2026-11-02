@@ -112,7 +112,7 @@ if(UNIX)
     set_tests_properties(powercommforwarder_config_authority_tests PROPERTIES TIMEOUT 120)
     add_test(NAME powercommforwarder_packaging_tests
         COMMAND ${Python3_EXECUTABLE} -m unittest discover
-            -s ${PROJECT_SOURCE_DIR}/packaging/forward/tests -v)
+            -s ${PROJECT_SOURCE_DIR}/packaging/legacy/forward-v1/tests -v)
     set_tests_properties(powercommforwarder_packaging_tests PROPERTIES TIMEOUT 60)
 endif()
 

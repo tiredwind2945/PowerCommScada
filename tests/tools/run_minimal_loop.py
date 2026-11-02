@@ -261,7 +261,7 @@ def run(args):
     build = Path(args.build_dir).resolve()
     probe = build / "tests/integration/powercommscada_integration_mysql_probe"
     fixture = build / "tests/integration/powercommscada_minimal_loop_fixture"
-    capture = resolve_product_executable("capture", build / "server/persistence/adapters/mysql/powercommscada-package-capture")
+    capture = resolve_product_executable("capture", build / "server/tools/package-capture/powercommscada-package-capture")
     if not fixture.is_file() or (not args.only_browser and not probe.is_file()):
         raise RuntimeError("Build the MySQL probe and minimal-loop fixture targets first")
     if capture_enabled and not capture.is_file():

@@ -65,7 +65,7 @@ def require_equal(label: str, actual, expected) -> None:
 def verify(scada: Path, framework: Path) -> dict:
     matrix = load(scada / "contracts/compatibility/matrix.json")
     require_equal("matrix schema", matrix.get("schemaVersion"), 1)
-    selection = load(scada / "packaging/forward/dependencies.lock.json").get("compatibility")
+    selection = load(scada / "packaging/dependencies/dependencies.lock.json").get("compatibility")
     if not isinstance(selection, dict):
         raise ValueError("Forward dependency lock has no compatibility selection")
     rows = [row for row in matrix.get("combinations", []) if row.get("id") == selection.get("matrixId")]

@@ -38,7 +38,7 @@ if args.migrate:
         with os.fdopen(descriptor,'wb') as output:
             subprocess.run(['mysqldump','--no-defaults','--protocol=TCP','-h127.0.0.1','-P'+str(credentials['mysqlPort']),'-upowercommscada_app','--no-tablespaces','--single-transaction','--set-gtid-purged=OFF','powercommscada'],env=db_environment,stdout=output,stderr=subprocess.DEVNULL,check=True,timeout=60)
     with (root/'migration34.log').open('ab') as log:
-        subprocess.run([str(repo/'.build/linux/server/persistence/adapters/mysql/powercommscada-migrate-mysql'),'--port',str(credentials['mysqlPort']),'--backup-confirmed'],env=environment,stdout=log,stderr=log,check=True,timeout=60)
+        subprocess.run([str(repo/'.build/linux/server/tools/migrate-mysql/powercommscada-migrate-mysql'),'--port',str(credentials['mysqlPort']),'--backup-confirmed'],env=environment,stdout=log,stderr=log,check=True,timeout=60)
 with (root / 'scada.log').open('ab') as log:
     server = subprocess.Popen([str(repo / '.build/linux/server/app/powercommscada-server'), '-c', str(root / 'server.json')], env=environment, stdout=log, stderr=log, start_new_session=True)
 for _ in range(100):

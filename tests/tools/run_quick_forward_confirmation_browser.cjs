@@ -98,7 +98,21 @@ function App(){const [pending,setPending]=useState(false),[navigation,setNavigat
   await page.getByRole('alert').first().getByText('草稿已变化，请重新检查').waitFor();
   assert.equal(await page.locator('#navigation').textContent(),'','a stale draft cannot publish');
   assert.equal(forwardConfig,null,'a stale draft cannot save forwarding');
+  await prepare();
+  await page.getByLabel('转发协议').selectOption('iec104Server');
+  await page.getByLabel('本机监听 IP').fill('127.0.0.1');
+  await page.locator('.quick-setup-row').filter({has:page.getByLabel('转发协议')}).getByText('连接高级设置').click();
+  await page.getByLabel('监听端口').fill('2405');
+  await page.getByLabel('转发公共地址').fill('8');
+  await page.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await saveConfirm.waitFor();await saveConfirm.click();
+  await page.getByText(/已保存 2 个点位和转发映射到草稿/).waitFor();
+  assert.equal(forwardConfig.destinations[0].protocol,'iec104Server');
+  assert.equal(forwardConfig.destinations[0].iec104Server.port,2405);
+  assert.equal(forwardConfig.destinations[0].iec104Server.commonAddress,8);
+  assert.deepEqual(forwardConfig.mappings.map(m=>m.iec104Address),[{ioa:10,typeId:30},{ioa:20,typeId:36}]);
+  assert.equal(await page.locator('#navigation').textContent(),'','IEC 104 draft save does not publish');
   assert.deepEqual(errors,[]);
-  console.log('quick forwarding address review: incomplete evidence, invalidation, save and publish passed');
+  console.log('quick forwarding address review: incomplete evidence, invalidation, save and publish; IEC 104 draft and IOAs passed');
  }finally{await browser?.close();await new Promise(resolve=>server?.close(resolve)||resolve());fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

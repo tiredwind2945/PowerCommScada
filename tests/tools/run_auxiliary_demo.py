@@ -209,7 +209,7 @@ def runtime_paths(build):
         'simulator': build / 'tests/integration/powercommscada_auxiliary_demo_simulator',
         'server': resolve_product_executable('scada', build / 'server/app/powercommscada-server'),
         'forward': resolve_product_executable('forward', build / 'server/forward/powercomm-forwarderd'),
-        'migrate': resolve_product_executable('migrate', build / 'server/persistence/adapters/mysql/powercommscada-migrate-mysql'),
+        'migrate': resolve_product_executable('migrate', build / 'server/tools/migrate-mysql/powercommscada-migrate-mysql'),
     }
     for name, executable in paths.items():
         if not executable.is_file():

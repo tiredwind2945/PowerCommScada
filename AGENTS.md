@@ -1,5 +1,7 @@
 # AGENTS.md
 
+2026-11-02 用户批准以 `packaging` 为唯一交付目录：开发脚本迁入 `tools/dev`，维护辅助工具迁入 `tools/ops`，原生维护 CLI 迁入 `server/tools`；公共门禁从旧 Forward 打包器分离，旧 v1 工具归入 `packaging/legacy/forward-v1`。开发包输出 `.build/delivery-artifacts`，安装、启动及业务发布边界保持。实现和验证见[本轮记录](docs/architecture/交付目录统一与工具归位-2026-11-02.md)。
+
 2026-11-01 采集转发增加全授权点位异常巡检、运行目标排障及草稿定位返回、完整映射检索/筛选与转发变化核对；复用既有 API 和发布保护，不自动发布。统计口径、预算与实际验证见[本轮记录](docs/architecture/采集转发异常巡检与排障闭环-2026-11-01.md)。
 
 2026-11-01 采集转发流程前三项整改：新增按已发布版本核验的运行统计、持久草稿完整映射及 CSV、独立最终发布确认；首次启用未知任务仅凭可靠空配置证明释放闭锁，不自动重发。实测、联调等价配置新版本与待验边界见[本轮记录](docs/architecture/采集转发流程前三项整改-2026-11-01.md)。
@@ -143,7 +145,11 @@
 | `tests` | 单元、契约、集成、E2E、故障、性能测试 |
 | `tests/forward` | Forward 运行时、队列、管理 API 与协议专项测试 |
 | `packaging` | Windows / Linux 打包与部署检查 |
-| `packaging/forward` | Forward Linux 依赖锁、打包、安装升级与恢复 |
+| `packaging/product`、`packaging/common` | 统一软件包、组件安装/启停及公共交付核验 |
+| `packaging/dependencies`、`packaging/source` | 精确依赖锁、源码候选导出与冻结 |
+| `packaging/legacy/forward-v1` | 旧 Forward v1 包维护与回归，不作为新交付入口 |
+| `tools/dev`、`tools/ops` | 开发启动与维护辅助脚本 |
+| `server/tools` | 数据库迁移、实例快照捕获等原生 CLI 装配 |
 | `docs/*.md` | 需求基线及其附录 |
 | `docs/architecture` | 架构细节与设计决策（ADR） |
 | `docs/interfaces` | 接口说明与交互时序，与 `contracts` 保持一致 |

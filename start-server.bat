@@ -3,7 +3,7 @@ setlocal
 
 cd /d "%~dp0"
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0packaging\start-local-server.ps1"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\dev\start-local-server.ps1"
 set "POWERCOMMSCADA_EXIT_CODE=%ERRORLEVEL%"
 
 if not "%POWERCOMMSCADA_EXIT_CODE%"=="0" (

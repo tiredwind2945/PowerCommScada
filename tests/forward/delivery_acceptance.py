@@ -14,7 +14,7 @@ import time
 from urllib.request import Request, build_opener, ProxyHandler
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "packaging/forward"))
+sys.path.insert(0, str(ROOT / "packaging/legacy/forward-v1"))
 from deploy import deploy, extract_package, current_release, wait_ready
 
 

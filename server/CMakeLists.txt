@@ -32,3 +32,6 @@ add_subdirectory(screens)
 add_subdirectory(diagnostics)
 add_subdirectory(business)
 add_subdirectory(app)
+
+# Maintenance CLI composition; business implementation stays in its owning modules.
+add_subdirectory(tools)

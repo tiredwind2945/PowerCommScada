@@ -20,7 +20,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "packaging/forward"))
+sys.path.insert(0, str(ROOT / "packaging/legacy/forward-v1"))
 from deploy import extract_package, verify_package
 
 MMS_ACCEPTANCE_PATHS = frozenset(("reports->IEC104", "IEC104->Server"))

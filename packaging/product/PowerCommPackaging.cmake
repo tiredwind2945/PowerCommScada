@@ -26,4 +26,13 @@ if(UNIX AND POWERCOMMSCADA_BUILD_TESTS AND Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover
             -s "${CMAKE_CURRENT_LIST_DIR}/tests" -v)
     set_tests_properties(powercomm_product_deployment PROPERTIES TIMEOUT 120)
+    foreach(_suite IN ITEMS common source)
+        add_test(NAME powercomm_delivery_${_suite}
+            COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+                -s "${CMAKE_CURRENT_LIST_DIR}/../${_suite}/tests" -v)
+        set_tests_properties(powercomm_delivery_${_suite} PROPERTIES TIMEOUT 120)
+    endforeach()
+    add_test(NAME powercomm_development_launchers
+        COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+            -s "${PROJECT_SOURCE_DIR}/tools/dev/tests" -v)
 endif()

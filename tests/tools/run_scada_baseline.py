@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def product_artifacts(args):
     candidates = [Path(args.build_dir) / "server/app/powercommscada-server",
-                  Path(args.build_dir) / "server/persistence/adapters/mysql/powercommscada-package-capture",
+                  Path(args.build_dir) / "server/tools/package-capture/powercommscada-package-capture",
                   Path(args.build_dir) / "server/forward/powercomm-forwarderd"]
     result = {}
     for candidate in candidates:

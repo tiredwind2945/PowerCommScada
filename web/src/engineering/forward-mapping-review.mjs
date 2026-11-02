@@ -42,7 +42,7 @@ export function mappingRows(review) {
     for (const m of mappings.length ? mappings : [null]) {
       const d = destinations.get(m?.destinationId), p = d?.[d.protocol];
       const address = m?.udpAddress ? `${d?.udpSender?.stationId!==undefined?`站号 ${d.udpSender.stationId} / `:''}${m.udpAddress.monitorIndex ?? m.udpAddress.key}` : m?.iec104Address ? `IOA ${m.iec104Address.ioa} / 类型 ${m.iec104Address.typeId}` : m?.modbusAddress ? `${m.modbusAddress.unitId}/${m.modbusAddress.table}/${m.modbusAddress.offset}` : '—';
-      rows.push([point.name, point.id, input, d?.name || '未转发', p ? `${p.remoteAddress ?? p.listenAddress}:${p.remotePort ?? p.port}` : '—', address,
+      rows.push([point.name, point.id, input, d?.name || '未转发', p ? `${p.remoteAddress ?? p.listenAddress}:${p.remotePort ?? p.port}${d?.iec104Server ? ` / 公共地址 ${p.commonAddress}` : ''}` : '—', address,
         m ? m.operation==='direct'&&m.scale===1&&m.offset===0?'原值转发':`${m.operation} × ${m.scale} + ${m.offset}` : '—', d ? `${sendModeLabels[d.sendPolicy.mode]}${['periodic','changeOrPeriodic'].includes(d.sendPolicy.mode) ? ` / ${d.sendPolicy.intervalMs}ms` : ''}` : '—',
         !m ? '未配置映射' : !d ? '接收目标缺失' : !m.enabled || !d.enabled ? '停用' : point.sourceStatus !== 'active' ? '来源待核验' : point.sourceKind!=='calculated'&&(!point.inputs.length||point.inputs.some(i=>!i.enabled||!review.channels?.some(c=>c.id===i.channelId&&c.enabled))) ? '采集来源缺失或停用' : '配置启用']);
     }
