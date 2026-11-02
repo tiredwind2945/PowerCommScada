@@ -1,4 +1,5 @@
 import {publicationDeniedMessage, publicationRestoreDenied, publicationEditingLocked, publicationDispatchRejected, pendingPublicationState, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
+import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
 import {publicationPresentation,singlePageView} from '../../features/project/publication-presentation.mjs';
 import {renderMappingReview} from '../../features/forwarding/forward-mapping-review.mjs';
 import {canSwitchConfigurationSection, configurationSectionLabels} from '../../features/common/configuration-navigation.mjs';
@@ -383,7 +384,7 @@ function renderEngineering() {
     visible:data.view==='setup'&&currentPath==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
     locked:flowLocked||data.creatingDraft||Object.entries(data.pendingSources).some(([key,value])=>key!=='setup'&&value),setupNavigationLocked:firstSetupLocked(),directoryMessage:data.message,
     runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId),
-    publicationRecovery:data.flow.task || data.flow.publishDenied || ['restoring','restore_error'].includes(data.flow.phase)
+    publicationRecovery:(data.flow.task && data.flow.phase!=='completed') || data.flow.publishDenied || ['restoring','restore_error'].includes(data.flow.phase)
       ? {publicationId:data.flow.task?.publicationId, message:data.flow.publishDenied ? publicationDeniedMessage : data.flow.message, phase:data.flow.publishDenied ? 'read_denied' : data.flow.phase,
           revisionId:data.flow.task?.revisionId, nodeId:data.flow.task?.nodeId, nodeOffline:!!data.flow.nodeOffline,
           status:publicationStatusNames[data.flow.task?.status] || '待核验'} : null,
@@ -402,18 +403,11 @@ function renderEngineering() {
       data.flow.phase='idle';if(!data.flow.publishDenied)data.flow.message='';data.flow.review=null;clearPublicationSource();renderEngineering();
     },
     onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();if(singlePageEngineering())openInlineSection(view);},
-    onPublicationRecovery:()=>{if(!current())return;if(data.flow.phase==='restore_error'||data.flow.publishDenied){void restoreSimplePublication();return;}data.showOriginalPublication=true;data.showCompletedPublication=true;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');if(data.flow.phase==='pending')void reviewOriginalPublication();},
-    onPublish:()=>{if(!current())return;data.view='publication';renderEngineering();void prepareSimplePublication();},
+    onPublicationRecovery:()=>{if(!current())return;if(data.flow.phase==='restore_error'||data.flow.publishDenied){void restoreSimplePublication();return;}data.showOriginalPublication=true;data.showCompletedPublication=true;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');if(['pending','review'].includes(data.flow.phase))void publishSimpleConfiguration();},
+    onPublish:()=>{if(current())void publishSimpleConfiguration();},
     onGenerateAndRun:revisionId=>{
-      // Generation prepares a review only. The complete persisted mapping must
-      // remain visible until a separate explicit confirmation dispatches it.
-      window.setTimeout(async()=>{
-        if(!current()||data.channelRevisionId!==revisionId)return;
-        if(data.pendingEdits){data.editingMessage='工程草稿已生成；存在未完成的编辑，请处理后再发布。';renderEngineering();return;}
-        data.view='publication';renderEngineering();
-        await prepareSimplePublication();
-        if(current()&&data.channelRevisionId===revisionId&&singlePageEngineering()) openInlineSection('publication');
-      },0);
+      // Only this explicit Publish action may continue from preparation to dispatch.
+      window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);
     },
     onSelectDraft:async draft=>{await selectEngineeringDraft(draft);if(current()){data.view=data.runtimeReference?.destinationId?'forwarding':'setup';renderEngineering();if(data.runtimeReference?.destinationId&&singlePageEngineering())openInlineSection('forwarding');}},
     onMoreDrafts:()=>void discoverEngineeringDrafts(true),
@@ -442,7 +436,7 @@ function renderEngineering() {
   ui?.updateAcquisition({
     singlePage:singlePageEngineering(),
     inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
-    onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void prepareSimplePublication();}},
+    onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void publishSimpleConfiguration();}},
     channel: {...commonContext, revisionId: data.channelRevisionId,
       refreshVersion: data.channelRefreshVersion, onChanged: revisionId => changed('channel', revisionId)},
     point: {...commonContext, revisionId: data.pointRevisionId,
@@ -1476,7 +1470,7 @@ async function reviewOriginalPublication() {
     const review = await client.reviewExisting(task.publicationId, {projectStatus:project.status,
       expectedActiveRevisionId:project.activeRevisionId ?? null, reviewForwarding:callbacks.context?.business === 'forward'});
     if (data !== state.engineering || generation !== flow.generation) return;
-    flow.review = review; flow.task = review.task; flow.phase = 'review'; flow.message = '原任务检查通过，请核对后确认发布。';
+    flow.review = review; flow.task = review.task; flow.phase = 'review'; flow.message = '配置检查通过。';
     flow.nodeId = task.nodeId; flow.nodes = [task.nodeId]; renderEngineering();
   } catch (error) {
     if (data !== state.engineering || generation !== flow.generation || !flowFailure(error, '原任务核对失败。')) return;
@@ -1503,11 +1497,12 @@ async function reviewOriginalPublication() {
 async function prepareSimplePublication() {
   const data = state.engineering;
   const flow = data.flow;
-  if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || !data.channelRevisionId
+  if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts
       || legacyPublicationBusy(data)
       || ["preparing", "submitting", "publishing"].includes(flow.phase)) return;
   if (flow.publishDenied) return;
-  if (flow.phase === 'pending' && flow.task?.revisionId === data.channelRevisionId) {void reviewOriginalPublication(); return;}
+  if (flow.phase === 'pending' && flow.task) return reviewOriginalPublication();
+  if (!data.channelRevisionId) return;
   if (['restoring','restore_error'].includes(flow.phase)) {void restoreSimplePublication(); return;}
   if (flow.phase === "unknown") {void reconcileSimplePublication(); return;}
   if (flow.relatedPublicationId) {void recoverRelatedPublication(); return;}
@@ -1601,12 +1596,35 @@ async function recoverRelatedPublication() {
   }
 }
 
+async function publishSimpleConfiguration(requestedRevision) {
+  const data = state.engineering, flow = data.flow;
+  const revisionId = requestedRevision || (flow.phase==='pending' ? flow.task?.revisionId : data.channelRevisionId);
+  const originalPending = ()=>flow.phase==='pending' && flow.task?.revisionId===revisionId;
+  if (['restoring','restore_error','preparing','submitting','publishing','waiting','unknown'].includes(flow.phase)
+      || (flow.dispatchAttempted && flow.task && !['failed','rejected','expired'].includes(flow.task.status))) return;
+  if (flow.publishClick || !revisionId || (revisionId !== data.channelRevisionId && !originalPending()) || data.pendingEdits) return;
+  flow.publishClick = true;
+  data.view = 'publication'; renderEngineering();
+  try {
+    await publishFromExplicitClick({
+      current:()=>!disposed && data===state.engineering && (revisionId===data.channelRevisionId || originalPending()) && !data.pendingEdits && !flow.publishDenied,
+      prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication(),
+      ready:()=>flow.phase==='review' && flow.review?.task.revisionId===revisionId && !flow.dispatchAttempted,
+      dispatch:()=>confirmSimplePublication(),
+    });
+  } finally {
+    flow.publishClick = false;
+    if (data===state.engineering) renderEngineering();
+  }
+}
+
 async function confirmSimplePublication() {
   const data = state.engineering;
   const flow = data.flow;
   if (flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId) return;
   const review = flow.review;
   flow.dispatchFailure = ''; flow.dispatchRejection = null; flow.nodeOffline = false;
+  flow.enterRuntimeOnComplete = !!flow.publishClick;
   flow.dispatchAttempted = true;
   rememberSimplePublication({...review.task, projectId: data.selectedProjectId});
   flow.phase = "submitting"; flow.message = "正在受理发布…"; renderEngineering();
@@ -1640,15 +1658,19 @@ function applySimpleTask(task) {
       : task.status === "pending_authorization" ? pendingPublicationState(flow).message
         : `发布状态：${publicationStatusNames[task.status] || task.status}`;
   if (task.status === "completed") {
-    if (singlePageEngineering() && callbacks.context?.business === 'forward') {data.showCompletedPublication = true; data.view = 'publication';}
+    if (flow.enterRuntimeOnComplete && singlePageEngineering() && callbacks.context?.business === 'forward') {data.showCompletedPublication = true; data.view = 'publication';}
     flow.phase = "completed";
     if (task.revisionId === data.channelRevisionId) {data.sealedRevisionId = task.revisionId; retirePublishedDraft();}
     data.editingMessage = flow.message;
-    void loadProjects(false);
+    const enterRuntime = !!flow.enterRuntimeOnComplete; flow.enterRuntimeOnComplete = false;
+    void loadProjects(false).then(()=>{
+      if (enterRuntime && !disposed && data===state.engineering && flow.phase==='completed'
+          && data.projects.some(project=>project.projectId===task.projectId && project.activeRevisionId===task.revisionId)) openProjectRuntime(task.projectId);
+    });
   } else if (task.status === "actual_unknown") flow.phase = "unknown";
   else if (["failed", "rejected", "expired"].includes(task.status)) {
     flow.phase = "error";
-    flow.message = `原任务 ${task.publicationId} 已结束：${publicationStatusNames[task.status] || task.status}。请返回编辑检查采集地址、接收地址与节点连接，修正后重新检查并确认发布。${projectActiveMessage(data)}`;
+    flow.message = `原任务 ${task.publicationId} 已结束：${publicationStatusNames[task.status] || task.status}。请返回编辑检查采集地址、接收地址与节点连接，修正后点击发布。${projectActiveMessage(data)}`;
   }
   else if (task.status === "pending_authorization") {
     Object.assign(flow, pendingPublicationState(flow));
@@ -1712,7 +1734,7 @@ function renderSimpleEngineering() {
   dom.querySelector("#engineering-open-publication").disabled = !data.channelRevisionId || data.pendingEdits || locked || legacyPublicationBusy(data);
   dom.querySelector("#engineering-back-button").disabled = data.pendingEdits || locked;
   dom.querySelector("#engineering-project-stage").textContent = data.pendingEdits ? "正在编辑"
-    : flow.phase === "preparing" ? "检查中" : flow.phase === "review" ? "待确认"
+    : flow.phase === "preparing" ? "检查中" : flow.phase === "review" ? (flow.publishClick ? "发布中" : "待发布")
       : ["submitting", "publishing"].includes(flow.phase) ? "发布中"
         : ["waiting", "unknown"].includes(flow.phase) ? "待核验"
           : ["error", "review_error"].includes(flow.phase) ? flow.task ? "发布未完成" : "检查未通过"
@@ -1742,7 +1764,7 @@ function renderSimpleEngineering() {
     more.disabled = locked || data.pendingEdits;
     more.addEventListener("click", () => void discoverEngineeringDrafts(true)); choices.append(more);
   }
-  dom.querySelector("#publication-flow-status").textContent = flow.message || "点击检查配置，系统会完成校验与发布准备。";
+  dom.querySelector("#publication-flow-status").textContent = flow.message || "点击发布，系统会自动检查配置并下发运行。";
   const flowStatus = dom.querySelector("#publication-flow-status");
   const needsAttention = flow.nodeOffline || ["error", "review_error", "waiting", "unknown"].includes(flow.phase);
   flowStatus.classList.toggle("eg-inline-alert", needsAttention);
@@ -1762,7 +1784,7 @@ function renderSimpleEngineering() {
     || (flow.phase === "completed" && !data.channelRevisionId)
     || (!data.channelRevisionId && !flow.task && flow.phase !== "restore_error");
   prepare.textContent = flow.nodeOffline ? "重新检查节点连接" : flow.phase === "completed" && !data.channelRevisionId ? "发布已完成"
-    : flow.phase === "review_error" ? "修正后重新检查" : flow.phase === "restore_error" ? "重新读取原任务" : flow.phase === "pending" ? (flow.task?.revisionId !== data.channelRevisionId ? "载入原任务草稿并核对" : "核对原任务并继续") : flow.phase === "unknown" ? "核查节点状态" : ["publishing", "waiting"].includes(flow.phase) || (flow.task && flow.phase === "error" && !["failed","rejected","expired"].includes(flow.task.status)) ? "查询进度" : flow.phase === "error" && ["failed","rejected","expired"].includes(flow.task?.status) ? "修正后重新检查" : "检查配置";
+    : flow.phase === "review_error" ? "修正后重新检查" : flow.phase === "restore_error" ? "重新读取原任务" : flow.phase === "pending" ? (flow.task?.revisionId !== data.channelRevisionId ? "载入原任务并发布" : "发布") : flow.phase === "unknown" ? "核查节点状态" : ["publishing", "waiting"].includes(flow.phase) || (flow.task && flow.phase === "error" && !["failed","rejected","expired"].includes(flow.task.status)) ? "查询进度" : flow.phase === "error" && ["failed","rejected","expired"].includes(flow.task?.status) ? "修正后重新检查" : "发布";
   const runtime=dom.querySelector('#publication-flow-runtime');
   const runtimeTarget=availableRuntimeEntry();
   runtime.hidden=!(runtimeTarget&&flow.phase==='completed'&&flow.task?.status==='completed'&&project?.activeRevisionId===flow.task.revisionId);
@@ -1771,9 +1793,9 @@ function renderSimpleEngineering() {
   const review = dom.querySelector("#publication-flow-review");
   review.hidden = !flow.review;
   const confirm = dom.querySelector("#publication-flow-confirm");
-  confirm.hidden = flow.phase !== "review";
+  confirm.hidden = flow.phase !== "review" || flow.publishClick;
   confirm.disabled = flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId;
-  confirm.textContent = flow.review?.activationRequired ? "确认首次启用并发布" : "确认发布";
+  confirm.textContent = "发布";
   const cancel=dom.querySelector("#publication-flow-cancel");
   cancel.hidden=singlePageEngineering()&&["preparing","submitting","publishing","waiting","unknown"].includes(flow.phase);
   cancel.disabled = ["preparing", "submitting"].includes(flow.phase);
@@ -1797,7 +1819,7 @@ function renderSimpleEngineering() {
     }
     if (flow.review.channels.length > 8) add(`另有 ${flow.review.channels.length - 8} 个通道，发布范围包含该节点全部配置。`);
     if (data.savedChangeKinds.length) add(`本次会话保存：${data.savedChangeKinds.map(kind => ({channel: "采集连接", point: "点表", binding: "输入绑定", screen: "监控画面", alarm: "告警规则", equipment: "站点与设备", forwarding: "转发配置", control: "控制策略"})[kind]).join("、")}。`);
-    add(flow.review.activationRequired ? "首次启用：确认后将应用节点配置，可能开始连接已启用设备。" : "连接参数变化可能引起重连。确认后仅派发此任务，不自动重复下发。");
+    add(flow.review.activationRequired ? "首次启用将应用节点配置并连接已启用设备。" : "连接参数变化可能引起重连。本次仅派发此任务，不自动重复下发。");
     dom.querySelector("#publication-dispatch-button").hidden = true;
   }
   for (const id of [...engineeringViews, 'setup'])
@@ -2650,26 +2672,26 @@ dom.querySelector("#engineering-open-publication").addEventListener("click", () 
   if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data) || legacyPublicationBusy(data)) return;
   state.engineering.view = "publication";
   renderEngineeringView();
-  void prepareSimplePublication();
+  void publishSimpleConfiguration();
 });
 dom.querySelector("#engineering-start-edit").addEventListener("click", () => {state.engineering.targetView=state.engineering.openReference?.target||'';void startSimpleEditing();});
 dom.querySelector("#publication-flow-prepare").addEventListener("click", () => {
   const flow = state.engineering.flow;
   if (flow.phase === 'restore_error') void restoreSimplePublication();
-  else if (flow.phase === 'pending') void reviewOriginalPublication();
+  else if (flow.phase === 'pending') void publishSimpleConfiguration();
   else if (flow.legacyAwaiting) void loadPublicationTask();
   else if (flow.relatedPublicationId) void recoverRelatedPublication();
   else if (flow.phase === "unknown") void reconcileSimplePublication();
   else if (["publishing", "waiting"].includes(flow.phase) || (flow.task && flow.phase === "error" && !["failed","rejected","expired"].includes(flow.task.status))) {
     stopSimplePolling(); flow.polls = 0; void pollSimplePublication();
-  } else void prepareSimplePublication();
+  } else void publishSimpleConfiguration();
 });
 dom.querySelector('#publication-flow-runtime').addEventListener('click',()=>{
   const data=state.engineering,project=data.projects.find(p=>p.projectId===data.selectedProjectId),flow=data.flow;
   if(data.pendingEdits||flow.phase!=='completed'||flow.task?.status!=='completed'||project?.activeRevisionId!==flow.task.revisionId)return;
   openProjectRuntime(project.projectId);
 });
-dom.querySelector("#publication-flow-confirm").addEventListener("click", () => void confirmSimplePublication());
+dom.querySelector("#publication-flow-confirm").addEventListener("click", () => void publishSimpleConfiguration());
 dom.querySelector("#publication-flow-cancel").addEventListener("click", () => cancelSimpleReview());
 dom.querySelector("#publication-target-select").addEventListener("change", event => {
   const data = state.engineering;
@@ -2807,6 +2829,9 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     state.session = next.session;
     state.csrfToken = typeof next.session?.csrfToken === "string" ? next.session.csrfToken : "";
     currentPath = nextPath;
+    if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
+      state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
+    }
     const opsCapabilities = {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
     if (!activeModules.has(opsCapabilities[state.opsView]))
       state.opsView = Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';

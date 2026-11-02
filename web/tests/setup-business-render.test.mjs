@@ -15,7 +15,7 @@ try{for(const f of output.outputFiles)await writeFile(join(dir,basename(f.path).
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
- assert.match(html,/<h1>工程配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/检查并准备发布/);assert.doesNotMatch(html,/进入转发配置/);
+ assert.match(html,/<h1>工程配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
  assert.match(html,/转发协议/);assert.match(html,/UDP 点值转发：向接收端地址发送数据/);assert.match(html,/IEC 60870-5-104 服务端/);
  assert.match(html,/采集通道采集协议/);assert.match(html,/>104<\/option>/);assert.match(html,/IEC 60870-5-104 客户端：连接采集装置获取数据/);assert.match(html,/61850（暂不支持）/);
  assert.match(html,/<div class="ps-title-row"><h1>工程配置<\/h1><button[^>]*>＋ 添加采集装置/);assert.doesNotMatch(html,/更多采集装置|管理采集装置/);
@@ -26,14 +26,14 @@ test('an unresolved publication explains why setup is locked and offers task rev
  assert.match(html,/原发布任务状态/);assert.match(html,/修改和发布暂时不可用/);
  assert.match(html,/<button type="button" class="ps-add-source" disabled="">＋ 添加采集装置<\/button>/);
  assert.match(html,/<button type="button">查看发布进度<\/button>/);
- assert.match(html,/disabled=""[^>]*>检查并准备发布/);
+ assert.match(html,/disabled=""[^>]*>发布/);
 });
 test('publication permission denial leaves configuration editing available and offers permission recheck',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,publicationDenied:true,publicationRecovery:{phase:'read_denied',message:'仍可编辑和保存草稿；发布请联系有权限的人员。'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
  assert.match(html,/<button type="button" class="ps-add-source">＋ 添加采集装置<\/button>/);
  assert.match(html,/仍可编辑和保存草稿/);
  assert.match(html,/<button type="button">重新核验发布权限<\/button>/);
- assert.match(html,/disabled=""[^>]*>检查并准备发布/);
+ assert.match(html,/disabled=""[^>]*>发布/);
 });
 test('legacy unspecified business retains selection while forward published overview excludes auxiliary modules',()=>{
  const html=render(ProjectSetup,{context:{visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});

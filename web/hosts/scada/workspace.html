@@ -139,7 +139,7 @@
               <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
               <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite">尚未开始编辑。</p>
               <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
-              <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存只保留修改；发布配置并确认后，才会应用到节点。</span></div>
+              <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存草稿只保留修改；点击发布会自动检查并应用到节点。</span></div>
               <details id="engineering-advanced-details" class="engineering-advanced-details"><summary>高级配置与核查</summary>
               <div id="engineering-state-defaults-action"></div>
               <details id="engineering-point-details" class="engineering-inline-details"><summary>点位维护与输入绑定</summary><section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
@@ -160,16 +160,16 @@
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
                 <div class="eg-page-heading">
-                  <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">检查已保存的配置，确认后发布到目标节点。</p></div>
+                  <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">点击发布，自动检查配置并下发到目标节点。</p></div>
                 </div>
                 <section id="publication-flow-panel" class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
                   <p id="publication-flow-status" class="eg-note" role="status" aria-live="polite">选择已保存的配置后，检查发布目标。</p>
                   <div class="publication-flow-target">
                     <label class="eg-field" for="publication-target-select"><span>发布目标节点</span><select id="publication-target-select" aria-label="发布目标节点"></select></label>
-                    <button id="publication-flow-prepare" class="eg-button eg-button-secondary" type="button" disabled>检查配置</button>
+                    <button id="publication-flow-prepare" class="eg-button eg-button-secondary" type="button" disabled>发布</button>
                   </div>
                   <div class="eg-editor-actions publication-flow-actions">
-                    <button id="publication-flow-confirm" class="eg-button eg-button-primary" type="button" disabled hidden>确认发布</button>
+                    <button id="publication-flow-confirm" class="eg-button eg-button-primary" type="button" disabled hidden>发布</button>
                     <button id="publication-flow-runtime" class="eg-button eg-button-primary" type="button" hidden>进入运行监控</button>
                     <button id="publication-flow-cancel" class="eg-button eg-button-secondary" type="button">返回编辑</button>
                   </div>

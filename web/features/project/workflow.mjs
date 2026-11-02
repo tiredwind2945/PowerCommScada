@@ -167,7 +167,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     let artifactRowVersion = artifact.artifactRowVersion;
     if (existingTask && (!artifact.artifactCurrent || runtimeModelBase64
         || existingTask.sourceRowVersion !== revisionRowVersion || existingTask.artifactRowVersion !== artifactRowVersion))
-      throw new EngineeringFlowError('原任务的配置来源已变化，请重新检查当前草稿并确认新的发布任务；原任务不会下发。', 409, {stalePending:true});
+      throw new EngineeringFlowError('原任务的配置来源已变化，请修正当前草稿后重新点击发布；原任务不会下发。', 409, {stalePending:true});
     if (!artifact.artifactCurrent || runtimeModelBase64) {
       const saved = await post('/api/v1/draft-artifacts', {revisionId, nodeId, expectedRevisionRowVersion: revisionRowVersion,
         expectedArtifactRowVersion: artifactRowVersion, ...(runtimeModelBase64 ? {runtimeModelBase64} : {})});
@@ -205,12 +205,12 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     requireValid(task.status === 'pending_authorization' && task.expectedActualRevision === source.expectedActualRevision);
     const review = Object.freeze({task: Object.freeze(task), source: Object.freeze(source), channels: Object.freeze(structuredClone(nodeChannels)),
       revisionRowVersion, artifactRowVersion, mappingReview, activationRequired: source.activationRequired});
-    reviews.add(review); progress('检查通过，请核对配置后确认发布。');
+    reviews.add(review); progress('配置检查通过。');
     return review;
   }
   async function dispatch(review) {
     current();
-    if (!reviews.has(review) || consumed.has(review)) throw new EngineeringFlowError('请重新检查配置，再确认发布。', 409);
+    if (!reviews.has(review) || consumed.has(review)) throw new EngineeringFlowError('配置检查已过期，请重新点击发布。', 409);
     consumed.add(review);
     const task = review.task;
     const accepted = await post('/api/v1/publication-tasks/dispatch', {publicationId: task.publicationId, nodeId: task.nodeId});

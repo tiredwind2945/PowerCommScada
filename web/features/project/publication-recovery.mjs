@@ -22,7 +22,7 @@ export function pendingPublicationState({dispatchAttempted, dispatchRejection, d
     phase:'pending', dispatchAttempted:false,
     message:dispatchRejection.code === 'PUBLICATION_NODE_OFFLINE'
       ? '执行节点离线，本次发布未受理。请启动该节点的采集转发服务，并恢复与平台的连接，再点击“重新检查节点连接”。已保存的配置无需重做。'
-      : `${dispatchFailure || '本次发布未受理。'} 原任务已核实尚未下发，可继续编辑；排除原因后重新核对并确认发布。`,
+      : `${dispatchFailure || '本次发布未受理。'} 原任务已核实尚未下发，可继续编辑；排除原因后点击发布。`,
   };
   if (dispatchAttempted && dispatchFailure) return {
     phase:'waiting', dispatchAttempted:true,
@@ -30,7 +30,7 @@ export function pendingPublicationState({dispatchAttempted, dispatchRejection, d
   };
   return {phase:dispatchAttempted ? 'publishing' : 'pending', dispatchAttempted:!!dispatchAttempted,
     message:dispatchAttempted ? '发布请求已受理，正在查询任务进度；系统不会重复下发。'
-      : '原任务尚未下发。可重新核对原任务，再单独确认发布；修改草稿后需重新检查。'};
+      : '原任务尚未下发。点击发布会自动核对已保存配置并下发；也可先修改草稿。'};
 }
 
 function configurationFailure(error) {

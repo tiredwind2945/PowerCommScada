@@ -1,0 +1,31 @@
+// Controller integration fixture. No live service/device mutation.
+import {mountScadaController} from '../../../web/hosts/scada/controller.js';
+import html from '../../../web/hosts/scada/workspace.html';
+import '../../../web/workspaces/engineering/engineering.css';
+const mode=new URLSearchParams(location.search).get('case')||'success';
+const container=document.querySelector('#fixture');container.innerHTML=html;
+let setup,dispatched=0,prepared=0,queries=0,navigation='';
+const project={projectId:'fixture',name:'隔离发布流程验证',status:'pending_activation',rowVersion:'1',activeRevisionId:null};
+const draft={revisionId:'draft-fixture',basedOnRevisionId:null,rowVersion:'1'};
+if(mode==='restored-completed'){project.status='active';project.activeRevisionId=draft.revisionId;}
+const task={projectId:'fixture',revisionId:mode==='restored-other'?'draft-original':draft.revisionId,publicationId:'publish-fixture',nodeId:'node-fixture',status:mode==='restored-completed'?'completed':'pending_authorization'};
+const channel={channelId:'input-fixture',nodeId:task.nodeId,protocolId:'iec104',enabled:true,iec104Client:{remoteAddress:'127.0.0.1',port:2404}};
+const output=document.querySelector('#fixture-result');
+function report(){output.textContent=JSON.stringify({mode,prepared,dispatched,queries,navigation});}
+const nativeFetch=window.fetch.bind(window);
+window.fetch=async(url,options)=>String(url).startsWith('/api/v1/projects')?new Response(JSON.stringify({schemaVersion:'1',projects:[project],nextAfterProjectId:null}),{status:200}):nativeFetch(url,options);
+const workflow={
+  listDrafts:async()=>({activeRevisionId:project.activeRevisionId,projectRowVersion:project.rowVersion,drafts:project.activeRevisionId?[]:[draft],nextBeforeRevisionNumber:null}),
+  readDraft:async revisionId=>({...draft,revisionId}),
+  restoreTask:async()=>mode.startsWith('restored-')?task:null,
+  targets:async()=>({nodes:[task.nodeId],channels:[channel],revisionRowVersion:'1'}),
+  prepare:async()=>{prepared++;report();if(mode==='invalid')throw Error('采集地址检查未通过');return {task,channels:[channel],activationRequired:true,revisionRowVersion:'1',artifactRowVersion:'1'};},
+  reviewExisting:async()=>workflow.prepare(),
+  dispatch:async()=>{dispatched++;report();if(mode==='unknown')throw Error('连接中断，下发结果待核验');project.activeRevisionId=task.revisionId;project.status='active';project.rowVersion='2';},
+  query:async()=>{queries++;report();return {...task,status:mode==='unknown'?'pending_authorization':'completed'};},
+};
+const views={reset(){},dispose(){},createEngineeringWorkflow:()=>workflow,
+ updateProjectSetup(context){setup=context;const root=document.querySelector('#engineering-setup-root');root.innerHTML='';const button=document.createElement('button');button.textContent='发布';button.disabled=!context.revisionId||context.loading||context.locked;button.onclick=()=>mode==='restored-other'?context.onPublicationRecovery():context.onGenerateAndRun(context.revisionId);root.append(button);},
+};
+mountScadaController({container,views,workspace:'engineering',visible:true,session:{user:{userId:'fixture-user-'+mode},csrfToken:'fixture-csrf'},context:{business:'forward',modules:['configuration','monitoring'],workspaces:[{id:'engineering',entryPath:'/engineering'},{id:'ops',entryPath:'/ops'}]},onNavigate:path=>{navigation=path;report();},onSessionExpired:()=>{throw Error('Unexpected session expiry');}});
+report();
