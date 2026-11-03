@@ -1,6 +1,7 @@
 #include "powercommscada/project/PublicationPreparationGate.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QCryptographicHash>
 
 #include "powercommscada/identity/Authorization.h"
 
@@ -28,7 +29,8 @@ PublicationPreparationGate::authorize(
     const integration::forward_::ForwardWelcome &admittedSession,
     const QSet<QString> &admittedCapabilities,
     const QDateTime &nowUtc,
-    PublicationTaskStatus expectedStatus)
+    PublicationTaskStatus expectedStatus,
+    const AuthorizedPublicationSource *retained)
 {
     using Result = persistence::DbResult<AuthorizedPublicationSource>;
     if (!currentSession.succeeded() || !nowUtc.isValid()
@@ -50,20 +52,99 @@ PublicationPreparationGate::authorize(
         && expectedStatus != PublicationTaskStatus::Activating
         && expectedStatus != PublicationTaskStatus::ActualUnknown)
         return Result::failure(conflict(QStringLiteral("PUBLICATION_STATE_INVALID")));
-    const auto loaded = m_tasks.loadCurrentSource(publicationId, expectedStatus);
+    if (m_allowBundleDispatch && (!m_bundleBudget || !m_bundleBudget->valid()))
+        return Result::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("分块发布工作内存预算不可用"),
+            QStringLiteral("PUBLICATION_BUNDLE_BUDGET_UNAVAILABLE"), false});
+    const auto loaded = [&]() -> persistence::DbResult<CurrentPublicationSource> {
+        using SourceResult = persistence::DbResult<CurrentPublicationSource>;
+        if (!retained)
+            return m_allowBundleDispatch
+                ? m_tasks.loadCurrentSourceBounded(publicationId, expectedStatus, *m_bundleBudget)
+                : expectedStatus == PublicationTaskStatus::ActualUnknown
+                    ? (m_bundleBudget
+                        ? m_tasks.loadReconciliationSourceBounded(publicationId, *m_bundleBudget)
+                        : m_tasks.loadCurrentLegacyDispatchSource(publicationId, expectedStatus))
+                    : m_tasks.loadCurrentLegacyDispatchSource(publicationId, expectedStatus);
+        // Reuse is valid only for a previously budgeted bundle. The task row is
+        // reread and its current versions checked atomically against the SQL
+        // source; neither the retained authorization nor the old task status
+        // grants permission for this send.
+        const auto &previous = retained->publication;
+        if (!m_allowBundleDispatch || expectedStatus == PublicationTaskStatus::ActualUnknown
+            || previous.publicationId != publicationId || !previous.runtimeBundle
+            || !m_bundleBudget->owns(previous.runtimeBundle->publicationLease))
+            return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_BUNDLE_REUSE_INVALID")));
+        const auto found = m_tasks.find(publicationId);
+        if (!found) return SourceResult::failure(found.error());
+        if (!found.value())
+            return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_SOURCE_STALE")));
+        const auto &task = *found.value();
+        PublicationBundleStamp stamp;
+        stamp.publicationId = task.publicationId;
+        stamp.taskStatus = expectedStatus;
+        stamp.taskRowVersion = task.rowVersion;
+        stamp.projectRowVersion = previous.projectRowVersion;
+        stamp.sourceRowVersion = previous.revisionRowVersion;
+        stamp.artifactRowVersion = previous.runtimeBundle->rowVersion;
+        stamp.manifestSha256 = task.modelSha256;
+        stamp.planSha256 = previous.runtimeBundle->bundle.manifest.planSha256;
+        const auto checked = m_tasks.verifyBundleStamp(stamp);
+        if (!checked) return SourceResult::failure(checked.error());
+        CurrentPublicationSource source;
+        source.task = task;
+        source.projectRowVersion = previous.projectRowVersion;
+        source.revisionRowVersion = previous.revisionRowVersion;
+        source.runtimeBundle = previous.runtimeBundle;
+        return SourceResult::success(std::move(source));
+    }();
     if (!loaded) return Result::failure(loaded.error());
     const auto &source = loaded.value();
+    if (source.runtimeBundle && !m_allowBundleDispatch
+        && expectedStatus != PublicationTaskStatus::ActualUnknown)
+        return Result::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("分块实时发布尚未开放"),QStringLiteral("PUBLICATION_BUNDLE_NOT_READY"),false});
     const auto &task = source.task;
     const auto &artifact = source.artifact;
-    if (!validatePublicationTask(task) || !validateNodeRuntimeArtifact(artifact)
+    bool validArtifact = false;
+    quint64 artifactVersion = 0;
+    if (source.runtimeBundle) {
+        using namespace PowerComm::ForwardWire;
+        const auto &bundle = *source.runtimeBundle;
+        const auto &manifest = bundle.bundle.manifest;
+        const auto manifestBytes = encodeRuntimeBundleManifest(manifest);
+        const auto planBytes = encodeRuntimePartitionPlan(bundle.plan);
+        validArtifact = ((!m_allowBundleDispatch && !m_bundleBudget)
+                         || (m_bundleBudget && m_bundleBudget->owns(bundle.publicationLease)))
+            && artifact.modelJson.isEmpty()
+            && validateRuntimeBundle(bundle.bundle)
+            && !planBytes.isEmpty() && !manifestBytes.isEmpty()
+            && runtimePartitionPlanDigest(bundle.plan) == manifest.planSha256
+            && bundle.plan.projectId == manifest.projectId
+            && bundle.plan.revisionId == manifest.revisionId
+            && bundle.plan.nodeId == manifest.nodeId
+            && bundle.plan.sourceRowVersion == manifest.sourceRowVersion
+            && manifest.projectId == task.projectId
+            && manifest.revisionId == task.revisionId
+            && manifest.nodeId == task.nodeId
+            && manifest.sourceRowVersion == task.sourceRowVersion
+            && bundle.rowVersion == task.artifactRowVersion
+            && QCryptographicHash::hash(manifestBytes, QCryptographicHash::Sha256).toHex()
+                == task.modelSha256;
+        artifactVersion = bundle.rowVersion;
+    } else {
+        validArtifact = validateNodeRuntimeArtifact(artifact)
+            && task.projectId == artifact.projectId
+            && task.revisionId == artifact.revisionId
+            && task.nodeId == artifact.nodeId
+            && task.sourceRowVersion == artifact.sourceRowVersion
+            && task.artifactRowVersion == artifact.rowVersion
+            && task.modelSha256 == artifact.modelSha256;
+        artifactVersion = artifact.rowVersion;
+    }
+    if (!validatePublicationTask(task) || !validArtifact
         || task.status != expectedStatus
-        || task.projectId != artifact.projectId
-        || task.revisionId != artifact.revisionId
-        || task.nodeId != artifact.nodeId
         || task.sourceRowVersion != source.revisionRowVersion
-        || task.sourceRowVersion != artifact.sourceRowVersion
-        || task.artifactRowVersion != artifact.rowVersion
-        || task.modelSha256 != artifact.modelSha256
         || source.projectRowVersion == 0)
         return Result::failure(conflict(QStringLiteral("PUBLICATION_SOURCE_STALE")));
     if (current.user.userId != task.initiatedBy)
@@ -96,7 +177,17 @@ PublicationPreparationGate::authorize(
     publication.initiatedBy = task.initiatedBy;
     publication.expectedActualRevision = task.expectedActualRevision;
     publication.projectModelJson = source.artifact.modelJson;
+    publication.runtimeBundle = source.runtimeBundle;
     publication.requiredCapabilities.insert(capability);
+    if (source.runtimeBundle) {
+        for (const auto &name : {QStringLiteral("runtimeBundleV1"),
+                                 QStringLiteral("partitionedPointStreamV1")}) {
+            if (!admittedSession.negotiatedCapabilities.contains(name)
+                || !admittedCapabilities.contains(name))
+                return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_BUNDLE_CAPABILITY_MISMATCH")));
+            publication.requiredCapabilities.insert(name);
+        }
+    }
     if (QJsonDocument::fromJson(source.artifact.modelJson).object().contains("iec61850Resources")) {
         for (const auto &name:{QStringLiteral("iec61850ResourcesV1"),QStringLiteral("iec61850DataV1")}) {
             if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
@@ -119,7 +210,7 @@ PublicationPreparationGate::authorize(
     publication.revisionRowVersion = source.revisionRowVersion;
     m_tasks.rememberScopeAuthorization(publicationId, currentSession);
     return Result::success({std::move(publication), current.authorization,
-                            task.status, task.rowVersion, artifact.rowVersion,
+                            task.status, task.rowVersion, artifactVersion,
                             currentSession.evaluatedAtUtc});
 }
 

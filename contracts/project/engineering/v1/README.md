@@ -63,3 +63,51 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 2026-10-16 DWG 增量：原件格式新增 `dwg`，复用既有输入实体与包参与器；新增无持久副作用的授权转换接口，详见 [DWG 转换](DWG转换.md)。
 
 2026-10-16 辅控呈现调整：正式辅控工程预览和运行默认使用设备目录与槽绑定驱动的固定业务页面，既有生成的监视场景及辅控套包保留为图元备选。导入显式设备类别新增 `monitoring/在线监测`，生成基线 `screenKeys` 的类别集合相应兼容扩展；无新增字段或实体。预览只读草稿，运行通过设备 published 响应的 `projectScheme` 选择默认入口，完整包与克隆继续携带原设备/点/工程资料及画面。模块不会根据点名猜测，未知手工设备类别在固定页面归入其他设备。
+
+## 已发布配置分页（2026-11-02）
+
+新增只读 `GET /api/v1/engineering/published/page`，响应见 `published-configuration-page.schema.json`。必填 `projectId/revisionId`；可选 `limit`（1～100，默认50）、`afterPointId`、`channelId`、`equipmentId`、`text`（最多128字符，点ID/点名不区分大小写的字面包含）、`expectedRevisionRowVersion`。游标请求必须携带原页修订行版本；过滤条件共同生效。按稳定 pointId 排序，读取 limit+1 行前探，nextAfterPointId 为最后返回的点ID或 null，不把本页当作完整目录。
+
+读取同一数据库快照中的工程、已发布修订、通道、设备目录、总点数和本页点。上限10万配置点、256通道、既有2MiB设备目录；响应总预算4MiB。设备过滤只使用该修订目录中的实际绑定，未知设备/通道返回不存在，不退回全工程。状态含义随点返回，源值类型保持。拒绝草稿、旧已发布版本和行版本变化，逐请求同一角色绑定授权及最终出站重查与旧接口相同。不读取工程原文件、生成来源或画面正文；不全量装载逻辑点再做分页。
+
+旧 `/published` 快照接口及2000点预算保持兼容。分页能力不改变导入、生成、转发、运行分区预算，不构成10万点采集转发容量验收。
+
+2026-11-02 集控资料暂存增量：`scheme=central` 接受至多80来源、160份点表（每来源32份上限仍在）；其他业务保持16来源/32份。单份2MiB、全部非PDF原件8MiB、PDF总128MiB及原件摘要校验保持，跨来源文件总数由服务端校验。GET setup、POST setup 和附件下载使用独立的输入/版本读取，不装载逻辑点、通道、设备目录或画面；计数来自同一数据库快照。保存仍只变更资料、草稿版本和操作凭证，保持CAS、原件引用、生成基线只读及未知结果核查。自动组态仍限2000行，80来源资料可保存不代表10万点可生成或发布。持久格式与工程包参与器不变。
+
+## 持久分批资料检查（schema47）
+
+- POST `inspection/start?projectId=…`：`schemaVersion:"1",projectId,revisionId,taskId,expectedSetupRowVersion,expectedRevisionRowVersion`。任务ID由客户端生成并保留；相同ID、主体及输入版本可读回，其他复用409。
+- GET `inspection?projectId=…&taskId=…`：返回原任务；仅创建者且当前同条工程角色具备工程导入/结构编辑等原组态权限可读取。
+- POST `inspection/step?projectId=…` 或 `inspection/cancel?projectId=…`：`schemaVersion:"1",projectId,taskId,expectedTaskRowVersion`。step最多检查一份原件；CAS竞争409；未知结果先GET原任务，不自动重提写入。
+- 响应 `{schemaVersion:"1",projectId,task:<inspection-task.schema.json>}`，任务永久明确 `generationEligible:false`。completed仅表示所有文件均检查过，须结合errorCount和每文件complete判断结构问题。检查编码、表头、记录列宽/格式及总行数，不验证104类型/地址/全局来源唯一性，不生成点或发布。多工作表须选择；autoRecognize多表模式本阶段明确拒绝，不悄悄少读工作表。
+- 每工程最多32任务，每任务至多160份报告、每报告20条问题、持久正文512KiB；原件沿现有2MiB/8MiB预算，单次扫描最多11000记录、任务最多100000数据行。持久任务包含版本/摘要绑定和检查结果，不重复存原件或全部行。每步重核当前输入与草稿基线，变更返回409；GET仍可查旧证据。客户端暂停只停止请求下一步，已完成一步保留；服务端无后台自动执行。
+- 新表与三库迁移47同步，FullBackup参与器 `project.engineeringInspections` 保留任务证据；FullProject/克隆不导入旧主体任务，不赋予继续执行资格。新增动作使用既有 `project.import` 等同条绑定权限，不新增权限或现场能力。
+
+
+### 104输入语义检查增量
+
+新建任务可选附带`validation:{profile:"iec104-input-v1",completed:false}`；当前服务新建时总是附带。缺少该字段的历史任务继续按原结构检查执行，不自动升级证据。逐文件检查完后，新任务仍为pending；下一次step执行有界的全输入语义检查，成功提交后validation.completed=true且state=completed。语义阶段为一个可重做的检查步骤，没有持久化全部解析行；中断/未知结果仍核查原号。rowVersion等于报告数+1+（语义完成为1，否则0）+（取消为1，否则0）。
+
+复用组态字段映射/默认值与逻辑点绑定校验，检查稳定来源键、点名、IOA、类型标识与点类型、IP/端口/公共地址/节点格式和通道参数一致性；在当前输入内检查同通道跨文件来源键重复、同物理端点/公共地址/IOA/类型重复以及跨通道重复采集端点。源键不能由IOA或名称推断，来源键最长256字符；不检查节点实际登记/在线、现有草稿冲突、输出映射或现场协议互操作。规范化IP用于比较，不做DNS查询；IPv4映射IPv6按IPv4比较。全输入至多10万行、来源键、输入地址和端点归属索引各至多10万项，索引用SHA256固定长度键，不保留整行；原件预算保持。语义完成不代表无错误，须结合errorCount与complete；generationEligible仍为false。
+
+新任务要求每个采集来源至少有一份点表；非104来源报告不支持，不按104解释。带CP56时标的类型要求明确装置时区。解析期间每256次检查回调或100毫秒重新核查授权，提交和最终出站仍无条件重新授权；未授权解析结果不会提交或返回。
+
+### 解析候选持久暂存与差异分页（schema49）
+
+完成当前版本的零问题104输入检查后，可按[暂存接口约定](staging.md)创建候选任务。正式页面每步最多500行、每页50行，刷新后核查原号续跑。对应契约为[任务](staging-task.schema.json)、[候选行](staged-row.schema.json)与[分页响应](staging-page.schema.json)。状态计数守恒、行号顺序、主体与版本一致性由领域编解码及Repository再次验证；JSON Schema不替代这些约束。
+
+候选始终generationEligible=false；来源移除和冲突不自动执行删除或覆盖。未知结果先查原号。页面清理当前候选后才新建任务，完整任务凭证仍保留；每工程最多4个保留数据任务和32个凭证，清理候选不释放32个凭证预算。
+
+### 候选处理决定与变更计划（2026-11-03）
+
+在既有schema49记录上新增可选[decision](staging-decision.schema.json)与[reviewPlan](staging-review-plan.schema.json)，接口和预算见[审阅契约](review.md)。正式工程页可逐点保留现状、采用来源或申请删除来源已移除点，选择现有设备主归属，并重新核对全局输入及现有引用。默认不删除；计划预检通过不授予生成、发布或控制。含候选工作流的修订不能绕过决定调用旧整体生成接口。
+
+### 分批草稿准备（2026-11-03）
+
+新增 POST `staging/prepare`、可选任务 `preparation` 和行 `prepared`；冻结计划、每批500行、原号核查和完整备份语义见[准备契约](preparation.md)。准备结果不修改工程模型；整套提交和大容量来源基线尚未接通。
+
+### 2026-11-03 整套准备核验
+
+新增 POST `staging/verify` 和任务可选 `verification`，有界重读并核对点策略、摘要、主归属和引用。回执明确未提交，不改变生成或发布权限；见[核验契约](verification.md)。
+
+- [代表装置候选整套提交](commit.md)：2000候选行预算、原任务核查与原子草稿写入。

@@ -42,6 +42,15 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
   };
 }
+export function setupInputLimits(scheme){return {sources:scheme==='central'?80:16,files:scheme==='central'?160:32,filesPerSource:32,rawBytes:8*1024*1024};}
+export function validateSetupFiles(data){
+  const limits=setupInputLimits(data.scheme);
+  if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；同一通道可以添加多份点表。`);
+  if(data.sources.some(s=>s.files.length>limits.filesPerSource))throw Error('每个通道最多 32 份点表。');
+  const all=[...data.drawings,...data.sources.flatMap(s=>s.files)];
+  const total=all.filter(f=>f.format!=='pdf').reduce((n,f)=>n+(f.contentBase64?f.contentBase64.length*3/4-(f.contentBase64.endsWith('==')?2:f.contentBase64.endsWith('=')?1:0):f.size||0),0);
+  if(total>limits.rawBytes)throw Error('全部非 PDF 原始文件合计不得超过 8 MiB。');
+}
 export function emptySetup(projectId,scheme='auxiliary'){return {schemaVersion:1,projectId,scheme,sources:[],drawings:[],resolutions:{}};}
 export function newSource(){return {channelId:'channel-'+crypto.randomUUID(),name:'采集通道',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'',port:0,commonAddress:0,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[]};}
 export async function readSetupFile(file, drawing=false,{cadReaderFactory=createCadWorkerClient,convertDwg,uploadPdf,fileId='file-'+crypto.randomUUID()}={}) {

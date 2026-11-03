@@ -67,6 +67,9 @@ private:
     std::unique_ptr<ForwardPublicationDispatch> m_dispatch;
     std::unique_ptr<ForwardPublicationResultRecorder> m_recorder;
     project::PublicationTask m_reserved;
+    // A bundle reservation is held throughout one task, while every phase
+    // obtains a fresh session and rechecks the current SQL version stamp.
+    std::optional<project::AuthorizedPublicationSource> m_retainedBundle;
     QString m_publicationId;
     QString m_rawSessionToken;
     Phase m_phase = Phase::Idle;

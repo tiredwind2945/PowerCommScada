@@ -3,6 +3,7 @@
 #include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/realtime/PointPartitionStore.h"
+#include "powercommscada/realtime/PartitionedPointStore.h"
 #include "powercommscada/transport/HttpTypes.h"
 
 #include <QFuture>
@@ -25,6 +26,9 @@ public:
     void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     using SnapshotReader = std::function<realtime::PointPartitionView(
         QStringView nodeId, QStringView projectId)>;
+    using PartitionedReader = std::function<std::optional<std::shared_ptr<realtime::PartitionedPointStore>>(
+        QStringView nodeId, QStringView projectId)>;
+    void setPartitionedReader(PartitionedReader reader) { m_partitionedReader = std::move(reader); }
 
     RealtimePointHttpApi(identity::BoundedAuthenticationWorker &worker,
                          SnapshotReader reader, QObject *parent = nullptr);
@@ -34,6 +38,7 @@ private:
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;
+    PartitionedReader m_partitionedReader;
 };
 
 }  // namespace powercommscada::app

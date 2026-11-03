@@ -1,4 +1,5 @@
-import React, { useId } from 'react';
+import {collectorDetailIds} from './collector.mjs';
+import React, { useId, memo } from 'react';
 import {CadBackgroundSvg} from './CadBackgroundSvg.jsx';
 import {StationGraphic} from './StationGraphic.jsx';
 import {stationSymbolMap} from './station/catalog.mjs';
@@ -26,7 +27,7 @@ const handleLocation = (box, handle) => ({
 const handleCursor = {nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
   n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'};
 
-export function ElementGraphic({element: e, reading, resource, compact = false, showTerminals = false, readings = {}, paintId}) {
+export function ElementGraphic({element: e, reading, resource, compact = false, dense = false, showTerminals = false, readings = {}, paintId}) {
   const state = e.binding ? displayState(e, reading?.state, reading?.confirmed ?? false) : null;
   const color = state?.color || e.stroke;
   const w = e.width, h = e.height;
@@ -49,7 +50,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   const mappedContact = ['open', 'closed'].includes(configuredContact) ? configuredContact
     : configuredContact === 'earthed' && ['earthingSwitch', 'drawiconEarthSwitch', 'isoEarthingSwitch'].includes(e.kind) ? 'closed' : 'unknown';
   const contactState = compact && isometricSymbolMap.has(e.kind) ? 'static' : stationSymbol?.contact ? stationContactState(e, compact ? undefined : reading)
-    : configuredContact ? mappedContact : !e.binding ? 'static' : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
+    : configuredContact ? mappedContact : !e.binding ? (e.bindingSlot ? 'unknown' : 'static') : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
     : ['true', 'on', '1', 'closed'].includes(contactKey) ? 'closed'
       : ['false', 'off', '0', 'open'].includes(contactKey) ? 'open' : 'unknown';
   const contactShape = {...shape, stroke: contactState === 'unknown' ? '#64748b' : color, fill: 'none'};
@@ -249,7 +250,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     </linearGradient></defs>}
     {badgeLayout && !stationSymbol ? <g transform={`translate(0 ${badgeLayout.header}) scale(${Math.min(badgeLayout.bodyWidth / w, badgeLayout.bodyHeight / h)})`}>{graphic}</g> : graphic}
     {showBadges && <EquipmentBadges element={e} reading={reading} readings={readings} statuses={statuses} />}
-    {!compact && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
+    {!compact && !dense && e.binding && !monitoringSymbolMap.has(e.kind) && !['value', 'text', 'bar', 'gauge', 'trend'].includes(e.kind) && <>
       <text x={w / 2} y={h + 18} textAnchor="middle" fill={captionColor} fontSize="12" fontWeight="500">{captionText}</text>
       {state?.status !== 'current' && <text x={w / 2} y={h + 33} textAnchor="middle" fill="#64748b" fontSize="10">{statusLabel(state?.status)}</text>}
     </>}
@@ -260,9 +261,12 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
   </g>;
 }
 
-export function SceneSvg({scene, readings = {}, selection = [], showGrid = false, onElementPointer,isElementInteractive,
+const MemoElementGraphic = memo(ElementGraphic, (a,b)=>a.element===b.element&&a.reading===b.reading&&a.resource===b.resource&&a.compact===b.compact&&a.dense===b.dense&&a.showTerminals===b.showTerminals&&a.paintId===b.paintId&&(!a.element.statusBindings||Object.values(a.element.statusBindings).every(binding=>a.readings?.[JSON.stringify([binding.nodeId,binding.pointId])]===b.readings?.[JSON.stringify([binding.nodeId,binding.pointId])])));
+
+export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId = '', showGrid = false, onElementPointer,isElementInteractive,
   onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false}) {
   const gridId = useId().replaceAll(':', '');
+  const detailIds=collectorDetailIds(scene);
   const selected = new Set(selectedElementIds(scene, selection));
   const selectedBounds = selectionBounds(scene, selection);
   const zoomScale = Math.max(.05, zoom);
@@ -282,12 +286,12 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
     <rect width={scene.width} height={scene.height} fill={scene.background} />
     <CadBackgroundSvg background={scene.cadBackground}/>
     {showGrid && <rect width={scene.width} height={scene.height} fill={`url(#${gridId})`} />}
-    {scene.elements.filter(e => !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
+    {scene.elements.filter(e => !detailIds.has(e.id) && !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
       .sort((a, b) => a.layer - b.layer).map(e => {
       const box = elementBounds(e);
       const acceptsInteraction = !isElementInteractive || isElementInteractive(e);
       const actionable = acceptsInteraction && Boolean(onElementPointer || (onElementActivate && (isElementInteractive || e.linkScreenId)));
-      return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} className={selected.has(e.id) ? 'sc-element sc-element-selected' : 'sc-element'}
+      return <g key={e.id} data-element-id={e.id} data-element-kind={e.kind} className={selected.has(e.id) || highlightGroupId && e.groupId === highlightGroupId ? 'sc-element sc-element-selected' : 'sc-element'}
         tabIndex={actionable ? 0 : undefined} role={actionable ? 'button' : undefined}
         aria-label={`${labels[e.kind]}${e.text ? ` ${e.text}` : ''}${e.binding ? `，逻辑点 ${e.binding.pointId}` : ''}${e.linkScreenId ? '，打开关联画面' : onElementPointer ? '，选择图元' : ''}`}
         aria-pressed={onResizePointer ? selected.has(e.id) : undefined}
@@ -298,7 +302,7 @@ export function SceneSvg({scene, readings = {}, selection = [], showGrid = false
         {/* Wires use their real bounds; a narrow line remains easy to select at any zoom. */}
         <rect x={box.left - (e.kind === 'wire' ? 4 / zoomScale : 0)} y={box.top - (e.kind === 'wire' ? 4 / zoomScale : 0)}
           width={Math.max(1, box.width) + (e.kind === 'wire' ? 8 / zoomScale : 0)} height={Math.max(1, box.height) + (e.kind === 'wire' ? 8 / zoomScale : 0)} fill="transparent" />
-        <ElementGraphic element={e} paintId={`${gridId}-surface-${e.id}`} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
+        <MemoElementGraphic dense={!!scene.collector} element={e} paintId={`${gridId}-surface-${e.id}`} readings={readings} reading={readings[JSON.stringify([e.binding?.nodeId, e.binding?.pointId])]}
           resource={scene.resources.find(r => r.id === e.resourceId)} showTerminals={showTerminals} />
       </g>;
     })}

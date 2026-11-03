@@ -354,6 +354,9 @@ test('64-bit and decimal display never coerces exact values through floating poi
   assert.equal(displayState(element, current({kind: 'float64', value: 1.2345})).text, '1.23 A');
   assert.equal(displayState(element, current({kind: 'enumeration', code: '0042'})).text, '0042 A');
   assert.equal(displayState(element, current({kind: 'uint64', value: '-1'})).status, 'unknown');
+  const single = {...element, binding: binding({unit: '', states: [{value:'true',label:'合',color:'#ff0000'}]})};
+  assert.equal(displayState(single, current({kind:'singlePoint',value:true})).text, '1');
+  assert.equal(displayState(single, current({kind:'singlePoint',value:false})).text, '0');
 });
 
 test('quality and stale availability override healthy state colors while retaining exact time and last value', () => {

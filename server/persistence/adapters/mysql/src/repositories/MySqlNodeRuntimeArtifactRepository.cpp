@@ -195,6 +195,10 @@ MySqlNodeRuntimeArtifactRepository::saveFromDraft(
             QStringLiteral("节点工件来源草稿已变化或不可编辑"),
             QStringLiteral("NODE_ARTIFACT_SOURCE_CONFLICT")));
     revision.finish();
+    QSqlQuery bundles(m_impl->database);
+    bundles.prepare("SELECT node_id FROM project_runtime_bundles WHERE revision_id=? LIMIT 1");bundles.addBindValue(model.revisionId);
+    if(!bundles.exec())return fail(sqlError("无法核对分块工件",bundles.lastError(),"NODE_ARTIFACT_BUNDLE_READ"));
+    if(bundles.next())return fail(error(DbErrorCode::Conflict,"修订已有分块工件，不可混用旧格式","NODE_ARTIFACT_MIXED_FORMATS"));bundles.finish();
     const auto equipment = validateEquipmentReferences(m_impl->database, model.projectId, model.revisionId);
     if (!equipment) return fail(equipment.error());
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,

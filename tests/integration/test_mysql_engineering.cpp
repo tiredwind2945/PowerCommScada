@@ -1,3 +1,5 @@
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "../support/central_engineering_input.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
@@ -10,6 +12,10 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QTest>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QElapsedTimer>
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
@@ -112,8 +118,8 @@ private slots:
             if(participant==u"project.engineeringOperations")++receipts;
             return true;
         });
-        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(46));QCOMPARE(captured.value().tableCounts.size(),81);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
-        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(46,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),project::productionPackageParticipantDescriptors().size());
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QCOMPARE(captured.value().sourceSchemaVersion,quint64(52));QCOMPARE(captured.value().tableCounts.size(),94);QCOMPARE(setups,quint64(1));QCOMPARE(receipts,quint64(3));
+        PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(captured.value().sourceSchemaVersion,true,&catalog,&catalogError),qPrintable(catalogError));QCOMPARE(catalog.participants.size(),project::productionPackageParticipantDescriptors().size());
 
     }
     void manualScreenCollisionResolutionPersists_data() {
@@ -198,6 +204,255 @@ private slots:
             const auto repeated=structureOnly?planAuxiliaryStructure(readback.value(),{}):planEngineeringSetup(readback.value(),{"node-1"});QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(QJsonDocument(repeated.report).toJson())));
             QVERIFY(repository->generate(readback.value(),repeated,context(suffix+"-regenerate")));
         }
+    }
+    void durableInspectionResumesWithoutMutatingDraftAndIsCaptured() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="inspection-project";p.name="Inspection fixture";QVERIFY(projects.value()->create(p));
+        auto repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);QVERIFY(repo.value()->initialize(p.projectId,u"inspection-revision",1,p.name,u"central",context("inspection-init")));
+        auto input=repo.value()->inputState(p.projectId,u"inspection-revision");QVERIFY(input);
+        const auto raw=QJsonDocument(test::centralEngineeringInput(p.projectId)).toJson(QJsonDocument::Compact);
+        QVERIFY(repo.value()->save(input.value(),input.value().setup.rowVersion,raw,context("inspection-input")));input=repo.value()->inputState(p.projectId,u"inspection-revision");QVERIFY(input);
+        auto task=repo.value()->startInspection(input.value(),context("inspection-task"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));
+        auto replay=repo.value()->startInspection(input.value(),context("inspection-task"));QVERIFY(replay);QCOMPARE(replay.value().rowVersion,task.value().rowVersion);
+        auto wrong=context("inspection-task");wrong.actorUserId="another-actor";auto denied=repo.value()->stepInspection(p.projectId,u"inspection-task",1,false,wrong);QVERIFY(!denied);QCOMPARE(denied.error().code,DbErrorCode::PermissionDenied);
+        for(int i=0;i<80;++i){
+            const auto old=task.value().rowVersion;
+            task=repo.value()->stepInspection(p.projectId,u"inspection-task",old,false,context("inspection-task"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));
+            if(i==39){repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);auto read=repo.value()->inspection(p.projectId,u"inspection-task");QVERIFY(read);QVERIFY(read.value());QCOMPARE(read.value()->reports.size(),40);
+                auto stale=repo.value()->stepInspection(p.projectId,u"inspection-task",old,false,context("inspection-task"));QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);}
+        }
+        QCOMPARE(task.value().state,QString("pending"));QVERIFY(!task.value().semanticCompleted);
+        repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);
+        auto interrupted=context("inspection-task");int semanticChecks=0;interrupted.authorize=[&]{return ++semanticChecks<3;};
+        auto interruptedResult=repo.value()->stepInspection(p.projectId,u"inspection-task",task.value().rowVersion,false,interrupted);QVERIFY(!interruptedResult);
+        auto checkpoint=repo.value()->inspection(p.projectId,u"inspection-task");QVERIFY(checkpoint);QVERIFY(checkpoint.value());QCOMPARE(checkpoint.value()->rowVersion,quint64(81));QVERIFY(!checkpoint.value()->semanticCompleted);
+        auto semanticContext=context("inspection-task");semanticChecks=0;semanticContext.authorize=[&]{++semanticChecks;return true;};
+        task=repo.value()->stepInspection(p.projectId,u"inspection-task",task.value().rowVersion,false,semanticContext);QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));
+        QVERIFY(semanticChecks>1);QVERIFY(semanticChecks<10000);
+        QCOMPARE(task.value().state,QString("completed"));QVERIFY(task.value().semanticCompleted);QCOMPARE(task.value().rowVersion,quint64(82));
+        QCOMPARE(engineeringInspectionJson(task.value())["errorCount"].toInt(),0);QCOMPARE(engineeringInspectionJson(task.value())["rowCount"].toInt(),100000);
+        auto staged=repo.value()->startStaging(p.projectId,u"inspection-task",context("staging-task"));QVERIFY2(staged,staged?"":qPrintable(staged.error().diagnosticCode+":"+staged.error().userMessage));
+        auto invalidOwner=context("staging-task");invalidOwner.actorUserId="another-actor";
+        QVERIFY(!repo.value()->stepStaging(p.projectId,u"staging-task",1,u"step",invalidOwner));
+        auto revokedStage=context("staging-task");int stageChecks=0;revokedStage.authorize=[&]{return ++stageChecks<3;};
+        QVERIFY(!repo.value()->stepStaging(p.projectId,u"staging-task",1,u"step",revokedStage));
+        auto checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QCOMPARE(checkpointStage.value()->rowCount,0);
+        int stageSteps=0;QElapsedTimer stageClock;stageClock.start();
+        while(staged.value().state!="completed"){
+            QVERIFY(++stageSteps<300);const auto old=staged.value().rowVersion;
+            staged=repo.value()->stepStaging(p.projectId,u"staging-task",old,u"step",context("staging-task"));QVERIFY2(staged,staged?"":qPrintable(staged.error().diagnosticCode+":"+staged.error().userMessage));
+            if(stageSteps==2){repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QCOMPARE(checkpointStage.value()->fileIndex,0);QCOMPARE(checkpointStage.value()->rowCount,1000);QCOMPARE(checkpointStage.value()->afterSourceRow,1001);
+                QVERIFY(!repo.value()->stepStaging(p.projectId,u"staging-task",old,u"step",context("staging-task")));}
+        }
+        qInfo()<<"100k staging elapsed ms"<<stageClock.elapsed()<<"steps"<<stageSteps;
+        QCOMPARE(staged.value().rowCount,100000);QCOMPARE(staged.value().counts["added"].toInt(),100000);
+        EngineeringStagingPageQuery decisionPage;decisionPage.expectedVersion=staged.value().rowVersion;decisionPage.limit=1;auto chosen=repo.value()->stagingPage(p.projectId,u"staging-task",decisionPage);QVERIFY(chosen);staged=repo.value()->decideStaging(p.projectId,u"staging-task",staged.value().rowVersion,chosen.value().rows[0].toObject()["pointId"].toString(),u"use_source",{},context("staging-task"));QVERIFY(staged);
+        QElapsedTimer reviewClock;reviewClock.start();staged=repo.value()->reviewStaging(p.projectId,u"staging-task",staged.value().rowVersion,context("staging-task"));QVERIFY2(staged,staged?"":qPrintable(staged.error().diagnosticCode+":"+staged.error().userMessage));qInfo()<<"100k review elapsed ms"<<reviewClock.elapsed();QCOMPARE(staged.value().reviewPlan["pointCount"].toInt(),100000);QCOMPARE(staged.value().reviewPlan["readyForGeneration"],QJsonValue(true));QCOMPARE(staged.value().reviewPlan["generationEligible"],QJsonValue(false));
+        repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QCOMPARE(checkpointStage.value()->reviewPlan,staged.value().reviewPlan);
+        const auto beforePrepare=staged.value().rowVersion;
+        auto deniedPrepare=context("staging-task");deniedPrepare.actorUserId="another-actor";QVERIFY(!repo.value()->prepareStaging(p.projectId,u"staging-task",beforePrepare,deniedPrepare));
+        int prepareChecks=0;auto revokedPrepare=context("staging-task");revokedPrepare.authorize=[&]{return ++prepareChecks<4;};auto prepareDenied=repo.value()->prepareStaging(p.projectId,u"staging-task",beforePrepare,revokedPrepare);QVERIFY(!prepareDenied);QCOMPARE(prepareDenied.error().code,DbErrorCode::PermissionDenied);
+        checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QCOMPARE(checkpointStage.value()->rowVersion,beforePrepare);QVERIFY(checkpointStage.value()->preparation.isEmpty());
+        QElapsedTimer prepareClock;prepareClock.start();int prepareSteps=0;
+        do{const auto old=staged.value().rowVersion;staged=repo.value()->prepareStaging(p.projectId,u"staging-task",old,context("staging-task"));QVERIFY2(staged,staged?"":qPrintable(staged.error().diagnosticCode+":"+staged.error().userMessage));++prepareSteps;QCOMPARE(staged.value().preparation["afterRow"].toInt(),qMin(prepareSteps*500,100000));
+            if(prepareSteps==1){QVERIFY(!repo.value()->prepareStaging(p.projectId,u"staging-task",old,context("staging-task")));QVERIFY(!repo.value()->reviewStaging(p.projectId,u"staging-task",staged.value().rowVersion,context("staging-task")));QVERIFY(!repo.value()->decideStaging(p.projectId,u"staging-task",staged.value().rowVersion,chosen.value().rows[0].toObject()["pointId"].toString(),u"keep_current",{},context("staging-task")));repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QCOMPARE(checkpointStage.value()->preparation,staged.value().preparation);}
+        }while(staged.value().preparation["state"]=="preparing");
+        QCOMPARE(prepareSteps,200);QCOMPARE(staged.value().preparation["pointCount"].toInt(),100000);QCOMPARE(staged.value().preparation["sourceSha256"],staged.value().reviewPlan["contentSha256"]);qInfo()<<"100k preparation steps"<<prepareSteps<<"elapsed ms"<<prepareClock.elapsed();QVERIFY(!repo.value()->prepareStaging(p.projectId,u"staging-task",staged.value().rowVersion,context("staging-task")));
+        auto stagedReplay=repo.value()->startStaging(p.projectId,u"inspection-task",context("staging-task"));QVERIFY(stagedReplay);QCOMPARE(stagedReplay.value().rowVersion,staged.value().rowVersion);
+        const auto beforeVerify=staged.value().rowVersion;auto revokedVerify=context("staging-task");int verifyChecks=0;revokedVerify.authorize=[&]{return ++verifyChecks<30;};auto deniedVerify=repo.value()->verifyStaging(p.projectId,u"staging-task",beforeVerify,revokedVerify);QVERIFY(!deniedVerify);QCOMPARE(deniedVerify.error().code,DbErrorCode::PermissionDenied);auto originalVerify=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(originalVerify&&originalVerify.value());QCOMPARE(originalVerify.value()->rowVersion,beforeVerify);QVERIFY(originalVerify.value()->verification.isEmpty());
+        QElapsedTimer verifyClock;verifyClock.start();staged=repo.value()->verifyStaging(p.projectId,u"staging-task",beforeVerify,context("staging-task"));QVERIFY2(staged,staged?"":qPrintable(staged.error().diagnosticCode));QCOMPARE(staged.value().verification["pointCount"].toInt(),100000);QCOMPARE(staged.value().verification["draftCommitted"],QJsonValue(false));qInfo()<<"100k whole preparation verification elapsed ms"<<verifyClock.elapsed();auto overBudgetCommit=repo.value()->commitStaging(p.projectId,u"staging-task",staged.value().rowVersion,context("staging-task"));QVERIFY(!overBudgetCommit);QCOMPARE(overBudgetCommit.error().diagnosticCode,QString("ENGINEERING_COMMIT_BUDGET_OR_VERIFICATION"));QVERIFY(!repo.value()->verifyStaging(p.projectId,u"staging-task",beforeVerify,context("staging-task")));repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);originalVerify=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(originalVerify&&originalVerify.value());QCOMPARE(originalVerify.value()->verification,staged.value().verification);
+        EngineeringStagingPageQuery filter;filter.expectedVersion=staged.value().rowVersion;filter.limit=100;
+        auto page=repo.value()->stagingPage(p.projectId,u"staging-task",filter);QVERIFY2(page,page?"":qPrintable(page.error().diagnosticCode));QCOMPARE(page.value().total,100000);QCOMPARE(page.value().rows.size(),100);QCOMPARE(page.value().nextAfterRow,100);QVERIFY(page.value().rows[0].toObject().contains("prepared"));
+        const auto firstId=page.value().rows[0].toObject()["pointId"].toString();filter.afterRow=99900;page=repo.value()->stagingPage(p.projectId,u"staging-task",filter);QVERIFY(page);QCOMPARE(page.value().rows.size(),100);QCOMPARE(page.value().nextAfterRow,0);
+        filter.afterRow=0;filter.text="Signal 1249";filter.status="added";filter.limit=17;QSet<QString> found;
+        do{page=repo.value()->stagingPage(p.projectId,u"staging-task",filter);QVERIFY(page);QCOMPARE(page.value().total,80);for(const auto &v:page.value().rows){const auto id=v.toObject()["pointId"].toString();QVERIFY(!found.contains(id));found.insert(id);}filter.afterRow=page.value().nextAfterRow;}while(filter.afterRow);QCOMPARE(found.size(),80);
+        auto partial=repo.value()->startStaging(p.projectId,u"inspection-task",context("staging-partial"));QVERIFY(partial);
+        partial=repo.value()->stepStaging(p.projectId,u"staging-partial",partial.value().rowVersion,u"step",context("staging-partial"));QVERIFY(partial);
+        partial=repo.value()->stepStaging(p.projectId,u"staging-partial",partial.value().rowVersion,u"cancel",context("staging-partial"));QVERIFY(partial);QCOMPARE(partial.value().rowCount,500);
+        EngineeringStagingPageQuery partialQuery;partialQuery.expectedVersion=partial.value().rowVersion;
+        auto partialPage=repo.value()->stagingPage(p.projectId,u"staging-partial",partialQuery);QVERIFY(partialPage);QCOMPARE(partialPage.value().rows[0].toObject()["pointId"].toString(),firstId);
+        partial=repo.value()->stepStaging(p.projectId,u"staging-partial",partial.value().rowVersion,u"purge",context("staging-partial"));QVERIFY(partial);QCOMPARE(partial.value().state,QString("purged"));QCOMPARE(partial.value().rowCount,0);
+        auto unchanged=repo.value()->inputState(p.projectId,u"inspection-revision");QVERIFY(unchanged);QCOMPARE(unchanged.value().revision.rowVersion,input.value().revision.rowVersion);QCOMPARE(unchanged.value().pointCount,0);QVERIFY(unchanged.value().project.activeRevisionId.isEmpty());
+        auto pending=repo.value()->startInspection(input.value(),context("inspection-stale-task"));QVERIFY(pending);
+        auto revoked=context("inspection-stale-task");int checks=0;revoked.authorize=[&]{return ++checks<3;};
+        auto refused=repo.value()->stepInspection(p.projectId,u"inspection-stale-task",1,false,revoked);QVERIFY(!refused);QCOMPARE(refused.error().code,DbErrorCode::PermissionDenied);
+        auto retained=repo.value()->inspection(p.projectId,u"inspection-stale-task");QVERIFY(retained);QVERIFY(retained.value());QCOMPARE(retained.value()->reports.size(),0);
+        QVERIFY(repo.value()->save(input.value(),input.value().setup.rowVersion,raw,context("inspection-resave")));
+        QVERIFY(!repo.value()->stagingPage(p.projectId,u"staging-task",filter));
+        checkpointStage=repo.value()->staging(p.projectId,u"staging-task");QVERIFY(checkpointStage&&checkpointStage.value());QVERIFY(!checkpointStage.value()->reviewPlan.isEmpty());QCOMPARE(checkpointStage.value()->preparation["state"],QJsonValue("completed"));QVERIFY(!repo.value()->prepareStaging(p.projectId,u"staging-task",checkpointStage.value()->rowVersion,context("staging-task")));
+        refused=repo.value()->stepInspection(p.projectId,u"inspection-stale-task",1,false,context("inspection-stale-task"));QVERIFY(!refused);QCOMPARE(refused.error().code,DbErrorCode::Conflict);
+        auto cancelled=repo.value()->stepInspection(p.projectId,u"inspection-stale-task",1,true,context("inspection-stale-task"));QVERIFY(cancelled);QCOMPARE(cancelled.value().state,QString("cancelled"));
+        auto captureRepo=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(captureRepo);int capturedTasks=0,capturedRows=0,capturedStaging=0;project::PackageParticipantRegistry registry;QVERIFY(registerProductionPackageParticipants(&registry));PackageRecoveryCatalogProjector projector(registry),missingRowProjector(registry);
+        auto capture=captureRepo.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *error){if(participant==u"project.engineeringStagedRows")++capturedRows;if(!(participant==u"project.engineeringStagedRows"&&capturedRows==1)&&!missingRowProjector.appendValidatedRecord(participant,bytes,error))return false;if(participant==u"project.engineeringStagingTasks")++capturedStaging;if(participant==u"project.engineeringInspections"){++capturedTasks;std::optional<EngineeringInspectionTask> t;if(!EngineeringInspectionPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,&t,error)||!t)return false;}return projector.appendValidatedRecord(participant,bytes,error);});
+        QVERIFY2(capture,capture?"":qPrintable(capture.error().diagnosticCode));QCOMPARE(capturedTasks,2);QCOMPARE(capturedRows,100000);QCOMPARE(capturedStaging,2);PackageRecoveryCatalog catalog;QString error;QVERIFY2(projector.finish(capture.value().sourceSchemaVersion,true,&catalog,&error),qPrintable(error));QVERIFY(!missingRowProjector.finish(49,true,&catalog,&error));QCOMPARE(error,QString("RECOVERY_STAGING_ROWS_MISSING"));
+    }
+    void stagedFirstDraftCommitsTwoStations() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="staged-first-project";p.name="Two station first commit";QVERIFY(projects.value()->create(p));auto repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);QVERIFY(repo.value()->initialize(p.projectId,u"staged-first-draft",1,p.name,u"central",context("first-init")));
+        auto input=test::centralEngineeringInput(p.projectId,2);auto all=input["sources"].toArray();input["sources"]=QJsonArray{all[0],all[40]};auto state=repo.value()->inputState(p.projectId,u"staged-first-draft");QVERIFY(state);QVERIFY(repo.value()->save(state.value(),state.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("first-input")));state=repo.value()->inputState(p.projectId,u"staged-first-draft");QVERIFY(state);
+        auto inspect=repo.value()->startInspection(state.value(),context("first-inspection"));QVERIFY(inspect);for(int i=0;i<3;++i){inspect=repo.value()->stepInspection(p.projectId,u"first-inspection",inspect.value().rowVersion,false,context("first-inspection"));QVERIFY(inspect);}
+        auto t=repo.value()->startStaging(p.projectId,u"first-inspection",context("first-stage"));QVERIFY(t);for(int i=0;i<3;++i){t=repo.value()->stepStaging(p.projectId,u"first-stage",t.value().rowVersion,u"step",context("first-stage"));QVERIFY(t);}
+        t=repo.value()->reviewStaging(p.projectId,u"first-stage",t.value().rowVersion,context("first-stage"));QVERIFY(t);QVERIFY(t.value().reviewPlan["readyForGeneration"].toBool());
+        t=repo.value()->prepareStaging(p.projectId,u"first-stage",t.value().rowVersion,context("first-stage"));QVERIFY(t);t=repo.value()->verifyStaging(p.projectId,u"first-stage",t.value().rowVersion,context("first-stage"));QVERIFY(t);
+        t=repo.value()->commitStaging(p.projectId,u"first-stage",t.value().rowVersion,context("first-stage"));QVERIFY2(t,t?"":qPrintable(t.error().diagnosticCode+":"+t.error().userMessage));
+        auto draft=repo.value()->snapshot(p.projectId,u"staged-first-draft");QVERIFY(draft);QCOMPARE(draft.value().points.size(),4);QCOMPARE(draft.value().channels.size(),2);for(const auto &channel:draft.value().channels)QVERIFY(channel.enabled);equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(draft.value().directory.directoryJson,&directory));QCOMPARE(directory.stations.size(),2);QCOMPARE(directory.equipment.size(),2);QVERIFY(draft.value().project.activeRevisionId.isEmpty());
+        auto captureRepo=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(captureRepo);bool capturedCommit=false;auto capture=captureRepo.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString*){if(participant==u"project.engineeringStagingTasks"){EngineeringStagingTask task;if(!decodeEngineeringStaging(bytes,&task))return false;capturedCommit|=task.projectId==p.projectId&&!task.commit.isEmpty();}return validateProductionPackagePayload(participant,bytes);});QVERIFY2(capture,capture?"":qPrintable(capture.error().diagnosticCode));QVERIFY(capturedCommit);
+    }
+    void stagingDiffReadsExistingDraftAndPreservesManualAndRemovedPoints() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project project;project.projectId="staging-diff-project";project.name="Difference fixture";QVERIFY(projects.value()->create(project));
+        auto repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);QVERIFY(repo.value()->initialize(project.projectId,u"staging-diff-revision",1,project.name,u"central",context("diff-init")));
+        auto input=QJsonDocument::fromJson(inputs(project.projectId)).object();input["scheme"]="central";input["drawings"]=QJsonArray{};
+        auto replace=[&](const QByteArray &csv){auto source=input["sources"].toArray()[0].toObject();auto file=source["files"].toArray()[0].toObject();file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());source["files"]=QJsonArray{file};input["sources"]=QJsonArray{source};};
+        const QByteArray header="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,category\n";
+        replace(header+"a,A,analog,100,13,C,env,environment\nb,B,analog,101,13,C,env,environment\nc,C,analog,102,13,C,env,environment\nd,D,analog,103,13,C,env,environment\ne,E,analog,104,13,C,env,environment\n");
+        auto state=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(state);QVERIFY(repo.value()->save(state.value(),state.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("diff-save")));
+        state=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(state);auto plan=planEngineeringSetup(state.value(),{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));const auto originalPlan=plan;QVERIFY(repo.value()->generate(state.value(),plan,context("diff-generate")));
+        auto points=MySqlLogicalPointRepository::connect(config,{});QVERIFY(points);
+        for(const auto name:{"B","C"}){state=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(state);auto found=std::find_if(state.value().points.begin(),state.value().points.end(),[&](const auto &point){return point.name==name;});QVERIFY(found!=state.value().points.end());auto point=*found;point.name+=" manual";QVERIFY(points.value()->updateInDraft(point,state.value().revision.rowVersion,point.rowVersion));}
+        state=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(state);input=QJsonDocument::fromJson(state.value().setup.setupJson).object();
+        replace(header+"a,A,analog,100,13,C,env,environment\nb,B,analog,101,13,C,env,environment\nc,C source,analog,102,13,C,env,environment\nd,D source,analog,103,13,C,env,environment\nf,F,analog,105,13,C,env,environment\n");
+        QVERIFY(repo.value()->save(state.value(),state.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("diff-resave")));
+        auto saved=repo.value()->inputState(project.projectId,u"staging-diff-revision");QVERIFY(saved);auto inspect=repo.value()->startInspection(saved.value(),context("diff-inspect"));QVERIFY(inspect);
+        for(int i=0;i<2;++i){inspect=repo.value()->stepInspection(project.projectId,u"diff-inspect",inspect.value().rowVersion,false,context("diff-inspect"));QVERIFY(inspect);}QCOMPARE(engineeringInspectionJson(inspect.value())["errorCount"].toInt(),0);
+        auto task=repo.value()->startStaging(project.projectId,u"diff-inspect",context("diff-stage"));QVERIFY(task);
+        for(int i=0;i<2;++i){task=repo.value()->stepStaging(project.projectId,u"diff-stage",task.value().rowVersion,u"step",context("diff-stage"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));}
+        QCOMPARE(task.value().state,QString("completed"));QCOMPARE(task.value().rowCount,6);QCOMPARE(task.value().counts,QJsonObject({{"added",1},{"modified",1},{"unchanged",2},{"conflict",1},{"source_removed",1}}));
+        EngineeringStagingPageQuery q;q.expectedVersion=task.value().rowVersion;auto page=repo.value()->stagingPage(project.projectId,u"diff-stage",q);QVERIFY(page);QSet<QString> reasons;for(const auto &v:page.value().rows)reasons.insert(v.toObject()["reason"].toString());QCOMPARE(reasons,QSet<QString>({"NEW","SAME","SOURCE_CHANGED","MANUAL_PRESERVED","BOTH_CHANGED","SOURCE_REMOVED"}));
+        QMap<QString,QString> ids;for(const auto &v:page.value().rows)ids[v.toObject()["reason"].toString()]=v.toObject()["pointId"].toString();
+        auto owners=repo.value()->stagingOwners(project.projectId,u"diff-stage",task.value().rowVersion);QVERIFY(owners);QVERIFY(!owners.value().isEmpty());
+        auto review=[&](){return repo.value()->reviewStaging(project.projectId,u"diff-stage",task.value().rowVersion,context("diff-stage"));};
+        task=review();QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QVERIFY(!task.value().reviewPlan["readyForGeneration"].toBool());QCOMPARE(task.value().reviewPlan["counts"].toObject()["unresolved"].toInt(),1);
+        const auto before=task.value().rowVersion;auto revoked=context("diff-stage");revoked.authorize=[] {return false;};QVERIFY(!repo.value()->decideStaging(project.projectId,u"diff-stage",before,ids["BOTH_CHANGED"],u"keep_current",{},revoked));
+        auto wrong=context("diff-stage");wrong.actorUserId="other";QVERIFY(!repo.value()->reviewStaging(project.projectId,u"diff-stage",before,wrong));
+        QVERIFY(!repo.value()->decideStaging(project.projectId,u"diff-stage",before,ids["NEW"],u"delete",{},context("diff-stage")));
+        task=repo.value()->decideStaging(project.projectId,u"diff-stage",before,ids["BOTH_CHANGED"],u"keep_current",{},context("diff-stage"));QVERIFY(task);QVERIFY(task.value().reviewPlan.isEmpty());
+        QVERIFY(!repo.value()->decideStaging(project.projectId,u"diff-stage",before,ids["BOTH_CHANGED"],u"use_source",{},context("diff-stage")));
+        repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);q.expectedVersion=task.value().rowVersion;page=repo.value()->stagingPage(project.projectId,u"diff-stage",q);QVERIFY(page);bool persisted=false;for(const auto &v:page.value().rows)if(v.toObject()["reason"]=="BOTH_CHANGED")persisted=v.toObject()["decision"].toObject()["choice"]=="keep_current";QVERIFY(persisted);
+        task=review();QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QVERIFY2(task.value().reviewPlan["readyForGeneration"].toBool(),qPrintable(QString::fromUtf8(QJsonDocument(task.value().reviewPlan).toJson())));QCOMPARE(task.value().reviewPlan["pointCount"].toInt(),6);
+        task=repo.value()->decideStaging(project.projectId,u"diff-stage",task.value().rowVersion,ids["SOURCE_REMOVED"],u"delete",{},context("diff-stage"));QVERIFY(task);task=review();QVERIFY(task);QVERIFY(!task.value().reviewPlan["readyForGeneration"].toBool());bool referenced=false;for(const auto &v:task.value().reviewPlan["blockers"].toArray())referenced|=v.toObject()["code"]=="POINT_REFERENCED";QVERIFY(referenced);
+        task=repo.value()->decideStaging(project.projectId,u"diff-stage",task.value().rowVersion,ids["SOURCE_REMOVED"],u"keep_current",{},context("diff-stage"));QVERIFY(task);task=review();QVERIFY(task);QVERIFY(task.value().reviewPlan["readyForGeneration"].toBool());
+        state=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(state);auto bypass=repo.value()->generate(state.value(),originalPlan,context("diff-bypass"));QVERIFY(!bypass);QCOMPARE(bypass.error().diagnosticCode,QString("ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED"));
+        task=repo.value()->prepareStaging(project.projectId,u"diff-stage",task.value().rowVersion,context("diff-stage"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode+":"+task.error().userMessage));QCOMPARE(task.value().preparation["state"],QJsonValue("completed"));QCOMPARE(task.value().preparation["pointCount"].toInt(),6);
+        q.expectedVersion=task.value().rowVersion;page=repo.value()->stagingPage(project.projectId,u"diff-stage",q);QVERIFY(page);for(const auto &v:page.value().rows){const auto row=v.toObject(),prepared=row["prepared"].toObject();QVERIFY(!prepared.isEmpty());if(row["reason"]=="BOTH_CHANGED")QCOMPARE(prepared["point"].toObject()["name"],QJsonValue("C manual"));if(row["reason"]=="SOURCE_REMOVED")QCOMPARE(prepared["choice"],QJsonValue("keep_current"));for(const auto &point:state.value().points)if(point.pointId==row["pointId"])QCOMPARE(prepared["point"].toObject()["historyPolicy"].toObject(),QJsonDocument::fromJson(encodeHistoryRecordPolicy(*point.historyPolicy)).object());}
+        task=repo.value()->verifyStaging(project.projectId,u"diff-stage",task.value().rowVersion,context("diff-stage"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QCOMPARE(task.value().verification["pointCount"].toInt(),6);QCOMPARE(task.value().verification["draftCommitted"],QJsonValue(false));
+        auto unchanged=repo.value()->inputState(project.projectId,u"staging-diff-revision");QVERIFY(unchanged);QCOMPARE(unchanged.value().revision.rowVersion,saved.value().revision.rowVersion);QCOMPARE(unchanged.value().pointCount,5);QVERIFY(unchanged.value().project.activeRevisionId.isEmpty());
+        const auto commitVersion=task.value().rowVersion;
+        auto unauthorized=context("diff-stage");unauthorized.authorize=[] {return false;};QVERIFY(!repo.value()->commitStaging(project.projectId,u"diff-stage",commitVersion,unauthorized));
+        {
+            const QString connectionName="central-commit-fault";auto db=QSqlDatabase::addDatabase("QMYSQL",connectionName);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());
+            {QSqlQuery fault(db);QVERIFY(fault.exec("CREATE TRIGGER reject_staged_commit BEFORE UPDATE ON project_engineering_setups FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated late commit failure'"));
+            const auto failedCommit=repo.value()->commitStaging(project.projectId,u"diff-stage",commitVersion,context("diff-stage"));QVERIFY(!failedCommit);QVERIFY(fault.exec("DROP TRIGGER reject_staged_commit"));}
+            db.close();db=QSqlDatabase();QSqlDatabase::removeDatabase(connectionName);
+            const auto rolledBack=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(rolledBack);QCOMPARE(rolledBack.value().points.size(),5);QCOMPARE(rolledBack.value().revision.rowVersion,saved.value().revision.rowVersion);
+            const auto pending=repo.value()->staging(project.projectId,u"diff-stage");QVERIFY(pending&&pending.value());QCOMPARE(pending.value()->rowVersion,commitVersion);QVERIFY(pending.value()->commit.isEmpty());
+        }
+        task=repo.value()->commitStaging(project.projectId,u"diff-stage",commitVersion,context("diff-stage"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode+":"+task.error().userMessage));
+        QVERIFY(!task.value().commit.isEmpty());QVERIFY(!repo.value()->commitStaging(project.projectId,u"diff-stage",commitVersion,context("diff-stage")));
+        repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);auto receipt=repo.value()->staging(project.projectId,u"diff-stage");QVERIFY(receipt&&receipt.value());QCOMPARE(receipt.value()->commit,task.value().commit);
+        auto committed=repo.value()->snapshot(project.projectId,u"staging-diff-revision");QVERIFY(committed);QCOMPARE(committed.value().points.size(),6);QCOMPARE(committed.value().revision.rowVersion,saved.value().revision.rowVersion+1);QVERIFY(committed.value().project.activeRevisionId.isEmpty());
+        QSet<QString> names;for(const auto &point:committed.value().points)names.insert(point.name);QCOMPARE(names,QSet<QString>({"A","B manual","C manual","D source","E","F"}));
+        EngineeringSetupRecord baseline;QVERIFY(EngineeringSetupPackageCodec::decode(EngineeringSetupPackageCodec::encode(committed.value().setup),ProjectPackageImportMode::BackupRestore,{},&baseline));QCOMPARE(baseline.setupJson,committed.value().setup.setupJson);
+        task=repo.value()->stepStaging(project.projectId,u"diff-stage",task.value().rowVersion,u"purge",context("diff-stage"));QVERIFY2(task,task?"":qPrintable(task.error().diagnosticCode));QCOMPARE(task.value().state,QString("purged"));QVERIFY(!task.value().commit.isEmpty());
+
+    }
+    void publishedDirectoryPagesHandle100kPointsWithoutSetupSnapshot() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+        Project project;project.projectId="central-page-project";project.name="Two station directory fixture";QVERIFY(projects.value()->create(project));
+        auto repository=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repository);
+        QVERIFY(repository.value()->initialize(project.projectId,u"central-page-revision",1,project.name,u"central",context("central-page-init")));
+        struct Fixture {
+            QString name="central-page-fixture";QSqlDatabase db=QSqlDatabase::addDatabase("QMYSQL",name);
+            ~Fixture(){db.close();db=QSqlDatabase();QSqlDatabase::removeDatabase(name);}
+        } fixture;
+        fixture.db.setHostName(config.host);fixture.db.setPort(config.port);fixture.db.setDatabaseName(database);fixture.db.setUserName("root");QVERIFY(fixture.db.open());
+        QSqlQuery sql(fixture.db);
+        // Isolated directory fixture only: no publication/activation claim.
+        // Bulk seed bypasses the still-bounded import and runtime model path.
+        QVERIFY(sql.exec("CREATE TABLE central_digits(n INT NOT NULL PRIMARY KEY)"));
+        QVERIFY(sql.exec("INSERT INTO central_digits VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)"));
+        QVERIFY(sql.exec("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) SELECT 'central-page-revision',CONCAT('p-',LPAD(n,6,'0')),'single_point',CONCAT('Signal_',n),'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),JSON_ARRAY(JSON_OBJECT('bindingId',CONCAT('b-',n),'channelId',CONCAT('channel-',MOD(n,80)),'ioa',n,'typeId',1,'enabled',JSON_EXTRACT('true','$'))) FROM (SELECT a.n+10*b.n+100*c.n+1000*d.n+10000*e.n AS n FROM central_digits a CROSS JOIN central_digits b CROSS JOIN central_digits c CROSS JOIN central_digits d CROSS JOIN central_digits e) numbers"));
+        Iec104ClientSettings settings;settings.remoteAddress="192.0.2.10";settings.port=2404;settings.commonAddress=1;settings.stationTimeZone="UTC";
+        for(int i=0;i<80;++i){
+            sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES('central-page-revision',?,'node-1','acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
+            sql.addBindValue("channel-"+QString::number(i));sql.addBindValue(QString::fromUtf8(encodeIec104ClientSettings(settings)));QVERIFY2(sql.exec(),qPrintable(sql.lastError().text()));
+        }
+        // Input persistence must work even when the old whole-model snapshot
+        // refuses the 100k model. Save raw input without creating any model rows.
+        auto inputState=repository.value()->inputState(project.projectId,u"central-page-revision");QVERIFY(inputState);
+        QCOMPARE(inputState.value().pointCount,100000);QCOMPARE(inputState.value().channelCount,80);
+        auto blockedSnapshot=repository.value()->snapshot(project.projectId,u"central-page-revision");
+        QVERIFY(!blockedSnapshot);QCOMPARE(blockedSnapshot.error().diagnosticCode,QString("ENGINEERING_SNAPSHOT_BUDGET"));
+        const auto raw=QJsonDocument(test::centralEngineeringInput(project.projectId)).toJson(QJsonDocument::Compact);
+        auto savedInput=repository.value()->save(inputState.value(),inputState.value().setup.rowVersion,raw,context("central-input-save"));
+        QVERIFY2(savedInput,savedInput?"":qPrintable(savedInput.error().diagnosticCode));
+        auto staleInput=repository.value()->save(inputState.value(),inputState.value().setup.rowVersion,raw,context("central-input-stale"));
+        QVERIFY(!staleInput);QCOMPARE(staleInput.error().code,DbErrorCode::Conflict);
+        // New connection reconstructs all files from storage and can look up the
+        // original operation. This is reconnect evidence, not service restart.
+        repository=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repository);
+        auto recovered=repository.value()->inputState(project.projectId,u"central-page-revision");QVERIFY(recovered);
+        QCOMPARE(recovered.value().setup.setupJson,raw);QCOMPARE(recovered.value().pointCount,100000);
+        QCOMPARE(recovered.value().project.activeRevisionId,QString());
+        auto receipt=repository.value()->operation(project.projectId,u"central-input-save");QVERIFY(receipt);QVERIFY(receipt.value());
+        auto replay=repository.value()->save(inputState.value(),inputState.value().setup.rowVersion,raw,context("central-input-save"));
+        QVERIFY(replay);QVERIFY(replay.value().replayed);
+        auto revoked=context("central-input-revoked");int authorizationCalls=0;
+        revoked.authorize=[&]{return ++authorizationCalls==1;};
+        auto denied=repository.value()->save(recovered.value(),recovered.value().setup.rowVersion,raw,revoked);
+        QVERIFY(!denied);QCOMPARE(denied.error().code,DbErrorCode::PermissionDenied);
+        auto unchanged=repository.value()->inputState(project.projectId,u"central-page-revision");QVERIFY(unchanged);
+        QCOMPARE(unchanged.value().setup.rowVersion,recovered.value().setup.rowVersion);
+        auto noReceipt=repository.value()->operation(project.projectId,u"central-input-revoked");QVERIFY(noReceipt);QVERIFY(!noReceipt.value());
+        const auto archive=EngineeringSetupPackageCodec::encode(recovered.value().setup);QVERIFY(!archive.isEmpty());
+        EngineeringSetupRecord restored;QVERIFY(EngineeringSetupPackageCodec::decode(archive,ProjectPackageImportMode::BackupRestore,{},&restored));
+        QCOMPARE(restored.setupJson,raw);
+        equipment::EquipmentDirectory directory;directory.projectId=project.projectId;
+        directory.stations={{"station-a","Station A","A",{}},{"station-b","Station B","B",{}}};
+        equipment::Equipment device;device.equipmentId="device-a";device.stationId="station-a";device.name="Device A";device.category="general";
+        device.pointSlots={{"slot-1","Status",{equipment::PointSemantic::SinglePoint},{},false}};
+        device.pointBindings={{"binding-1","slot-1","p-099999"}};directory.equipment={device};
+        sql.prepare("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES('central-page-revision',1,?)");
+        sql.addBindValue(equipment::encodeEquipmentDirectory(directory));QVERIFY2(sql.exec(),qPrintable(sql.lastError().text()));
+        QVERIFY(sql.exec("UPDATE project_revisions SET revision_status='published' WHERE revision_id='central-page-revision'"));
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id='central-page-revision',project_status='active' WHERE project_id='central-page-project'"));
+        // A poisoned editable setup must never enter this read-only code path.
+        QVERIFY(sql.exec("UPDATE project_engineering_setups SET setup_json='{}' WHERE revision_id='central-page-revision'"));
+        PublishedConfigurationQuery query;query.limit=100;
+        auto first=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);
+        QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));QCOMPARE(first.value().pointCount,100000);QCOMPARE(first.value().channels.size(),80);
+        QCOMPARE(first.value().points.size(),100);QCOMPARE(first.value().nextAfterPointId,QString("p-000099"));
+        query.expectedRevisionRowVersion=first.value().revision.rowVersion;
+        QElapsedTimer timer;timer.start();int seen=0;QString previous;
+        for(int pageNumber=0;pageNumber<1000;++pageNumber){
+            auto page=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY(page);
+            for(const auto &point:page.value().points){QVERIFY(point.pointId>previous);previous=point.pointId;++seen;}
+            QCOMPARE(page.value().pointCount,100000);query.afterPointId=page.value().nextAfterPointId;
+            if(query.afterPointId.isEmpty())break;
+        }
+        QCOMPARE(seen,100000);QCOMPARE(previous,QString("p-099999"));QVERIFY(query.afterPointId.isEmpty());
+        qInfo()<<"100k published directory traversed in ms"<<timer.elapsed();
+        query.channelId="channel-79";query.text="sIGNAL_99999";
+        auto filtered=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY2(filtered,filtered?"":qPrintable(filtered.error().diagnosticCode));QCOMPARE(filtered.value().points.size(),1);
+        QCOMPARE(filtered.value().points[0].pointId,QString("p-099999"));
+        query.text="%";filtered=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY(filtered);QVERIFY(filtered.value().points.isEmpty());
+        QVERIFY(sql.exec(QStringLiteral("UPDATE logical_points SET point_name='特殊%_测点' WHERE revision_id='central-page-revision' AND point_id='p-099999'")));
+        query.text=QStringLiteral("%_测");filtered=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY2(filtered,filtered?"":qPrintable(filtered.error().diagnosticCode));QCOMPARE(filtered.value().points.size(),1);
+        query.text="";query.equipmentId="device-a";filtered=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY2(filtered,filtered?"":qPrintable(filtered.error().diagnosticCode));QCOMPARE(filtered.value().points.size(),1);
+        query.equipmentId="missing";QVERIFY(!repository.value()->publishedPage(project.projectId,u"central-page-revision",query));
+        query.equipmentId="";query.channelId="missing";QVERIFY(!repository.value()->publishedPage(project.projectId,u"central-page-revision",query));
+        query.channelId="";++query.expectedRevisionRowVersion;
+        auto changed=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY(!changed);QCOMPARE(changed.error().code,DbErrorCode::Conflict);
+        --query.expectedRevisionRowVersion;
+        QVERIFY(sql.exec("UPDATE projects SET active_revision_id=NULL,project_status='pending_activation' WHERE project_id='central-page-project'"));
+        changed=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY(!changed);QCOMPARE(changed.error().code,DbErrorCode::Conflict);
     }
 
 };

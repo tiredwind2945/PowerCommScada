@@ -1,3 +1,4 @@
+import {validCollectorNavigation} from './collector.mjs';
 import { createScadaRequester, ScadaApiError } from '../../shared/http/scada-http.mjs';
 import { validateScene } from './model.mjs';
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
@@ -16,10 +17,20 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
     if (body.schemaVersion !== 1 || body.projectId !== context.projectId || !published && body.revisionId !== context.revisionId || !published && !version(body.revisionRowVersion)) throw new ScadaApiError(502, '画面返回范围或版本不匹配。');
     if (screenId) {
       if (!version(body.rowVersion) || !body.scene || body.scene.screenId !== screenId || body.scene.projectId !== context.projectId || validateScene(body.scene).length) throw new ScadaApiError(502, '场景内容不匹配或未通过校验。');
-    } else if (!Array.isArray(body.screens) || body.screens.length > 100 || body.screens.some(item => !version(item.rowVersion) || typeof item.screenId !== 'string' || typeof item.name !== 'string')) throw new ScadaApiError(502, '画面列表未通过校验。');
+    } else if (!Array.isArray(body.screens) || body.screens.length > 100 || body.screens.some(item => !version(item.rowVersion) || typeof item.screenId !== 'string' || typeof item.name !== 'string'||item.collectorNavigation&&!validCollectorNavigation(item.collectorNavigation))) throw new ScadaApiError(502, '画面列表未通过校验。');
     return body;
   }
   return {
+    async saveBatch(operationId, screens, expectedRevisionRowVersion, signal) {
+      if(!Array.isArray(screens)||!screens.length||screens.length>16)throw new Error('每批需要1～16张画面');
+      for(const entry of screens){const errors=validateScene(entry.scene);if(errors.length)throw new Error(errors[0]);}
+      const body=JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,operationId,expectedRevisionRowVersion,screens});
+      if(new TextEncoder().encode(body).length>8*1024*1024)throw new Error('画面批次超过8MiB');
+      return request('/api/v1/screens/batch',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body});
+    },
+    async batchOperation(operationId,signal) {
+      return request(`/api/v1/screens/batch?${new URLSearchParams({projectId:context.projectId,operationId})}`,{signal});
+    },
     async list(published = false, signal) {
       return check(await request(path(published), {
         signal

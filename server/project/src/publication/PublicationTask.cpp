@@ -15,7 +15,8 @@ bool PublicationTask::operator==(const PublicationTask &other) const
         && modelSha256 == other.modelSha256
         && activationRequired == other.activationRequired
         && status == other.status && rowVersion == other.rowVersion
-        && createdAtUtc == other.createdAtUtc && updatedAtUtc == other.updatedAtUtc;
+        && createdAtUtc == other.createdAtUtc && updatedAtUtc == other.updatedAtUtc
+        && artifactFormat == other.artifactFormat;
 }
 
 QString publicationTaskStatusName(PublicationTaskStatus status)
@@ -110,6 +111,7 @@ bool validatePublicationTask(const PublicationTask &task, QString *error)
         || task.sourceRowVersion == 0 || task.artifactRowVersion == 0
         || task.rowVersion == 0
         || !digestPattern.match(QString::fromLatin1(task.modelSha256)).hasMatch()
+        || (task.artifactFormat != QStringLiteral("legacy") && task.artifactFormat != QStringLiteral("bundle_v1"))
         || publicationTaskStatusName(task.status).isEmpty()
         || !task.createdAtUtc.isValid() || !task.updatedAtUtc.isValid()
         || task.createdAtUtc.timeSpec() != Qt::UTC

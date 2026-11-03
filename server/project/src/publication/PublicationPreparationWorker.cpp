@@ -2,6 +2,7 @@
 #include "powercommscada/identity/Authorization.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPromise>
@@ -59,7 +60,7 @@ TaskResult createAuthorized(IPublicationTaskRepository &repository,
     auto auditedRequest=request;
     auditedRequest.auditContext.sessionId=session.session.sessionId;
     auditedRequest.auditContext.authzVersion=session.user.authzVersion;
-    return repository.createPendingFromStored(auditedRequest, session.user.userId);
+    return repository.createPendingFromStoredForDispatch(auditedRequest, session.user.userId);
 }
 } // namespace
 
@@ -84,6 +85,7 @@ public:
         QSet<QString> admittedCapabilities;
         PublicationTaskStatus expectedStatus =
             PublicationTaskStatus::PendingAuthorization;
+        std::optional<AuthorizedPublicationSource> retained;
         PublicationTaskStatus nextStatus =
             PublicationTaskStatus::PendingAuthorization;
         quint64 expectedTaskRowVersion = 0;
@@ -106,7 +108,9 @@ public:
             && policy.initializationTimeoutMilliseconds > 0
             && policy.initializationTimeoutMilliseconds <= 60000
             && policy.shutdownTimeoutMilliseconds > 0
-            && policy.shutdownTimeoutMilliseconds <= 60000;
+            && policy.shutdownTimeoutMilliseconds <= 60000
+            && (!policy.enableBundleDispatch
+                || (policy.bundleBudget && policy.bundleBudget->valid()));
     }
 
     void run() override
@@ -174,7 +178,11 @@ public:
             state = State::Running;
             initialized.wakeAll();
         }
-        PublicationPreparationGate gate(*repository);
+        auto bundleBudget = policy.bundleBudget ? policy.bundleBudget
+            : std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(
+                PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        PublicationPreparationGate gate(*repository, policy.enableBundleDispatch,
+                                         bundleBudget.get());
         for (;;) {
             Pending item;
             bool hasItem = false;
@@ -218,7 +226,7 @@ public:
                     item.authorizationCompletion->addResult(gate.authorize(
                         item.publicationId, item.session, item.admittedSession,
                         item.admittedCapabilities, QDateTime::currentDateTimeUtc(),
-                        item.expectedStatus));
+                        item.expectedStatus, item.retained ? &*item.retained : nullptr));
                 else if (item.kind == Pending::Kind::Create)
                     item.transitionCompletion->addResult(createAuthorized(
                         *repository, item.creation, item.session));
@@ -246,6 +254,24 @@ public:
                         item.transitionCompletion->addResult(TaskResult::failure({
                             persistence::DbErrorCode::Conflict, QStringLiteral("发布核查证据失效"),
                             QStringLiteral("PUBLICATION_OBSERVATION_STALE"), false}));
+                    else if (authorized.value().publication.runtimeBundle) {
+                        const auto &value = authorized.value();
+                        const auto &bundle = *value.publication.runtimeBundle;
+                        PublicationBundleStamp stamp;
+                        stamp.publicationId = item.publicationId;
+                        stamp.taskStatus = PublicationTaskStatus::ActualUnknown;
+                        stamp.taskRowVersion = value.taskRowVersion;
+                        stamp.projectRowVersion = value.publication.projectRowVersion;
+                        stamp.sourceRowVersion = value.publication.revisionRowVersion;
+                        stamp.artifactRowVersion = bundle.rowVersion;
+                        stamp.manifestSha256 = QCryptographicHash::hash(
+                            PowerComm::ForwardWire::encodeRuntimeBundleManifest(bundle.bundle.manifest),
+                            QCryptographicHash::Sha256).toHex();
+                        stamp.planSha256 = bundle.bundle.manifest.planSha256;
+                        item.transitionCompletion->addResult(repository->reconcileObservedBundle(
+                            stamp, *bundleBudget, bundle.publicationLease, observation.empty,
+                            observation.actualRevision, observation.publicationId, observation.modelSha256));
+                    }
                     else if(observation.empty) item.transitionCompletion->addResult(repository->reconcileObservedEmptyNode(
                         item.publicationId, authorized.value().taskRowVersion, authorized.value().publication.projectRowVersion));
                     else item.transitionCompletion->addResult(repository->reconcileObservedSingleNode(
@@ -372,7 +398,8 @@ PublicationPreparationSubmission BoundedPublicationPreparationWorker::submit(
     QString publicationId, identity::CurrentSessionResult session,
     integration::forward_::ForwardWelcome admittedSession,
     QSet<QString> admittedCapabilities,
-    PublicationTaskStatus expectedStatus)
+    PublicationTaskStatus expectedStatus,
+    std::optional<AuthorizedPublicationSource> retained)
 {
     QMutexLocker locker(&m_impl->mutex);
     if (m_impl->state != Impl::State::Running
@@ -398,6 +425,7 @@ PublicationPreparationSubmission BoundedPublicationPreparationWorker::submit(
     item.admittedSession = std::move(admittedSession);
     item.admittedCapabilities = std::move(admittedCapabilities);
     item.expectedStatus = expectedStatus;
+    item.retained = std::move(retained);
     item.authorizationCompletion = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     m_impl->workAvailable.wakeOne();

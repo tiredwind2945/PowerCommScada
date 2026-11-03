@@ -1,5 +1,6 @@
 #include <QMutexLocker>
 #include "forwardruntimehost.h"
+#include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include "ev8000pointendpoint.h"
 #include "../application/iec61850resources.h"
 #include <QCryptographicHash>
@@ -286,6 +287,27 @@ QJsonObject ForwardRuntimeHost::acceptDerivedInput(const QJsonObject &input) {
 #else
     return rejected("DERIVED_INPUT_UNAVAILABLE");
 #endif
+}
+
+AppStatus ForwardRuntimeHost::loadRealtimeBundle(
+    const PowerComm::ForwardWire::RuntimeBundle &bundle, std::shared_ptr<EndpointFactory> factory)
+{
+    QString error;
+    const auto decoded = PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle, &error);
+    if (!decoded) return AppStatus::failure({AppErrorCode::InvalidProject, error, {}, {}});
+    return loadRealtimeModel(*decoded, std::move(factory));
+}
+
+AppStatus ForwardRuntimeHost::loadRealtimeModel(
+    const PowerComm::ForwardModel::DecodedRuntimeBundle &decoded, std::shared_ptr<EndpointFactory> factory)
+{
+    const auto loaded = m_runtime.load(decoded.model, {}, std::move(factory));
+    if (!loaded) return loaded;
+    const auto dispatcher = m_runtime.setOutputDispatcher({});
+    if (!dispatcher) return dispatcher;
+    m_replay.reset(); m_resourceDirectory.reset(); m_sendStatistics.clear();
+    m_derivedLeases.clear(); m_validationOnly = false;
+    return AppStatus::success();
 }
 
 AppStatus ForwardRuntimeHost::start()

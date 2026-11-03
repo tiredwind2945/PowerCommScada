@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QThread>
 #include <QDebug>
+#include <QCryptographicHash>
 
 namespace powercommscada::integration::forward_ {
 
@@ -53,6 +54,10 @@ ForwardTlsSession::ForwardTlsSession(
     m_helloDeadline.setInterval(5000);
     connect(&m_helloDeadline, &QTimer::timeout, this,
         [this] { closeWithReason(ForwardSessionCloseReason::SessionTimeout); });
+    m_bundleDeadline.setSingleShot(true);
+    m_bundleDeadline.setInterval(30000);
+    connect(&m_bundleDeadline, &QTimer::timeout, this,
+        [this] { closeWithReason(ForwardSessionCloseReason::SessionTimeout); });
     if (!connection || !m_resolver || sessionEpoch == 0) {
         QTimer::singleShot(0, this, &ForwardTlsSession::close);
         return;
@@ -61,7 +66,30 @@ ForwardTlsSession::ForwardTlsSession(
             this, &ForwardTlsSession::receive);
     connect(connection, &transport::QtTlsFrameConnection::disconnected,
             this, [this] { closeWithReason(ForwardSessionCloseReason::TransportDisconnected); });
+    connect(connection, &transport::QtTlsFrameConnection::writeCapacityAvailable,
+            this, &ForwardTlsSession::pumpBundle);
     m_helloDeadline.start();
+}
+
+bool ForwardTlsSession::setIsolatedPartitionReceiver(IsolatedPartitionReceiver receiver)
+{
+    if (QThread::currentThread()!=thread() || m_stage!=Stage::Hello || !receiver) return false;
+    m_isolatedPartitionReceiver=std::move(receiver);return true;
+}
+
+bool ForwardTlsSession::sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &frame)
+{
+    using namespace PowerComm::ForwardWire;
+    const auto *w=m_guard.welcome();const auto &id=frame.identity;
+    if(QThread::currentThread()!=thread() || !w || m_stage==Stage::Closed || !m_isolatedPartitionReceiver
+        || !w->negotiatedCapabilities.contains("partitionedPointStreamV1")
+        || (frame.kind!=PartitionDataKind::SnapshotAck && frame.kind!=PartitionDataKind::DeltaAck
+            && frame.kind!=PartitionDataKind::SyncBarrierAck && frame.kind!=PartitionDataKind::ResyncAck)
+        || id.sessionEpoch!=w->sessionEpoch || id.instanceId!=w->instanceId
+        || m_hello.appliedConfigRevision!=id.revisionId
+        || !m_guard.allowsPointStream({id.projectId,id.nodeId,id.instanceId,id.revisionId,"partition-context"})) return false;
+    const auto encoded=encodePartitionDataFrame(frame);
+    return !encoded.isEmpty() && encoded.size()+4<=w->maxBatchBytes && m_connection->send(encoded);
 }
 
 bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) const
@@ -94,6 +122,113 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
         || !m_connection->send(payload)) return false;
     m_pending = request.context;
     m_stage = Stage::Preparing;
+    return true;
+}
+
+bool ForwardTlsSession::sendPrepareBundle(const PrepareForwardConfig &request,
+                                         const PowerComm::ForwardWire::RuntimeBundle &bundle)
+{
+    using namespace PowerComm::ForwardWire;
+    const auto *w = welcome();
+    if (!w || m_stage != Stage::Ready || !m_protocolPending.isEmpty() || m_stateQuery
+        || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty()
+        || !matchingContext(request.context) || !request.projectModelJson.isEmpty()
+        || w->expectedConfigRevisions.value(request.context.projectId) != request.expectedActualRevision
+        || m_hello.appliedConfigRevision != request.expectedActualRevision
+        || !validateRuntimeBundleManifest(bundle.manifest)
+        || bundle.blocks.size() != bundle.manifest.blocks.size()) return false;
+    for (qsizetype i = 0; i < bundle.blocks.size(); ++i)
+        if (bundle.blocks[i].size() != bundle.manifest.blocks[i].byteCount) return false;
+    if (w->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
+        && !m_observationBoundaryProjects.contains(request.context.projectId)) return false;
+    for (const QString &cap : request.requiredCapabilities)
+        if (!m_hello.capabilities.contains(cap)
+            || (knownOptionalForwardCapabilities().contains(cap)
+                && !w->negotiatedCapabilities.contains(cap))) return false;
+    RuntimeBundleMessage begin;
+    begin.identity = {request.context.projectId, request.context.nodeId, request.context.instanceId,
+        request.context.publicationId, request.context.configRevision, request.context.sessionEpoch,
+        request.context.modelSha256};
+    begin.manifest = bundle.manifest;
+    begin.expectedActualRevision = request.expectedActualRevision;
+    begin.initiatedBy = request.initiatedBy;
+    begin.requiredCapabilities = request.requiredCapabilities;
+    const auto payload = encodeRuntimeBundleMessage(begin);
+    if (payload.isEmpty() || payload.size() + 4 > w->maxBatchBytes
+        ) return false;
+    // Check every eventual block before sending Begin, including both base64
+    // expansion and the outer length prefix. No partial transfer starts if the
+    // peer's negotiated frame budget cannot carry this artifact.
+    for (qsizetype i=0; i<bundle.blocks.size(); ++i) {
+        const auto bytes=runtimeBundleBlockFrameBytes(begin.identity,i,bundle.blocks[i].size());
+        if (bytes<0 || bytes>w->maxBatchBytes) return false;
+    }
+    m_pending = request.context;
+    m_bundleIdentity = begin.identity;
+    m_sendingBundle = bundle;
+    m_bundleBeginPayload = payload;
+    m_bundleBeginSent = false;
+    m_bundleAcknowledged.clear();
+    m_nextBundleBlock = 0;
+    m_bundleBeginAcknowledged = false;
+    m_stage = Stage::Preparing;
+    m_bundleDeadline.start(30000);
+    pumpBundle();
+    return m_stage == Stage::Preparing;
+}
+
+void ForwardTlsSession::pumpBundle()
+{
+    using namespace PowerComm::ForwardWire;
+    if (m_stage != Stage::Preparing || !m_sendingBundle || !m_connection) return;
+    if (!m_bundleBeginSent) {
+        const auto outcome=m_connection->trySend(m_bundleBeginPayload);
+        if(outcome==transport::QtTlsFrameConnection::SendResult::Backpressure)return;
+        if(outcome!=transport::QtTlsFrameConnection::SendResult::Sent){close();return;}
+        m_bundleBeginPayload.clear();m_bundleBeginSent=true;
+    }
+    if (!m_bundleBeginAcknowledged) return;
+    while (m_nextBundleBlock < m_sendingBundle->blocks.size()
+           && m_nextBundleBlock - m_bundleAcknowledged.size() < 4) {
+        RuntimeBundleMessage block;
+        block.kind = RuntimeBundleMessageKind::Block;
+        block.identity = m_bundleIdentity;
+        block.blockIndex = m_nextBundleBlock;
+        block.block = m_sendingBundle->blocks.at(m_nextBundleBlock);
+        if (QCryptographicHash::hash(block.block, QCryptographicHash::Sha256).toHex()
+            != m_sendingBundle->manifest.blocks.at(m_nextBundleBlock).sha256) { close(); return; }
+        const auto payload = encodeRuntimeBundleMessage(block);
+        const auto *w = welcome();
+        if (!w || payload.isEmpty() || payload.size() + 4 > w->maxBatchBytes) { close(); return; }
+        const auto outcome=m_connection->trySend(payload);
+        if(outcome==transport::QtTlsFrameConnection::SendResult::Backpressure)return;
+        if(outcome!=transport::QtTlsFrameConnection::SendResult::Sent){close();return;}
+        ++m_nextBundleBlock;
+    }
+}
+
+bool ForwardTlsSession::receiveBundleAck(QByteArrayView payload)
+{
+    using namespace PowerComm::ForwardWire;
+    const auto ack = decodeRuntimeBundleMessage(payload);
+    if (!ack || ack->kind != RuntimeBundleMessageKind::Ack || !m_sendingBundle
+        || m_stage != Stage::Preparing || !(ack->identity == m_bundleIdentity)) return false;
+    if (ack->blockIndex == -1) {
+        if (!m_bundleBeginSent || ack->ackSha256 != m_bundleIdentity.manifestSha256) return false;
+        // A replayed acknowledgement must not keep an expired transfer alive.
+        if (m_bundleBeginAcknowledged) return true;
+        m_bundleBeginAcknowledged = true;
+    } else {
+        const auto i = ack->blockIndex;
+        if (!m_bundleBeginAcknowledged || i >= m_nextBundleBlock
+            || ack->ackSha256 != m_sendingBundle->manifest.blocks.at(i).sha256) return false;
+        if (m_bundleAcknowledged.contains(i)) return true;
+        m_bundleAcknowledged.insert(i);
+    }
+    m_bundleDeadline.start(30000);
+    pumpBundle();
+    if (m_sendingBundle && m_bundleAcknowledged.size() == m_sendingBundle->blocks.size())
+        m_bundleDeadline.start(120000);
     return true;
 }
 
@@ -432,11 +567,21 @@ void ForwardTlsSession::receive(const QByteArray &payload)
         close();
         return;
     }
+    if (payload.startsWith("PDP1")) {
+        if (!m_isolatedPartitionReceiver || !m_guard.welcome()
+            || !m_guard.welcome()->negotiatedCapabilities.contains("partitionedPointStreamV1")
+            || !m_isolatedPartitionReceiver(PartitionFrameSessionSnapshot(m_guard),payload)) close();
+        return;
+    }
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("messageType")).toString();
     m_lastMessageType = PowerComm::ForwardWire::identifier(type)
         ? type : QStringLiteral("invalid");
+    if (type == QStringLiteral("RuntimeBundleAck")) {
+        if (!receiveBundleAck(payload)) close();
+        return;
+    }
     if(type=="DerivedPointInputResult"){
         const auto route=object["routeId"].toString();const auto pending=m_derivedPending.constFind(route);
         if(!PowerComm::ForwardWire::validDerivedPointInputResult(object)||pending==m_derivedPending.cend()) {close();return;}
@@ -685,6 +830,14 @@ void ForwardTlsSession::receive(const QByteArray &payload)
     }
     const bool prepared = result.phase == ForwardConfigPhase::Prepared;
     const bool applied = result.phase == ForwardConfigPhase::Applied;
+    if (m_sendingBundle && prepared
+        && m_bundleAcknowledged.size() != m_sendingBundle->blocks.size()) { close(); return; }
+    if (m_sendingBundle) {
+        m_bundleDeadline.stop();
+        m_sendingBundle.reset();
+        m_bundleBeginPayload.clear();m_bundleBeginSent=false;
+        m_bundleAcknowledged.clear();
+    }
     if ((m_stage == Stage::Preparing && applied)
         || (m_stage == Stage::Activating && prepared)) {
         close();
@@ -737,6 +890,8 @@ void ForwardTlsSession::closeWithReason(ForwardSessionCloseReason reason)
     m_stage = Stage::Closed;
     m_channelProbeTimer.stop();m_channelProbes.clear();
     m_helloDeadline.stop();
+    m_bundleDeadline.stop();m_sendingBundle.reset();m_bundleAcknowledged.clear();
+    m_bundleBeginPayload.clear();m_bundleBeginSent=false;
     m_guard.clear();
     m_anchorPending.clear();m_anchorReleased.clear();
     m_observationBoundaryPending={};m_observationBoundaryReleased=false;m_observationAnchors.clear();m_observationBoundaryProjects.clear();m_observationPending.clear();m_observationPendingBytes=0;m_observationDeferred.clear();m_observationCommitted.clear();

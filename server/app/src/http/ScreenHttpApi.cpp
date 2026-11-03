@@ -33,6 +33,8 @@ bool validId(const QString &value)
 
 struct ScreenRequest
 {
+    QString operationId;
+    QList<screens::ScreenBatchEntry> batchScreens;
     QString projectId;
     QString revisionId;
     QString screenId;
@@ -45,9 +47,33 @@ struct ScreenRequest
 };
 
 std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
-                                         bool published, bool save, bool pointList)
+                                         bool published, bool save, bool pointList, bool batch = false)
 {
     ScreenRequest result;
+    if (batch) {
+        if (save) {
+            if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.size()>8*1024*1024 || request.body.isEmpty()) return std::nullopt;
+            const auto doc=QJsonDocument::fromJson(request.body);if(!doc.isObject())return std::nullopt;const auto o=doc.object();
+            if(o.size()!=6||o["schemaVersion"]!=QJsonValue(1)||!o["screens"].isArray()||o["screens"].toArray().isEmpty()||o["screens"].toArray().size()>16)return std::nullopt;
+            result.projectId=o["projectId"].toString();result.revisionId=o["revisionId"].toString();result.operationId=o["operationId"].toString();
+            bool ok=false;const auto version=o["expectedRevisionRowVersion"].toString();result.expectedRevision=version.toULongLong(&ok);
+            if(!ok||!result.expectedRevision||version!=QString::number(result.expectedRevision))return std::nullopt;
+            QSet<QString> ids;for(const auto &v:o["screens"].toArray()){
+                const auto entry=v.toObject();if(entry.size()!=2||!entry["scene"].isObject())return std::nullopt;
+                QJsonObject scene;const auto bytes=QJsonDocument(entry["scene"].toObject()).toJson(QJsonDocument::Compact);
+                if(!screens::decodeScreenScene(bytes,&scene)||scene["projectId"]!=result.projectId)return std::nullopt;
+                const auto id=scene["screenId"].toString();if(ids.contains(id))return std::nullopt;ids.insert(id);
+                const auto text=entry["expectedScreenRowVersion"].toString();const auto row=text.toULongLong(&ok);if(!ok||text!=QString::number(row)||row==std::numeric_limits<quint64>::max())return std::nullopt;
+                result.batchScreens.append({{result.projectId,result.revisionId,id,row+1,bytes},row});
+            }
+        } else {
+            if(!request.body.isEmpty()||request.query.size()>512)return std::nullopt;
+            const auto fields=QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);QSet<QString> seen;
+            for(const auto &f:fields){if(seen.contains(f.first))return std::nullopt;seen.insert(f.first);if(f.first=="projectId")result.projectId=f.second;else if(f.first=="operationId")result.operationId=f.second;else return std::nullopt;}
+        }
+        if(!validId(result.projectId)||!validId(result.operationId)||(save&&!validId(result.revisionId)))return std::nullopt;
+        return result;
+    }
     if (save) {
         if (!request.query.isEmpty() || !contentTypeIsJson(request)
             || request.body.isEmpty() || request.body.size() > ScreenHttpApi::MaximumBodyBytes)
@@ -216,6 +242,8 @@ public:
     DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) override { return screens->list(projectId, revisionId); }
     DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) override { return screens->find(projectId, revisionId, screenId); }
     DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &record, quint64 expectedScreen, quint64 expectedRevision, std::function<bool()> authorize = {}) override { return screens->saveDraft(record, expectedScreen, expectedRevision,std::move(authorize)); }
+    DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &r, std::function<bool()> authorize) override { return screens->saveBatch(r,std::move(authorize)); }
+    DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView p, QStringView id) override { return screens->batchOperation(p,id); }
     DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) override
     {
         auto point = points->find(revisionId, reference.pointId);
@@ -310,7 +338,9 @@ QFuture<transport::HttpResponse> ScreenHttpApi::published(const transport::HttpR
 QFuture<transport::HttpResponse> ScreenHttpApi::saveDraft(const transport::HttpRequest &request) { return handle(request, false, true); }
 QFuture<transport::HttpResponse> ScreenHttpApi::pointOptions(const transport::HttpRequest &request) { return handle(request, false, false, true); }
 
-QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequest &request, bool published, bool save, bool pointList)
+QFuture<transport::HttpResponse> ScreenHttpApi::batch(const transport::HttpRequest &request) { return handle(request, false, request.method=="POST", false, true); }
+
+QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequest &request, bool published, bool save, bool pointList, bool batch)
 {
     const auto context = responseContext(request);
     if (save && !originAllowed(request, m_policy))
@@ -332,7 +362,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             return ready(screenError(context, 403, QStringLiteral("AUTH_CSRF_REJECTED"), QStringLiteral("请求安全校验失败")));
         }
     }
-    auto parsed = parseRequest(request, published, save, pointList);
+    auto parsed = parseRequest(request, published, save, pointList, batch);
     if (!parsed) {
         wipe(session.value);
         return ready(screenError(context, 400, QStringLiteral("SCREEN_INVALID"), QStringLiteral("画面参数无效")));
@@ -350,7 +380,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
     }
     QString token = QString::fromLatin1(session.value);
     wipe(session.value);
-    m_pool.start(QRunnable::create([this, promise, context, query = *parsed, published, save, pointList, token = std::move(token)]() mutable {
+    m_pool.start(QRunnable::create([this, promise, context, query = *parsed, published, save, pointList, batch, token = std::move(token)]() mutable {
         struct TaskEnd {
             ScreenHttpApi *self;
             QString &token;
@@ -377,7 +407,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             };
             auto authorization = current();
             if (!validSession(authorization)) return authError(authorization);
-            if (!allowed(authorization, query, published, save ? &query.scene : nullptr)) return forbidden(context);
+            if (!allowed(authorization, query, published, save && !batch ? &query.scene : nullptr)) return forbidden(context);
             auto backend = m_backend ? m_backend() : nullptr;
             if (!backend) return unavailableResponse(context, false);
             auto project = backend->project(query.projectId);
@@ -389,6 +419,13 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 if (project.value()->status != project::ProjectStatus::Active || project.value()->activeRevisionId.isEmpty())
                     return screenError(context, 404, QStringLiteral("SCREEN_NOT_PUBLISHED"), QStringLiteral("工程尚无已发布画面"));
                 query.revisionId = project.value()->activeRevisionId;
+            }
+            if(batch && !save){
+                const auto operation=backend->batchOperation(query.projectId,query.operationId);
+                if(!operation)return storageError(context,operation.error());
+                if(!operation.value())return screenError(context,404,"SCREEN_BATCH_NOT_FOUND","未查到已提交结果，请保持原号核查");
+                authorization=current();if(!allowed(authorization,query,false)||operation.value()->actorUserId!=authorization.success->user.userId)return forbidden(context);
+                auto response=transport::HttpResponse::json(operation.value()->result);disableCaching(&response);return response;
             }
             auto revision = backend->revision(query.revisionId);
             if (!revision) return storageError(context, revision.error());
@@ -431,6 +468,19 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                 }
                 return std::nullopt;
             };
+            if(batch && save){
+                QSet<QString> batchIds;for(const auto &entry:query.batchScreens)batchIds.insert(entry.screen.screenId);
+                for(const auto &entry:query.batchScreens){
+                    const auto scene=QJsonDocument::fromJson(entry.screen.sceneJson).object();
+                    if(!allowed(authorization,query,false,&scene))return forbidden(context);
+                    for(const auto &ref:screens::screenPointReferences(scene)){const auto exists=backend->containsPoint(query.projectId,query.revisionId,ref);if(!exists)return storageError(context,exists.error());if(!exists.value())return screenError(context,400,"SCREEN_BINDING_INVALID","画面绑定与来源不一致");}
+                    for(const auto &v:scene["elements"].toArray()){const auto target=v.toObject()["linkScreenId"].toString();if(target.isEmpty()||batchIds.contains(target))continue;const auto found=backend->find(query.projectId,query.revisionId,target);if(!found)return storageError(context,found.error());if(!found.value())return screenError(context,400,"SCREEN_LINK_INVALID","画面导航目标不存在");}
+                }
+                screens::ScreenBatchRequest input{query.projectId,query.revisionId,query.operationId,authorization.success->user.userId,query.expectedRevision,query.batchScreens};
+                const auto stored=backend->saveBatch(input,[&]{authorization=current();if(!allowed(authorization,query,false))return false;for(const auto &entry:query.batchScreens){const auto scene=QJsonDocument::fromJson(entry.screen.sceneJson).object();if(!allowed(authorization,query,false,&scene))return false;}return true;});
+                if(!stored)return storageError(context,stored.error());
+                auto response=transport::HttpResponse::json(stored.value().result);disableCaching(&response);return response;
+            }
             if (pointList) {
                 QList<project::LogicalPoint> visible;
                 QString after = query.afterPointId;
@@ -566,6 +616,11 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                     {QStringLiteral("name"), scene.value(QStringLiteral("name"))},
                     {QStringLiteral("rowVersion"), QString::number(record.rowVersion)}};
                 if(scene.contains("cadBackground")){const auto cad=scene["cadBackground"].toObject();summary["cadSourceFileId"]=cad["sourceFileId"];summary["cadSourceSha256"]=cad["sourceSha256"];}
+                if(scene.contains("collector")){
+                    const auto collector=scene["collector"].toObject();QJsonArray navigation;
+                    for(const auto &value:collector["devices"].toArray()){const auto d=value.toObject();navigation.append(QJsonObject{{"key",d["key"]},{"code",d["code"]},{"line",d["line"]},{"branchBox",d["branchBox"]}});}
+                    summary["collectorNavigation"]=QJsonObject{{"schemaVersion",1},{"stationName",collector["stationName"]},{"devices",navigation}};
+                }
                 summaries.append(summary);
             }
             authorization = current();

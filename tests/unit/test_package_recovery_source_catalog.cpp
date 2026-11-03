@@ -17,6 +17,8 @@
 #include "powercommscada/project/EventHistorySamplePackageCodec.h"
 #include "powercommscada/project/AlarmRecoveryPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
+#include "powercommscada/project/PublicationTaskPackageCodec.h"
+#include "powercommscada/project/RuntimeBundlePackageCodec.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
@@ -143,7 +145,26 @@ private slots:
     void checkpointsBindActualAnchorOrdinalHeaderRuleAndPoint();
     void checkpointSqlUniquenessPreservesPendingAndAcknowledgedEvidence();
     void transientRelationIndexIsBoundedAndFailureReturnsNoCatalog();
+    void publicationBundleBindingRequiresMatchingTask();
 };
+void TestPackageRecoverySourceCatalog::publicationBundleBindingRequiresMatchingTask(){
+    PublicationTask task;task.publicationId="publication-a";task.projectId="project-a";task.revisionId="revision-a";task.nodeId="node-a";task.initiatedBy="user-a";
+    task.sourceRowVersion=2;task.artifactRowVersion=1;task.modelSha256=QByteArray(64,'a');task.createdAtUtc=task.updatedAtUtc=Now;task.artifactFormat="bundle_v1";
+    const auto taskBytes=PublicationTaskPackageCodec::encode(task);QVERIFY(!taskBytes.isEmpty());
+    PublicationBundleBindingRecord binding{"publication-a","project-a","revision-a","node-a",QByteArray(64,'a'),QByteArray(64,'b')};
+    const auto bindingBytes=RuntimeBundlePackageCodec::encodeBinding(binding);std::optional<PublicationBundleBindingRecord> restored;
+    QVERIFY(RuntimeBundlePackageCodec::decodeBinding(bindingBytes,&restored,ProjectPackageImportMode::BackupRestore));QVERIFY(restored);QCOMPARE(restored->manifestSha256,binding.manifestSha256);
+    QVERIFY(RuntimeBundlePackageCodec::decodeBinding(bindingBytes,&restored,ProjectPackageImportMode::Clone));QVERIFY(!restored);
+    for(int variant=0;variant<3;++variant){
+        PackageRecoveryCatalogProjector projector(registry());QString error;QVERIFY(append(projector,configuration()));
+        QVERIFY2(projector.appendValidatedRecord(u"project.publicationTasks",taskBytes,&error),qPrintable(error));
+        if(variant!=1){auto record=binding;if(variant==2)record.manifestSha256=QByteArray(64,'c');
+            QVERIFY2(projector.appendValidatedRecord(u"project.publicationBundleBindings",RuntimeBundlePackageCodec::encodeBinding(record),&error),qPrintable(error));}
+        PackageRecoveryCatalog catalog;
+        if(variant==0)QVERIFY2(projector.finish(50,true,&catalog,&error),qPrintable(error));
+        else QVERIFY(!projector.finish(50,true,&catalog,&error));
+    }
+}
 void TestPackageRecoverySourceCatalog::retainedRawPrefixUsesFullBaselineAndExactLeafJoin(){
     using R=history::RetentionTaskRecord;const history::RetentionTarget target{"eventInputs","project-a",{},"node-a","stream-a"};const auto key=history::retentionTargetKey(target);const auto raw=QJsonDocument(eventAt(1)).toJson(QJsonDocument::Compact);const auto sha=[](const QByteArray &v){return QString::fromLatin1(QCryptographicHash::hash(v,QCryptographicHash::Sha256).toHex());};
     event::EventConsumerPage page{{{"project-a","node-a","stream-a"},"alarm-events-v1",1,0,{}},QJsonArray{eventAt(1)}};const auto recovered=alarm::AlarmEventRecovery::prepare(page,[](QStringView,QStringView,QStringView){return persistence::DbResult<std::optional<QVector<alarm::AlarmRule>>>::success(std::nullopt);},{500,0});QVERIFY(recovered);

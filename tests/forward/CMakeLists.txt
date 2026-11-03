@@ -1,6 +1,12 @@
 # Forward runtime, persistence and process tests for the unified source tree.
 find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
 
+add_executable(powercommforwarder_partitioned_journal_tests partitioned_journal_tests.cpp)
+target_link_libraries(powercommforwarder_partitioned_journal_tests PRIVATE
+    powercommforwarder_scada powercommscada_integration_forward powercomm_forwardmodel Qt6::Test)
+add_test(NAME powercommforwarder_partitioned_journal_tests COMMAND powercommforwarder_partitioned_journal_tests)
+set_tests_properties(powercommforwarder_partitioned_journal_tests PROPERTIES TIMEOUT 60)
+
 add_executable(powercommforwarder_ev8000pointendpoint_tests ev8000pointendpoint_tests.cpp)
 set_target_properties(powercommforwarder_ev8000pointendpoint_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(powercommforwarder_ev8000pointendpoint_tests PRIVATE powercommforwarder_runtime Qt6::Test)
@@ -18,7 +24,7 @@ add_test(NAME powercommforwarder_ev8000udpsender_tests COMMAND powercommforwarde
 
 add_executable(powercommforwarder_runtime_tests runtime_tests.cpp)
 set_target_properties(powercommforwarder_runtime_tests PROPERTIES AUTOMOC ON)
-target_link_libraries(powercommforwarder_runtime_tests PRIVATE powercommforwarder_core Qt6::Test)
+target_link_libraries(powercommforwarder_runtime_tests PRIVATE powercommforwarder_core powercommscada_integration_forward Qt6::Test)
 target_compile_definitions(powercommforwarder_runtime_tests PRIVATE
     FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>")
 set(POWERCOMMSCADA_FORWARD_CONTRACT_DIR

@@ -35,6 +35,65 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_verification_is_only_a_bounded_receipt(self):
+        schema=json.loads((PATH/'staging-verification.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
+        receipt=dict(schemaVersion=1,verifiedTaskRowVersion='5',planTaskRowVersion='3',rowCount=100000,pointCount=100000,draftCommitted=False,verifiedAt='2026-11-03T00:00:00.000Z',sourceSha256='a'*64,preparedSha256='b'*64,structureSha256='c'*64,assignmentsSha256='d'*64);v.validate(receipt)
+        for patch in [dict(draftCommitted=True),dict(pointCount=100001),dict(rowCount=200001),dict(structureSha256='invalid'),dict(approved=True)]:self.assertFalse(v.is_valid({**receipt,**patch}))
+
+    def test_preparation_is_bounded_frozen_evidence(self):
+        schema=json.loads((PATH/'staging-preparation.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
+        p=dict(schemaVersion=1,state='preparing',planTaskRowVersion='3',planContentSha256='a'*64,sourceSha256='b'*64,preparedSha256='c'*64,afterRow=500,pointCount=500,startedAt='2026-11-03T00:00:00.000Z');v.validate(p)
+        for patch in [dict(afterRow=200001),dict(pointCount=100001),dict(state='published'),dict(approved=True)]:self.assertFalse(v.is_valid({**p,**patch}))
+        schema=json.loads((PATH/'prepared-row.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
+        row=dict(schemaVersion=1,planTaskRowVersion='3',choice='delete',point=None,sha256='a'*64);v.validate(row)
+        point=dict(type='analog',name='Voltage',unit='V',inputs=[],historyPolicy=None,stateSemantics=None,sourceRowVersion='1');v.validate({**row,'choice':'keep_current','point':point})
+        self.assertFalse(v.is_valid({**row,'point':{**point,'approved':True}}))
+
+    def test_review_optional_payloads_do_not_grant_generation(self):
+        schema=json.loads((PATH/'staging-review-plan.schema.json').read_text());v=Draft202012Validator(schema);Draft202012Validator.check_schema(schema)
+        plan=dict(schemaVersion=1,taskRowVersion='3',readyForGeneration=True,generationEligible=False,counts=dict(added=1,modified=0,kept=0,deleted=0,unresolved=0),pointCount=1,blockerCount=0,blockers=[],contentSha256='a'*64,createdAt='2026-11-03T00:00:00.000Z');v.validate(plan)
+        for patch in [dict(generationEligible=True),dict(approved=True),dict(pointCount=200001)]:self.assertFalse(v.is_valid({**plan,**patch}))
+        schema=json.loads((PATH/'staging-decision.schema.json').read_text());v=Draft202012Validator(schema);v.validate(dict(schemaVersion=1,choice='keep_current',ownerEquipmentId='',actorUserId='u',taskRowVersion='3',decidedAt='2026-11-03T00:00:00.000Z'))
+
+    def test_staging_contract_is_bounded_non_executable_and_backed_in_all_dialects(self):
+        schema=json.loads((PATH/'staging-task.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
+        task=dict(schemaVersion=1,recordType='engineeringStaging',projectId='p',revisionId='r',taskId='t',inspectionId='i',actorUserId='u',inputSha256='a'*64,setupRowVersion='1',revisionRowVersion='1',rowVersion='1',state='parsing',fileIndex=0,afterSourceRow=0,afterPointId='',rowCount=0,counts={k:0 for k in ['added','modified','unchanged','conflict','source_removed']},generationEligible=False,createdAt='2026-11-02T00:00:00.000Z',updatedAt='2026-11-02T00:00:00.000Z')
+        v.validate(task)
+        for patch in [dict(generationEligible=True),dict(state='published'),dict(rowCount=200001),dict(fileIndex=161),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
+        row=json.loads((PATH/'staged-row.schema.json').read_text());page=json.loads((PATH/'staging-page.schema.json').read_text());Draft202012Validator.check_schema(row);Draft202012Validator.check_schema(page)
+        self.assertEqual(page['properties']['rows']['maxItems'],100)
+        for dialect in ('mysql','kingbase','dameng'):
+            tasksql=(ROOT/'server/persistence/migrations'/dialect/'0049_01_engineering_staging_tasks.sql').read_text();rowsql=(ROOT/'server/persistence/migrations'/dialect/'0049_02_engineering_staged_rows.sql').read_text()
+            self.assertIn('PRIMARY KEY (project_id, task_id)',tasksql);self.assertIn('UNIQUE (project_id, task_id, point_id)',rowsql);self.assertIn('REFERENCES project_engineering_staging_tasks',rowsql)
+
+    def test_inspection_task_never_grants_generation_and_has_bounded_reports(self):
+        schema=json.loads((PATH/'inspection-task.schema.json').read_text());v=Draft202012Validator(schema)
+        task=dict(schemaVersion=1,recordType='engineeringInspection',projectId='p',revisionId='r',taskId='t',actorUserId='u',inputSha256='a'*64,setupRowVersion='1',revisionRowVersion='1',rowVersion='1',state='pending',totalFiles=80,rowCount=0,errorCount=0,generationEligible=False,reports=[],createdAt='2026-11-02T00:00:00.000Z',updatedAt='2026-11-02T00:00:00.000Z')
+        v.validate(task)
+        v.validate({**task,'validation':dict(profile='iec104-input-v1',completed=False)})
+        for invalid in [None,dict(profile='unknown',completed=False),dict(profile='iec104-input-v1',completed=1),dict(profile='iec104-input-v1',completed=False,approved=True)]:self.assertFalse(v.is_valid({**task,'validation':invalid}))
+        for patch in [dict(generationEligible=True),dict(totalFiles=161),dict(state='published'),dict(rowCount=100002),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
+        for dialect in ('mysql','kingbase','dameng'):
+            sql=(ROOT/'server/persistence/migrations'/dialect/'0047_engineering_inspections.sql').read_text()
+            self.assertIn('PRIMARY KEY (project_id, task_id)',sql);self.assertIn('record_json',sql)
+
+    def test_central_80_source_input_keeps_other_business_limits(self):
+        value=setup();value['scheme']='central'
+        source=value['sources'][0]
+        value['sources']=[]
+        for i in range(80):
+            item=deepcopy(source);item['channelId']=f'channel-{i}';item['files'][0]['fileId']=f'file-{i}';value['sources'].append(item)
+        for definition in ('persisted','editable','summary'):
+            sample=deepcopy(value)
+            if definition!='persisted':sample.pop('generated')
+            if definition=='summary':
+                sample['generatedTemplateVersion']=None
+                for source in sample['sources']:
+                    source['files'][0].pop('contentBase64');source['files'][0]['size']=78
+            v=validator('engineering-input',definition);v.validate(sample)
+            self.assertFalse(v.is_valid({**sample,'sources':sample['sources']+[sample['sources'][0]]}))
+            for scheme in ('forward','auxiliary'):self.assertFalse(v.is_valid({**sample,'scheme':scheme}))
+
     def test_name_recognition_report_cannot_grant_binding_or_control(self):
         recognition=dict(schemaVersion=1,ruleVersion='2026-10-17.2',originalName='空调适配器1#温度',normalizedName='空调1#温度',direction='input',status='matched',bindingEligible=False,device={},signal={},prefixes=[])
         v=validator('engineering-api','nameRecognition');v.validate(recognition)
@@ -64,6 +123,15 @@ class EngineeringContracts(unittest.TestCase):
         body['points']=[dict(pointId='point-1',type='single_point',name='Door',unit='',rowVersion='1',historyPolicy=None,iec104Inputs=[dict(bindingId='binding-1',channelId='channel-1',ioa=1,typeId=1,enabled=True)])]
         v.validate(body)
         body['channels'][0]['password']='not-a-configuration-field';self.assertFalse(v.is_valid(body))
+    def test_published_page_is_bounded_and_count_is_not_page_size(self):
+        schema=json.loads((PATH/'published-configuration-page.schema.json').read_text())
+        v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
+        body=dict(schemaVersion='1',projectId='project-1',projectName='Stations',revisionId='published-1',revisionRowVersion='2',nodeActualStatus='not_verified',channels=[],points=[],directory=None,pointCount=100000,nextAfterPointId=None,filter=dict(channelId='',equipmentId='',text=''))
+        v.validate(body)
+        for change in [dict(pointCount=100001),dict(pointCount=-1),dict(nextAfterPointId=''),dict(nodeActualStatus='applied'),dict(filter=dict(text='',channelId='',equipmentId='',approved=True))]:
+            self.assertFalse(v.is_valid({**body,**change}))
+        point=dict(pointId='point-1',type='single_point',name='Status',unit='',rowVersion='1',iec104Inputs=[],historyPolicy=None)
+        body['points']=[point]*101;self.assertFalse(v.is_valid(body))
     def test_dwg_original_and_stateless_conversion_are_versioned_and_strict(self):
         value=setup();drawing=deepcopy(value['sources'][0]['files'][0]);drawing.update(fileId='cad-1',name='floor.dwg',format='dwg');value['drawings']=[drawing];validator('engineering-input','persisted').validate(value)
         request=dict(schemaVersion='1',projectId='project-1',sourceSha256='a'*64,contentBase64='QUJDRA==');v=validator('engineering-api','cadConvert');v.validate(request)

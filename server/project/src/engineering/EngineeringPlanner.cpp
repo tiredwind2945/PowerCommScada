@@ -1,4 +1,5 @@
 #include "powercommscada/project/EngineeringSetup.h"
+#include "EngineeringPointFields.h"
 #include "powercommscada/project/PointNameRecognition.h"
 #include "powercomm/pointtable/PointTableImport.h"
 #include "powercomm/pointtable/XlsxPointTable.h"
@@ -16,6 +17,7 @@
 namespace powercommscada::project {
 namespace {
 using Import=powercomm::pointtable::PointTableImport;
+using namespace engineering_fields;
 QString stable(QStringView prefix,const QStringList &parts) {
     QJsonArray values;for(const auto &part:parts)values.append(part);
     return prefix.toString()+QString::fromLatin1(engineeringDigest({{"keys",values}}).left(40));
@@ -23,15 +25,6 @@ QString stable(QStringView prefix,const QStringList &parts) {
 QJsonObject object(QByteArrayView bytes) {return QJsonDocument::fromJson(bytes.toByteArray()).object();}
 QJsonObject channelJson(const Channel &c) {return {{"nodeId",c.nodeId},{"protocolId",c.protocolId},{"enabled",c.enabled},
     {"iec104Client",c.iec104Client?QJsonValue(object(encodeIec104ClientSettings(*c.iec104Client))):QJsonValue(QJsonValue::Null)}};}
-QString explicitNameUnit(const QString &name, LogicalPointType type) {
-    if (type != LogicalPointType::Analog && type != LogicalPointType::Counter) return {};
-    if(name.contains(QStringLiteral("告警"))||name.contains(QStringLiteral("动作"))||name.contains(QStringLiteral("开关"))||name.contains(QStringLiteral("功率因数")))return {};
-    static const QRegularExpression brackets(QStringLiteral("[（(\\[]([^()（）\\[\\]]+)[）)\\]]"));
-    static const QSet<QString> units{QStringLiteral("V"),QStringLiteral("mV"),QStringLiteral("kV"),QStringLiteral("A"),QStringLiteral("mA"),QStringLiteral("kA"),QStringLiteral("W"),QStringLiteral("kW"),QStringLiteral("MW"),QStringLiteral("var"),QStringLiteral("kvar"),QStringLiteral("Mvar"),QStringLiteral("VA"),QStringLiteral("kVA"),QStringLiteral("MVA"),QStringLiteral("Wh"),QStringLiteral("kWh"),QStringLiteral("MWh"),QStringLiteral("Hz"),QStringLiteral("℃"),QStringLiteral("°C"),QStringLiteral("%"),QStringLiteral("Pa"),QStringLiteral("kPa"),QStringLiteral("MPa"),QStringLiteral("Ω"),QStringLiteral("kΩ"),QStringLiteral("MΩ"),QStringLiteral("mm"),QStringLiteral("m"),QStringLiteral("m/s")};
-    QSet<QString> found;auto matches=brackets.globalMatch(name);
-    while(matches.hasNext()){const auto token=matches.next().captured(1).trimmed();if(units.contains(token))found.insert(token);}
-    return found.size()==1?*found.begin():QString{};
-}
 QJsonArray unitCandidates(const QString &name, LogicalPointType type) {
     if(type!=LogicalPointType::Analog&&type!=LogicalPointType::Counter)return {};
     if(name.contains(QStringLiteral("告警"))||name.contains(QStringLiteral("动作"))||name.contains(QStringLiteral("开关"))||name.contains(QStringLiteral("功率因数")))return {};
@@ -142,24 +135,6 @@ QString categoryName(const QString &value) {
     return QMap<QString,QString>{{"general","设备监视"},{"fire","消防监视"},{"security","安防监视"},
         {"monitoring","在线监测"},{"environment","环境监测"},{"power","电源监视"},{"water","给排水监视"},{"lighting","照明监视"}}.value(value,value);
 }
-bool decimal(const QString &v,quint32 maximum,quint32 *out) {
-    if(v.isEmpty()||v.size()>10)return false;for(const auto c:v)if(c<'0'||c>'9')return false;
-    bool ok=false;const auto n=v.toULongLong(&ok);if(!ok||n>maximum)return false;*out=quint32(n);return true;
-}
-const QMap<QString,QStringList> aliases={
-    {"sourcePointId",{"sourcepointid","源点编码","测点编码","点编码"}},
-    {"pointId",{"pointid","点id","逻辑点id"}},{"name",{"name","pointname","点名","测点名称","点名称",
-        "名称","描述","信号描述","信号名称","遥信名称","遥测名称","遥信名","遥测名","遥信量名称","遥测量名称"}},
-    {"type",{"type","pointtype","点类型","测点类型","信号类型"}},{"ioa",{"ioa","信息体地址","点地址"}},
-    {"typeId",{"typeid","asdu类型","类型标识","类型标识号"}},{"unit",{"unit","单位"}},
-    {"equipmentCode",{"equipmentcode","devicecode","设备编码"}},{"equipmentName",{"equipmentname","devicename","设备名称"}},
-    {"category",{"category","devicetype","equipmenttype","设备类型","设备类别"}},
-    {"propertyCode",{"propertycode","属性编码","测点属性编码"}},
-    {"stationCode",{"stationcode","站点编码","站编码"}},{"stationName",{"stationname","站点名称","站名"}},
-    {"remoteAddress",{"remoteaddress","ip","装置地址","设备ip"}},{"port",{"port","端口"}},
-    {"monitorIndex",{"monitorindex","监控索引","接收端索引","udp索引"}},
-    {"commonAddress",{"commonaddress","公共地址"}},{"nodeId",{"nodeid","节点id","节点编码"}}
-};
 QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QString text) {
     return {{"id",id},{"kind",kind},{"x",x},{"y",y},{"width",width},{"height",height},
         {"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#33465f"},
@@ -249,20 +224,7 @@ struct Planner {
                 headerSeen=true;headers=record.cells;
                 if(headers.isEmpty()){inputReadIncomplete=true;issue("HEADER_EMPTY",QStringLiteral("表头为空"),"mapping",channelId,fileId,record.row);return false;}
                 if(file.value("autoRecognize").toBool())for(int i=0;i<headers.size();++i)if(headers[i].trimmed()==QStringLiteral("序号")){if(ordinalColumn>=0){inputReadIncomplete=true;issue("HEADER_AMBIGUOUS",QStringLiteral("序号列不唯一，请明确核对点表"),"mapping",channelId,fileId,record.row);return false;}ordinalColumn=i;}
-                for(auto field=aliases.begin();field!=aliases.end();++field) {
-                    if(mapping.contains(field.key())) {
-                        if(mapping.value(field.key()).toInt()>=headers.size())issue("MAPPING_OUTSIDE",QStringLiteral("字段映射超过表头宽度"),"mapping",channelId,fileId,record.row,field.key());
-                        continue;
-                    }
-                    QList<int> matches;for(int index=0;index<headers.size();++index)if(field.value().contains(headers[index].trimmed().toCaseFolded()))matches.append(index);
-                    if(field.key()=="name") {
-                        const QSet<QString> strong{"name","pointname","点名","测点名称","点名称"};
-                        QList<int> preferred;for(const auto index:matches)if(strong.contains(headers[index].trimmed().toCaseFolded()))preferred.append(index);
-                        if(!preferred.isEmpty())matches=preferred;
-                    }
-                    if(matches.size()==1)mapping.insert(field.key(),matches.first());
-                    else if(matches.size()>1)issue("HEADER_AMBIGUOUS",QStringLiteral("字段 %1 对应多列，请明确选择").arg(field.key()),"mapping",channelId,fileId,record.row,field.key());
-                }
+                mapping=resolveColumns(headers,mapping,[&](QString code,QString message,QString field){issue(code,message,"mapping",channelId,fileId,record.row,field);});
                 return true;
             }
             bool blank=true;for(const auto &cell:record.cells)blank&=cell.trimmed().isEmpty();if(blank&&record.errors.isEmpty())return true;
@@ -318,7 +280,7 @@ struct Planner {
             auto part=file;part["sheetName"]=sheet;
             if(explicitSheet.isEmpty()){
                 int header=0;for(int row=1;row<=5&&!header;++row){const auto view=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw,sheet,row):powercomm::pointtable::XlsxPointTable::inspect(raw,sheet,row);
-                    if(!view.valid)continue;bool nameFound=false,ordinalFound=false;for(const auto &h:view.headers){const auto name=h.toObject().value("name").toString().trimmed().toCaseFolded();nameFound|=aliases.value("name").contains(name);ordinalFound|=name==QStringLiteral("序号");}if(nameFound&&ordinalFound)header=row;}
+                    if(!view.valid)continue;bool nameFound=false,ordinalFound=false;for(const auto &h:view.headers){const auto name=h.toObject().value("name").toString().trimmed().toCaseFolded();nameFound|=headerMatches(u"name",name);ordinalFound|=name==QStringLiteral("序号");}if(nameFound&&ordinalFound)header=row;}
                 if(!header){inputReadIncomplete=true;issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),"mapping",source.value("channelId").toString(),file.value("fileId").toString());continue;}part["headerRow"]=header;
             }
             const auto next=base+quint64(rowCount-startRows);if(next>16777215){inputReadIncomplete=true;issue("IOA_INVALID",QStringLiteral("自动编号超出 IEC104 地址范围"),"mapping",source.value("channelId").toString(),file.value("fileId").toString());return;}
@@ -344,19 +306,8 @@ struct Planner {
         const bool typeIdValid=!explicitType.isEmpty()?decimal(explicitType,255,&typeId):(cell("type").isEmpty()&&defaultType>0?(typeId=quint32(defaultType),true):false);
         if(!ioaValid)bad("IOA_INVALID",QStringLiteral("须提供有效 IEC104 信息体地址"),"ioa");
         if(!typeIdValid)bad("TYPE_ID_REQUIRED",QStringLiteral("须明确提供 IEC104 类型标识，不能按名称猜测"),"typeId");
-        auto typeText=cell("type").toCaseFolded();LogicalPointType type;
-        bool typeKnown=true;
-        const auto translated=QMap<QString,QString>{{"遥信","single_point"},{"单点","single_point"},{"bool","single_point"},
-            {"双点","double_point"},{"遥测","analog"},{"模拟量","analog"},{"累计量","counter"},{"枚举","enumeration"},{"文本","text"}}.value(typeText,typeText);
-        if(translated.isEmpty()) {
-            if(typeId==1||typeId==30)type=LogicalPointType::SinglePoint;
-            else if(typeId==3||typeId==31)type=LogicalPointType::DoublePoint;
-            else if(typeId==15||typeId==37)type=LogicalPointType::Counter;
-            else if(QSet<quint32>{9,11,13,34,35,36}.contains(typeId))type=LogicalPointType::Analog;
-            else {type=LogicalPointType::Text;typeKnown=false;if(typeIdValid)bad("POINT_TYPE_REQUIRED",QStringLiteral("点语义缺失或不受自动运行模型支持"),"type");}
-        } else if(!parseLogicalPointType(translated,&type)){type=LogicalPointType::Text;typeKnown=false;bad("POINT_TYPE_INVALID",QStringLiteral("点类型无法识别，请明确映射"),"type");}
-        if(typeKnown&&type!=LogicalPointType::SinglePoint&&type!=LogicalPointType::DoublePoint&&type!=LogicalPointType::Analog&&type!=LogicalPointType::Counter)
-            bad("POINT_TYPE_UNSUPPORTED",QStringLiteral("当前自动运行模型只支持单点、双点、模拟量及 TI15/TI37 累计量；原语义未转换"),"type");
+        const auto resolvedType=pointType(cell("type"),typeId,typeIdValid,bad);
+        const auto type=resolvedType.value_or(LogicalPointType::Text);const bool typeKnown=resolvedType.has_value();
         auto equipmentCode=cell("equipmentCode").isEmpty()?source.value("equipmentCode").toString():cell("equipmentCode");
         const bool explicitEquipment=!equipmentCode.isEmpty();
         auto equipmentName=cell("equipmentName").isEmpty()?source.value("equipmentName").toString():cell("equipmentName");

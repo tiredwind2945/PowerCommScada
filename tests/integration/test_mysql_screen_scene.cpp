@@ -135,6 +135,7 @@ class MySqlScreenSceneTest final : public QObject
     Q_OBJECT
 private slots:
     void draftCasReferencesPublishedReadOnlyCloneAndRestart();
+    void atomicBatchRollbackReplayAndRestart();
 };
 
 void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
@@ -323,6 +324,34 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     QSqlDatabase::removeDatabase(fixtureName);
     conflict = repository->saveDraft(record, 2, revisionVersion);
     QVERIFY(!conflict); QCOMPARE(conflict.error().diagnosticCode, QStringLiteral("SCREEN_REVISION_CONFLICT"));
+}
+void MySqlScreenSceneTest::atomicBatchRollbackReplayAndRestart()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_screen_scene_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+    project::Project p;p.projectId="batch-project";p.name="原子批次";p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));
+    auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);
+    project::ProjectRevision revision;revision.projectId=p.projectId;revision.revisionId="batch-draft";QVERIFY(revisions.value()->createDraft(revision,1,0));
+    auto connected=MySqlScreenSceneRepository::connect(config,{});QVERIFY(connected);auto repository=connected.takeValue();
+    const auto entry=[&](const QString &id,const QString &target){auto value=scene(id);value["projectId"]=p.projectId;auto e=value["elements"].toArray().first().toObject();e.remove("binding");e.remove("statusBindings");e["linkScreenId"]=target;value["elements"]=QJsonArray{e};return screens::ScreenBatchEntry{{p.projectId,revision.revisionId,id,1,encode(value)},0};};
+    screens::ScreenBatchRequest batch{p.projectId,revision.revisionId,"batch-operation","batch-actor",1,{entry("a","b"),entry("b","a")}};
+    auto bad=batch;bad.screens[1]=entry("b","missing");
+    auto failed=repository->saveBatch(bad,[]{return true;});QVERIFY(!failed);
+    QVERIFY(!repository->find(p.projectId,revision.revisionId,u"a").value());QVERIFY(!repository->batchOperation(p.projectId,batch.operationId).value());
+    int checks=0;failed=repository->saveBatch(batch,[&]{return ++checks<3;});QVERIFY(!failed);QVERIFY(!repository->find(p.projectId,revision.revisionId,u"a").value());
+    const auto saved=repository->saveBatch(batch,[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));QCOMPARE(saved.value().result["screens"].toArray().size(),2);QCOMPARE(saved.value().result["revisionRowVersion"].toString(),QString("3"));
+    // The caller deliberately discards the success response, then reconnects and queries the original ID.
+    repository.reset();connected=MySqlScreenSceneRepository::connect(config,{});QVERIFY(connected);repository=connected.takeValue();
+    const auto original=repository->batchOperation(p.projectId,batch.operationId);QVERIFY(original&&original.value());QCOMPARE(original.value()->result,saved.value().result);
+    const auto replay=repository->saveBatch(batch,[]{return true;});QVERIFY(replay);QCOMPARE(replay.value().result,saved.value().result);
+    bad=batch;bad.actorUserId="other-actor";QVERIFY(!repository->saveBatch(bad,[]{return true;}));
+    bad=batch;bad.screens[1]=entry("b","b");QVERIFY(!repository->saveBatch(bad,[]{return true;}));
+    // A new stale editor operation cannot append half a pack or change the receipt.
+    bad=batch;bad.operationId="stale-operation";bad.screens={entry("c","a"),entry("d","c")};QVERIFY(!repository->saveBatch(bad,[]{return true;}));
+    QVERIFY(!repository->find(p.projectId,revision.revisionId,u"c").value());
+    QVERIFY(!repository->batchOperation(p.projectId,bad.operationId).value());
 }
 QTEST_GUILESS_MAIN(MySqlScreenSceneTest)
 #include "test_mysql_screen_scene.moc"

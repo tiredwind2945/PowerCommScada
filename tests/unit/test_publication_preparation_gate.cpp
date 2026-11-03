@@ -1,4 +1,5 @@
 #include "powercommscada/project/PublicationPreparationGate.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 
 #include <QCryptographicHash>
 #include <QTest>
@@ -45,6 +46,7 @@ class FakeTasks final : public project::IPublicationTaskRepository
 public:
     project::CurrentPublicationSource current = source();
     int reads = 0;
+    bool stampValid = true;
 
     persistence::DbResult<project::PublicationRecoverySummary>
     reconcileInterrupted() override
@@ -62,8 +64,25 @@ public:
         const project::PublicationTaskCreationRequest &, QStringView) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
     persistence::DbResult<std::optional<project::PublicationTask>> find(
-        QStringView) override
-    { return persistence::DbResult<std::optional<project::PublicationTask>>::failure({}); }
+        QStringView id) override
+    {
+        if (id != current.task.publicationId)
+            return persistence::DbResult<std::optional<project::PublicationTask>>::success(std::nullopt);
+        return persistence::DbResult<std::optional<project::PublicationTask>>::success(current.task);
+    }
+    persistence::DbResult<void> verifyBundleStamp(const project::PublicationBundleStamp &stamp) override
+    {
+        const auto &task = current.task;
+        if (!stampValid || !current.runtimeBundle || stamp.publicationId != task.publicationId
+            || stamp.taskStatus != task.status || stamp.taskRowVersion != task.rowVersion
+            || stamp.projectRowVersion != current.projectRowVersion
+            || stamp.sourceRowVersion != current.revisionRowVersion
+            || stamp.artifactRowVersion != current.runtimeBundle->rowVersion
+            || stamp.manifestSha256 != task.modelSha256
+            || stamp.planSha256 != current.runtimeBundle->bundle.manifest.planSha256)
+            return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict, {}, QStringLiteral("STAMP_CHANGED"), false});
+        return persistence::DbResult<void>::success();
+    }
     persistence::DbResult<project::PublicationTask> expire(
         QStringView, quint64) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
@@ -84,6 +103,32 @@ public:
                 {persistence::DbErrorCode::NotFound, {}, {}, false});
         return persistence::DbResult<project::CurrentPublicationSource>::success(current);
     }
+    persistence::DbResult<project::CurrentPublicationSource> loadCurrentSourceBounded(
+        QStringView id, project::PublicationTaskStatus status,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override
+    {
+        auto lease = budget.tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        if (!lease)
+            return persistence::DbResult<project::CurrentPublicationSource>::failure(
+                {persistence::DbErrorCode::Unavailable, {}, QStringLiteral("BUDGET_EXHAUSTED"), false});
+        auto loaded = loadCurrentSource(id, status);
+        if (!loaded) return loaded;
+        auto result = loaded.value();
+        if (result.runtimeBundle)
+            result.runtimeBundle->publicationLease = std::move(lease);
+        return persistence::DbResult<project::CurrentPublicationSource>::success(std::move(result));
+    }
+    persistence::DbResult<project::CurrentPublicationSource> loadCurrentLegacyDispatchSource(
+        QStringView id, project::PublicationTaskStatus status) override
+    {
+        if (current.runtimeBundle)
+            return persistence::DbResult<project::CurrentPublicationSource>::failure({
+                persistence::DbErrorCode::Unavailable, {}, QStringLiteral("PUBLICATION_BUNDLE_NOT_READY"), false});
+        return loadCurrentSource(id,status);
+    }
+    persistence::DbResult<project::CurrentPublicationSource> loadReconciliationSourceBounded(
+        QStringView id, const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override
+    { return loadCurrentSourceBounded(id,project::PublicationTaskStatus::ActualUnknown,budget); }
 };
 
 identity::CurrentSessionResult session()
@@ -147,7 +192,122 @@ private slots:
     void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
     void rejectsNodeAndSourceChanges();
+    void bundleRequiresExactSourceAndNegotiatedCapabilities();
 };
+
+void TestPublicationPreparationGate::bundleRequiresExactSourceAndNegotiatedCapabilities()
+{
+    using namespace integration::forward_;
+    using namespace PowerComm::ForwardWire;
+    RuntimeModelSource model;
+    model.projectId = QStringLiteral("project-1");
+    RuntimeIec104ChannelSource channel;
+    channel.channelId = QStringLiteral("channel-1"); channel.name = channel.channelId;
+    channel.nodeId = QStringLiteral("node-1"); channel.protocolId = QStringLiteral("iec104");
+    channel.enabled = channel.configured = channel.acquisitionRole = true;
+    channel.remoteAddress = QStringLiteral("127.0.0.1"); channel.port = 2404;
+    channel.commonAddress = 1; channel.stationTimeZone = QStringLiteral("UTC");
+    model.channels.append(channel);
+    RuntimePointSource point;
+    point.pointId = QStringLiteral("point-1"); point.name = point.pointId;
+    point.type = RuntimePointType::SinglePoint;
+    point.inputs.append({QStringLiteral("binding-1"), channel.channelId, 1, 1, true});
+    model.points.append(point);
+    FrameworkAppRuntimeModelBuilder builder;
+    QString why;
+    auto bundle = builder.buildRealtimeBundle(model, u"revision-1", 4, u"node-1", nullptr, &why);
+    QVERIFY2(bundle.has_value(), qPrintable(why));
+    auto plan = builder.validatedBundlePlan(*bundle, &why);
+    QVERIFY2(plan.has_value(), qPrintable(why));
+    FakeTasks tasks;
+    tasks.current.artifact = {};
+    tasks.current.runtimeBundle = project::RuntimeBundleArtifact{*bundle, *plan, 2};
+    tasks.current.task.modelSha256 = QCryptographicHash::hash(
+        encodeRuntimeBundleManifest(bundle->manifest), QCryptographicHash::Sha256).toHex();
+    project::PublicationPreparationGate closed(tasks);
+    const auto blocked=closed.authorize(u"publication-1",session(),nodeSession(),capabilities,now);
+    QVERIFY(!blocked);QCOMPARE(blocked.error().diagnosticCode,QString("PUBLICATION_BUNDLE_NOT_READY"));
+    project::PublicationPreparationGate unbudgeted(tasks,true);
+    QVERIFY(!unbudgeted.authorize(u"publication-1",session(),nodeSession(),capabilities,now));
+    RuntimeBundleBudget budget(RuntimeBundleBudget::MaximumBytes);
+    project::PublicationPreparationGate gate(tasks,true,&budget);
+    auto node = nodeSession();
+    auto declared = capabilities;
+    declared.insert(QStringLiteral("runtimeBundleV1"));
+    declared.insert(QStringLiteral("partitionedPointStreamV1"));
+    auto recoveryCapabilities=declared;recoveryCapabilities.insert(QStringLiteral("configStateQuery"));
+    auto recoveryNode=node;recoveryNode.negotiatedCapabilities=recoveryCapabilities;
+    tasks.current.task.status=project::PublicationTaskStatus::ActualUnknown;
+    const int beforeUnknownRead=tasks.reads;
+    QVERIFY(!closed.authorize(u"publication-1",session(),recoveryNode,recoveryCapabilities,now,project::PublicationTaskStatus::ActualUnknown));
+    QCOMPARE(tasks.reads,beforeUnknownRead);
+    project::PublicationPreparationGate boundedRecovery(tasks,false,&budget);
+    QVERIFY(boundedRecovery.authorize(u"publication-1",session(),recoveryNode,recoveryCapabilities,now,project::PublicationTaskStatus::ActualUnknown));
+    tasks.current.task.status=project::PublicationTaskStatus::PendingAuthorization;
+    QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
+    node.negotiatedCapabilities = declared;
+    QVERIFY(!gate.authorize(u"publication-1", session(), node, capabilities, now));
+    auto approved = gate.authorize(u"publication-1", session(), node, declared, now);
+    QVERIFY(approved);
+    QVERIFY(approved.value().publication.runtimeBundle.has_value());
+    QVERIFY(approved.value().publication.projectModelJson.isEmpty());
+    {
+        AcceptModel validator;
+        project::ForwardPublicationWorkflow workflow(validator);
+        integration::forward_::PrepareForwardConfig prepare;
+        auto invalidNode = node;
+        invalidNode.sessionEpoch = 0;
+        QVERIFY(!workflow.begin(approved.value().publication, invalidNode,
+                                approved.value().authorization, &prepare));
+        QVERIFY(workflow.begin(approved.value().publication, node,
+                               approved.value().authorization, &prepare));
+        QCOMPARE(prepare.context.modelSha256, tasks.current.task.modelSha256);
+        integration::forward_::ForwardConfigResult prepared;
+        prepared.context = prepare.context;
+        prepared.phase = integration::forward_::ForwardConfigPhase::Prepared;
+        QVERIFY(workflow.receive(prepared));
+        auto changed = approved.value().publication;
+        changed.runtimeBundle->bundle.manifest.sourceRowVersion++;
+        integration::forward_::ForwardConfigContext activate;
+        QVERIFY(!workflow.reauthorizeAndActivate(changed, node,
+                                                  approved.value().authorization, &activate));
+        QVERIFY(workflow.reauthorizeAndActivate(approved.value().publication, node,
+                                                approved.value().authorization, &activate));
+        // A second preload cannot bypass the retained workflow reservation.
+        QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
+        QCOMPARE(budget.snapshot().leases, qsizetype(1));
+        // Reauthorization rereads the task and checks its SQL version stamp,
+        // without loading or reserving a second complete bundle.
+        const int readsBeforeReuse = tasks.reads;
+        tasks.current.task.status = project::PublicationTaskStatus::Activating;
+        ++tasks.current.task.rowVersion;
+        auto fresh = gate.authorize(u"publication-1", session(), node, declared, now,
+                                    project::PublicationTaskStatus::Activating, &approved.value());
+        QVERIFY(fresh);
+        QCOMPARE(fresh.value().taskRowVersion, tasks.current.task.rowVersion);
+        QCOMPARE(tasks.reads, readsBeforeReuse);
+        tasks.stampValid = false;
+        QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now,
+                                project::PublicationTaskStatus::Activating, &approved.value()));
+        tasks.stampValid = true;
+        auto revoked = session();
+        revoked.success->authorization.bindings.clear();
+        QVERIFY(!gate.authorize(u"publication-1", revoked, node, declared, now,
+                                project::PublicationTaskStatus::Activating, &approved.value()));
+        RuntimeBundleBudget otherBudget(RuntimeBundleBudget::MaximumBytes);
+        project::PublicationPreparationGate otherGate(tasks, true, &otherBudget);
+        QVERIFY(!otherGate.authorize(u"publication-1", session(), node, declared, now,
+                                     project::PublicationTaskStatus::Activating, &approved.value()));
+    }
+    approved = decltype(approved)::failure({});
+    QCOMPARE(budget.snapshot().leases, qsizetype(0));
+    tasks.current.task.status = project::PublicationTaskStatus::PendingAuthorization;
+    tasks.current.runtimeBundle->bundle.blocks[0].append('!');
+    QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
+    tasks.current.runtimeBundle->bundle = *bundle;
+    ++tasks.current.runtimeBundle->rowVersion;
+    QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
+}
 
 void TestPublicationPreparationGate::ev8000ModelRequiresBothDeclaredAndNegotiatedCapability()
 {
@@ -284,6 +444,17 @@ void TestPublicationPreparationGate::rejectsNodeAndSourceChanges()
     tasks.current.task.status = project::PublicationTaskStatus::Expired;
     QVERIFY(!gate.authorize(QStringLiteral("publication-1"), session(),
                             nodeSession(), capabilities, now));
+    // A stale client cannot turn an already committed task into another
+    // Prepare or Activate, even when it supplies an earlier phase.
+    tasks.current.task.status = project::PublicationTaskStatus::Completed;
+    for (const auto oldStatus : {project::PublicationTaskStatus::PendingAuthorization,
+                                 project::PublicationTaskStatus::Preparing,
+                                 project::PublicationTaskStatus::Prepared,
+                                 project::PublicationTaskStatus::Activating})
+        QVERIFY(!gate.authorize(QStringLiteral("publication-1"),session(),
+                                nodeSession(),capabilities,now,oldStatus));
+    QVERIFY(!project::canTransitionPublicationTask(project::PublicationTaskStatus::Completed,
+                                                    project::PublicationTaskStatus::Activating));
 }
 
 void TestPublicationPreparationGate::reconciliationRequiresCurrentPermissionAndCapability()

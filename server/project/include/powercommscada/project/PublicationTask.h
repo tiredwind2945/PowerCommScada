@@ -36,6 +36,7 @@ struct PublicationTask
     quint64 rowVersion = 1;
     QDateTime createdAtUtc;
     QDateTime updatedAtUtc;
+    QString artifactFormat = QStringLiteral("legacy");
 
     bool operator==(const PublicationTask &other) const;
 };

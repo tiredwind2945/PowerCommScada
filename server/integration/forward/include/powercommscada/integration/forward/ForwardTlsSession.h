@@ -8,9 +8,11 @@
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 #include "powercommscada/integration/forward/ForwardSessionCloseReason.h"
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
+#include "powercommscada/integration/forward/PartitionFrameReceiver.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
+#include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 
 #include <QObject>
 #include <QTimer>
@@ -47,10 +49,15 @@ public:
                       QObject *parent = nullptr);
     const ForwardWelcome *welcome() const { return m_guard.welcome(); }
     const QSet<QString> &capabilities() const { return m_hello.capabilities; }
+    // Installed only by the explicitly enabled isolated host composition.
+    using IsolatedPartitionReceiver = std::function<bool(const PartitionFrameSessionSnapshot &, QByteArray)>;
+    bool setIsolatedPartitionReceiver(IsolatedPartitionReceiver);
+    bool sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &);
     QString reportedActualRevision() const
     { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
+    bool sendPrepareBundle(const PrepareForwardConfig &, const PowerComm::ForwardWire::RuntimeBundle &);
     bool queryConfigState(const ConfigStateQuery &query);
     // Release a successful read-only query only while actual and expected revision agree.
     bool releaseConfigStateRead(const ConfigStateQuery &query);
@@ -110,6 +117,16 @@ signals:
     void closed();
 
 private:
+    void pumpBundle();
+    bool receiveBundleAck(QByteArrayView);
+    std::optional<PowerComm::ForwardWire::RuntimeBundle> m_sendingBundle;
+    PowerComm::ForwardWire::RuntimeTransferIdentity m_bundleIdentity;
+    QSet<qsizetype> m_bundleAcknowledged;
+    qsizetype m_nextBundleBlock=0;
+    QByteArray m_bundleBeginPayload;
+    bool m_bundleBeginSent=false;
+    bool m_bundleBeginAcknowledged=false;
+    QTimer m_bundleDeadline;
     enum class Stage { Hello, Ready, Preparing, Prepared, Activating,
                        ActualUnknown, Closed };
     void receive(const QByteArray &payload);
@@ -127,6 +144,7 @@ private:
     PeerResolver m_resolver;
     quint64 m_sessionEpoch = 0;
     ForwardSessionGuard m_guard;
+    IsolatedPartitionReceiver m_isolatedPartitionReceiver;
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;

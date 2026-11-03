@@ -276,7 +276,9 @@ int main(int argc, char *argv[])
                " SCADA connection requires every --scada-* and --managed-machine-id option";
         return 2;
     }
-    const bool snapshotExists = managed && QFileInfo::exists(parser.value(managedSnapshotOption));
+    const bool snapshotExists = managed && (QFileInfo::exists(parser.value(managedSnapshotOption))
+        || QFileInfo::exists(parser.value(managedSnapshotOption)+".bundles/committed.json")
+        || QFileInfo(parser.value(managedSnapshotOption)+".bundles/committed.json").isSymLink());
     if (scadaConnection && !snapshotExists
         && !parser.isSet(QStringLiteral("allow-first-activation"))) {
         qCritical().noquote() << "Missing managed snapshot requires --allow-first-activation";

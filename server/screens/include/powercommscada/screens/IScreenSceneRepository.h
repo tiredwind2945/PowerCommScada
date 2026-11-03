@@ -13,6 +13,11 @@ class IScreenSceneRepository
 {
 public:
     virtual ~IScreenSceneRepository() = default;
+    virtual persistence::DbResult<ScreenBatchOperation> saveBatch(const ScreenBatchRequest &, std::function<bool()> = {})
+    { return persistence::DbResult<ScreenBatchOperation>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批量画面保存不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
+    virtual persistence::DbResult<std::optional<ScreenBatchOperation>> batchOperation(QStringView, QStringView)
+    { return persistence::DbResult<std::optional<ScreenBatchOperation>>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批量画面核查不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
+
     virtual persistence::DbResult<std::optional<ScreenSceneRecord>> find(
         QStringView projectId, QStringView revisionId, QStringView screenId) = 0;
     /// Returns at most MaximumRevisionScreens, failing if persisted data exceed it.

@@ -1,6 +1,8 @@
 powercommscada_add_module(powercommscada_identity identity)
 
 target_sources(powercommscada_identity PRIVATE
+    include/powercommscada/identity/ForwardNodeTrust.h
+    src/ForwardNodeTrust.cpp
     include/powercommscada/identity/Authorization.h
     include/powercommscada/identity/AuthorizationMutationFence.h
     include/powercommscada/identity/AuthorizationModels.h

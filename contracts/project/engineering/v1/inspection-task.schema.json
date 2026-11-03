@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/inspection-task.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordType",
+    "projectId",
+    "revisionId",
+    "taskId",
+    "actorUserId",
+    "inputSha256",
+    "setupRowVersion",
+    "revisionRowVersion",
+    "rowVersion",
+    "state",
+    "totalFiles",
+    "rowCount",
+    "errorCount",
+    "generationEligible",
+    "reports",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "recordType": {
+      "const": "engineeringInspection"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "actorUserId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "inputSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "setupRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "state": {
+      "enum": [
+        "pending",
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "totalFiles": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 160
+    },
+    "rowCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100001
+    },
+    "errorCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 160000000
+    },
+    "generationEligible": {
+      "const": false
+    },
+    "reports": {
+      "type": "array",
+      "maxItems": 160,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channelId",
+          "fileId",
+          "name",
+          "sha256",
+          "format",
+          "sheetName",
+          "headerRow",
+          "rows",
+          "excludedRows",
+          "errorCount",
+          "complete",
+          "issues"
+        ],
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "fileId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "format": {
+            "enum": [
+              "csv",
+              "tsv",
+              "txt",
+              "xls",
+              "xlsx"
+            ]
+          },
+          "sheetName": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "headerRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100001
+          },
+          "excludedRows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 11001
+          },
+          "errorCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "issues": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message",
+                "row"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "row": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 11001
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "completed"
+      ],
+      "properties": {
+        "profile": {
+          "const": "iec104-input-v1"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

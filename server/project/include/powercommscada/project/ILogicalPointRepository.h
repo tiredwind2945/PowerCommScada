@@ -16,6 +16,14 @@ public:
     /// 仅在草稿修订中添加点位；不改变运行配置。
     virtual persistence::DbResult<LogicalPoint> createInDraft(
         const LogicalPoint &candidate, quint64 expectedRevisionRowVersion) = 0;
+    // Bounded internal draft construction, one revision CAS and transaction.
+    // Does not bypass engineering review or expose a separate HTTP import path.
+    virtual persistence::DbResult<quint64> createBatchInDraft(
+        const QVector<LogicalPoint> &, quint64)
+    {
+        return persistence::DbResult<quint64>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("点位批量草稿写入不可用"), QStringLiteral("POINT_BATCH_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<std::optional<LogicalPoint>> find(
         QStringView revisionId, QStringView pointId) = 0;
     /// 按稳定 pointId 分页；通道过滤包含禁用绑定，最多 101 行供上层前探。

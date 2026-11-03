@@ -22,6 +22,7 @@ public:
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> publishedPage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> save(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> plan(const transport::HttpRequest &);
@@ -30,9 +31,25 @@ public:
     QFuture<transport::HttpResponse> file(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> uploadPdf(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> inspection(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> startInspection(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> stepInspection(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> cancelInspection(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> staging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> startStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> stepStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> cancelStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> purgeStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> stagingPage(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> decideStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> commitStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> verifyStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> prepareStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> reviewStaging(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> stagingOwners(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Setup,Published,Initialize,Save,Plan,Generate,Operation,File,ConvertCad,UploadPdf};
+    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,Published,PublishedPage,Initialize,Save,Plan,Generate,Operation,File,ConvertCad,UploadPdf};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;

@@ -29,7 +29,7 @@ import time
 from installed_runtime import product_environment, resolve_product_executable, validate_product_overrides
 
 
-CURRENT_SOURCE_SCHEMA = 45
+CURRENT_SOURCE_SCHEMA = 52
 # Migration-version additions are explicit: a count alone cannot detect a
 # missing participant replaced by an unrelated or duplicate participant.
 PARTICIPANTS_BY_INTRODUCTION = {
@@ -55,6 +55,12 @@ PARTICIPANTS_BY_INTRODUCTION = {
     43: frozenset({"project.publicationBatches", "project.publicationBatchNodes", "project.publicationBatchOperations"}),
     44: frozenset({"alarm.observationMonoHeads", "alarm.observationMonoBoundaries"}),
     45: frozenset({"history.retentionTasks"}),
+    47: frozenset({"project.engineeringInspections"}),
+    48: frozenset({"screens.operations"}),
+    49: frozenset({"project.engineeringStagingTasks", "project.engineeringStagedRows"}),
+    51: frozenset({"report.tasks", "report.chunks", "report.audit"}),
+    50: frozenset({"realtime.partitionCheckpoints", "project.runtimeBundles", "project.runtimeBundleBlocks", "project.publicationBundleBindings"}),
+    52: frozenset({"forward.credentials", "forward.projectGrants"}),
 }
 
 
@@ -308,11 +314,11 @@ def run(args):
             if (refused.returncode != 2 or refused.stdout.strip()
                     or refused.stderr.strip() != "Package capture failed: CAPTURE_SOURCE_SCHEMA_UNSUPPORTED"):
                 raise RuntimeError("Authenticated unknown source schema was not safely rejected")
-        print("Authenticated source-version policy: source45 accepted with exactly 55 participants; source46/100 rejected before report", flush=True)
+        print(f"Authenticated source-version policy: source{CURRENT_SOURCE_SCHEMA} accepted with exactly {len(expected_participants(CURRENT_SOURCE_SCHEMA))} participants; source{CURRENT_SOURCE_SCHEMA + 1}/100 rejected before report", flush=True)
         print("SELECT-only capture / native verification: " + json.dumps(exported, sort_keys=True), flush=True)
         if args.capture_only:
             print("Archive-only capture acceptance: " + json.dumps({
-                "sourceSchemaVersion": CURRENT_SOURCE_SCHEMA, "participantCount": 55,
+                "sourceSchemaVersion": CURRENT_SOURCE_SCHEMA, "participantCount": len(expected_participants(CURRENT_SOURCE_SCHEMA)),
                 "captureVerified": True, "restoreEligible": False, "activationEligible": False,
                 "restoreInstallationRun": False, "releaseEligible": False}, sort_keys=True), flush=True)
         else:

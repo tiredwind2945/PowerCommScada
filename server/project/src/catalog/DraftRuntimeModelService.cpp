@@ -142,4 +142,31 @@ persistence::DbResult<NodeDraftRuntimeModel> DraftRuntimeModelService::buildForN
     return Result::success(std::move(result));
 }
 
+persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>
+DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
+    quint64 expectedRevisionRowVersion, QStringView nodeId,
+    const PowerComm::ForwardWire::RuntimePartitionPlan *previous)
+{
+    using Result = persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>;
+    if (revisionId.isEmpty() || nodeId.isEmpty() || !expectedRevisionRowVersion)
+        return Result::failure(modelFailure(QStringLiteral("REALTIME_BUNDLE_REQUEST_INVALID")));
+    const auto loaded = m_revisions.loadDraftRealtimeBundleSource(revisionId);
+    if (!loaded) return Result::failure(loaded.error());
+    const auto &snapshot = loaded.value();
+    if (snapshot.revision.rowVersion != expectedRevisionRowVersion
+        || snapshot.revision.status != ProjectRevisionStatus::Draft)
+        return Result::failure(failure(persistence::DbErrorCode::Conflict,
+            QStringLiteral("草稿修订已变化或不可编辑"), QStringLiteral("REALTIME_BUNDLE_REVISION_CONFLICT")));
+    for (const auto &point : snapshot.points) if (point.historyPolicy) {
+        const auto &policy = *point.historyPolicy;
+        if (policy.onValueChange || policy.onQualityChange || policy.periodicMillis || policy.maximumGapMillis)
+            return Result::failure(modelFailure(QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
+    }
+    QString error;
+    auto bundle = m_builder.buildRealtimeBundle(toRuntimeSource(snapshot), revisionId,
+        expectedRevisionRowVersion, nodeId, previous, &error);
+    if (!bundle) return Result::failure(modelFailure(error));
+    return Result::success(std::move(*bundle));
+}
+
 } // namespace powercommscada::project

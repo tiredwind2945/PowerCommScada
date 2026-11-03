@@ -15,6 +15,13 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IEngineeringSetupRepository.h
     src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp
     src/engineering/EngineeringStructureDigest.cpp
+    src/engineering/EngineeringStaging.cpp
+    src/engineering/EngineeringReview.cpp
+    src/engineering/EngineeringPreparation.cpp
+    src/engineering/EngineeringVerification.cpp
+    src/engineering/EngineeringInspection.cpp
+    src/engineering/EngineeringPointFields.cpp
+    src/engineering/EngineeringInspectionSemantics.cpp
     src/package/EngineeringSetupPackageCodec.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network PowerComm::AppModel)
 
@@ -173,3 +180,9 @@ target_sources(powercommscada_project PRIVATE
 
 target_sources(powercommscada_project PRIVATE src/catalog/RcdInspection.cpp include/powercommscada/project/RcdInspection.h)
 target_link_libraries(powercommscada_project PRIVATE PowerComm::Data)
+
+target_sources(powercommscada_project PRIVATE src/package/RuntimeBundlePackageCodec.cpp)
+
+target_sources(powercommscada_project PRIVATE src/package/ReportPackageCodec.cpp)
+target_sources(powercommscada_project PRIVATE src/package/ForwardNodePackageCodec.cpp)
+target_link_libraries(powercommscada_project PRIVATE powercommscada_report)

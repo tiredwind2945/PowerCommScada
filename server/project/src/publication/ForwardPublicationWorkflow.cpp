@@ -1,5 +1,6 @@
 #include "powercommscada/project/ForwardPublicationWorkflow.h"
 #include "powercommscada/identity/Authorization.h"
+#include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 
 #include <QCryptographicHash>
 
@@ -7,6 +8,17 @@ namespace powercommscada::project {
 namespace {
 
 using namespace integration::forward_;
+
+QByteArray sourceDigest(const TrustedForwardPublication &source)
+{
+    if (!source.runtimeBundle)
+        return QCryptographicHash::hash(source.projectModelJson,
+                                       QCryptographicHash::Sha256).toHex();
+    const auto manifest = PowerComm::ForwardWire::encodeRuntimeBundleManifest(
+        source.runtimeBundle->bundle.manifest);
+    if (manifest.isEmpty()) return {};
+    return QCryptographicHash::hash(manifest, QCryptographicHash::Sha256).toHex();
+}
 
 bool sameSource(const TrustedForwardPublication &left,
                 const TrustedForwardPublication &right)
@@ -18,6 +30,10 @@ bool sameSource(const TrustedForwardPublication &left,
         && left.initiatedBy == right.initiatedBy
         && left.expectedActualRevision == right.expectedActualRevision
         && left.projectModelJson == right.projectModelJson
+        && left.runtimeBundle.has_value() == right.runtimeBundle.has_value()
+        && sourceDigest(left) == sourceDigest(right)
+        && (!left.runtimeBundle
+            || left.runtimeBundle->rowVersion == right.runtimeBundle->rowVersion)
         && left.requiredCapabilities == right.requiredCapabilities
         && left.activationRequired == right.activationRequired
         && left.projectRowVersion == right.projectRowVersion
@@ -60,7 +76,16 @@ bool ForwardPublicationWorkflow::begin(
         || authorization.authzVersion == 0
         || source.nodeId != session.nodeId
         || !authorized(source, authorization)
-        || !m_validator.validate(source.projectModelJson).valid
+        || (source.runtimeBundle
+            ? (!source.projectModelJson.isEmpty()
+                || source.runtimeBundle->bundle.manifest.projectId != source.projectId
+                || source.runtimeBundle->bundle.manifest.nodeId != source.nodeId
+                || source.runtimeBundle->bundle.manifest.revisionId != source.revisionId
+                || source.runtimeBundle->bundle.manifest.sourceRowVersion != source.revisionRowVersion
+                || !source.requiredCapabilities.contains(QStringLiteral("runtimeBundleV1"))
+                || !source.requiredCapabilities.contains(QStringLiteral("partitionedPointStreamV1"))
+                || sourceDigest(source).isEmpty())
+            : !m_validator.validate(source.projectModelJson).valid)
         || session.expectedConfigRevisions.value(source.projectId)
                != source.expectedActualRevision
         || !session.expectedConfigRevisions.contains(source.projectId))
@@ -69,14 +94,29 @@ bool ForwardPublicationWorkflow::begin(
     candidate.context = {
         source.projectId, source.nodeId, session.instanceId,
         session.sessionEpoch, source.publicationId, source.revisionId,
-        QCryptographicHash::hash(source.projectModelJson,
-                                 QCryptographicHash::Sha256).toHex()};
+        sourceDigest(source)};
     candidate.expectedActualRevision = source.expectedActualRevision;
     candidate.initiatedBy = source.initiatedBy;
     candidate.projectModelJson = source.projectModelJson;
     candidate.requiredCapabilities = source.requiredCapabilities;
     QByteArray encoded;
-    if (!ForwardConfigCodec::encodePrepare(candidate, &encoded)) return false;
+    // The legacy codec embeds one model. Bundles use the bounded transfer
+    // codec, so they must never be encoded as a legacy Prepare frame.
+    if (source.runtimeBundle) {
+        using namespace PowerComm::ForwardWire;
+        RuntimeBundleMessage begin;
+        begin.identity = {candidate.context.projectId, candidate.context.nodeId,
+                          candidate.context.instanceId, candidate.context.publicationId,
+                          candidate.context.configRevision, candidate.context.sessionEpoch,
+                          candidate.context.modelSha256};
+        begin.manifest = source.runtimeBundle->bundle.manifest;
+        begin.expectedActualRevision = candidate.expectedActualRevision;
+        begin.initiatedBy = candidate.initiatedBy;
+        begin.requiredCapabilities = candidate.requiredCapabilities;
+        if (encodeRuntimeBundleMessage(begin).isEmpty()) return false;
+    } else if (!ForwardConfigCodec::encodePrepare(candidate, &encoded)) {
+        return false;
+    }
     m_source = source;
     m_context = candidate.context;
     m_authzVersion = authorization.authzVersion;

@@ -8,6 +8,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME powercommscada_tool_capacity_mysql
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_capacity_mysql_runner.py")
     set_tests_properties(powercommscada_tool_capacity_mysql PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
+    add_test(NAME powercommscada_tool_open_loop_stages
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_open_loop_stages.py")
+    set_tests_properties(powercommscada_tool_open_loop_stages PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
     add_test(NAME powercommscada_tool_realtime_sustained
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_realtime_sustained_runner.py")
     set_tests_properties(powercommscada_tool_realtime_sustained PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
@@ -72,6 +75,9 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_engineering_setup.py")
     add_test(NAME powercommscada_contract_cad_scenes
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_cad_scenes.py")
+    add_test(NAME powercommscada_contract_collector
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_collector_contract.py")
+    set_tests_properties(powercommscada_contract_collector PROPERTIES TIMEOUT 30 LABELS "screens;contract")
     add_test(NAME powercommscada_contract_package_v2
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_package_v2.py")
     set_tests_properties(powercommscada_contract_package_v2 PROPERTIES TIMEOUT 30)
@@ -142,6 +148,8 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_point_client
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-client.test.mjs")
+    add_test(NAME powercommscada_web_screens_collector
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/web/tests/screens-collector.test.mjs")
     add_test(NAME powercommscada_web_screens_model
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-model.test.mjs")

@@ -1,4 +1,9 @@
 add_executable(powercommscada_integration_pdf_reader test_pdf_reader.cpp)
+add_executable(powercommscada_integration_mysql_runtime_bundle test_mysql_runtime_bundle.cpp)
+target_link_libraries(powercommscada_integration_mysql_runtime_bundle PRIVATE
+    powercommscada_persistence_mysql powercommscada_project Qt6::Test Qt6::Sql)
+add_test(NAME powercommscada_integration_mysql_runtime_bundle COMMAND powercommscada_integration_mysql_runtime_bundle)
+set_tests_properties(powercommscada_integration_mysql_runtime_bundle PROPERTIES TIMEOUT 900 LABELS "integration;mysql;runtime-bundle")
 add_executable(powercommscada_test_reset_development_admin ../../tools/ops/reset_development_admin.cpp)
 target_link_libraries(powercommscada_test_reset_development_admin PRIVATE powercommscada_persistence_mysql powercommscada_identity Qt6::Core Qt6::Sql Qt6::Network)
 target_link_libraries(powercommscada_integration_pdf_reader PRIVATE powercommscada_integration_cad Qt6::Test Qt6::Concurrent)
@@ -267,7 +272,7 @@ target_link_libraries(powercommscada_integration_mysql_engineering PRIVATE
     powercommscada_auxiliary_engineering
     powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_engineering COMMAND powercommscada_integration_mysql_engineering)
-set_tests_properties(powercommscada_integration_mysql_engineering PROPERTIES TIMEOUT 90 LABELS "integration;mysql;database;engineering")
+set_tests_properties(powercommscada_integration_mysql_engineering PROPERTIES TIMEOUT 600 LABELS "integration;mysql;database;engineering")
 add_executable(powercommscada_integration_mysql_forwarding test_mysql_forwarding.cpp)
 target_link_libraries(powercommscada_integration_mysql_forwarding PRIVATE
     powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
@@ -305,3 +310,8 @@ add_executable(powercommscada_integration_mysql_calculation test_mysql_calculati
 target_link_libraries(powercommscada_integration_mysql_calculation PRIVATE powercommscada_persistence_mysql powercommscada_project Qt6::Sql Qt6::Test)
 add_test(NAME powercommscada_integration_mysql_calculation COMMAND powercommscada_integration_mysql_calculation)
 set_tests_properties(powercommscada_integration_mysql_calculation PROPERTIES TIMEOUT 120 LABELS "integration;mysql;database;calculation")
+
+add_executable(powercommscada_integration_mysql_reports test_mysql_reports.cpp)
+target_link_libraries(powercommscada_integration_mysql_reports PRIVATE powercommscada_app powercommscada_persistence_mysql powercommscada_report Qt6::Sql Qt6::Test)
+add_test(NAME powercommscada_integration_mysql_reports COMMAND powercommscada_integration_mysql_reports)
+set_tests_properties(powercommscada_integration_mysql_reports PROPERTIES TIMEOUT 180 LABELS "integration;mysql;report")

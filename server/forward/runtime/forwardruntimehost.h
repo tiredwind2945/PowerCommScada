@@ -6,6 +6,8 @@
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QSet>
+#include <powercomm/forwardwire/RuntimeBundle.h>
+#include <powercomm/forwardmodel/RuntimeBundleModel.h>
 
 namespace PowerCommForwarder {
 
@@ -18,6 +20,12 @@ public:
         const QByteArray &projectJson,
         std::shared_ptr<PowerComm::App::EndpointFactory> factory = {},
         bool validationOnly = false);
+    PowerComm::App::AppStatus loadRealtimeBundle(
+        const PowerComm::ForwardWire::RuntimeBundle &bundle,
+        std::shared_ptr<PowerComm::App::EndpointFactory> factory = {});
+    PowerComm::App::AppStatus loadRealtimeModel(
+        const PowerComm::ForwardModel::DecodedRuntimeBundle &decoded,
+        std::shared_ptr<PowerComm::App::EndpointFactory> factory = {});
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_queue = std::move(queue); }
     QJsonObject forwardQueueStatus() const;
     QJsonArray runtimeStatistics();

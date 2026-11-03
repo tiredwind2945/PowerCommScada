@@ -22,6 +22,8 @@ public:
     DbResult<project::LogicalPoint> createInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion) override;
+    DbResult<quint64> createBatchInDraft(const QVector<project::LogicalPoint> &,
+        quint64 expectedRevisionRowVersion) override;
     DbResult<std::optional<project::LogicalPoint>> find(
         QStringView revisionId, QStringView pointId) override;
     DbResult<QList<project::LogicalPoint>> list(

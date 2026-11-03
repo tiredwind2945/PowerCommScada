@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/staging-preparation.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "state",
+    "planTaskRowVersion",
+    "planContentSha256",
+    "sourceSha256",
+    "preparedSha256",
+    "afterRow",
+    "pointCount",
+    "startedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "state": {
+      "enum": [
+        "preparing",
+        "completed"
+      ]
+    },
+    "planTaskRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "planContentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "preparedSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "afterRow": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "pointCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

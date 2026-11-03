@@ -22,6 +22,9 @@ class IScreenHttpBackend
 {
 public:
     virtual ~IScreenHttpBackend() = default;
+    virtual persistence::DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &, std::function<bool()> = {}) { return persistence::DbResult<screens::ScreenBatchOperation>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
+    virtual persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView, QStringView) { return persistence::DbResult<std::optional<screens::ScreenBatchOperation>>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
+
     virtual persistence::DbResult<std::optional<project::Project>> project(QStringView projectId) = 0;
     virtual persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView revisionId) = 0;
     virtual persistence::DbResult<QList<screens::ScreenSceneRecord>> list(QStringView projectId, QStringView revisionId) = 0;
@@ -58,13 +61,14 @@ public:
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> pointOptions(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> batch(const transport::HttpRequest &request);
     void resume();
     void stop();
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 
 private:
-    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false);
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ScreenHttpBackendFactory m_backend;

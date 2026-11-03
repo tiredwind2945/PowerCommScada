@@ -40,3 +40,43 @@ export function createPublishedConfigurationClient({projectId, revisionId}, fetc
     return validatePublishedConfiguration(body, projectId, revisionId);
   }};
 }
+
+export function validatePublishedPage(body, projectId, revisionId, options = {}) {
+  const {pointCount, nextAfterPointId, filter, directory, ...base} = body || {};
+  const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isSafeInteger(pointCount) || pointCount < 0 || pointCount > 100000 ||
+      !filter || Object.keys(filter).length !== 3 || filter.channelId !== channelId || filter.equipmentId !== equipmentId || filter.text !== text ||
+      !Array.isArray(base.points) || base.points.length > limit || base.points.length > pointCount ||
+      (!afterPointId && !channelId && !equipmentId && !text && base.points.length !== Math.min(limit, pointCount)) ||
+      (expectedRevisionRowVersion && base.revisionRowVersion !== expectedRevisionRowVersion) ||
+      (nextAfterPointId !== null && (!validId(nextAfterPointId) || base.points.length !== limit || nextAfterPointId !== base.points.at(-1)?.pointId))) fail();
+  // Only the requested page is present. Directory references to other pages
+  // remain valid; never fetch all points just to validate the visible subset.
+  const result = validatePublishedConfiguration({...base, directory: null}, projectId, revisionId);
+  if (directory !== null && (directory?.projectId !== projectId || validateDirectory(directory).length)) fail();
+  if (channelId && !result.channels.some(channel => channel.id === channelId)) fail();
+  const device = equipmentId ? directory?.equipment.find(item => item.equipmentId === equipmentId) : null;
+  if (equipmentId && !device) fail();
+  for (const point of result.points) {
+    if (point.id <= afterPointId || channelId && !point.inputs.some(input => input.channelId === channelId) ||
+        device && !device.pointBindings.some(binding => binding.pointId === point.id)) fail();
+  }
+  return {...result, directory, pointCount, nextAfterPointId, filter};
+}
+
+export function createPublishedPageClient({projectId, revisionId}, fetcher = globalThis.fetch) {
+  const request = createScadaRequester(fetcher);
+  return {async read(options = {}, signal) {
+    const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;
+    if (!validId(projectId) || !validId(revisionId) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+        [afterPointId, channelId, equipmentId].some(id => id && !validId(id)) ||
+        typeof text !== 'string' || text.length > 128 || /[\u0000-\u001f]/u.test(text) ||
+        expectedRevisionRowVersion && (!validVersion(expectedRevisionRowVersion) || expectedRevisionRowVersion === '0') ||
+        afterPointId && !expectedRevisionRowVersion) fail();
+    const query = new URLSearchParams({projectId, revisionId, limit: String(limit)});
+    for (const [key, value] of Object.entries({afterPointId, channelId, equipmentId, text, expectedRevisionRowVersion})) if (value) query.set(key, value);
+    const body = await request('/api/v1/engineering/published/page?' + query, {signal});
+    return validatePublishedPage(body, projectId, revisionId, options);
+  }};
+}

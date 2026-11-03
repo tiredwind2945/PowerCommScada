@@ -11,6 +11,9 @@ target_sources(powercommscada_integration_forward PRIVATE
     include/powercommscada/integration/forward/PointSnapshotInstaller.h
     include/powercommscada/integration/forward/PointBatchApplier.h
     include/powercommscada/integration/forward/PointStreamReceiver.h
+    include/powercommscada/integration/forward/PartitionFrameReceiver.h
+    include/powercommscada/integration/forward/PartitionFrameWorkerGroup.h
+    include/powercommscada/integration/forward/SharedPartitionFrameWorkerGroup.h
     include/powercommscada/integration/forward/PointSnapshotCursor.h
     include/powercommscada/integration/forward/ForwardHello.h
     include/powercommscada/integration/forward/ForwardSessionGuard.h
@@ -31,12 +34,16 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/PointSnapshotInstaller.cpp
     src/PointBatchApplier.cpp
     src/PointStreamReceiver.cpp
+    src/PartitionFrameReceiver.cpp
+    src/PartitionFrameWorkerGroup.cpp
+    src/SharedPartitionFrameWorkerGroup.cpp
     src/PointSnapshotCursor.cpp
     src/ForwardHello.cpp
     src/ForwardSessionGuard.cpp
     src/ConfigPublication.cpp
     src/RuntimeModelValidator.cpp
     src/RuntimeModelBuilder.cpp
+    src/RuntimeBundleBuilder.cpp
     src/ForwardTlsSession.cpp
     src/ChannelStateReceiver.cpp
     src/PointResume.cpp
@@ -54,7 +61,7 @@ target_link_libraries(powercommscada_integration_forward PUBLIC
     powercommscada_transport_qttlsframe)
 
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
-    target_link_libraries(powercommscada_integration_forward PRIVATE PowerComm::App)
+    target_link_libraries(powercommscada_integration_forward PRIVATE PowerComm::App powercomm_forwardmodel)
     target_compile_definitions(powercommscada_integration_forward PRIVATE
         POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 endif()

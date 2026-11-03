@@ -135,19 +135,72 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
                     u"point.read", query.projectId, query.pointId, QDateTime::currentDateTimeUtc()))
                 return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                              QStringLiteral("无权读取该点位"));
+            std::optional<std::shared_ptr<realtime::PartitionedPointStore>> guardedRoute;
+            std::optional<realtime::RuntimePartitionCursor> guardedCursor;
             const auto guarded = [&](transport::HttpResponse value) {
                 if (!m_scopeAccess.protect(value, result, scopeStamps))
                     return error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
+                if (guardedRoute) {
+                    const auto reader = m_partitionedReader;
+                    const auto expectedStore = *guardedRoute;
+                    const auto expectedCursor = guardedCursor;
+                    const auto oldGuard = value.outboundGuard;
+                    const auto projectId = query.projectId, nodeId = query.nodeId;
+                    value.outboundGuard = [reader, expectedStore, expectedCursor, oldGuard, projectId, nodeId](const std::function<void()> &enqueue) {
+                        const auto currentRoute = reader(nodeId, projectId);
+                        if (!currentRoute || *currentRoute != expectedStore) return false;
+                        if (expectedStore && expectedCursor && expectedCursor->sessionEpoch) {
+                            const auto current = expectedStore->cursor(expectedCursor->partitionId);
+                            if (!current || current->planSha256 != expectedCursor->planSha256
+                                || current->sessionEpoch != expectedCursor->sessionEpoch
+                                || current->incarnation != expectedCursor->incarnation) return false;
+                        }
+                        if (oldGuard) return oldGuard(enqueue);
+                        enqueue(); return true;
+                    };
+                }
                 return value;
             };
-            const auto snapshot = m_reader(query.nodeId, query.projectId);
-            const auto point = snapshot.point(query.pointId);
+            realtime::PointPartitionView snapshot;
+            std::optional<realtime::PointState> point;
+            std::optional<realtime::RuntimePartitionCursor> cursor;
+            const auto route = m_partitionedReader ? m_partitionedReader(query.nodeId, query.projectId)
+                : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
+            if (route) {
+                guardedRoute = route;
+                const auto store = *route;
+                if (!store) return guarded(response({{QStringLiteral("schemaVersion"), 1},
+                    {QStringLiteral("projectId"), query.projectId}, {QStringLiteral("nodeId"), query.nodeId},
+                    {QStringLiteral("availability"), QStringLiteral("unavailable")}, {QStringLiteral("point"), QJsonValue::Null}}));
+                if (store->projectId() != query.projectId || store->nodeId() != query.nodeId)
+                    return guarded(error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取")));
+                const auto read = store->read({query.pointId}, 1);
+                if (!read || read->points.size() != 1)
+                    return guarded(error(context, 404, QStringLiteral("POINT_NOT_FOUND"), QStringLiteral("点值不存在")));
+                snapshot = read->points.first().view;
+                point = read->points.first().value;
+                cursor = read->points.first().cursor;
+                guardedCursor = cursor;
+                if (!snapshot || !point)
+                    return guarded(response({{QStringLiteral("schemaVersion"), 1},
+                        {QStringLiteral("projectId"), query.projectId}, {QStringLiteral("nodeId"), query.nodeId},
+                        {QStringLiteral("configRevision"), read->revisionId},
+                        {QStringLiteral("availability"), QStringLiteral("unavailable")},
+                        {QStringLiteral("point"), QJsonValue::Null},
+                        {QStringLiteral("partition"), QJsonObject{{QStringLiteral("partitionId"), cursor->partitionId},
+                            {QStringLiteral("planSha256"), QString::fromLatin1(cursor->planSha256)},
+                            {QStringLiteral("sessionEpoch"), QString::number(cursor->sessionEpoch)},
+                            {QStringLiteral("incarnation"), QString::number(cursor->incarnation)}}}}));
+            } else {
+                snapshot = m_reader(query.nodeId, query.projectId);
+                point = snapshot.point(query.pointId);
+            }
             if (!snapshot || snapshot.identity().nodeId != query.nodeId
                 || snapshot.identity().projectId != query.projectId
                 || !point)
                 return guarded(error(context, 404, QStringLiteral("POINT_NOT_FOUND"),
                              QStringLiteral("点值不存在")));
-            return guarded(response({{QStringLiteral("schemaVersion"), 1},
+            QJsonObject body{{QStringLiteral("schemaVersion"), 1},
                 {QStringLiteral("projectId"), snapshot.identity().projectId},
                 {QStringLiteral("nodeId"), snapshot.identity().nodeId},
                 {QStringLiteral("instanceId"), snapshot.identity().instanceId},
@@ -158,7 +211,13 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
                 {QStringLiteral("availability"), snapshot.availability()
                     == realtime::PartitionAvailability::Current
                     ? QStringLiteral("current") : QStringLiteral("stale")},
-                {QStringLiteral("point"), pointStateJson(*point)}}));
+                {QStringLiteral("point"), pointStateJson(*point)}};
+            if (cursor) body.insert(QStringLiteral("partition"), QJsonObject{
+                {QStringLiteral("partitionId"), cursor->partitionId},
+                {QStringLiteral("planSha256"), QString::fromLatin1(cursor->planSha256)},
+                {QStringLiteral("sessionEpoch"), QString::number(cursor->sessionEpoch)},
+                {QStringLiteral("incarnation"), QString::number(cursor->incarnation)}});
+            return guarded(response(body));
         });
 }
 

@@ -2,6 +2,7 @@
 
 #include "configpublication.h"
 #include "managedconfigsnapshot.h"
+#include "runtimebundlestore.h"
 #include "managedpointsource.h"
 #include "soeeventcollector.h"
 #include "../../infrastructure/durableobservationqueue.h"
@@ -10,6 +11,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <QThreadPool>
 
 #include <optional>
 
@@ -33,6 +35,16 @@ public:
                  QString *error = nullptr);
     bool activate(QByteArrayView payload, const ForwardWelcome &trustedWelcome,
                   QString *error = nullptr);
+    bool prepareBundle(PrepareConfig metadata, PowerComm::ForwardWire::RuntimeBundle bundle,
+        const ForwardWelcome &, QByteArray *result,
+        std::shared_ptr<PowerComm::App::EndpointFactory> factory = {},
+        const QSet<QString> &trustedCapabilities = {}, QString *error = nullptr);
+    const PowerComm::ForwardWire::RuntimePartitionPlan *partitionPlan() const {
+        return m_activePlan ? &*m_activePlan : nullptr;
+    }
+    bool realtimeOnly() const { return m_activePlan.has_value(); }
+    bool stageBundleBlock(const ConfigContext &, const PowerComm::ForwardWire::RuntimeBundleManifest &,
+        qsizetype index, QByteArrayView, const ForwardWelcome &, QString *error = nullptr);
     // Called only in an explicitly configured managed deployment at startup.
     // Success means startup began; restored is emitted only after Running.
     bool restore(QStringView expectedNodeId,
@@ -83,8 +95,31 @@ signals:
     void restored(bool running);
 
 private:
+    friend class ManagedScadaTlsClient;
+    std::optional<QString> bundleStagingPath(const ConfigContext &,
+        const PowerComm::ForwardWire::RuntimeBundleManifest &, const ForwardWelcome &) const;
+    bool prepareStagedBundle(PrepareConfig, PowerComm::ForwardWire::RuntimeBundle,
+        PowerComm::ForwardModel::DecodedRuntimeBundle,
+        const ForwardWelcome &, QByteArray *, std::shared_ptr<PowerComm::App::EndpointFactory>,
+        const QSet<QString> &, QString * = nullptr);
+    bool prepareBundleChecked(PrepareConfig, PowerComm::ForwardWire::RuntimeBundle,
+        const ForwardWelcome &, QByteArray *, std::shared_ptr<PowerComm::App::EndpointFactory>,
+        const QSet<QString> &, QString *, bool alreadyValidatedAndStaged,
+        std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded = std::nullopt);
+    bool prepareRequest(PrepareConfig, std::optional<PowerComm::ForwardWire::RuntimeBundle>,
+        const ForwardWelcome &, QByteArray *, std::shared_ptr<PowerComm::App::EndpointFactory>,
+        const QSet<QString> &, QString *, bool alreadyValidatedAndStaged = false,
+        std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded = std::nullopt);
+    // Only the manifest is needed after validation. Payload blocks remain in
+    // the bounded durable store, rather than retaining a second full artifact
+    // alongside the Framework model throughout the lifetime of the runtime.
+    std::optional<PowerComm::ForwardWire::RuntimeBundleManifest> m_preparedBundle, m_committedBundle;
+    std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> m_preparedModel, m_committedModel;
+    std::optional<PowerComm::ForwardWire::RuntimePartitionPlan> m_activePlan;
+    quint64 m_bundleGeneration = 0;
     void finish(ConfigPhase phase, QString errorCode = {});
     void advanceActivation();
+    void finishActivation();
     void activationFailed();
     bool attachCapture(const QString &projectId, const QString &nodeId,
                        const QString &revision);
@@ -108,6 +143,8 @@ private:
     bool m_restoring = false;
     bool m_actualUnknown = false;
     QTimer m_activationDeadline;
+    QThreadPool m_bundleIo;
+    bool m_bundleCommitPending = false;
     ManagedConfigSnapshotStore m_snapshotStore;
     QString m_restoreRevision;
     QString m_restoreProjectId;

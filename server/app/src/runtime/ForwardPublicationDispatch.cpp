@@ -55,8 +55,15 @@ bool ForwardPublicationDispatch::trustedReservation(
         && reservedTask.activationRequired == source.activationRequired
         && reservedTask.sourceRowVersion == source.revisionRowVersion
         && reservedTask.artifactRowVersion == authorized.artifactRowVersion
+        && (source.runtimeBundle
+            ? (reservedTask.artifactFormat == QStringLiteral("bundle_v1")
+               && bool(source.runtimeBundle->publicationLease))
+            : reservedTask.artifactFormat == QStringLiteral("legacy"))
         && reservedTask.modelSha256 == QCryptographicHash::hash(
-            source.projectModelJson, QCryptographicHash::Sha256).toHex();
+            source.runtimeBundle
+                ? PowerComm::ForwardWire::encodeRuntimeBundleManifest(
+                    source.runtimeBundle->bundle.manifest)
+                : source.projectModelJson, QCryptographicHash::Sha256).toHex();
 }
 
 bool ForwardPublicationDispatch::sendPrepare(
@@ -81,11 +88,14 @@ bool ForwardPublicationDispatch::sendPrepare(
             this, &ForwardPublicationDispatch::onResult);
     connect(session, &ForwardTlsSession::closed,
             this, &ForwardPublicationDispatch::onClosed);
-    if (!session->sendPrepare(request)) {
+    const bool sent = authorized.publication.runtimeBundle
+        ? session->sendPrepareBundle(request, authorized.publication.runtimeBundle->bundle)
+        : session->sendPrepare(request);
+    if (!sent) {
         session->revoke();
         return false;
     }
-    m_deadline.start(15000);
+    m_deadline.start(authorized.publication.runtimeBundle ? 120000 : 15000);
     emit stateChanged(state());
     return true;
 }

@@ -8,7 +8,7 @@ import '../../features/auxiliary/auxiliary.css';
 export function MonitorWorkspace({context}){
   const [projectId,setProjectId]=useState(context.projectId||''),[name,setName]=useState(''),[projects,setProjects]=useState(null),[after,setAfter]=useState(''),[trail,setTrail]=useState([]),[projectBusy,setProjectBusy]=useState(false);
   const [profile,setProfile]=useState(null),[choice,setChoice]=useState(''),[refresh,setRefresh]=useState(0),[message,setMessage]=useState(''),[foreground,setForeground]=useState(!globalThis.document?.hidden);
-  const callbacks=useRef(context),projectRef=useRef(projectId);callbacks.current=context;projectRef.current=projectId;
+  const callbacks=useRef(context),projectRef=useRef(projectId),profileRef=useRef(profile),messageRef=useRef(message);callbacks.current=context;projectRef.current=projectId;profileRef.current=profile;messageRef.current=message;
   const visible=context.visible&&foreground,projectClient=useMemo(()=>createDataClient({purpose:'equipment'}),[]),client=useMemo(()=>createEquipmentScopeClient({projectId}),[projectId]);
   useEffect(()=>{if(context.projectId!==undefined)setProjectId(context.projectId);},[context.projectId]);
   useEffect(()=>{setProfile(null);setChoice('');setMessage('');},[projectId]);
@@ -23,7 +23,11 @@ export function MonitorWorkspace({context}){
     // module/location selection. Project/visibility changes and read failures
     // still clear the profile; all refresh requests keep their authorization.
     if(!visible||!projectId){setProfile(null);return;}let stopped=false,inflight=false;const controller=new AbortController();
-    async function load(){if(stopped||inflight)return;inflight=true;try{const result=await client.runtimePublished(controller.signal);if(stopped)return;setProfile(previous=>previous?.revisionId===result.revisionId&&previous?.rowVersion===result.rowVersion&&previous?.scopeGraphVersion===result.scopeGraphVersion&&previous?.projectScheme===result.projectScheme?previous:result);setMessage('');}
+    async function load(){if(stopped||inflight)return;inflight=true;try{const result=await client.runtimePublished(controller.signal);if(stopped)return;const previous=profileRef.current;
+      // Do not enqueue a functional updater capturing an unchanged directory:
+      // eager state bailouts can retain those large responses until a render.
+      if(!(previous?.projectId===result.projectId&&previous?.revisionId===result.revisionId&&previous?.rowVersion===result.rowVersion&&previous?.scopeGraphVersion===result.scopeGraphVersion&&previous?.projectScheme===result.projectScheme)){profileRef.current=result;setProfile(result);}
+      if(messageRef.current){messageRef.current='';setMessage('');}}
       catch(error){if(!stopped){setProfile(null);setMessage(error.status===403?'当前无权读取设备业务页面，可使用获授权的图元画面。':error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}}finally{inflight=false;}}
     void load();const timer=setInterval(()=>void load(),15000);return()=>{stopped=true;clearInterval(timer);controller.abort();};
   },[client,visible,refresh,context.refreshVersion]);

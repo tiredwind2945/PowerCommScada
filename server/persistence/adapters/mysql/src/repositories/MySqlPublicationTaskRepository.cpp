@@ -8,6 +8,7 @@
 #include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
@@ -78,6 +79,42 @@ QDateTime utcDateTime(const QVariant &value)
     QDateTime result = value.toDateTime();
     result.setTimeZone(QTimeZone::UTC);
     return result;
+}
+
+// Call within a repeatable-read transaction. The data block queries stay bounded
+// and every byte is validated before the artifact is admitted for dispatch.
+DbResult<std::optional<project::RuntimeBundleArtifact>> readRuntimeBundle(
+    QSqlDatabase &database, QStringView revision, QStringView node)
+{
+    using Result = DbResult<std::optional<project::RuntimeBundleArtifact>>;
+    using namespace PowerComm::ForwardWire;
+    const auto invalid=[](QString code){return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("分块发布工件无效"),std::move(code)));};
+    QSqlQuery q(database);
+    q.prepare(QStringLiteral("SELECT project_id,source_row_version,row_version,CASE WHEN OCTET_LENGTH(plan_bytes)<=33554432 THEN plan_bytes END,plan_sha256,CASE WHEN OCTET_LENGTH(manifest_bytes)<=1048576 THEN manifest_bytes END,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=?"));
+    q.addBindValue(revision.toString());q.addBindValue(node.toString());
+    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法读取分块工件"),q.lastError(),QStringLiteral("PUBLICATION_BUNDLE_READ")));
+    if(!q.next())return Result::success(std::nullopt);
+    const auto planBytes=q.value(3).toByteArray(),manifestBytes=q.value(5).toByteArray();
+    const auto plan=decodeRuntimePartitionPlan(planBytes);const auto manifest=decodeRuntimeBundleManifest(manifestBytes);
+    if(!plan||!manifest||runtimePartitionPlanDigest(*plan)!=q.value(4).toByteArray()
+        ||QCryptographicHash::hash(manifestBytes,QCryptographicHash::Sha256).toHex()!=q.value(6).toByteArray()
+        ||manifest->projectId!=q.value(0).toString()||manifest->sourceRowVersion!=q.value(1).toULongLong()
+        ||manifest->revisionId!=revision||manifest->nodeId!=node||!q.value(2).toULongLong())return invalid(QStringLiteral("PUBLICATION_BUNDLE_HEADER_INVALID"));
+    project::RuntimeBundleArtifact result;result.plan=*plan;result.bundle.manifest=*manifest;result.rowVersion=q.value(2).toULongLong();q.finish();
+    for(qsizetype i=0;i<manifest->blocks.size();++i){
+        QSqlQuery block(database);block.prepare(QStringLiteral("SELECT CASE WHEN OCTET_LENGTH(block_bytes)<=716800 THEN block_bytes END,block_sha256 FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=? AND block_index=?"));
+        block.addBindValue(revision.toString());block.addBindValue(node.toString());block.addBindValue(i);
+        if(!block.exec())return Result::failure(sqlError(QStringLiteral("无法读取工件数据块"),block.lastError(),QStringLiteral("PUBLICATION_BUNDLE_BLOCK_READ")));
+        if(!block.next()||block.value(1).toByteArray()!=manifest->blocks[i].sha256)return invalid(QStringLiteral("PUBLICATION_BUNDLE_BLOCK_MISSING"));
+        result.bundle.blocks.append(block.value(0).toByteArray());
+    }
+    QSqlQuery count(database);count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=?"));
+    count.addBindValue(revision.toString());count.addBindValue(node.toString());
+    if(!count.exec()||!count.next()||count.value(0).toLongLong()!=manifest->blocks.size())return invalid(QStringLiteral("PUBLICATION_BUNDLE_BLOCK_COUNT"));count.finish();
+    integration::forward_::FrameworkAppRuntimeModelBuilder builder;
+    const auto validated=builder.validatedBundlePlan(result.bundle);
+    if(!validated||encodeRuntimePartitionPlan(*validated)!=planBytes)return invalid(QStringLiteral("PUBLICATION_BUNDLE_CONTENT_INVALID"));
+    return Result::success(std::move(result));
 }
 
 // The caller must hold the project row lock, shared by creation and every
@@ -272,7 +309,8 @@ MySqlPublicationTaskRepository::activeRevisions(
         QSqlQuery query(m_impl->database);
         query.prepare(QStringLiteral(
             "SELECT p.project_id, p.project_status, p.active_revision_id, "
-            "r.project_id, r.revision_status "
+            "r.project_id, r.revision_status, "
+            "EXISTS(SELECT 1 FROM project_runtime_bundles b WHERE b.revision_id=p.active_revision_id) "
             "FROM projects p LEFT JOIN project_revisions r "
             "ON r.revision_id=p.active_revision_id "
             "WHERE p.project_id IN (%1)")
@@ -301,6 +339,13 @@ MySqlPublicationTaskRepository::activeRevisions(
                 return fail(error(DbErrorCode::InvalidData,
                     QStringLiteral("工程生效版本记录无效"),
                     QStringLiteral("PUBLICATION_ACTIVE_REVISIONS_RECORD_INVALID")));
+            // The production startup path can currently install only a legacy
+            // node snapshot. Refuse to reopen a published bundle as if it were
+            // legacy until committed-plan assembly and readiness are wired.
+            if (status == QStringLiteral("active") && query.value(5).toBool())
+                return fail(error(DbErrorCode::Unavailable,
+                    QStringLiteral("已发布分块工程的运行装配尚未开放"),
+                    QStringLiteral("PUBLICATION_ACTIVE_BUNDLE_NOT_READY")));
             if (status == QStringLiteral("active") && !revisionId.isEmpty())
                 revisions.insert(projectId, revisionId);
         }
@@ -331,7 +376,8 @@ MySqlPublicationTaskRepository::publicationSource(
         "SELECT p.project_status, COALESCE(p.active_revision_id, ''), "
         "r.revision_status, r.row_version, a.source_row_version, "
         "a.row_version, active.project_id, active.revision_status "
-        "FROM project_node_runtime_artifacts a "
+        "FROM (SELECT revision_id,node_id,source_row_version,row_version FROM project_node_runtime_artifacts "
+        "UNION ALL SELECT revision_id,node_id,source_row_version,row_version FROM project_runtime_bundles) a "
         "JOIN project_revisions r ON r.revision_id=a.revision_id "
         "JOIN projects p ON p.project_id=r.project_id "
         "LEFT JOIN project_revisions active ON active.revision_id=p.active_revision_id "
@@ -352,13 +398,14 @@ MySqlPublicationTaskRepository::publicationSource(
     const quint64 artifactVersion = query.value(5).toULongLong();
     const QString projectStatus = query.value(0).toString();
     const bool activationRequired = projectStatus == QStringLiteral("pending_activation");
-    if ((projectStatus != QStringLiteral("active") && !activationRequired)
+    const bool valid = !((projectStatus != QStringLiteral("active") && !activationRequired)
         || (activationRequired ? !activeRevision.isEmpty() : activeRevision.isEmpty())
         || query.value(2).toString() != QStringLiteral("draft")
         || revisionVersion == 0 || artifactVersion == 0
         || revisionVersion != artifactSourceVersion
         || (!activationRequired && (query.value(6).toString() != projectId
-            || query.value(7).toString() != QStringLiteral("published"))))
+            || query.value(7).toString() != QStringLiteral("published"))));
+    if (!valid || query.next())
         return Result::failure(error(DbErrorCode::Conflict,
             QStringLiteral("发布来源或工程基线已变化"),
             QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
@@ -371,6 +418,21 @@ DbResult<project::PublicationTask>
 MySqlPublicationTaskRepository::createPendingFromStored(
     const project::PublicationTaskCreationRequest &request,
     QStringView initiatedBy)
+{
+    return createPendingFromStoredImpl(request,initiatedBy,true);
+}
+
+DbResult<project::PublicationTask>
+MySqlPublicationTaskRepository::createPendingFromStoredForDispatch(
+    const project::PublicationTaskCreationRequest &request, QStringView initiatedBy)
+{
+    return createPendingFromStoredImpl(request,initiatedBy,false);
+}
+
+DbResult<project::PublicationTask>
+MySqlPublicationTaskRepository::createPendingFromStoredImpl(
+    const project::PublicationTaskCreationRequest &request,
+    QStringView initiatedBy, bool allowBundle)
 {
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(
@@ -385,6 +447,33 @@ MySqlPublicationTaskRepository::createPendingFromStored(
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务创建参数无效"),
             QStringLiteral("PUBLICATION_TASK_CREATE_INPUT_INVALID")));
+    QSqlQuery bundleExists(m_impl->database);
+    bundleExists.prepare(QStringLiteral("SELECT (SELECT COUNT(*) FROM project_runtime_bundles WHERE revision_id=? AND node_id=?), (SELECT COUNT(*) FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=?)"));
+    bundleExists.addBindValue(request.revisionId);bundleExists.addBindValue(request.nodeId);bundleExists.addBindValue(request.revisionId);bundleExists.addBindValue(request.nodeId);
+    if(!bundleExists.exec()||!bundleExists.next())return Result::failure(sqlError(QStringLiteral("无法核对工件格式"),bundleExists.lastError(),QStringLiteral("PUBLICATION_FORMAT_READ")));
+    const bool hasBundle=bundleExists.value(0).toLongLong()!=0,hasLegacy=bundleExists.value(1).toLongLong()!=0;bundleExists.finish();
+    if(hasBundle&&hasLegacy)return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("发布工件格式冲突"),QStringLiteral("PUBLICATION_FORMAT_CONFLICT")));
+    if(hasBundle){
+        // Full validation can exceed the authorization freshness window. Until
+        // reauthorization at the commit fence and partition-ready proofs are
+        // wired, an external request must not create a bundle publication task.
+        if(!allowBundle)return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("分块实时发布尚未开放"),QStringLiteral("PUBLICATION_BUNDLE_NOT_READY")));
+        QSqlQuery isolation(m_impl->database);
+        if(!isolation.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))||!m_impl->database.transaction())
+            return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("无法开始工件快照"),QStringLiteral("PUBLICATION_BUNDLE_BEGIN")));
+        const auto bundle=readRuntimeBundle(m_impl->database,request.revisionId,request.nodeId);
+        if(!bundle){m_impl->database.rollback();return Result::failure(bundle.error());}
+        if(!bundle.value()){m_impl->database.rollback();return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("分块工件已变化"),QStringLiteral("PUBLICATION_BUNDLE_CONFLICT")));}
+        if(!m_impl->database.commit())return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("无法完成工件快照"),QStringLiteral("PUBLICATION_BUNDLE_END")));
+        const auto &b=*bundle.value();const auto &manifest=b.bundle.manifest;
+        if(manifest.projectId!=request.projectId||manifest.sourceRowVersion!=request.sourceRowVersion||b.rowVersion!=request.artifactRowVersion)
+            return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("发布节点工件或草稿版本已变化"),QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
+        project::NodeRuntimeArtifact identity;
+        identity.projectId=manifest.projectId;identity.revisionId=manifest.revisionId;identity.nodeId=manifest.nodeId;
+        identity.sourceRowVersion=manifest.sourceRowVersion;identity.rowVersion=b.rowVersion;
+        identity.modelSha256=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex();
+        return createPendingAudited(request.publicationId,identity,initiatedBy,request.expectedActualRevision,request.activationRequired,request.auditContext,&b);
+    }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "SELECT r.project_id, a.revision_id, a.node_id, a.source_row_version, "
@@ -434,14 +523,15 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
 
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPendingAudited(
     QStringView publicationId,const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
-    QStringView expectedActualRevision,bool activationRequired,const identity::audit::AuditContext &context)
+    QStringView expectedActualRevision,bool activationRequired,const identity::audit::AuditContext &context,
+    const project::RuntimeBundleArtifact *bundle)
 {
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
     if (!thread) return Result::failure(thread.error());
     if (!validId(publicationId) || !validId(initiatedBy)
         || (!expectedActualRevision.isEmpty() && !validId(expectedActualRevision))
-        || !project::validateNodeRuntimeArtifact(artifact))
+        || (!bundle && !project::validateNodeRuntimeArtifact(artifact)))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务参数或节点工件无效"),
             QStringLiteral("PUBLICATION_TASK_INPUT_INVALID")));
@@ -507,6 +597,21 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
             QStringLiteral("PUBLICATION_TASK_SOURCE_CONFLICT")));
     revision.finish();
     QSqlQuery storedArtifact(m_impl->database);
+    if(bundle) {
+        const auto planBytes=PowerComm::ForwardWire::encodeRuntimePartitionPlan(bundle->plan);
+        const auto manifestBytes=PowerComm::ForwardWire::encodeRuntimeBundleManifest(bundle->bundle.manifest);
+        storedArtifact.prepare(QStringLiteral("SELECT source_row_version,row_version,plan_bytes,plan_sha256,manifest_bytes,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=? FOR UPDATE"));
+        storedArtifact.addBindValue(artifact.revisionId);storedArtifact.addBindValue(artifact.nodeId);
+        if(!storedArtifact.exec())return fail(sqlError(QStringLiteral("无法锁定分块工件"),storedArtifact.lastError(),QStringLiteral("PUBLICATION_BUNDLE_LOCK")));
+        if(!storedArtifact.next()||storedArtifact.value(0).toULongLong()!=artifact.sourceRowVersion||storedArtifact.value(1).toULongLong()!=artifact.rowVersion
+            ||storedArtifact.value(2).toByteArray()!=planBytes||storedArtifact.value(3).toByteArray()!=bundle->bundle.manifest.planSha256
+            ||storedArtifact.value(4).toByteArray()!=manifestBytes||storedArtifact.value(5).toByteArray()!=artifact.modelSha256)
+            return fail(error(DbErrorCode::Conflict,QStringLiteral("分块工件已变化"),QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
+        storedArtifact.finish();
+        QSqlQuery legacy(m_impl->database);legacy.prepare(QStringLiteral("SELECT 1 FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE"));legacy.addBindValue(artifact.revisionId);legacy.addBindValue(artifact.nodeId);
+        if(!legacy.exec())return fail(sqlError(QStringLiteral("无法核对旧工件"),legacy.lastError(),QStringLiteral("PUBLICATION_FORMAT_READ")));
+        if(legacy.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("发布工件格式冲突"),QStringLiteral("PUBLICATION_FORMAT_CONFLICT")));
+    } else {
     storedArtifact.prepare(QStringLiteral(
         "SELECT source_row_version, model_sha256, row_version, model_json "
         "FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE"));
@@ -527,6 +632,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
         artifact.projectId,artifact.revisionId,artifact.nodeId,artifact.modelJson);
     if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    QSqlQuery newer(m_impl->database);newer.prepare(QStringLiteral("SELECT 1 FROM project_runtime_bundles WHERE revision_id=? AND node_id=? FOR UPDATE"));newer.addBindValue(artifact.revisionId);newer.addBindValue(artifact.nodeId);
+    if(!newer.exec())return fail(sqlError(QStringLiteral("无法核对分块工件"),newer.lastError(),QStringLiteral("PUBLICATION_FORMAT_READ")));
+    if(newer.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("发布工件格式冲突"),QStringLiteral("PUBLICATION_FORMAT_CONFLICT")));
+    }
     const auto controlReferences = validateControlReferences(m_impl->database,artifact.projectId,artifact.revisionId);
     if (!controlReferences) return fail(controlReferences.error());
     const auto equipmentReferences = validateEquipmentReferences(m_impl->database,
@@ -540,9 +649,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         "INSERT INTO project_publication_tasks "
         "(publication_id, project_id, revision_id, node_id, initiated_by, "
         "expected_actual_revision, source_row_version, artifact_row_version, "
-        "model_sha256, activation_required, task_status, row_version, created_at, updated_at) "
+        "model_sha256, activation_required, task_status, row_version, created_at, updated_at, artifact_format, legacy_revision_id, legacy_node_id, bundle_revision_id, bundle_node_id) "
         "VALUES (?, ?, ?, ?, ?, COALESCE(?, ''), ?, ?, ?, ?, 'pending_authorization', 1, "
-        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))"));
+        "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?, ?, ?)"));
     insert.addBindValue(publicationId.toString());
     insert.addBindValue(artifact.projectId);
     insert.addBindValue(artifact.revisionId);
@@ -553,10 +662,18 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     insert.addBindValue(QVariant::fromValue(artifact.rowVersion));
     insert.addBindValue(QString::fromLatin1(artifact.modelSha256));
     insert.addBindValue(activationRequired);
+    insert.addBindValue(bundle?QStringLiteral("bundle_v1"):QStringLiteral("legacy"));
+    insert.addBindValue(bundle?QVariant{}:QVariant(artifact.revisionId));insert.addBindValue(bundle?QVariant{}:QVariant(artifact.nodeId));
+    insert.addBindValue(bundle?QVariant(artifact.revisionId):QVariant{});insert.addBindValue(bundle?QVariant(artifact.nodeId):QVariant{});
     if (!insert.exec())
         return fail(sqlError(QStringLiteral("无法保存发布任务"), insert.lastError(),
             QStringLiteral("PUBLICATION_TASK_INSERT_FAILED")));
     insert.finish();
+    if(bundle){
+        QSqlQuery binding(m_impl->database);binding.prepare(QStringLiteral("INSERT INTO project_publication_bundle_bindings (publication_id,manifest_sha256,plan_sha256) VALUES (?,?,?)"));
+        binding.addBindValue(publicationId.toString());binding.addBindValue(QString::fromLatin1(artifact.modelSha256));binding.addBindValue(QString::fromLatin1(bundle->bundle.manifest.planSha256));
+        if(!binding.exec())return fail(sqlError(QStringLiteral("无法绑定分块发布任务"),binding.lastError(),QStringLiteral("PUBLICATION_BUNDLE_BINDING_WRITE")));
+    }
     project::PublicationTask auditTask;auditTask.publicationId=publicationId.toString();auditTask.projectId=artifact.projectId;
     auditTask.revisionId=artifact.revisionId;auditTask.nodeId=artifact.nodeId;auditTask.initiatedBy=initiatedBy.toString();
     auto creationContext=context;creationContext.reasonCode=QStringLiteral("PUBLICATION_TASK_CREATED");
@@ -592,7 +709,7 @@ MySqlPublicationTaskRepository::find(QStringView publicationId)
     query.prepare(QStringLiteral(
         "SELECT publication_id, project_id, revision_id, node_id, initiated_by, "
         "expected_actual_revision, source_row_version, artifact_row_version, "
-        "model_sha256, activation_required, task_status, row_version, created_at, updated_at "
+        "model_sha256, activation_required, task_status, row_version, created_at, updated_at, artifact_format "
         "FROM project_publication_tasks WHERE publication_id=?"));
     query.addBindValue(publicationId.toString());
     if (!query.exec())
@@ -616,6 +733,7 @@ MySqlPublicationTaskRepository::find(QStringView publicationId)
     task.rowVersion = query.value(11).toULongLong();
     task.createdAtUtc = utcDateTime(query.value(12));
     task.updatedAtUtc = utcDateTime(query.value(13));
+    task.artifactFormat = query.value(14).toString();
     if (!project::validatePublicationTask(task))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务记录无效"), QStringLiteral("PUBLICATION_TASK_RECORD_INVALID")));
@@ -646,6 +764,133 @@ MySqlPublicationTaskRepository::findCurrent(QStringView projectId)
 }
 
 DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadReconciliationSourceBounded(
+    QStringView publicationId, const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
+{
+    // Reserve before reading the format, so a concurrent format change cannot
+    // race a metadata probe and lead to an unbudgeted bundle load. Legacy
+    // sources release the reservation as soon as the read completes.
+    return loadCurrentSourceBounded(publicationId,project::PublicationTaskStatus::ActualUnknown,budget);
+}
+
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadCommittedBundleBounded(
+    QStringView publicationId,
+    const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
+{
+    using Result = DbResult<project::CurrentPublicationSource>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!validId(publicationId))
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("发布任务 ID 无效"),
+                                     QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));
+    auto lease = budget.tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+    if (!lease)
+        return Result::failure(error(DbErrorCode::Unavailable, QStringLiteral("分块发布工作内存预算不足"),
+                                     QStringLiteral("PUBLICATION_BUNDLE_BUDGET_EXHAUSTED")));
+    QSqlQuery isolation(m_impl->database);
+    if (!isolation.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        || !m_impl->database.transaction())
+        return Result::failure(error(DbErrorCode::Unavailable, QStringLiteral("无法开始已发布工件快照"),
+                                     QStringLiteral("PUBLICATION_COMMITTED_BUNDLE_BEGIN")));
+    const auto fail = [&](DbError e) { m_impl->database.rollback(); return Result::failure(std::move(e)); };
+    const auto stored = find(publicationId);
+    if (!stored) return fail(stored.error());
+    if (!stored.value()) return fail(error(DbErrorCode::NotFound, QStringLiteral("发布任务不存在"),
+                                           QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    project::CurrentPublicationSource source;
+    source.task = *stored.value();
+    const auto &task = source.task;
+    QSqlQuery q(m_impl->database);
+    q.prepare(QStringLiteral(
+        "SELECT p.project_status,p.row_version,p.active_revision_id,r.project_id,r.revision_status,r.row_version,"
+        "binding.manifest_sha256,binding.plan_sha256,"
+        "(SELECT COUNT(*) FROM project_node_runtime_artifacts a WHERE a.revision_id=t.revision_id AND a.node_id=t.node_id) "
+        "FROM project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id "
+        "JOIN project_publication_bundle_bindings binding ON binding.publication_id=t.publication_id "
+        "WHERE t.publication_id=?"));
+    q.addBindValue(publicationId.toString());
+    if (!q.exec()) return fail(sqlError(QStringLiteral("无法读取已发布工件来源"), q.lastError(),
+                                        QStringLiteral("PUBLICATION_COMMITTED_BUNDLE_READ")));
+    if (!q.next()) return fail(error(DbErrorCode::Conflict, QStringLiteral("已发布工件关联缺失"),
+                                     QStringLiteral("PUBLICATION_BUNDLE_BINDING_MISSING")));
+    source.projectRowVersion = q.value(1).toULongLong();
+    source.revisionRowVersion = q.value(5).toULongLong();
+    const auto manifestDigest = q.value(6).toByteArray();
+    const auto planDigest = q.value(7).toByteArray();
+    const bool valid = project::validatePublicationTask(task)
+        && task.status == project::PublicationTaskStatus::Completed
+        && task.artifactFormat == QStringLiteral("bundle_v1")
+        && q.value(0).toString() == QStringLiteral("active")
+        && q.value(2).toString() == task.revisionId
+        && q.value(3).toString() == task.projectId
+        && q.value(4).toString() == QStringLiteral("published")
+        && source.projectRowVersion != 0 && task.sourceRowVersion != std::numeric_limits<quint64>::max()
+        && source.revisionRowVersion == task.sourceRowVersion + 1
+        && manifestDigest == task.modelSha256 && q.value(8).toLongLong() == 0;
+    q.finish();
+    if (!valid) return fail(error(DbErrorCode::Conflict, QStringLiteral("已发布工件来源或版本已变化"),
+                                  QStringLiteral("PUBLICATION_COMMITTED_BUNDLE_CONFLICT")));
+    auto loaded = readRuntimeBundle(m_impl->database, task.revisionId, task.nodeId);
+    if (!loaded) return fail(loaded.error());
+    if (!loaded.value()) return fail(error(DbErrorCode::Conflict, QStringLiteral("分块工件不存在"),
+                                           QStringLiteral("PUBLICATION_BUNDLE_MISSING")));
+    auto bundle = *loaded.value();
+    const auto &manifest = bundle.bundle.manifest;
+    if (manifest.projectId != task.projectId || manifest.revisionId != task.revisionId
+        || manifest.nodeId != task.nodeId || manifest.sourceRowVersion != task.sourceRowVersion
+        || bundle.rowVersion != task.artifactRowVersion || manifest.planSha256 != planDigest
+        || QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),
+                                    QCryptographicHash::Sha256).toHex() != manifestDigest)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("已发布工件与任务不一致"),
+                          QStringLiteral("PUBLICATION_BUNDLE_CONFLICT")));
+    bundle.publicationLease = std::move(lease);
+    source.runtimeBundle = std::move(bundle);
+    if (!m_impl->database.commit())
+        return Result::failure(error(DbErrorCode::Unavailable, QStringLiteral("无法结束已发布工件快照"),
+                                     QStringLiteral("PUBLICATION_COMMITTED_BUNDLE_END")));
+    return Result::success(std::move(source));
+}
+
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadCurrentLegacyDispatchSource(
+    QStringView publicationId, project::PublicationTaskStatus expectedStatus)
+{
+    using Result = DbResult<project::CurrentPublicationSource>;
+    const auto task = find(publicationId);
+    if (!task) return Result::failure(task.error());
+    if (task.value() && task.value()->artifactFormat == QStringLiteral("bundle_v1"))
+        return Result::failure(error(DbErrorCode::Unavailable,
+            QStringLiteral("分块实时发布尚未开放"),
+            QStringLiteral("PUBLICATION_BUNDLE_NOT_READY")));
+    return loadCurrentSource(publicationId, expectedStatus);
+}
+
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadCurrentSourceBounded(
+    QStringView publicationId, project::PublicationTaskStatus expectedStatus,
+    const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
+{
+    using Result = DbResult<project::CurrentPublicationSource>;
+    // Reserve the entire supported working budget before even examining the
+    // source format. This intentionally permits only one such load at once;
+    // do not replace it with encoded block size without accounting for the
+    // decoded model and all transient copies.
+    auto lease = budget.tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+    if (!lease)
+        return Result::failure(error(DbErrorCode::Unavailable,
+            QStringLiteral("分块发布工作内存预算不足"),
+            QStringLiteral("PUBLICATION_BUNDLE_BUDGET_EXHAUSTED")));
+    auto loaded = loadCurrentSource(publicationId, expectedStatus);
+    if (!loaded) return loaded;
+    auto source = loaded.value();
+    if (source.runtimeBundle)
+        source.runtimeBundle->publicationLease = std::move(lease);
+    return Result::success(std::move(source));
+}
+
+DbResult<project::CurrentPublicationSource>
 MySqlPublicationTaskRepository::loadCurrentSource(
     QStringView publicationId, project::PublicationTaskStatus expectedStatus)
 {
@@ -662,6 +907,14 @@ MySqlPublicationTaskRepository::loadCurrentSource(
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("发布任务 ID 无效"),
             QStringLiteral("PUBLICATION_SOURCE_QUERY_INVALID")));
+    QSqlQuery format(m_impl->database);format.prepare(QStringLiteral("SELECT t.artifact_format,b.publication_id FROM project_publication_tasks t LEFT JOIN project_publication_bundle_bindings b ON b.publication_id=t.publication_id WHERE t.publication_id=?"));format.addBindValue(publicationId.toString());
+    if(!format.exec())return Result::failure(sqlError(QStringLiteral("无法读取发布工件格式"),format.lastError(),QStringLiteral("PUBLICATION_FORMAT_READ")));
+    if(!format.next())return Result::failure(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    const QString artifactFormat=format.value(0).toString();const bool bindingExists=!format.value(1).isNull();format.finish();
+    if((artifactFormat==QStringLiteral("bundle_v1"))!=bindingExists || (artifactFormat!=QStringLiteral("bundle_v1")&&artifactFormat!=QStringLiteral("legacy")))
+        return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("发布工件格式关联缺失或错误"),QStringLiteral("PUBLICATION_BUNDLE_BINDING_MISSING")));
+    const bool bundleFormat=artifactFormat==QStringLiteral("bundle_v1");
+    if(bundleFormat)return loadCurrentBundleSource(publicationId,expectedStatus);
     // A single InnoDB consistent statement binds the task, draft and artifact.
     // The caller must repeat this read immediately before every node send.
     QSqlQuery query(m_impl->database);
@@ -752,6 +1005,120 @@ MySqlPublicationTaskRepository::loadCurrentSource(
             QStringLiteral("发布任务来源、工程状态或版本已变化"),
             QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
     return Result::success(std::move(source));
+}
+
+DbResult<project::CurrentPublicationSource> MySqlPublicationTaskRepository::loadCurrentBundleSource(
+    QStringView publicationId, project::PublicationTaskStatus expectedStatus)
+{
+    using Result=DbResult<project::CurrentPublicationSource>;
+    QSqlQuery isolation(m_impl->database);
+    if(!isolation.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))||!m_impl->database.transaction())
+        return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("无法开始发布快照"),QStringLiteral("PUBLICATION_BUNDLE_BEGIN")));
+    const auto fail=[&](DbError e){m_impl->database.rollback();return Result::failure(std::move(e));};
+    const auto stored=find(publicationId);if(!stored)return fail(stored.error());
+    if(!stored.value())return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    project::CurrentPublicationSource source;source.task=*stored.value();const auto &task=source.task;
+    QSqlQuery q(m_impl->database);q.prepare(QStringLiteral(
+        "SELECT p.project_status,p.row_version,COALESCE(p.active_revision_id,''),active.project_id,active.revision_status,"
+        "r.project_id,r.revision_status,r.row_version,b.manifest_sha256,b.plan_sha256,"
+        "(SELECT COUNT(*) FROM project_node_runtime_artifacts a WHERE a.revision_id=t.revision_id AND a.node_id=t.node_id) "
+        "FROM project_publication_tasks t JOIN projects p ON p.project_id=t.project_id JOIN project_revisions r ON r.revision_id=t.revision_id "
+        "JOIN project_publication_bundle_bindings b ON b.publication_id=t.publication_id LEFT JOIN project_revisions active ON active.revision_id=p.active_revision_id WHERE t.publication_id=?"));
+    q.addBindValue(publicationId.toString());
+    if(!q.exec())return fail(sqlError(QStringLiteral("无法读取发布来源"),q.lastError(),QStringLiteral("PUBLICATION_SOURCE_READ_FAILED")));
+    if(!q.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("分块发布关联缺失"),QStringLiteral("PUBLICATION_BUNDLE_BINDING_MISSING")));
+    source.projectRowVersion=q.value(1).toULongLong();source.revisionRowVersion=q.value(7).toULongLong();
+    const auto boundManifest=q.value(8).toByteArray(),boundPlan=q.value(9).toByteArray();
+    const QString status=q.value(0).toString(),active=q.value(2).toString();
+    const bool valid=project::validatePublicationTask(task)&&task.artifactFormat==QStringLiteral("bundle_v1")&&task.status==expectedStatus&&source.projectRowVersion&&source.revisionRowVersion
+        &&((status==QStringLiteral("pending_activation")&&task.activationRequired&&active.isEmpty())
+            ||(status==QStringLiteral("active")&&!active.isEmpty()&&q.value(3).toString()==task.projectId&&q.value(4).toString()==QStringLiteral("published")))
+        &&active==task.expectedActualRevision&&q.value(5).toString()==task.projectId&&q.value(6).toString()==QStringLiteral("draft")
+        &&source.revisionRowVersion==task.sourceRowVersion&&boundManifest==task.modelSha256&&q.value(10).toLongLong()==0;
+    q.finish();
+    if(!valid)return fail(error(DbErrorCode::Conflict,QStringLiteral("发布任务来源或版本已变化"),QStringLiteral("PUBLICATION_SOURCE_CONFLICT")));
+    auto loaded=readRuntimeBundle(m_impl->database,task.revisionId,task.nodeId);
+    if(!loaded)return fail(loaded.error());
+    if(!loaded.value())return fail(error(DbErrorCode::Conflict,QStringLiteral("分块工件不存在"),QStringLiteral("PUBLICATION_BUNDLE_MISSING")));
+    const auto &b=*loaded.value();const auto &manifest=b.bundle.manifest;
+    if(manifest.projectId!=task.projectId||manifest.sourceRowVersion!=task.sourceRowVersion||b.rowVersion!=task.artifactRowVersion
+        ||manifest.planSha256!=boundPlan||QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex()!=boundManifest)
+        return fail(error(DbErrorCode::Conflict,QStringLiteral("分块工件与任务不一致"),QStringLiteral("PUBLICATION_BUNDLE_CONFLICT")));
+    source.runtimeBundle=std::move(*loaded.value());
+    if(!m_impl->database.commit())return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("无法结束发布快照"),QStringLiteral("PUBLICATION_BUNDLE_END")));
+    return Result::success(std::move(source));
+}
+
+DbResult<void> MySqlPublicationTaskRepository::verifyCommittedBundleStamp(const project::PublicationCommittedBundleStamp &stamp)
+{
+    using Result=DbResult<void>;
+    const auto thread=m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if(!thread)return Result::failure(thread.error());
+    static const QRegularExpression sha(QStringLiteral("^[0-9a-f]{64}$"));
+    if(!validId(stamp.publicationId)||!stamp.taskRowVersion||!stamp.projectRowVersion||!stamp.revisionRowVersion
+        ||!stamp.sourceRowVersion||!stamp.artifactRowVersion
+        ||stamp.sourceRowVersion==std::numeric_limits<quint64>::max()
+        ||stamp.revisionRowVersion!=stamp.sourceRowVersion+1
+        ||!sha.match(QString::fromLatin1(stamp.manifestSha256)).hasMatch()
+        ||!sha.match(QString::fromLatin1(stamp.planSha256)).hasMatch())
+        return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("已发布工件版本戳无效"),QStringLiteral("PUBLICATION_COMMITTED_STAMP_INVALID")));
+    QSqlQuery q(m_impl->database);
+    q.prepare(QStringLiteral(
+        "SELECT 1 FROM project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id AND r.project_id=t.project_id "
+        "JOIN project_runtime_bundles b ON b.revision_id=t.revision_id AND b.node_id=t.node_id AND b.project_id=t.project_id "
+        "JOIN project_publication_bundle_bindings binding ON binding.publication_id=t.publication_id "
+        "WHERE t.publication_id=? AND t.artifact_format='bundle_v1' AND t.task_status='completed' AND t.row_version=? "
+        "AND p.project_status='active' AND p.active_revision_id=t.revision_id AND p.row_version=? "
+        "AND r.revision_status='published' AND r.row_version=? AND t.source_row_version=? AND b.source_row_version=? "
+        "AND t.artifact_row_version=? AND b.row_version=? AND t.model_sha256=? AND b.manifest_sha256=? "
+        "AND binding.manifest_sha256=? AND b.plan_sha256=? AND binding.plan_sha256=? "
+        "AND NOT EXISTS(SELECT 1 FROM project_node_runtime_artifacts a WHERE a.revision_id=t.revision_id AND a.node_id=t.node_id)"));
+    q.addBindValue(stamp.publicationId);q.addBindValue(QVariant::fromValue(stamp.taskRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.projectRowVersion));q.addBindValue(QVariant::fromValue(stamp.revisionRowVersion));
+    for(int i=0;i<2;++i)q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));
+    for(int i=0;i<2;++i)q.addBindValue(QVariant::fromValue(stamp.artifactRowVersion));
+    for(int i=0;i<3;++i)q.addBindValue(QString::fromLatin1(stamp.manifestSha256));
+    for(int i=0;i<2;++i)q.addBindValue(QString::fromLatin1(stamp.planSha256));
+    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法核查已发布工件版本"),q.lastError(),QStringLiteral("PUBLICATION_COMMITTED_STAMP_READ")));
+    if(!q.next())return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("已发布工件来源已变化"),QStringLiteral("PUBLICATION_COMMITTED_STAMP_CHANGED")));
+    return Result::success();
+}
+
+DbResult<void> MySqlPublicationTaskRepository::verifyBundleStamp(const project::PublicationBundleStamp &stamp)
+{
+    using Result=DbResult<void>;
+    const auto thread=m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));if(!thread)return Result::failure(thread.error());
+    static const QRegularExpression sha(QStringLiteral("^[0-9a-f]{64}$"));
+    if(!validId(stamp.publicationId)||!stamp.taskRowVersion||!stamp.projectRowVersion||!stamp.sourceRowVersion||!stamp.artifactRowVersion
+        ||!sha.match(QString::fromLatin1(stamp.manifestSha256)).hasMatch()||!sha.match(QString::fromLatin1(stamp.planSha256)).hasMatch()
+        ||(stamp.taskStatus!=project::PublicationTaskStatus::PendingAuthorization&&stamp.taskStatus!=project::PublicationTaskStatus::Preparing
+           &&stamp.taskStatus!=project::PublicationTaskStatus::Prepared&&stamp.taskStatus!=project::PublicationTaskStatus::Activating
+           &&stamp.taskStatus!=project::PublicationTaskStatus::ActualUnknown))
+        return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("分块发布版本戳无效"),QStringLiteral("PUBLICATION_BUNDLE_STAMP_INVALID")));
+    QSqlQuery q(m_impl->database);q.prepare(QStringLiteral(
+        "SELECT 1 FROM project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id AND r.project_id=t.project_id "
+        "JOIN project_runtime_bundles b ON b.revision_id=t.revision_id AND b.node_id=t.node_id AND b.project_id=t.project_id "
+        "JOIN project_publication_bundle_bindings binding ON binding.publication_id=t.publication_id "
+        "LEFT JOIN project_revisions active ON active.revision_id=p.active_revision_id "
+        "WHERE t.publication_id=? AND t.artifact_format='bundle_v1' AND t.task_status=? AND t.row_version=? "
+        "AND p.row_version=? AND r.revision_status='draft' AND r.row_version=? "
+        "AND t.source_row_version=? AND b.source_row_version=? AND t.artifact_row_version=? AND b.row_version=? "
+        "AND t.model_sha256=? AND b.manifest_sha256=? AND binding.manifest_sha256=? AND b.plan_sha256=? AND binding.plan_sha256=? "
+        "AND COALESCE(p.active_revision_id,'')=t.expected_actual_revision "
+        "AND ((p.project_status='pending_activation' AND t.activation_required=1 AND p.active_revision_id IS NULL) "
+        "OR (p.project_status='active' AND active.project_id=t.project_id AND active.revision_status='published')) "
+        "AND NOT EXISTS(SELECT 1 FROM project_node_runtime_artifacts a WHERE a.revision_id=t.revision_id AND a.node_id=t.node_id)"));
+    q.addBindValue(stamp.publicationId);q.addBindValue(project::publicationTaskStatusName(stamp.taskStatus));q.addBindValue(QVariant::fromValue(stamp.taskRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.projectRowVersion));q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.artifactRowVersion));q.addBindValue(QVariant::fromValue(stamp.artifactRowVersion));
+    for(int i=0;i<3;++i)q.addBindValue(QString::fromLatin1(stamp.manifestSha256));
+    for(int i=0;i<2;++i)q.addBindValue(QString::fromLatin1(stamp.planSha256));
+    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法核查分块发布版本"),q.lastError(),QStringLiteral("PUBLICATION_BUNDLE_STAMP_READ")));
+    if(!q.next())return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("分块发布来源已变化"),QStringLiteral("PUBLICATION_BUNDLE_STAMP_CHANGED")));
+    return Result::success();
 }
 
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::expire(
@@ -918,11 +1285,15 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         "t.expected_actual_revision, t.source_row_version, "
         "t.artifact_row_version, t.model_sha256, t.activation_required, "
         "t.task_status, t.row_version, r.project_id, r.revision_status, "
-        "r.row_version, a.source_row_version, a.row_version, a.model_sha256, a.model_json "
+        "r.row_version, COALESCE(a.source_row_version,b.source_row_version), COALESCE(a.row_version,b.row_version), "
+        "COALESCE(a.model_sha256,b.manifest_sha256), COALESCE(a.model_json,b.manifest_bytes), "
+        "binding.manifest_sha256,binding.plan_sha256,b.plan_bytes,b.plan_sha256,a.revision_id,b.revision_id,t.artifact_format "
         "FROM project_publication_tasks t "
         "JOIN project_revisions r ON r.revision_id=t.revision_id "
-        "JOIN project_node_runtime_artifacts a "
+        "LEFT JOIN project_node_runtime_artifacts a "
         "ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "LEFT JOIN project_runtime_bundles b ON b.revision_id=t.revision_id AND b.node_id=t.node_id "
+        "LEFT JOIN project_publication_bundle_bindings binding ON binding.publication_id=t.publication_id "
         "WHERE t.publication_id=? FOR UPDATE"));
     taskRow.addBindValue(publicationId.toString());
     if (!taskRow.exec())
@@ -936,6 +1307,10 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
     const quint64 artifactVersion = taskRow.value(5).toULongLong();
     const QString digest = taskRow.value(6).toString();
     const QByteArray candidateModel=taskRow.value(16).toByteArray();
+    const bool isBundle=!taskRow.value(17).isNull();
+    const auto bindingManifest=taskRow.value(17).toByteArray(),bindingPlan=taskRow.value(18).toByteArray();
+    const auto candidatePlan=taskRow.value(19).toByteArray(),storedPlan=taskRow.value(20).toByteArray();
+    const bool legacyPresent=!taskRow.value(21).isNull(),bundlePresent=!taskRow.value(22).isNull();
     const bool activationRequired = taskRow.value(7).toBool();
     const bool sourceValid = taskRow.value(0).toString() == projectId
         && taskRow.value(8).toString()
@@ -946,7 +1321,9 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         && taskRow.value(12).toULongLong() == sourceVersion
         && taskRow.value(13).toULongLong() == sourceVersion
         && taskRow.value(14).toULongLong() == artifactVersion
-        && taskRow.value(15).toString() == digest;
+        && taskRow.value(15).toString() == digest
+        && (isBundle ? (taskRow.value(23).toString()==QStringLiteral("bundle_v1")&&bundlePresent&&!legacyPresent&&bindingManifest==digest.toLatin1()&&bindingPlan==storedPlan)
+                     : (taskRow.value(23).toString()==QStringLiteral("legacy")&&legacyPresent&&!bundlePresent));
     taskRow.finish();
     if (!sourceValid || revisionId != actualRevisionId || projectVersion != expectedProjectRowVersion
         || activeRevision != expectedActual
@@ -970,9 +1347,25 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::commitApplied
         projectId, revisionId);
     if (!forwardingReferences) return fail(forwardingReferences.error());
     if (QCryptographicHash::hash(candidateModel,QCryptographicHash::Sha256).toHex()!=digest.toLatin1())return conflict();
-    const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
-        projectId,revisionId,nodeId,candidateModel);
-    if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    if(isBundle){
+        const auto manifest=PowerComm::ForwardWire::decodeRuntimeBundleManifest(candidateModel);
+        const auto plan=PowerComm::ForwardWire::decodeRuntimePartitionPlan(candidatePlan);
+        if(!manifest||!plan||manifest->projectId!=projectId||manifest->revisionId!=revisionId||manifest->nodeId!=nodeId
+            ||manifest->sourceRowVersion!=sourceVersion||manifest->planSha256!=bindingPlan
+            ||PowerComm::ForwardWire::runtimePartitionPlanDigest(*plan)!=bindingPlan)return conflict();
+        QSqlQuery count(m_impl->database);count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=?"));count.addBindValue(revisionId);count.addBindValue(nodeId);
+        if(!count.exec()||!count.next()||count.value(0).toLongLong()!=manifest->blocks.size())return conflict();count.finish();
+        for(qsizetype i=0;i<manifest->blocks.size();++i){
+            QSqlQuery block(m_impl->database);block.prepare(QStringLiteral("SELECT CASE WHEN OCTET_LENGTH(block_bytes)<=716800 THEN block_bytes END,block_sha256 FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=? AND block_index=?"));
+            block.addBindValue(revisionId);block.addBindValue(nodeId);block.addBindValue(i);
+            if(!block.exec()||!block.next()||block.value(1).toByteArray()!=manifest->blocks[i].sha256
+                ||QCryptographicHash::hash(block.value(0).toByteArray(),QCryptographicHash::Sha256).toHex()!=manifest->blocks[i].sha256)return conflict();
+        }
+    } else {
+        const auto forwardingArtifact=validateForwardingArtifact(m_impl->database,
+            projectId,revisionId,nodeId,candidateModel);
+        if (!forwardingArtifact) return fail(forwardingArtifact.error());
+    }
     const auto controlReferences = validateControlReferences(m_impl->database,projectId,revisionId);
     if (!controlReferences) return fail(controlReferences.error());
 
@@ -1055,8 +1448,48 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
     QStringView observedRevision, QStringView observedPublication, QByteArrayView observedModelSha256)
 {
+    return reconcileObservedSingleNodeImpl(publicationId,taskRowVersion,projectRowVersion,
+        observedRevision,observedPublication,observedModelSha256,nullptr);
+}
+
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadReconciliationSourceForStamp(const project::PublicationBundleStamp &stamp)
+{
+    using Result=DbResult<project::CurrentPublicationSource>;
+    const auto task=find(stamp.publicationId);
+    if(!task)return Result::failure(task.error());
+    if(!task.value())return Result::failure(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_SOURCE_NOT_FOUND")));
+    const auto verified=verifyBundleStamp(stamp);
+    if(!verified)return Result::failure(verified.error());
+    project::CurrentPublicationSource result;
+    result.task=*task.value();result.projectRowVersion=stamp.projectRowVersion;
+    result.revisionRowVersion=stamp.sourceRowVersion;
+    return Result::success(std::move(result));
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedBundle(
+    const project::PublicationBundleStamp &stamp,
+    const PowerComm::ForwardWire::RuntimeBundleBudget &budget,
+    const std::shared_ptr<const PowerComm::ForwardWire::RuntimeBundleLease> &lease,
+    bool empty, QStringView observedRevision, QStringView observedPublication,
+    QByteArrayView observedModelSha256)
+{
+    using Result=DbResult<project::PublicationTask>;
+    if(stamp.taskStatus!=project::PublicationTaskStatus::ActualUnknown || !budget.owns(lease))
+        return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("分块发布核查凭据无效"),QStringLiteral("PUBLICATION_BUNDLE_RECONCILE_PROOF_INVALID")));
+    return empty ? reconcileObservedEmptyNodeImpl(stamp.publicationId,stamp.taskRowVersion,stamp.projectRowVersion,&stamp)
+        : reconcileObservedSingleNodeImpl(stamp.publicationId,stamp.taskRowVersion,stamp.projectRowVersion,
+                                         observedRevision,observedPublication,observedModelSha256,&stamp);
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedSingleNodeImpl(
+    QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+    QStringView observedRevision, QStringView observedPublication, QByteArrayView observedModelSha256,
+    const project::PublicationBundleStamp *stamp)
+{
     using Result = DbResult<project::PublicationTask>;
-    auto source = loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    auto source = stamp ? loadReconciliationSourceForStamp(*stamp)
+                        : loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
     if (!source) return Result::failure(source.error());
     const auto &task = source.value().task;
     const auto conflict = [] {
@@ -1088,15 +1521,18 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
         "UPDATE project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
-        "JOIN project_node_runtime_artifacts a ON a.revision_id=p.active_revision_id AND a.node_id=t.node_id "
+        "LEFT JOIN project_node_runtime_artifacts a ON a.revision_id=p.active_revision_id AND a.node_id=t.node_id "
+        "LEFT JOIN project_runtime_bundles b ON b.revision_id=p.active_revision_id AND b.node_id=t.node_id "
         "SET t.task_status='failed', t.row_version=t.row_version+1, t.updated_at=UTC_TIMESTAMP(6) "
         "WHERE t.publication_id=? AND t.task_status='actual_unknown' AND t.row_version=? "
         "AND p.row_version=? AND p.active_revision_id=t.expected_actual_revision "
-        "AND p.active_revision_id=? AND a.model_sha256=?"));
+        "AND p.active_revision_id=? AND ((a.revision_id IS NOT NULL AND b.revision_id IS NULL AND a.model_sha256=?) "
+        "OR (a.revision_id IS NULL AND b.revision_id IS NOT NULL AND b.manifest_sha256=?))"));
     update.addBindValue(publicationId.toString());
     update.addBindValue(QVariant::fromValue(taskRowVersion));
     update.addBindValue(QVariant::fromValue(projectRowVersion));
     update.addBindValue(observedRevision.toString());
+    update.addBindValue(QString::fromLatin1(observedModelSha256));
     update.addBindValue(QString::fromLatin1(observedModelSha256));
     if (!update.exec()) return fail(sqlError(QStringLiteral("无法保存发布核查结果"),
         update.lastError(), QStringLiteral("PUBLICATION_RECONCILE_WRITE_FAILED")));
@@ -1125,8 +1561,16 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedEmptyNode(
     QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion)
 {
+    return reconcileObservedEmptyNodeImpl(publicationId,taskRowVersion,projectRowVersion,nullptr);
+}
+
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObservedEmptyNodeImpl(
+    QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
+    const project::PublicationBundleStamp *stamp)
+{
     using Result = DbResult<project::PublicationTask>;
-    auto source = loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    auto source = stamp ? loadReconciliationSourceForStamp(*stamp)
+                        : loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
     if (!source) return Result::failure(source.error());
     const auto &task = source.value().task;
     const auto conflict = [] {

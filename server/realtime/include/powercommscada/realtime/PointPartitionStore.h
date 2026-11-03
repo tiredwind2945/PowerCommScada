@@ -79,6 +79,8 @@ public:
     quint64 nextSequence() const;
     bool sequenceExhausted() const;
     PartitionAvailability availability() const;
+    // Preserve the same immutable data while refusing to present it as current.
+    PointPartitionView asStale() const;
     qsizetype pointCount() const;
     const QHash<QString, quint64> &sourceGenerations() const;
     std::optional<PointState> point(QStringView pointId) const;
@@ -90,6 +92,7 @@ private:
     explicit PointPartitionView(std::shared_ptr<const detail::PointPartitionState> state);
     std::shared_ptr<const detail::PointPartitionState> m_state;
     std::shared_ptr<const PointPartitionSnapshot> m_compatibilitySnapshot;
+    bool m_forcedStale = false;
 };
 
 struct PointPartitionMetrics
@@ -120,6 +123,11 @@ public:
 
     bool installSnapshot(PointPartitionSnapshot candidate,
                          QString *error = nullptr);
+    // For a registry-validated new partition incarnation on the same TLS
+    // session. Requires an already stale root and a different stream identity;
+    // retains the existing root/page budget across resynchronizations.
+    bool installResynchronizedSnapshot(PointPartitionSnapshot candidate,
+                                       QString *error = nullptr);
     // 仅在空分区装入外部已校验的恢复映像。旧会话代次在新进程无效，
     // 恢复值一律陈旧；必须由新认证会话安装完整快照后才能成为当前值。
     bool restoreStale(PointPartitionSnapshot candidate,
@@ -132,6 +140,7 @@ public:
     void clear();
 
 private:
+    bool install(PointPartitionSnapshot, bool partitionResync, QString *error);
     mutable QReadWriteLock m_lock;
     std::shared_ptr<detail::PointPartitionBudget> m_budget;
     std::shared_ptr<const detail::PointPartitionState> m_state;

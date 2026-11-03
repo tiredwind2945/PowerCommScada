@@ -4,6 +4,7 @@
 #include "powercommscada/screens/IScreenSceneRepository.h"
 
 #include <memory>
+#include <QSet>
 
 namespace powercommscada::persistence::mysql {
 
@@ -23,7 +24,11 @@ public:
         const screens::ScreenSceneRecord &record, quint64 expectedScreenRowVersion,
         quint64 expectedRevisionRowVersion, std::function<bool()> authorize = {}) override;
 
+    DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &, std::function<bool()> authorize = {}) override;
+    DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView projectId, QStringView operationId) override;
 private:
+    DbResult<screens::ScreenSaveResult> saveDraftInternal(const screens::ScreenSceneRecord &, quint64, quint64, std::function<bool()>, bool, const QSet<QString> &);
+
     class Impl;
     explicit MySqlScreenSceneRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

@@ -1,0 +1,1759 @@
+{
+  "machine": {
+    "platform": "linux",
+    "release": "6.8.0-147-generic",
+    "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics",
+    "cores": 16,
+    "memoryBytes": 32697364480
+  },
+  "schemaVersion": 1,
+  "complete": true,
+  "seconds": 30,
+  "clients": 10,
+  "overview": 256,
+  "detail": 32,
+  "startedAt": "2026-11-02T18:30:25.984Z",
+  "samples": [
+    {
+      "at": "2026-11-02T18:31:05.876Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "38",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37367808",
+          "rssBytes": "37367808",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "4096",
+              "streams": [
+                {
+                  "ackNextSequence": "369",
+                  "captureOpen": true,
+                  "lastStoreSequence": "518",
+                  "nextSequence": "520",
+                  "recordSchemaVersion": 1,
+                  "streamId": "e69da1b3-f65e-4d4a-afdb-e9e619d7841e"
+                }
+              ],
+              "walBytes": "856992"
+            }
+          ],
+          "pendingSequenceSpan": "151"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "4160",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "155840512",
+          "rssBytes": "155840512",
+          "running": true,
+          "threads": 24
+        },
+        "source": {
+          "accepted": "288",
+          "auxMixed": false,
+          "completed": "288",
+          "elapsedMs": 1005,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "288",
+              "completed": "288",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "288",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "288",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 24,
+          "sourcePoints": 288,
+          "wallElapsedMs": 1005
+        }
+      },
+      "browserHeap": [
+        14227079,
+        12839286,
+        12298910,
+        12754529,
+        12258118,
+        13140573,
+        12693200,
+        13083613,
+        12874336,
+        12396478
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3066089472,
+        "pssBytes": 1021975552,
+        "privateBytes": 742572032,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    },
+    {
+      "at": "2026-11-02T18:31:16.294Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "133",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37388288",
+          "rssBytes": "37388288",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "3400",
+                  "captureOpen": true,
+                  "lastStoreSequence": "3542",
+                  "nextSequence": "3544",
+                  "recordSchemaVersion": 1,
+                  "streamId": "e69da1b3-f65e-4d4a-afdb-e9e619d7841e"
+                }
+              ],
+              "walBytes": "4152992"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "5916",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 75,
+          "peakRssBytes": "157384704",
+          "rssBytes": "157384704",
+          "running": true,
+          "threads": 22
+        },
+        "source": {
+          "accepted": "3290",
+          "auxMixed": false,
+          "completed": "3290",
+          "elapsedMs": 11429,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "3290",
+              "completed": "3290",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "3290",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "3290",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 24,
+          "sourcePoints": 288,
+          "wallElapsedMs": 11429
+        }
+      },
+      "browserHeap": [
+        17482301,
+        10898151,
+        13202079,
+        16805624,
+        12322815,
+        13597378,
+        17004528,
+        12171161,
+        16667211,
+        15724379
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3240120320,
+        "pssBytes": 1200888832,
+        "privateBytes": 926724096,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    },
+    {
+      "at": "2026-11-02T18:31:26.495Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "224",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37392384",
+          "rssBytes": "37392384",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "6431",
+                  "captureOpen": true,
+                  "lastStoreSequence": "6501",
+                  "nextSequence": "6503",
+                  "recordSchemaVersion": 1,
+                  "streamId": "e69da1b3-f65e-4d4a-afdb-e9e619d7841e"
+                }
+              ],
+              "walBytes": "4177712"
+            }
+          ],
+          "pendingSequenceSpan": "72"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "7586",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 73,
+          "peakRssBytes": "157962240",
+          "rssBytes": "157962240",
+          "running": true,
+          "threads": 22
+        },
+        "source": {
+          "accepted": "6228",
+          "auxMixed": false,
+          "completed": "6228",
+          "elapsedMs": 21628,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "6228",
+              "completed": "6228",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "6228",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "6228",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 24,
+          "sourcePoints": 288,
+          "wallElapsedMs": 21628
+        }
+      },
+      "browserHeap": [
+        24030501,
+        23225966,
+        16741524,
+        16504046,
+        12918029,
+        18471516,
+        22118960,
+        19366902,
+        19076165,
+        17923475
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3371532288,
+        "pssBytes": 1332794368,
+        "privateBytes": 1059364864,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    },
+    {
+      "at": "2026-11-02T18:31:30.676Z",
+      "hz": 10,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "301",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "53485568",
+          "rssBytes": "53485568",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "1572864",
+              "streams": [
+                {
+                  "ackNextSequence": "7202",
+                  "captureOpen": true,
+                  "lastStoreSequence": "9290",
+                  "nextSequence": "9292",
+                  "recordSchemaVersion": 1,
+                  "streamId": "e69da1b3-f65e-4d4a-afdb-e9e619d7841e"
+                }
+              ],
+              "walBytes": "4713312"
+            }
+          ],
+          "pendingSequenceSpan": "2090"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "8303",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 67,
+          "peakRssBytes": "170229760",
+          "rssBytes": "170229760",
+          "running": true,
+          "threads": 22
+        },
+        "source": {
+          "accepted": "2880",
+          "auxMixed": false,
+          "completed": "2880",
+          "elapsedMs": 1002,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "2880",
+              "completed": "2880",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "2880",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "2880",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 6,
+          "sourcePoints": 288,
+          "wallElapsedMs": 1002
+        }
+      },
+      "browserHeap": [
+        23398676,
+        18387754,
+        13925561,
+        15026723,
+        23693408,
+        15198503,
+        18132398,
+        21757371,
+        10949566,
+        17691021
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3374465024,
+        "pssBytes": 1334751232,
+        "privateBytes": 1061466112,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "accepted": "6912",
+      "auxMixed": false,
+      "completed": "6912",
+      "elapsedMs": 24000,
+      "errors": "0",
+      "firstError": "",
+      "groups": [
+        {
+          "accepted": "6912",
+          "completed": "6912",
+          "errors": "0",
+          "firstIoa": 1001,
+          "firstPointIndex": 0,
+          "name": "bool",
+          "offered": "6912",
+          "points": 288,
+          "rejected": "0",
+          "typeId": 1
+        }
+      ],
+      "offered": "6912",
+      "paused": false,
+      "pending": 0,
+      "points": 288,
+      "rejected": "0",
+      "running": false,
+      "seconds": 24,
+      "sourcePoints": 288,
+      "wallElapsedMs": 24796
+    },
+    {
+      "accepted": "17280",
+      "auxMixed": false,
+      "completed": "17280",
+      "elapsedMs": 6000,
+      "errors": "0",
+      "firstError": "",
+      "groups": [
+        {
+          "accepted": "17280",
+          "completed": "17280",
+          "errors": "0",
+          "firstIoa": 1001,
+          "firstPointIndex": 0,
+          "name": "bool",
+          "offered": "17280",
+          "points": 288,
+          "rejected": "0",
+          "typeId": 1
+        }
+      ],
+      "offered": "17280",
+      "paused": false,
+      "pending": 0,
+      "points": 288,
+      "rejected": "0",
+      "running": false,
+      "seconds": 6,
+      "sourcePoints": 288,
+      "wallElapsedMs": 6615
+    }
+  ],
+  "path": "IEC104 simulator → Forward → SCADA → shipped SVG browser",
+  "latencyMethod": "Forward received time → DOM rendered time (same host), an upper bound on center-to-display latency",
+  "saveReceipt": {
+    "operationId": "collector-screen",
+    "projectId": "default-project",
+    "revisionId": "loop-revision",
+    "revisionRowVersion": "296",
+    "schemaVersion": 1,
+    "screens": [
+      {
+        "rowVersion": "1",
+        "screenId": "collector-1"
+      }
+    ]
+  },
+  "originalOperationRecoveredAfterReload": true,
+  "inspectorResponseArchive": {
+    "maxTotalBufferSize": 1048576,
+    "maxResourceBufferSize": 524288,
+    "scope": "Playwright primary inspector session; application HTTP/WS unchanged"
+  },
+  "firstSnapshotsMs": [
+    826,
+    848,
+    836,
+    712,
+    856,
+    828,
+    820,
+    849,
+    818,
+    970
+  ],
+  "retainedHeap": [
+    {
+      "label": "before-load",
+      "at": "2026-11-02T18:31:04.437Z",
+      "measurements": [
+        {
+          "heap": {
+            "usedSize": 10101160,
+            "totalSize": 11329536,
+            "embedderHeapUsedSize": 8179288,
+            "backingStorageSize": 2281772
+          },
+          "dom": {
+            "documents": 19,
+            "nodes": 5337,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10101160,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 8179288,
+                "backingStorageSize": 2281772
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10101160,
+                "totalSize": 10543104,
+                "embedderHeapUsedSize": 8179288,
+                "backingStorageSize": 2281772
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10101160,
+                "totalSize": 10543104,
+                "embedderHeapUsedSize": 8179288,
+                "backingStorageSize": 2281772
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8151108,
+            "totalSize": 8445952,
+            "embedderHeapUsedSize": 7206640,
+            "backingStorageSize": 2265104
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8151108,
+                "totalSize": 8445952,
+                "embedderHeapUsedSize": 7206640,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8151108,
+                "totalSize": 8445952,
+                "embedderHeapUsedSize": 7206640,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8151108,
+                "totalSize": 8445952,
+                "embedderHeapUsedSize": 7206640,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8157492,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7206032,
+            "backingStorageSize": 2265104
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8157492,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7206032,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8157492,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7206032,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8157492,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7206032,
+                "backingStorageSize": 2265104
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8141760,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7205336,
+            "backingStorageSize": 2265102
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8141760,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7205336,
+                "backingStorageSize": 2265102
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8144720,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7208472,
+                "backingStorageSize": 2265167
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8148404,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7781960,
+                "backingStorageSize": 2265167
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1004
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8141796,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7205352,
+            "backingStorageSize": 2265107
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5299,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8141796,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7205352,
+                "backingStorageSize": 2265107
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8141796,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7205352,
+                "backingStorageSize": 2265107
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8141796,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7205352,
+                "backingStorageSize": 2265107
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8159504,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7211840,
+            "backingStorageSize": 2265169
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1004
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8159504,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7211840,
+                "backingStorageSize": 2265169
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8159504,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7211840,
+                "backingStorageSize": 2265169
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8792996,
+                "totalSize": 10805248,
+                "embedderHeapUsedSize": 7804792,
+                "backingStorageSize": 2465773
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1499
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8138692,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7219840,
+            "backingStorageSize": 2265105
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8138692,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7219840,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8138692,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7219840,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8138692,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7219840,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8159320,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7219432,
+            "backingStorageSize": 2265101
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8159320,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7219432,
+                "backingStorageSize": 2265101
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8159320,
+                "totalSize": 8445952,
+                "embedderHeapUsedSize": 7219432,
+                "backingStorageSize": 2265101
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8159320,
+                "totalSize": 8445952,
+                "embedderHeapUsedSize": 7219432,
+                "backingStorageSize": 2265101
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8135380,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7222288,
+            "backingStorageSize": 2265105
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8135380,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7222288,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8135380,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7222288,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8135380,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7222288,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8057708,
+            "totalSize": 8708096,
+            "embedderHeapUsedSize": 7222160,
+            "backingStorageSize": 2265105
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8057708,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7222160,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8057708,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7222160,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8057708,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7222160,
+                "backingStorageSize": 2265105
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        }
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 2988498944,
+        "pssBytes": 949913600,
+        "privateBytes": 674705408,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    },
+    {
+      "label": "after-load",
+      "at": "2026-11-02T18:31:37.795Z",
+      "measurements": [
+        {
+          "heap": {
+            "usedSize": 10401892,
+            "totalSize": 11067392,
+            "embedderHeapUsedSize": 9641328,
+            "backingStorageSize": 2284335
+          },
+          "dom": {
+            "documents": 19,
+            "nodes": 5337,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10401892,
+                "totalSize": 11067392,
+                "embedderHeapUsedSize": 9641328,
+                "backingStorageSize": 2284335
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10401892,
+                "totalSize": 11067392,
+                "embedderHeapUsedSize": 8532704,
+                "backingStorageSize": 2284335
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10401892,
+                "totalSize": 11067392,
+                "embedderHeapUsedSize": 8532704,
+                "backingStorageSize": 2284335
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5337,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8518684,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7541072,
+            "backingStorageSize": 2267658
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8518684,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7541072,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8518684,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7541072,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8518684,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7541072,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8523144,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7535992,
+            "backingStorageSize": 2267658
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8523144,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7535992,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8523144,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7535992,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8523144,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7535992,
+                "backingStorageSize": 2267658
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8518064,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7515616,
+            "backingStorageSize": 2267656
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8518064,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7515616,
+                "backingStorageSize": 2267656
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8530312,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7515928,
+                "backingStorageSize": 2267656
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 9529660,
+                "totalSize": 10280960,
+                "embedderHeapUsedSize": 7778912,
+                "backingStorageSize": 2267918
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1497
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8478472,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7540784,
+            "backingStorageSize": 2267661
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5299,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8478472,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7540784,
+                "backingStorageSize": 2267661
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8478472,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7540784,
+                "backingStorageSize": 2267661
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8478472,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7540784,
+                "backingStorageSize": 2267661
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5299,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8490376,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7514832,
+            "backingStorageSize": 2267662
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8490376,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7514832,
+                "backingStorageSize": 2267662
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8490376,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7514832,
+                "backingStorageSize": 2267662
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8490376,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7514832,
+                "backingStorageSize": 2267662
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8576644,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7538480,
+            "backingStorageSize": 2267659
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8576644,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7538480,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8576644,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7538480,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8576644,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7538480,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8475628,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7516520,
+            "backingStorageSize": 2267655
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8475628,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7516520,
+                "backingStorageSize": 2267655
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8475628,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7516520,
+                "backingStorageSize": 2267655
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8488736,
+                "totalSize": 9494528,
+                "embedderHeapUsedSize": 7919464,
+                "backingStorageSize": 2267716
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1004
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8510768,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7540432,
+            "backingStorageSize": 2267659
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8510768,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7540432,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8510768,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7540432,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8510768,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7540432,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8529844,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7521272,
+            "backingStorageSize": 2267659
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5298,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8529844,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7521272,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8529844,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7521272,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8529844,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7521272,
+                "backingStorageSize": 2267659
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5298,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        }
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3013885952,
+        "pssBytes": 975590400,
+        "privateBytes": 703877120,
+        "pssProcesses": 18,
+        "method": "owned Chrome processes; RSS sums shared mappings repeatedly; PSS apportions shared mappings"
+      }
+    }
+  ],
+  "browser": [
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 304,
+        "max": 483
+      },
+      {
+        "hz": 10,
+        "samples": 23,
+        "p95": 636,
+        "max": 691
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 344,
+        "max": 445
+      },
+      {
+        "hz": 10,
+        "samples": 21,
+        "p95": 678,
+        "max": 800
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 340,
+        "max": 459
+      },
+      {
+        "hz": 10,
+        "samples": 21,
+        "p95": 637,
+        "max": 691
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 291,
+        "max": 469
+      },
+      {
+        "hz": 10,
+        "samples": 22,
+        "p95": 637,
+        "max": 692
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 342,
+        "max": 434
+      },
+      {
+        "hz": 10,
+        "samples": 20,
+        "p95": 632,
+        "max": 702
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 301,
+        "max": 493
+      },
+      {
+        "hz": 10,
+        "samples": 23,
+        "p95": 695,
+        "max": 916
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 344,
+        "max": 623
+      },
+      {
+        "hz": 10,
+        "samples": 20,
+        "p95": 691,
+        "max": 799
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 273,
+        "max": 303
+      },
+      {
+        "hz": 10,
+        "samples": 24,
+        "p95": 643,
+        "max": 681
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 343,
+        "max": 618
+      },
+      {
+        "hz": 10,
+        "samples": 18,
+        "p95": 799,
+        "max": 799
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 24,
+        "p95": 341,
+        "max": 484
+      },
+      {
+        "hz": 10,
+        "samples": 20,
+        "p95": 636,
+        "max": 800
+      }
+    ]
+  ]
+}

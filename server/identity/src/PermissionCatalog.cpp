@@ -5,6 +5,10 @@
 namespace powercommscada::identity {
 namespace {
 
+// Engineering staging decisions/review/owner selection/draft preparation/whole verification reuse the complete
+// engineering action set on one project role binding (including read endpoints).
+// They grant neither trusted ownership mutation nor generation/publication authority.
+// See docs/interfaces/接口行为与状态边界.md for the explicit action mapping.
 constexpr std::array kPermissionKeys = {
     "workspace.ops.enter",
     "workspace.engineering.enter",

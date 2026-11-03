@@ -454,6 +454,41 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if (!stateSemantics) return DbResult<QVector<MigrationDefinition>>::failure(stateSemantics.error());
     migrations.push_back(MigrationDefinition{46, QStringLiteral("0046-point-state-semantics"), MigrationPhase::Expand,
         {stateSemantics.value()}, QStringLiteral("保留原工程和历史；旧点状态含义保持未配置，核对迁移记录后重试"), true});
+    const auto inspections=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0047_engineering_inspections.sql"));
+    if(!inspections)return DbResult<QVector<MigrationDefinition>>::failure(inspections.error());
+    migrations.push_back(MigrationDefinition{47,QStringLiteral("0047-engineering-inspections"),MigrationPhase::Expand,
+        {inspections.value()},QStringLiteral("检查任务仅保留资料版本与进度；重启不会自动执行、生成或发布"),true});
+    const auto screenOps=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0048_screen_operations.sql"));
+    if(!screenOps)return DbResult<QVector<MigrationDefinition>>::failure(screenOps.error());
+    migrations.push_back(MigrationDefinition{48,QStringLiteral("0048-screen-operations"),MigrationPhase::Expand,
+        {screenOps.value()},QStringLiteral("画面批次与结果同事务；未知查原号，不自动重发"),true});
+    QStringList stagingStatements;
+    for(const auto &file:{"0049_01_engineering_staging_tasks.sql","0049_02_engineering_staged_rows.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());stagingStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{49,QStringLiteral("0049-engineering-staging"),MigrationPhase::Expand,stagingStatements,QStringLiteral("候选与草稿隔离；恢复不自动生成或下发"),true});
+    QStringList partitionStatements;
+    for(const auto &file:{"0050_01_partition_checkpoints.sql","0050_02_runtime_bundles.sql","0050_03_runtime_bundle_blocks.sql","0050_04_publication_bundle_bindings.sql","0050_05_publication_format_columns.sql","0050_06_publication_format_backfill.sql","0050_07_publication_old_fk_drop.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());partitionStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{50,QStringLiteral("0050-partition-runtime"),MigrationPhase::Expand,
+        partitionStatements,QStringLiteral("分块工件完整提交才可发布；检查点恢复为陈旧，不自动激活"),true});
+    QStringList reportStatements;
+    for(const auto &file:{"0051_01_report_tasks.sql","0051_02_report_chunks.sql","0051_03_report_audit.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());reportStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{51,QStringLiteral("0051-runtime-reports"),MigrationPhase::Expand,reportStatements,QStringLiteral("报表任务恢复为中断；不自动重新生成"),true});
+    QStringList nodeCredentialStatements;
+    for (const auto &file : {"0052_01_forward_node_credentials.sql", "0052_02_forward_node_project_grants.sql"}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + QString::fromLatin1(file));
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        nodeCredentialStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{52, QStringLiteral("0052-forward-node-credentials"), MigrationPhase::Expand,
+        nodeCredentialStatements, QStringLiteral("登记默认为关闭；迁移和恢复不自动赋予节点信任，核对迁移记录后重试"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

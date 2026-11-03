@@ -112,9 +112,9 @@ bool runtimeParticipant(QStringView id) {
         || (id.startsWith(u"alarm.") && id != u"alarm.rules");
 }
 bool archiveParticipant(QStringView id) {
-    return id == u"identity.administrationAudit" || id == u"project.publicationTasks" || id == u"project.packageJobs"
+    return id.startsWith(u"report.") || id == u"identity.administrationAudit" || id == u"project.publicationTasks" || id == u"project.packageJobs"
         || id == u"project.recoveryGenerations"
-        || id == u"control.commands" || id == u"control.recovery" || id == u"control.targetOperations" || id == u"project.engineeringOperations" || id == u"equipment.operations"
+        || id == u"control.commands" || id == u"control.recovery" || id == u"control.targetOperations" || id == u"screens.operations" || id == u"project.engineeringStagingTasks" || id == u"project.engineeringStagedRows" || id == u"project.engineeringInspections" || id == u"project.engineeringOperations" || id == u"equipment.operations"
         || id == u"project.forwardingOperations";
 }
 }

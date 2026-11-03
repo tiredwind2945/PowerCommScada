@@ -1,3 +1,5 @@
+import {CollectorDialog} from './CollectorDialog.jsx';
+import {readScreenBatch,saveScreenBatch,reconcileScreenBatch} from './batch-save.mjs';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {flushSync} from 'react-dom';
 import { kinds, createScene, createElement, createHistory, commit, undo, redo, moveElements, historySteps, jumpHistory, groupElements, ungroupElements, duplicateElements, deleteElements, validateScene, collectBindings } from './model.mjs';
@@ -110,6 +112,8 @@ export function ScreenEditor({
     [newId, setNewId] = useState(''),
     [newName, setNewName] = useState(''),
     [template, setTemplate] = useState('electrical');
+  const [collectorOpen,setCollectorOpen]=useState(false),[batchIntent,setBatchIntent]=useState(()=>readScreenBatch(context));
+  useEffect(()=>{setBatchIntent(readScreenBatch(context));},[context.actorUserId,context.projectId,context.revisionId]);
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [templatePage, setTemplatePage] = useState(0), [installing, setInstalling] = useState(false),
     [installProgress, setInstallProgress] = useState(null), [packBlocked, setPackBlocked] = useState(false);
@@ -157,10 +161,10 @@ export function ScreenEditor({
   const scene = history?.present;
   const dirty = !!scene && !semanticEqual(scene, stored ? JSON.parse(stored) : null);
   saveAction.current = save;
-  const editable = context.editable && !preview && !busy && !conflict && !newOpen && !layoutOpen;
+  const editable = context.editable && !preview && !busy && !conflict && !newOpen && !layoutOpen && !collectorOpen && !batchIntent;
   useEffect(() => {
-    callbacks.current.onPendingChange?.(dirty || installing || layoutOpen);
-  }, [dirty, installing, layoutOpen]);
+    callbacks.current.onPendingChange?.(dirty || installing || layoutOpen || collectorOpen || !!batchIntent || packBlocked);
+  }, [dirty, installing, layoutOpen,collectorOpen,batchIntent,packBlocked]);
   useEffect(() => {
     const existing = new Set(scene?.elements.map(element => element.id) || []);
     setSelection(current => {
@@ -172,11 +176,11 @@ export function ScreenEditor({
   useEffect(() => {setPointerPosition(null);setComponentDraft(null);setBatchDraft(null);setClipboardOpen(false);}, [scene?.screenId, client]);
   useEffect(() => {setLayoutOpen(false);}, [client, context.visible, context.editable]);
   useEffect(() => {
-    if (!dirty && !installing && !layoutOpen) return;
+    if (!dirty && !installing && !layoutOpen && !collectorOpen && !batchIntent && !packBlocked) return;
     const warn = event => {event.preventDefault(); event.returnValue = '';};
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, installing, layoutOpen]);
+  }, [dirty, installing, layoutOpen,collectorOpen,batchIntent,packBlocked]);
   useEffect(() => () => {
     request.current++;
     abort.current?.abort();
@@ -491,8 +495,21 @@ export function ScreenEditor({
     setPoints([]);setPointCursor('');setPointsLoaded(false);pointVersion.current = null;
     setMessage('2.5D 子页面已生成，尚未保存。可调整图元并绑定点位，保存草稿后再发布。');
   }
+  async function saveCollector(pack) {
+    if(!page||batchIntent||busy)return;setFailure(false);setBusy(true);setInstalling(true);
+    try{
+      const result=await installScreenTemplatePack({pack,page,client,saveAtomic:(scenes,version,signal)=>saveScreenBatch(client,context,scenes,version,{signal,onPending:setBatchIntent})});
+      setPage(result.page);setHistory(createHistory(result.home.scene));setStored(JSON.stringify(result.home.scene));setRowVersion(result.home.rowVersion);setCollectorOpen(false);setSelection([]);setFailure(false);fitted.current=true;setFitVersion(v=>v+1);
+      callbacks.current.onChanged?.(context.revisionId);setMessage('集电线路画面已保存为草稿，请核对真实设备与点位后发布。');
+    }catch(reason){error(reason.cause||reason);}finally{setBusy(false);setInstalling(false);}
+  }
+  async function reconcileBatch(){
+    if(!batchIntent||busy)return;setBusy(true);
+    try{await reconcileScreenBatch(client,context,batchIntent);setBatchIntent(null);setPackBlocked(false);setCollectorOpen(false);setNewOpen(false);callbacks.current.onChanged?.(context.revisionId);await loadList();setMessage('原批次已确认完整保存，已重新读取画面列表。');}
+    catch(reason){error(reason);setMessage(`原批次尚未核清：${reason.message}。保留编辑及发布保护，不重复提交。`);}finally{setBusy(false);}
+  }
   async function makeTemplatePack() {
-    if (!page || packBlocked || installingRef.current) return;
+    if (!page || packBlocked || batchIntent || installingRef.current) return;
     let pack;
     try {pack = createScreenTemplatePack(context.projectId, newId, newName.trim(), template);}
     catch (reason) {error(reason);return;}
@@ -501,7 +518,7 @@ export function ScreenEditor({
     setInstalling(true);setInstallProgress(null);
     let savedAny = false, resultUnknown = false;
     try {
-      const result = await installScreenTemplatePack({pack, page, client, signal: abort.current.signal,
+      const result = await installScreenTemplatePack({pack, page, client, saveAtomic:(scenes,version,signal)=>saveScreenBatch(client,context,scenes,version,{signal,onPending:setBatchIntent}), signal: abort.current.signal,
         onProgress: progress => {if (n === request.current) setInstallProgress(progress);},
         onSaved: saved => {
           savedAny = true;
@@ -523,9 +540,10 @@ export function ScreenEditor({
       error(reason.cause || reason);
       if (reason instanceof ScreenTemplateInstallError && reason.stage !== 'preflight') {
         resultUnknown = reason.resultUnknown;
-        setPackBlocked(true);
-        const failed = pack.scenes.find(item => item.screenId === reason.failedScreenId);
-        setMessage(`模板添加已停止，已有 ${reason.confirmedScreens.length} 个画面草稿保存。${failed?.name || '当前画面'}${reason.resultUnknown ? '的保存结果待核验' : '未完成保存'}。请返回列表重新读取核验，补齐画面与跳转后再发布。`);
+        setPackBlocked(reason.resultUnknown);
+        setMessage(reason.resultUnknown
+          ? '整套画面保存结果待核验，请使用“核查原保存操作”查询。编辑及发布保持保护，不会重复提交。'
+          : '整套画面未保存。请处理错误并重新读取草稿版本后再保存。');
       }
     } finally {
       installingRef.current = false;
@@ -1136,6 +1154,8 @@ export function ScreenEditor({
       </div>
     </div>
     <p className={failure ? 'sc-message sc-error' : 'sc-message'} role={failure ? 'alert' : 'status'}><span className={`sc-message-dot ${busy ? 'is-busy' : ''}`} />{busy ? '正在处理，请稍候…' : message}{conflict ? ' 编辑内容已保留，请导出后重新读取画面核对。' : ''}</p>
+    <div className="sc-toolbar"><button type="button" disabled={!page||busy||dirty||batchIntent||packBlocked||!context.editable} onClick={()=>{setFailure(false);setCollectorOpen(true);}}>生成集电线路接线图</button>{batchIntent&&<><span role="alert">整套画面保存结果待核验，编辑和发布暂锁定。</span><button type="button" disabled={busy} onClick={()=>void reconcileBatch()}>核查原保存操作</button></>}</div>
+    {collectorOpen&&<CollectorDialog projectId={context.projectId} busy={busy} pending={batchIntent} saveError={failure?message:''} onReconcile={()=>void reconcileBatch()} onSave={saveCollector} onClose={()=>setCollectorOpen(false)}/>}
     {!scene ? <div className="sc-empty sc-editor-empty"><span className="sc-empty-symbol"><Icon name="layers" size={42} /></span><h2>建立你的第一张监控画面</h2><p>选择辅控或集控整套画面，也可以从单张模板开始。<br />画面草稿保存后，随工程发布到运行工作区。</p><ToolButton icon="plus" className="sc-primary" disabled={!page || busy || !context.editable} onClick={openDialog}>从模板创建画面</ToolButton>{!!page?.screens.length && <p>也可以从上方列表读取已有画面。</p>}</div> : <>
       <div className="sc-toolbar sc-editbar">
         <div className="sc-toolgroup sc-mode-tools" role="group" aria-label="绘制工具"><ToolButton icon="select" label="选择工具" title="选择 · V / Shift 多选" aria-pressed={tool === 'select' && !spaceHeld} className={tool === 'select' && !spaceHeld ? 'is-active' : ''} disabled={preview || busy} onClick={() => chooseTool('select')} /><ToolButton icon="pan" label="平移工具" title="平移 · H / 按住空格拖动画布" aria-pressed={tool === 'pan' || spaceHeld} className={tool === 'pan' || spaceHeld ? 'is-active' : ''} onClick={() => chooseTool('pan')} /><ToolButton icon="wire" label="连线工具" title="正交连线 · W / 依次点击起点与终点" aria-pressed={tool === 'wire'} className={tool === 'wire' ? 'is-active' : ''} disabled={!editable} onClick={() => chooseTool(tool === 'wire' ? 'select' : 'wire')} /></div>

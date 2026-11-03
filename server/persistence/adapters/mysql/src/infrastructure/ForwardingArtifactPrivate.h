@@ -1,4 +1,5 @@
 #pragma once
+#include "powercommscada/screens/ScreenScene.h"
 
 #include "ForwardingPersistencePrivate.h"
 #include "CalculationPersistencePrivate.h"
@@ -132,6 +133,17 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     QByteArrayView modelJson)
 {
     using namespace forwarding_artifact_private;
+    QSqlQuery sceneQuery(database);sceneQuery.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101"));sceneQuery.addBindValue(revisionId.toString());
+    if(!sceneQuery.exec())return invalid(QStringLiteral("SCREEN_PUBLICATION_READ_FAILED"));
+    qsizetype sceneBytes=0,sceneCount=0;
+    while(sceneQuery.next()) { const auto raw=sceneQuery.value(0).toByteArray();sceneBytes+=raw.size();QJsonObject scene;
+        if(++sceneCount>100||sceneBytes>screens::MaximumScreenListBytes||!screens::decodeScreenScene(raw,&scene)||!screens::collectorPublishReady(scene))return DbResult<void>::failure({DbErrorCode::InvalidData,QStringLiteral("集电画面仍有未绑定设备、必需点位或未确认的分合映射"),QStringLiteral("SCREEN_PUBLICATION_NOT_READY"),false});
+        if(scene.contains("collector"))for(const auto &ref:screens::screenPointReferences(scene)){
+            QSqlQuery pointType(database);pointType.prepare(QStringLiteral("SELECT point_type FROM logical_points WHERE revision_id=? AND point_id=?"));pointType.addBindValue(revisionId.toString());pointType.addBindValue(ref.pointId);
+            if(!pointType.exec()||!pointType.next()||!screens::validateCollectorPointType(scene,ref.pointId,ref.nodeId,pointType.value(0).toString()))return invalid(QStringLiteral("SCREEN_PUBLICATION_POINT_TYPE_INVALID"));
+        }
+    }
+    sceneQuery.finish();
     QDeadlineTimer deadline(20000);
     if (!project::isForwardingIdentifier(projectId)
         || !project::isForwardingIdentifier(revisionId)

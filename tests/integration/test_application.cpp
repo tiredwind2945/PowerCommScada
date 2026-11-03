@@ -388,6 +388,53 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
     QCOMPARE(refreshedProjects.first().toObject()
                  .value(QStringLiteral("expectedConfigRevision")),
              QJsonValue(QStringLiteral("revision-next")));
+    // Exercise the ingress disconnect notification using a synthetic committed
+    // one-point plan. This is a lifecycle test, not a partition TLS data test.
+    using namespace PowerComm::ForwardWire;
+    const auto plan = buildRuntimePartitionPlan("project-a", "revision-next", "node-1", 1,
+        {{"point-1", "binding-1", "channel-1"}});
+    QVERIFY(plan);
+    RuntimeBundleManifest manifest;
+    manifest.projectId = "project-a"; manifest.nodeId = "node-1"; manifest.revisionId = "revision-next";
+    manifest.sourceRowVersion = 1; manifest.planSha256 = runtimePartitionPlanDigest(*plan);
+    const auto &definition = plan->partitions.first();
+    manifest.partitions.append({definition.partitionId, definition.channelId, 1});
+    manifest.blocks.append({definition.partitionId, QByteArray(64, 'a'), 1, 1});
+    const auto encodedManifest = encodeRuntimeBundleManifest(manifest);
+    QVERIFY(!encodedManifest.isEmpty());
+    auto partitionTask = committed;
+    partitionTask.artifactFormat = QStringLiteral("bundle_v1");
+    partitionTask.modelSha256 = QCryptographicHash::hash(encodedManifest, QCryptographicHash::Sha256).toHex();
+    auto partitionStore = std::make_shared<powercommscada::realtime::PartitionedPointStore>(*plan);
+    QVERIFY(ingress.installCommittedPartitionStore(partitionTask, manifest, partitionStore));
+    QCOMPARE(ingress.partitionStats().routes, 1);
+    QCOMPARE(ingress.partitionStats().status.missing, 1);
+    const auto *authenticated = ingress.activeSession(u"node-1")->welcome();
+    QVERIFY(authenticated);
+    QVERIFY(partitionStore->openSession(authenticated->instanceId, authenticated->sessionEpoch));
+    powercommscada::realtime::PointPartitionSnapshot partitionSnapshot;
+    partitionSnapshot.identity = {"project-a", "node-1", authenticated->instanceId, "revision-next", "stream-1"};
+    partitionSnapshot.snapshotId = "snapshot-1"; partitionSnapshot.sessionEpoch = authenticated->sessionEpoch;
+    partitionSnapshot.nextSequence = 1;
+    powercommscada::realtime::PointState partitionPoint;
+    partitionPoint.pointId = "point-1"; partitionPoint.bindingId = "binding-1"; partitionPoint.channelId = "channel-1";
+    partitionPoint.sourceGeneration = 1; partitionPoint.value = qint64(1);
+    partitionPoint.quality = {powercommscada::realtime::Validity::Good, powercommscada::realtime::Freshness::Fresh, false, false, std::nullopt};
+    partitionPoint.receivedTime = {100, 0};
+    partitionSnapshot.points.insert("point-1", partitionPoint);
+    partitionSnapshot.sourceGenerations.insert("binding-1", 1);
+    QVERIFY(partitionStore->installSnapshot(*partitionStore->cursor(definition.partitionId), partitionSnapshot));
+    QVERIFY(partitionStore->completeSynchronization(*partitionStore->cursor(definition.partitionId),
+        {partitionSnapshot.identity.streamId, partitionSnapshot.snapshotId, partitionSnapshot.nextSequence}));
+    QCOMPARE(ingress.partitionStats().status.current, 1);
+    QSignalSpy partitionChanges(&ingress, &powercommscada::app::ForwardIngress::pointPartitionChanged);
+    refreshed.disconnectFromHost();
+    QTRY_COMPARE_WITH_TIMEOUT(refreshed.state(), QAbstractSocket::UnconnectedState, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(partitionStore->status().stale, 1, 5000);
+    QCOMPARE(ingress.partitionStats().status.stale, 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!partitionChanges.isEmpty(), 5000);
+    QCOMPARE(partitionChanges.first().at(0).toString(), QStringLiteral("node-1"));
+    QCOMPARE(partitionChanges.first().at(1).toString(), QStringLiteral("project-a"));
     ingress.stop();
 
     powercommscada::app::ForwardIngress invalidPolicyIngress;

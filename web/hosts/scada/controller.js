@@ -1,3 +1,4 @@
+import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {publicationDeniedMessage, publicationRestoreDenied, publicationEditingLocked, publicationDispatchRejected, pendingPublicationState, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
 import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
 import {publicationPresentation,singlePageView} from '../../features/project/publication-presentation.mjs';
@@ -45,7 +46,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   const viewModules = {updatePublicationBatch:'configuration', updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
     updateProjectSetup:'configuration', updateIdentity:'identity',
     updateIdentityAudit:'identity', updateForwarding:'forwarding', updateEquipment:'equipment',
-    updateEquipmentRuntime:'equipment', updateDataBrowser:'monitoring', updateAlarms:'alarms',
+    updateReports:'monitoring', updateEquipmentRuntime:'equipment', updateDataBrowser:'monitoring', updateAlarms:'alarms',
     updateAlarmRuntime:'alarms', updateScreens:'screens', updateScreenRuntime:'screens',
     updateAcquisition:'acquisition', update:'acquisition', updatePoints:'points', updateBindings:'points',
     updateControl:'control', updateControlRuntime:'control', updateWorkspaceAlarmReminder:'alarms'};
@@ -314,6 +315,10 @@ function retirePublishedDraft() {
 function renderEngineering() {
   if (disposed) return;
   const data = state.engineering;
+  const screenOperations=findScreenBatches({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.screenRevisionId});
+  data.pendingSources.screenBatch=screenOperations.length>0;
+  data.pendingEdits=Object.values(data.pendingSources).some(Boolean);
+  if(screenOperations.length){data.screenRevisionId=screenOperations[0].revisionId;data.view='screens';data.browsingPublished=false;}
   if (singlePageEngineering() && singlePageSections.has(data.view)) data.view = singlePageView(data.view,callbacks.context?.business);
   const select = dom.querySelector("#project-select");
   select.replaceChildren();
@@ -466,7 +471,7 @@ function renderEngineering() {
     pending:!!data.pendingSources.placement,openReference:data.openReference,visible:data.view==='placement'&&currentPath==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
     onStartEditing:()=>{data.targetView='placement';void startSimpleEditing();},onReturn:()=>{if(!data.pendingEdits&&!simpleFlowLocked())returnToAuxiliaryDevice(data.openReference);},
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'placement');},onSaved:()=>{if(current()){draftChanged('screen',data.screenRevisionId);renderEngineering();}}});
-  ui?.updateScreens?.({...commonContext, revisionId: data.screenRevisionId,
+  ui?.updateScreens?.({...commonContext, actorUserId:state.session?.user?.userId, revisionId: data.screenRevisionId,
     refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
     onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: (revisionId, options) => changed("screen", revisionId, options)});
   dom.querySelector("#draft-prepare-check").disabled =
@@ -2478,7 +2483,7 @@ function selectOpsProject(projectId) {
 function renderOpsViews() {
   if (disposed) return;
   const visible = currentPath === "/ops" && !!state.session;
-  for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"])
+  for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
     dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(state.opsView === view));
   const screen = dom.querySelector("#ops-screen-pane");
   const equipment = dom.querySelector("#ops-equipment-pane");
@@ -2495,6 +2500,9 @@ function renderOpsViews() {
   if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
   if (advanced) advanced.hidden = true;
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
+  const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||callbacks.context?.business!=='central';
+  dom.querySelector('#ops-tab-reports').hidden=callbacks.context?.business!=='central'||!activeModules.has('monitoring');
+  ui?.updateReports?.({business:callbacks.context?.business,epoch:state.epoch,visible:visible&&!reportPane?.hidden,projectId:state.opsProjectId,actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, epoch: state.epoch, visible: visible && !data?.hidden,
     actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken,
     patrolUdpSimulation: callbacks.context?.patrolUdpSimulation,
@@ -2583,14 +2591,14 @@ dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
     visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId,
     onSessionExpired: expireSession});
 });
-for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control"]) {
+for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"]) {
   dom.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
     state.opsView = view;
     state.opsOpenPoint = null;
     renderRoute();
   });
   dom.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
-    const views = ["screen", "realtime", "history", "alarms", "equipment", "control"].filter(id => !dom.querySelector(`#ops-tab-${id}`).hidden);
+    const views = ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"].filter(id => !dom.querySelector(`#ops-tab-${id}`).hidden);
     let next;
     if (event.key === "ArrowRight") next = views[(views.indexOf(view) + 1) % views.length];
     if (event.key === "ArrowLeft") next = views[(views.indexOf(view) + views.length - 1) % views.length];
@@ -2833,7 +2841,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
       state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
     }
-    const opsCapabilities = {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
+    const opsCapabilities = {...(callbacks.context?.business==='central'?{reports:'monitoring'}:{}),screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
     if (!activeModules.has(opsCapabilities[state.opsView]))
       state.opsView = Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
     for (const [view, capability] of Object.entries(opsCapabilities))

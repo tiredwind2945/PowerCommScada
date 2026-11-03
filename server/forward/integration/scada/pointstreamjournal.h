@@ -20,7 +20,8 @@ public:
 
     enum class State { Idle, Collecting, SnapshotReady, ResyncRequired };
 
-    explicit PointStreamJournal(int pendingCapacity = MaximumPendingUpdates);
+    explicit PointStreamJournal(int pendingCapacity = MaximumPendingUpdates,
+                                qsizetype pendingByteCapacity = 0);
 
     bool begin(PointSnapshotIdentity identity,
                QHash<QString, PowerComm::App::PointBinding> bindings,
@@ -30,6 +31,10 @@ public:
     bool observe(const PowerComm::App::PointStoreEvent &event,
                  QString *error = nullptr);
     bool observe(const ProjectedPointObservation &observation, QString *error = nullptr);
+    // Only for a dispatcher that has already checked every global Store event.
+    // Routed partitions see strictly increasing, possibly non-contiguous Store
+    // sequences; their own wire sequences remain contiguous.
+    bool observeRouted(const ProjectedPointObservation &observation, QString *error = nullptr);
     bool freezeSnapshot(int maxBatchBytes, EncodedPointSnapshot *snapshot,
                         QString *error = nullptr);
     bool previewBatch(int maxBatchBytes, QByteArray *payload,
@@ -38,14 +43,19 @@ public:
 
     State state() const noexcept { return m_state; }
     int pendingCount() const noexcept { return m_pending.size(); }
+    qsizetype pendingBytes() const noexcept { return m_pendingBytes; }
+    quint64 nextStreamSequence() const noexcept { return m_nextStreamSequence; }
 
 private:
     bool observeImpl(const PowerComm::App::PointStoreEvent &event,
-                     const ProjectedPointObservation *projected, QString *error);
+                     const ProjectedPointObservation *projected, QString *error, bool routed = false);
     bool resync(const QString &reason, QString *error);
     QByteArray encodePrefix(int count) const;
 
     const int m_pendingCapacity;
+    const qsizetype m_pendingByteCapacity;
+    qsizetype m_pendingBytes = 0;
+    QQueue<qsizetype> m_pendingCharges;
     State m_state = State::Idle;
     PointSnapshotIdentity m_identity;
     QString m_lastStreamId;

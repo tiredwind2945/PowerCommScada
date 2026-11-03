@@ -24,23 +24,32 @@ QtTlsFrameConnection::QtTlsFrameConnection(QSslSocket *socket, QObject *parent)
     connect(socket, &QSslSocket::readyRead, this,
             &QtTlsFrameConnection::readFrames);
     connect(socket, &QSslSocket::disconnected, this, &QtTlsFrameConnection::close);
+    connect(socket, &QSslSocket::bytesWritten, this, [this](qint64) {
+        if (!m_closed) emit writeCapacityAvailable();
+    });
     QTimer::singleShot(0, this, &QtTlsFrameConnection::readFrames);
 }
 
 bool QtTlsFrameConnection::send(QByteArrayView payload)
 {
-    if (m_closed || payload.isEmpty() || payload.size() > MaximumFrameBytes
-        || m_socket->bytesToWrite() + payload.size() + 4 > MaximumFrameBytes + 4)
-        return false;
+    return trySend(payload) == SendResult::Sent;
+}
+
+QtTlsFrameConnection::SendResult QtTlsFrameConnection::trySend(QByteArrayView payload)
+{
+    if (m_closed || payload.isEmpty() || payload.size() > MaximumFrameBytes)
+        return SendResult::Invalid;
+    if (m_socket->bytesToWrite() + payload.size() + 4 > MaximumFrameBytes + 4)
+        return SendResult::Backpressure;
     QByteArray frame(payload.size() + 4, Qt::Uninitialized);
     qToBigEndian<quint32>(quint32(payload.size()),
                           reinterpret_cast<uchar *>(frame.data()));
     std::copy(payload.begin(), payload.end(), frame.data() + 4);
     if (m_socket->write(frame) != frame.size()) {
         close();
-        return false;
+        return SendResult::Invalid;
     }
-    return true;
+    return SendResult::Sent;
 }
 
 void QtTlsFrameConnection::setReceiveLimit(qsizetype limit)

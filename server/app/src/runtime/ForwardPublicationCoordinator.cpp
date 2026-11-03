@@ -92,7 +92,7 @@ void ForwardPublicationCoordinator::authorize(
                 : PublicationTaskStatus::Activating;
     auto submission = m_publications.submit(
         m_publicationId, std::move(current), *m_session->welcome(),
-        m_session->capabilities(), status);
+        m_session->capabilities(), status, m_retainedBundle);
     if (!submission.accepted()) {
         fail(QStringLiteral("PUBLICATION_SOURCE_WORKER_UNAVAILABLE"));
         return;
@@ -112,6 +112,8 @@ void ForwardPublicationCoordinator::onAuthorized(
         return;
     }
     const auto &source = result.value();
+    if (source.publication.runtimeBundle) m_retainedBundle = source;
+    else m_retainedBundle.reset();
     if (phase == Phase::PendingCheck) reservePrepare(source);
     else if (phase == Phase::PreparingCheck) sendPrepare(source);
     else if (phase == Phase::PreparedCheck) reserveActivate(source);
@@ -311,6 +313,7 @@ void ForwardPublicationCoordinator::clearToken()
     m_rawSessionToken.detach();
     for (QChar &character : m_rawSessionToken) character = QChar{};
     m_rawSessionToken.clear();
+    m_retainedBundle.reset();
 }
 
 } // namespace powercommscada::app

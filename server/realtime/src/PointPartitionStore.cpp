@@ -222,7 +222,8 @@ const QString &PointPartitionView::snapshotId() const {
 quint64 PointPartitionView::sessionEpoch() const { return m_state ? m_state->sessionEpoch : m_compatibilitySnapshot ? m_compatibilitySnapshot->sessionEpoch : 0; }
 quint64 PointPartitionView::nextSequence() const { return m_state ? m_state->nextSequence : m_compatibilitySnapshot ? m_compatibilitySnapshot->nextSequence : 0; }
 bool PointPartitionView::sequenceExhausted() const { return m_state ? m_state->sequenceExhausted : m_compatibilitySnapshot && m_compatibilitySnapshot->sequenceExhausted; }
-PartitionAvailability PointPartitionView::availability() const { return m_state ? m_state->availability : m_compatibilitySnapshot ? m_compatibilitySnapshot->availability : PartitionAvailability::Stale; }
+PartitionAvailability PointPartitionView::availability() const { return m_forcedStale ? PartitionAvailability::Stale : m_state ? m_state->availability : m_compatibilitySnapshot ? m_compatibilitySnapshot->availability : PartitionAvailability::Stale; }
+PointPartitionView PointPartitionView::asStale() const { auto view = *this; view.m_forcedStale = true; return view; }
 qsizetype PointPartitionView::pointCount() const { return m_state ? m_state->directory->entries.size() : m_compatibilitySnapshot ? m_compatibilitySnapshot->points.size() : 0; }
 const QHash<QString, quint64> &PointPartitionView::sourceGenerations() const {
     static const QHash<QString, quint64> empty;
@@ -247,7 +248,13 @@ bool PointPartitionView::readPoints(const QVector<QString> &ids, QVector<PointSt
     *points = std::move(result); return true;
 }
 std::shared_ptr<const PointPartitionSnapshot> PointPartitionView::materializeSnapshot() const {
-    if (!m_state) return m_compatibilitySnapshot;
+    if (!m_state) {
+        if (!m_compatibilitySnapshot || !m_forcedStale || m_compatibilitySnapshot->availability == PartitionAvailability::Stale)
+            return m_compatibilitySnapshot;
+        auto copy = std::make_shared<PointPartitionSnapshot>(*m_compatibilitySnapshot);
+        copy->availability = PartitionAvailability::Stale;
+        return copy;
+    }
     auto result = std::make_shared<PointPartitionSnapshot>();
     result->identity = identity(); result->snapshotId = snapshotId(); result->sessionEpoch = sessionEpoch();
     result->nextSequence = nextSequence(); result->sequenceExhausted = sequenceExhausted();
@@ -262,20 +269,36 @@ PointPartitionStore::PointPartitionStore() : m_budget(std::make_shared<detail::P
 
 bool PointPartitionStore::installSnapshot(PointPartitionSnapshot candidate, QString *error)
 {
+    return install(std::move(candidate), false, error);
+}
+
+bool PointPartitionStore::installResynchronizedSnapshot(PointPartitionSnapshot candidate, QString *error)
+{
+    return install(std::move(candidate), true, error);
+}
+
+bool PointPartitionStore::install(PointPartitionSnapshot candidate, bool partitionResync, QString *error)
+{
     if (!validSnapshot(candidate) || candidate.sequenceExhausted
         || candidate.availability != PartitionAvailability::Current)
         return fail(u"实时分区快照身份或容量无效", error);
     QWriteLocker lock(&m_lock);
     if (m_state) {
         const bool same = sameStream(m_state->identity, candidate.identity);
+        if (partitionResync && m_state->identity.streamId == candidate.identity.streamId)
+            return fail(u"分区重同步必须使用新的点值流身份", error);
         if (m_state->identity.projectId != candidate.identity.projectId
             || m_state->identity.nodeId != candidate.identity.nodeId)
             return fail(u"不能将其他工程或节点的点值流覆盖本分区", error);
         if (candidate.sessionEpoch < m_state->sessionEpoch)
             return fail(u"旧会话不能覆盖实时分区", error);
         if (!same) {
+            const bool sameSessionResync = partitionResync
+                && candidate.sessionEpoch == m_state->sessionEpoch
+                && candidate.identity.instanceId == m_state->identity.instanceId
+                && candidate.identity.configRevision == m_state->identity.configRevision;
             if (m_state->availability != PartitionAvailability::Stale
-                || candidate.sessionEpoch <= m_state->sessionEpoch
+                || (candidate.sessionEpoch <= m_state->sessionEpoch && !sameSessionResync)
                 || m_state->identity.streamId == candidate.identity.streamId)
                 return fail(u"新点值流只能在旧流失效后由新会话安装", error);
         } else if ((candidate.sessionEpoch > m_state->sessionEpoch

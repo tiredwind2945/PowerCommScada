@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/staging-verification.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "verifiedTaskRowVersion",
+    "planTaskRowVersion",
+    "rowCount",
+    "pointCount",
+    "draftCommitted",
+    "verifiedAt",
+    "sourceSha256",
+    "preparedSha256",
+    "structureSha256",
+    "assignmentsSha256"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "verifiedTaskRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "planTaskRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "rowCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "pointCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "draftCommitted": {
+      "const": false
+    },
+    "verifiedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sourceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "preparedSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "structureSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "assignmentsSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

@@ -944,7 +944,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 16,
+          "maxItems": 80,
           "items": {
             "$ref": "#/$defs/source"
           }
@@ -991,6 +991,25 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "scheme": {
+                "const": "central"
+              }
+            },
+            "required": [
+              "scheme"
+            ]
+          },
+          "else": {
+            "properties": {
+              "sources": {
+                "maxItems": 16
+              }
+            }
+          }
         }
       ]
     },
@@ -1023,7 +1042,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 16,
+          "maxItems": 80,
           "items": {
             "$ref": "#/$defs/sourceFull"
           }
@@ -1078,6 +1097,25 @@
             "properties": {
               "scheme": {
                 "const": "auxiliary"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scheme": {
+                "const": "central"
+              }
+            },
+            "required": [
+              "scheme"
+            ]
+          },
+          "else": {
+            "properties": {
+              "sources": {
+                "maxItems": 16
               }
             }
           }
@@ -1316,7 +1354,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 16,
+          "maxItems": 80,
           "items": {
             "$ref": "#/$defs/source"
           }
@@ -1366,6 +1404,25 @@
             "properties": {
               "scheme": {
                 "const": "auxiliary"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scheme": {
+                "const": "central"
+              }
+            },
+            "required": [
+              "scheme"
+            ]
+          },
+          "else": {
+            "properties": {
+              "sources": {
+                "maxItems": 16
               }
             }
           }

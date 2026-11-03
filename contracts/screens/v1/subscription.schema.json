@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercommscada.local/contracts/screens/v1/subscription.schema.json",
+  "title": "Published collector screen WebSocket snapshot and ordered delta",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "messageType",
+    "sequence",
+    "projectId",
+    "screenId",
+    "revisionId",
+    "rowVersion",
+    "deviceKey",
+    "points"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageType": {
+      "enum": [
+        "ScreenSnapshot",
+        "ScreenDelta"
+      ]
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "projectId": {
+      "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+    },
+    "screenId": {
+      "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "deviceKey": {
+      "oneOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        }
+      ]
+    },
+    "points": {
+      "type": "array",
+      "maxItems": 288,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodeId",
+          "pointId",
+          "availability",
+          "state"
+        ],
+        "properties": {
+          "nodeId": {
+            "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+          },
+          "pointId": {
+            "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+          },
+          "availability": {
+            "enum": [
+              "current",
+              "stale",
+              "unavailable"
+            ]
+          },
+          "state": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/state"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "availability": {
+                  "const": "unavailable"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "state": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "state": {
+                  "$ref": "#/$defs/state"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "nodeId",
+        "instanceId",
+        "configRevision",
+        "streamId",
+        "sessionEpoch",
+        "availability",
+        "point"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        },
+        "nodeId": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        },
+        "instanceId": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        },
+        "configRevision": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        },
+        "streamId": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/id"
+        },
+        "sessionEpoch": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/$defs/unsigned64"
+        },
+        "availability": {
+          "enum": [
+            "current",
+            "stale"
+          ]
+        },
+        "point": {
+          "$ref": "../../http/v1/realtime-point-response.schema.json#/properties/point"
+        }
+      }
+    }
+  },
+  "$comment": "State omits nextSequence: screen sequence orders frames. Initial complete set, no duplicate references, requested scope/version equality and uint64 upper limits are checked by Web/Server."
+}

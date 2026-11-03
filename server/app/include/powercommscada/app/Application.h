@@ -31,6 +31,7 @@ class BusinessSelectionHttpApi;
 class IdentityAdministrationHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
+class ScreenWebSocketApi;
 class EquipmentHttpApi;
 class EngineeringHttpApi;
 class ControlHttpApi;
@@ -60,6 +61,7 @@ class RealtimePointSetWebSocketApi;
 class RuntimeCatalogHttpApi;
 class PointDiagnosticsHttpApi;
 class HistoryQueryHttpApi;
+class ReportHttpApi;
 class EventHistoryRecoveryService;
 class RealtimePointWebSocketApi;
 }
@@ -120,6 +122,7 @@ private:
     std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
     std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
+    std::unique_ptr<ScreenWebSocketApi> m_screenWebSocketApi;
     std::unique_ptr<ControlHttpApi> m_controlHttpApi;
     std::unique_ptr<AutomaticScenePipeline> m_automaticScenes;
     std::unique_ptr<ControlFeedbackPipeline> m_controlFeedback;
@@ -151,6 +154,7 @@ private:
     std::unique_ptr<RuntimeCatalogHttpApi> m_runtimeCatalogHttpApi;
     std::unique_ptr<PointDiagnosticsHttpApi> m_pointDiagnosticsHttpApi;
     std::unique_ptr<HistoryQueryHttpApi> m_historyQueryHttpApi;
+    std::unique_ptr<ReportHttpApi> m_reportHttpApi;
     std::unique_ptr<EventHistoryRecoveryService> m_eventHistoryRecovery;
     std::unique_ptr<EventHistoryRecoveryService> m_alarmEventRecovery;
     std::unique_ptr<RealtimePointWebSocketApi> m_realtimePointWebSocketApi;

@@ -1,3 +1,4 @@
+#include "../infrastructure/AlarmRecoveryHistoryPrivate.h"
 #include "powercommscada/persistence/mysql/MySqlAlarmRecoveryRepository.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/integration/forward/EventBatch.h"
@@ -27,24 +28,7 @@ bool sameEvidence(const alarm::AlarmRecoveryRecord &a, const alarm::AlarmRecover
 }
 const QString selection = QStringLiteral("SELECT ordinal,record_id,project_id,node_id,stream_id,sequence,"
     "config_revision,point_id,record_kind,rule_id,rule_fingerprint,record_json FROM alarm_recovery_records ");
-DbResult<alarm::AlarmRecoveryStoredRecord> readRecord(QSqlQuery &q) {
-    alarm::AlarmRecoveryStoredRecord stored;
-    bool ordinalOk = false, sequenceOk = false;
-    stored.ordinal = q.value(0).toString().toULongLong(&ordinalOk);
-    const auto sequence = q.value(5).toString().toULongLong(&sequenceOk);
-    auto &r = stored.record;
-    if (!ordinalOk || !stored.ordinal || !sequenceOk || !sequence
-        || !alarm::decodeAlarmRecoveryRecord(q.value(11).toByteArray(), &r)
-        || r.recordId != q.value(1).toString() || r.stream.projectId != q.value(2).toString()
-        || r.stream.nodeId != q.value(3).toString() || r.stream.streamId != q.value(4).toString()
-        || r.sequence != sequence || r.configRevision != q.value(6).toString()
-        || r.pointId != q.value(7).toString() || kind(r) != q.value(8).toString()
-        || (r.rule ? (q.value(9).isNull() || q.value(10).isNull()
-            || r.ruleId != q.value(9).toString() || fingerprint(r) != q.value(10).toString())
-            : (!q.value(9).isNull() || !q.value(10).isNull())))
-        return DbResult<alarm::AlarmRecoveryStoredRecord>::failure(error(DbErrorCode::InvalidData));
-    return DbResult<alarm::AlarmRecoveryStoredRecord>::success(std::move(stored));
-}
+
 bool sameStream(const event::EventStreamId &a, const event::EventStreamId &b) {
     return a.projectId == b.projectId && a.nodeId == b.nodeId && a.streamId == b.streamId;
 }
@@ -112,7 +96,7 @@ DbResult<QVector<alarm::AlarmRecoveryStoredRecord>> MySqlAlarmRecoveryRepository
     if (!q.exec()) return fail(sqlError(q.lastError()));
     QVector<alarm::AlarmRecoveryStoredRecord> rows;
     while (q.next()) {
-        auto row = readRecord(q); if (!row) return fail(row.error());
+        auto row = readAlarmRecoveryRecord(q); if (!row) return fail(row.error());
         const auto &r=row.value().record;auto source=retention_task::matchesRetainedEventSource(db,{"eventInputs",r.stream.projectId,{},r.stream.nodeId,r.stream.streamId},r.sequence,r.event);if(!source)return fail(source.error());
         rows.push_back(row.takeValue());
     }
@@ -210,7 +194,7 @@ DbResult<event::EventConsumerCheckpoint> MySqlAlarmRecoveryRepository::commit(co
         existing.addBindValue(record.recordId);
         if (!existing.exec()) return fail(sqlError(existing.lastError()));
         if (existing.next()) {
-            auto persisted = readRecord(existing);
+            auto persisted = readAlarmRecoveryRecord(existing);
             if (!persisted) return fail(persisted.error());
             if (!sameEvidence(persisted.value().record,record)) return fail(error(DbErrorCode::Conflict));
             continue;

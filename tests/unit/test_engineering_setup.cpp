@@ -1,3 +1,9 @@
+#include "powercommscada/project/EngineeringReview.h"
+#include "powercommscada/project/PackageRecoverySourceCatalog.h"
+#include "powercommscada/project/ProductionPackageParticipants.h"
+#include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringInspection.h"
+#include "../support/central_engineering_input.h"
 #include <algorithm>
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
@@ -62,6 +68,207 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void reviewDecisionsValidateOwnersGlobalInputsReferencesAndCodecs() {
+        auto state=snapshot();auto input=QJsonDocument::fromJson(state.setup.setupJson).object();input["scheme"]="central";state.setup.setupJson=encoded(input);
+        auto inspection=createEngineeringInspection(state,u"inspect",u"actor");while(inspection->state=="pending")inspection=advanceEngineeringInspection(*inspection,state);
+        auto chunk=parseEngineeringStagingChunk(state,*inspection,0,0,[]{return false;});QVERIFY(chunk);
+        auto candidate=chunk->rows[0].toObject();auto row=engineeringStagedDifference(candidate,std::nullopt,{});
+        row["schemaVersion"]=1;row["recordType"]="engineeringStagedRow";row["projectId"]="project-1";row["revisionId"]="draft-1";row["taskId"]="stage";row["sequence"]=1;row["generationEligible"]=false;
+        const auto now=QDateTime::currentDateTimeUtc();auto decision=[&](QString choice,QString owner=QString{}){return QJsonObject{{"schemaVersion",1},{"choice",choice},{"ownerEquipmentId",owner},{"actorUserId","actor"},{"taskRowVersion","2"},{"decidedAt",now.toString(Qt::ISODateWithMs)}};};
+        EngineeringReviewContext context;context.projectId="project-1";context.directory.projectId="project-1";
+        auto evaluate=[&](QJsonArray rows,EngineeringReviewContext c){EngineeringReviewBuilder b(c);for(const auto &v:rows)if(!b.append(v.toObject()))return QJsonObject{};return b.finish(3,now);};
+        auto plan=evaluate({row},context);QVERIFY(validateEngineeringReviewPlan(plan));QCOMPARE(plan["readyForGeneration"],QJsonValue(true));QCOMPARE(plan["generationEligible"],QJsonValue(false));
+        auto hasCode=[](const QJsonObject &p,QString code){for(const auto &v:p["blockers"].toArray())if(v.toObject()["code"]==code)return true;return false;};
+        auto full=context;full.directory.stations.append({"station-1","Station",candidate["stationCode"].toString(),{}});for(int i=0;i<1998;++i){equipment::Area a;a.areaId="area-"+QString::number(i);a.stationId="station-1";a.name="Area";a.code=QString::number(i);full.directory.areas.append(a);}QVERIFY(!equipment::encodeEquipmentDirectory(full.directory).isEmpty());QCOMPARE(evaluate({row},full)["readyForGeneration"],QJsonValue(true));auto extra=full.directory.areas.last();extra.areaId="area-extra";extra.code="extra";full.directory.areas.append(extra);QVERIFY(hasCode(evaluate({row},full),"DIRECTORY_CAPACITY"));
+        auto duplicate=row;auto c=candidate;c["pointId"]="other";c["bindingId"]="other-binding";duplicate["candidate"]=c;duplicate["pointId"]="other";duplicate["sequence"]=2;QVERIFY(hasCode(evaluate({row,duplicate},context),"INPUT_DUPLICATE"));
+        auto absent=row;auto noOwner=candidate;noOwner["stationCode"]="";absent["candidate"]=noOwner;QVERIFY(hasCode(evaluate({absent},context),"OWNER_SOURCE_REQUIRED"));
+        auto conflict=row;conflict["status"]="conflict";conflict["reason"]="MANUAL_REMOVAL";QVERIFY(hasCode(evaluate({conflict},context),"UNRESOLVED_CONFLICT"));conflict["decision"]=decision("keep_current");plan=evaluate({conflict},context);QCOMPARE(plan["readyForGeneration"],QJsonValue(true));QCOMPARE(plan["pointCount"].toInt(),0);
+        conflict["decision"]=decision("use_source","nonexistent");QVERIFY(hasCode(evaluate({conflict},context),"OWNER_NOT_FOUND"));
+        LogicalPoint point;point.projectId="project-1";point.revisionId="draft-1";point.pointId=candidate["pointId"].toString();point.name=candidate["name"].toString();point.unit=candidate["unit"].toString();parseLogicalPointType(candidate["type"].toString(),&point.type);point.iec104Inputs={{candidate["bindingId"].toString(),candidate["channelId"].toString(),quint32(candidate["ioa"].toInt()),quint8(candidate["typeId"].toInt()),true}};
+        auto removed=row;removed["candidate"]=QJsonValue(QJsonValue::Null);removed["current"]=engineeringComparablePoint(point);removed["status"]="source_removed";removed["reason"]="SOURCE_REMOVED";removed["decision"]=decision("delete");context.references[point.pointId].insert("画面");QVERIFY(hasCode(evaluate({removed},context),"POINT_REFERENCED"));context.references.clear();QCOMPARE(evaluate({removed},context)["readyForGeneration"],QJsonValue(true));
+        const auto raw=EngineeringStagingPackageCodec::encodeRow(removed);QVERIFY(!raw.isEmpty());std::optional<QJsonObject> restored;QVERIFY(EngineeringStagingPackageCodec::decodeRow(raw,ProjectPackageImportMode::BackupRestore,&restored));QCOMPARE(*restored,removed);QVERIFY(EngineeringStagingPackageCodec::decodeRow(raw,ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+        row["decision"]=decision("delete");QVERIFY(!validateEngineeringStagedRow(row));row.remove("decision");
+        auto moved=row;moved["current"]=engineeringComparablePoint(point);moved["status"]="modified";moved["reason"]="SOURCE_CHANGED";c=candidate;c["ioa"]=201;moved["candidate"]=c;context.references[point.pointId].insert("告警");QVERIFY(hasCode(evaluate({moved},context),"REFERENCE_REVIEW_REQUIRED"));
+        context.assignments[point.pointId]={point.pointId,"station","station-1",1};QVERIFY(hasCode(evaluate({moved},context),"OWNER_SCOPE_REVIEW_REQUIRED"));
+        EngineeringStagingTask task;task.projectId="project-1";task.revisionId="draft-1";task.taskId="stage";task.inspectionId="inspect";task.actorUserId="actor";task.inputSha256=QString(64,'a');task.rowVersion=3;task.revisionRowVersion=task.setupRowVersion=1;task.rowCount=1;task.state="completed";task.createdAt=task.updatedAt=now;task.counts={{"added",1},{"modified",0},{"unchanged",0},{"conflict",0},{"source_removed",0}};
+        context.assignments.clear();context.references.clear();task.reviewPlan=evaluate({row},context);QVERIFY(!EngineeringStagingPackageCodec::encode(task).isEmpty());auto corrupt=task;corrupt.reviewPlan["taskRowVersion"]="2";QVERIFY(EngineeringStagingPackageCodec::encode(corrupt).isEmpty());corrupt=task;corrupt.reviewPlan["generationEligible"]=true;QVERIFY(EngineeringStagingPackageCodec::encode(corrupt).isEmpty());
+        const auto prepared=prepareEngineeringRow(row,std::nullopt,task.rowVersion);QVERIFY(!prepared.isEmpty());QCOMPARE(prepared["point"].toObject()["historyPolicy"].toObject()["periodicMillis"].toInt(),60000);
+        auto preparedRow=row;preparedRow["prepared"]=prepared;QVERIFY(validateEngineeringStagedRow(preparedRow));
+        auto altered=prepared;auto alteredPoint=prepared["point"].toObject();alteredPoint["name"]="tampered";altered["point"]=alteredPoint;preparedRow["prepared"]=altered;QVERIFY(!validateEngineeringStagedRow(preparedRow));preparedRow["prepared"]=prepared;
+        std::optional<QJsonObject> restoredPrepared;QVERIFY(EngineeringStagingPackageCodec::decodeRow(EngineeringStagingPackageCodec::encodeRow(preparedRow),ProjectPackageImportMode::BackupRestore,&restoredPrepared));QCOMPARE(*restoredPrepared,preparedRow);QVERIFY(EngineeringStagingPackageCodec::decodeRow(EngineeringStagingPackageCodec::encodeRow(preparedRow),ProjectPackageImportMode::Clone,&restoredPrepared));QVERIFY(!restoredPrepared);
+        auto retained=row;retained["status"]="conflict";retained["reason"]="UNOWNED_COLLISION";retained["current"]=engineeringComparablePoint(point);retained["decision"]=decision("keep_current");point.historyPolicy.reset();point.rowVersion=7;
+        const auto preserved=prepareEngineeringRow(retained,point,3);QVERIFY(!preserved.isEmpty());QVERIFY(preserved["point"].toObject()["historyPolicy"].isNull());QCOMPARE(preserved["point"].toObject()["sourceRowVersion"],QJsonValue("7"));point.name="changed";QVERIFY(prepareEngineeringRow(retained,point,3).isEmpty());
+        auto frozen=task;frozen.rowVersion=4;frozen.preparation={{"schemaVersion",1},{"state","completed"},{"planTaskRowVersion","3"},{"planContentSha256",task.reviewPlan["contentSha256"]},{"sourceSha256",task.reviewPlan["contentSha256"]},{"preparedSha256",QString(64,'c')},{"afterRow",1},{"pointCount",1},{"startedAt",now.toString(Qt::ISODateWithMs)}};QVERIFY(!EngineeringStagingPackageCodec::encode(frozen).isEmpty());auto invalidFrozen=frozen;invalidFrozen.preparation["afterRow"]=0;QVERIFY(EngineeringStagingPackageCodec::encode(invalidFrozen).isEmpty());
+        frozen.preparation["preparedSha256"]=QString::fromLatin1(QCryptographicHash::hash(engineeringReviewSeed(context)+encoded(prepared),QCryptographicHash::Sha256).toHex());
+        EngineeringPreparedVerificationBuilder verifier(frozen,context);QVERIFY(verifier.append(preparedRow,std::nullopt));auto receipt=verifier.finish(5,now);QVERIFY(!receipt.isEmpty());QCOMPARE(receipt["draftCommitted"],QJsonValue(false));
+        auto verified=frozen;verified.rowVersion=5;verified.verification=receipt;QVERIFY(!EngineeringStagingPackageCodec::encode(verified).isEmpty());std::optional<EngineeringStagingTask> restoredTask;QVERIFY(EngineeringStagingPackageCodec::decode(EngineeringStagingPackageCodec::encode(verified),ProjectPackageImportMode::BackupRestore,&restoredTask));QCOMPARE(restoredTask->verification,receipt);QVERIFY(EngineeringStagingPackageCodec::decode(EngineeringStagingPackageCodec::encode(verified),ProjectPackageImportMode::Clone,&restoredTask));QVERIFY(!restoredTask);
+        auto badReceipt=verified;badReceipt.verification["draftCommitted"]=true;QVERIFY(EngineeringStagingPackageCodec::encode(badReceipt).isEmpty());badReceipt=verified;badReceipt.verification["verifiedTaskRowVersion"]="4";QVERIFY(EngineeringStagingPackageCodec::encode(badReceipt).isEmpty());
+        auto committed=verified;committed.rowVersion=6;committed.commit={{"schemaVersion",1},{"taskRowVersion","6"},{"setupRowVersion","2"},{"revisionRowVersion","2"},{"preparedSha256",committed.preparation["preparedSha256"]},{"committedAt",now.toString(Qt::ISODateWithMs)}};
+        QVERIFY(EngineeringStagingPackageCodec::decode(EngineeringStagingPackageCodec::encode(committed),ProjectPackageImportMode::BackupRestore,&restoredTask));QCOMPARE(restoredTask->commit,committed.commit);
+        auto invalidCommit=committed;invalidCommit.commit["revisionRowVersion"]="3";QVERIFY(EngineeringStagingPackageCodec::encode(invalidCommit).isEmpty());invalidCommit=committed;invalidCommit.commit["preparedSha256"]=QString(64,'a');QVERIFY(EngineeringStagingPackageCodec::encode(invalidCommit).isEmpty());
+        auto emptyCommit=engineeringStagingJson(verified);emptyCommit["commit"]=QJsonObject{};EngineeringStagingTask decodedCommit;QVERIFY(!decodeEngineeringStaging(QJsonDocument(emptyCommit).toJson(),&decodedCommit));
+        EngineeringPreparedVerificationBuilder missing(frozen,context);QVERIFY(missing.finish(5,now).isEmpty());
+        EngineeringPreparedVerificationBuilder wrongOrder(frozen,context);auto outOfOrder=preparedRow;outOfOrder["sequence"]=2;QVERIFY(!wrongOrder.append(outOfOrder,std::nullopt));
+        auto wrongHash=frozen;wrongHash.preparation["preparedSha256"]=QString(64,'f');EngineeringPreparedVerificationBuilder aggregate(wrongHash,context);QVERIFY(aggregate.append(preparedRow,std::nullopt));QVERIFY(aggregate.finish(5,now).isEmpty());
+        auto forged=prepared;auto forgedPoint=forged["point"].toObject();forgedPoint["historyPolicy"]=QJsonValue(QJsonValue::Null);forged["point"]=forgedPoint;forged.remove("sha256");forged["sha256"]=QString::fromLatin1(QCryptographicHash::hash(encoded(forged),QCryptographicHash::Sha256).toHex());auto forgedRow=preparedRow;forgedRow["prepared"]=forged;QVERIFY(validateEngineeringStagedRow(forgedRow));EngineeringPreparedVerificationBuilder semantic(frozen,context);QVERIFY(!semantic.append(forgedRow,std::nullopt));
+        auto changedOwner=context;changedOwner.assignments[point.pointId]={point.pointId,"station","station-1",1};EngineeringPreparedVerificationBuilder ownerCheck(frozen,changedOwner);QVERIFY(ownerCheck.append(preparedRow,std::nullopt));QVERIFY(ownerCheck.finish(5,now).isEmpty());
+        auto differentChannel=duplicate;auto differentCandidate=differentChannel["candidate"].toObject();differentCandidate["remoteAddress"]="192.0.2.99";differentChannel["candidate"]=differentCandidate;QVERIFY(hasCode(evaluate({row,differentChannel},context),"CHANNEL_DEFINITION_CONFLICT"));
+        PackageParticipantRegistry registry;QVERIFY(registerProductionPackageParticipants(&registry));
+        {PackageRecoveryCatalogProjector projector(registry);QString error;QVERIFY(projector.appendValidatedRecord(u"project.engineeringStagingTasks",EngineeringStagingPackageCodec::encode(frozen),&error));QVERIFY(projector.appendValidatedRecord(u"project.engineeringStagedRows",EngineeringStagingPackageCodec::encodeRow(row),&error));PackageRecoveryCatalog catalog;QVERIFY(!projector.finish(49,false,&catalog,&error));QCOMPARE(error,QString("RECOVERY_PREPARATION_PROGRESS_MISMATCH"));}
+        for(const bool wrongActor:{true,false}){auto badRow=row;auto d=decision("use_source");d[wrongActor?"actorUserId":"taskRowVersion"]=wrongActor?"other":"4";badRow["decision"]=d;QVERIFY(validateEngineeringStagedRow(badRow));PackageRecoveryCatalogProjector projector(registry);QString error;QVERIFY2(projector.appendValidatedRecord(u"project.engineeringStagingTasks",EngineeringStagingPackageCodec::encode(task),&error),qPrintable(error));QVERIFY2(projector.appendValidatedRecord(u"project.engineeringStagedRows",EngineeringStagingPackageCodec::encodeRow(badRow),&error),qPrintable(error));PackageRecoveryCatalog catalog;QVERIFY(!projector.finish(49,false,&catalog,&error));QCOMPARE(error,QString("RECOVERY_STAGING_DECISION_VERSION"));}
+
+    }
+    void stagingChunkAndThreeWayDifferencePreserveManualChanges() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        EngineeringInputState state{s.project,s.revision,s.setup};auto inspection=createEngineeringInspection(state,u"inspect",u"actor");QVERIFY(inspection);
+        while(inspection->state=="pending")inspection=advanceEngineeringInspection(*inspection,state,[] {return false;});
+        QVERIFY(inspection);QCOMPARE(engineeringInspectionJson(*inspection)["errorCount"].toInt(),0);
+        auto chunk=parseEngineeringStagingChunk(state,*inspection,0,0,[] {return false;});QVERIFY(chunk);QCOMPARE(chunk->rows.size(),2);QVERIFY(!chunk->more);
+        auto candidate=chunk->rows[0].toObject();auto added=engineeringStagedDifference(candidate,std::nullopt,{});QCOMPARE(added["status"].toString(),QString("added"));
+        LogicalPoint point;point.projectId="project-1";point.revisionId="draft-1";point.pointId=candidate["pointId"].toString();point.name=candidate["name"].toString();point.unit=candidate["unit"].toString();QVERIFY(parseLogicalPointType(candidate["type"].toString(),&point.type));
+        point.iec104Inputs={{candidate["bindingId"].toString(),candidate["channelId"].toString(),quint32(candidate["ioa"].toInt()),quint8(candidate["typeId"].toInt()),true}};
+        const QJsonObject baseline{{"points",QJsonObject{{point.pointId,engineeringComparablePoint(point)}}}};
+        QCOMPARE(engineeringStagedDifference(candidate,point,baseline)["reason"].toString(),QString("SAME"));
+        point.name="Manual name";QCOMPARE(engineeringStagedDifference(candidate,point,baseline)["reason"].toString(),QString("MANUAL_PRESERVED"));
+        candidate["name"]="Source name";QCOMPARE(engineeringStagedDifference(candidate,point,baseline)["reason"].toString(),QString("BOTH_CHANGED"));
+        point.name="Temperature";QCOMPARE(engineeringStagedDifference(candidate,point,baseline)["reason"].toString(),QString("SOURCE_CHANGED"));
+        QCOMPARE(engineeringStagedDifference(candidate,point,{})["reason"].toString(),QString("UNOWNED_COLLISION"));
+        QCOMPARE(engineeringStagedDifference(candidate,std::nullopt,baseline)["reason"].toString(),QString("MANUAL_REMOVAL"));
+        added["schemaVersion"]=1;added["recordType"]="engineeringStagedRow";added["projectId"]="project-1";added["revisionId"]="draft-1";added["taskId"]="stage";added["sequence"]=1;added["generationEligible"]=false;
+        const auto raw=EngineeringStagingPackageCodec::encodeRow(added);QVERIFY(!raw.isEmpty());std::optional<QJsonObject> restored;QVERIFY(EngineeringStagingPackageCodec::decodeRow(raw,ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);QCOMPARE(*restored,added);
+        QVERIFY(EngineeringStagingPackageCodec::decodeRow(raw,ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+        added["sequence"]=0;QVERIFY(EngineeringStagingPackageCodec::encodeRow(added).isEmpty());
+        auto cancelled=parseEngineeringStagingChunk(state,*inspection,0,0,[]{return true;});QVERIFY(!cancelled);
+    }
+
+    void preparesCentralSinglePointWithEmptyUnit() {
+        auto s=snapshot();s.setup.setupJson=encoded(test::centralEngineeringInput(s.project.projectId,1));auto inspection=createEngineeringInspection(s,u"i",u"actor");while(inspection->state=="pending")inspection=advanceEngineeringInspection(*inspection,s);auto chunk=parseEngineeringStagingChunk(s,*inspection,0,0,[]{return false;});QVERIFY(chunk);
+        auto row=engineeringStagedDifference(chunk->rows[0].toObject(),std::nullopt,{});row["schemaVersion"]=1;row["recordType"]="engineeringStagedRow";row["projectId"]=s.project.projectId;row["revisionId"]=s.revision.revisionId;row["taskId"]="t";row["sequence"]=1;row["generationEligible"]=false;QVERIFY(validateEngineeringStagedRow(row));QVERIFY2(!prepareEngineeringRow(row,std::nullopt,2).isEmpty(),qPrintable(QString::fromUtf8(encoded(row))));
+        const auto candidate=row["candidate"].toObject();LogicalPoint point;point.projectId=s.project.projectId;point.revisionId=s.revision.revisionId;point.pointId=candidate["pointId"].toString();point.name=candidate["name"].toString();point.unit=candidate["unit"].toString();point.iec104Inputs={{candidate["bindingId"].toString(),candidate["channelId"].toString(),quint32(candidate["ioa"].toInt()),quint8(candidate["typeId"].toInt()),true}};point.stateSemantics=SinglePointStateSemantics{"断开","闭合","manual",{}, {}};history::HistoryRecordPolicy history;history.onValueChange=false;history.periodicMillis=123000;point.historyPolicy=history;row["current"]=engineeringComparablePoint(point);row["status"]="modified";row["reason"]="SOURCE_CHANGED";
+        const auto prepared=prepareEngineeringRow(row,point,2);QVERIFY(!prepared.isEmpty());QCOMPARE(prepared["point"].toObject()["stateSemantics"].toObject(),QJsonDocument::fromJson(encodeSinglePointStateSemantics(*point.stateSemantics)).object());QCOMPARE(prepared["point"].toObject()["historyPolicy"].toObject(),QJsonDocument::fromJson(encodeHistoryRecordPolicy(history)).object());
+
+    }
+    void inspectionResumesAll100kRowsAndDoesNotGrantGeneration() {
+        auto s=snapshot();s.setup.setupJson=encoded(test::centralEngineeringInput(s.project.projectId));
+        auto task=createEngineeringInspection(s,u"inspection-1",u"actor-1");QVERIFY(task);
+        for(int i=0;i<80;++i){auto next=advanceEngineeringInspection(*task,s);QVERIFY(next);task=next;QCOMPARE(task->reports.size(),i+1);}
+        QCOMPARE(task->state,QString("pending"));QVERIFY(!task->semanticCompleted);
+        // The all-file index is rebuilt in one final, separately committed step.
+        task=advanceEngineeringInspection(*task,s);QVERIFY(task);QVERIFY(task->semanticCompleted);QCOMPARE(task->rowVersion,quint64(82));
+        const auto result=engineeringInspectionJson(*task);QCOMPARE(result["rowCount"].toInt(),100000);QCOMPARE(result["errorCount"].toInt(),0);QCOMPARE(task->state,QString("completed"));QCOMPARE(result["generationEligible"],QJsonValue(false));
+        QVERIFY(!advanceEngineeringInspection(*task,s));
+        const auto bytes=EngineeringInspectionPackageCodec::encode(*task);std::optional<EngineeringInspectionTask> restored;
+        QVERIFY(EngineeringInspectionPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);QCOMPARE(engineeringInspectionJson(*restored),result);
+        QVERIFY(validateProductionPackagePayload(u"project.engineeringInspections",bytes));
+        QVERIFY(EngineeringInspectionPackageCodec::decode(bytes,ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+        auto corrupt=result;corrupt["rowCount"]=99999;EngineeringInspectionTask checked;QVERIFY(!decodeEngineeringInspection(encoded(corrupt),&checked));
+        corrupt=result;corrupt["generationEligible"]=true;QVERIFY(!decodeEngineeringInspection(encoded(corrupt),&checked));
+        auto pending=createEngineeringInspection(s,u"inspection-2",u"actor-1");QVERIFY(pending);QVERIFY(!advanceEngineeringInspection(*pending,s,[]{return true;}));
+        ++s.setup.rowVersion;QVERIFY(!engineeringInspectionMatches(*pending,s));QVERIFY(!advanceEngineeringInspection(*pending,s));
+    }
+    void inspectionFindsTailErrorsAndRejectsMoreThan100kRows() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        replaceFiles(s,{upload("name,type\nSignal,single_point\nTail,wrong,extra\n")});
+        auto task=createEngineeringInspection(s,u"inspection-1",u"actor-1");QVERIFY(task);task=advanceEngineeringInspection(*task,s);QVERIFY(task);
+        QCOMPARE(task->state,QString("pending"));QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),1);QCOMPARE(task->reports[0].toObject()["issues"].toArray()[0].toObject()["row"].toInt(),3);
+        replaceFiles(s,{upload("name,type\nSignal,single_point\n\"unterminated")});task=createEngineeringInspection(s,u"inspection-2",u"actor-1");QVERIFY(task);task=advanceEngineeringInspection(*task,s);QVERIFY(task);QVERIFY(!task->reports[0].toObject()["complete"].toBool());
+        s.setup.setupJson=encoded(test::centralEngineeringInput(s.project.projectId,1260));task=createEngineeringInspection(s,u"inspection-limit",u"actor-1");QVERIFY(task);
+        while(task->state=="pending"){task=advanceEngineeringInspection(*task,s);QVERIFY(task);}
+        QCOMPARE(task->state,QString("failed"));QCOMPARE(engineeringInspectionJson(*task)["rowCount"].toInt(),100001);
+    }
+    void inspectionSemanticTypesIdentityAndCrossFileAddresses() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        auto first=upload("sourcePointId,name,type,ioa,typeId\nsame,First,single_point,1,1\nbad,Wrong,double_point,2,13\n");
+        auto second=upload("sourcePointId,name,type,ioa,typeId\nsame,Duplicate,single_point,1,1\ncounter,Counter,counter,3,16\ncontrol,Command,single_point,4,45\nmissing,Address,analog,16777216,13\n,No identity,analog,5,13\n", "file-2");
+        replaceFiles(s,{first,second});auto task=createEngineeringInspection(s,u"semantics",u"actor-1");QVERIFY(task);
+        task=advanceEngineeringInspection(*task,s);QVERIFY(task);task=advanceEngineeringInspection(*task,s);QVERIFY(task);
+        QCOMPARE(task->reports.size(),2);QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);
+        int checks=0;QVERIFY(!advanceEngineeringInspection(*task,s,[&]{return ++checks>5;}));QVERIFY(!task->semanticCompleted);QCOMPARE(task->rowVersion,quint64(3));
+        task=advanceEngineeringInspection(*task,s);QVERIFY(task);QCOMPARE(task->state,QString("completed"));
+        QSet<QString> codes;for(const auto &r:task->reports)for(const auto &e:r.toObject()["issues"].toArray())codes.insert(e.toObject()["code"].toString());
+        for(const auto &code:{"POINT_INVALID","SOURCE_DUPLICATE","INPUT_DUPLICATE","IOA_INVALID","SOURCE_KEY_REQUIRED"})QVERIFY2(codes.contains(code),code);
+        auto report=task->reports[1].toObject();QVERIFY(report["issues"].toArray()[0].toObject()["message"].toString().contains("file-1:2"));
+        // A legacy persisted task keeps structural-only semantics and round trips.
+        auto legacy=createEngineeringInspection(s,u"legacy",u"actor-1");QVERIFY(legacy);legacy->validationProfile.clear();
+        const auto raw=EngineeringInspectionPackageCodec::encode(*legacy);EngineeringInspectionTask decoded;QVERIFY(decodeEngineeringInspection(raw,&decoded));QVERIFY(decoded.validationProfile.isEmpty());
+        while(decoded.state=="pending"){auto next=advanceEngineeringInspection(decoded,s);QVERIFY(next);decoded=*next;}
+        QCOMPARE(engineeringInspectionJson(decoded)["errorCount"].toInt(),0);QVERIFY(!engineeringInspectionJson(decoded).contains("validation"));
+    }
+    void inspectionSemanticSupportedTypesAndSelectedRange() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        QByteArray csv="sourcePointId,name,ioa,typeId\n";int n=0;
+        for(const auto type:{1,3,9,11,13,15,30,31,34,35,36,37}){const auto id=QByteArray::number(n++);csv+="p"+id+",Value,"+id+","+QByteArray::number(type)+"\n";}
+        auto file=upload(csv);replaceFiles(s,{file});auto task=createEngineeringInspection(s,u"types",u"actor-1");
+        while(task&&task->state=="pending")task=advanceEngineeringInspection(*task,s);QVERIFY(task);QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);
+        file=upload("sourcePointId,name,ioa,typeId\nx,First,0,1\nx,Outside,0,45\n");file["dataEndRow"]=2;replaceFiles(s,{file});task=createEngineeringInspection(s,u"range",u"actor-1");
+        while(task&&task->state=="pending")task=advanceEngineeringInspection(*task,s);QVERIFY(task);
+        QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);QCOMPARE(engineeringInspectionJson(*task)["rowCount"].toInt(),1);QCOMPARE(task->reports[0].toObject()["excludedRows"].toInt(),1);
+        // Save can retain incomplete configuration, but a new whole-input check
+        // must not omit a source that has no point table.
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();auto sources=input["sources"].toArray();auto missing=sources[0].toObject();missing["channelId"]="empty-source";missing["files"]=QJsonArray{};sources.append(missing);input["sources"]=sources;s.setup.setupJson=encoded(input);
+        QVERIFY(!createEngineeringInspection(s,u"empty-source-task",u"actor-1"));
+    }
+    void inspectionSemanticMappingAndPhysicalEndpoints() {
+        auto s=snapshot();auto input=test::centralEngineeringInput(s.project.projectId,0);auto sources=input["sources"].toArray();
+        while(sources.size()>2)sources.removeLast();auto a=sources[0].toObject(),b=sources[1].toObject();
+        auto table=upload(QStringLiteral("点编码,点名,类型标识,编号,设备IP\nx,双点,31,0,invalid\ny,累计,37,0,invalid\nz,测量,13,0,invalid\n").toUtf8());
+        table["mapping"]=QJsonObject{{"ioa",-1}};table["ioaStart"]=100;
+        a["files"]=QJsonArray{table};a["remoteAddress"]="192.0.2.1";
+        auto other=table;other["fileId"]="file-other";b["files"]=QJsonArray{other};b["remoteAddress"]="::ffff:192.0.2.1";b["nodeId"]="other-node";
+        sources[0]=a;sources[1]=b;input["sources"]=sources;s.setup.setupJson=encoded(input);
+        auto run=[&](){auto t=createEngineeringInspection(s,u"semantics",u"actor-1");while(t&&t->state=="pending")t=advanceEngineeringInspection(*t,s);return t;};
+        auto task=run();QVERIFY(task);QCOMPARE(task->reports[0].toObject()["errorCount"].toInt(),0);
+        QSet<QString> codes;for(const auto &e:task->reports[1].toObject()["issues"].toArray())codes.insert(e.toObject()["code"].toString());
+        QVERIFY(codes.contains("ENDPOINT_DUPLICATE"));QVERIFY(codes.contains("INPUT_DUPLICATE"));QVERIFY(!codes.contains("SOURCE_DUPLICATE"));
+        b["commonAddress"]=2;sources[1]=b;input["sources"]=sources;s.setup.setupJson=encoded(input);task=run();QVERIFY(task);QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);
+        // Type and IOA defaults are used only when a cell is absent/ignored.
+        table=upload("sourcePointId,name,ioa,typeId\nx,Default,99999999,45\n");table["mapping"]=QJsonObject{{"ioa",-1},{"typeId",-1}};
+        table["defaults"]=QJsonObject{{"ioa","123"},{"typeId","15"}};a["files"]=QJsonArray{table};input["sources"]=QJsonArray{a};s.setup.setupJson=encoded(input);
+        task=run();QVERIFY(task);QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);
+        // Ambiguous headers and inconsistent per-row connections are reported.
+        a["remoteAddress"]="";a["files"]=QJsonArray{upload("sourcePointId,name,name,ioa,typeId,ip\nx,A,B,1,1,192.0.2.1\ny,A,B,2,1,192.0.2.2\n")};input["sources"]=QJsonArray{a};s.setup.setupJson=encoded(input);
+        task=run();QVERIFY(task);codes.clear();for(const auto &e:task->reports[0].toObject()["issues"].toArray())codes.insert(e.toObject()["code"].toString());
+        QVERIFY(codes.contains("HEADER_AMBIGUOUS"));QVERIFY(codes.contains("CHANNEL_CONFLICT"));
+        a["protocolId"]="iec61850";input["sources"]=QJsonArray{a};s.setup.setupJson=encoded(input);task=run();QVERIFY(task);
+        QCOMPARE(task->reports[0].toObject()["issues"].toArray()[0].toObject()["code"].toString(),QString("PROTOCOL_UNSUPPORTED"));
+        a["protocolId"]="iec104";a["stationTimeZone"]="";a["remoteAddress"]="192.0.2.1";
+        a["files"]=QJsonArray{upload("sourcePointId,name,ioa,typeId\nx,Timed,1,30\n")};input["sources"]=QJsonArray{a};s.setup.setupJson=encoded(input);task=run();QVERIFY(task);
+        QCOMPARE(task->reports[0].toObject()["issues"].toArray()[0].toObject()["code"].toString(),QString("TIMEZONE_REQUIRED"));
+        auto corrupt=engineeringInspectionJson(*task);corrupt["validation"]=QJsonObject{{"profile","iec104-input-v1"},{"completed",false}};EngineeringInspectionTask decoded;QVERIFY(!decodeEngineeringInspection(encoded(corrupt),&decoded));
+    }
+    void centralPointFileBudgetIsGlobalAndProvenanceIsChecked() {
+        auto input=test::centralEngineeringInput(u"project-1",0);auto sources=input["sources"].toArray();
+        for(int i=0;i<sources.size();++i){auto source=sources[i].toObject();auto files=source["files"].toArray();
+            auto extra=files.first().toObject();extra["fileId"]=QString("extra-%1").arg(i);files.append(extra);source["files"]=files;sources[i]=source;}
+        input["sources"]=sources;QJsonObject decoded;QString error;QVERIFY2(decodeEngineeringSetup(encoded(input),&decoded,&error),qPrintable(error));
+        auto source=sources[0].toObject();auto files=source["files"].toArray();auto extra=files.first().toObject();extra["fileId"]="over-limit";files.append(extra);source["files"]=files;sources[0]=source;input["sources"]=sources;
+        QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded,&error));QVERIFY(error.contains(QStringLiteral("文件总数")));
+        input=test::centralEngineeringInput(u"project-1",0);sources=input["sources"].toArray();source=sources[79].toObject();files=source["files"].toArray();extra=files[0].toObject();extra["sha256"]=QString(64,'0');files[0]=extra;source["files"]=files;sources[79]=source;input["sources"]=sources;
+        QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+    }
+    void centralInputRetains100kRowsWithoutClaimingGeneration() {
+        auto s=snapshot();auto input=test::centralEngineeringInput(s.project.projectId);s.setup.setupJson=encoded(input);
+        QJsonObject decoded;QString error;QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&decoded,&error),qPrintable(error));
+        QCOMPARE(decoded["sources"].toArray().size(),80);
+        const auto package=EngineeringSetupPackageCodec::encode(s.setup);QVERIFY(!package.isEmpty());
+        QVERIFY(validateProductionPackagePayload(u"project.engineeringSetups",package));
+        EngineeringSetupRecord restored;
+        QVERIFY2(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,s.setup.setupJson);
+        ReferenceRewriteMap rewrites;QVERIFY(rewrites.add(u"project",s.project.projectId,u"cloned-project"));
+        QVERIFY(rewrites.add(u"projectRevision",s.revision.revisionId,u"cloned-revision"));
+        for(int i=0;i<80;++i)QVERIFY(rewrites.add(u"channel",QString("channel-%1").arg(i),QString("cloned-channel-%1").arg(i)));
+        QVERIFY2(EngineeringSetupPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored,&error),qPrintable(error));
+        auto cloned=QJsonDocument::fromJson(restored.setupJson).object()["sources"].toArray();QCOMPARE(cloned.size(),80);
+        for(int i=0;i<80;++i){const auto source=cloned[i].toObject();QCOMPARE(source["channelId"].toString(),QString("cloned-channel-%1").arg(i));
+            QCOMPARE(source["files"],input["sources"].toArray()[i].toObject()["files"]);QVERIFY(source["remoteAddress"].toString().isEmpty());}
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(!plan.ready);QVERIFY(has(plan,"ROW_LIMIT"));
+        input["scheme"]="forward";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        input["scheme"]="auxiliary";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        input["scheme"]="central";auto sources=input["sources"].toArray();auto extra=sources.first().toObject();extra["channelId"]="extra";extra["files"]=QJsonArray{};sources.append(extra);input["sources"]=sources;
+        QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+    }
+
     void stateDefaultsOnlyApplyToNewUnambiguousSinglePoints() {
         auto s=snapshot();
         const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId\na,田12电压回路断线,single_point,1,1\nb,风机故障,single_point,2,1\nc,风机故障告警,single_point,3,1\nd,备用断线,single_point,4,1\ne,未断线,single_point,5,1\nf,断线,analog,6,13\ng,断路器位置,single_point,7,1\nh,故障录波器运行,single_point,8,1\ni,电压断线保护投入,single_point,9,1\nj,告警指示灯运行,single_point,10,1\nk,故障录波启动,single_point,11,1\nl,故障录波器故障,single_point,12,1\nm,电压告警,single_point,13,1\nn,保护动作,single_point,14,1\n").toUtf8();

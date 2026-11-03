@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include "pointobservationprojector.h"
+#include <powercomm/forwardwire/RuntimePartitionPlan.h>
 
 namespace PowerCommForwarder::Scada {
 
@@ -20,7 +21,8 @@ public:
     explicit ManagedPointSource(QObject *parent = nullptr) : QObject(parent) {}
     ~ManagedPointSource() override;
 
-    bool attach(PowerComm::App::ProjectRuntime *runtime);
+    bool attach(PowerComm::App::ProjectRuntime *runtime,
+                const PowerComm::ForwardWire::RuntimePartitionPlan *publishedPlan = nullptr);
     void detach();
     bool canStream() const noexcept { return m_supported && m_valid; }
     bool needsResubscribe() const noexcept { return m_supported && !m_valid; }
@@ -59,6 +61,7 @@ private:
     bool m_supported = false;
     bool m_valid = false;
     bool m_channelValidityInvalidation = false;
+    bool m_partitioned = false;
 };
 
 } // namespace PowerCommForwarder::Scada

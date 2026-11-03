@@ -201,4 +201,23 @@ bool ScreenScenePackageCodec::decode(QByteArrayView payload, ProjectPackageImpor
     if (error) error->clear();
     return true;
 }
+PackageParticipantDescriptor ScreenOperationPackageCodec::descriptor() {
+    PackageParticipantDescriptor d{QStringLiteral("screens.operations"),QStringLiteral("screens"),1,{QStringLiteral("project.revisions")},{PackageCoverage::FullBackup}}; d.introducedSourceSchemaVersion=48; return d;
+}
+QByteArray ScreenOperationPackageCodec::encode(const screens::ScreenBatchOperation &r) {
+    const auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"recordType","screenOperation"},{"actorUserId",r.actorUserId},{"requestSha256",r.requestSha256},{"result",r.result}}).toJson(QJsonDocument::Compact);
+    std::optional<screens::ScreenBatchOperation> decoded;return decode(bytes,ProjectPackageImportMode::BackupRestore,&decoded)?bytes:QByteArray{};
+}
+bool ScreenOperationPackageCodec::decode(QByteArrayView bytes,ProjectPackageImportMode mode,std::optional<screens::ScreenBatchOperation> *out,QString *error){
+    if(!out||bytes.isEmpty()||bytes.size()>32768)return fail(u"画面操作记录超限",error);
+    const auto o=QJsonDocument::fromJson(bytes.toByteArray()).object(),r=o["result"].toObject();
+    if(o.size()!=5||o["schemaVersion"]!=QJsonValue(1)||o["recordType"]!="screenOperation"||!screens::isScreenIdentifier(o["actorUserId"].toString())
+       ||o["requestSha256"].toString().size()!=64||QByteArray::fromHex(o["requestSha256"].toString().toLatin1()).toHex()!=o["requestSha256"].toString().toLatin1()
+       ||r.size()!=6||r["schemaVersion"]!=QJsonValue(1)||!screens::isScreenIdentifier(r["projectId"].toString())||!screens::isScreenIdentifier(r["revisionId"].toString())||!screens::isScreenIdentifier(r["operationId"].toString())
+       ||!r["screens"].isArray()||r["screens"].toArray().isEmpty()||r["screens"].toArray().size()>16)return fail(u"画面操作记录格式无效",error);
+    const auto versionValid=[](const QJsonValue &v){bool ok=false;const auto n=v.toString().toULongLong(&ok);return ok&&n&&v.toString()==QString::number(n);};
+    if(!versionValid(r["revisionRowVersion"]))return fail(u"画面操作版本无效",error);QSet<QString> ids;
+    for(const auto &v:r["screens"].toArray()){const auto e=v.toObject();const auto id=e["screenId"].toString();if(e.size()!=2||!screens::isScreenIdentifier(id)||ids.contains(id)||!versionValid(e["rowVersion"]))return fail(u"画面操作结果无效",error);ids.insert(id);}
+    *out=mode==ProjectPackageImportMode::BackupRestore?std::optional<screens::ScreenBatchOperation>{{o["actorUserId"].toString(),o["requestSha256"].toString(),r}}:std::nullopt;return true;
+}
 }  // namespace powercommscada::project

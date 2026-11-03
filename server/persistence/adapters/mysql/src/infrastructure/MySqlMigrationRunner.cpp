@@ -334,6 +334,26 @@ DbResult<MySqlMigrationReport> MySqlMigrationRunner::apply(
     report.versionBefore = plan.value().currentVersion;
     report.versionAfter = report.versionBefore;
     for (const MigrationDefinition &migration : plan.value().pending) {
+        // Version 50 contains non-idempotent ALTER statements. MySQL commits
+        // DDL independently; after an interrupted or failed attempt its exact
+        // schema state must be inspected before any retry. The prior FK remains
+        // in place until the single atomic FK replacement ALTER completes.
+        if (migration.logicalVersion == 50) {
+            QSqlQuery previous(database);
+            previous.prepare(QStringLiteral("SELECT run_id FROM powercommscada_schema_migration_runs WHERE logical_version=? ORDER BY started_at DESC LIMIT 1"));
+            previous.addBindValue(migration.logicalVersion);
+            if (!previous.exec()) {
+                const auto failure = migrationError(QStringLiteral("无法核查迁移恢复状态"), previous.lastError(), QStringLiteral("MYSQL_MIGRATION_RECOVERY_READ_FAILED"));
+                releaseLock(database, migrationLock);
+                return DbResult<MySqlMigrationReport>::failure(failure);
+            }
+            if (previous.next()) {
+                releaseLock(database, migrationLock);
+                return DbResult<MySqlMigrationReport>::failure(fixedError(DbErrorCode::Conflict,
+                    QStringLiteral("schema 50 曾中断或失败，请先按迁移记录核验数据库并执行受控恢复"),
+                    QStringLiteral("MYSQL_MIGRATION_50_RECOVERY_REQUIRED")));
+            }
+        }
         const QString runId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const auto started = beginRun(database, runId, migration, options.actor);
         if (!started) {

@@ -2,6 +2,7 @@
 
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include "powercommscada/screens/ScreenScene.h"
+#include <optional>
 
 namespace powercommscada::project {
 
@@ -19,6 +20,13 @@ public:
     static bool decode(QByteArrayView payload, ProjectPackageImportMode mode,
                        const ReferenceRewriteMap &rewrites,
                        screens::ScreenSceneRecord *record, QString *error = nullptr);
+};
+
+class ScreenOperationPackageCodec final {
+public:
+    static PackageParticipantDescriptor descriptor();
+    static QByteArray encode(const screens::ScreenBatchOperation &);
+    static bool decode(QByteArrayView, ProjectPackageImportMode, std::optional<screens::ScreenBatchOperation> *, QString *error = nullptr);
 };
 
 }  // namespace powercommscada::project

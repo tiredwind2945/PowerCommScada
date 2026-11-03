@@ -169,6 +169,7 @@ class ScreenSceneTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void collectorSampleAndOperationBackup();
     void supportsAllBuiltInSymbolsAndTypedBindings();
     void additionalElectricalSymbolsRoundTrip_data();
     void additionalElectricalSymbolsRoundTrip();
@@ -214,6 +215,52 @@ private:
     void symbolRoundTrip(const QString &kind);
 };
 
+void ScreenSceneTest::collectorSampleAndOperationBackup() {
+    QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/collector-32.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(file.readAll(),&scene,&error),qPrintable(error));
+    QCOMPARE(scene["collector"].toObject()["devices"].toArray().size(),32);QVERIFY(!screens::collectorPublishReady(scene));
+    auto malformed=scene;auto metadata=scene["collector"].toObject();metadata["requiredElementIds"]=QJsonArray{"missing"};malformed["collector"]=metadata;QVERIFY(!screens::decodeScreenScene(QJsonDocument(malformed).toJson(),&malformed,&error));
+    auto typed=scene;auto typedElements=scene["elements"].toArray();auto bound=typedElements[0].toObject();
+    const QJsonObject binding{{"nodeId","node-1"},{"pointId","point-1"},{"property","state"},{"states",QJsonArray{QJsonObject{{"value","0"},{"meaning","open"}},QJsonObject{{"value","1"},{"meaning","closed"}}}}};
+    bound["binding"]=binding;typedElements[0]=bound;typed["elements"]=typedElements;
+    QVERIFY(screens::validateCollectorPointType(typed,u"point-1",u"node-1",u"single_point"));
+    QVERIFY(!screens::validateCollectorPointType(typed,u"point-1",u"node-1",u"analog"));
+    QVERIFY(!screens::validateCollectorPointType(typed,u"point-1",u"node-1",u"double_point"));
+    auto aliases=binding;auto mappings=aliases["states"].toArray();mappings.append(QJsonObject{{"value","false"},{"meaning","closed"}});aliases["states"]=mappings;
+    bound["binding"]=aliases;typedElements[0]=bound;typed["elements"]=typedElements;
+    QVERIFY(!screens::validateCollectorPointType(typed,u"point-1",u"node-1",u"single_point"));
+    screens::ScreenSceneRecord record{"collector-sample","draft-1",scene["screenId"].toString(),1,QJsonDocument(scene).toJson(QJsonDocument::Compact)};
+    const auto encoded=project::ScreenScenePackageCodec::encode(record);QVERIFY(!encoded.isEmpty());project::ReferenceRewriteMap rewrites;
+    QVERIFY(rewrites.add(u"project",u"collector-sample",u"cloned-project"));QVERIFY(rewrites.add(u"projectRevision",u"draft-1",u"cloned-draft"));QVERIFY(rewrites.add(u"screen",record.screenId,u"cloned-screen"));
+    screens::ScreenSceneRecord cloned;QVERIFY2(project::ScreenScenePackageCodec::decode(encoded,project::ProjectPackageImportMode::Clone,rewrites,&cloned,&error),qPrintable(error));
+    QCOMPARE(QJsonDocument::fromJson(cloned.sceneJson).object()["collector"],scene["collector"]);
+    auto boundElements=scene["elements"].toArray();
+    const auto firstDevice=scene["collector"].toObject()["devices"].toArray()[0].toObject();
+    const auto slotId=scene["collector"].toObject()["requiredElementIds"].toArray()[0].toString();
+    for(qsizetype i=0;i<boundElements.size();++i){
+        auto element=boundElements[i].toObject();
+        if(element["id"]==firstDevice["anchorId"])element["equipmentId"]="equipment-1";
+        if(element["id"]==slotId)element["binding"]=QJsonObject{{"nodeId","node-1"},{"pointId","point-1"},{"property","state"},{"unit",""},{"decimals",0},{"states",QJsonArray{}}};
+        boundElements[i]=element;
+    }
+    auto boundScene=scene;boundScene["elements"]=boundElements;auto boundRecord=record;
+    boundRecord.sceneJson=QJsonDocument(boundScene).toJson(QJsonDocument::Compact);
+    const auto boundPayload=project::ScreenScenePackageCodec::encode(boundRecord);QVERIFY(!boundPayload.isEmpty());
+    QVERIFY(rewrites.add(u"equipment",u"equipment-1",u"cloned-equipment"));
+    QVERIFY(rewrites.add(u"logicalPoint",u"point-1",u"cloned-point"));
+    QVERIFY2(project::ScreenScenePackageCodec::decode(boundPayload,project::ProjectPackageImportMode::Clone,rewrites,&cloned,&error),qPrintable(error));
+    const auto rewritten=QJsonDocument::fromJson(cloned.sceneJson).object();
+    QCOMPARE(rewritten["collector"],scene["collector"]);
+    for(const auto &value:rewritten["elements"].toArray()){
+        const auto element=value.toObject();
+        if(element["id"]==firstDevice["anchorId"])QCOMPARE(element["equipmentId"].toString(),QString("cloned-equipment"));
+        if(element["id"]==slotId){QCOMPARE(element["binding"].toObject()["pointId"].toString(),QString("cloned-point"));QCOMPARE(element["binding"].toObject()["nodeId"].toString(),QString("unassigned"));}
+    }
+    screens::ScreenBatchOperation operation{"actor",QString(64,'a'),QJsonObject{{"schemaVersion",1},{"projectId","collector-sample"},{"revisionId","draft-1"},{"operationId","operation-1"},{"revisionRowVersion","2"},{"screens",QJsonArray{QJsonObject{{"screenId",record.screenId},{"rowVersion","1"}}}}}};
+    const auto backup=project::ScreenOperationPackageCodec::encode(operation);QVERIFY(!backup.isEmpty());std::optional<screens::ScreenBatchOperation> restored;
+    QVERIFY(project::ScreenOperationPackageCodec::decode(backup,project::ProjectPackageImportMode::BackupRestore,&restored,&error));QVERIFY(restored);QCOMPARE(restored->result,operation.result);
+    QVERIFY(project::ScreenOperationPackageCodec::decode(backup,project::ProjectPackageImportMode::Clone,&restored,&error));QVERIFY(!restored);
+}
 void ScreenSceneTest::cadBackgroundAndEquipmentReferencesRoundTrip() {
     QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
     auto raw=file.readAll();QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(raw,&scene,&error),qPrintable(error));

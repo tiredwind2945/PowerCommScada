@@ -1,6 +1,10 @@
 #include <powercomm/forwardwire/ChannelState.h>
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <powercomm/forwardwire/DerivedPoint.h>
+#include <powercomm/forwardwire/RuntimeBundleTransfer.h>
+#include <powercomm/forwardwire/PartitionDataFrame.h>
+#include <powercommscada/integration/forward/RuntimeModelBuilder.h>
+#include <powercommscada/integration/forward/ConfigPublication.h>
 #include <QUdpSocket>
 #include <QNetworkDatagram>
 #include "forwardruntimehost.h"
@@ -372,6 +376,7 @@ private slots:
     void corruptOrUnwritableSnapshotNeverReportsApplied();
     void processRestoresAppliedManagedSnapshot();
     void managedTlsClientAppliesOnlyThroughAuthenticatedSession();
+    void managedTlsClientStagesBundleBeforeActivation();
     void managedTlsClientRejectsUntrustedWelcome();
     void managedProcessFirstActivationThroughTls();
     void projectsTypedIec104ObservationWithoutLosingOriginOrTime();
@@ -3204,6 +3209,165 @@ void RuntimeTests::processRestoresAppliedManagedSnapshot()
     QVERIFY(process.waitForFinished(5000));
     QCOMPARE(process.exitCode(), 0);
 #endif
+}
+
+void RuntimeTests::managedTlsClientStagesBundleBeforeActivation()
+{
+    using namespace PowerComm::ForwardWire;
+    using namespace powercommscada::integration::forward_;
+    if (!QSslSocket::supportsSsl() || QStandardPaths::findExecutable("openssl").isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory; QVERIFY(directory.isValid());
+    QVERIFY(makeTestCertificate(directory.path(), "localhost"));
+    QVERIFY(makeTestCertificate(directory.path(), "client"));
+    RuntimeModelSource source; source.projectId = "project-a";
+    RuntimeIec104ChannelSource channel;
+    channel.channelId="input";channel.name="input";channel.nodeId="node-1";
+    channel.protocolId="iec104";channel.enabled=true;channel.configured=true;channel.acquisitionRole=true;
+    channel.remoteAddress="127.0.0.1";channel.port=2404;channel.commonAddress=1;channel.stationTimeZone="UTC";
+    source.channels.append(channel);
+    auto secondChannel = channel; secondChannel.channelId="input-2"; secondChannel.name="input-2";
+    secondChannel.port=2405; source.channels.append(secondChannel);
+    for (int i=0; i<501; ++i) {
+        RuntimePointSource point; point.pointId=QString("point-%1").arg(i);point.name=point.pointId;
+        point.type=RuntimePointType::SinglePoint;
+        point.inputs.append({QString("binding-%1").arg(i),i%2?"input-2":"input",quint32(i+1),1,true});
+        source.points.append(point);
+    }
+    QString error;
+    auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source,u"revision-4",1,u"node-1",nullptr,&error);
+    QVERIFY2(bundle,qPrintable(error)); QCOMPARE(bundle->blocks.size(),2);
+    QSslServer server;
+    server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));
+    QVERIFY(server.listen(QHostAddress::LocalHost,0));
+    QPointer<QSslSocket> socket;
+    QObject::connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket *>(server.nextPendingConnection());});
+    const auto path=directory.filePath("managed.json");
+    Scada::ManagedConfigService service(5000,path);
+    Scada::ManagedScadaTlsClient client;
+    auto hello=handshakeHello(); hello.appliedConfigRevision.clear();
+    hello.capabilities.unite({"capabilityNegotiationV1","runtimeBundleV1","partitionedPointStreamV1"});
+    QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",
+        testTlsConfiguration(directory.path(),"client","localhost"),hello,&service,std::make_shared<SimulatedFactory>()));
+    QTRY_VERIFY_WITH_TIMEOUT(socket,5000); QByteArray buffer; QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
+    auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();
+    welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","partitionedPointStreamV1","runtimeBundleV1"};
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    QTRY_VERIFY_WITH_TIMEOUT(client.isReady(),5000);
+    RuntimeBundleMessage begin;
+    begin.identity={"project-a","node-1","instance-1","publication-1","revision-4",7,
+        QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex()};
+    begin.manifest=bundle->manifest;begin.initiatedBy="tester";
+    begin.requiredCapabilities={"runtimeBundleV1","partitionedPointStreamV1"};
+    socket->write(tlsFrame(encodeRuntimeBundleMessage(begin)));
+    auto ack=decodeRuntimeBundleMessage(takeTlsFrame(socket,&buffer));QVERIFY(ack);
+    QCOMPARE(ack->blockIndex,qsizetype(-1));QCOMPARE(ack->ackSha256,begin.identity.manifestSha256);
+    for(qsizetype i=0;i<bundle->blocks.size();++i){
+        RuntimeBundleMessage block;block.kind=RuntimeBundleMessageKind::Block;block.identity=begin.identity;
+        block.blockIndex=i;block.block=bundle->blocks[i];
+        socket->write(tlsFrame(encodeRuntimeBundleMessage(block)));
+    }
+    const auto stagingDirectory=QDir(path+".bundles").filePath(QString::fromLatin1(
+        QCryptographicHash::hash("publication-1",QCryptographicHash::Sha256).toHex()));
+    for(qsizetype i=0;i<bundle->blocks.size();++i){
+        ack=decodeRuntimeBundleMessage(takeTlsFrame(socket,&buffer));QVERIFY(ack);
+        QCOMPARE(ack->blockIndex,i);QCOMPARE(ack->ackSha256,bundle->manifest.blocks[i].sha256);
+        QFile persisted(QDir(stagingDirectory).filePath(QString("block-%1.json").arg(i)));
+        QVERIFY(persisted.open(QIODevice::ReadOnly));QCOMPARE(persisted.readAll(),bundle->blocks[i]);
+        QVERIFY(!QFile::exists(path));QVERIFY(service.actualRevision().isEmpty());
+    }
+    const auto prepared=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+    QCOMPARE(prepared["phase"],QJsonValue("prepared"));QVERIFY(!QFile::exists(path));
+    ForwardConfigContext context{"project-a","node-1","instance-1",7,"publication-1","revision-4",begin.identity.manifestSha256};
+    QByteArray activate;QVERIFY(ForwardConfigCodec::encodeActivate(context,&activate));
+    socket->write(tlsFrame(activate));
+    const auto applied=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();
+    QCOMPARE(applied["phase"],QJsonValue("applied"));QCOMPARE(service.actualRevision(),QString("revision-4"));
+    QVERIFY(service.realtimeOnly());QVERIFY(QFile::exists(path));
+    QCOMPARE(service.partitionPlan()->partitions.size(),2);
+    client.disconnectFromScada();
+    socket->deleteLater(); socket = nullptr; buffer.clear();
+    for (const auto &binding : service.pointSource()->bindings()) {
+        const auto event = streamEvent(binding,1,5,true);
+        QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(service.pointSource()->latest().size(),501,5000);
+
+    hello.appliedConfigRevision="revision-4"; hello.maxBatchBytes=65536;
+    hello.capabilities.insert("configStateQuery");
+    hello.supportedValueKinds.insert("singlePoint");
+    welcome["maxBatchBytes"]=65536;
+    welcome["projects"]=QJsonArray{QJsonObject{{"projectId","project-a"},{"expectedConfigRevision","revision-4"}}};
+    {
+        Scada::ManagedScadaTlsClient unsupported;
+        QSignalSpy failed(&unsupported,&Scada::ManagedScadaTlsClient::pointStreamFailed);
+        auto oldHello=hello;oldHello.capabilities.remove("runtimeBundleV1");oldHello.capabilities.remove("partitionedPointStreamV1");
+        auto oldWelcome=welcome;oldWelcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1"};
+        QVERIFY(unsupported.connectToScada("127.0.0.1",server.serverPort(),"localhost",
+            testTlsConfiguration(directory.path(),"client","localhost"),oldHello,&service));
+        QTRY_VERIFY_WITH_TIMEOUT(socket,5000); QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
+        socket->write(tlsFrame(QJsonDocument(oldWelcome).toJson(QJsonDocument::Compact)));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(),1,5000);
+        QCOMPARE(failed[0][0].toString(),QString("PARTITIONED_STREAM_CONTEXT"));
+    }
+    socket->deleteLater();socket=nullptr;buffer.clear();
+    Scada::ManagedScadaTlsClient streamClient(nullptr,3000);
+    QVERIFY(streamClient.connectToScada("127.0.0.1",server.serverPort(),"localhost",
+        testTlsConfiguration(directory.path(),"client","localhost"),hello,&service));
+    QTRY_VERIFY_WITH_TIMEOUT(socket,5000); QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    QTRY_VERIFY_WITH_TIMEOUT(streamClient.isReady(),5000);
+    const auto blocked=service.partitionPlan()->partitions[0].partitionId;
+    const auto healthy=service.partitionPlan()->partitions[1].partitionId;
+    bool blockedEnd=false, healthyBarrier=false, querySent=false, queryReceived=false;
+    auto respond=[&](const PartitionDataFrame &frame,const QByteArray &encoded) {
+        PartitionDataFrame ack; ack.identity=frame.identity; ack.sequence=frame.sequence;
+        if(frame.kind==PartitionDataKind::SnapshotEnd) ack.kind=PartitionDataKind::SnapshotAck;
+        else if(frame.kind==PartitionDataKind::Delta) ack.kind=PartitionDataKind::DeltaAck;
+        else {ack.kind=PartitionDataKind::SyncBarrierAck;ack.streamId=frame.streamId;ack.snapshotId=frame.snapshotId;}
+        ack.receiptSha256=QCryptographicHash::hash(frame.kind==PartitionDataKind::SyncBarrier?encoded:frame.payload,
+                                                  QCryptographicHash::Sha256).toHex();
+        socket->write(tlsFrame(encodePartitionDataFrame(ack)));
+    };
+    for(int i=0;i<30&&(!healthyBarrier||!queryReceived);++i) {
+        const auto bytes=takeTlsFrame(socket,&buffer); QVERIFY(!bytes.isEmpty());QVERIFY(bytes.size()+4<=65536);
+        if(bytes.startsWith('{')) {
+            const auto response=QJsonDocument::fromJson(bytes).object();
+            QCOMPARE(response["messageType"].toString(),QString("ConfigState"));
+            QCOMPARE(response["state"].toString(),QString("committed"));queryReceived=true;continue;
+        }
+        const auto frame=decodePartitionDataFrame(bytes);QVERIFY(frame);
+        if(frame->kind==PartitionDataKind::SnapshotBegin&&!querySent) {
+            const QJsonObject query{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","QueryConfigState"},
+                {"requestId","partition-test-query"},{"projectId","project-a"},{"nodeId","node-1"},
+                {"instanceId","instance-1"},{"sessionEpoch","7"}};
+            socket->write(tlsFrame(QJsonDocument(query).toJson(QJsonDocument::Compact)));querySent=true;
+        }
+        if(frame->kind==PartitionDataKind::SnapshotEnd) {
+            if(frame->identity.partitionId==blocked) blockedEnd=true;
+            else respond(*frame,bytes);
+        } else if(frame->kind==PartitionDataKind::SyncBarrier) {
+            QCOMPARE(frame->identity.partitionId,healthy);respond(*frame,bytes);healthyBarrier=true;
+        }
+    }
+    QVERIFY(blockedEnd);QVERIFY(healthyBarrier);QVERIFY(queryReceived);
+    const auto pointId=service.partitionPlan()->partitions[1].points[0].pointId;
+    const auto binding=service.pointSource()->bindings().value(pointId);
+    const auto update=streamEvent(binding,1,5,false);
+    QVERIFY(service.runtime().pointStore()->update(update.current,update.propagation));
+    const auto dataBytes=takeTlsFrame(socket,&buffer);
+    const auto data=decodePartitionDataFrame(dataBytes);QVERIFY(data);
+    QCOMPARE(data->kind,PartitionDataKind::Delta);QCOMPARE(data->identity.partitionId,healthy);
+    respond(*data,dataBytes);respond(*data,dataBytes); // duplicate memory ACK is idempotent
+    const auto resyncBytes=takeTlsFrame(socket,&buffer);
+    const auto resync=decodePartitionDataFrame(resyncBytes);QVERIFY(resync);
+    QCOMPARE(resync->kind,PartitionDataKind::Resync);QCOMPARE(resync->identity.partitionId,blocked);
+    QCOMPARE(streamClient.partitionTransportStats()["resynchronizations"].toString(),QString("1"));
+    auto confirmation=*resync;confirmation.kind=PartitionDataKind::ResyncAck;++confirmation.identity.incarnation;
+    socket->write(tlsFrame(encodePartitionDataFrame(confirmation)));
+    const auto restarted=decodePartitionDataFrame(takeTlsFrame(socket,&buffer));QVERIFY(restarted);
+    QCOMPARE(restarted->kind,PartitionDataKind::SnapshotBegin);QCOMPARE(restarted->identity.incarnation,quint64(2));
+    QVERIFY(streamClient.isReady());
 }
 
 void RuntimeTests::managedTlsClientAppliesOnlyThroughAuthenticatedSession()

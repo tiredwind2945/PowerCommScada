@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/realtime/PointPartitionStore.h"
+#include "powercommscada/realtime/PartitionedPointStore.h"
 
 #include <QJsonObject>
 #include <QStringList>
@@ -49,6 +50,8 @@ struct RuntimeObservation {
     QString reportedRevision;
     quint64 authenticatedSessionEpoch = 0;
     std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot;
+    std::shared_ptr<const realtime::PartitionedPointStore> partitionedStore;
+    bool partitionedMode = false;
 };
 
 enum class PointDiagnosticAvailability { NoObservation, Offline, AwaitingSync, Current, Stale };

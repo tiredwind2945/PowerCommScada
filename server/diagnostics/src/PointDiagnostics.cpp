@@ -210,12 +210,36 @@ PointDiagnosticsResult PointDiagnosticsService::query(QStringView projectId, QSt
             contextMatches = false;
         }
     }
-    if (!observed.snapshot) {
+    // Only project the requested point from its immutable partition view; a
+    // diagnostic read must not materialize the node's entire running model.
+    std::optional<realtime::PointPartitionSnapshot> routedSnapshot;
+    if (observed.partitionedStore) {
+        if (observed.partitionedStore->projectId() != projectId
+            || observed.partitionedStore->nodeId() != enabledSource->nodeId)
+            return failed(PointDiagnosticsOutcome::InvalidData);
+        const auto read = observed.partitionedStore->read({pointId.toString()}, 1);
+        if (read && read->points.size() == 1 && read->points.first().view) {
+            const auto &entry = read->points.first();
+            routedSnapshot.emplace();
+            routedSnapshot->identity = entry.view.identity();
+            routedSnapshot->snapshotId = entry.view.snapshotId();
+            routedSnapshot->sessionEpoch = entry.view.sessionEpoch();
+            routedSnapshot->nextSequence = entry.view.nextSequence();
+            routedSnapshot->availability = entry.view.availability();
+            const auto generation = entry.view.sourceGenerations().constFind(enabledSource->bindingId);
+            if (generation != entry.view.sourceGenerations().cend())
+                routedSnapshot->sourceGenerations.insert(enabledSource->bindingId, *generation);
+            if (entry.value) routedSnapshot->points.insert(entry.pointId, *entry.value);
+        }
+    }
+    const auto *selected = (observed.partitionedMode || observed.partitionedStore)
+        ? (routedSnapshot ? &*routedSnapshot : nullptr) : observed.snapshot.get();
+    if (!selected) {
         report.issues.append(observed.nodeOnline ? QStringLiteral("awaiting_sync")
                                                 : QStringLiteral("no_observation"));
         return finish();
     }
-    const auto &snapshot = *observed.snapshot;
+    const auto &snapshot = *selected;
     if (snapshot.identity.projectId != projectId || snapshot.identity.nodeId != enabledSource->nodeId
         || !isDiagnosticIdentifier(snapshot.identity.configRevision)
         || !isDiagnosticIdentifier(snapshot.identity.instanceId)

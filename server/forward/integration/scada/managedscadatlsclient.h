@@ -3,6 +3,7 @@
 #include "forwardhandshake.h"
 #include "managedconfigservice.h"
 #include "pointstreamjournal.h"
+#include "partitionedpointsender.h"
 #include "managedeventsender.h"
 #include "managedobservationsender.h"
 #include "protocolcontrolexecutor.h"
@@ -14,11 +15,14 @@
 #include <QSslSocket>
 #include <QTimer>
 #include <QThreadPool>
+#include <QElapsedTimer>
+#include <QQueue>
 #include <atomic>
 #include <QPromise>
 #include <QFuture>
 
 #include <memory>
+#include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 #include <optional>
 
 namespace PowerCommForwarder::Scada {
@@ -30,6 +34,7 @@ class ManagedScadaTlsClient final : public QObject
     Q_OBJECT
 public:
     QJsonObject observationTransportStats()const;
+    QJsonObject partitionTransportStats() const;
     explicit ManagedScadaTlsClient(QObject *parent = nullptr,
                                   int pointAckTimeoutMs = 10000);
     ~ManagedScadaTlsClient() override;
@@ -54,6 +59,30 @@ signals:
     void pointStreamFailed(const QString &code);
 
 private:
+    struct BundleWorkState;
+    struct BundleWorkItem { qsizetype index = -1; QByteArray bytes; };
+    struct BundleBudget {
+        qsizetype maximumPendingBlocks = 4;
+        qsizetype maximumPendingBytes = 4 * 1024 * 1024;
+        qsizetype maximumArtifactBytes = PowerComm::ForwardWire::RuntimeBundleLimits::TotalBytes;
+        bool valid() const { return maximumPendingBlocks > 0 && maximumPendingBlocks <= 4
+            && maximumPendingBytes >= PowerComm::ForwardWire::RuntimeBundleLimits::BlockBytes
+            && maximumPendingBytes <= 4 * 1024 * 1024
+            && maximumArtifactBytes > 0 && maximumArtifactBytes <= PowerComm::ForwardWire::RuntimeBundleLimits::TotalBytes; }
+    };
+    bool receiveBundle(QByteArrayView);
+    void pumpBundleWork();
+    void resetBundleWork();
+    std::optional<PowerComm::ForwardWire::RuntimeBundleMessage> m_bundleMetadata;
+    BundleBudget m_bundleBudget;
+    QThreadPool m_bundlePool;
+    std::shared_ptr<BundleWorkState> m_bundleWork;
+    QQueue<BundleWorkItem> m_bundleQueue;
+    qsizetype m_bundlePendingBlocks = 0, m_bundlePendingBytes = 0;
+    quint64 m_bundleWorkGeneration = 0;
+    bool m_bundleBusy = false, m_bundleFinalizeRequested = false, m_bundleFinalizing = false;
+    QByteArray m_bundleResult;
+    QTimer m_bundleDeadline;
     enum class DataPhase { Inactive, Streaming, SuspendedByActivation };
     struct RecoveryBoundary {
         enum class Phase { Disabled, AwaitingCursor, Frozen, Queued, AwaitingAck, Persisted };
@@ -81,7 +110,7 @@ private:
         QHash<QString, quint64> sourceGenerations;
     };
     static constexpr qsizetype MaximumFrameBytes = 12 * 1024 * 1024;
-    bool send(QByteArrayView payload);
+    bool send(QByteArrayView payload, quint64 partitionTicket = 0);
     void readFrames();
     void parseFrames();
     void receive(const QByteArray &payload);
@@ -93,6 +122,8 @@ private:
     void pumpChannelStates(const QJsonObject &request);
     void schedulePointPump();
     void pumpPointStream();
+    void pumpPartitionStream();
+    void partitionBytesWritten(qint64 bytes);
     void failPointStream(const QString &code);
     bool acceptPointAck(const QJsonObject &object);
     bool acceptAnchorAck(const QJsonObject &object);
@@ -124,6 +155,12 @@ private:
     QSslSocket m_socket;
     QTimer m_welcomeDeadline;
     QTimer m_pointPumpTimer;
+    QTimer m_partitionDeadlineTimer;
+    QElapsedTimer m_partitionClock;
+    struct PartitionWrite { quint64 ticket = 0, generation = 0, through = 0; };
+    QQueue<PartitionWrite> m_partitionWrites;
+    std::unique_ptr<PartitionedPointSender> m_partitionSender;
+    quint64 m_socketQueuedBytes = 0, m_socketWrittenBytes = 0;
     quint64 m_channelStateSequence = 0;
     QTimer m_pointAckDeadline;
     QTimer m_anchorDeadline;

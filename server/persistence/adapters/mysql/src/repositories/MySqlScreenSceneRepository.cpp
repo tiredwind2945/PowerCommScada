@@ -9,6 +9,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <QCryptographicHash>
 
 #include <limits>
 
@@ -146,6 +147,11 @@ DbResult<QList<screens::ScreenSceneRecord>> MySqlScreenSceneRepository::list(
 DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     const screens::ScreenSceneRecord &candidate, quint64 expectedScreenRowVersion,
     quint64 expectedRevisionRowVersion, std::function<bool()> authorize)
+{ return saveDraftInternal(candidate, expectedScreenRowVersion, expectedRevisionRowVersion, std::move(authorize), true, {}); }
+
+DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraftInternal(
+    const screens::ScreenSceneRecord &candidate, quint64 expectedScreenRowVersion,
+    quint64 expectedRevisionRowVersion, std::function<bool()> authorize, bool ownTransaction, const QSet<QString> &batchIds)
 {
     using Result = DbResult<screens::ScreenSaveResult>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-screen-repository"));
@@ -157,7 +163,7 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     QJsonObject scene;
     if (!screens::decodeScreenScene(candidate.sceneJson, &scene))
         return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("画面内容无效"), QStringLiteral("SCREEN_SAVE_INVALID")));
-    if (!m_impl->database.transaction())
+    if (ownTransaction && !m_impl->database.transaction())
         return Result::failure(sqlError(QStringLiteral("无法开始画面事务"), m_impl->database.lastError(), QStringLiteral("MYSQL_SCREEN_BEGIN_FAILED")));
     const auto fail = [this](DbError failure) {
         m_impl->database.rollback();
@@ -201,7 +207,7 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     for (const auto &reference : screens::screenPointReferences(scene)) {
         QSqlQuery point(m_impl->database);
         point.prepare(QStringLiteral(
-            "SELECT 1 FROM logical_points p JOIN project_channels c "
+            "SELECT p.point_type FROM logical_points p JOIN project_channels c "
             "ON c.revision_id=p.revision_id AND c.node_id=? "
             "WHERE p.revision_id=? AND p.point_id=? AND "
             "JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', c.channel_id))=1 LIMIT 1"));
@@ -210,10 +216,12 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
         point.addBindValue(reference.pointId);
         if (!point.exec()) return fail(sqlError(QStringLiteral("无法检查画面点位引用"), point.lastError(), QStringLiteral("MYSQL_SCREEN_POINT_CHECK_FAILED")));
         if (!point.next()) return fail(error(DbErrorCode::InvalidData, QStringLiteral("画面点位不存在或节点来源绑定不一致"), QStringLiteral("SCREEN_POINT_REFERENCE_INVALID")));
+        QString bindingError;
+        if(!screens::validateCollectorPointType(scene,reference.pointId,reference.nodeId,point.value(0).toString(),&bindingError))return fail(error(DbErrorCode::InvalidData,bindingError,QStringLiteral("SCREEN_POINT_TYPE_INVALID")));
     }
     for (const auto &value : scene.value("elements").toArray()) {
         const auto link = value.toObject().value("linkScreenId").toString();
-        if (link.isEmpty() || link == candidate.screenId) continue;
+        if (link.isEmpty() || link == candidate.screenId || batchIds.contains(link)) continue;
         QSqlQuery target(m_impl->database);
         target.prepare(QStringLiteral("SELECT 1 FROM project_screen_scenes WHERE revision_id=? AND screen_id=? LIMIT 1"));
         target.addBindValue(candidate.revisionId);
@@ -256,7 +264,7 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
         return fail(error(DbErrorCode::Conflict, QStringLiteral("草稿版本已变化"), QStringLiteral("SCREEN_REVISION_CONFLICT")));
     bump.finish();
     if(authorize&&!authorize())return fail(error(DbErrorCode::PermissionDenied,QStringLiteral("画面提交前当前授权已失效"),QStringLiteral("SCREEN_SAVE_AUTHORIZATION_CHANGED")));
-    if (!m_impl->database.commit()) {
+    if (ownTransaction && !m_impl->database.commit()) {
         const auto source = m_impl->database.lastError();
         const bool unknown = source.type() == QSqlError::ConnectionError;
         if (!unknown) m_impl->database.rollback();
@@ -269,4 +277,54 @@ DbResult<screens::ScreenSaveResult> MySqlScreenSceneRepository::saveDraft(
     saved.rowVersion = expectedScreenRowVersion + 1;
     return Result::success({std::move(saved), expectedRevisionRowVersion + 1});
 }
+
+DbResult<std::optional<screens::ScreenBatchOperation>> MySqlScreenSceneRepository::batchOperation(QStringView projectId, QStringView operationId)
+{
+    using R=DbResult<std::optional<screens::ScreenBatchOperation>>;
+    const auto thread=m_impl->owner.verifyAccess(u"mysql-screen-repository");if(!thread)return R::failure(thread.error());
+    if(!screens::isScreenIdentifier(projectId)||!screens::isScreenIdentifier(operationId))return R::failure(error(DbErrorCode::InvalidData,"批次标识无效","SCREEN_BATCH_INVALID"));
+    QSqlQuery q(m_impl->database);q.prepare("SELECT actor_user_id,request_sha256,result_json FROM project_screen_operations WHERE project_id=? AND operation_id=?");q.addBindValue(projectId.toString());q.addBindValue(operationId.toString());
+    if(!q.exec())return R::failure(sqlError("无法查询画面批次",q.lastError(),"SCREEN_BATCH_READ_FAILED"));
+    if(!q.next())return R::success(std::nullopt);
+    const auto result=QJsonDocument::fromJson(q.value(2).toByteArray()).object();
+    if(result["projectId"]!=projectId.toString()||result["operationId"]!=operationId.toString()||result["schemaVersion"]!=QJsonValue(1)||!result["screens"].isArray())return R::failure(error(DbErrorCode::InvalidData,"画面批次记录无效","SCREEN_BATCH_RECORD_INVALID"));
+    return R::success(screens::ScreenBatchOperation{q.value(0).toString(),q.value(1).toString(),result});
+}
+DbResult<screens::ScreenBatchOperation> MySqlScreenSceneRepository::saveBatch(const screens::ScreenBatchRequest &request, std::function<bool()> authorize)
+{
+    using R=DbResult<screens::ScreenBatchOperation>;
+    const auto thread=m_impl->owner.verifyAccess(u"mysql-screen-repository");if(!thread)return R::failure(thread.error());
+    if(!screens::isScreenIdentifier(request.projectId)||!screens::isScreenIdentifier(request.revisionId)||!screens::isScreenIdentifier(request.operationId)||request.actorUserId.isEmpty()
+        ||request.screens.isEmpty()||request.screens.size()>16||!request.expectedRevisionRowVersion||request.expectedRevisionRowVersion>std::numeric_limits<quint64>::max()-16)
+        return R::failure(error(DbErrorCode::InvalidData,"画面批次无效","SCREEN_BATCH_INVALID"));
+    QSet<QString> ids;QJsonArray inputs;qsizetype bytes=0;
+    for(const auto &entry:request.screens){
+        const auto &r=entry.screen;bytes+=r.sceneJson.size();
+        if(r.projectId!=request.projectId||r.revisionId!=request.revisionId||ids.contains(r.screenId)||!screens::validateScreenSceneRecord(r)||bytes>8*1024*1024)
+            return R::failure(error(DbErrorCode::InvalidData,"画面批次内容无效或超限","SCREEN_BATCH_INVALID"));
+        ids.insert(r.screenId);inputs.append(QJsonObject{{"scene",QJsonDocument::fromJson(r.sceneJson).object()},{"expectedScreenRowVersion",QString::number(entry.expectedRowVersion)}});
+    }
+    const auto hash=QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(QJsonObject{{"projectId",request.projectId},{"revisionId",request.revisionId},{"expectedRevisionRowVersion",QString::number(request.expectedRevisionRowVersion)},{"screens",inputs}}).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+    auto &db=m_impl->database;if(!db.transaction())return R::failure(sqlError("无法开始画面批次",db.lastError(),"SCREEN_BATCH_BEGIN_FAILED"));
+    const auto fail=[&](DbError e){db.rollback();return R::failure(std::move(e));};
+    QSqlQuery lock(db);lock.prepare("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE");lock.addBindValue(request.projectId);
+    if(!lock.exec())return fail(sqlError("无法锁定画面工程",lock.lastError(),"SCREEN_BATCH_LOCK_FAILED"));
+    if(!lock.next())return fail(error(DbErrorCode::NotFound,"工程不存在","SCREEN_BATCH_PROJECT_MISSING"));lock.finish();
+    const auto old=batchOperation(request.projectId,request.operationId);if(!old)return fail(old.error());
+    if(old.value()){
+        if(old.value()->actorUserId!=request.actorUserId||old.value()->requestSha256!=hash)return fail(error(DbErrorCode::Conflict,"操作号已用于其他内容","SCREEN_BATCH_OPERATION_CONFLICT"));
+        if(authorize&&!authorize())return fail(error(DbErrorCode::PermissionDenied,"当前授权已失效","SCREEN_BATCH_DENIED"));db.rollback();return R::success(*old.value());
+    }
+    quint64 version=request.expectedRevisionRowVersion;QJsonArray summaries;
+    for(const auto &entry:request.screens){const auto saved=saveDraftInternal(entry.screen,entry.expectedRowVersion,version,authorize,false,ids);if(!saved)return fail(saved.error());version=saved.value().revisionRowVersion;
+        summaries.append(QJsonObject{{"screenId",entry.screen.screenId},{"rowVersion",QString::number(saved.value().screen.rowVersion)}});}
+    QJsonObject result{{"schemaVersion",1},{"projectId",request.projectId},{"revisionId",request.revisionId},{"operationId",request.operationId},{"revisionRowVersion",QString::number(version)},{"screens",summaries}};
+    QSqlQuery q(db);q.prepare("INSERT INTO project_screen_operations(project_id,operation_id,revision_id,actor_user_id,request_sha256,result_json) VALUES(?,?,?,?,?,?)");
+    for(const auto &v:QStringList{request.projectId,request.operationId,request.revisionId,request.actorUserId,hash})q.addBindValue(v);q.addBindValue(QJsonDocument(result).toJson(QJsonDocument::Compact));
+    if(!q.exec())return fail(sqlError("无法保存画面批次结果",q.lastError(),"SCREEN_BATCH_RECEIPT_FAILED"));q.finish();
+    if(authorize&&!authorize())return fail(error(DbErrorCode::PermissionDenied,"当前授权已失效","SCREEN_BATCH_DENIED"));
+    if(!db.commit()){db.close();return R::failure(error(DbErrorCode::CommitResultUnknown,"画面批次结果未知，请查询原操作号","SCREEN_BATCH_COMMIT_UNKNOWN"));}
+    return R::success({request.actorUserId,hash,result});
+}
+
 }  // namespace powercommscada::persistence::mysql

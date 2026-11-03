@@ -73,6 +73,16 @@ public:
     /// 单个一致性快照；按固定上限读取完整草稿，超限拒绝，不截断。
     virtual persistence::DbResult<DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) = 0;
+    // Explicit realtime-only preparation. Implementations must use a consistent
+    // snapshot and point pages <=500, reject unsupported active policies, and
+    // retain the legacy method's limits. Never activates or converts a revision.
+    virtual persistence::DbResult<DraftRuntimeModelSource> loadDraftRealtimeBundleSource(
+        QStringView)
+    {
+        return persistence::DbResult<DraftRuntimeModelSource>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("实时分块工件来源读取不可用"),
+            QStringLiteral("REALTIME_BUNDLE_SOURCE_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) = 0;

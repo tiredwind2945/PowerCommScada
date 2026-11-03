@@ -34,11 +34,24 @@ struct ScreenSaveResult
     quint64 revisionRowVersion = 0;
 };
 
+struct ScreenBatchEntry { ScreenSceneRecord screen; quint64 expectedRowVersion = 0; };
+struct ScreenBatchRequest {
+    QString projectId, revisionId, operationId, actorUserId;
+    quint64 expectedRevisionRowVersion = 0;
+    QList<ScreenBatchEntry> screens;
+};
+struct ScreenBatchOperation { QString actorUserId, requestSha256; QJsonObject result; };
+
 struct ScreenPointReference
 {
     QString pointId;
     QString nodeId;
 };
+
+bool validateCollectorScene(const QJsonObject &scene, QString *error = nullptr);
+bool validateCollectorPointType(const QJsonObject &scene, QStringView pointId, QStringView nodeId, QStringView type, QString *error = nullptr);
+bool collectorPublishReady(const QJsonObject &scene, QString *error = nullptr);
+QJsonObject collectorRuntimeScene(const QJsonObject &scene, QStringView deviceKey);
 
 bool isScreenIdentifier(QStringView value);
 bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene,

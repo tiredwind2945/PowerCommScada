@@ -1,3 +1,4 @@
+import {Reports} from '../../features/reports/Reports.jsx';
 import '../../features/common/configuration-navigation.css';
 import {PublicationBatchEditor} from '../../features/publication/PublicationBatchEditor.jsx';
 import {EquipmentPlacement} from '../../workspaces/engineering/EquipmentPlacement.jsx';
@@ -65,6 +66,7 @@ export function createScadaViews(container) {
     updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipment(context) { render("equipment-management-root", EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipmentRuntime(context) { render("equipment-runtime-root", EquipmentRuntime, context, context.epoch); },
+    updateReports(context) { render("reports-root", Reports, context, `${context.epoch}:${context.projectId||""}`); },
     updateDataBrowser(context) { render("data-browser-root", context.business === 'forward' && context.mode !== 'history' ? ForwardRuntimeWorkspace : DataBrowser, context, context.epoch); },
     updateAlarms(context) { render("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateAlarmRuntime(context) { render("alarm-runtime-root", AlarmRuntime, context, `${context.epoch}:${context.projectId||""}`); },

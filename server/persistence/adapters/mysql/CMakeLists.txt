@@ -366,9 +366,36 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0045_15_history_retention_fixed_pins_index.sql
 0045_16_history_retention_commands.sql
 0045_17_alarm_recovery_retained_source.sql
-0046_logical_point_state_semantics.sql)
+0046_logical_point_state_semantics.sql
+0047_engineering_inspections.sql
+0048_screen_operations.sql
+0049_01_engineering_staging_tasks.sql
+0049_02_engineering_staged_rows.sql
+0050_01_partition_checkpoints.sql
+0050_02_runtime_bundles.sql
+0050_03_runtime_bundle_blocks.sql
+0050_04_publication_bundle_bindings.sql
+0050_05_publication_format_columns.sql
+0050_06_publication_format_backfill.sql
+0050_07_publication_old_fk_drop.sql
+0051_01_report_tasks.sql
+0051_02_report_chunks.sql
+0051_03_report_audit.sql
+0052_01_forward_node_credentials.sql
+0052_02_forward_node_project_grants.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()
 qt_add_resources(powercommscada_persistence_mysql "powercommscada_auxiliary_increment_migrations"
     PREFIX "/powercommscada/migrations/mysql" FILES ${_auxiliary_increment_migrations})
+
+target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotRuntimeBundles.cpp)
+
+target_sources(powercommscada_persistence_mysql PRIVATE src/repositories/MySqlReportRepository.cpp)
+target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_report)
+
+target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotReports.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotForwardNodes.cpp)
+target_sources(powercommscada_persistence_mysql PRIVATE
+    include/powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h
+    src/repositories/MySqlForwardNodeTrustRepository.cpp)

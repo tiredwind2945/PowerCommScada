@@ -35,7 +35,8 @@ ManagedPointSource::~ManagedPointSource()
     detach();
 }
 
-bool ManagedPointSource::attach(ProjectRuntime *runtime)
+bool ManagedPointSource::attach(ProjectRuntime *runtime,
+                               const PowerComm::ForwardWire::RuntimePartitionPlan *publishedPlan)
 {
     detach();
     if (!runtime) return false;
@@ -77,7 +78,19 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
     }
     // Every enabled input must be supported; output-only definitions and
     // disabled input intent do not count toward the upstream input set.
-    if (m_bindings.isEmpty() || m_bindings.size() > 4096) {
+    if (publishedPlan) {
+        if (!PowerComm::ForwardWire::validateRuntimePartitionPlan(*publishedPlan)) return false;
+        qsizetype count = 0;
+        for (const auto &partition : publishedPlan->partitions) for (const auto &point : partition.points) {
+            const auto binding = m_bindings.constFind(point.pointId);
+            if (binding == m_bindings.cend() || binding->id.value != point.bindingId
+                || binding->channelId.value != point.channelId) return false;
+            ++count;
+        }
+        if (count != m_bindings.size()) return false;
+        m_partitioned = true;
+    }
+    if (m_bindings.isEmpty() || m_bindings.size() > (m_partitioned ? 100000 : 4096)) {
         m_bindings.clear();
         return true;
     }
@@ -122,6 +135,12 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
                     // observing: a device can recover before TLS reconnects.
                     // Clearing/re-subscribing here would lose that fresh value.
                     m_latest.remove(current.current.pointId.value);
+                    if (m_partitioned) {
+                        // Keep the global sequence visible to the dispatcher;
+                        // only this point's published partition loses continuity.
+                        emit projectedObserved(observation);
+                        return;
+                    }
                     m_channelValidityInvalidation=localChannelInvalidation(current,*binding,runtime);
                     emit invalidated();
                     if(self&&generation==m_attachmentGeneration)m_channelValidityInvalidation=false;
@@ -160,6 +179,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime)
 
 void ManagedPointSource::detach()
 {
+    m_partitioned = false;
     m_valid=false;
     if(m_attachmentGeneration<std::numeric_limits<quint64>::max())++m_attachmentGeneration;
     for(const auto &connection:m_storeConnections)disconnect(connection);

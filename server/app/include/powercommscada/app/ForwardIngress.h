@@ -4,10 +4,16 @@
 #include "powercommscada/app/ForwardNodeConnectionMonitor.h"
 #include "powercommscada/app/ForwardChannelStateMonitor.h"
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include "powercommscada/integration/forward/SharedPartitionFrameWorkerGroup.h"
 #include "powercommscada/project/PublicationTask.h"
 #include "powercommscada/project/PublicationBatch.h"
+#include "powercommscada/project/IPublicationTaskRepository.h"
+#include "powercommscada/identity/ForwardNodeTrust.h"
 #include "powercommscada/realtime/PointCheckpoint.h"
+#include "powercommscada/realtime/PartitionedPointStore.h"
+#include <powercomm/forwardwire/RuntimeBundle.h>
 #include "powercommscada/transport/QtTlsFrameServer.h"
+#include "powercommscada/transport/HttpTypes.h"
 
 #include "powercommscada/event/IEventInboxRepository.h"
 #include "powercommscada/alarm/IRecoveryObservationRepository.h"
@@ -21,6 +27,11 @@
 
 namespace powercommscada::app {
 class PointCheckpointService;
+
+// Called only for the currently admitted TLS session. A denied handshake
+// invalidates its store and never establishes a session from frame contents.
+bool openAuthenticatedPartitionStore(realtime::PartitionedPointStore &,
+    const integration::forward_::ForwardWelcome &, QStringView reportedRevision);
 
 // Deployment trust bounds admission only. No publication authority or data
 // revision is inferred from these records.
@@ -56,6 +67,31 @@ public:
     // Configuration is frozen while listening. Anchor support is additionally
     // derived from the actual persister, never just this advertised set.
     bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
+    // Explicitly isolated test composition only; never enabled by Application.
+    bool enableIsolatedPartitionTransportForTests();
+    using PartitionAuthorityGuardFactory = std::function<transport::OutboundGuard(
+        QStringView projectId, QStringView nodeId, QStringView revisionId)>;
+    // A fixture must explicitly inject its authorization proof. Production
+    // capability negotiation remains closed until machine identity can also be
+    // dynamically fenced, not just the project security directory.
+    bool setIsolatedPartitionAuthorityGuardForTests(PartitionAuthorityGuardFactory);
+    using NodeTrustRepositoryFactory = std::function<std::unique_ptr<identity::IForwardNodeTrustRepository>()>;
+    // The captured guard must be acquired before this asynchronous read and
+    // invalidated by every node-trust mutation. This is not a production API.
+    bool loadIsolatedNodeTrustForTests(NodeTrustRepositoryFactory, QString projectId,
+        QString nodeId, QString revisionId, transport::OutboundGuard);
+    bool installIsolatedPartitionRouteForTests(const project::PublicationTask &,
+        const PowerComm::ForwardWire::RuntimeBundleManifest &,
+        PowerComm::ForwardWire::RuntimePartitionPlan,
+        QHash<QString, integration::forward_::TrustedSnapshotBinding>,
+        std::shared_ptr<realtime::PartitionedPointStore>, quint64 routeVersion);
+    // Test-only host composition. The factory opens its repository on the
+    // assembly worker; caller-supplied IDs are selectors, never authority.
+    using CommittedBundleRepositoryFactory = std::function<std::unique_ptr<project::IPublicationTaskRepository>()>;
+    bool setIsolatedCommittedBundleRepositoryForTests(CommittedBundleRepositoryFactory,
+        std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>);
+    bool loadIsolatedCommittedPartitionRouteForTests(QString publicationId, QString projectId,
+        QString nodeId, QString revisionId, quint64 routeVersion);
     using ConnectionObserver = std::function<void(const QString &, const QString &, const QString &, const ForwardNodeConnectionObservation &)>;
     bool setConnectionObserver(ConnectionObserver observer);
     explicit ForwardIngress(QObject *parent = nullptr);
@@ -77,6 +113,21 @@ public:
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
         QStringView nodeId) const;
     realtime::PointPartitionView pointView(QStringView nodeId, QStringView projectId) const;
+    // Only the committed publication owner may reserve or install a frozen
+    // plan. A null store reserves a fail-closed route while loading the plan.
+    // Receiving data cannot create or replace a route.
+    bool installCommittedPartitionStore(const project::PublicationTask &,
+        const PowerComm::ForwardWire::RuntimeBundleManifest &,
+        std::shared_ptr<realtime::PartitionedPointStore>);
+    std::shared_ptr<realtime::PartitionedPointStore> partitionedPointStore(
+        QStringView nodeId, QStringView projectId) const;
+    std::optional<std::shared_ptr<realtime::PartitionedPointStore>> partitionedPointRoute(
+        QStringView nodeId, QStringView projectId) const;
+    struct PartitionStats {
+        qsizetype routes = 0, unloadedRoutes = 0;
+        realtime::PartitionedPointStatus status;
+    };
+    PartitionStats partitionStats() const;
     realtime::PointPartitionMetrics pointStoreMetrics() const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView nodeId, QStringView projectId) const;
@@ -91,6 +142,10 @@ public:
     bool adoptCommittedBatch(const project::PublicationBatch &batch);
 
 signals:
+    void isolatedCommittedPartitionRouteLoaded(const QString &publicationId, bool installed);
+    // Test hook, emitted only for the explicitly enabled isolated receiver.
+    void isolatedPartitionAckReadyForTests();
+    void isolatedNodeTrustLoadedForTests(bool loaded);
     void committedBindingsInstalled(const QString &projectId, const QString &revisionId, bool ready);
     void alarmBoundaryAccepted(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void alarmBatchAccepted(const realtime::PointPartitionBatch &batch);
@@ -142,12 +197,36 @@ private:
     qsizetype m_pendingObservationBoundaries=0;
     AlarmAnchorPersister m_alarmAnchorPersister;
     QSet<QString> m_supportedOptionalCapabilities;
+    std::shared_ptr<integration::forward_::SharedPartitionFrameWorkerGroup> m_isolatedPartitionWorkers;
+    PartitionAuthorityGuardFactory m_isolatedPartitionAuthority;
+    struct IsolatedNodeTrustProof {
+        identity::ForwardNodeCredential credential;
+        QString projectId, revisionId;
+        transport::OutboundGuard guard;
+    };
+    std::optional<IsolatedNodeTrustProof> m_isolatedNodeTrustProof;
+    bool m_isolatedNodeTrustLoading = false;
+    QHash<QString,QHash<QString,transport::OutboundGuard>> m_isolatedPartitionGuards;
+    CommittedBundleRepositoryFactory m_isolatedCommittedBundleFactory;
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> m_isolatedCommittedBundleBudget;
+    bool m_isolatedCommittedBundleLoading = false;
+    struct IsolatedStartupRoute {
+        project::PublicationTask task;
+        PowerComm::ForwardWire::RuntimeBundleManifest manifest;
+        std::shared_ptr<realtime::PartitionedPointStore> store;
+        quint64 version = 0;
+        transport::OutboundGuard authorityGuard;
+    };
+    bool m_isolatedCommittedStartupRequired = false;
+    std::optional<IsolatedStartupRoute> m_isolatedStartupRoute;
+    QTimer m_isolatedPartitionDrain;
     qsizetype m_pendingEvents = 0;
     qsizetype m_pendingAnchors = 0;
     quint64 m_rejectedAnchors = 0, m_failedAnchors = 0;
     transport::QtTlsFrameServer m_server;
     QHash<QByteArray, integration::forward_::TrustedForwardPeer> m_trustedPeers;
     QHash<QString, QPointer<integration::forward_::ForwardTlsSession>> m_activeNodes;
+    QHash<QString, QHash<QString, std::shared_ptr<realtime::PartitionedPointStore>>> m_partitionedStores;
     PublishedBindingsLoader m_bindingsLoader;
     CheckpointLoader m_checkpointLoader;
     HistoryPoliciesLoader m_historyPoliciesLoader;

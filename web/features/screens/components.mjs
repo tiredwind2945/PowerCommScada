@@ -190,7 +190,7 @@ export function applyComponentBindings(scene, ids, assignments, visiblePointChoi
     else copied.binding = clone(binding);
     return copied;
   })};
-  if (collectBindings(result).length > 32)
+  if (collectBindings(result).length > (result.collector ? 1280 : 32))
     throw new ScreenEditError('COMPONENT_BINDING_CAPACITY', '整幅画面最多绑定 32 个不同来源点，本次映射未应用。');
   assertScene(result);
   return result;

@@ -2,13 +2,14 @@
 
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/realtime/IPointCheckpointRepository.h"
+#include "powercommscada/realtime/PartitionCheckpointRecord.h"
 
 #include <memory>
 
 namespace powercommscada::persistence::mysql {
 
 class MySqlPointCheckpointRepository final
-    : public realtime::IPointCheckpointRepository
+    : public realtime::IPointCheckpointRepository, public realtime::IPartitionCheckpointRepository
 {
 public:
     ~MySqlPointCheckpointRepository() override;
@@ -22,6 +23,10 @@ public:
     DbResult<void> replace(
         const realtime::PointCheckpoint &checkpoint,
         const std::optional<QString> &expectedCheckpointId) override;
+
+    DbResult<std::optional<realtime::PartitionCheckpointRecord>> loadPartition(
+        QStringView project, QStringView revision, QStringView node, QStringView partition) override;
+    DbResult<void> replacePartition(const realtime::PartitionCheckpointRecord &, quint64 expectedRowVersion) override;
 
 private:
     class Impl;

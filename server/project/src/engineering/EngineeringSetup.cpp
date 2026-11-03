@@ -58,6 +58,9 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
 }
 }
 
+int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"?80:16; }
+int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"?160:32; }
+
 QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
     return {{"schemaVersion",1},{"projectId",projectId.toString()},{"scheme",scheme.toString()},
         {"sources",QJsonArray{}},{"drawings",QJsonArray{}},{"resolutions",QJsonObject{}},{"generated",QJsonObject{}}};
@@ -75,7 +78,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
-        ||!o.value("sources").isArray()||o.value("sources").toArray().size()>16
+        ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
         ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>8
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
         ||!o.value("generated").isObject()) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
@@ -158,7 +161,8 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         }
         channelIds.insert(s.value("channelId").toString());
         for (const auto &f:s.value("files").toArray()) {
-            if (++fileCount>32||!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,pdfBytes,error)) return false;
+            if (++fileCount>engineeringPointFileLimit(o.value("scheme").toString())) return fail(QStringLiteral("点表文件总数超过当前业务预算"),error);
+            if (!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,pdfBytes,error)) return false;
         }
     }
     for (const auto &f:o.value("drawings").toArray()) if (!f.isObject()||!file(f.toObject(),true,fileIds,totalBytes,pdfBytes,error)) return false;

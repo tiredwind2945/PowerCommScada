@@ -185,6 +185,8 @@ private slots:
     void rejectsMalformedAndOversizedReferencesBeforeAuthentication();
     void authorizesEntireSetBeforeReadingAndUsesOneSessionRead();
     void preservesStaleTypedValuesAndMissingPointsAcrossNodes();
+    void partitionedReadsKeepHealthyPointsAndEnforceAuthorization();
+    void partitionedSessionRequiresAuthenticatedVersionAndCapability();
     void rejectsOldAuthorizationAndOversizedResponses();
     void responseTimeoutDiscardsLateAuthorization();
     void subscriptionChecksOriginCookieAndUnknownMessages();
@@ -194,6 +196,96 @@ private slots:
     void subscriptionCapacityAndAuthenticationFailureAreBounded();
     void subscriptionWithoutIngressReturnsUnavailable();
 };
+
+void TestRealtimePointSetApi::partitionedSessionRequiresAuthenticatedVersionAndCapability()
+{
+    using namespace PowerComm::ForwardWire;
+    const auto plan = buildRuntimePartitionPlan("project-1", "revision-1", "node-1", 1,
+        {{"point-1", "binding-1", "channel-1"}});
+    QVERIFY(plan);
+    realtime::PartitionedPointStore store(*plan);
+    integration::forward_::ForwardWelcome welcome;
+    welcome.nodeId = "node-1"; welcome.instanceId = "instance-1"; welcome.sessionEpoch = 4;
+    welcome.expectedConfigRevisions.insert("project-1", "revision-1");
+    QVERIFY(!app::openAuthenticatedPartitionStore(store, welcome, u"revision-1"));
+    QVERIFY(!store.cursor(plan->partitions.first().partitionId));
+    welcome.negotiatedCapabilities.insert("partitionedPointStreamV1");
+    QVERIFY(!app::openAuthenticatedPartitionStore(store, welcome, u"old-revision"));
+    welcome.nodeId = "node-other";
+    QVERIFY(!app::openAuthenticatedPartitionStore(store, welcome, u"revision-1"));
+    welcome.nodeId = "node-1";
+    QVERIFY(app::openAuthenticatedPartitionStore(store, welcome, u"revision-1"));
+    QVERIFY(store.cursor(plan->partitions.first().partitionId));
+    QVERIFY(!app::openAuthenticatedPartitionStore(store, welcome, u"revision-1"));
+    QVERIFY(!store.cursor(plan->partitions.first().partitionId));
+    welcome.sessionEpoch = 5;
+    QVERIFY(app::openAuthenticatedPartitionStore(store, welcome, u"revision-1"));
+}
+
+void TestRealtimePointSetApi::partitionedReadsKeepHealthyPointsAndEnforceAuthorization()
+{
+    using namespace PowerComm::ForwardWire;
+    const auto definition = buildRuntimePartitionPlan("project-1", "revision-1", "node-1", 1,
+        {{"point-1", "binding-1", "channel-1"}, {"point-2", "binding-2", "channel-2"}});
+    QVERIFY(definition);
+    auto store = std::make_shared<realtime::PartitionedPointStore>(*definition);
+    QVERIFY(store->openSession("instance-1", 7));
+    for (const auto &partition : definition->partitions) {
+        auto value = snapshot();
+        auto point = value->points.take("point-1");
+        const auto &input = partition.points.first();
+        point.pointId = input.pointId; point.bindingId = input.bindingId; point.channelId = input.channelId;
+        value->points.insert(point.pointId, point);
+        value->sourceGenerations.insert(point.bindingId, point.sourceGeneration);
+        value->snapshotId = "snapshot-1";
+        const auto cursor = *store->cursor(partition.partitionId);
+        QVERIFY(store->installSnapshot(cursor, *value));
+        QVERIFY(store->completeSynchronization(cursor, {value->identity.streamId, value->snapshotId, value->nextSequence}));
+    }
+    const auto identity = state(); identity->authorization.bindings = {grant("point-1"), grant("point-3")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *) { return std::make_unique<Backend>(identity); });
+    QVERIFY(worker.start());
+    int legacyReads = 0, routedReads = 0;
+    app::RealtimePointSetHttpApi api(worker, [&](QStringView, QStringView) { ++legacyReads; return snapshot(); });
+    bool planLoaded = true;
+    api.setPartitionedReader([&](QStringView, QStringView) -> std::optional<std::shared_ptr<realtime::PartitionedPointStore>> {
+        ++routedReads; return planLoaded ? store : nullptr;
+    });
+    const auto query = request(identity, {QJsonObject{{"nodeId","node-1"},{"pointId","point-1"}},
+        QJsonObject{{"nodeId","node-1"},{"pointId","point-2"}},
+        QJsonObject{{"nodeId","node-1"},{"pointId","point-3"}}});
+    QCOMPARE(await(api.latestPoints(query)).status, 403);
+    QCOMPARE(routedReads, 0); QCOMPARE(legacyReads, 0);
+    identity->authorization.bindings.append(grant("point-2"));
+    const auto bad = *store->cursor(definition->partitions.first().partitionId);
+    QVERIFY(store->resynchronize(bad));
+    const auto result = await(api.latestPoints(query));
+    QCOMPARE(result.status, 200); QCOMPARE(routedReads, 1); QCOMPARE(legacyReads, 0);
+    const auto points = QJsonDocument::fromJson(result.body).object()["points"].toArray();
+    QCOMPARE(points.size(), 3);
+    const auto staleId = definition->partitions.first().points.first().pointId;
+    for (int i = 0; i < 2; ++i) {
+        const auto item = points.at(i).toObject();
+        QCOMPARE(item["availability"].toString(), item["pointId"].toString() == staleId ? "stale" : "current");
+        QVERIFY(!item["partition"].toObject()["partitionId"].toString().isEmpty());
+    }
+    QCOMPARE(points.at(2).toObject()["availability"].toString(), "unavailable");
+    QVERIFY(points.at(2).toObject()["state"].isNull());
+    QVERIFY(!points.at(2).toObject().contains("partition"));
+    QVERIFY(result.outboundGuard);
+    bool sent = false; QVERIFY(result.outboundGuard([&] { sent = true; })); QVERIFY(sent);
+    const auto healthy = *store->cursor(definition->partitions.last().partitionId);
+    QVERIFY(store->resynchronize(healthy));
+    sent = false; QVERIFY(!result.outboundGuard([&] { sent = true; })); QVERIFY(!sent);
+    planLoaded = false;
+    const auto awaiting = await(api.latestPoints(query));
+    QCOMPARE(awaiting.status, 200); QCOMPARE(legacyReads, 0);
+    for (const auto &item : QJsonDocument::fromJson(awaiting.body).object()["points"].toArray())
+        QCOMPARE(item.toObject()["availability"].toString(), "unavailable");
+    planLoaded = true;
+    sent = false; QVERIFY(!awaiting.outboundGuard([&] { sent = true; })); QVERIFY(!sent);
+    QVERIFY(worker.stop());
+}
 
 void TestRealtimePointSetApi::ancestorReadRejectsMovedPointAndOldOutboundGuard()
 {

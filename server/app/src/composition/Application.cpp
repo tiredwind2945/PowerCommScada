@@ -18,6 +18,7 @@
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/app/ProjectHttpApi.h"
 #include "powercommscada/app/ScreenHttpApi.h"
+#include "powercommscada/app/ScreenWebSocketApi.h"
 #include "powercommscada/app/AlarmHttpApi.h"
 #include "powercommscada/app/AlarmPipeline.h"
 #include "powercommscada/app/AlarmEventComposition.h"
@@ -36,6 +37,7 @@
 #include "powercommscada/app/RealtimePointSetWebSocketApi.h"
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
+#include "powercommscada/app/ReportHttpApi.h"
 #include "powercommscada/app/HistoryReadComposition.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/app/HistoryEventComposition.h"
@@ -62,6 +64,7 @@
 #include "powercommscada/app/CalculationComposition.h"
 #include "powercommscada/event/Module.h"
 #include "powercommscada/history/Module.h"
+#include "powercommscada/report/Module.h"
 #include "powercommscada/identity/Module.h"
 #include "powercommscada/integration/forward/Module.h"
 #include "powercommscada/integration/powercore/Module.h"
@@ -360,6 +363,7 @@ bool Application::start(QString *error)
         m_scopeInvalidationConnection=connect(m_scopeRuntime.get(),&ScopeRuntime::invalidated,this,[this](const QString &project){
             if(m_realtimePointWebSocketApi)m_realtimePointWebSocketApi->invalidateScopes(project);
             if(m_realtimePointSetWebSocketApi)m_realtimePointSetWebSocketApi->invalidateScopes(project);
+            if(m_screenWebSocketApi)m_screenWebSocketApi->invalidateScopes(project);
             if(m_calculatedPointWebSocketApi)m_calculatedPointWebSocketApi->invalidateScopes(project);
             if(m_derivedOutputs)m_derivedOutputs->invalidate(project);
             if(m_calculationRuntime)m_calculationRuntime->invalidate(project);
@@ -743,6 +747,7 @@ bool Application::start(QString *error)
         m_routesRegistered = true;
     }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
+    if (m_reportHttpApi) m_reportHttpApi->resume();
     if (m_screenHttpApi) m_screenHttpApi->resume();
     if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
     if (m_engineeringHttpApi) m_engineeringHttpApi->resume();
@@ -767,6 +772,7 @@ bool Application::start(QString *error)
         if(m_realtimePointHttpApi)m_realtimePointHttpApi->setScopeReadAccess(access);
         if(m_realtimePointSetHttpApi)m_realtimePointSetHttpApi->setScopeReadAccess(access);
         if(m_historyQueryHttpApi)m_historyQueryHttpApi->setScopeReadAccess(access);
+        if(m_reportHttpApi)m_reportHttpApi->setScopeReadAccess(access);
         if(m_observationRecoveryHttpApi)m_observationRecoveryHttpApi->setScopeReadAccess(access);
         if(m_alarmHttpApi)m_alarmHttpApi->setScopeReadAccess(access);
         if(m_calculationHttpApi)m_calculationHttpApi->setRuntimeReader(
@@ -781,6 +787,7 @@ bool Application::start(QString *error)
         if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
         stopHistoryBatches();
         if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
+    if (m_reportHttpApi) m_reportHttpApi->stop();
         if (m_screenHttpApi) m_screenHttpApi->stop();
         if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
         if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
@@ -849,6 +856,7 @@ void Application::stop()
     if (m_eventHistoryRecovery) m_eventHistoryRecovery->stop();
     if (m_alarmEventRecovery) m_alarmEventRecovery->stop();
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
+    if (m_reportHttpApi) m_reportHttpApi->stop();
     if (m_screenHttpApi) m_screenHttpApi->stop();
     if (m_equipmentHttpApi) m_equipmentHttpApi->stop();
     if (m_engineeringHttpApi) m_engineeringHttpApi->stop();
@@ -975,6 +983,7 @@ bool Application::registerModules(QString *error)
         powercommscada::alarm::createModule(),
         powercommscada::event::createModule(),
         powercommscada::history::createModule(),
+        powercommscada::report::createModule(),
         powercommscada::control::createModule(),
         powercommscada::rules::createModule(),
         powercommscada::screens::createModule(),
@@ -1066,6 +1075,16 @@ void Application::registerRoutes()
                 QStringLiteral("residentRoots=%1; residentPages=%2; copiedPages=%3; capacityRejections=%4; materializations=%5")
                     .arg(metrics.residentRoots).arg(metrics.residentPages).arg(metrics.copiedPages)
                     .arg(metrics.capacityRejections).arg(metrics.materializations)};
+        });
+        m_health.addCheck(QStringLiteral("realtime-partitions"), [this]() {
+            if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("Forward入口不可用")};
+            const auto s = m_forwardIngress->partitionStats();
+            return HealthCheckResult{(s.unloadedRoutes || s.status.stale || s.status.missing)
+                    ? QStringLiteral("degraded") : QStringLiteral("ok"),
+                QStringLiteral("routes=%1; unloadedRoutes=%2; partitions=%3; current=%4; stale=%5; missing=%6; points=%7; applied=%8; rejected=%9; resynchronizations=%10")
+                    .arg(s.routes).arg(s.unloadedRoutes).arg(s.status.partitions).arg(s.status.current)
+                    .arg(s.status.stale).arg(s.status.missing).arg(s.status.points).arg(s.status.applied)
+                    .arg(s.status.rejected).arg(s.status.resynchronizations)};
         });
         m_health.addCheck(QStringLiteral("point-checkpoints"), [this]() {
             if (!m_pointCheckpointService)
@@ -1340,11 +1359,28 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published",[this](const auto &r){return m_engineeringHttpApi->published(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/plan",[this](const auto &r){return m_engineeringHttpApi->plan(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/generate",[this](const auto &r){return m_engineeringHttpApi->generate(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/operation",[this](const auto &r){return m_engineeringHttpApi->operation(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/staging",[this](const auto &r){return m_engineeringHttpApi->staging(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/staging/owners",[this](const auto &r){return m_engineeringHttpApi->stagingOwners(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/decision",[this](const auto &r){return m_engineeringHttpApi->decideStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/review",[this](const auto &r){return m_engineeringHttpApi->reviewStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/prepare",[this](const auto &r){return m_engineeringHttpApi->prepareStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/commit",[this](const auto &r){return m_engineeringHttpApi->commitStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/verify",[this](const auto &r){return m_engineeringHttpApi->verifyStaging(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/staging/page",[this](const auto &r){return m_engineeringHttpApi->stagingPage(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/start",[this](const auto &r){return m_engineeringHttpApi->startStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/step",[this](const auto &r){return m_engineeringHttpApi->stepStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/cancel",[this](const auto &r){return m_engineeringHttpApi->cancelStaging(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/staging/purge",[this](const auto &r){return m_engineeringHttpApi->purgeStaging(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/inspection",[this](const auto &r){return m_engineeringHttpApi->inspection(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/inspection/start",[this](const auto &r){return m_engineeringHttpApi->startInspection(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/inspection/step",[this](const auto &r){return m_engineeringHttpApi->stepInspection(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/inspection/cancel",[this](const auto &r){return m_engineeringHttpApi->cancelInspection(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/file",[this](const auto &r){return m_engineeringHttpApi->file(r);});
         m_health.addCheck("engineering-tasks",[this]{return HealthCheckResult{m_engineeringHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("inFlight=%1; rejected=%2").arg(m_engineeringHttpApi->inFlight()).arg(m_engineeringHttpApi->rejectedCount())};});
@@ -1447,6 +1483,8 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->draft(request); });
         m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/screens/draft"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->saveDraft(request); });
+        for(const auto &method:{QStringLiteral("GET"),QStringLiteral("POST")})
+            m_transport->addAsyncRoute(method,QStringLiteral("/api/v1/screens/batch"),[this](const transport::HttpRequest &request){return m_screenHttpApi->batch(request);});
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/published"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->published(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),
@@ -1494,6 +1532,10 @@ void Application::registerRoutes()
                 return repository.value()->query(query.projectId, query.pointId,
                     query.from, query.through, query.limit, query.after);
             });
+        m_reportHttpApi = std::make_unique<ReportHttpApi>(*m_authentication, AuthenticationHttpPolicy{allowedOrigins}, m_config.identity, m_secrets);
+        for(const auto &path:{"/api/v1/reports","/api/v1/reports/task","/api/v1/reports/catalog","/api/v1/reports/catalog/projects","/api/v1/reports/rows","/api/v1/reports/download","/api/v1/reports/print"})
+            m_transport->addAsyncRoute("GET",QString::fromLatin1(path),[this](const auto &request){return m_reportHttpApi->handle(request);});
+        m_transport->addAsyncRoute("POST","/api/v1/reports",[this](const auto &request){return m_reportHttpApi->handle(request);});
         m_historyQueryHttpApi->setEventReader(createMySqlEventHistoryReader(m_config.identity, m_secrets));
         m_historyQueryHttpApi->setSnapshotReaders(
             createMySqlHistorySnapshotReader(m_config.identity, m_secrets),
@@ -1551,6 +1593,14 @@ void Application::registerRoutes()
                     return m_forwardIngress ? m_forwardIngress->pointView(nodeId, projectId)
                         : realtime::PointPartitionView{};
                 });
+            m_realtimePointSetHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
+                return m_forwardIngress ? m_forwardIngress->partitionedPointRoute(node, project)
+                    : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
+            });
+            m_screenWebSocketApi=std::make_unique<ScreenWebSocketApi>(*m_screenHttpApi,*m_realtimePointSetHttpApi,allowedOrigins);
+            m_transport->addWebSocketRoute(QStringLiteral("/api/v1/screens/subscribe"),
+                [this](const transport::HttpRequest &r){return m_screenWebSocketApi->canAccept(r);},
+                [this](const transport::HttpRequest &r,transport::IWebSocketPeer *p){m_screenWebSocketApi->accept(r,p);});
             m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
                 *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
             m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),
@@ -1573,6 +1623,9 @@ void Application::registerRoutes()
                 [this](QStringView nodeId, QStringView projectId) {
                     return m_forwardIngress->pointView(nodeId, projectId);
                 });
+            m_realtimePointHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
+                return m_forwardIngress->partitionedPointRoute(node, project);
+            });
             m_transport->addAsyncRoute(
                 QStringLiteral("GET"), kRealtimePointPath,
                 [this](const transport::HttpRequest &request) {

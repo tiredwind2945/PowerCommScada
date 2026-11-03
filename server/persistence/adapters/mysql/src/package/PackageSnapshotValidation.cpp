@@ -1,3 +1,9 @@
+#include "powercommscada/project/ReportPackageCodec.h"
+#include "powercommscada/project/ForwardNodePackageCodec.h"
+#include "powercommscada/project/RuntimeBundlePackageCodec.h"
+#include "powercommscada/project/PartitionCheckpointPackageCodec.h"
+#include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/HistoryRetentionPackageCodec.h"
 #include "powercommscada/project/PublicationBatchPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
@@ -41,8 +47,14 @@ namespace powercommscada::persistence::mysql::package_snapshot {
 using namespace project;
 bool validateSnapshotPayload(QStringView id,QByteArrayView bytes) {
     const auto mode=ProjectPackageImportMode::BackupRestore;const ReferenceRewriteMap rewrites;
+    if(id==u"forward.credentials" || id==u"forward.projectGrants"){std::optional<QJsonObject> r;return ForwardNodePackageCodec::decode(id.mid(8),bytes,mode,&r);}
     if(id==u"project.recoveryGenerations")return PackageRecoveryGenerationPackageCodec::validateArchive(bytes);
     if(id==u"project.packageJobs"){std::optional<PackageJobArchive> r;return PackageJobPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"screens.operations"){std::optional<screens::ScreenBatchOperation> r;return ScreenOperationPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"project.engineeringStagingTasks"){std::optional<EngineeringStagingTask> r;return EngineeringStagingPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"project.engineeringStagedRows"){std::optional<QJsonObject> r;return EngineeringStagingPackageCodec::decodeRow(bytes,mode,&r);}
+    if(id.startsWith(u"report.")){std::optional<QJsonObject> r;return ReportPackageCodec::decode(id.mid(7),bytes,mode,&r);}
+    if(id==u"project.engineeringInspections"){std::optional<EngineeringInspectionTask> r;return EngineeringInspectionPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.engineeringSetups"){EngineeringSetupRecord r;return EngineeringSetupPackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.engineeringOperations"){std::optional<EngineeringOperationRecord> r;return EngineeringOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.metadata"){Project r;return ProjectPackageCodec::decode(bytes,mode,rewrites,&r);}
@@ -85,6 +97,10 @@ bool validateSnapshotPayload(QStringView id,QByteArrayView bytes) {
     if(id==u"alarm.recoveryObservationInstallations"){std::optional<alarm::ObservationRecoveryInstallation> r;return RecoveryObservationInstallationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"alarm.observationMonoHeads"){std::optional<alarm::ObservationMonoCheckpoint> r;return ObservationMonoHeadPackageCodec::decode(bytes,mode,&r);}
     if(id==u"alarm.observationMonoBoundaries"){std::optional<alarm::ObservationMonoBoundary> r;return ObservationMonoBoundaryPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"project.runtimeBundles"){RuntimeBundleArtifact a;return RuntimeBundlePackageCodec::decode(bytes,&a);}
+    if(id==u"project.runtimeBundleBlocks"){RuntimeBundleBlockRecord b;return RuntimeBundlePackageCodec::decodeBlock(bytes,&b);}
+    if(id==u"project.publicationBundleBindings"){std::optional<PublicationBundleBindingRecord> b;return RuntimeBundlePackageCodec::decodeBinding(bytes,&b,mode);}
+    if(id==u"realtime.partitionCheckpoints"){std::optional<realtime::PartitionCheckpointRecord> r;return PartitionCheckpointPackageCodec::decode(bytes,mode,&r);}
     if(id==u"realtime.pointCheckpoints"){std::optional<realtime::PointCheckpoint> r;return PointCheckpointPackageCodec::decode(bytes,mode,&r);}
     if(id==u"history.retention"){std::optional<history::HistoryRetentionRecord> r;return HistoryRetentionPackageCodec::decode(bytes,mode,&r);}
     if(id==u"history.retentionTasks"){std::optional<history::RetentionTaskRecord> r;return RetentionTaskPackageCodec::decode(bytes,mode,&r);}

@@ -22,8 +22,11 @@ struct AuthorizedPublicationSource
 class PublicationPreparationGate final
 {
 public:
-    explicit PublicationPreparationGate(IPublicationTaskRepository &tasks)
-        : m_tasks(tasks) {}
+    explicit PublicationPreparationGate(IPublicationTaskRepository &tasks,
+                                        bool allowBundleDispatch = false,
+                                        const PowerComm::ForwardWire::RuntimeBundleBudget *bundleBudget = nullptr)
+        : m_tasks(tasks), m_allowBundleDispatch(allowBundleDispatch),
+          m_bundleBudget(bundleBudget) {}
 
     persistence::DbResult<AuthorizedPublicationSource> authorize(
         QStringView publicationId,
@@ -32,10 +35,13 @@ public:
         const QSet<QString> &admittedCapabilities,
         const QDateTime &nowUtc,
         PublicationTaskStatus expectedStatus =
-            PublicationTaskStatus::PendingAuthorization);
+            PublicationTaskStatus::PendingAuthorization,
+        const AuthorizedPublicationSource *retained = nullptr);
 
 private:
     IPublicationTaskRepository &m_tasks;
+    bool m_allowBundleDispatch = false;
+    const PowerComm::ForwardWire::RuntimeBundleBudget *m_bundleBudget = nullptr;
 };
 
 } // namespace powercommscada::project

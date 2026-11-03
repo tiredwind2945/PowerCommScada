@@ -1,4 +1,4 @@
-import {collectBindings, displayState, validateScene} from './model.mjs';
+import {collectBindings, displayState, validateScene, mappedDiscreteState} from './model.mjs';
 import {statusRoles, statusRoleKeys} from './state-config.mjs';
 
 export const readingKey = binding => JSON.stringify([binding?.nodeId, binding?.pointId]);
@@ -16,8 +16,9 @@ export function discreteMeaning(binding, reading, role = 'contact') {
   // Preserve native double-point contradictions, even if a mapping attempts to label them normal.
   if (value.kind === 'doublePoint' && value.value === 'intermediate') return 'intermediate';
   if (value.kind === 'doublePoint' && value.value === 'indeterminate') return 'invalid';
-  const mapped = binding.states?.find(state => state.value === sourceKey(value));
+  const mapped = mappedDiscreteState(binding, value);
   if (mapped?.meaning) return mapped.meaning;
+  if (binding.states?.some(state => ['open','closed'].includes(state.meaning) && !['intermediate','indeterminate'].includes(state.value))) return 'unknown';
   if (value.kind === 'enumeration' || role === 'racking') return 'unknown';
   const active = value.kind === 'singlePoint' && typeof value.value === 'boolean' ? value.value
     : value.kind === 'doublePoint' && ['on', 'off'].includes(value.value) ? value.value === 'on' : null;

@@ -1564,6 +1564,42 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL 启动生效版本快照未区分已发布与未发布工程";
             return 1;
         }
+        // A separate real-time bundle uses the same authenticated task and
+        // scope-installation path, while keeping its bytes out of legacy JSON.
+        Project bundleProject;bundleProject.projectId=QStringLiteral("bundle-probe-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        bundleProject.name=QStringLiteral("分块发布测试工程");bundleProject.status=ProjectStatus::PendingActivation;
+        powercommscada::project::ProjectRevision bundleDraft;bundleDraft.projectId=bundleProject.projectId;bundleDraft.revisionId=QStringLiteral("bundle-revision-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        auto bundleChannel=soloChannel;bundleChannel.projectId=bundleProject.projectId;bundleChannel.revisionId=bundleDraft.revisionId;
+        auto bundlePoint=soloPoint;bundlePoint.projectId=bundleProject.projectId;bundlePoint.revisionId=bundleDraft.revisionId;bundlePoint.historyPolicy.reset();
+        const auto bundleProjectSaved=repository->create(bundleProject);const auto bundleDraftSaved=revisions->createDraft(bundleDraft,1,0);
+        const auto bundleChannelSaved=channels->createInDraft(bundleChannel,1);const auto bundlePointSaved=points->createInDraft(bundlePoint,2);
+        if(!bundleProjectSaved||!bundleDraftSaved||!bundleChannelSaved||!bundlePointSaved||!grantProject(bundleProject.projectId)){
+            qCritical()<<"分块发布事务夹具准备失败";return 1;}
+        const auto bundleArtifact=revisions->prepareRuntimeBundle(bundleDraft.revisionId,3,bundleChannel.nodeId,0);
+        if(!bundleArtifact){qCritical()<<"分块发布工件生成失败"<<bundleArtifact.error().diagnosticCode;return 1;}
+        powercommscada::project::PublicationTaskCreationRequest bundleRequest;
+        bundleRequest.publicationId=QStringLiteral("bundle-task-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        bundleRequest.projectId=bundleProject.projectId;bundleRequest.revisionId=bundleDraft.revisionId;bundleRequest.nodeId=bundleChannel.nodeId;
+        bundleRequest.sourceRowVersion=3;bundleRequest.artifactRowVersion=1;bundleRequest.activationRequired=true;
+        const auto bundlePending=tasks->createPendingFromStored(bundleRequest,u"user-it");
+        const auto bundleSource=tasks->loadCurrentSource(bundleRequest.publicationId);
+        const auto bundlePreparing=tasks->transition(bundleRequest.publicationId,PublicationStatus::PendingAuthorization,PublicationStatus::Preparing,1);
+        const auto bundlePrepared=tasks->transition(bundleRequest.publicationId,PublicationStatus::Preparing,PublicationStatus::Prepared,2);
+        tasks->rememberScopeAuthorization(bundleRequest.publicationId,scopeCurrent);
+        const auto bundleActivating=tasks->transition(bundleRequest.publicationId,PublicationStatus::Prepared,PublicationStatus::Activating,3);
+        const auto bundleApplied=tasks->transition(bundleRequest.publicationId,PublicationStatus::Activating,PublicationStatus::NodeAppliedPendingCommit,4);
+        const auto bundleWrongRevision=tasks->commitAppliedSingleNode(bundleRequest.publicationId,5,2,soloDraft.revisionId);
+        const auto bundleStale=tasks->commitAppliedSingleNode(bundleRequest.publicationId,5,1,bundleDraft.revisionId);
+        const auto bundleCommitted=tasks->commitAppliedSingleNode(bundleRequest.publicationId,5,2,bundleDraft.revisionId);
+        const auto bundleDuplicate=tasks->commitAppliedSingleNode(bundleRequest.publicationId,5,2,bundleDraft.revisionId);
+        if(!bundlePending||bundlePending.value().artifactFormat!=QStringLiteral("bundle_v1")||!bundleSource||!bundleSource.value().runtimeBundle
+            ||!bundlePreparing||!bundlePrepared||!bundleActivating||!bundleApplied||bundleWrongRevision||bundleStale||!bundleCommitted
+            ||bundleCommitted.value().status!=PublicationStatus::Completed||bundleDuplicate){
+            qCritical()<<"分块发布 SQL 提交或 CAS 失败"<<(bundleCommitted?QStringLiteral("committed"):bundleCommitted.error().diagnosticCode);return 1;}
+        qInfo()<<"Bundle publication repository: source binding, scope authorization, CAS commit and duplicate rejection passed";
+        // A targeted repository run stops here; the complete probe continues
+        // through its unrelated identity and service scenarios by default.
+        if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_BUNDLE_PUBLICATION_ONLY")==1)return 0;
         powercommscada::project::ProjectRevision nextSoloDraft;
         nextSoloDraft.revisionId = QStringLiteral("solo-next-revision-%1")
             .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));

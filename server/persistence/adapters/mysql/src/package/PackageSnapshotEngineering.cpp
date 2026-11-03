@@ -1,3 +1,5 @@
+#include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "PackageSnapshotPrivate.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
@@ -5,6 +7,7 @@
 #include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/NodeRuntimeArtifactPackageCodec.h"
+#include "powercommscada/project/RuntimeBundlePackageCodec.h"
 #include "powercommscada/project/PublicationTaskPackageCodec.h"
 #include "powercommscada/project/ScreenScenePackageCodec.h"
 #include "powercommscada/project/AlarmRulePackageCodec.h"
@@ -16,7 +19,12 @@
 
 namespace powercommscada::persistence::mysql::package_snapshot {
 using namespace project;
+void captureRuntimeBundles(Context &);
 void captureEngineering(Context &c) {
+    c.scan(QStringLiteral("SELECT project_id,operation_id,revision_id,actor_user_id,request_sha256,result_json FROM project_screen_operations ORDER BY project_id,operation_id"),[&](QSqlQuery &q){
+        const auto result=QJsonDocument::fromJson(q.value(5).toByteArray()).object();require(result["projectId"]==q.value(0).toString()&&result["operationId"]==q.value(1).toString()&&result["revisionId"]==q.value(2).toString());
+        c.write(ScreenOperationPackageCodec::descriptor().participantId,ScreenOperationPackageCodec::encode({q.value(3).toString(),q.value(4).toString(),result}));
+    });
     c.scan(QStringLiteral("SELECT project_id,name,project_status,active_revision_id,row_version,created_at,updated_at FROM projects ORDER BY project_id"), [&](QSqlQuery &q) {
         Project p; p.projectId=q.value(0).toString(); p.name=q.value(1).toString(); require(parseProjectStatus(q.value(2).toString(),&p.status));
         p.activeRevisionId=q.value(3).toString(); p.rowVersion=number(q.value(4)); p.createdAtUtc=utc(q.value(5)); p.updatedAtUtc=utc(q.value(6));
@@ -35,6 +43,30 @@ void captureEngineering(Context &c) {
         if(++revisions>10000)fail(QStringLiteral("PACKAGE_SNAPSHOT_REVISION_LIMIT"),DbErrorCode::CapacityExceeded);
         c.result.projects[c.projectIndex.value(r.projectId)].revisions.append({r.revisionId,r.rowVersion,digest(bytes)});
     });
+    c.scan(QStringLiteral("SELECT project_id,task_id,row_version,record_json FROM project_engineering_inspections ORDER BY project_id,task_id"),[&](QSqlQuery &q){
+        EngineeringInspectionTask t;require(decodeEngineeringInspection(q.value(3).toByteArray(),&t));
+        require(t.projectId==q.value(0).toString()&&t.taskId==q.value(1).toString()&&t.rowVersion==number(q.value(2)));
+        c.write(EngineeringInspectionPackageCodec::descriptor().participantId,EngineeringInspectionPackageCodec::encode(t));
+    });
+    c.scan(QStringLiteral("SELECT project_id,task_id,row_version,record_json FROM project_engineering_staging_tasks ORDER BY project_id,task_id"),[&](QSqlQuery &q){
+        EngineeringStagingTask t;require(decodeEngineeringStaging(q.value(3).toByteArray(),&t));
+        require(t.projectId==q.value(0).toString()&&t.taskId==q.value(1).toString()&&t.rowVersion==number(q.value(2)));
+        c.write(EngineeringStagingPackageCodec::descriptor().participantId,EngineeringStagingPackageCodec::encode(t));
+    });
+    // End each bounded result before checking the capture lease. Processing a
+    // large buffered result can otherwise leave the server session idle beyond
+    // wait_timeout, losing the snapshot/retention lock while the sink validates.
+    QString stagingProject=QStringLiteral(""),stagingTask=QStringLiteral("");int stagingSequence=0;
+    while(true){int count=0;
+        c.scanPrepared(QStringLiteral("SELECT project_id,task_id,row_sequence,point_id,point_name,diff_status,record_json FROM project_engineering_staged_rows FORCE INDEX(PRIMARY) WHERE project_id>? OR (project_id=? AND task_id>?) OR (project_id=? AND task_id=? AND row_sequence>?) ORDER BY project_id,task_id,row_sequence LIMIT 500"),
+            {stagingProject,stagingProject,stagingTask,stagingProject,stagingTask,stagingSequence},[&](QSqlQuery &q){
+                const auto row=QJsonDocument::fromJson(q.value(6).toByteArray()).object();require(validateEngineeringStagedRow(row));
+                require(row["projectId"]==q.value(0).toString()&&row["taskId"]==q.value(1).toString()&&row["sequence"].toInt()==q.value(2).toInt()&&row["pointId"]==q.value(3).toString()&&row["name"]==q.value(4).toString()&&row["status"]==q.value(5).toString());
+                stagingProject=q.value(0).toString();stagingTask=q.value(1).toString();stagingSequence=q.value(2).toInt();++count;
+                c.write(EngineeringStagingPackageCodec::rowDescriptor().participantId,EngineeringStagingPackageCodec::encodeRow(row));
+            });
+        if(count<500)break;
+    }
     c.scan(QStringLiteral("SELECT project_revisions_r.project_id,project_channels_c.revision_id,project_channels_c.channel_id,project_channels_c.node_id,project_channels_c.channel_role,project_channels_c.protocol_id,project_channels_c.enabled,project_channels_c.row_version,project_channels_c.created_at,project_channels_c.updated_at,project_channels_c.protocol_config FROM project_channels project_channels_c JOIN project_revisions project_revisions_r ON project_revisions_r.revision_id=project_channels_c.revision_id ORDER BY project_channels_c.revision_id,project_channels_c.channel_id"),[&](QSqlQuery &q){
         Channel r; r.projectId=q.value(0).toString();r.revisionId=q.value(1).toString();r.channelId=q.value(2).toString();r.nodeId=q.value(3).toString();
         require(parseChannelRole(q.value(4).toString(),&r.role));r.protocolId=q.value(5).toString();r.enabled=boolean(q.value(6));r.rowVersion=number(q.value(7));r.createdAtUtc=utc(q.value(8));r.updatedAtUtc=utc(q.value(9));
@@ -48,13 +80,20 @@ void captureEngineering(Context &c) {
         if(!q.value(11).isNull()){SinglePointStateSemantics mapping;require(decodeSinglePointStateSemantics(q.value(11).toByteArray(),&mapping));p.stateSemantics=mapping;}
         c.write(LogicalPointPackageCodec::descriptor().participantId,LogicalPointPackageCodec::encode(p,PackageCoverage::FullBackup),p.projectId,true);
     });
+    captureRuntimeBundles(c);
     c.scan(QStringLiteral("SELECT project_revisions_r.project_id,project_node_runtime_artifacts_a.revision_id,project_node_runtime_artifacts_a.node_id,project_node_runtime_artifacts_a.source_row_version,project_node_runtime_artifacts_a.model_json,project_node_runtime_artifacts_a.model_sha256,project_node_runtime_artifacts_a.row_version,project_node_runtime_artifacts_a.created_at,project_node_runtime_artifacts_a.updated_at FROM project_node_runtime_artifacts project_node_runtime_artifacts_a JOIN project_revisions project_revisions_r ON project_revisions_r.revision_id=project_node_runtime_artifacts_a.revision_id ORDER BY project_node_runtime_artifacts_a.revision_id,project_node_runtime_artifacts_a.node_id"),[&](QSqlQuery &q){
         NodeRuntimeArtifact r{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),number(q.value(3)),q.value(4).toByteArray(),q.value(5).toByteArray(),number(q.value(6)),utc(q.value(7)),utc(q.value(8))};
         c.write(NodeRuntimeArtifactPackageCodec::descriptor().participantId,NodeRuntimeArtifactPackageCodec::encode(r),r.projectId,true);
     });
-    c.scan(QStringLiteral("SELECT publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at FROM project_publication_tasks ORDER BY publication_id"),[&](QSqlQuery &q){
+    c.scan(QStringLiteral("SELECT t.publication_id,t.project_id,t.revision_id,t.node_id,t.initiated_by,t.expected_actual_revision,t.source_row_version,t.artifact_row_version,t.model_sha256,t.activation_required,t.task_status,t.row_version,t.created_at,t.updated_at,t.artifact_format,b.publication_id FROM project_publication_tasks t LEFT JOIN project_publication_bundle_bindings b ON b.publication_id=t.publication_id ORDER BY t.publication_id"),[&](QSqlQuery &q){
         PublicationTask r;r.publicationId=q.value(0).toString();r.projectId=q.value(1).toString();r.revisionId=q.value(2).toString();r.nodeId=q.value(3).toString();r.initiatedBy=q.value(4).toString();r.expectedActualRevision=q.value(5).toString();r.sourceRowVersion=number(q.value(6));r.artifactRowVersion=number(q.value(7));r.modelSha256=q.value(8).toByteArray();r.activationRequired=boolean(q.value(9));require(parsePublicationTaskStatus(q.value(10).toString(),&r.status));r.rowVersion=number(q.value(11));r.createdAtUtc=utc(q.value(12));r.updatedAtUtc=utc(q.value(13));
+        r.artifactFormat=q.value(14).toString();require((r.artifactFormat==QStringLiteral("bundle_v1"))==!q.value(15).isNull(),QStringLiteral("PACKAGE_PUBLICATION_BUNDLE_BINDING_MISSING"));
         c.write(PublicationTaskPackageCodec::descriptor().participantId,PublicationTaskPackageCodec::encode(r));
+    });
+    c.scan(QStringLiteral("SELECT b.publication_id,t.project_id,t.revision_id,t.node_id,b.manifest_sha256,b.plan_sha256,t.model_sha256 FROM project_publication_bundle_bindings b JOIN project_publication_tasks t ON t.publication_id=b.publication_id ORDER BY b.publication_id"),[&](QSqlQuery &q){
+        PublicationBundleBindingRecord b{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString(),q.value(4).toByteArray(),q.value(5).toByteArray()};
+        require(b.manifestSha256==q.value(6).toByteArray(),QStringLiteral("PACKAGE_PUBLICATION_BUNDLE_BINDING_MISMATCH"));
+        c.write(RuntimeBundlePackageCodec::bindingDescriptor().participantId,RuntimeBundlePackageCodec::encodeBinding(b));
     });
     c.scan(QStringLiteral("SELECT project_revisions_r.project_id,project_screen_scenes_s.revision_id,project_screen_scenes_s.screen_id,project_screen_scenes_s.row_version,project_screen_scenes_s.scene_json FROM project_screen_scenes project_screen_scenes_s JOIN project_revisions project_revisions_r ON project_revisions_r.revision_id=project_screen_scenes_s.revision_id ORDER BY project_screen_scenes_s.revision_id,project_screen_scenes_s.screen_id"),[&](QSqlQuery &q){
         screens::ScreenSceneRecord r{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),number(q.value(3)),q.value(4).toByteArray()};

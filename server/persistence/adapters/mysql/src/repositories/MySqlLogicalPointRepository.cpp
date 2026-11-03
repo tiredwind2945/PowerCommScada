@@ -19,6 +19,7 @@
 #include <QSet>
 #include <QTimeZone>
 #include <QUuid>
+#include <limits>
 
 namespace powercommscada::persistence::mysql {
 namespace {
@@ -479,6 +480,80 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     return finishWrite(point.revisionId, point.pointId);
 }
 
+DbResult<quint64> MySqlLogicalPointRepository::createBatchInDraft(
+    const QVector<project::LogicalPoint> &candidates, quint64 expectedRevisionRowVersion)
+{
+    using Result = DbResult<quint64>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (candidates.isEmpty() || candidates.size() > 500 || !expectedRevisionRowVersion
+        || expectedRevisionRowVersion == std::numeric_limits<quint64>::max())
+        return Result::failure(error(DbErrorCode::InvalidData, "草稿点批次参数无效", "POINT_BATCH_INPUT_INVALID"));
+    auto points = candidates;
+    QSet<QString> ids, bindingIds, inputChecks;
+    project::LogicalPoint channelChecks = points.first(); channelChecks.iec104Inputs.clear();
+    QVector<QByteArray> inputs, policies, semantics;
+    qsizetype bytes = 0;
+    for (auto &point : points) {
+        point.name = point.name.trimmed(); point.unit = point.unit.trimmed();
+        if (point.unit.isNull()) point.unit = QStringLiteral("");
+        point.rowVersion = 1; point.createdAtUtc = {}; point.updatedAtUtc = {};
+        if (point.projectId != points.first().projectId || point.revisionId != points.first().revisionId
+            || !project::validateLogicalPoint(point) || ids.contains(point.pointId))
+            return Result::failure(error(DbErrorCode::InvalidData, "草稿点批次定义无效", "POINT_BATCH_DEFINITION_INVALID"));
+        ids.insert(point.pointId);
+        for (const auto &binding : point.iec104Inputs) {
+            if (bindingIds.contains(binding.bindingId))
+                return Result::failure(error(DbErrorCode::InvalidData, "草稿点批次绑定重复", "POINT_BATCH_BINDING_DUPLICATE"));
+            bindingIds.insert(binding.bindingId);
+            const auto key = binding.channelId + '/' + QString::number(binding.typeId) + '/' + QString::number(binding.enabled);
+            if (!inputChecks.contains(key)) { inputChecks.insert(key); channelChecks.iec104Inputs.append(binding); }
+        }
+        inputs.append(project::encodeIec104InputBindings(point.iec104Inputs));
+        policies.append(point.historyPolicy ? project::encodeHistoryRecordPolicy(*point.historyPolicy) : QByteArray{});
+        semantics.append(point.stateSemantics ? project::encodeSinglePointStateSemantics(*point.stateSemantics) : QByteArray{});
+        bytes += inputs.last().size() + policies.last().size() + semantics.last().size()
+            + point.name.toUtf8().size() + point.unit.toUtf8().size() + 512;
+        if (bytes > 8 * 1024 * 1024)
+            return Result::failure(error(DbErrorCode::CapacityExceeded, "草稿点批次字节超限", "POINT_BATCH_BYTE_LIMIT"));
+    }
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError("无法开始点批次事务", m_impl->database.lastError(), "POINT_BATCH_BEGIN_FAILED"));
+    const auto fail = [&](DbError failure) -> Result { m_impl->database.rollback(); return Result::failure(std::move(failure)); };
+    const auto locked = lockDraft(points.first(), expectedRevisionRowVersion);
+    if (!locked) return fail(locked.error());
+    const auto checked = validateInputChannels(channelChecks);
+    if (!checked) return fail(checked.error());
+    QStringList rows;
+    for (qsizetype i = 0; i < points.size(); ++i)
+        rows.append("(?, ?, ?, ?, ?, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?)");
+    QSqlQuery insert(m_impl->database);
+    insert.prepare(QStringLiteral("INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
+        "unit, row_version, created_at, updated_at, iec104_inputs, history_policy, state_semantics) VALUES ") + rows.join(','));
+    for (qsizetype i = 0; i < points.size(); ++i) {
+        const auto &point = points[i];
+        insert.addBindValue(point.revisionId); insert.addBindValue(point.pointId);
+        insert.addBindValue(project::logicalPointTypeName(point.type));
+        insert.addBindValue(point.name); insert.addBindValue(point.unit);
+        insert.addBindValue(QString::fromUtf8(inputs[i]));
+        insert.addBindValue(point.historyPolicy ? QVariant(QString::fromUtf8(policies[i])) : QVariant{});
+        insert.addBindValue(point.stateSemantics ? QVariant(QString::fromUtf8(semantics[i])) : QVariant{});
+    }
+    if (!insert.exec()) return fail(sqlError("无法保存草稿点批次", insert.lastError(), "POINT_BATCH_INSERT_FAILED"));
+    if (insert.numRowsAffected() != points.size())
+        return fail(error(DbErrorCode::Internal, "草稿点批次写入不完整", "POINT_BATCH_INSERT_COUNT"));
+    insert.finish();
+    const auto bumped = bumpRevision(points.first().revisionId, expectedRevisionRowVersion);
+    if (!bumped) return fail(bumped.error());
+    if (!m_impl->database.commit()) {
+        const auto source = m_impl->database.lastError();
+        if (source.type() != QSqlError::ConnectionError) return fail(sqlError("无法提交草稿点批次", source, "POINT_BATCH_COMMIT_FAILED"));
+        return Result::failure(error(DbErrorCode::CommitResultUnknown,
+            "草稿点批次提交结果未知，须按原修订及点ID核查", "POINT_BATCH_COMMIT_UNKNOWN"));
+    }
+    return Result::success(expectedRevisionRowVersion + 1);
+}
+
 DbResult<std::optional<project::LogicalPoint>> MySqlLogicalPointRepository::find(
     QStringView revisionId, QStringView pointId)
 {
@@ -657,6 +732,9 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
                 QStringLiteral("草稿画面引用记录无效"), QStringLiteral("DRAFT_SCREEN_REFERENCE_INVALID")));
         }
         for (const auto &reference : screens::screenPointReferences(scene)) {
+            if(reference.pointId==point.pointId&&!screens::validateCollectorPointType(scene,point.pointId,reference.nodeId,project::logicalPointTypeName(point.type))){
+                m_impl->database.rollback();return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,QStringLiteral("逻辑点类型与集电画面绑定不符，请先调整画面"),QStringLiteral("DRAFT_POINT_SCREEN_TYPE_CONFLICT")));
+            }
             if (reference.pointId == point.pointId && !candidateNodes.contains(reference.nodeId)) {
                 m_impl->database.rollback();
                 return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::Conflict,

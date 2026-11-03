@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <algorithm>
 #include <limits>
 
 using namespace powercommscada;
@@ -64,6 +65,7 @@ class PointDiagnosticsTest final : public QObject {
     Q_OBJECT
 private slots:
     void currentMetadataPreservesIdentityQualityAndIndependentTimes();
+    void partitionedProjectionUsesOnlyRequestedPartition();
     void sourceTimeAbsenceIsNotFilledWithReceiveTime();
     void unavailableAmbiguousDisabledAndUnpublishedNeverInventAnObservation();
     void offlineAndSynchronizationAreSeparateFromProviderFailure();
@@ -74,6 +76,31 @@ private slots:
     void invalidRuntimeMetadata_data();
     void invalidRuntimeMetadata();
 };
+
+void PointDiagnosticsTest::partitionedProjectionUsesOnlyRequestedPartition()
+{
+    using namespace PowerComm::ForwardWire;
+    const auto plan = buildRuntimePartitionPlan("project-1", "revision-1", "node-1", 1,
+        {{"point-1", "binding-1", "channel-1"}, {"point-other", "binding-2", "channel-2"}});
+    QVERIFY(plan);
+    auto store = std::make_shared<realtime::PartitionedPointStore>(*plan);
+    QVERIFY(store->openSession("instance-1", 9));
+    const auto partition = std::find_if(plan->partitions.cbegin(), plan->partitions.cend(),
+        [](const auto &candidate) { return candidate.channelId == "channel-1"; });
+    QVERIFY(partition != plan->partitions.cend());
+    auto value = snapshot(); value->points.remove("point-other");
+    const auto cursor = *store->cursor(partition->partitionId);
+    QVERIFY(store->installSnapshot(cursor, *value));
+    QVERIFY(store->completeSynchronization(cursor, {value->identity.streamId, value->snapshotId, value->nextSequence}));
+    auto runtime = observation(); runtime.partitionedStore = store;
+    auto result = query(configuration(), runtime);
+    QVERIFY(result.succeeded()); QCOMPARE(result.report->availability, PointDiagnosticAvailability::Current);
+    QVERIFY(result.report->runtime->snapshot->point);
+    QVERIFY(store->resynchronize(cursor));
+    result = query(configuration(), runtime);
+    QVERIFY(result.succeeded()); QCOMPARE(result.report->availability, PointDiagnosticAvailability::Stale);
+    QVERIFY(result.report->issues.contains("stale_observation"));
+}
 
 void PointDiagnosticsTest::currentMetadataPreservesIdentityQualityAndIndependentTimes()
 {

@@ -1,3 +1,4 @@
+import {validateCollector} from './collector.mjs';
 import {validateCadBackground} from './cad-background.mjs';
 import {stationSymbols, stationSymbolMap} from './station/catalog.mjs';
 import {stateMeanings, statusRoleKeys} from './state-config.mjs';
@@ -209,7 +210,7 @@ export function validateScene(scene) {
   };
   const text = (value, max, path, min = 0) => { if (!isText(value, max, min)) error(path, `文字长度必须在 ${min}～${max} 内`); };
   const color = (value, path, none = false) => { if (!isColor(value, none)) error(path, '颜色必须是 #RRGGBB' + (none ? ' 或 none' : '')); };
-  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates', 'navigation', 'cadBackground'], '场景')) return errors;
+  if (!fields(scene, ['schemaVersion', 'projectId', 'screenId', 'name', 'width', 'height', 'background', 'gridSize', 'elements', 'resources'], ['componentTemplates', 'navigation', 'cadBackground', 'collector'], '场景')) return errors;
   if(own(scene,'cadBackground')) for(const message of validateCadBackground(scene.cadBackground))error('cadBackground',message);
   if (scene.schemaVersion !== 1) error('schemaVersion', '仅支持版本 1');
   checkId(scene.projectId, 'projectId'); checkId(scene.screenId, 'screenId'); text(scene.name, 128, 'name', 1);
@@ -349,7 +350,8 @@ export function validateScene(scene) {
         validateBinding(binding, `${path}.statusBindings.${role}`, true);
     }
   }
-  if (Array.isArray(scene.elements) && collectBindings(scene).length > 32) error('elements', '整幅画面最多绑定 32 个不同来源点');
+  for (const message of validateCollector(scene)) error('collector', message);
+  if (Array.isArray(scene.elements) && collectBindings(scene).length > (scene.collector ? 1280 : 32)) error('elements', scene.collector ? '集电画面全部绑定超过1280点' : '整幅画面最多绑定 32 个不同来源点');
   if (own(scene, 'navigation') && fields(scene.navigation, ['placement', 'groupId'], [], 'navigation')) {
     if (scene.navigation.placement !== 'bottom') error('navigation.placement', '仅支持 bottom');
     checkId(scene.navigation.groupId, 'navigation.groupId');
@@ -596,6 +598,13 @@ function valueText(value, decimals) {
   return {key: '', text: '—', valid: false};
 }
 
+// 0/1 are explicit single-point mapping aliases; enumeration codes remain literal.
+export function mappedDiscreteState(binding, value) {
+  const key = value?.kind === 'enumeration' ? value.code : String(value?.value);
+  const alias = value?.kind === 'singlePoint' && typeof value.value === 'boolean' ? (value.value ? '1' : '0') : null;
+  const matches = binding.states?.filter(state => state.value === key || alias !== null && state.value === alias) || [];
+  return matches.length === 1 ? matches[0] : undefined;
+}
 export function displayState(element, pointState, confirmed = true) {
   const binding = element.binding;
   const base = {text: element.text, color: element.stroke, status: 'static', quality: null, sourceTime: null, receivedTime: null};
@@ -612,7 +621,7 @@ export function displayState(element, pointState, confirmed = true) {
   else if (quality.substituted) status = 'substituted';
   else if (quality.validity === 'suspect') status = 'suspect';
   else if (point.value.kind === 'doublePoint' && ['intermediate', 'indeterminate'].includes(value.key)) status = value.key;
-  const mapped = binding.states?.find(state => state.value === value.key);
+  const mapped = ['singlePoint','doublePoint','enumeration'].includes(point?.value?.kind) ? mappedDiscreteState(binding, point.value) : binding.states?.find(state => state.value === value.key);
   const genericEquipment = (stationSymbolMap.has(element.kind) && !stationSymbolMap.get(element.kind).contact) || monitoringSymbolMap.has(element.kind) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !isometricSymbolMap.get(element.kind)?.contact && !['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch', 'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(element.kind));
   let color = mapped?.color ?? element.stroke;
@@ -620,7 +629,8 @@ export function displayState(element, pointState, confirmed = true) {
     : ['false', 'off', '0'].includes(value.key) ? '#16a34a' : '#64748b';
   if (status !== 'current') color = '#64748b';
   const plainText = genericEquipment && ['singlePoint', 'doublePoint'].includes(point?.value?.kind) && ['true', 'false', 'on', 'off'].includes(value.key) ? value.key : value.text;
-  const text = mapped?.label ?? plainText;
+  const text = binding.property === 'value' && point?.value?.kind === 'singlePoint' && value.valid
+    ? (point.value.value ? '1' : '0') : mapped?.label ?? plainText;
   return {text: binding.property === 'value' && binding.unit && value.valid ? `${text} ${binding.unit}` : text,
     color, status, quality, sourceTime: point?.sourceTime ?? null, receivedTime: point?.receivedTime ?? null};
 }

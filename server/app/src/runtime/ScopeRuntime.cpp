@@ -75,7 +75,7 @@ bool ScopeRuntime::start(QString *error){
     m_pool.start([this,promise]{promise->addResult(load());promise->finish();});
     future.waitForFinished();const auto loaded=future.result();
     if(!loaded.ok||!m_leaseProof||!m_leaseProof->usable()){if(error)*error=QStringLiteral("可信范围目录或独占运行租约初始化失败，拒绝开放运行读取");stop();return false;}
-    QMutexLocker lock(&m_mutex);m_views=loaded.views;m_leaseTimer.start();return true;
+    QMutexLocker lock(&m_mutex);m_views=loaded.views;m_lastLoadOk=true;m_leaseTimer.start();return true;
 }
 void ScopeRuntime::stop(){
     m_leaseTimer.stop();
@@ -83,7 +83,7 @@ void ScopeRuntime::stop(){
     m_pool.waitForDone();
     // Completed watchers must not reopen an earlier generation after restart.
     for(auto *watcher:findChildren<QFutureWatcherBase*>())delete watcher;
-    QMutexLocker lock(&m_mutex);m_loading=false;m_reloadRequested=false;
+    QMutexLocker lock(&m_mutex);m_loading=false;m_reloadRequested=false;m_lastLoadOk=false;
 }
 void ScopeRuntime::allowStartup(){QMutexLocker lock(&m_mutex);m_startup=false;for(auto &view:m_views)view.open=bool(view.index)&&view.graph.graphVersion>0&&!m_stopping&&!m_mutations&&view.pendingPublicationId.isEmpty()&&!m_publicationClosed.contains(view.graph.projectId);}
 void ScopeRuntime::closeProject(QStringView project){
@@ -101,6 +101,7 @@ void ScopeRuntime::reload(QString project,bool bindingsReady,QString expectedRev
         {QMutexLocker lock(&m_mutex);m_loading=false;if(m_stopping)return;
             again=m_reloadRequested;m_reloadRequested=false;
             if(ticket!=m_loadGeneration){if(again)QMetaObject::invokeMethod(this,[this]{reload();},Qt::QueuedConnection);return;}
+            m_lastLoadOk=loaded.ok;
             if(loaded.ok){
                 for(auto it=m_bindingReady.begin();it!=m_bindingReady.end();){
                     if(loaded.views.contains(it.key())&&loaded.views[it.key()].graph.revisionId==it.value()&&loaded.views[it.key()].pendingPublicationId.isEmpty()){
@@ -167,6 +168,51 @@ transport::OutboundGuard ScopeRuntime::guard(quint64 ticket,QString project,bool
         enqueue();return true;
     };
 }
+transport::OutboundGuard ScopeRuntime::guardRevision(QStringView project,QStringView revision)const{
+    QMutexLocker lock(&m_mutex);
+    const auto stamp=currentStamp(project);
+    if(!stamp||stamp->revisionId!=revision||!m_leaseProof||!m_leaseProof->usable())return {};
+    const auto ticket=m_generation;
+    const auto epoch=m_leaseProof->stamp();
+    auto self=shared_from_this();
+    return [self,stamp=*stamp,ticket,epoch](const std::function<void()> &enqueue){
+        QMutexLocker lock(&self->m_mutex);
+        if(self->m_stopping||self->m_leaseFailed||!self->m_leaseProof
+            ||!self->m_leaseProof->usable(epoch)||self->m_mutations||ticket!=self->m_generation
+            ||!self->stillCurrent(stamp))return false;
+        enqueue();return true;
+    };
+}
+transport::OutboundGuard ScopeRuntime::guardPendingPublicationScopeForTests(
+    const ScopeGraphStamp &baseline,QStringView publication)const{
+    QMutexLocker lock(&m_mutex);
+    const auto id=publication.toString();
+    const auto matches=[&](const ScopeRuntime &runtime){
+        const auto view=runtime.m_views.constFind(baseline.projectId);
+        return !baseline.projectId.isEmpty()&&!id.isEmpty()&&!runtime.m_stopping&&!runtime.m_startup
+            &&!runtime.m_loading&&runtime.m_lastLoadOk&&!runtime.m_mutations&&!runtime.m_leaseFailed
+            &&runtime.m_publicationClosed.contains(baseline.projectId)&&view!=runtime.m_views.cend()
+            &&!view->open&&view->pendingPublicationId==id
+            &&view->graph.projectId==baseline.projectId&&view->graph.revisionId==baseline.revisionId
+            &&view->graph.graphVersion==baseline.graphVersion&&view->graph.iamVersion==baseline.iamVersion;
+    };
+    if(!matches(*this)||!m_leaseProof||!m_leaseProof->usable())return {};
+    const auto ticket=m_generation,loadTicket=m_loadGeneration;
+    const auto epoch=m_leaseProof->stamp();
+    auto self=shared_from_this();
+    return [self,baseline,id,ticket,loadTicket,epoch](const std::function<void()> &enqueue){
+        QMutexLocker lock(&self->m_mutex);
+        const auto view=self->m_views.constFind(baseline.projectId);
+        if(self->m_stopping||self->m_startup||self->m_loading||!self->m_lastLoadOk||self->m_mutations
+            ||self->m_leaseFailed||!self->m_leaseProof||!self->m_leaseProof->usable(epoch)
+            ||ticket!=self->m_generation||loadTicket!=self->m_loadGeneration
+            ||!self->m_publicationClosed.contains(baseline.projectId)||view==self->m_views.cend()
+            ||view->open||view->pendingPublicationId!=id||view->graph.projectId!=baseline.projectId
+            ||view->graph.revisionId!=baseline.revisionId||view->graph.graphVersion!=baseline.graphVersion
+            ||view->graph.iamVersion!=baseline.iamVersion)return false;
+        enqueue();return true;
+    };
+}
 ScopeReadAccess ScopeRuntime::readAccess(){
     auto self=shared_from_this();return {self,[self](const identity::CurrentSessionResult &session,const QVector<ScopeGraphStamp> &stamps){
         QMutexLocker lock(&self->m_mutex);const auto ticket=self->m_generation;const auto epoch=self->m_leaseProof?self->m_leaseProof->stamp():0;
@@ -199,7 +245,7 @@ bool requiresOpen(const QString &path){
     if(path=="/api/v1/control/targets"||path=="/api/v1/control/target-operations")return false;
     if(path.contains("/scope-")||path.contains("/point-assignments")||path.endsWith("/operations"))return false;
     return path.contains("/realtime/")||path.contains("/history/")||path.contains("/runtime/catalog/")
-        ||path.contains("/control/")||path=="/api/v1/screens/published"||path=="/api/v1/equipment/published";
+        ||path.contains("/control/")||(path=="/api/v1/screens/published"||path=="/api/v1/screens/subscribe")||path=="/api/v1/equipment/published";
 }
 class GuardedTransport final:public transport::IHttpTransport {
 public:

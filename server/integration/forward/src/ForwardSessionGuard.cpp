@@ -47,7 +47,7 @@ bool validWelcome(const ForwardWelcome &welcome)
 
 const QSet<QString> &knownOptionalForwardCapabilities()
 {
-    static const QSet<QString> names{QStringLiteral("recoveryObservationTransportV2"),QStringLiteral("recoveryObservationsV2"),QStringLiteral("derivedPointInputV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("recoveryObservationBoundariesV1"),QStringLiteral("recoveryObservationsV1"),QStringLiteral("iec61850ResourcesV1"),
+    static const QSet<QString> names{QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("recoveryObservationTransportV2"),QStringLiteral("recoveryObservationsV2"),QStringLiteral("derivedPointInputV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("recoveryObservationBoundariesV1"),QStringLiteral("recoveryObservationsV1"),QStringLiteral("iec61850ResourcesV1"),
         QStringLiteral("iec61850DataV1"), QStringLiteral("alarmRecoveryAnchorV1"),
         QStringLiteral("controlSimulationV1"), QStringLiteral("controlAutomaticSimulationV1"), QStringLiteral("controlContextV1"),QStringLiteral("controlProtocolV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1"),QStringLiteral("controlAutomaticProtocolV1"),QStringLiteral("controlProtocolJournalQueryV1"),QStringLiteral("controlProtocolReleaseV1"), QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1")};
     return names;

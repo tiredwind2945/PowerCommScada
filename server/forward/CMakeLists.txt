@@ -94,10 +94,16 @@ powercomm_forward_library(powercommforwarder_runtime
 )
 target_link_libraries(powercommforwarder_runtime PUBLIC
     powercommforwarder_storage powercommforwarder_configuration
-    Qt6::Core Qt6::Network PowerComm::App PowerComm::Udp
+    Qt6::Core Qt6::Network PowerComm::App PowerComm::Udp powercomm_forwardmodel
 )
 
 powercomm_forward_library(powercommforwarder_scada
+    integration/scada/partitionedpointsender.cpp
+    integration/scada/partitionedpointsender.h
+    integration/scada/partitionedpointjournal.cpp
+    integration/scada/runtimebundlestore.cpp
+    integration/scada/runtimebundlestore.h
+    integration/scada/partitionedpointjournal.h
     integration/scada/protocolcontrolexecutor.cpp
     integration/scada/protocolcontrolexecutor.h
     integration/scada/managedeventsender.cpp

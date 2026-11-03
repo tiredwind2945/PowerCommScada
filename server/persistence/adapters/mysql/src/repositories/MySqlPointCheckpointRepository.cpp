@@ -4,6 +4,8 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
 #include <QRegularExpression>
+#include <QCryptographicHash>
+#include <limits>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -211,6 +213,76 @@ DbResult<void> MySqlPointCheckpointRepository::replace(
             source, QStringLiteral("POINT_CHECKPOINT_COMMIT_FAILED")));
     }
     return Result::success();
+}
+
+DbResult<std::optional<realtime::PartitionCheckpointRecord>>
+MySqlPointCheckpointRepository::loadPartition(QStringView project, QStringView revision,
+    QStringView node, QStringView partition)
+{
+    using R = DbResult<std::optional<realtime::PartitionCheckpointRecord>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-partition-checkpoint"));
+    if (!thread) return R::failure(thread.error());
+    if (!validId(project) || !validId(revision) || !validId(node) || !validId(partition))
+        return R::failure(error(DbErrorCode::InvalidData, "分区检查点标识无效", "PARTITION_CHECKPOINT_KEY"));
+    QSqlQuery q(m_impl->database);
+    q.prepare("SELECT plan_sha256,checkpoint_id,row_version,"
+        "CASE WHEN OCTET_LENGTH(record_bytes)<=8388608 THEN record_bytes ELSE NULL END,record_sha256 "
+        "FROM realtime_partition_checkpoints WHERE project_id=? AND config_revision=? AND node_id=? AND partition_id=?");
+    for (const auto v : {project, revision, node, partition}) q.addBindValue(v.toString());
+    if (!q.exec()) return R::failure(sqlError("读取分区检查点失败", q.lastError(), "PARTITION_CHECKPOINT_READ"));
+    if (!q.next()) return R::success(std::nullopt);
+    realtime::PartitionCheckpointRecord r;
+    const auto bytes = q.value(3).toByteArray();
+    if (QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex() != q.value(4).toByteArray()
+        || !realtime::decodePartitionCheckpointRecord(bytes,&r)
+        || r.value.planSha256 != q.value(0).toByteArray() || r.value.checkpoint.checkpointId != q.value(1).toString()
+        || r.rowVersion != q.value(2).toULongLong() || r.value.checkpoint.projectId != project
+        || r.value.checkpoint.configRevision != revision || r.value.checkpoint.nodeId != node || r.value.partitionId != partition)
+        return R::failure(error(DbErrorCode::InvalidData,"分区检查点损坏","PARTITION_CHECKPOINT_CORRUPT"));
+    return R::success(std::move(r));
+}
+
+DbResult<void> MySqlPointCheckpointRepository::replacePartition(
+    const realtime::PartitionCheckpointRecord &r, quint64 expected)
+{
+    using R = DbResult<void>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-partition-checkpoint"));
+    if (!thread) return R::failure(thread.error());
+    const auto bytes = realtime::encodePartitionCheckpointRecord(r);
+    if (bytes.isEmpty() || expected == std::numeric_limits<quint64>::max() || r.rowVersion != expected + 1)
+        return R::failure(error(DbErrorCode::InvalidData,"分区检查点版本无效","PARTITION_CHECKPOINT_VERSION"));
+    if (!m_impl->database.transaction()) return R::failure(sqlError("检查点事务失败",m_impl->database.lastError(),"PARTITION_CHECKPOINT_BEGIN"));
+    const auto fail = [&](DbError e) { m_impl->database.rollback(); return R::failure(std::move(e)); };
+    const auto &p = r.value; const auto &c = p.checkpoint;
+    // Only a published revision owned by this project may hold restart caches.
+    QSqlQuery revision(m_impl->database);
+    revision.prepare("SELECT project_id,revision_status FROM project_revisions WHERE revision_id=? FOR SHARE");
+    revision.addBindValue(c.configRevision);
+    if (!revision.exec()) return fail(sqlError("检查点修订查询失败",revision.lastError(),"PARTITION_CHECKPOINT_REVISION_READ"));
+    if (!revision.next() || revision.value(0).toString()!=c.projectId || revision.value(1).toString()!="published")
+        return fail(error(DbErrorCode::Conflict,"检查点修订尚未发布","PARTITION_CHECKPOINT_REVISION"));
+    revision.finish();
+    QSqlQuery q(m_impl->database);
+    q.prepare(expected
+        ? "UPDATE realtime_partition_checkpoints SET checkpoint_id=?,row_version=?,record_bytes=?,record_sha256=?,updated_at=UTC_TIMESTAMP(6) WHERE project_id=? AND config_revision=? AND node_id=? AND partition_id=? AND plan_sha256=? AND row_version=?"
+        : "INSERT INTO realtime_partition_checkpoints(checkpoint_id,row_version,record_bytes,record_sha256,project_id,config_revision,node_id,partition_id,plan_sha256,updated_at) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))");
+    q.addBindValue(c.checkpointId); q.addBindValue(QString::number(r.rowVersion)); q.addBindValue(bytes);
+    q.addBindValue(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+    for (const auto &v : {c.projectId,c.configRevision,c.nodeId,p.partitionId}) q.addBindValue(v);
+    q.addBindValue(p.planSha256);
+    if (expected) q.addBindValue(QString::number(expected));
+    if (!q.exec()) return fail(sqlError("分区检查点保存失败",q.lastError(),"PARTITION_CHECKPOINT_WRITE"));
+    if (q.numRowsAffected()!=1) return fail(error(DbErrorCode::Conflict,"分区检查点已变化","PARTITION_CHECKPOINT_CAS"));
+    q.finish();
+    if (!m_impl->database.commit()) {
+        // A lost COMMIT response is not always classified as ConnectionError
+        // by QMYSQL. Retire this connection and resolve on the original key
+        // using a fresh repository rather than issuing another write here.
+        m_impl->database.close();
+        return R::failure(error(DbErrorCode::CommitResultUnknown,
+            "分区检查点提交未知，须按原键查证","PARTITION_CHECKPOINT_COMMIT_UNKNOWN"));
+    }
+    return R::success();
 }
 
 }  // namespace powercommscada::persistence::mysql

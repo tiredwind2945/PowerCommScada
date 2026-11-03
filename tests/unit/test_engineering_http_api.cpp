@@ -1,3 +1,5 @@
+#include "../support/central_engineering_input.h"
+#include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/identity/Session.h"
@@ -7,6 +9,7 @@
 #include <QTest>
 #include <QThread>
 #include <atomic>
+#include <algorithm>
 using powercommscada::business::auxiliary::planAuxiliaryStructure;
 using namespace powercommscada;
 using namespace project;
@@ -20,8 +23,10 @@ identity::RoleBinding binding(QStringList actions,identity::ScopeType scope=iden
 }
 struct State {
     QMutex mutex;identity::UserAccount user;identity::AuthorizationSnapshot authorization;identity::IssuedSession session;
+    QMap<QString,EngineeringInspectionTask> inspections;
+    QMap<QString,EngineeringStagingTask> stagingTasks;
     EngineeringSnapshot snapshot;QMap<QString,EngineeringOperationRecord> operations;
-    std::atomic<int> factories{0},writes{0};bool revokeOnRead=false,revokeBeforeCommit=false,wrongThread=false;
+    std::atomic<int> factories{0},writes{0},snapshotReads{0},inputReads{0},pageReads{0};bool revokeOnRead=false,revokeBeforeCommit=false,wrongThread=false,generationBlocked=false;
     QThread *mainThread=QThread::currentThread();
 };
 std::shared_ptr<State> initial() {
@@ -57,10 +62,72 @@ class Backend:public IEngineeringSetupRepository {
 public:
     explicit Backend(std::shared_ptr<State> state):s(std::move(state)),thread(QThread::currentThread()){++s->factories;if(thread==s->mainThread)s->wrongThread=true;}
     ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
-    persistence::DbResult<EngineeringSnapshot> snapshot(QStringView,QStringView)override{QMutexLocker lock(&s->mutex);auto result=s->snapshot;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);}
+    persistence::DbResult<EngineeringSnapshot> snapshot(QStringView,QStringView)override{QMutexLocker lock(&s->mutex);++s->snapshotReads;auto result=s->snapshot;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);}
+    persistence::DbResult<EngineeringInputState> inputState(QStringView,QStringView)override{
+        QMutexLocker lock(&s->mutex);++s->inputReads;
+        EngineeringInputState result=s->snapshot;
+        result.channelCount=s->snapshot.channels.size();result.pointCount=s->snapshot.points.size();result.screenCount=s->snapshot.screens.size();
+        if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);
+    }
+    persistence::DbResult<PublishedConfigurationPage> publishedPage(QStringView,QStringView,const PublishedConfigurationQuery &q)override{
+        QMutexLocker lock(&s->mutex);++s->pageReads;
+        PublishedConfigurationPage page;page.project=s->snapshot.project;page.revision=s->snapshot.revision;
+        page.channels=s->snapshot.channels;page.directory=s->snapshot.directory;page.pointCount=s->snapshot.points.size();
+        for(const auto &p:s->snapshot.points){
+            if(p.pointId<=q.afterPointId)continue;
+            if(!q.channelId.isEmpty()&&std::none_of(p.iec104Inputs.cbegin(),p.iec104Inputs.cend(),[&](const auto &input){return input.channelId==q.channelId;}))continue;
+            if(!q.text.isEmpty()&&!p.name.contains(q.text,Qt::CaseInsensitive)&&!p.pointId.contains(q.text,Qt::CaseInsensitive))continue;
+            if(page.points.size()==q.limit){page.nextAfterPointId=page.points.last().pointId;break;}
+            page.points.append(p);
+        }
+        if(s->revokeOnRead)s->authorization.bindings.clear();return okay(page);
+    }
+    persistence::DbResult<std::optional<EngineeringStagingTask>> staging(QStringView,QStringView id)override{QMutexLocker lock(&s->mutex);auto t=s->stagingTasks.contains(id.toString())?std::optional{s->stagingTasks[id.toString()]}:std::nullopt;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(t);}
+    persistence::DbResult<EngineeringStagingTask> startStaging(QStringView p,QStringView inspection,const EngineeringWriteContext &c)override{
+        if(!c.authorize())return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);
+        EngineeringStagingTask t;t.projectId=p.toString();t.revisionId="draft-1";t.taskId=c.operationId;t.inspectionId=inspection.toString();t.actorUserId=c.actorUserId;t.setupRowVersion=t.revisionRowVersion=1;t.inputSha256=QString(64,'a');t.createdAt=t.updatedAt=QDateTime::currentDateTimeUtc();for(const auto *k:{"added","modified","unchanged","conflict","source_removed"})t.counts[k]=0;
+        QMutexLocker lock(&s->mutex);s->stagingTasks[t.taskId]=t;return okay(t);
+    }
+    persistence::DbResult<EngineeringStagingTask> stepStaging(QStringView,QStringView id,quint64 expected,QStringView action,const EngineeringWriteContext &c)override{
+        if(!c.authorize())return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);QMutexLocker lock(&s->mutex);auto t=s->stagingTasks[id.toString()];if(t.rowVersion!=expected)return failure<EngineeringStagingTask>(persistence::DbErrorCode::Conflict);++t.rowVersion;t.state=action==u"purge"?"purged":action==u"cancel"?"cancelled":"completed";s->stagingTasks[t.taskId]=t;return okay(t);
+    }
+    persistence::DbResult<EngineeringStagingTask> prepareStaging(QStringView,QStringView id,quint64 v,const EngineeringWriteContext &c)override{
+        if(!c.authorize())return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);QMutexLocker lock(&s->mutex);auto t=s->stagingTasks[id.toString()];if(t.actorUserId!=c.actorUserId)return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);if(t.rowVersion!=v||t.reviewPlan.isEmpty())return failure<EngineeringStagingTask>(persistence::DbErrorCode::Conflict);
+        t.preparation={{"schemaVersion",1},{"state","completed"},{"planTaskRowVersion",QString::number(t.rowVersion)},{"planContentSha256",t.reviewPlan["contentSha256"]},{"sourceSha256",t.reviewPlan["contentSha256"]},{"preparedSha256",QString(64,'c')},{"afterRow",0},{"pointCount",0},{"startedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};++t.rowVersion;t.updatedAt=QDateTime::currentDateTimeUtc();s->stagingTasks[id.toString()]=t;return okay(t);
+    }
+    persistence::DbResult<EngineeringStagingTask> commitStaging(QStringView,QStringView id,quint64 v,const EngineeringWriteContext &c)override{
+        if(!c.authorize())return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);QMutexLocker lock(&s->mutex);auto t=s->stagingTasks[id.toString()];if(t.actorUserId!=c.actorUserId)return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);if(t.rowVersion!=v||t.verification.isEmpty()||!t.commit.isEmpty())return failure<EngineeringStagingTask>(persistence::DbErrorCode::Conflict);
+        ++t.rowVersion;t.updatedAt=QDateTime::currentDateTimeUtc();t.commit={{"schemaVersion",1},{"taskRowVersion",QString::number(t.rowVersion)},{"setupRowVersion",QString::number(t.setupRowVersion+1)},{"revisionRowVersion",QString::number(t.revisionRowVersion+1)},{"preparedSha256",t.preparation["preparedSha256"]},{"committedAt",t.updatedAt.toString(Qt::ISODateWithMs)}};s->stagingTasks[id.toString()]=t;return okay(t);
+    }
+    persistence::DbResult<EngineeringStagingTask> verifyStaging(QStringView,QStringView id,quint64 v,const EngineeringWriteContext &c)override{
+        if(!c.authorize())return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);QMutexLocker lock(&s->mutex);auto t=s->stagingTasks[id.toString()];if(t.actorUserId!=c.actorUserId)return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);if(t.rowVersion!=v||t.preparation.value("state")!="completed")return failure<EngineeringStagingTask>(persistence::DbErrorCode::Conflict);
+        ++t.rowVersion;t.updatedAt=QDateTime::currentDateTimeUtc();t.verification={{"schemaVersion",1},{"verifiedTaskRowVersion",QString::number(t.rowVersion)},{"planTaskRowVersion",t.preparation["planTaskRowVersion"]},{"rowCount",t.rowCount},{"pointCount",t.preparation["pointCount"]},{"draftCommitted",false},{"verifiedAt",t.updatedAt.toString(Qt::ISODateWithMs)},{"sourceSha256",t.preparation["sourceSha256"]},{"preparedSha256",t.preparation["preparedSha256"]},{"structureSha256",QString(64,'d')},{"assignmentsSha256",QString(64,'e')}};s->stagingTasks[id.toString()]=t;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(t);
+    }
+    persistence::DbResult<QJsonArray> stagingOwners(QStringView,QStringView id,quint64 expected)override{QMutexLocker lock(&s->mutex);if(s->stagingTasks[id.toString()].rowVersion!=expected)return failure<QJsonArray>(persistence::DbErrorCode::Conflict);return okay(QJsonArray{});}
+    persistence::DbResult<EngineeringStagingTask> decideStaging(QStringView p,QStringView id,quint64 v,QStringView,QStringView,QStringView,const EngineeringWriteContext &c)override{
+        {QMutexLocker lock(&s->mutex);if(s->stagingTasks[id.toString()].actorUserId!=c.actorUserId)return failure<EngineeringStagingTask>(persistence::DbErrorCode::PermissionDenied);}
+        auto result=stepStaging(p,id,v,u"decision",c);if(result){auto task=result.value();task.reviewPlan={};QMutexLocker lock(&s->mutex);s->stagingTasks[id.toString()]=task;return okay(task);}return result;
+    }
+    persistence::DbResult<EngineeringStagingTask> reviewStaging(QStringView p,QStringView id,quint64 v,const EngineeringWriteContext &c)override{
+        auto result=decideStaging(p,id,v,{},{},{},c);if(result){auto task=result.value();EngineeringReviewContext context;context.projectId=p.toString();context.directory.projectId=p.toString();EngineeringReviewBuilder builder(context);task.reviewPlan=builder.finish(task.rowVersion,QDateTime::currentDateTimeUtc());QMutexLocker lock(&s->mutex);s->stagingTasks[id.toString()]=task;return okay(task);}return result;
+    }
+    persistence::DbResult<EngineeringStagingPage> stagingPage(QStringView,QStringView id,const EngineeringStagingPageQuery &q)override{QMutexLocker lock(&s->mutex);auto t=s->stagingTasks[id.toString()];if(t.rowVersion!=q.expectedVersion)return failure<EngineeringStagingPage>(persistence::DbErrorCode::Conflict);EngineeringStagingPage page;page.task=t;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(page);}
+    persistence::DbResult<std::optional<EngineeringInspectionTask>> inspection(QStringView,QStringView id)override {QMutexLocker lock(&s->mutex);auto result=s->inspections.contains(id.toString())?std::optional{s->inspections[id.toString()]}:std::nullopt;if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);}
+    persistence::DbResult<EngineeringInspectionTask> startInspection(const EngineeringInputState &input,const EngineeringWriteContext &c)override {
+        if(!c.authorize())return failure<EngineeringInspectionTask>(persistence::DbErrorCode::PermissionDenied);
+        auto task=createEngineeringInspection(input,c.operationId,c.actorUserId);if(!task)return failure<EngineeringInspectionTask>(persistence::DbErrorCode::InvalidData);
+        QMutexLocker lock(&s->mutex);s->inspections[task->taskId]=*task;return okay(*task);
+    }
+    persistence::DbResult<EngineeringInspectionTask> stepInspection(QStringView,QStringView id,quint64 expected,bool cancel,const EngineeringWriteContext &c)override {
+        if(!c.authorize())return failure<EngineeringInspectionTask>(persistence::DbErrorCode::PermissionDenied);
+        QMutexLocker lock(&s->mutex);auto t=s->inspections.value(id.toString());if(t.actorUserId!=c.actorUserId)return failure<EngineeringInspectionTask>(persistence::DbErrorCode::PermissionDenied);
+        if(t.rowVersion!=expected)return failure<EngineeringInspectionTask>(persistence::DbErrorCode::Conflict);
+        if(cancel){t.state="cancelled";++t.rowVersion;}else{auto next=advanceEngineeringInspection(t,s->snapshot);if(!next)return failure<EngineeringInspectionTask>(persistence::DbErrorCode::Conflict);t=*next;}
+        s->inspections[t.taskId]=t;return okay(t);
+    }
     persistence::DbResult<EngineeringWriteResult> initialize(QStringView,QStringView,quint64,QStringView,QStringView,const EngineeringWriteContext &c)override{return commit("initialize",c);}
-    persistence::DbResult<EngineeringWriteResult> save(const EngineeringSnapshot &,quint64,const QByteArray &data,const EngineeringWriteContext &c)override{auto result=commit("save",c);if(result){QMutexLocker lock(&s->mutex);s->snapshot.setup.setupJson=data;}return result;}
-    persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,const EngineeringWriteContext &c)override{return commit("generate",c);}
+    persistence::DbResult<EngineeringWriteResult> save(const EngineeringInputState &,quint64,const QByteArray &data,const EngineeringWriteContext &c)override{auto result=commit("save",c);if(result){QMutexLocker lock(&s->mutex);s->snapshot.setup.setupJson=data;}return result;}
+    persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,const EngineeringWriteContext &c)override{if(s->generationBlocked)return persistence::DbResult<EngineeringWriteResult>::failure({persistence::DbErrorCode::Conflict,"private reason","ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED",false});return commit("generate",c);}
     persistence::DbResult<std::optional<EngineeringOperationRecord>> operation(QStringView,QStringView id)override{QMutexLocker lock(&s->mutex);return okay(s->operations.contains(id.toString())?std::optional{s->operations.value(id.toString())}:std::nullopt);}
 };
 struct Harness {
@@ -84,6 +151,113 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void stagingRoutesEnforceOwnerCasPagingAndFinalAuthorization() {
+        Harness h;auto request=h.request("staging/start",true);request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"inspectionId","inspect-1"},{"taskId","stage-1"}}).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.startStaging(request)).status,200);
+        auto step=h.request("staging/step",true);step.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"taskId","stage-1"},{"expectedTaskRowVersion","1"}}).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.stepStaging(step)).status,200);QCOMPARE(wait(h.api.stepStaging(step)).status,409);
+        auto read=h.request("staging");read.query="projectId=project-1&taskId=stage-1";QCOMPARE(wait(h.api.staging(read)).status,200);
+        h.s->stagingTasks["stage-1"].actorUserId="another-user";QCOMPARE(wait(h.api.staging(read)).status,403);h.s->stagingTasks["stage-1"].actorUserId="user-1";
+        auto page=h.request("staging/page");page.query="projectId=project-1&taskId=stage-1&expectedTaskRowVersion=2&limit=50";QCOMPARE(wait(h.api.stagingPage(page)).status,200);
+        for(const auto &extra:{"&afterRow=2147483648","&limit=101","&text=x&text=y"}){auto bad=page;bad.query+=extra;QCOMPARE(wait(h.api.stagingPage(bad)).status,400);}
+        auto actions=permissions();actions.removeAll("project.import");h.s->authorization.bindings={binding(actions),binding({"project.import"})};QCOMPARE(wait(h.api.stagingPage(page)).status,403);
+        h.s->authorization.bindings={binding(permissions())};h.s->revokeOnRead=true;const auto revoked=wait(h.api.stagingPage(page));QCOMPARE(revoked.status,403);QVERIFY(!revoked.body.contains("counts"));
+    }
+
+    void reviewRoutesRequireSameBindingOwnerCsrfAndCurrentTaskVersion() {
+        Harness h;auto start=h.request("staging/start",true);start.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"inspectionId","inspect-1"},{"taskId","stage-1"}}).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.startStaging(start)).status,200);h.s->stagingTasks["stage-1"].state="completed";
+        auto owners=h.request("staging/owners");owners.query="projectId=project-1&taskId=stage-1&expectedTaskRowVersion=1";QCOMPARE(wait(h.api.stagingOwners(owners)).status,200);auto badQuery=owners;badQuery.query+="&limit=100";QCOMPARE(wait(h.api.stagingOwners(badQuery)).status,400);
+        QJsonObject body{{"schemaVersion","1"},{"projectId","project-1"},{"taskId","stage-1"},{"expectedTaskRowVersion","1"},{"pointId","point-1"},{"choice","keep_current"},{"ownerEquipmentId",""}};
+        auto decision=h.request("staging/decision",true);decision.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto noCsrf=decision;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.decideStaging(noCsrf)).status,403);
+        auto bad=decision;auto injected=body;injected["approved"]=true;bad.body=QJsonDocument(injected).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.decideStaging(bad)).status,400);
+        h.s->stagingTasks["stage-1"].actorUserId="another";QCOMPARE(wait(h.api.decideStaging(decision)).status,403);QCOMPARE(wait(h.api.stagingOwners(owners)).status,403);h.s->stagingTasks["stage-1"].actorUserId="user-1";
+        auto actions=permissions();actions.removeAll("project.import");h.s->authorization.bindings={binding(actions),binding({"project.import"})};QCOMPARE(wait(h.api.decideStaging(decision)).status,403);h.s->authorization.bindings={binding(permissions())};
+        QCOMPARE(wait(h.api.decideStaging(decision)).status,200);QCOMPARE(wait(h.api.decideStaging(decision)).status,409);QCOMPARE(wait(h.api.stagingOwners(owners)).status,409);
+        body.remove("pointId");body.remove("choice");body.remove("ownerEquipmentId");body["expectedTaskRowVersion"]="2";auto review=h.request("staging/review",true);review.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto result=wait(h.api.reviewStaging(review));QCOMPARE(result.status,200);QCOMPARE(json(result)["task"].toObject()["reviewPlan"].toObject()["generationEligible"],QJsonValue(false));QCOMPARE(wait(h.api.reviewStaging(review)).status,409);
+        body["expectedTaskRowVersion"]="3";auto prepare=h.request("staging/prepare",true);prepare.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto insecure=prepare;insecure.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.prepareStaging(insecure)).status,403);
+        actions=permissions();actions.removeAll("equipment.edit");h.s->authorization.bindings={binding(actions),binding({"equipment.edit"})};QCOMPARE(wait(h.api.prepareStaging(prepare)).status,403);h.s->authorization.bindings={binding(permissions())};h.s->stagingTasks["stage-1"].actorUserId="other";QCOMPARE(wait(h.api.prepareStaging(prepare)).status,403);h.s->stagingTasks["stage-1"].actorUserId="user-1";
+        result=wait(h.api.prepareStaging(prepare));QCOMPARE(result.status,200);QCOMPARE(json(result)["task"].toObject()["preparation"].toObject()["state"],QJsonValue("completed"));QCOMPARE(wait(h.api.prepareStaging(prepare)).status,409);
+        body["expectedTaskRowVersion"]="4";auto verify=h.request("staging/verify",true);verify.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto noVerifyCsrf=verify;noVerifyCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.verifyStaging(noVerifyCsrf)).status,403);
+        auto badVerify=verify;auto injectedVerify=body;injectedVerify["draftCommitted"]=true;badVerify.body=QJsonDocument(injectedVerify).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.verifyStaging(badVerify)).status,400);
+        actions=permissions();actions.removeAll("equipment.edit");h.s->authorization.bindings={binding(actions),binding({"equipment.edit"})};QCOMPARE(wait(h.api.verifyStaging(verify)).status,403);h.s->authorization.bindings={binding(permissions())};h.s->stagingTasks["stage-1"].actorUserId="other";QCOMPARE(wait(h.api.verifyStaging(verify)).status,403);h.s->stagingTasks["stage-1"].actorUserId="user-1";
+        result=wait(h.api.verifyStaging(verify));QCOMPARE(result.status,200);QCOMPARE(json(result)["task"].toObject()["verification"].toObject()["draftCommitted"],QJsonValue(false));QCOMPARE(wait(h.api.verifyStaging(verify)).status,409);
+        body["expectedTaskRowVersion"]="5";verify.body=QJsonDocument(body).toJson(QJsonDocument::Compact);h.s->revokeOnRead=true;result=wait(h.api.verifyStaging(verify));QCOMPARE(result.status,403);QVERIFY(!result.body.contains("structureSha256"));h.s->authorization.bindings={binding(permissions())};
+        h.s->revokeOnRead=false;body["expectedTaskRowVersion"]=QString::number(h.s->stagingTasks["stage-1"].rowVersion);auto commit=h.request("staging/commit",true);commit.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto missingCsrf=commit;missingCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.commitStaging(missingCsrf)).status,403);
+        actions=permissions();actions.removeAll("equipment.edit");h.s->authorization.bindings={binding(actions),binding({"equipment.edit"})};QCOMPARE(wait(h.api.commitStaging(commit)).status,403);h.s->authorization.bindings={binding(permissions())};
+        auto injectedCommit=commit;auto badCommit=body;badCommit["approved"]=true;injectedCommit.body=QJsonDocument(badCommit).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.commitStaging(injectedCommit)).status,400);
+        h.s->stagingTasks["stage-1"].actorUserId="other";QCOMPARE(wait(h.api.commitStaging(commit)).status,403);h.s->stagingTasks["stage-1"].actorUserId="user-1";
+        result=wait(h.api.commitStaging(commit));QCOMPARE(result.status,200);QVERIFY(!json(result)["task"].toObject()["commit"].toObject().isEmpty());QCOMPARE(wait(h.api.commitStaging(commit)).status,409);
+        h.s->revokeOnRead=true;auto read=h.request("staging");read.query="projectId=project-1&taskId=stage-1";result=wait(h.api.staging(read));QCOMPARE(result.status,403);QVERIFY(!result.body.contains("reviewPlan"));
+    }
+
+    void inspectionHttpBindsTaskOwnerVersionsAndCurrentAuthorization() {
+        Harness h;h.s->snapshot.setup.setupJson=QJsonDocument(test::centralEngineeringInput(u"project-1",1)).toJson(QJsonDocument::Compact);
+        auto request=h.request("inspection/start",true);auto body=h.base();body["taskId"]="inspect-1";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto started=wait(h.api.startInspection(request));QCOMPARE(started.status,200);QCOMPARE(json(started)["task"].toObject()["totalFiles"].toInt(),80);
+        auto step=h.request("inspection/step",true);step.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"taskId","inspect-1"},{"expectedTaskRowVersion","1"}}).toJson(QJsonDocument::Compact);
+        auto advanced=wait(h.api.stepInspection(step));QCOMPARE(advanced.status,200);QCOMPARE(json(advanced)["task"].toObject()["reports"].toArray().size(),1);
+        QCOMPARE(wait(h.api.stepInspection(step)).status,409);
+        auto read=h.request("inspection");read.query="projectId=project-1&taskId=inspect-1";QCOMPARE(wait(h.api.inspection(read)).status,200);
+        h.s->inspections["inspect-1"].actorUserId="other-user";QCOMPARE(wait(h.api.inspection(read)).status,403);h.s->inspections["inspect-1"].actorUserId="user-1";
+        auto actions=permissions();actions.removeAll("project.import");h.s->authorization.bindings={binding(actions),binding({"project.import"})};QCOMPARE(wait(h.api.inspection(read)).status,403);
+        h.s->authorization.bindings={binding(permissions())};h.s->revokeOnRead=true;auto revoked=wait(h.api.inspection(read));QCOMPARE(revoked.status,403);QVERIFY(!revoked.body.contains("reports"));
+        QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);
+    }
+    void centralInputsUseDedicatedReadSaveAndFilePath() {
+        Harness h;auto input=test::centralEngineeringInput(u"project-1");
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        // Invalid model payloads must not be read by input-only operations.
+        h.s->snapshot.points.resize(100000);h.s->snapshot.channels.resize(80);
+        auto read=wait(h.api.setup(h.request()));QCOMPARE(read.status,200);
+        QCOMPARE(json(read)["pointCount"].toInt(),100000);QCOMPARE(json(read)["channelCount"].toInt(),80);
+        QCOMPARE(json(read)["setup"].toObject()["sources"].toArray().size(),80);QVERIFY(!read.body.contains("contentBase64"));
+        auto save=h.request("setup",true);auto body=h.base();body["operationId"]="central-save";
+        auto editable=json(read)["setup"].toObject();editable.remove("generatedTemplateVersion");
+        body["setup"]=editable;save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto saved=wait(h.api.save(save));QCOMPARE(saved.status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(wait(h.api.save(save)).status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"],input["sources"]);
+        auto download=h.request("file");download.query+="&fileId=file-79";
+        auto file=wait(h.api.file(download));QCOMPARE(file.status,200);QCOMPARE(file.body.count('\n'),1251);
+        QCOMPARE(h.s->snapshotReads.load(),0);QCOMPARE(h.s->inputReads.load(),3);
+        body["operationId"]="stale-central-save";save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(save)).status,409);QCOMPARE(h.s->writes.load(),1);
+        h.s->revokeOnRead=true;QCOMPARE(wait(h.api.setup(h.request())).status,403);
+        QCOMPARE(h.s->snapshotReads.load(),0);
+    }
+
+    void publishedPagesAreBoundedAndVersionPinned() {
+        Harness h;auto &s=h.s->snapshot;s.project.activeRevisionId="draft-1";s.revision.status=ProjectRevisionStatus::Published;
+        for(int i=0;i<2051;++i){LogicalPoint p;p.projectId="project-1";p.revisionId="draft-1";p.pointId=QString("p-%1").arg(i,6,10,QChar('0'));p.name="Signal";s.points.append(p);}
+        auto request=h.request();request.query+="&limit=100";
+        auto first=wait(h.api.publishedPage(request));QCOMPARE(first.status,200);
+        QCOMPARE(json(first)["pointCount"].toInt(),2051);QCOMPARE(json(first)["points"].toArray().size(),100);
+        QCOMPARE(json(first)["nextAfterPointId"].toString(),QString("p-000099"));
+        QCOMPARE(h.s->snapshotReads.load(),0);QCOMPARE(h.s->pageReads.load(),1);
+        request.query+="&afterPointId=p-000099&expectedRevisionRowVersion=1";
+        auto second=wait(h.api.publishedPage(request));QCOMPARE(second.status,200);
+        QCOMPARE(json(second)["points"].toArray().first().toObject()["pointId"].toString(),QString("p-000100"));
+        s.revision.rowVersion=2;QCOMPARE(wait(h.api.publishedPage(request)).status,409);
+        s.project.activeRevisionId="new-revision";QCOMPARE(wait(h.api.publishedPage(h.request())).status,409);
+        s.project.activeRevisionId="draft-1";s.revision.status=ProjectRevisionStatus::Draft;
+        QCOMPARE(wait(h.api.publishedPage(h.request())).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void publishedPageValidatesQueryAndRechecksSameBindingAuthorization() {
+        Harness h;h.s->snapshot.project.activeRevisionId="draft-1";h.s->snapshot.revision.status=ProjectRevisionStatus::Published;
+        for(const auto &query:{"&limit=0","&limit=101","&limit=01","&afterPointId=p-1","&text=%00","&text=a&text=b","&approved=true","&expectedRevisionRowVersion=01"}){
+            auto r=h.request();r.query+=query;QCOMPARE(wait(h.api.publishedPage(r)).status,400);
+        }
+        QCOMPARE(h.s->factories.load(),0);
+        auto all=permissions();all.removeAll("point.read");h.s->authorization.bindings={binding(all),binding({"point.read"})};
+        QCOMPARE(wait(h.api.publishedPage(h.request())).status,403);QCOMPARE(h.s->factories.load(),0);
+        h.s->authorization.bindings={binding(permissions())};
+        auto r=h.request();r.query+="&text=%E9%81%A5%E6%B5%8B%25_";
+        auto response=wait(h.api.publishedPage(r));QCOMPARE(response.status,200);
+        QCOMPARE(json(response)["filter"].toObject()["text"].toString(),QStringLiteral("遥测%_"));
+        h.s->revokeOnRead=true;response=wait(h.api.publishedPage(h.request()));QCOMPARE(response.status,403);
+        QVERIFY(!response.body.contains("pointCount"));QCOMPARE(h.s->writes.load(),0);
+    }
     void legacySaveRetainsStateDefaults() {
         Harness h;
         auto stored=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();
@@ -234,6 +408,9 @@ private slots:
         auto stale=plan;stale["planCreatedAtUtc"]=QDateTime::currentDateTimeUtc().addSecs(-121).toString(Qt::ISODateWithMs);QCOMPARE(wait(h.api.generate(h.generateRequest(stale))).status,409);
         {QMutexLocker lock(&h.s->mutex);h.s->session=*identity::SessionTokenService{}.issue(h.s->user,QDateTime::currentDateTimeUtc());}
         QCOMPARE(wait(h.api.generate(h.generateRequest(plan))).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void stagedWorkflowExplainsGenerationBoundaryWithoutClaimingVersionMismatch() {
+        Harness h;const auto plan=json(wait(h.api.plan(h.planRequest())));h.s->generationBlocked=true;const auto result=wait(h.api.generate(h.generateRequest(plan)));QCOMPARE(result.status,409);QCOMPARE(json(result)["code"].toString(),QString("ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED"));QVERIFY(QString::fromUtf8(result.body).contains("通过候选提交工程草稿"));QVERIFY(!result.body.contains("private reason"));QCOMPARE(h.s->writes.load(),0);
     }
     void commitsRequireFreshAuthorizationAndReceiptsAreQueryable() {
         Harness h;const auto plan=json(wait(h.api.plan(h.planRequest())));auto request=h.generateRequest(plan);

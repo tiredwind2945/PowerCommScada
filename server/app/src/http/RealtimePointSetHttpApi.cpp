@@ -164,6 +164,15 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
     if (!query)
         return session_http::ready(error(request, 400,
             QStringLiteral("POINT_SET_QUERY_INVALID"), QStringLiteral("点集查询参数无效")));
+    return readPoints(request,*query,false);
+}
+QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query)
+{
+    if(query.points.size()>288)return session_http::ready(error(request,400,"POINT_SET_QUERY_INVALID","画面点集超限"));
+    return readPoints(request,query,true);
+}
+QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &resolved, bool screen)
+{
     auto sessionToken = token(request);
     if (sessionToken.isEmpty())
         return session_http::ready(error(request, 401,
@@ -187,7 +196,7 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
     });
     deadline->start(ResponseTimeoutMilliseconds);
     current.result.then(this,
-        [this, pending, context, query = *query](
+        [this, pending, context, query = resolved, screen](
             identity::CurrentSessionResult result) {
         Q_ASSERT(QThread::currentThread() == thread());
         if (pending->finished)
@@ -209,6 +218,13 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
                    != identity::SessionState::Active)
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"),
                          QStringLiteral("无权读取请求点集"));
+        if(screen){
+            identity::ResourceContext resource;resource.projectId=query.projectId;
+            bool permitted=false;identity::AuthorizationEvaluator evaluator;
+            for(const auto &binding:session.authorization.bindings) permitted |= evaluator.allows(session.user.userId,{binding},QStringLiteral("screen.view"),resource,now)
+                &&evaluator.allows(session.user.userId,{binding},QStringLiteral("equipment.read"),resource,now);
+            if(!permitted)return error(context,403,"SCREEN_ACCESS_DENIED","画面或设备授权失效");
+        }
         QVector<identity::ScopeGraphStamp> scopeStamps;
         if (!m_scopeAccess.capture(query.projectId, scopeStamps))
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
@@ -219,15 +235,61 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
                              QStringLiteral("无权读取请求点集"));
         }
         QHash<QString, realtime::PointPartitionView> snapshots;
+        QHash<QString, QVector<QString>> requestedByNode;
+        for (const auto &reference : query.points) requestedByNode[reference.nodeId].append(reference.pointId);
+        QHash<QString, std::optional<realtime::PartitionedPointRead>> partitioned;
+        QHash<QString, std::shared_ptr<realtime::PartitionedPointStore>> routedStores;
+        QString fixedRevision;
+        if (m_partitionedReader) for (auto it = requestedByNode.cbegin(); it != requestedByNode.cend(); ++it) {
+            const auto route = m_partitionedReader(it.key(), query.projectId);
+            if (!route) continue;
+            const auto store = *route;
+            routedStores.insert(it.key(), store);
+            if (!store) { partitioned.insert(it.key(), std::nullopt); continue; }
+            if (store->projectId() != query.projectId || store->nodeId() != it.key()
+                || (!fixedRevision.isEmpty() && fixedRevision != store->revisionId()))
+                return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
+            fixedRevision = store->revisionId();
+            partitioned.insert(it.key(), store->read(it.value(), screen ? 288 : MaximumPoints, true));
+        }
+        QHash<QString, QHash<QString, realtime::PartitionPointRead>> routedPoints;
+        for (auto it = partitioned.cbegin(); it != partitioned.cend(); ++it)
+            if (it.value()) for (const auto &point : it.value()->points)
+                routedPoints[it.key()].insert(point.pointId, point);
         QJsonArray output;
         for (const auto &reference : query.points) {
-            if (!snapshots.contains(reference.nodeId))
+            if (!partitioned.contains(reference.nodeId) && !snapshots.contains(reference.nodeId))
                 snapshots.insert(reference.nodeId, m_reader(reference.nodeId, query.projectId));
-            const auto snapshot = snapshots.value(reference.nodeId);
             QJsonObject item{{QStringLiteral("nodeId"), reference.nodeId},
                              {QStringLiteral("pointId"), reference.pointId},
                              {QStringLiteral("availability"), QStringLiteral("unavailable")},
                              {QStringLiteral("state"), QJsonValue::Null}};
+            if (partitioned.contains(reference.nodeId)) {
+                // Do not fall back to a legacy snapshot if a published route is
+                // present but the point or its partition has no current value.
+                const auto points = routedPoints.constFind(reference.nodeId);
+                if (points != routedPoints.cend()) {
+                    const auto found = points->constFind(reference.pointId);
+                    if (found != points->cend()) {
+                        const auto &entry = found.value();
+                        if (!entry.cursor.partitionId.isEmpty()) item.insert(QStringLiteral("partition"), QJsonObject{
+                            {QStringLiteral("partitionId"), entry.cursor.partitionId},
+                            {QStringLiteral("planSha256"), QString::fromLatin1(entry.cursor.planSha256)},
+                            {QStringLiteral("sessionEpoch"), QString::number(entry.cursor.sessionEpoch)},
+                            {QStringLiteral("incarnation"), QString::number(entry.cursor.incarnation)}});
+                        if (entry.view && entry.value) {
+                            item.insert(QStringLiteral("availability"), entry.view.availability() == realtime::PartitionAvailability::Current
+                                ? QStringLiteral("current") : QStringLiteral("stale"));
+                            item.insert(QStringLiteral("state"), stateJson(entry.view, *entry.value));
+                        }
+                    }
+                }
+                output.push_back(item);
+                continue;
+            }
+            const auto snapshot = snapshots.value(reference.nodeId);
+            if (snapshot && !fixedRevision.isEmpty() && snapshot.identity().configRevision != fixedRevision)
+                return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
             const auto point = snapshot.point(reference.pointId);
             if (snapshot && snapshot.identity().projectId == query.projectId
                 && snapshot.identity().nodeId == reference.nodeId
@@ -250,6 +312,31 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
         session_http::disableCaching(&response);
         if (!m_scopeAccess.protect(response, result, scopeStamps))
             return error(context, 403, QStringLiteral("SCOPE_CHANGED"), QStringLiteral("授权范围已变化，请重新读取"));
+        if (!routedStores.isEmpty()) {
+            const auto priorGuard = response.outboundGuard;
+            const auto reader = m_partitionedReader;
+            QHash<QString, QHash<QString, realtime::RuntimePartitionCursor>> cursors;
+            for (auto node = partitioned.cbegin(); node != partitioned.cend(); ++node)
+                if (node.value()) for (const auto &point : node.value()->points)
+                    if (!point.cursor.partitionId.isEmpty() && point.cursor.sessionEpoch)
+                        cursors[node.key()].insert(point.cursor.partitionId, point.cursor);
+            const auto projectId = query.projectId;
+            response.outboundGuard = [reader, routedStores, cursors, projectId, priorGuard](const std::function<void()> &enqueue) {
+                for (auto it = routedStores.cbegin(); it != routedStores.cend(); ++it) {
+                    const auto currentRoute = reader(it.key(), projectId);
+                    if (!currentRoute || *currentRoute != it.value()) return false;
+                    if (!it.value()) continue;
+                    for (const auto &expected : cursors.value(it.key())) {
+                        const auto current = it.value()->cursor(expected.partitionId);
+                        if (!current || current->planSha256 != expected.planSha256
+                            || current->sessionEpoch != expected.sessionEpoch || current->incarnation != expected.incarnation)
+                            return false;
+                    }
+                }
+                if (priorGuard) return priorGuard(enqueue);
+                enqueue(); return true;
+            };
+        }
         return response;
     }).then(this, [pending](transport::HttpResponse response) {
         pending->complete(std::move(response));

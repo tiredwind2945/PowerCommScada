@@ -355,6 +355,13 @@ def run(args):
             if not args.only_browser:
                 env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = "powercommscada_probe"
                 subprocess.run([str(probe)], env=env, check=True, timeout=120)
+            if args.collector:
+                if not 2 <= args.collector_seconds <= 1800:
+                    raise RuntimeError("collector duration must be 2..1800 seconds")
+                env["POWERCOMMSCADA_LOOP_COLLECTOR"]="1"
+                env["POWERCOMMSCADA_LOOP_RTDB_POINTS"]="288"
+                env["POWERCOMMSCADA_LOOP_COLLECTOR_SECONDS"]=str(args.collector_seconds)
+                env["POWERCOMMSCADA_LOOP_LIFETIME_MS"]=str((args.collector_seconds+600)*1000)
             if args.screens or cad_enabled:
                 env["POWERCOMMSCADA_LOOP_SCREENS"] = "1"
             if cad_enabled:
@@ -419,14 +426,14 @@ def run(args):
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
                            POWERCOMMSCADA_LOOP_LIFETIME_MS=str((mixed_seconds + 1800) * 1000),
                            POWERCOMMSCADA_LOOP_RTDB_EVIDENCE=str(Path(args.auxiliary_mixed_evidence).resolve()))
-            script = Path(__file__).resolve().parents[1] / ("e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
+            script = Path(__file__).resolve().parents[1] / ("e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
             browser_command = [args.node, str(script), str(fixture)]
             if mixed_profile:
                 run_mixed_browser(browser_command, env, mixed_seconds + 1800)
                 validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
             else:
                 subprocess.run(browser_command, env=env, check=True,
-                               timeout=args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+                               timeout=420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -499,8 +506,11 @@ def run(args):
 def create_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")
     parser.add_argument("--quick-forward-dangtian", action="store_true", help="Run the isolated real-service Dangtian quick setup walkthrough")
+    parser.add_argument("--collector", action="store_true", help="Isolated dense collector 288-point 10-client acceptance")
+    parser.add_argument("--collector-seconds", type=int, default=1800)
     parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")
     parser.add_argument("--cad", action="store_true", help="Also verify the shipped Qt module Worker, DXF parsing and generated scene MySQL draft; implies --screens")
     parser.add_argument("--package-capture", action="store_true", help="Capture the populated disposable instance using a SELECT-only account and authenticate/count all participants; does not restore")

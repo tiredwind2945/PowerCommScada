@@ -10,8 +10,13 @@ target_sources(powercommscada_realtime PRIVATE
     src/PointPartitionStore.cpp
     src/PointPartitionCheckpointCodec.cpp
     src/PointCheckpoint.cpp
+    src/PartitionedPointStore.cpp
+    src/PartitionWriterPool.cpp
+    src/GlobalPartitionWriterPool.cpp
+    src/PartitionCheckpointRecord.cpp
+    src/PartitionCheckpointQueue.cpp
 )
 
-target_link_libraries(powercommscada_realtime PUBLIC powercommscada_persistence)
+target_link_libraries(powercommscada_realtime PUBLIC powercommscada_persistence powercomm_forwardwire)
 
 target_sources(powercommscada_realtime PRIVATE src/PointStateJson.cpp)

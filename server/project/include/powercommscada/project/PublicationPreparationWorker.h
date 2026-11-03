@@ -16,6 +16,10 @@ struct PublicationPreparationPolicy
     unsigned long initializationTimeoutMilliseconds = 30000;
     unsigned long shutdownTimeoutMilliseconds = 30000;
     QSet<QString> startupProjectIds;
+    // Explicit experimental opt-in only. Production remains closed until the
+    // full partition publication/readiness path is wired and verified.
+    bool enableBundleDispatch = false;
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> bundleBudget;
 };
 
 struct PublicationPreparationWorkerMetrics
@@ -108,7 +112,8 @@ public:
         integration::forward_::ForwardWelcome admittedSession,
         QSet<QString> admittedCapabilities,
         PublicationTaskStatus expectedStatus =
-            PublicationTaskStatus::PendingAuthorization);
+            PublicationTaskStatus::PendingAuthorization,
+        std::optional<AuthorizedPublicationSource> retained = std::nullopt);
     PublicationTaskTransitionSubmission submitTransition(
         QString publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion);

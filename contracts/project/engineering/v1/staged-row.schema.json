@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/staged-row.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordType",
+    "projectId",
+    "revisionId",
+    "taskId",
+    "pointId",
+    "sequence",
+    "name",
+    "status",
+    "reason",
+    "candidate",
+    "current",
+    "generationEligible"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "recordType": {
+      "const": "engineeringStagedRow"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "pointId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200000
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "status": {
+      "enum": [
+        "added",
+        "modified",
+        "unchanged",
+        "conflict",
+        "source_removed"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "NEW",
+        "SAME",
+        "SOURCE_CHANGED",
+        "MANUAL_PRESERVED",
+        "BOTH_CHANGED",
+        "UNOWNED_COLLISION",
+        "MANUAL_REMOVAL",
+        "SOURCE_REMOVED",
+        "EXISTING_UNMANAGED",
+        "CHANNEL_REVIEW",
+        "STATE_SEMANTICS_REVIEW"
+      ]
+    },
+    "candidate": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pointId",
+            "bindingId",
+            "channelId",
+            "fileId",
+            "nodeId",
+            "sourceKey",
+            "sheetName",
+            "name",
+            "unit",
+            "remoteAddress",
+            "stationTimeZone",
+            "equipmentCode",
+            "equipmentName",
+            "stationCode",
+            "stationName",
+            "category",
+            "type",
+            "sourceRow",
+            "ioa",
+            "typeId",
+            "port",
+            "commonAddress"
+          ],
+          "properties": {
+            "pointId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "bindingId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "channelId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "fileId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "nodeId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "sourceKey": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "sheetName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "unit": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "remoteAddress": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "stationTimeZone": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "equipmentCode": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "equipmentName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "stationCode": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "stationName": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "category": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "type": {
+              "enum": [
+                "single_point",
+                "double_point",
+                "analog",
+                "counter",
+                "enumeration",
+                "text"
+              ]
+            },
+            "sourceRow": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 11000
+            },
+            "ioa": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16777215
+            },
+            "typeId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 255
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "commonAddress": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        }
+      ]
+    },
+    "current": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name",
+            "unit",
+            "inputs"
+          ],
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "unit": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "inputs": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bindingId",
+                  "channelId",
+                  "ioa",
+                  "typeId",
+                  "enabled"
+                ],
+                "properties": {
+                  "bindingId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+                  },
+                  "channelId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+                  },
+                  "ioa": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777215
+                  },
+                  "typeId": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 255
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "generationEligible": {
+      "const": false
+    },
+    "decision": {
+      "$ref": "staging-decision.schema.json"
+    },
+    "prepared": {
+      "$ref": "prepared-row.schema.json"
+    }
+  }
+}

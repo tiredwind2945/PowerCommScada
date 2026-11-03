@@ -10,6 +10,10 @@ add_executable(powercomm_104_receiver receiver104.cpp)
 set_target_properties(powercomm_104_receiver PROPERTIES OUTPUT_NAME powercomm-104-receiver)
 target_link_libraries(powercomm_104_receiver PRIVATE Qt6::Core Qt6::Network PowerComm::IEC104)
 
+# Isolated open-loop load source. This is never installed with the product.
+add_executable(powercomm_104_open_loop open_loop_104.cpp)
+target_link_libraries(powercomm_104_open_loop PRIVATE Qt6::Core Qt6::Network PowerComm::IEC104)
+
 if(POWERCOMMSCADA_BUILD_TESTS)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     add_executable(powercomm_simulator_tests simulatortests.cpp)
@@ -30,5 +34,9 @@ if(POWERCOMMSCADA_BUILD_TESTS)
         add_test(NAME powercomm_simulator_cli_tests COMMAND "${_simulator_test_python}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_simulator_cli.py" --executable "$<TARGET_FILE:powercomm_device_simulator>")
         set_tests_properties(powercomm_simulator_cli_tests PROPERTIES TIMEOUT 60 LABELS "simulation;process")
+        add_test(NAME powercomm_104_open_loop_tests COMMAND "${_simulator_test_python}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_open_loop_104.py"
+            --source "$<TARGET_FILE:powercomm_104_open_loop>" --receiver "$<TARGET_FILE:powercomm_104_receiver>")
+        set_tests_properties(powercomm_104_open_loop_tests PROPERTIES TIMEOUT 60 LABELS "simulation;integration;iec104")
     endif()
 endif()

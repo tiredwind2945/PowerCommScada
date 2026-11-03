@@ -1,0 +1,3066 @@
+{
+  "machine": {
+    "platform": "linux",
+    "release": "6.8.0-147-generic",
+    "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics",
+    "cores": 16,
+    "memoryBytes": 32697364480
+  },
+  "schemaVersion": 1,
+  "complete": true,
+  "seconds": 180,
+  "clients": 10,
+  "overview": 256,
+  "detail": 32,
+  "startedAt": "2026-11-02T17:11:25.098Z",
+  "samples": [
+    {
+      "at": "2026-11-02T17:12:16.369Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "48",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37605376",
+          "rssBytes": "37605376",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "4096",
+              "streams": [
+                {
+                  "ackNextSequence": "369",
+                  "captureOpen": true,
+                  "lastStoreSequence": "518",
+                  "nextSequence": "520",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "885832"
+            }
+          ],
+          "pendingSequenceSpan": "151"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "6006",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 75,
+          "peakRssBytes": "162177024",
+          "rssBytes": "162177024",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "288",
+          "auxMixed": false,
+          "completed": "288",
+          "elapsedMs": 1003,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "288",
+              "completed": "288",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "288",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "288",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 1003
+        }
+      },
+      "browserHeap": [
+        14546184,
+        13482816,
+        12834900,
+        14128408,
+        16505286,
+        12769031,
+        12551255,
+        13152579,
+        12741702,
+        12431324
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3101122560,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:12:26.905Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "153",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37642240",
+          "rssBytes": "37642240",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "3400",
+                  "captureOpen": true,
+                  "lastStoreSequence": "3542",
+                  "nextSequence": "3544",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4173592"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "8030",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 71,
+          "peakRssBytes": "165560320",
+          "rssBytes": "165560320",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "3319",
+          "auxMixed": false,
+          "completed": "3319",
+          "elapsedMs": 11543,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "3319",
+              "completed": "3319",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "3319",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "3319",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 11543
+        }
+      },
+      "browserHeap": [
+        17575959,
+        13560600,
+        17083913,
+        13761546,
+        21731445,
+        16379662,
+        13183207,
+        14680349,
+        11026405,
+        15455475
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3289460736,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:12:37.208Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "257",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37642240",
+          "rssBytes": "37642240",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "6359",
+                  "captureOpen": true,
+                  "lastStoreSequence": "6501",
+                  "nextSequence": "6503",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "10020",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 80,
+          "peakRssBytes": "166686720",
+          "rssBytes": "166686720",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "6285",
+          "auxMixed": false,
+          "completed": "6285",
+          "elapsedMs": 21834,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "6285",
+              "completed": "6285",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "6285",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "6285",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 21834
+        }
+      },
+      "browserHeap": [
+        15955117,
+        22082247,
+        13967138,
+        14310574,
+        16036379,
+        13525940,
+        22047497,
+        13729792,
+        18342269,
+        16364154
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3407212544,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:12:47.575Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "363",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "9311",
+                  "captureOpen": true,
+                  "lastStoreSequence": "9518",
+                  "nextSequence": "9520",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "209"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "11984",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 77,
+          "peakRssBytes": "167743488",
+          "rssBytes": "167743488",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "9273",
+          "auxMixed": false,
+          "completed": "9273",
+          "elapsedMs": 32208,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "9273",
+              "completed": "9273",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "9273",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "9273",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 32208
+        }
+      },
+      "browserHeap": [
+        24651043,
+        18497535,
+        19430478,
+        21875085,
+        25589141,
+        22784629,
+        12946778,
+        22278397,
+        22324694,
+        13595984
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3447095296,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:12:57.800Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "466",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "12342",
+                  "captureOpen": true,
+                  "lastStoreSequence": "12477",
+                  "nextSequence": "12479",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "137"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "13951",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 74,
+          "peakRssBytes": "168345600",
+          "rssBytes": "168345600",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "12218",
+          "auxMixed": false,
+          "completed": "12218",
+          "elapsedMs": 42437,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "12218",
+              "completed": "12218",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "12218",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "12218",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 42437
+        }
+      },
+      "browserHeap": [
+        40371584,
+        33110790,
+        17084690,
+        39113166,
+        36773574,
+        25038699,
+        26904175,
+        17776021,
+        15276865,
+        17835511
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3590266880,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:07.965Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "568",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "15143",
+                  "captureOpen": true,
+                  "lastStoreSequence": "15357",
+                  "nextSequence": "15359",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "216"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "15938",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 74,
+          "peakRssBytes": "168673280",
+          "rssBytes": "168673280",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "15148",
+          "auxMixed": false,
+          "completed": "15148",
+          "elapsedMs": 52602,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "15148",
+              "completed": "15148",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "15148",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "15148",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 52602
+        }
+      },
+      "browserHeap": [
+        36842979,
+        34467645,
+        24819950,
+        43193340,
+        36870132,
+        29210446,
+        31445770,
+        17874541,
+        19335718,
+        19656859
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3716911104,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:18.369Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "673",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "18311",
+                  "captureOpen": true,
+                  "lastStoreSequence": "18382",
+                  "nextSequence": "18384",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "73"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "17967",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "168927232",
+          "rssBytes": "168927232",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "18144",
+          "auxMixed": false,
+          "completed": "18144",
+          "elapsedMs": 63004,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "18144",
+              "completed": "18144",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "18144",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "18144",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 63004
+        }
+      },
+      "browserHeap": [
+        39927694,
+        35552493,
+        26722796,
+        19236625,
+        11989114,
+        32480429,
+        35998186,
+        14465058,
+        38833840,
+        22700238
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3761532928,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:28.557Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "775",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "21184",
+                  "captureOpen": true,
+                  "lastStoreSequence": "21326",
+                  "nextSequence": "21328",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "19915",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "169123840",
+          "rssBytes": "169123840",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "21074",
+          "auxMixed": false,
+          "completed": "21074",
+          "elapsedMs": 73195,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "21074",
+              "completed": "21074",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "21074",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "21074",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 73195
+        }
+      },
+      "browserHeap": [
+        38416183,
+        36569150,
+        22645556,
+        17027849,
+        40833682,
+        36227960,
+        31516153,
+        15723773,
+        13573262,
+        25781281
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3780603904,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:39.001Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "881",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "24071",
+                  "captureOpen": true,
+                  "lastStoreSequence": "24285",
+                  "nextSequence": "24287",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "216"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "21909",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 83,
+          "peakRssBytes": "169320448",
+          "rssBytes": "169320448",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "24071",
+          "auxMixed": false,
+          "completed": "24071",
+          "elapsedMs": 83587,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "24071",
+              "completed": "24071",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "24071",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "24071",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 83587
+        }
+      },
+      "browserHeap": [
+        15565559,
+        37161395,
+        22230083,
+        25626088,
+        13342463,
+        37936109,
+        31647384,
+        19085982,
+        14242858,
+        30273582
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3728064512,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:49.475Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "987",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "27232",
+                  "captureOpen": true,
+                  "lastStoreSequence": "27374",
+                  "nextSequence": "27376",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "23910",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 71,
+          "peakRssBytes": "169517056",
+          "rssBytes": "169517056",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "27093",
+          "auxMixed": false,
+          "completed": "27093",
+          "elapsedMs": 94099,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "27093",
+              "completed": "27093",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "27093",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "27093",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 94099
+        }
+      },
+      "browserHeap": [
+        19702810,
+        14710225,
+        23291895,
+        17177254,
+        22162576,
+        14566012,
+        33042198,
+        18072121,
+        18004288,
+        35133254
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3758153728,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:13:59.764Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "1091",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "30112",
+                  "captureOpen": true,
+                  "lastStoreSequence": "30326",
+                  "nextSequence": "30328",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "216"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "25840",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "169713664",
+          "rssBytes": "169713664",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "30060",
+          "auxMixed": false,
+          "completed": "30060",
+          "elapsedMs": 104390,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "30060",
+              "completed": "30060",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "30060",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "30060",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 104390
+        }
+      },
+      "browserHeap": [
+        17710036,
+        16869328,
+        12352512,
+        13684851,
+        26749612,
+        13896207,
+        34312673,
+        16476020,
+        20080340,
+        35962795
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3823484928,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:14:10.082Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "1197",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "33064",
+                  "captureOpen": true,
+                  "lastStoreSequence": "33278",
+                  "nextSequence": "33280",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "216"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "27835",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 72,
+          "peakRssBytes": "170070016",
+          "rssBytes": "170070016",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "33033",
+          "auxMixed": false,
+          "completed": "33033",
+          "elapsedMs": 114717,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "33033",
+              "completed": "33033",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "33033",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "33033",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 114717
+        }
+      },
+      "browserHeap": [
+        19045039,
+        15813137,
+        35807221,
+        36291237,
+        16031404,
+        39494049,
+        29163554,
+        15014257,
+        15259170,
+        31045854
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3856199680,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:14:20.252Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "1300",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "36088",
+                  "captureOpen": true,
+                  "lastStoreSequence": "36230",
+                  "nextSequence": "36232",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4251872"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "29785",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 69,
+          "peakRssBytes": "170295296",
+          "rssBytes": "170295296",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "35964",
+          "auxMixed": false,
+          "completed": "35964",
+          "elapsedMs": 124884,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "35964",
+              "completed": "35964",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "35964",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "35964",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 124884
+        }
+      },
+      "browserHeap": [
+        36836167,
+        22118451,
+        36574687,
+        38272915,
+        23938822,
+        16568166,
+        27341319,
+        17206725,
+        18411598,
+        24777486
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3905314816,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:14:30.524Z",
+      "hz": 1,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "1404",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "37650432",
+          "rssBytes": "37650432",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "331776",
+              "streams": [
+                {
+                  "ackNextSequence": "39040",
+                  "captureOpen": true,
+                  "lastStoreSequence": "39182",
+                  "nextSequence": "39184",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4260112"
+            }
+          ],
+          "pendingSequenceSpan": "144"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "31776",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 69,
+          "peakRssBytes": "170389504",
+          "rssBytes": "170389504",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "38916",
+          "auxMixed": false,
+          "completed": "38916",
+          "elapsedMs": 135144,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "38916",
+              "completed": "38916",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "38916",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "38916",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 144,
+          "sourcePoints": 288,
+          "wallElapsedMs": 135144
+        }
+      },
+      "browserHeap": [
+        33929544,
+        40747068,
+        35170390,
+        38068081,
+        26920295,
+        34497304,
+        26342125,
+        17280348,
+        18829376,
+        27492877
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3942096896,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:14:41.134Z",
+      "hz": 10,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "1559",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "55640064",
+          "rssBytes": "55640064",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "827392",
+              "streams": [
+                {
+                  "ackNextSequence": "41762",
+                  "captureOpen": true,
+                  "lastStoreSequence": "43992",
+                  "nextSequence": "43994",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4738032"
+            }
+          ],
+          "pendingSequenceSpan": "2232"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "33818",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "182517760",
+          "rssBytes": "182517760",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "2882",
+          "auxMixed": false,
+          "completed": "2882",
+          "elapsedMs": 1005,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "2882",
+              "completed": "2882",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "2882",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "2882",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 36,
+          "sourcePoints": 288,
+          "wallElapsedMs": 1005
+        }
+      },
+      "browserHeap": [
+        35283912,
+        39607881,
+        37431261,
+        38064963,
+        29289796,
+        36577296,
+        36951258,
+        16320634,
+        17467010,
+        27212391
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3935297536,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:14:51.889Z",
+      "hz": 10,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "2422",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "65064960",
+          "rssBytes": "65064960",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "4726784",
+              "streams": [
+                {
+                  "ackNextSequence": "72669",
+                  "captureOpen": true,
+                  "lastStoreSequence": "74906",
+                  "nextSequence": "74908",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "4919312"
+            }
+          ],
+          "pendingSequenceSpan": "2239"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "36089",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 79,
+          "peakRssBytes": "201572352",
+          "rssBytes": "201572352",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "33840",
+          "auxMixed": false,
+          "completed": "33840",
+          "elapsedMs": 11760,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "33840",
+              "completed": "33840",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "33840",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "33840",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 36,
+          "sourcePoints": 288,
+          "wallElapsedMs": 11760
+        }
+      },
+      "browserHeap": [
+        15074428,
+        24308210,
+        15714069,
+        26172260,
+        15067164,
+        17497409,
+        19522618,
+        32925036,
+        32310784,
+        17161439
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3887816704,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:15:02.450Z",
+      "hz": 10,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "3260",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "74821632",
+          "rssBytes": "74821632",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "7360512",
+              "streams": [
+                {
+                  "ackNextSequence": "98714",
+                  "captureOpen": true,
+                  "lastStoreSequence": "105336",
+                  "nextSequence": "105338",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "6134712"
+            }
+          ],
+          "pendingSequenceSpan": "6624"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "38311",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 74,
+          "peakRssBytes": "222224384",
+          "rssBytes": "222224384",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "64224",
+          "auxMixed": false,
+          "completed": "64224",
+          "elapsedMs": 22309,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "64224",
+              "completed": "64224",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "64224",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "64224",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 36,
+          "sourcePoints": 288,
+          "wallElapsedMs": 22309
+        }
+      },
+      "browserHeap": [
+        26517447,
+        14642835,
+        23417087,
+        12950097,
+        24278964,
+        13159801,
+        23128581,
+        23920071,
+        36552106,
+        13021506
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3847053312,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "at": "2026-11-02T17:15:13.071Z",
+      "hz": 10,
+      "resources": {
+        "forward": {
+          "available": true,
+          "cpuTicks": "4137",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 21,
+          "peakRssBytes": "76976128",
+          "rssBytes": "76976128",
+          "running": true,
+          "threads": 5
+        },
+        "observations": {
+          "available": true,
+          "databases": [
+            {
+              "available": true,
+              "databaseBytes": "7360512",
+              "streams": [
+                {
+                  "ackNextSequence": "130446",
+                  "captureOpen": true,
+                  "lastStoreSequence": "136255",
+                  "nextSequence": "136257",
+                  "recordSchemaVersion": 1,
+                  "streamId": "5453ce99-cd62-4301-9316-26acb0d8e94e"
+                }
+              ],
+              "walBytes": "6134712"
+            }
+          ],
+          "pendingSequenceSpan": "5811"
+        },
+        "scada": {
+          "available": true,
+          "cpuTicks": "40548",
+          "cpuTicksPerSecond": 100,
+          "openFiles": 73,
+          "peakRssBytes": "222793728",
+          "rssBytes": "222793728",
+          "running": true,
+          "threads": 23
+        },
+        "source": {
+          "accepted": "94826",
+          "auxMixed": false,
+          "completed": "94826",
+          "elapsedMs": 32937,
+          "errors": "0",
+          "firstError": "",
+          "groups": [
+            {
+              "accepted": "94826",
+              "completed": "94826",
+              "errors": "0",
+              "firstIoa": 1001,
+              "firstPointIndex": 0,
+              "name": "bool",
+              "offered": "94826",
+              "points": 288,
+              "rejected": "0",
+              "typeId": 1
+            }
+          ],
+          "offered": "94826",
+          "paused": false,
+          "pending": 0,
+          "points": 288,
+          "rejected": "0",
+          "running": true,
+          "seconds": 36,
+          "sourcePoints": 288,
+          "wallElapsedMs": 32937
+        }
+      },
+      "browserHeap": [
+        30798300,
+        21462638,
+        17861122,
+        24215250,
+        28981499,
+        22334702,
+        25668994,
+        30616528,
+        15387977,
+        25575481
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3875467264,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    }
+  ],
+  "phases": [
+    {
+      "accepted": "41472",
+      "auxMixed": false,
+      "completed": "41472",
+      "elapsedMs": 144000,
+      "errors": "0",
+      "firstError": "",
+      "groups": [
+        {
+          "accepted": "41472",
+          "completed": "41472",
+          "errors": "0",
+          "firstIoa": 1001,
+          "firstPointIndex": 0,
+          "name": "bool",
+          "offered": "41472",
+          "points": 288,
+          "rejected": "0",
+          "typeId": 1
+        }
+      ],
+      "offered": "41472",
+      "paused": false,
+      "pending": 0,
+      "points": 288,
+      "rejected": "0",
+      "running": false,
+      "seconds": 144,
+      "sourcePoints": 288,
+      "wallElapsedMs": 144757
+    },
+    {
+      "accepted": "103680",
+      "auxMixed": false,
+      "completed": "103680",
+      "elapsedMs": 36000,
+      "errors": "0",
+      "firstError": "",
+      "groups": [
+        {
+          "accepted": "103680",
+          "completed": "103680",
+          "errors": "0",
+          "firstIoa": 1001,
+          "firstPointIndex": 0,
+          "name": "bool",
+          "offered": "103680",
+          "points": 288,
+          "rejected": "0",
+          "typeId": 1
+        }
+      ],
+      "offered": "103680",
+      "paused": false,
+      "pending": 0,
+      "points": 288,
+      "rejected": "0",
+      "running": false,
+      "seconds": 36,
+      "sourcePoints": 288,
+      "wallElapsedMs": 36614
+    }
+  ],
+  "path": "IEC104 simulator → Forward → SCADA → shipped SVG browser",
+  "latencyMethod": "Forward received time → DOM rendered time (same host), an upper bound on center-to-display latency",
+  "saveReceipt": {
+    "operationId": "collector-screen",
+    "projectId": "default-project",
+    "revisionId": "loop-revision",
+    "revisionRowVersion": "296",
+    "schemaVersion": 1,
+    "screens": [
+      {
+        "rowVersion": "1",
+        "screenId": "collector-1"
+      }
+    ]
+  },
+  "originalOperationRecoveredAfterReload": true,
+  "firstSnapshotsMs": [
+    1001,
+    1004,
+    1032,
+    1060,
+    1031,
+    1032,
+    1013,
+    1199,
+    1371,
+    1194
+  ],
+  "retainedHeap": [
+    {
+      "label": "before-load",
+      "at": "2026-11-02T17:12:13.447Z",
+      "measurements": [
+        {
+          "heap": {
+            "usedSize": 10370752,
+            "totalSize": 11329536,
+            "embedderHeapUsedSize": 8153776,
+            "backingStorageSize": 2280663
+          },
+          "dom": {
+            "documents": 19,
+            "nodes": 5331,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10370752,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 8153776,
+                "backingStorageSize": 2280663
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10370752,
+                "totalSize": 11067392,
+                "embedderHeapUsedSize": 8153776,
+                "backingStorageSize": 2280663
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10370752,
+                "totalSize": 11067392,
+                "embedderHeapUsedSize": 8153776,
+                "backingStorageSize": 2280663
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8418872,
+            "totalSize": 9756672,
+            "embedderHeapUsedSize": 7197112,
+            "backingStorageSize": 2264014
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8418872,
+                "totalSize": 9756672,
+                "embedderHeapUsedSize": 7197112,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8418872,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7197112,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8418872,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7197112,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8406364,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7195800,
+            "backingStorageSize": 2264014
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8406364,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7195800,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8406364,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195800,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8406364,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195800,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8317936,
+            "totalSize": 9494528,
+            "embedderHeapUsedSize": 7195496,
+            "backingStorageSize": 2264015
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8317936,
+                "totalSize": 9494528,
+                "embedderHeapUsedSize": 7195496,
+                "backingStorageSize": 2264015
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8317936,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195496,
+                "backingStorageSize": 2264015
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8317936,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195496,
+                "backingStorageSize": 2264015
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8353296,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7192672,
+            "backingStorageSize": 2264014
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8353296,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7192672,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8353296,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7192672,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8716328,
+                "totalSize": 10805248,
+                "embedderHeapUsedSize": 7817312,
+                "backingStorageSize": 2264275
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1497
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8333792,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7195288,
+            "backingStorageSize": 2264013
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8333792,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7195288,
+                "backingStorageSize": 2264013
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8333792,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195288,
+                "backingStorageSize": 2264013
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8333792,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7195288,
+                "backingStorageSize": 2264013
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8173768,
+            "totalSize": 9232384,
+            "embedderHeapUsedSize": 7194816,
+            "backingStorageSize": 2264011
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8173768,
+                "totalSize": 9232384,
+                "embedderHeapUsedSize": 7194816,
+                "backingStorageSize": 2264011
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8173768,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7194816,
+                "backingStorageSize": 2264011
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8173768,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7194816,
+                "backingStorageSize": 2264011
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8135232,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7194688,
+            "backingStorageSize": 2264014
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8135232,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7194688,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8135232,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7194688,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8135232,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7194688,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8142752,
+            "totalSize": 8970240,
+            "embedderHeapUsedSize": 7207568,
+            "backingStorageSize": 2264013
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8142752,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7207568,
+                "backingStorageSize": 2264013
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8142752,
+                "totalSize": 8970240,
+                "embedderHeapUsedSize": 7207568,
+                "backingStorageSize": 2264013
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 9177364,
+                "totalSize": 10018816,
+                "embedderHeapUsedSize": 7752080,
+                "backingStorageSize": 2264273
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1497
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 8066644,
+            "totalSize": 8708096,
+            "embedderHeapUsedSize": 7209872,
+            "backingStorageSize": 2264014
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 8066644,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7209872,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8066644,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7209872,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 8066644,
+                "totalSize": 8708096,
+                "embedderHeapUsedSize": 7209872,
+                "backingStorageSize": 2264014
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        }
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3009085440,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    },
+    {
+      "label": "after-load",
+      "at": "2026-11-02T17:15:19.344Z",
+      "measurements": [
+        {
+          "heap": {
+            "usedSize": 12886288,
+            "totalSize": 13688832,
+            "embedderHeapUsedSize": 8342288,
+            "backingStorageSize": 2283226
+          },
+          "dom": {
+            "documents": 19,
+            "nodes": 5331,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 12886288,
+                "totalSize": 13688832,
+                "embedderHeapUsedSize": 8342288,
+                "backingStorageSize": 2283226
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 12886288,
+                "totalSize": 13688832,
+                "embedderHeapUsedSize": 8342288,
+                "backingStorageSize": 2283226
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 12886288,
+                "totalSize": 13688832,
+                "embedderHeapUsedSize": 8342288,
+                "backingStorageSize": 2283226
+              },
+              "dom": {
+                "documents": 19,
+                "nodes": 5331,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 11107556,
+            "totalSize": 11853824,
+            "embedderHeapUsedSize": 8703448,
+            "backingStorageSize": 2266629
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1004
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 11107556,
+                "totalSize": 11853824,
+                "embedderHeapUsedSize": 8703448,
+                "backingStorageSize": 2266629
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 11107556,
+                "totalSize": 11853824,
+                "embedderHeapUsedSize": 7648872,
+                "backingStorageSize": 2266629
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 11107556,
+                "totalSize": 11853824,
+                "embedderHeapUsedSize": 7648872,
+                "backingStorageSize": 2266629
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10810980,
+            "totalSize": 11591680,
+            "embedderHeapUsedSize": 7477272,
+            "backingStorageSize": 2266568
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10810980,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7477272,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10810980,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7477272,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10810980,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7477272,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10803208,
+            "totalSize": 11591680,
+            "embedderHeapUsedSize": 7488816,
+            "backingStorageSize": 2266569
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10803208,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7488816,
+                "backingStorageSize": 2266569
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10803208,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7488816,
+                "backingStorageSize": 2266569
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10803208,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7488816,
+                "backingStorageSize": 2266569
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10949788,
+            "totalSize": 11853824,
+            "embedderHeapUsedSize": 7653192,
+            "backingStorageSize": 2266568
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10949788,
+                "totalSize": 11853824,
+                "embedderHeapUsedSize": 7653192,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10949788,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7653192,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10949788,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7653192,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10848052,
+            "totalSize": 11591680,
+            "embedderHeapUsedSize": 7669880,
+            "backingStorageSize": 2266628
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1004
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10848052,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7669880,
+                "backingStorageSize": 2266628
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10848052,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 8042456,
+                "backingStorageSize": 2266628
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10848052,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7884272,
+                "backingStorageSize": 2266628
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1004
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10861008,
+            "totalSize": 11591680,
+            "embedderHeapUsedSize": 7476168,
+            "backingStorageSize": 2266565
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10861008,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7476168,
+                "backingStorageSize": 2266565
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10861008,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7476168,
+                "backingStorageSize": 2266565
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10861008,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7476168,
+                "backingStorageSize": 2266565
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10928000,
+            "totalSize": 11591680,
+            "embedderHeapUsedSize": 7659848,
+            "backingStorageSize": 2266568
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10928000,
+                "totalSize": 11591680,
+                "embedderHeapUsedSize": 7659848,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10928000,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7659848,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10928000,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7659848,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10648964,
+            "totalSize": 11329536,
+            "embedderHeapUsedSize": 7647392,
+            "backingStorageSize": 2266567
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10648964,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7647392,
+                "backingStorageSize": 2266567
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10648964,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7647392,
+                "backingStorageSize": 2266567
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10648964,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7948576,
+                "backingStorageSize": 2266567
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        },
+        {
+          "heap": {
+            "usedSize": 10712676,
+            "totalSize": 11329536,
+            "embedderHeapUsedSize": 7529832,
+            "backingStorageSize": 2266568
+          },
+          "dom": {
+            "documents": 6,
+            "nodes": 5292,
+            "jsEventListeners": 1003
+          },
+          "attempts": [
+            {
+              "heap": {
+                "usedSize": 10712676,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7529832,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10712676,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7529832,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            },
+            {
+              "heap": {
+                "usedSize": 10712676,
+                "totalSize": 11329536,
+                "embedderHeapUsedSize": 7529832,
+                "backingStorageSize": 2266568
+              },
+              "dom": {
+                "documents": 6,
+                "nodes": 5292,
+                "jsEventListeners": 1003
+              }
+            }
+          ]
+        }
+      ],
+      "browserResident": {
+        "processes": 18,
+        "rssBytes": 3196686336,
+        "method": "sum of owned Chrome process RSS; shared pages may be counted more than once"
+      }
+    }
+  ],
+  "browser": [
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 706,
+        "max": 1149
+      },
+      {
+        "hz": 10,
+        "samples": 81,
+        "p95": 1715,
+        "max": 1859
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 143,
+        "p95": 734,
+        "max": 1297
+      },
+      {
+        "hz": 10,
+        "samples": 94,
+        "p95": 1819,
+        "max": 1895
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 697,
+        "max": 1269
+      },
+      {
+        "hz": 10,
+        "samples": 80,
+        "p95": 1705,
+        "max": 1909
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 714,
+        "max": 1099
+      },
+      {
+        "hz": 10,
+        "samples": 94,
+        "p95": 1811,
+        "max": 1859
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 717,
+        "max": 1359
+      },
+      {
+        "hz": 10,
+        "samples": 98,
+        "p95": 1807,
+        "max": 1911
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 733,
+        "max": 1306
+      },
+      {
+        "hz": 10,
+        "samples": 87,
+        "p95": 1832,
+        "max": 1888
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 742,
+        "max": 1181
+      },
+      {
+        "hz": 10,
+        "samples": 82,
+        "p95": 1789,
+        "max": 1853
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 631,
+        "max": 1079
+      },
+      {
+        "hz": 10,
+        "samples": 95,
+        "p95": 1715,
+        "max": 1852
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 734,
+        "max": 1307
+      },
+      {
+        "hz": 10,
+        "samples": 89,
+        "p95": 1827,
+        "max": 1877
+      }
+    ],
+    [
+      {
+        "hz": 1,
+        "samples": 144,
+        "p95": 823,
+        "max": 1244
+      },
+      {
+        "hz": 10,
+        "samples": 77,
+        "p95": 1678,
+        "max": 1914
+      }
+    ]
+  ]
+}

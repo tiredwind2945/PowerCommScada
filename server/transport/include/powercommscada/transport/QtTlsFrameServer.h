@@ -16,15 +16,18 @@ class QtTlsFrameConnection final : public QObject
     Q_OBJECT
 public:
     static constexpr qsizetype MaximumFrameBytes = 12 * 1024 * 1024;
+    enum class SendResult { Sent, Backpressure, Invalid };
     explicit QtTlsFrameConnection(QSslSocket *socket, QObject *parent = nullptr);
     QByteArray peerCertificateSha256() const { return m_peerCertificateSha256; }
     bool send(QByteArrayView payload);
+    SendResult trySend(QByteArrayView payload);
     void setReceiveLimit(qsizetype limit);
     void close();
 
 signals:
     void frameReceived(const QByteArray &payload);
     void disconnected();
+    void writeCapacityAvailable();
 
 private:
     void readFrames();

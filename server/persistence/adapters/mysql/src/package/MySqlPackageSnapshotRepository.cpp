@@ -86,14 +86,14 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
     // Inspect lengths before requesting any binary/JSON value from QMYSQL.
     // Identifiers below are compile-time adapter metadata, never user input.
     const QVector<QPair<QString,QString>> blobs{
-        {"recovery_generations","immutable_header"},{"recovery_chunks","ciphertext"},{"recovery_chunks","nonce"},{"recovery_chunks","tag"},
+        {"project_screen_operations","result_json"},{"project_engineering_staging_tasks","record_json"},{"project_engineering_staged_rows","record_json"},{"project_engineering_inspections","record_json"},{"recovery_generations","immutable_header"},{"recovery_chunks","ciphertext"},{"recovery_chunks","nonce"},{"recovery_chunks","tag"},
         {"project_scope_graphs","graph_json"},{"project_scope_plans","plan_json"},{"project_scope_operations","receipt_json"},
         {"project_revisions","forward_runtime_model"},{"logical_points","iec104_inputs"},{"logical_points","history_policy"},{"logical_points","state_semantics"},
         {"project_channels","protocol_config"},{"project_node_runtime_artifacts","model_json"},{"project_screen_scenes","scene_json"},
         {"project_alarm_rules","conditions_json"},{"project_equipment_directories","directory_json"},{"project_forwarding_configs","configuration_json"},
         {"project_control_targets","targets_json"},{"project_control_operations","result_json"},{"control_commands","command_json"},{"control_recovery_records","record_json"},
         {"iam_password_credentials","salt"},{"iam_password_credentials","derived_key"},{"iam_administration_audit","detail_json"},
-        {"realtime_point_checkpoints","snapshot_bytes"},{"history_samples","sample_bytes"},{"calculated_history_samples","sample_bytes"},{"event_inputs","event_bytes"},
+        {"project_runtime_bundles","plan_bytes"},{"project_runtime_bundles","manifest_bytes"},{"project_runtime_bundle_blocks","block_bytes"},{"realtime_partition_checkpoints","record_bytes"},{"realtime_point_checkpoints","snapshot_bytes"},{"history_samples","sample_bytes"},{"calculated_history_samples","sample_bytes"},{"event_inputs","event_bytes"},
         {"history_retention_heads","record_bytes"},{"history_retention_pins","record_bytes"},
         {"history_retention_operations","record_bytes"},{"history_retention_baselines","record_bytes"},
         {"project_publication_batch_nodes","applied_proof"},{"project_publication_batch_nodes","ready_proof"},{"project_publication_batch_operations","receipt_json"},
@@ -133,16 +133,17 @@ PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapsh
         QStringLiteral("SELECT 1 FROM iam_subject_role_scope_bindings iam_subject_role_scope_bindings_b LEFT JOIN iam_system_subjects iam_system_subjects_s ON iam_system_subjects_s.system_id=iam_subject_role_scope_bindings_b.subject_id AND iam_system_subjects_s.project_id=iam_subject_role_scope_bindings_b.project_id WHERE iam_subject_role_scope_bindings_b.subject_type='system' AND iam_system_subjects_s.system_id IS NULL LIMIT 1")};
     for (const auto &sql : brokenReferences)
         c.scan(sql, [&](QSqlQuery &) { fail(QStringLiteral("PACKAGE_SNAPSHOT_REFERENCE_INCOMPLETE")); });
-    captureEngineering(c); captureCalculations(c); capturePublicationBatches(c); captureEquipmentScope(c); captureIdentity(c); captureData(c); captureHistoryRetention(c); captureRetentionTasks(c); captureRuntime(c); captureRecoveryObservations(c); captureObservationMono(c); capturePackageJobs(c); captureRecoveryIsolation(c);
+    captureForwardNodes(c); captureReports(c); captureEngineering(c); captureCalculations(c); capturePublicationBatches(c); captureEquipmentScope(c); captureIdentity(c); captureData(c); captureHistoryRetention(c); captureRetentionTasks(c); captureRuntime(c); captureRecoveryObservations(c); captureObservationMono(c); capturePackageJobs(c); captureRecoveryIsolation(c);
     const QMap<QString,QString> directCoverage{
+        {"forward_node_credentials","forward.credentials"},{"forward_node_project_grants","forward.projectGrants"},
         {"projects","project.metadata"},{"project_revisions","project.revisions"},{"logical_points","project.logicalPoints"},{"package_jobs","project.packageJobs"},
         {"project_channels","project.channels"},{"project_node_runtime_artifacts","project.nodeRuntimeArtifacts"},{"project_publication_tasks","project.publicationTasks"},
-        {"project_screen_scenes","screens.scenes"},{"project_alarm_rules","alarm.rules"},{"project_equipment_directories","equipment.directory"},
-        {"project_engineering_setups","project.engineeringSetups"},{"project_engineering_operations","project.engineeringOperations"},
+        {"project_screen_operations","screens.operations"},{"project_screen_scenes","screens.scenes"},{"project_alarm_rules","alarm.rules"},{"project_equipment_directories","equipment.directory"},
+        {"project_engineering_staging_tasks","project.engineeringStagingTasks"},{"report_tasks","report.tasks"},{"report_chunks","report.chunks"},{"report_audit","report.audit"},{"project_engineering_staged_rows","project.engineeringStagedRows"},{"project_engineering_inspections","project.engineeringInspections"},{"project_engineering_setups","project.engineeringSetups"},{"project_engineering_operations","project.engineeringOperations"},
         {"project_equipment_operations","equipment.operations"},{"project_forwarding_configs","project.forwardingConfiguration"},{"project_forwarding_operations","project.forwardingOperations"},
         {"project_control_targets","control.targets"},{"project_control_operations","control.targetOperations"},{"control_commands","control.commands"},{"control_recovery_records","control.recovery"},
         {"iam_users","identity.accounts"},{"iam_roles","identity.authorization"},{"iam_system_subjects","identity.systemSubjects"},{"iam_administration_audit","identity.administrationAudit"},
-        {"realtime_point_checkpoints","realtime.pointCheckpoints"},{"history_samples","history.samples"},{"calculated_history_samples","history.calculatedSamples"},{"event_input_streams","event.inputStreamCheckpoints"},
+        {"project_runtime_bundles","project.runtimeBundles"},{"project_runtime_bundle_blocks","project.runtimeBundleBlocks"},{"project_publication_bundle_bindings","project.publicationBundleBindings"},{"realtime_partition_checkpoints","realtime.partitionCheckpoints"},{"realtime_point_checkpoints","realtime.pointCheckpoints"},{"history_samples","history.samples"},{"calculated_history_samples","history.calculatedSamples"},{"event_input_streams","event.inputStreamCheckpoints"},
         {"event_inputs","event.inputs"},{"event_consumer_checkpoints","event.consumerCheckpoints"},{"history_event_samples","history.eventSamples"},
         {"alarm_runtime_states","alarm.runtimeStates"},{"alarm_transitions","alarm.transitions"},{"alarm_recovery_records","alarm.recoveryRecords"},
         {"alarm_recovery_anchors","alarm.recoveryAnchors"},{"alarm_recovery_checkpoints","alarm.recoveryCheckpoints"},

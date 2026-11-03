@@ -1,5 +1,7 @@
 # contracts
 
+2026-11-03 [集控接线图契约](screens/v1/collector-monitoring.md)：Scene v1 可选 collector、16张原子保存/原号查询、已发布画面256+32点订阅及序号变化帧；旧通用32点接口保持。
+
 2026-10-26 原始观测要求 `recoveryObservationTransportV2`，两端同时升级；1024条/1MiB帧、4帧窗口、中心组提交和累计持久ACK见[契约](forward/transport-v2/recovery-observations.md)。记录schema1/2与数据库格式保留。
 
 2026-10-24 设备范围读取采用[设备 v2](equipment/v2/README.md)，新增独立主归属、安全计划、确认和安装状态；v1 完整目录保持工程级语义。策略缺省 exact_v1，显式祖先读取白名单与入口限制见[入口清单](../docs/architecture/设备可信范围入口清单.md)。
@@ -543,3 +545,9 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 2026-11-01 运行点位目录增量：`historyRecording` 可选字段为 `unknown|disabled|realtime|events`，表示当前发布配置中的历史策略来源；缺省为 unknown。与 `historySources`（已留存记录来源）分开，不证明写入健康或当前时间窗有记录。沿既有点位目录读取权限与范围返回。
 
 2026-11-02：发布来源响应新增可选 `nodeOnline` 连接提示，正式页面离线时停止进入最终确认；非授权或生效证明，派发继续实时复核。见[发布来源查询](../docs/interfaces/发布来源查询.md)。
+
+2026-11-02 已发布配置新增有界分页 `GET /api/v1/engineering/published/page`：10万点目录预算、每页最多100点、通道/设备/文字筛选、修订固定和同条角色绑定授权。旧整体快照保持兼容；无配置写入或采集转发容量扩张。见[分页契约](project/engineering/v1/README.md#已发布配置分页2026-11-02)。
+
+2026-11-03 集控候选审阅扩展见 [review v1](project/engineering/v1/review.md)：持久处理决定、主归属预检及变更计划复用schema49任务/行；预检不授予生成或发布。
+
+集控运行报表首版契约：[report/v1](report/v1/README.md)，包括有界选点、持久任务、结果分页、Excel和打印授权。

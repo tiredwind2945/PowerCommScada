@@ -1,15 +1,22 @@
 #include "managedscadatlsclient.h"
+#include "powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h"
+#include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include "managedconfigsnapshot.h"
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/iec104/iec104server.h>
 #include <QTcpServer>
 #include <QSignalSpy>
 #include <QSemaphore>
+#include <QRecursiveMutex>
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
 #include "powercommscada/integration/forward/ForwardTlsSession.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -28,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <stdexcept>
 #include <vector>
 
 using namespace powercommscada;
@@ -192,6 +200,94 @@ fw::AlarmRecoveryAnchor anchor(quint64 epoch, const QByteArray &digest)
     result.captureId = "capture-1";
     return result;
 }
+struct CommittedRouteFixture {
+    project::CurrentPublicationSource source;
+    std::atomic_bool stampValid{true}, throwFactory{false}, block{false}, entered{false};
+    QSemaphore release;
+};
+struct PartitionAuthorityFixture {
+    QRecursiveMutex mutex;
+    quint64 generation=1;
+    bool open=true;
+    void invalidate() {QMutexLocker lock(&mutex);++generation;open=false;}
+    void renew() {QMutexLocker lock(&mutex);++generation;open=true;}
+};
+app::ForwardIngress::PartitionAuthorityGuardFactory partitionAuthority(
+    const std::shared_ptr<PartitionAuthorityFixture> &state)
+{
+    return [state](QStringView project,QStringView node,QStringView revision)->transport::OutboundGuard {
+        if(project!=u"project-a"||node!=u"node-1"||revision!=u"revision-3")return {};
+        QMutexLocker lock(&state->mutex);if(!state->open)return {};
+        const auto generation=state->generation;
+        return [state,generation](const std::function<void()> &enqueue) {
+            QMutexLocker lock(&state->mutex);
+            if(!state->open||state->generation!=generation)return false;
+            enqueue();return true;
+        };
+    };
+}
+struct NodeTrustFixture {
+    std::atomic_bool entered{false};
+    QSemaphore release;
+    identity::ForwardNodeCredential credential;
+};
+class NodeTrustRepository final : public identity::IForwardNodeTrustRepository {
+public:
+    explicit NodeTrustRepository(std::shared_ptr<NodeTrustFixture> fixture) : m_fixture(std::move(fixture)) {}
+    persistence::DbResult<std::optional<identity::ForwardNodeCredential>> find(QStringView) override {
+        m_fixture->entered=true;
+        if(!m_fixture->release.tryAcquire(1,5000))
+            return persistence::DbResult<std::optional<identity::ForwardNodeCredential>>::failure({});
+        return persistence::DbResult<std::optional<identity::ForwardNodeCredential>>::success(m_fixture->credential);
+    }
+    persistence::DbResult<identity::ForwardNodeCredential> replace(const identity::ForwardNodeMutation &) override {
+        return persistence::DbResult<identity::ForwardNodeCredential>::failure({});
+    }
+private:
+    std::shared_ptr<NodeTrustFixture> m_fixture;
+};
+class CommittedRouteRepository final : public project::IPublicationTaskRepository {
+public:
+    explicit CommittedRouteRepository(std::shared_ptr<CommittedRouteFixture> state):s(std::move(state)){}
+    persistence::DbResult<project::PublicationRecoverySummary> reconcileInterrupted() override
+    {return persistence::DbResult<project::PublicationRecoverySummary>::failure({});}
+    persistence::DbResult<QHash<QString,QString>> activeRevisions(const QSet<QString>&) override
+    {return persistence::DbResult<QHash<QString,QString>>::failure({});}
+    persistence::DbResult<project::PublicationTask> createPending(QStringView,const project::NodeRuntimeArtifact&,QStringView,QStringView,bool) override
+    {return persistence::DbResult<project::PublicationTask>::failure({});}
+    persistence::DbResult<project::PublicationTask> createPendingFromStored(const project::PublicationTaskCreationRequest&,QStringView) override
+    {return persistence::DbResult<project::PublicationTask>::failure({});}
+    persistence::DbResult<std::optional<project::PublicationTask>> find(QStringView) override
+    {return persistence::DbResult<std::optional<project::PublicationTask>>::failure({});}
+    persistence::DbResult<project::CurrentPublicationSource> loadCurrentSource(QStringView,project::PublicationTaskStatus) override
+    {return persistence::DbResult<project::CurrentPublicationSource>::failure({});}
+    persistence::DbResult<project::CurrentPublicationSource> loadCommittedBundleBounded(QStringView id,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override {
+        if(s->block){s->entered=true;if(!s->release.tryAcquire(1,5000))
+            return persistence::DbResult<project::CurrentPublicationSource>::failure({});}
+        if(id!=s->source.task.publicationId)return persistence::DbResult<project::CurrentPublicationSource>::failure({});
+        auto result=s->source;
+        result.runtimeBundle->publicationLease=budget.tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        if(!result.runtimeBundle->publicationLease)return persistence::DbResult<project::CurrentPublicationSource>::failure({});
+        return persistence::DbResult<project::CurrentPublicationSource>::success(std::move(result));
+    }
+    persistence::DbResult<void> verifyCommittedBundleStamp(const project::PublicationCommittedBundleStamp &stamp) override {
+        const auto &task=s->source.task;
+        if(!s->stampValid||stamp.publicationId!=task.publicationId||stamp.taskRowVersion!=task.rowVersion
+            ||stamp.projectRowVersion!=s->source.projectRowVersion||stamp.revisionRowVersion!=s->source.revisionRowVersion
+            ||stamp.manifestSha256!=task.modelSha256||stamp.planSha256!=s->source.runtimeBundle->bundle.manifest.planSha256)
+            return persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict,{},"STAMP_CHANGED",false});
+        return persistence::DbResult<void>::success();
+    }
+    persistence::DbResult<project::PublicationTask> expire(QStringView,quint64) override
+    {return persistence::DbResult<project::PublicationTask>::failure({});}
+    persistence::DbResult<project::PublicationTask> transition(QStringView,project::PublicationTaskStatus,project::PublicationTaskStatus,quint64) override
+    {return persistence::DbResult<project::PublicationTask>::failure({});}
+    persistence::DbResult<project::PublicationTask> commitAppliedSingleNode(QStringView,quint64,quint64,QStringView) override
+    {return persistence::DbResult<project::PublicationTask>::failure({});}
+private:
+    std::shared_ptr<CommittedRouteFixture> s;
+};
 } // namespace
 
 class TestForwardHostCapabilities final : public QObject
@@ -216,9 +312,158 @@ private slots:
     void ingressReplacementKeepsNewConnectionEvidence();
     void ingressSupportCanOnlyChangeWhileStopped();
     void ingressRejectsCrossThreadSupportChanges();
+    void isolatedPartitionTlsAppliesAndResynchronizesIndependently();
+    void isolatedNodeTrustRejectsRevocationDuringBackgroundRead();
+    void isolatedCommittedBundleAssemblyFencesAndRetries();
+    void isolatedCommittedStartupBypassesLegacyLimit();
+    void partitionSessionRequiresCommittedRevision();
 private:
     QTemporaryDir m_directory;
 };
+
+void TestForwardHostCapabilities::partitionSessionRequiresCommittedRevision()
+{
+    using namespace PowerComm::ForwardWire;
+    const auto plan=buildRuntimePartitionPlan("project-a","candidate-revision","node-1",1,
+        {{"point-1","binding-1","channel-1"}});
+    QVERIFY(plan);realtime::PartitionedPointStore store(*plan);
+    fw::ForwardWelcome welcome;welcome.nodeId="node-1";welcome.instanceId="instance-1";welcome.sessionEpoch=1;
+    welcome.expectedConfigRevisions.insert("project-a","previous-revision");
+    welcome.negotiatedCapabilities.insert("partitionedPointStreamV1");
+    // A node claiming the applied candidate cannot create its own authority.
+    QVERIFY(!app::openAuthenticatedPartitionStore(store,welcome,u"candidate-revision"));
+    QVERIFY(!store.cursor(plan->partitions.first().partitionId));
+    welcome.expectedConfigRevisions["project-a"]="candidate-revision";
+    QVERIFY(!app::openAuthenticatedPartitionStore(store,welcome,u"previous-revision"));
+    QVERIFY(app::openAuthenticatedPartitionStore(store,welcome,u"candidate-revision"));
+    QVERIFY(store.cursor(plan->partitions.first().partitionId));
+}
+
+void TestForwardHostCapabilities::isolatedCommittedStartupBypassesLegacyLimit()
+{
+    using namespace PowerComm::ForwardWire;
+    fw::RuntimeModelSource model;model.projectId="project-a";
+    for(int i=0;i<80;++i) {
+        fw::RuntimeIec104ChannelSource channel;channel.channelId=QString("channel-%1").arg(i);
+        channel.nodeId="node-1";channel.name=channel.channelId;channel.protocolId="iec104";
+        channel.acquisitionRole=true;channel.enabled=true;channel.configured=true;
+        channel.remoteAddress="127.0.0.1";channel.port=quint16(2404+i);model.channels.append(channel);
+    }
+    QVector<RuntimePartitionInput> inputs;inputs.reserve(100000);
+    for(int i=0;i<100000;++i) {
+        fw::RuntimePointSource point;point.pointId=QString("point-%1").arg(i);point.name=point.pointId;
+        point.type=fw::RuntimePointType::SinglePoint;
+        const auto binding=QString("binding-%1").arg(i),channel=model.channels[i%80].channelId;
+        point.inputs.append({binding,channel,quint32(i/80+1),1,true});
+        inputs.append({point.pointId,binding,channel});model.points.append(std::move(point));
+    }
+    QString error;auto bundle=fw::FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(model,u"revision-3",1,u"node-1",nullptr,&error);
+    QVERIFY2(bundle,qPrintable(error));
+    auto plan=buildRuntimePartitionPlan("project-a","revision-3","node-1",1,std::move(inputs));QVERIFY(plan);
+    QCOMPARE(runtimePartitionPlanDigest(*plan),bundle->manifest.planSha256);
+    auto state=std::make_shared<CommittedRouteFixture>();auto &source=state->source;
+    source.runtimeBundle=project::RuntimeBundleArtifact{std::move(*bundle),std::move(*plan),1,{}};
+    auto &task=source.task;task.publicationId="publication-1";task.projectId="project-a";task.nodeId="node-1";
+    task.revisionId="revision-3";task.initiatedBy="tester";task.sourceRowVersion=1;task.artifactRowVersion=1;
+    task.artifactFormat="bundle_v1";task.status=project::PublicationTaskStatus::Completed;
+    task.modelSha256=QCryptographicHash::hash(encodeRuntimeBundleManifest(source.runtimeBundle->bundle.manifest),QCryptographicHash::Sha256).toHex();
+    task.createdAtUtc=QDateTime::currentDateTimeUtc().addSecs(-1);task.updatedAtUtc=QDateTime::currentDateTimeUtc();
+    source.projectRowVersion=1;source.revisionRowVersion=2;
+    auto budget=std::make_shared<RuntimeBundleBudget>(RuntimeBundleBudget::MaximumBytes);
+    app::ForwardIngress ingress;auto authority=std::make_shared<PartitionAuthorityFixture>();
+    QVERIFY(ingress.setIsolatedPartitionAuthorityGuardForTests(partitionAuthority(authority)));
+    QVERIFY(ingress.enableIsolatedPartitionTransportForTests());
+    QVERIFY(ingress.setIsolatedCommittedBundleRepositoryForTests([state]() -> std::unique_ptr<project::IPublicationTaskRepository> {
+        if(state->throwFactory)throw std::runtime_error("fixture failure");
+        return std::make_unique<CommittedRouteRepository>(state);
+    },budget));
+    int legacyReads=0;
+    auto legacy=[&](QStringView,QStringView,QStringView,QString*)->std::optional<QHash<QString,fw::TrustedSnapshotBinding>> {
+        ++legacyReads;return std::nullopt;
+    };
+    const auto prepare=[&] {return ingress.loadIsolatedCommittedPartitionRouteForTests("publication-1","project-a","node-1","revision-3",1);};
+    QSignalSpy loaded(&ingress,&app::ForwardIngress::isolatedCommittedPartitionRouteLoaded);
+    state->throwFactory=true;QVERIFY(prepare());QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(!loaded.takeFirst()[1].toBool());
+    QVERIFY(!ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,legacy));QCOMPARE(legacyReads,0);
+    state->throwFactory=false;QVERIFY(prepare());
+    QVERIFY(!ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,legacy));
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,120000);QVERIFY(loaded.takeFirst()[1].toBool());
+    QVERIFY(!ingress.start(settings(m_directory.path()),{{"project-a","wrong-revision"}},&error,legacy));QCOMPARE(legacyReads,0);
+    QVERIFY2(ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,legacy),qPrintable(error));
+    QCOMPARE(legacyReads,0);auto store=ingress.partitionedPointStore(u"node-1",u"project-a");QVERIFY(store);
+    QCOMPARE(store->status().partitions,80);const auto read=store->read({"point-99999"});QVERIFY(read);
+    QCOMPARE(read->points.size(),1);QVERIFY(!read->points[0].value);
+    ingress.stop();QVERIFY(!ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,legacy));
+    QCOMPARE(legacyReads,0);
+}
+
+void TestForwardHostCapabilities::isolatedCommittedBundleAssemblyFencesAndRetries()
+{
+    using namespace PowerComm::ForwardWire;
+    fw::RuntimeModelSource model;model.projectId="project-a";
+    fw::RuntimeIec104ChannelSource channel;channel.channelId="channel-1";channel.nodeId="node-1";
+    channel.name="source";channel.protocolId="iec104";channel.acquisitionRole=true;channel.enabled=true;
+    channel.configured=true;channel.remoteAddress="127.0.0.1";channel.port=2404;model.channels.append(channel);
+    fw::RuntimePointSource point;point.pointId="point-1";point.name="point";point.type=fw::RuntimePointType::SinglePoint;
+    point.inputs.append({"binding-1","channel-1",1,1,true});model.points.append(point);
+    QString error;auto bundle=fw::FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(model,u"revision-3",1,u"node-1",nullptr,&error);
+    QVERIFY2(bundle,qPrintable(error));
+    auto state=std::make_shared<CommittedRouteFixture>();auto &source=state->source;
+    source.runtimeBundle=project::RuntimeBundleArtifact{*bundle,*fw::FrameworkAppRuntimeModelBuilder{}.validatedBundlePlan(*bundle),1,{}};
+    auto &task=source.task;task.publicationId="publication-1";task.projectId="project-a";task.nodeId="node-1";
+    task.revisionId="revision-3";task.initiatedBy="tester";task.sourceRowVersion=1;task.artifactRowVersion=1;
+    task.artifactFormat="bundle_v1";task.status=project::PublicationTaskStatus::Completed;
+    task.modelSha256=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
+    task.createdAtUtc=QDateTime::currentDateTimeUtc().addSecs(-1);task.updatedAtUtc=QDateTime::currentDateTimeUtc();
+    source.projectRowVersion=1;source.revisionRowVersion=2;
+    auto budget=std::make_shared<RuntimeBundleBudget>(RuntimeBundleBudget::MaximumBytes);
+    {
+        app::ForwardIngress denied;QVERIFY(denied.enableIsolatedPartitionTransportForTests());
+        QVERIFY(denied.setIsolatedCommittedBundleRepositoryForTests([state]() -> std::unique_ptr<project::IPublicationTaskRepository> {
+            return std::make_unique<CommittedRouteRepository>(state);
+        },budget));
+        QVERIFY(!denied.loadIsolatedCommittedPartitionRouteForTests("publication-1","project-a","node-1","revision-3",1));
+        QVERIFY(!denied.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,bindingsLoader()));
+        denied.stop();
+    }
+    app::ForwardIngress ingress;
+    auto authority=std::make_shared<PartitionAuthorityFixture>();
+    QVERIFY(ingress.setIsolatedPartitionAuthorityGuardForTests(partitionAuthority(authority)));
+    QVERIFY(ingress.setIsolatedCommittedBundleRepositoryForTests([state]() -> std::unique_ptr<project::IPublicationTaskRepository> {
+        if(state->throwFactory)throw std::runtime_error("fixture failure");
+        return std::make_unique<CommittedRouteRepository>(state);
+    },budget));
+    const auto start=[&] {
+        if(!ingress.enableIsolatedPartitionTransportForTests())return false;
+        return ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,
+            [](QStringView,QStringView,QStringView,QString*)->std::optional<QHash<QString,fw::TrustedSnapshotBinding>> {
+                return QHash<QString,fw::TrustedSnapshotBinding>{};
+            });
+    };
+    quint64 routeVersion=1;
+    const auto load=[&] {return ingress.loadIsolatedCommittedPartitionRouteForTests("publication-1","project-a","node-1","revision-3",routeVersion);};
+    QSignalSpy loaded(&ingress,&app::ForwardIngress::isolatedCommittedPartitionRouteLoaded);
+    QVERIFY2(start(),qPrintable(error));
+    state->stampValid=false;QVERIFY(load());QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(!loaded.takeFirst()[1].toBool());
+    QVERIFY(!ingress.partitionedPointStore(u"node-1",u"project-a"));
+    state->stampValid=true;state->throwFactory=true;QVERIFY(load());QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(!loaded.takeFirst()[1].toBool());
+    state->throwFactory=false;
+    state->block=true;state->entered=false;QVERIFY(load());QTRY_VERIFY_WITH_TIMEOUT(state->entered.load(),5000);
+    authority->invalidate();state->release.release();
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(!loaded.takeFirst()[1].toBool());
+    QVERIFY(!ingress.partitionedPointStore(u"node-1",u"project-a"));
+    state->block=false;authority->renew();++routeVersion;
+    QTest::qWait(150); // allow the fenced worker's bounded expiry pass to drain
+    QVERIFY(load());QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(loaded.takeFirst()[1].toBool());
+    QVERIFY(ingress.partitionedPointStore(u"node-1",u"project-a"));
+    ingress.stop();QVERIFY2(start(),qPrintable(error));
+    state->block=true;state->entered=false;QVERIFY(load());QTRY_VERIFY_WITH_TIMEOUT(state->entered.load(),5000);
+    std::thread release([state]{QThread::msleep(50);state->release.release();});
+    ingress.stop();release.join();QCoreApplication::processEvents();QCOMPARE(loaded.size(),0);
+    state->block=false;QVERIFY2(start(),qPrintable(error));QVERIFY(load());
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(loaded.takeFirst()[1].toBool());
+    QVERIFY(ingress.partitionedPointStore(u"node-1",u"project-a"));ingress.stop();
+}
 
 void TestForwardHostCapabilities::disabledRawWriterCannotAdvertisePersistence(){
     app::AppConfig::IdentitySettings config;
@@ -728,6 +973,8 @@ void TestForwardHostCapabilities::ingressSupportCanOnlyChangeWhileStopped()
 {
     app::ForwardIngress ingress;
     QVERIFY(!ingress.setSupportedOptionalCapabilities({"unknownOptionalV1"}));
+    QVERIFY(!ingress.setSupportedOptionalCapabilities({"runtimeBundleV1"}));
+    QVERIFY(!ingress.setSupportedOptionalCapabilities({"partitionedPointStreamV1"}));
     QVERIFY(ingress.setSupportedOptionalCapabilities({"controlSimulationV1"}));
     QVERIFY(ingress.setAlarmAnchorPersister([](const auto &, const auto &) { return true; }));
     QString error;
@@ -765,6 +1012,253 @@ void TestForwardHostCapabilities::ingressRejectsCrossThreadSupportChanges()
     QVERIFY(!persisterAccepted);
     QVERIFY(ingress.setSupportedOptionalCapabilities({}));
     QVERIFY(ingress.setAlarmAnchorPersister({}));
+}
+
+void TestForwardHostCapabilities::isolatedNodeTrustRejectsRevocationDuringBackgroundRead()
+{
+    app::ForwardIngress ingress;
+    QVERIFY(ingress.enableIsolatedPartitionTransportForTests());
+    auto authority=std::make_shared<PartitionAuthorityFixture>();
+    auto fixture=std::make_shared<NodeTrustFixture>();
+    fixture->credential.nodeId=QStringLiteral("node-1");
+    fixture->credential.machineIdentityId=QStringLiteral("machine-1");
+    fixture->credential.certificateSha256=QString(64,u'a');
+    fixture->credential.enabled=true;fixture->credential.managed=true;
+    fixture->credential.rowVersion=1;fixture->credential.authzVersion=1;
+    fixture->credential.grants={{QStringLiteral("project-a"),true,1}};
+    QSignalSpy loaded(&ingress,&app::ForwardIngress::isolatedNodeTrustLoadedForTests);
+    const auto guard=partitionAuthority(authority)(u"project-a",u"node-1",u"revision-3");
+    QVERIFY(ingress.loadIsolatedNodeTrustForTests([fixture] {return std::make_unique<NodeTrustRepository>(fixture);},
+        QStringLiteral("project-a"),QStringLiteral("node-1"),QStringLiteral("revision-3"),guard));
+    QTRY_VERIFY_WITH_TIMEOUT(fixture->entered.load(),5000);
+    authority->invalidate();authority->renew();fixture->release.release();
+    QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);
+    QVERIFY(!loaded.takeFirst().first().toBool());
+    ingress.stop();
+}
+
+// This exercises the real center TLS session and its bounded worker handoff.
+// The committed plan is a test fixture; it does not exercise SQL publication.
+void TestForwardHostCapabilities::isolatedPartitionTlsAppliesAndResynchronizesIndependently()
+{
+    using namespace PowerComm::ForwardWire;
+    app::ForwardIngress ingress;
+    auto authority=std::make_shared<PartitionAuthorityFixture>();
+    QVERIFY(ingress.enableIsolatedPartitionTransportForTests());
+    using NodeRepo = persistence::mysql::MySqlForwardNodeTrustRepository;
+    std::unique_ptr<NodeRepo> nodeRepo;
+    std::unique_ptr<identity::ForwardNodeTrustService> nodeService;
+    identity::ForwardNodeMutation nodeMutation;
+    const auto mysqlPort=qEnvironmentVariableIntValue("POWERCOMMSCADA_NODE_TRUST_MYSQL_PORT");
+    if(mysqlPort) {
+        persistence::mysql::MySqlProbeConfig config;
+        config.host=QStringLiteral("127.0.0.1");config.port=quint16(mysqlPort);config.username=QStringLiteral("root");
+        config.databaseName=qEnvironmentVariable("POWERCOMMSCADA_NODE_TRUST_MYSQL_DATABASE");
+        QVERIFY(config.databaseName.startsWith(u"powercommscada_node_trust_"));
+        const auto migrations=persistence::mysql::loadMySqlMigrations();QVERIFY(migrations);
+        persistence::mysql::MySqlMigrationOptions options;options.connection=config;options.actor=QStringLiteral("node-trust-test");options.backupConfirmed=true;
+        const auto applied=persistence::mysql::MySqlMigrationRunner::apply(options,{},migrations.value());
+        QVERIFY2(applied,applied ? "" : qPrintable(applied.error().diagnosticCode));
+        {
+            auto db=QSqlDatabase::addDatabase(QStringLiteral("QMYSQL"),QStringLiteral("node-trust-project-fixture"));
+            db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(config.databaseName);
+            QVERIFY(db.open(config.username,{}));QSqlQuery q(db);
+            QVERIFY(q.exec(QStringLiteral("INSERT INTO projects(project_id,name,project_status,active_revision_id,row_version,created_at,updated_at) VALUES('project-a','Node test','pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("node-trust-project-fixture"));
+        auto connected=NodeRepo::connect(config,{});QVERIFY(connected);nodeRepo=connected.takeValue();
+        nodeService=std::make_unique<identity::ForwardNodeTrustService>(*nodeRepo,[authority] {
+            authority->invalidate();return std::static_pointer_cast<void>(std::make_shared<int>(1));
+        },[]{return true;});
+        nodeMutation.actorId=QStringLiteral("tester");nodeMutation.desired.nodeId=QStringLiteral("node-1");
+        nodeMutation.desired.machineIdentityId=QStringLiteral("machine-1");
+        nodeMutation.desired.certificateSha256=QString::fromLatin1(settings(m_directory.path()).registrations.first().certificateSha256);
+        nodeMutation.desired.grants={{QStringLiteral("project-a"),true,0}};
+        QVERIFY(nodeService->replace(nodeMutation));nodeMutation.expectedRowVersion=1;
+        nodeMutation.desired.enabled=true;nodeMutation.desired.managed=true;QVERIFY(nodeService->replace(nodeMutation));
+        nodeMutation.expectedRowVersion=2;authority->renew();
+        const auto guard=partitionAuthority(authority)(u"project-a",u"node-1",u"revision-3");
+        QSignalSpy loaded(&ingress,&app::ForwardIngress::isolatedNodeTrustLoadedForTests);
+        QVERIFY(ingress.loadIsolatedNodeTrustForTests([config] {
+            auto repository=NodeRepo::connect(config,{});
+            return repository ? std::unique_ptr<identity::IForwardNodeTrustRepository>(repository.takeValue()) : nullptr;
+        },QStringLiteral("project-a"),QStringLiteral("node-1"),QStringLiteral("revision-3"),guard));
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size(),1,5000);QVERIFY(loaded.takeFirst().first().toBool());
+    } else QVERIFY(ingress.setIsolatedPartitionAuthorityGuardForTests(partitionAuthority(authority)));
+    bool revokeBeforeAck=false,ackHookFired=false;
+    connect(&ingress,&app::ForwardIngress::isolatedPartitionAckReadyForTests,&ingress,[&] {
+        if(revokeBeforeAck){
+            if(nodeService){nodeMutation.desired.enabled=false;QVERIFY(nodeService->replace(nodeMutation));}
+            else authority->invalidate();
+            authority->renew();ackHookFired=true;
+        }
+    });
+    const QHash<QString, fw::TrustedSnapshotBinding> bindings{
+        {"point-1", {"binding-1", "channel-1", "iec104", "doublePoint"}},
+        {"point-2", {"binding-2", "channel-2", "iec104", "doublePoint"}}};
+    QString error;
+    if(mysqlPort) {
+        auto wrong=settings(m_directory.path());wrong.registrations[0].machineIdentityId=QStringLiteral("other-machine");
+        QVERIFY(!ingress.start(wrong, {{"project-a", "revision-3"}}, &error, bindingsLoader()));
+        wrong=settings(m_directory.path());wrong.registrations[0].certificateSha256=QByteArray(64,'a');
+        QVERIFY(!ingress.start(wrong, {{"project-a", "revision-3"}}, &error, bindingsLoader()));
+    }
+    QVERIFY2(ingress.start(settings(m_directory.path()), {{"project-a", "revision-3"}}, &error,
+        [bindings](QStringView, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString, fw::TrustedSnapshotBinding>> { return bindings; }), qPrintable(error));
+    const auto plan = buildRuntimePartitionPlan("project-a", "revision-3", "node-1", 1,
+        {{"point-1", "binding-1", "channel-1"}, {"point-2", "binding-2", "channel-2"}});
+    QVERIFY(plan);
+    RuntimeBundleManifest manifest;
+    manifest.projectId = "project-a"; manifest.nodeId = "node-1"; manifest.revisionId = "revision-3";
+    manifest.sourceRowVersion = 1; manifest.planSha256 = runtimePartitionPlanDigest(*plan);
+    for (const auto &part : plan->partitions) {
+        manifest.partitions.append({part.partitionId, part.channelId, 1});
+        manifest.blocks.append({part.partitionId, QByteArray(64, 'a'), 1, 1});
+    }
+    const auto encodedManifest = encodeRuntimeBundleManifest(manifest);
+    QVERIFY(!encodedManifest.isEmpty());
+    project::PublicationTask task;
+    task.publicationId = "publication-1"; task.projectId = "project-a"; task.nodeId = "node-1";
+    task.revisionId = "revision-3"; task.initiatedBy = "tester"; task.sourceRowVersion = 1;
+    task.artifactRowVersion = 1; task.artifactFormat = "bundle_v1";
+    task.modelSha256 = QCryptographicHash::hash(encodedManifest, QCryptographicHash::Sha256).toHex();
+    task.status = project::PublicationTaskStatus::Completed;
+    task.createdAtUtc = QDateTime::currentDateTimeUtc().addSecs(-1);
+    task.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    QVERIFY(!ingress.adoptCommittedSingleNode(task)); // legacy path must never open a bundle scope
+    auto store = std::make_shared<realtime::PartitionedPointStore>(*plan);
+    auto legacyTask=task;legacyTask.artifactFormat=QStringLiteral("legacy");
+    QVERIFY(!ingress.installCommittedPartitionStore(legacyTask,manifest,store));
+    QVERIFY(ingress.installIsolatedPartitionRouteForTests(task, manifest, *plan, bindings, store, 1));
+
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", ingress.listeningPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto greeting = QJsonDocument::fromJson(hello(false)).object();
+    auto capabilities = greeting["capabilities"].toArray(); capabilities.append("partitionedPointStreamV1");
+    greeting["capabilities"] = capabilities;
+    client.write(frame(bytes(greeting)));
+    QByteArray received;
+    const auto welcome = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
+    QCOMPARE(welcome["messageType"], QJsonValue("ForwardWelcome"));
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"), 5000);
+    const auto epoch = ingress.activeSession(u"node-1")->welcome()->sessionEpoch;
+
+    auto partitionFor = [&](int number) {
+        for (const auto &part : plan->partitions)
+            if (part.channelId == QString("channel-%1").arg(number)) return part.partitionId;
+        return QString{};
+    };
+    for (int number = 1; number <= 2; ++number) {
+        const auto partition = partitionFor(number);
+        const auto cursor = store->cursor(partition);
+        QVERIFY(cursor);
+        auto original = snapshotFrames();
+        QList<QJsonObject> objects;
+        for (const auto &payload : original.payloads) {
+            auto object = QJsonDocument::fromJson(payload).object();
+            object["streamId"] = QString("stream-%1").arg(number);
+            object["snapshotId"] = QString("snapshot-%1").arg(number);
+            objects.append(object);
+        }
+        auto chunk = objects[1]; auto point = chunk["points"].toArray().first().toObject();
+        point["pointId"] = QString("point-%1").arg(number);
+        point["bindingId"] = QString("binding-%1").arg(number);
+        point["channelId"] = QString("channel-%1").arg(number);
+        chunk["points"] = QJsonArray{point}; objects[1] = chunk;
+        auto cursorObject = objects[2]; cursorObject["sourceGenerations"] = QJsonArray{
+            QJsonObject{{"bindingId", QString("binding-%1").arg(number)}, {"generation", "1"}}};
+        objects[2] = cursorObject;
+        const auto chunkBytes = bytes(objects[1]); char prefix[8];
+        qToBigEndian<quint64>(quint64(chunkBytes.size()), reinterpret_cast<uchar *>(prefix));
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        digest.addData(QByteArrayView(prefix, 8)); digest.addData(chunkBytes);
+        objects[3]["chunksSha256"] = QString::fromLatin1(digest.result().toHex());
+        const auto kinds = {PartitionDataKind::SnapshotBegin, PartitionDataKind::SnapshotChunk,
+                            PartitionDataKind::SnapshotCursor, PartitionDataKind::SnapshotEnd};
+        int index = 0;
+        for (const auto kind : kinds) {
+            PartitionDataFrame message;
+            message.identity = {"project-a", "revision-3", "node-1", "instance-1", partition,
+                                cursor->planSha256, epoch, cursor->incarnation};
+            message.kind = kind; message.sequence = 5; message.payload = bytes(objects[index++]);
+            const auto payload = encodePartitionDataFrame(message); QVERIFY(!payload.isEmpty());
+            client.write(frame(payload));
+        }
+        auto snapshotAck = decodePartitionDataFrame(takeFrame(&client, &received));
+        QVERIFY(snapshotAck); QCOMPARE(snapshotAck->kind, PartitionDataKind::SnapshotAck);
+        QCOMPARE(store->status().current, number - 1);
+        PartitionDataFrame barrier;
+        barrier.identity = snapshotAck->identity; barrier.kind = PartitionDataKind::SyncBarrier;
+        barrier.sequence = 5; barrier.streamId = QString("stream-%1").arg(number);
+        barrier.snapshotId = QString("snapshot-%1").arg(number);
+        client.write(frame(encodePartitionDataFrame(barrier)));
+        auto barrierAck = decodePartitionDataFrame(takeFrame(&client, &received));
+        QVERIFY(barrierAck); QCOMPARE(barrierAck->kind, PartitionDataKind::SyncBarrierAck);
+        QCOMPARE(store->status().current, number);
+    }
+    const auto sendDelta = [&](int number, quint64 sequence) {
+        const auto partition = partitionFor(number); const auto cursor = store->cursor(partition);
+        if (!cursor) return;
+        auto object = QJsonDocument::fromJson(snapshotFrames().payloads[1]).object();
+        auto point = object["points"].toArray().first().toObject();
+        point["pointId"] = QString("point-%1").arg(number); point["bindingId"] = QString("binding-%1").arg(number);
+        point["channelId"] = QString("channel-%1").arg(number); point["sequence"] = QString::number(sequence);
+        object.remove("points"); object.remove("chunkIndex"); object.remove("snapshotId");
+        object["messageType"] = "PointUpdateBatch"; object["streamId"] = QString("stream-%1").arg(number);
+        object["updates"] = QJsonArray{point};
+        PartitionDataFrame message;
+        message.identity = {"project-a", "revision-3", "node-1", "instance-1", partition,
+                            cursor->planSha256, epoch, cursor->incarnation};
+        message.kind = PartitionDataKind::Delta; message.sequence = sequence; message.payload = bytes(object);
+        client.write(frame(encodePartitionDataFrame(message)));
+    };
+    sendDelta(1, 7);
+    auto resync = decodePartitionDataFrame(takeFrame(&client, &received));
+    QVERIFY(resync); QCOMPARE(resync->kind, PartitionDataKind::ResyncAck);
+    QCOMPARE(store->status().stale, 1); QCOMPARE(store->status().current, 1);
+    sendDelta(2, 5);
+    auto deltaAck = decodePartitionDataFrame(takeFrame(&client, &received));
+    QVERIFY(deltaAck); QCOMPARE(deltaAck->kind, PartitionDataKind::DeltaAck);
+    QCOMPARE(store->status().current, 1);
+    client.disconnectFromHost();
+    QTRY_COMPARE_WITH_TIMEOUT(store->status().current, 0, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!ingress.activeSession(u"node-1"), 5000);
+    // Give the bounded worker handoff time to retire the old session before
+    // reconnecting; stale values must never become current merely on login.
+    QTest::qWait(100);
+    QSslSocket reconnected;
+    reconnected.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    reconnected.connectToHostEncrypted("127.0.0.1", ingress.listeningPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(reconnected.isEncrypted(), 5000);
+    reconnected.write(frame(bytes(greeting)));
+    QByteArray secondBuffer;
+    const auto secondWelcome = QJsonDocument::fromJson(takeFrame(&reconnected, &secondBuffer)).object();
+    QCOMPARE(secondWelcome["messageType"], QJsonValue("ForwardWelcome"));
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"), 5000);
+    const auto newEpoch = ingress.activeSession(u"node-1")->welcome()->sessionEpoch;
+    QVERIFY(newEpoch > epoch);
+    QTRY_VERIFY_WITH_TIMEOUT(store->cursor(partitionFor(2)).has_value(), 5000);
+    QCOMPARE(store->cursor(partitionFor(2))->sessionEpoch, newEpoch);
+    QCOMPARE(store->status().current, 0);
+    // Reopening the directory does not revive the guard captured by the old
+    // route. A pending reply is not sent and the entire node is fenced.
+    const auto newCursor=*store->cursor(partitionFor(2));
+    PartitionDataFrame request;
+    request.identity={"project-a","revision-3","node-1","instance-1",newCursor.partitionId,
+                      newCursor.planSha256,newEpoch,newCursor.incarnation};
+    request.kind=PartitionDataKind::Resync;request.sequence=1;
+    revokeBeforeAck=true;
+    reconnected.write(frame(encodePartitionDataFrame(request)));
+    QTRY_VERIFY_WITH_TIMEOUT(ackHookFired,5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!ingress.activeSession(u"node-1"),5000);
+    QTRY_COMPARE_WITH_TIMEOUT(reconnected.state(),QAbstractSocket::UnconnectedState,5000);
+    QCOMPARE(reconnected.readAll(),QByteArray{});
+    QCOMPARE(store->status().current,0);
+    ingress.stop();
 }
 
 QTEST_GUILESS_MAIN(TestForwardHostCapabilities)

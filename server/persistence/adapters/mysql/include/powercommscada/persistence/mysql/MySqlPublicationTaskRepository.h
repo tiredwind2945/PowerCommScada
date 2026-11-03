@@ -27,6 +27,9 @@ public:
     DbResult<project::PublicationTask> createPendingFromStored(
         const project::PublicationTaskCreationRequest &request,
         QStringView initiatedBy) override;
+    DbResult<project::PublicationTask> createPendingFromStoredForDispatch(
+        const project::PublicationTaskCreationRequest &request,
+        QStringView initiatedBy) override;
     DbResult<project::PublicationSourceSummary> publicationSource(
         QStringView projectId, QStringView revisionId,
         QStringView nodeId) override;
@@ -37,6 +40,18 @@ public:
         QStringView publicationId,
         project::PublicationTaskStatus expectedStatus =
             project::PublicationTaskStatus::PendingAuthorization) override;
+    DbResult<project::CurrentPublicationSource> loadCurrentSourceBounded(
+        QStringView publicationId, project::PublicationTaskStatus expectedStatus,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
+    DbResult<project::CurrentPublicationSource> loadCurrentLegacyDispatchSource(
+        QStringView publicationId, project::PublicationTaskStatus expectedStatus) override;
+    DbResult<project::CurrentPublicationSource> loadCommittedBundleBounded(
+        QStringView publicationId,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
+    DbResult<project::CurrentPublicationSource> loadReconciliationSourceBounded(
+        QStringView publicationId, const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
+    DbResult<void> verifyBundleStamp(const project::PublicationBundleStamp &) override;
+    DbResult<void> verifyCommittedBundleStamp(const project::PublicationCommittedBundleStamp &) override;
     DbResult<project::PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) override;
     DbResult<project::PublicationTask> transition(
@@ -48,18 +63,36 @@ public:
         QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
         QStringView observedRevision, QStringView observedPublication,
         QByteArrayView observedModelSha256) override;
+    DbResult<project::PublicationTask> reconcileObservedBundle(
+        const project::PublicationBundleStamp &stamp,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget,
+        const std::shared_ptr<const PowerComm::ForwardWire::RuntimeBundleLease> &lease,
+        bool empty, QStringView observedRevision, QStringView observedPublication,
+        QByteArrayView observedModelSha256) override;
     DbResult<project::PublicationTask> commitAppliedSingleNode(
         QStringView publicationId, quint64 expectedTaskRowVersion,
         quint64 expectedProjectRowVersion, QStringView actualRevisionId) override;
 
 private:
+    DbResult<project::PublicationTask> createPendingFromStoredImpl(
+        const project::PublicationTaskCreationRequest &, QStringView initiatedBy, bool allowBundle);
     DbResult<project::PublicationTask> createPendingAudited(QStringView publicationId,
         const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
         QStringView expectedActualRevision,bool activationRequired,
-        const identity::audit::AuditContext &context);
+        const identity::audit::AuditContext &context,
+        const project::RuntimeBundleArtifact *bundle = nullptr);
+    DbResult<project::CurrentPublicationSource> loadCurrentBundleSource(
+        QStringView publicationId, project::PublicationTaskStatus expectedStatus);
     DbResult<project::PublicationTask> commitApplied(
         QStringView publicationId, quint64 taskRowVersion, quint64 projectRowVersion,
         QStringView actualRevisionId, project::PublicationTaskStatus expectedStatus);
+    DbResult<project::PublicationTask> reconcileObservedSingleNodeImpl(
+        QStringView, quint64, quint64, QStringView, QStringView, QByteArrayView,
+        const project::PublicationBundleStamp *);
+    DbResult<project::PublicationTask> reconcileObservedEmptyNodeImpl(
+        QStringView, quint64, quint64, const project::PublicationBundleStamp *);
+    DbResult<project::CurrentPublicationSource> loadReconciliationSourceForStamp(
+        const project::PublicationBundleStamp &);
     class Impl;
     explicit MySqlPublicationTaskRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

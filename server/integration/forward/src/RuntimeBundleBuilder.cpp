@@ -1,0 +1,121 @@
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include <QCryptographicHash>
+#include <QHash>
+#include <QSet>
+
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+#include <powercomm/forwardmodel/RuntimeBundleModel.h>
+#endif
+
+namespace powercommscada::integration::forward_ {
+std::optional<ValidatedRuntimeBundleInputs> FrameworkAppRuntimeModelBuilder::validatedBundleInputs(
+    const PowerComm::ForwardWire::RuntimeBundle &bundle, QString *error) const
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace PowerComm::App;
+    auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle,error);
+    if(!decoded)return std::nullopt;
+    QHash<QString,ValueType> pointTypes;
+    pointTypes.reserve(decoded->model.points.size());
+    for(const auto &point:decoded->model.points)pointTypes.insert(point.id.value,point.valueType);
+    ValidatedRuntimeBundleInputs inputs;
+    inputs.plan=std::move(decoded->plan);
+    inputs.bindings.reserve(decoded->model.bindings.size());
+    for(const auto &binding:decoded->model.bindings) {
+        const auto *address=std::get_if<Iec104Address>(&binding.address);
+        const auto point=pointTypes.constFind(binding.pointId.value);
+        if(!address || point==pointTypes.cend() || inputs.bindings.contains(binding.pointId.value)) {
+            if(error)*error=QStringLiteral("RUNTIME_BUNDLE_BINDING_PROJECTION_INVALID");
+            return std::nullopt;
+        }
+        const auto kind=(*point==ValueType::Boolean)?QStringLiteral("singlePoint")
+            :(*point==ValueType::Integer)?QStringLiteral("int64"):QStringLiteral("float64");
+        inputs.bindings.insert(binding.pointId.value,{binding.id.value,binding.channelId.value,
+            QStringLiteral("iec104"),(address->typeId==3 || address->typeId==31)
+                ?QStringLiteral("doublePoint"):kind,address->typeId});
+    }
+    if(error)error->clear();
+    return inputs;
+#else
+    Q_UNUSED(bundle);
+    if(error)*error=QStringLiteral("RUNTIME_BUNDLE_FRAMEWORK_UNAVAILABLE");
+    return std::nullopt;
+#endif
+}
+std::optional<PowerComm::ForwardWire::RuntimePartitionPlan>
+FrameworkAppRuntimeModelBuilder::validatedBundlePlan(const PowerComm::ForwardWire::RuntimeBundle &bundle, QString *error) const
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle,error);
+    return decoded?std::optional{decoded->plan}:std::nullopt;
+#else
+    Q_UNUSED(bundle);
+    if(error)*error=QStringLiteral("RUNTIME_BUNDLE_FRAMEWORK_UNAVAILABLE");
+    return std::nullopt;
+#endif
+}
+std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBuilder::buildRealtimeBundle(
+    const RuntimeModelSource &source, QStringView revisionId, quint64 sourceRowVersion,
+    QStringView nodeId, const PowerComm::ForwardWire::RuntimePartitionPlan *previous, QString *error) const
+{
+    using namespace PowerComm::ForwardWire;
+    const auto fail = [&](const char *code) -> std::optional<RuntimeBundle> {
+        if (error) *error = QString::fromLatin1(code);
+        return std::nullopt;
+    };
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    if (source.channels.isEmpty() || source.channels.size() > RuntimePartitionLimits::Channels
+        || source.points.isEmpty() || source.points.size() > RuntimePartitionLimits::Points)
+        return fail("RUNTIME_BUNDLE_SOURCE_CAPACITY");
+    if (!source.forwardingConfigurationJson.isEmpty() || !source.calculationJson.isEmpty())
+        return fail("RUNTIME_BUNDLE_REALTIME_ONLY_REQUIRED");
+    QHash<QString, const RuntimeIec104ChannelSource *> channels;
+    QHash<QString, const RuntimePointSource *> points;
+    for (const auto &channel : source.channels) {
+        if (channels.contains(channel.channelId) || channel.nodeId != nodeId || !channel.enabled
+            || !channel.configured || !channel.acquisitionRole || channel.protocolId != u"iec104")
+            return fail("RUNTIME_BUNDLE_CHANNEL_INVALID");
+        channels.insert(channel.channelId, &channel);
+    }
+    QVector<RuntimePartitionInput> inputs;
+    for (const auto &point : source.points) {
+        if (points.contains(point.pointId) || point.inputs.size() != 1
+            || !point.inputs[0].enabled || !channels.contains(point.inputs[0].channelId))
+            return fail("RUNTIME_BUNDLE_POINT_INVALID");
+        points.insert(point.pointId, &point);
+        inputs.append({point.pointId, point.inputs[0].bindingId, point.inputs[0].channelId});
+    }
+    const auto plan = buildRuntimePartitionPlan(source.projectId, revisionId.toString(), nodeId.toString(),
+                                               sourceRowVersion, std::move(inputs), previous, error);
+    if (!plan) return std::nullopt;
+    RuntimeBundle bundle;
+    bundle.manifest = {plan->projectId, plan->revisionId, plan->nodeId, plan->sourceRowVersion,
+                       runtimePartitionPlanDigest(*plan), {}, {}};
+    for (const auto &partition : plan->partitions) {
+        bundle.manifest.partitions.append({partition.partitionId, partition.channelId, partition.points.size()});
+        for (qsizetype start = 0; start < partition.points.size(); start += RuntimePartitionLimits::ModelBlockPoints) {
+            RuntimeModelSource block;
+            block.projectId = source.projectId;
+            block.channels.append(*channels.value(partition.channelId));
+            const auto end = qMin(start + RuntimePartitionLimits::ModelBlockPoints, partition.points.size());
+            for (qsizetype index = start; index < end; ++index)
+                block.points.append(*points.value(partition.points[index].pointId));
+            auto generated = build(block, nodeId);
+            if (!generated.valid()) {
+                if (error) *error = generated.diagnosticCode;
+                return std::nullopt;
+            }
+            bundle.manifest.blocks.append({partition.partitionId,
+                QCryptographicHash::hash(generated.modelJson, QCryptographicHash::Sha256).toHex(),
+                generated.modelJson.size(), end - start});
+            bundle.blocks.append(std::move(generated.modelJson));
+        }
+    }
+    if (!PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle, error)) return std::nullopt;
+    return bundle;
+#else
+    Q_UNUSED(source) Q_UNUSED(revisionId) Q_UNUSED(sourceRowVersion) Q_UNUSED(nodeId) Q_UNUSED(previous)
+    return fail("FRAMEWORK_APP_BUILDER_UNAVAILABLE");
+#endif
+}
+} // namespace powercommscada::integration::forward_

@@ -9,6 +9,8 @@
 #include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/app/PublicationBatchService.h"
 #include "powercommscada/project/PublicationPreparationGate.h"
+#include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 
 #include <powercomm/controlwire/ProtocolContext.h>
 #include <powercomm/forwardwire/DerivedPoint.h>
@@ -203,6 +205,8 @@ struct RecorderActivity
     std::atomic<int> authorizationReads{0};
     std::atomic<int> batchReads{0};
     std::atomic<int> batchCommands{0};
+    std::atomic<int> bundleLoads{0};
+    std::atomic<int> bundleStampChecks{0};
 };
 
 class FakePublicationBatch final : public powercommscada::project::IPublicationBatchRepository
@@ -244,9 +248,10 @@ class FakePublicationTasks final
 public:
     FakePublicationTasks(powercommscada::project::PublicationTask task,
                          std::shared_ptr<RecorderActivity> activity,
-                         std::optional<powercommscada::project::NodeRuntimeArtifact> artifact = {})
+                         std::optional<powercommscada::project::NodeRuntimeArtifact> artifact = {},
+                         std::optional<powercommscada::project::RuntimeBundleArtifact> bundle = {})
         : current(std::move(task)), activity(std::move(activity)),
-          artifact(std::move(artifact)) {}
+          artifact(std::move(artifact)), bundle(std::move(bundle)) {}
 
     powercommscada::persistence::DbResult<
         powercommscada::project::PublicationRecoverySummary>
@@ -275,11 +280,12 @@ public:
     { return failure(); }
     powercommscada::persistence::DbResult<
         std::optional<powercommscada::project::PublicationTask>>
-    find(QStringView) override
+    find(QStringView id) override
     {
-        return powercommscada::persistence::DbResult<
-            std::optional<powercommscada::project::PublicationTask>>::failure(
-                failure().error());
+        using Result = powercommscada::persistence::DbResult<
+            std::optional<powercommscada::project::PublicationTask>>;
+        if (id != current.publicationId) return Result::success(std::nullopt);
+        return Result::success(current);
     }
     powercommscada::persistence::DbResult<
         powercommscada::project::CurrentPublicationSource>
@@ -299,6 +305,32 @@ public:
         return powercommscada::persistence::DbResult<
             powercommscada::project::CurrentPublicationSource>::failure(
                 failure().error());
+    }
+    powercommscada::persistence::DbResult<powercommscada::project::CurrentPublicationSource>
+    loadCurrentSourceBounded(QStringView id, powercommscada::project::PublicationTaskStatus expected,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override
+    {
+        using Result=powercommscada::persistence::DbResult<powercommscada::project::CurrentPublicationSource>;
+        if (!bundle || id!=current.publicationId || expected!=current.status) return Result::failure(failure().error());
+        auto lease=budget.tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        if(!lease)return Result::failure(failure().error());
+        ++activity->bundleLoads;
+        powercommscada::project::CurrentPublicationSource source;
+        source.task=current;source.projectRowVersion=2;source.revisionRowVersion=current.sourceRowVersion;
+        source.runtimeBundle=*bundle;source.runtimeBundle->publicationLease=std::move(lease);
+        return Result::success(std::move(source));
+    }
+    powercommscada::persistence::DbResult<void> verifyBundleStamp(
+        const powercommscada::project::PublicationBundleStamp &stamp) override
+    {
+        using Result=powercommscada::persistence::DbResult<void>;
+        ++activity->bundleStampChecks;
+        if(!bundle || stamp.publicationId!=current.publicationId || stamp.taskStatus!=current.status
+            || stamp.taskRowVersion!=current.rowVersion || stamp.projectRowVersion!=2
+            || stamp.sourceRowVersion!=current.sourceRowVersion || stamp.artifactRowVersion!=bundle->rowVersion
+            || stamp.manifestSha256!=current.modelSha256 || stamp.planSha256!=bundle->bundle.manifest.planSha256)
+            return Result::failure(failure().error());
+        return Result::success();
     }
     powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
     expire(QStringView, quint64) override
@@ -350,6 +382,7 @@ private:
     powercommscada::project::PublicationTask current;
     std::shared_ptr<RecorderActivity> activity;
     std::optional<powercommscada::project::NodeRuntimeArtifact> artifact;
+    std::optional<powercommscada::project::RuntimeBundleArtifact> bundle;
 };
 
 class FakePublicationIdentity final : public powercommscada::identity::IIdentityBackend
@@ -405,6 +438,8 @@ private slots:
     void receivesPublishedPointSnapshotAndIncrement();
     void coordinatesPublicationWithFreshAuthorization_data();
     void coordinatesPublicationWithFreshAuthorization();
+    void bundleBackpressurePreservesPendingFrames_data();
+    void bundleBackpressurePreservesPendingFrames();
     void boundsQueuedDispatchAndCancelsOnStop();
     void knownOldRetryRetainsTokenAfterAuthenticatedRead_data();
     void knownOldRetryRetainsTokenAfterAuthenticatedRead();
@@ -1698,14 +1733,89 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
 void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization_data()
 {
     QTest::addColumn<int>("denyAtRead");
-    QTest::newRow("authorized") << 0;
-    QTest::newRow("denied-at-start") << 1;
-    QTest::newRow("revoked-after-prepare") << 3;
+    QTest::addColumn<bool>("bundleMode");
+    QTest::newRow("authorized") << 0 << false;
+    QTest::newRow("denied-at-start") << 1 << false;
+    QTest::newRow("revoked-after-prepare") << 3 << false;
+    QTest::newRow("bundle-authorized") << 0 << true;
+    QTest::newRow("bundle-revoked-after-prepare") << 3 << true;
+}
+
+void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames_data()
+{
+    QTest::addColumn<bool>("timeout");
+    QTest::newRow("drain-and-prepare")<<false;
+    QTest::newRow("duplicate-acks-cannot-extend-timeout")<<true;
+}
+
+void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
+{
+    QFETCH(bool,timeout);
+    using namespace PowerComm::ForwardWire;
+    const auto clientCert=cert(m_directory.path(),QStringLiteral("client"));
+    const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),QStringLiteral("localhost"),{clientCert})));
+    QPointer<ForwardTlsSession> session;
+    QPointer<powercommscada::transport::QtTlsFrameConnection> connection;
+    QObject::connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *accepted){
+        connection=accepted;session=new ForwardTlsSession(accepted,[fingerprint](QByteArrayView id)->std::optional<TrustedForwardPeer>{
+            if(id!=fingerprint)return std::nullopt;auto peer=trustedPeer();
+            peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1"};return peer;
+        },7,&server);
+    });
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),QStringLiteral("client"),{cert(m_directory.path(),QStringLiteral("localhost"))}));
+    client.connectToHostEncrypted(QStringLiteral("127.0.0.1"),server.serverPort(),QStringLiteral("localhost"));
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
+    auto helloObject=QJsonDocument::fromJson(hello(false,true)).object();
+    helloObject["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointUpdateBatch","runtimeBundleV1"};
+    helloObject["maxBatchBytes"]=1024*1024;
+    client.write(frame(QJsonDocument(helloObject).toJson(QJsonDocument::Compact)));
+    QTRY_VERIFY_WITH_TIMEOUT(session&&session->welcome()&&connection,5000);
+    QByteArray received;QVERIFY(!takeFrame(&client,&received).isEmpty());
+
+    RuntimeModelSource model;model.projectId="project-a";
+    RuntimeIec104ChannelSource channel;channel.channelId="channel-1";channel.name=channel.channelId;channel.nodeId="node-1";
+    channel.protocolId="iec104";channel.enabled=channel.configured=channel.acquisitionRole=true;channel.remoteAddress="127.0.0.1";
+    channel.port=2404;channel.commonAddress=1;channel.stationTimeZone="UTC";model.channels.append(channel);
+    RuntimePointSource point;point.pointId="point-1";point.name=point.pointId;point.type=RuntimePointType::SinglePoint;
+    point.inputs.append({"binding-1",channel.channelId,1,1,true});model.points.append(point);
+    QString error;const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(model,u"revision-4",3,u"node-1",nullptr,&error);
+    QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->blocks.size(),qsizetype(1));
+    const auto digest=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
+    PrepareForwardConfig prepare;prepare.context={"project-a","node-1","instance-1",7,"publication-1","revision-4",digest};
+    prepare.initiatedBy="user-1";prepare.requiredCapabilities={"configFirstApply","runtimeBundleV1","partitionedPointStreamV1"};
+    const QByteArray control(powercommscada::transport::QtTlsFrameConnection::MaximumFrameBytes,'x');
+    QVERIFY(connection->send(control));
+    QCOMPARE(connection->trySend(QByteArrayView("x",1)),powercommscada::transport::QtTlsFrameConnection::SendResult::Backpressure);
+    // The bounded Begin is retained in memory until this existing frame drains.
+    QVERIFY(session->sendPrepareBundle(prepare,*bundle));
+    QCOMPARE(takeFrame(&client,&received),control);
+    const auto begin=decodeRuntimeBundleMessage(takeFrame(&client,&received));QVERIFY(begin);
+    QCOMPARE(begin->kind,RuntimeBundleMessageKind::Begin);
+    RuntimeBundleMessage ack;ack.kind=RuntimeBundleMessageKind::Ack;ack.identity=begin->identity;
+    ack.blockIndex=-1;ack.ackSha256=begin->identity.manifestSha256;
+    const auto beginAck=frame(encodeRuntimeBundleMessage(ack));client.write(beginAck);client.write(beginAck);
+    const auto block=decodeRuntimeBundleMessage(takeFrame(&client,&received));QVERIFY(block);
+    QCOMPARE(block->kind,RuntimeBundleMessageKind::Block);QCOMPARE(block->blockIndex,qsizetype(0));
+    QTest::qWait(100);received+=client.readAll();QVERIFY(received.isEmpty());
+    if(timeout){
+        QElapsedTimer elapsed;elapsed.start();
+        while(session&&elapsed.elapsed()<35000){client.write(beginAck);QTest::qWait(1000);}
+        QVERIFY2(!session,"duplicate Begin ACKs must not postpone the transfer deadline");
+        QVERIFY(elapsed.elapsed()<35000);
+        return;
+    }
+    ack.blockIndex=0;ack.ackSha256=bundle->manifest.blocks[0].sha256;client.write(frame(encodeRuntimeBundleMessage(ack)));
+    int prepared=0;QObject::connect(session,&ForwardTlsSession::configResultReceived,&server,[&](const auto &){++prepared;});
+    client.write(frame(fixture("config-result-prepared")));
+    QTRY_COMPARE_WITH_TIMEOUT(prepared,1,5000);
 }
 
 void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
 {
     QFETCH(int, denyAtRead);
+    QFETCH(bool, bundleMode);
     const auto clientCert = cert(m_directory.path(), QStringLiteral("client"));
     const QByteArray fingerprint = QCryptographicHash::hash(
         clientCert.toDer(), QCryptographicHash::Sha256).toHex();
@@ -1716,10 +1826,12 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
                      [&](auto *connection) {
         session = new ForwardTlsSession(connection,
-            [fingerprint](QByteArrayView candidate)
+            [fingerprint,bundleMode](QByteArrayView candidate)
                 -> std::optional<TrustedForwardPeer> {
                 if (candidate != fingerprint) return std::nullopt;
-                return trustedPeer();
+                auto peer=trustedPeer();
+                if(bundleMode)peer.supportedOptionalCapabilities={QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1")};
+                return peer;
             }, 7, &server);
     });
     QSslSocket client;
@@ -1729,7 +1841,14 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     client.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
                                   server.serverPort(), QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
-    client.write(frame(hello(false, true)));
+    auto helloBytes=hello(false,true);
+    if(bundleMode){
+        auto message=QJsonDocument::fromJson(helloBytes).object();
+        message["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointUpdateBatch","runtimeBundleV1"};
+        message["maxBatchBytes"]=1024*1024;
+        helloBytes=QJsonDocument(message).toJson(QJsonDocument::Compact);
+    }
+    client.write(frame(helloBytes));
     QTRY_VERIFY_WITH_TIMEOUT(session && session->welcome(), 5000);
     QByteArray received;
     QVERIFY(!takeFrame(&client, &received).isEmpty()); // Welcome
@@ -1758,6 +1877,23 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     artifact.modelSha256 = pending.modelSha256;
     artifact.createdAtUtc = pending.createdAtUtc;
     artifact.updatedAtUtc = pending.updatedAtUtc;
+    std::optional<powercommscada::project::RuntimeBundleArtifact> bundle;
+    if(bundleMode){
+        RuntimeModelSource model;model.projectId=pending.projectId;
+        RuntimeIec104ChannelSource channel;channel.channelId="channel-1";channel.name=channel.channelId;
+        channel.nodeId=pending.nodeId;channel.protocolId="iec104";channel.enabled=channel.configured=channel.acquisitionRole=true;
+        channel.remoteAddress="127.0.0.1";channel.port=2404;channel.commonAddress=1;channel.stationTimeZone="UTC";
+        model.channels.append(channel);
+        for(int i=0;i<501;++i){RuntimePointSource point;point.pointId=QString("point-%1").arg(i,4,10,QChar('0'));
+            point.name=point.pointId;point.type=RuntimePointType::SinglePoint;
+            point.inputs.append({QString("binding-%1").arg(i),channel.channelId,quint32(i+1),1,true});model.points.append(point);}
+        FrameworkAppRuntimeModelBuilder builder;QString error;
+        const auto built=builder.buildRealtimeBundle(model,pending.revisionId,pending.sourceRowVersion,pending.nodeId,nullptr,&error);
+        QVERIFY2(built,qPrintable(error));const auto plan=builder.validatedBundlePlan(*built,&error);QVERIFY2(plan,qPrintable(error));
+        bundle=powercommscada::project::RuntimeBundleArtifact{*built,*plan,pending.artifactRowVersion};
+        pending.artifactFormat="bundle_v1";
+        pending.modelSha256=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(built->manifest),QCryptographicHash::Sha256).toHex();
+    }
 
     powercommscada::identity::UserAccount user;
     user.userId = pending.initiatedBy;
@@ -1790,11 +1926,13 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
             return std::make_unique<FakePublicationIdentity>(
                 current, token, activity, denyAtRead);
         });
+    powercommscada::project::PublicationPreparationPolicy policy;
+    if(bundleMode){policy.enableBundleDispatch=true;policy.bundleBudget=std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);}
     powercommscada::project::BoundedPublicationPreparationWorker publications(
-        [pending, artifact, activity](QString *)
+        [pending, artifact, activity,bundle](QString *)
             -> std::unique_ptr<powercommscada::project::IPublicationTaskRepository> {
-            return std::make_unique<FakePublicationTasks>(pending, activity, artifact);
-        });
+            return std::make_unique<FakePublicationTasks>(pending, activity, artifact,bundle);
+        },policy);
     QVERIFY(identity.start());
     QVERIFY(publications.start());
     AcceptModel validator;
@@ -1825,9 +1963,18 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
         QVERIFY(identity.stop());
         return;
     }
-    QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &received)).object()
-                 .value(QStringLiteral("messageType")),
-             QJsonValue(QStringLiteral("PrepareConfig")));
+    const auto prepareBytes=takeFrame(&client,&received);
+    if(bundleMode){
+        using namespace PowerComm::ForwardWire;
+        const auto begin=decodeRuntimeBundleMessage(prepareBytes);QVERIFY(begin);QCOMPARE(begin->kind,RuntimeBundleMessageKind::Begin);
+        RuntimeBundleMessage ack;ack.kind=RuntimeBundleMessageKind::Ack;ack.identity=begin->identity;
+        ack.blockIndex=-1;ack.ackSha256=begin->identity.manifestSha256;client.write(frame(encodeRuntimeBundleMessage(ack)));
+        for(qsizetype i=0;i<bundle->bundle.blocks.size();++i){
+            const auto block=decodeRuntimeBundleMessage(takeFrame(&client,&received));QVERIFY(block);
+            QCOMPARE(block->kind,RuntimeBundleMessageKind::Block);QCOMPARE(block->blockIndex,i);
+            ack.blockIndex=i;ack.ackSha256=bundle->bundle.manifest.blocks[i].sha256;client.write(frame(encodeRuntimeBundleMessage(ack)));
+        }
+    } else QCOMPARE(QJsonDocument::fromJson(prepareBytes).object().value(QStringLiteral("messageType")),QJsonValue(QStringLiteral("PrepareConfig")));
     client.write(frame(fixture("config-result-prepared")));
     if (denyAtRead > 0) {
         QTRY_COMPARE_WITH_TIMEOUT(terminalCount, 1, 5000);
@@ -1852,6 +1999,7 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     QCOMPARE(completed.rowVersion, quint64{6});
     QCOMPARE(blockedCount, 0);
     QVERIFY(activity->authorizationReads >= 4);
+    if(bundleMode){QCOMPARE(activity->bundleLoads.load(),1);QCOMPARE(activity->bundleStampChecks.load(),3);}
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
     QVERIFY(activity->transitionThread != mainThread);
     QCOMPARE(activity->commitThread.load(), activity->transitionThread.load());

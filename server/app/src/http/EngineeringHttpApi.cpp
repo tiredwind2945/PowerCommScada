@@ -1,4 +1,5 @@
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
+#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
@@ -17,6 +18,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <limits>
+#include <algorithm>
 
 namespace powercommscada::app {
 using namespace session_http;
@@ -45,6 +47,8 @@ transport::HttpResponse storage(const transport::HttpRequest &context,const pers
     const auto diagnostic=QRegularExpression("\\A[A-Z0-9_:]{1,64}\\z").match(error.diagnosticCode).hasMatch()?error.diagnosticCode:QStringLiteral("UNAVAILABLE");
     qCWarning(engineeringLog).noquote()<<"operation failed diagnostic="<<diagnostic;
     using persistence::DbErrorCode;
+    if(error.diagnosticCode=="ENGINEERING_INSPECTION_BUDGET")return publicError(context,422,"ENGINEERING_INSPECTION_BUDGET",QStringLiteral("检查任务已达每工程32个保留预算，请先进行维护"));
+    if(error.diagnosticCode=="ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED")return publicError(context,409,"ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED",QStringLiteral("当前修订已使用候选审阅，请完成准备与核验后通过候选提交工程草稿；大容量提交单独验收"));
     switch(error.code){
     case DbErrorCode::NotFound:return publicError(context,404,"ENGINEERING_NOT_FOUND",QStringLiteral("工程、草稿或操作不存在"));
     case DbErrorCode::Conflict:return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程、草稿或操作记录已变化，请重新核对"));
@@ -124,6 +128,7 @@ qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::published(const transport::HttpRequest &r){return handle(r,Mode::Published);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::publishedPage(const transport::HttpRequest &r){return handle(r,Mode::PublishedPage);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpRequest &r){return handle(r,Mode::Plan);}
@@ -133,25 +138,61 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpR
 QFuture<transport::HttpResponse> EngineeringHttpApi::uploadPdf(const transport::HttpRequest &r){return handle(r,Mode::UploadPdf);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::convertCad(const transport::HttpRequest &r){return handle(r,Mode::ConvertCad);}
 
+QFuture<transport::HttpResponse> EngineeringHttpApi::staging(const transport::HttpRequest &r){return handle(r,Mode::Staging);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::startStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingStart);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::stepStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingStep);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::cancelStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingCancel);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::purgeStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingPurge);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::stagingPage(const transport::HttpRequest &r){return handle(r,Mode::StagingPage);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::decideStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingDecision);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::commitStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingCommit);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::verifyStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingVerify);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::prepareStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingPrepare);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::reviewStaging(const transport::HttpRequest &r){return handle(r,Mode::StagingReview);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::stagingOwners(const transport::HttpRequest &r){return handle(r,Mode::StagingOwners);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::inspection(const transport::HttpRequest &r){return handle(r,Mode::Inspection);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::startInspection(const transport::HttpRequest &r){return handle(r,Mode::InspectionStart);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::stepInspection(const transport::HttpRequest &r){return handle(r,Mode::InspectionStep);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::cancelInspection(const transport::HttpRequest &r){return handle(r,Mode::InspectionCancel);}
+
 QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
-    const bool write=mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf;
+    const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
+    const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
+    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf;
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
     if(raw.state!=CookieState::Found||!canonicalToken(raw.value)){wipe(raw.value);auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return ready(r);}
     if(write){auto supplied=request.headers.value("x-csrf-token").toLatin1(),expected=csrfToken(raw.value);const bool valid=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);
         if(!valid){wipe(raw.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
-    QMap<QString,QString> query;bool validQuery=request.query.size()<=512;
-    const QSet<QString> allowedQuery=write?QSet<QString>{"projectId"}:mode==Mode::Operation?QSet<QString>{"projectId","operationId"}:mode==Mode::File?QSet<QString>{"projectId","revisionId","fileId"}:QSet<QString>{"projectId","revisionId"};
-    for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)){if(query.contains(item.first)||!allowedQuery.contains(item.first)||!equipment::isEquipmentIdentifier(item.second)){validQuery=false;break;}query.insert(item.first,item.second);}
-    validQuery&=query.size()==allowedQuery.size();
-    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
+    QMap<QString,QString> query;const bool paged=mode==Mode::PublishedPage||mode==Mode::StagingPage||mode==Mode::StagingOwners;
+    bool validQuery=request.query.size()<=(paged?2048:512);
+    const QSet<QString> requiredQuery=write?QSet<QString>{"projectId"}:(mode==Mode::Inspection||stagingMode)?QSet<QString>{"projectId","taskId"}:mode==Mode::Operation?QSet<QString>{"projectId","operationId"}:mode==Mode::File?QSet<QString>{"projectId","revisionId","fileId"}:QSet<QString>{"projectId","revisionId"};
+    auto allowedQuery=requiredQuery;
+    if(mode==Mode::StagingPage)allowedQuery.unite({"limit","afterRow","status","text","expectedTaskRowVersion"});
+    else if(mode==Mode::StagingOwners)allowedQuery.insert("expectedTaskRowVersion");
+    else if(paged)allowedQuery.unite({"limit","afterPointId","channelId","equipmentId","text","expectedRevisionRowVersion"});
+    for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)){
+        bool valid=equipment::isEquipmentIdentifier(item.second);
+        if(paged&&item.first=="text"){
+            valid=!item.second.isEmpty()&&item.second.size()<=128;
+            for(const auto c:item.second)valid&=!c.isNull()&&c.unicode()>=32;
+        }else if(paged&&(item.first=="limit"||item.first=="expectedRevisionRowVersion"||item.first=="expectedTaskRowVersion"||item.first=="afterRow")){
+            quint64 value=0;valid=version(item.second,&value)&&(item.first!="limit"||value<=100)&&(item.first!="afterRow"||value<=200000);
+        }
+        if(query.contains(item.first)||!allowedQuery.contains(item.first)||!valid){validQuery=false;break;}
+        query.insert(item.first,item.second);
+    }
+    for(const auto &key:requiredQuery)validQuery&=query.contains(key);
+    if((mode==Mode::StagingPage||mode==Mode::StagingOwners)&&!query.contains("expectedTaskRowVersion"))validQuery=false;
+    if(paged&&query.contains("afterPointId")&&!query.contains("expectedRevisionRowVersion"))validQuery=false;
+    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
-    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
         struct End{EngineeringHttpApi *self;QString &token;bool active=true;
             void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->m_inFlight;active=false;}}
             ~End(){wipe(token);release();}}end{this,token};
@@ -161,10 +202,10 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         auto execute=[&]()->transport::HttpResponse{
             const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
-            const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation,download=mode==Mode::File;
+            const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation||inspecting,download=mode==Mode::File;
             auto authorization=current();
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
-            if(!allowed(authorization,projectId,change,download,mode==Mode::Published))return denied(context);
+            if(!allowed(authorization,projectId,change,download,(mode==Mode::Published||mode==Mode::PublishedPage)))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
             const auto uploadOwner=QString::fromLatin1(QCryptographicHash::hash((projectId+":"+authorization.success->session.sessionId+":"+authorization.success->user.userId+":"+QString::number(authorization.success->user.authzVersion)).toUtf8(),QCryptographicHash::Sha256).toHex());
             if(mode==Mode::UploadPdf){
@@ -196,6 +237,62 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(converted.dxf.isEmpty()||converted.dxf.size()>integration::cad::MaximumConvertedDxfBytes)return unavailableResponse(context,false);
                 return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"sourceSha256",value.value("sourceSha256")},
                     {"format","dxf"},{"sha256",QString::fromLatin1(QCryptographicHash::hash(converted.dxf,QCryptographicHash::Sha256).toHex())},{"contentBase64",QString::fromLatin1(converted.dxf.toBase64())}});
+            }
+            if(stagingMode){
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("候选暂存仅用于集控"));
+                auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
+                QJsonObject body;QString taskId=query.value("taskId");quint64 expected=0;
+                if(write){const auto doc=QJsonDocument::fromJson(bodyBytes);body=doc.object();QSet<QString> keys=mode==Mode::StagingStart?QSet<QString>{"schemaVersion","projectId","inspectionId","taskId"}:QSet<QString>{"schemaVersion","projectId","taskId","expectedTaskRowVersion"};if(mode==Mode::StagingDecision)keys.unite({"pointId","choice","ownerEquipmentId"});taskId=body["taskId"].toString();
+                    if(!doc.isObject()||!fields(body,keys)||body["schemaVersion"]!="1"||body["projectId"]!=projectId||!equipment::isEquipmentIdentifier(taskId))return invalid();
+                    if(mode==Mode::StagingDecision&&(!equipment::isEquipmentIdentifier(body["pointId"].toString())||!QStringList{"auto","keep_current","use_source","delete"}.contains(body["choice"].toString())||!body["ownerEquipmentId"].isString()||(!body["ownerEquipmentId"].toString().isEmpty()&&!equipment::isEquipmentIdentifier(body["ownerEquipmentId"].toString()))))return invalid();
+                    if(mode==Mode::StagingStart){if(!equipment::isEquipmentIdentifier(body["inspectionId"].toString()))return invalid();}else if(!version(body["expectedTaskRowVersion"],&expected))return invalid();
+                }
+                auto response=[&](const EngineeringStagingTask &task){if(task.actorUserId!=authorization.success->user.userId)return denied(context);if(task.projectId!=projectId||task.taskId!=taskId||EngineeringStagingPackageCodec::encode(task).isEmpty())return unavailableResponse(context,false);return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"task",engineeringStagingJson(task)}});};
+                if(!write){auto found=backend->staging(projectId,taskId);if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_STAGING_MISSING",QStringLiteral("候选任务不存在"));if(found.value()->actorUserId!=authorization.success->user.userId)return denied(context);
+                    if(mode==Mode::Staging)return response(*found.value());
+                    if(mode==Mode::StagingOwners){const auto version=query.value("expectedTaskRowVersion").toULongLong();if(found.value()->rowVersion!=version)return publicError(context,409,"ENGINEERING_REVIEW_CONFLICT",QStringLiteral("任务版本已变化"));auto owners=backend->stagingOwners(projectId,taskId,version);if(!owners)return storage(context,owners.error());return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"task",engineeringStagingJson(*found.value())},{"owners",owners.value()}});}
+                    EngineeringStagingPageQuery filter;filter.expectedVersion=query.value("expectedTaskRowVersion").toULongLong();filter.afterRow=query.value("afterRow").toInt();filter.limit=query.value("limit",QStringLiteral("50")).toInt();filter.status=query.value("status");filter.text=query.value("text");
+                    auto page=backend->stagingPage(projectId,taskId,filter);if(!page)return storage(context,page.error());if(page.value().task.actorUserId!=authorization.success->user.userId)return denied(context);
+                    return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"task",engineeringStagingJson(page.value().task)},{"rows",page.value().rows},{"total",page.value().total},{"nextAfterRow",page.value().nextAfterRow?QJsonValue(page.value().nextAfterRow):QJsonValue(QJsonValue::Null)}});
+                }
+                EngineeringWriteContext c;c.operationId=taskId;c.actorUserId=authorization.success->user.userId;c.requestSha256=engineeringDigest(body);c.auditContext.requestId=context.requestId;c.auditContext.sourceId=sourceId;c.auditContext.sessionId=authorization.success->session.sessionId;c.auditContext.authzVersion=authorization.success->user.authzVersion;
+                c.authorize=[&]{const auto latest=current();return allowed(latest,projectId,true,false)&&latest.success->user.userId==c.actorUserId;};
+                if(mode==Mode::StagingStart){auto result=backend->startStaging(projectId,body["inspectionId"].toString(),c);return result?response(result.value()):storage(context,result.error());}
+                if(mode==Mode::StagingDecision){auto result=backend->decideStaging(projectId,taskId,expected,body["pointId"].toString(),body["choice"].toString(),body["ownerEquipmentId"].toString(),c);return result?response(result.value()):storage(context,result.error());}
+                if(mode==Mode::StagingCommit){auto result=backend->commitStaging(projectId,taskId,expected,c);return result?response(result.value()):storage(context,result.error());}
+                if(mode==Mode::StagingVerify){auto result=backend->verifyStaging(projectId,taskId,expected,c);return result?response(result.value()):storage(context,result.error());}
+                if(mode==Mode::StagingPrepare){auto result=backend->prepareStaging(projectId,taskId,expected,c);return result?response(result.value()):storage(context,result.error());}
+                if(mode==Mode::StagingReview){auto result=backend->reviewStaging(projectId,taskId,expected,c);return result?response(result.value()):storage(context,result.error());}
+                const auto action=mode==Mode::StagingCancel?u"cancel":mode==Mode::StagingPurge?u"purge":u"step";
+                auto result=backend->stepStaging(projectId,taskId,expected,action,c);return result?response(result.value()):storage(context,result.error());
+            }
+            if(inspecting){
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("分批检查仅用于集控资料"));
+                auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
+                QJsonObject body;QString taskId=query.value("taskId");quint64 expectedTask=0,expectedSetup=0,expectedRevision=0;
+                if(write){const auto doc=QJsonDocument::fromJson(bodyBytes);body=doc.object();
+                    const QSet<QString> keys=mode==Mode::InspectionStart?QSet<QString>{"schemaVersion","projectId","revisionId","taskId","expectedSetupRowVersion","expectedRevisionRowVersion"}:QSet<QString>{"schemaVersion","projectId","taskId","expectedTaskRowVersion"};
+                    taskId=body["taskId"].toString();
+                    if(!doc.isObject()||!fields(body,keys)||body["schemaVersion"]!="1"||body["projectId"]!=projectId||!equipment::isEquipmentIdentifier(taskId))return invalid();
+                    if(mode==Mode::InspectionStart){if(!equipment::isEquipmentIdentifier(body["revisionId"].toString())||!version(body["expectedSetupRowVersion"],&expectedSetup)||!version(body["expectedRevisionRowVersion"],&expectedRevision))return invalid();}
+                    else if(!version(body["expectedTaskRowVersion"],&expectedTask))return invalid();
+                }
+                auto response=[&](const EngineeringInspectionTask &task){
+                    if(task.projectId!=projectId||task.taskId!=taskId||EngineeringInspectionPackageCodec::encode(task).isEmpty())return unavailableResponse(context,false);
+                    if(task.actorUserId!=authorization.success->user.userId)return denied(context);
+                    return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"task",engineeringInspectionJson(task)}});
+                };
+                if(!write){auto found=backend->inspection(projectId,taskId);if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_INSPECTION_MISSING",QStringLiteral("检查任务尚不存在"));return response(*found.value());}
+                EngineeringWriteContext c;c.operationId=taskId;c.actorUserId=authorization.success->user.userId;c.requestSha256=engineeringDigest(body);
+                c.auditContext.requestId=context.requestId;c.auditContext.sourceId=sourceId;c.auditContext.sessionId=authorization.success->session.sessionId;c.auditContext.authzVersion=authorization.success->user.authzVersion;
+                c.authorize=[&]{const auto latest=current();return allowed(latest,projectId,true,false)&&latest.success->user.userId==c.actorUserId;};
+                if(mode==Mode::InspectionStart){
+                    auto input=backend->inputState(projectId,body["revisionId"].toString());if(!input)return storage(context,input.error());
+                    if(input.value().setup.rowVersion!=expectedSetup||input.value().revision.rowVersion!=expectedRevision)return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("资料版本已变化，请重新读取"));
+                    auto result=backend->startInspection(input.value(),c);return result?response(result.value()):storage(context,result.error());
+                }
+                auto result=backend->stepInspection(projectId,taskId,expectedTask,mode==Mode::InspectionCancel,c);
+                return result?response(result.value()):storage(context,result.error());
             }
             QJsonObject body;QString revisionId=query.value("revisionId"),operationId;quint64 expectedRevision=0,expectedSetup=0,expectedProject=0;
             if(write){QJsonParseError error;const auto parsed=QJsonDocument::fromJson(bodyBytes,&error);
@@ -236,10 +333,39 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             if(mode==Mode::Initialize){if(!fixedBusiness.isEmpty()&&body.value("scheme").toString()!=fixedBusiness)return businessConflict();
                 auto result=backend->initialize(projectId,revisionId,expectedProject,body.value("name").toString(),body.value("scheme").toString(),writeContext);
                 return savedResponse(result,"initialize");}
-            auto loaded=backend->snapshot(projectId,revisionId);if(!loaded)return storage(context,loaded.error());const auto &snapshot=loaded.value();
+            PublishedConfigurationQuery pageQuery;
+            PublishedConfigurationPage page;
+            EngineeringSnapshot snapshot;
+            if(mode==Mode::PublishedPage){
+                pageQuery.afterPointId=query.value("afterPointId");pageQuery.channelId=query.value("channelId");
+                pageQuery.equipmentId=query.value("equipmentId");pageQuery.text=query.value("text");
+                pageQuery.limit=query.contains("limit")?query.value("limit").toInt():50;
+                pageQuery.expectedRevisionRowVersion=query.value("expectedRevisionRowVersion").toULongLong();
+                auto loaded=backend->publishedPage(projectId,revisionId,pageQuery);
+                if(!loaded)return storage(context,loaded.error());page=loaded.takeValue();
+                snapshot.project=page.project;snapshot.revision=page.revision;snapshot.channels=page.channels;
+                snapshot.points=page.points;snapshot.directory=page.directory;
+                snapshot.setup.projectId=projectId;snapshot.setup.revisionId=revisionId;
+                if(page.pointCount<0||page.pointCount>100000||page.points.size()>pageQuery.limit||page.points.size()>page.pointCount
+                    ||(!page.nextAfterPointId.isEmpty()&&(page.points.size()!=pageQuery.limit||page.nextAfterPointId!=page.points.last().pointId)))return unavailableResponse(context,false);
+                if(pageQuery.expectedRevisionRowVersion&&snapshot.revision.rowVersion!=pageQuery.expectedRevisionRowVersion)
+                    return publicError(context,409,"ENGINEERING_PUBLISHED_CHANGED",QStringLiteral("已发布版本发生变化，请重新读取"));
+                QString previous=pageQuery.afterPointId;
+                for(const auto &point:page.points){
+                    if(point.pointId<=previous)return unavailableResponse(context,false);previous=point.pointId;
+                    if(!pageQuery.channelId.isEmpty()&&std::none_of(point.iec104Inputs.cbegin(),point.iec104Inputs.cend(),[&](const auto &input){return input.channelId==pageQuery.channelId;}))return unavailableResponse(context,false);
+                }
+            }else if(mode==Mode::Setup||mode==Mode::Save||mode==Mode::File){
+                auto loaded=backend->inputState(projectId,revisionId);if(!loaded)return storage(context,loaded.error());
+                static_cast<EngineeringInputState &>(snapshot)=loaded.takeValue();
+                if(snapshot.channelCount<0||snapshot.channelCount>256||snapshot.pointCount<0||snapshot.pointCount>100000
+                    ||snapshot.screenCount<0||snapshot.screenCount>screens::MaximumRevisionScreens)return unavailableResponse(context,false);
+            }else{
+                auto loaded=backend->snapshot(projectId,revisionId);if(!loaded)return storage(context,loaded.error());snapshot=loaded.takeValue();
+            }
             if(snapshot.project.projectId!=projectId||snapshot.revision.projectId!=projectId||snapshot.revision.revisionId!=revisionId
                 ||snapshot.setup.projectId!=projectId||snapshot.setup.revisionId!=revisionId)return unavailableResponse(context,false);
-            if(mode==Mode::Published){
+            if((mode==Mode::Published||mode==Mode::PublishedPage)){
                 if(snapshot.project.activeRevisionId!=revisionId||snapshot.revision.status!=ProjectRevisionStatus::Published)
                     return publicError(context,409,"ENGINEERING_PUBLISHED_CHANGED",QStringLiteral("已发布版本发生变化，请刷新工程概况"));
                 if(snapshot.channels.size()>256||snapshot.points.size()>MaximumEngineeringRows)
@@ -255,7 +381,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     if(p.projectId!=projectId||p.revisionId!=revisionId||!validateLogicalPoint(p))return unavailableResponse(context,false);
                     points.append(QJsonObject{{"pointId",p.pointId},{"type",logicalPointTypeName(p.type)},{"name",p.name},{"unit",p.unit},
                         {"rowVersion",QString::number(p.rowVersion)},{"iec104Inputs",QJsonDocument::fromJson(encodeIec104InputBindings(p.iec104Inputs)).array()},
-                        {"historyPolicy",p.historyPolicy?QJsonValue(QJsonDocument::fromJson(encodeHistoryRecordPolicy(*p.historyPolicy)).object()):QJsonValue::Null}});
+                        {"historyPolicy",p.historyPolicy?QJsonValue(QJsonDocument::fromJson(encodeHistoryRecordPolicy(*p.historyPolicy)).object()):QJsonValue::Null},
+                        {"stateSemantics",p.stateSemantics?QJsonValue(QJsonDocument::fromJson(encodeSinglePointStateSemantics(*p.stateSemantics)).object()):QJsonValue::Null}});
                 }
                 QJsonValue directory=QJsonValue::Null;
                 if(snapshot.directory.rowVersion){
@@ -263,9 +390,15 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                         ||!equipment::validateEquipmentDirectoryRecord(snapshot.directory))return unavailableResponse(context,false);
                     directory=QJsonDocument::fromJson(snapshot.directory.directoryJson).object();
                 }
-                auto response=transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"projectName",snapshot.project.name},
+                QJsonObject responseBody{{"schemaVersion","1"},{"projectId",projectId},{"projectName",snapshot.project.name},
                     {"revisionId",revisionId},{"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},
-                    {"nodeActualStatus","not_verified"},{"channels",channels},{"points",points},{"directory",directory}});
+                    {"nodeActualStatus","not_verified"},{"channels",channels},{"points",points},{"directory",directory}};
+                if(mode==Mode::PublishedPage){
+                    responseBody.insert("pointCount",page.pointCount);
+                    responseBody.insert("nextAfterPointId",page.nextAfterPointId.isEmpty()?QJsonValue::Null:QJsonValue(page.nextAfterPointId));
+                    responseBody.insert("filter",QJsonObject{{"channelId",pageQuery.channelId},{"equipmentId",pageQuery.equipmentId},{"text",pageQuery.text}});
+                }
+                auto response=transport::HttpResponse::json(responseBody);
                 if(response.body.size()>4*1024*1024)return publicError(context,422,"ENGINEERING_PUBLISHED_LIMIT",QStringLiteral("只读快照超过4MiB，请缩小工程范围"));
                 return final(std::move(response));
             }
@@ -275,7 +408,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 {"activeRevisionId",snapshot.project.activeRevisionId.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(snapshot.project.activeRevisionId)},
                 {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
                 {"setup",snapshot.setup.rowVersion?QJsonValue(engineeringSetupSummary(snapshot.setup)):QJsonValue(QJsonValue::Null)},
-                {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channels.size()},{"pointCount",snapshot.points.size()},{"screenCount",snapshot.screens.size()},
+                {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channelCount},{"pointCount",snapshot.pointCount},{"screenCount",snapshot.screenCount},
                 {"generationCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup))&&g.value("revisionRowVersion").toString()==QString::number(snapshot.revision.rowVersion);}()},
                 {"generationInputCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup));}()},
                 {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",bool(m_dwgConverter)},{"auxiliaryStructureEnabled",true},{"pdfImportEnabled",bool(m_pdfReader)},{"supportedPointFormats",QJsonArray{"csv","tsv","txt","xlsx","xls"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
@@ -329,7 +462,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         };
         transport::HttpResponse response;try{
             response=execute();const auto latest=current();
-            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation,mode==Mode::File,mode==Mode::Published)) {
+            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation||inspecting,mode==Mode::File,(mode==Mode::Published||mode==Mode::PublishedPage))) {
                 if(latest.outcome==identity::CurrentSessionOutcome::InvalidSession){response=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&response);}
                 else response=validSession(latest)?denied(context):unavailableResponse(context,false);
             }

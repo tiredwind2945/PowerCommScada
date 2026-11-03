@@ -32,6 +32,9 @@ public:
     persistence::DbResult<NodeDraftRuntimeModel> buildForNode(
         QStringView revisionId, quint64 expectedRevisionRowVersion,
         QStringView nodeId);
+    persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle> buildRealtimeBundleForNode(
+        QStringView revisionId, quint64 expectedRevisionRowVersion, QStringView nodeId,
+        const PowerComm::ForwardWire::RuntimePartitionPlan *previous = nullptr);
 
 private:
     IProjectRevisionRepository &m_revisions;

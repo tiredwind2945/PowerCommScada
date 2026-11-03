@@ -29,8 +29,9 @@ bool validId(const QString &id)
 
 } // namespace
 
-PointStreamJournal::PointStreamJournal(int pendingCapacity)
-    : m_pendingCapacity(std::clamp(pendingCapacity, 1, MaximumPendingUpdates))
+PointStreamJournal::PointStreamJournal(int pendingCapacity, qsizetype pendingByteCapacity)
+    : m_pendingCapacity(std::clamp(pendingCapacity, 1, MaximumPendingUpdates)),
+      m_pendingByteCapacity(qMax<qsizetype>(0, pendingByteCapacity))
 {
 }
 
@@ -68,6 +69,7 @@ bool PointStreamJournal::begin(
     m_latest.clear();
     m_generations.clear();
     m_pending.clear();
+    m_pendingCharges.clear(); m_pendingBytes = 0;
     m_nextStoreSequence = lastStoreSequence + 1;
     m_nextStreamSequence = 1;
     m_previewCount = 0;
@@ -80,6 +82,7 @@ bool PointStreamJournal::resync(const QString &reason, QString *error)
 {
     m_state = State::ResyncRequired;
     m_pending.clear();
+    m_pendingCharges.clear(); m_pendingBytes = 0;
     m_previewCount = 0;
     return fail(error, reason);
 }
@@ -130,16 +133,21 @@ bool PointStreamJournal::observe(const ProjectedPointObservation &observation, Q
     return observeImpl(observation.event(), &observation, error);
 }
 
+bool PointStreamJournal::observeRouted(const ProjectedPointObservation &observation, QString *error)
+{
+    return observeImpl(observation.event(), &observation, error, true);
+}
+
 bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &event,
-                                    const ProjectedPointObservation *projected, QString *error)
+                                    const ProjectedPointObservation *projected, QString *error, bool routed)
 {
     if (m_state != State::Collecting && m_state != State::SnapshotReady)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
-    if (event.sequence != m_nextStoreSequence)
+    if (routed ? event.sequence < m_nextStoreSequence : event.sequence != m_nextStoreSequence)
         return resync(QStringLiteral("STORE_SEQUENCE_GAP"), error);
-    if (m_nextStoreSequence == std::numeric_limits<quint64>::max())
+    if (event.sequence == std::numeric_limits<quint64>::max())
         return resync(QStringLiteral("STORE_SEQUENCE_EXHAUSTED"), error);
-    ++m_nextStoreSequence;
+    m_nextStoreSequence = event.sequence + 1;
 
     const QString pointId = event.current.pointId.value;
     const auto binding = m_bindings.constFind(pointId);
@@ -172,6 +180,12 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
                          event.propagation.originGeneration);
     m_latest.insert(pointId, event);
     if (m_state == State::SnapshotReady) {
+        const qsizetype charge = m_pendingByteCapacity
+            ? QJsonDocument(update).toJson(QJsonDocument::Compact).size() : 0;
+        if (m_pendingByteCapacity && charge > m_pendingByteCapacity - m_pendingBytes)
+            return resync(QStringLiteral("STREAM_BYTE_OVERFLOW"), error);
+        m_pendingBytes += charge;
+        m_pendingCharges.enqueue(charge);
         m_pending.enqueue(std::move(update));
         ++m_nextStreamSequence;
     }
@@ -260,7 +274,10 @@ bool PointStreamJournal::confirmBatch(QString *error)
     if (m_state != State::SnapshotReady || m_previewCount <= 0
         || m_previewCount > m_pending.size())
         return fail(error, QStringLiteral("NO_PREVIEWED_BATCH"));
-    for (int i = 0; i < m_previewCount; ++i) m_pending.dequeue();
+    for (int i = 0; i < m_previewCount; ++i) {
+        m_pending.dequeue();
+        m_pendingBytes -= m_pendingCharges.dequeue();
+    }
     m_previewCount = 0;
     if (error) error->clear();
     return true;

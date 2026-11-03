@@ -9,6 +9,9 @@
 #include <QPromise>
 #include <QFuture>
 #include <QThread>
+#include <QDir>
+#include <QFileInfo>
+#include <QRunnable>
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -25,6 +28,15 @@
 
 namespace PowerCommForwarder::Scada {
 
+struct ManagedScadaTlsClient::BundleWorkState {
+    QString root;
+    QString publicationId;
+    PowerComm::ForwardWire::RuntimeBundleStaging staging;
+    std::optional<PowerComm::ForwardWire::RuntimeBundle> completed;
+    std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded;
+    std::atomic_bool cancelled{false};
+};
+
 ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
                                              int pointAckTimeoutMs)
     : QObject(parent), m_pointAckTimeoutMs(qMax(1, pointAckTimeoutMs))
@@ -32,9 +44,18 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     m_socket.setReadBufferSize(MaximumFrameBytes + 4);
     m_controlPool.setMaxThreadCount(1);
     m_controlPool.setExpiryTimeout(-1);
+    m_bundlePool.setMaxThreadCount(1);
+    m_bundlePool.setExpiryTimeout(-1);
     m_welcomeDeadline.setSingleShot(true);
     m_welcomeDeadline.setInterval(5000);
+    m_bundleDeadline.setSingleShot(true);
+    m_bundleDeadline.setInterval(30000);
+    connect(&m_bundleDeadline, &QTimer::timeout, this,
+            [this]{closeWithReason("BUNDLE_TIMEOUT");});
     m_pointPumpTimer.setSingleShot(true);
+    m_partitionDeadlineTimer.setInterval(100);
+    connect(&m_partitionDeadlineTimer, &QTimer::timeout, this,
+            [this] { if (m_partitionSender) schedulePointPump(); });
     m_pointAckDeadline.setSingleShot(true);
     m_anchorDeadline.setSingleShot(true);
     m_anchorDeadline.setInterval(m_pointAckTimeoutMs);
@@ -61,7 +82,7 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
     connect(&m_socket, &QSslSocket::readyRead,
             this, &ManagedScadaTlsClient::readFrames);
     connect(&m_socket, &QSslSocket::bytesWritten,
-            this, [this](qint64) { schedulePointPump(); });
+            this, [this](qint64 bytes) { partitionBytesWritten(bytes); schedulePointPump(); });
     connect(&m_socket, &QSslSocket::disconnected,
             this, [this]{closeWithReason("TRANSPORT_DISCONNECTED");});
     connect(&m_socket, &QSslSocket::errorOccurred,
@@ -70,6 +91,8 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
 
 ManagedScadaTlsClient::~ManagedScadaTlsClient()
 {
+    resetBundleWork();
+    m_bundlePool.waitForDone();
     m_controlStopping = true;
     m_controlPool.waitForDone();
     close();
@@ -138,17 +161,37 @@ const ForwardWelcome *ManagedScadaTlsClient::welcome() const
     return m_welcome ? &*m_welcome : nullptr;
 }
 
-bool ManagedScadaTlsClient::send(QByteArrayView payload)
+bool ManagedScadaTlsClient::send(QByteArrayView payload, quint64 partitionTicket)
 {
     if (!m_active || !m_socket.isEncrypted() || payload.isEmpty()
         || payload.size() > MaximumFrameBytes
-        || m_socket.bytesToWrite() + payload.size() + 4 > MaximumFrameBytes + 4)
+        || m_socket.bytesToWrite() + payload.size() + 4 > MaximumFrameBytes + 4
+        || quint64(payload.size() + 4) > std::numeric_limits<quint64>::max() - m_socketQueuedBytes
+        || (partitionTicket && (!m_partitionSender || !pointContextCurrent(m_dataGeneration))))
         return false;
     QByteArray frame(payload.size() + 4, Qt::Uninitialized);
     qToBigEndian<quint32>(quint32(payload.size()),
                           reinterpret_cast<uchar *>(frame.data()));
     std::copy(payload.begin(), payload.end(), frame.data() + 4);
+    m_socketQueuedBytes += quint64(frame.size());
+    if (partitionTicket) m_partitionWrites.enqueue({partitionTicket, m_dataGeneration, m_socketQueuedBytes});
     return m_socket.write(frame) == frame.size();
+}
+
+void ManagedScadaTlsClient::partitionBytesWritten(qint64 bytes)
+{
+    if (!m_active || bytes <= 0) return;
+    if (quint64(bytes) > m_socketQueuedBytes - m_socketWrittenBytes) {
+        closeWithReason("PARTITION_TRANSPORT_ACCOUNTING"); return;
+    }
+    m_socketWrittenBytes += quint64(bytes);
+    while (!m_partitionWrites.isEmpty() && m_partitionWrites.head().through <= m_socketWrittenBytes) {
+        const auto write = m_partitionWrites.dequeue();
+        if (!pointContextCurrent(write.generation) || !m_partitionSender) continue;
+        if (!m_partitionSender->completed(write.ticket, true, m_partitionClock.elapsed())) {
+            closeWithReason("PARTITION_TRANSPORT_COMPLETION"); return;
+        }
+    }
 }
 
 void ManagedScadaTlsClient::readFrames()
@@ -227,6 +270,15 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
         close();
         return;
     }
+    if (payload.startsWith("PDP1")) {
+        if (dataSuspendedByActivation()) return;
+        const auto frame = PowerComm::ForwardWire::decodePartitionDataFrame(payload);
+        if (!frame || !m_partitionSender || !pointContextCurrent(m_dataGeneration)
+            || !m_partitionSender->receive(*frame, m_partitionClock.elapsed(), m_pointSource->latest())) {
+            closeWithReason("PARTITION_ACK_REJECTED"); return;
+        }
+        schedulePointPump(); return;
+    }
     const QJsonDocument document = QJsonDocument::fromJson(payload);
     if (!document.isObject()) {
         close();
@@ -287,6 +339,16 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     if(messageType=="ProtocolControlRequest"){receiveProtocolControl(document.object());return;}
     if(messageType=="ProtocolControlAuthorizationResult"){receiveProtocolAuthorization(document.object());return;}
     if((!m_protocolRequest.isEmpty()||!m_protocolReleaseRequest.isEmpty())&&(messageType=="ControlRequest"||messageType=="PrepareConfig"||messageType=="ActivateConfig"||messageType=="QueryConfigState")){close();return;}
+    if (messageType == QStringLiteral("PrepareRuntimeBundle")
+        || messageType == QStringLiteral("RuntimeBundleBlock")) {
+        if (!m_protocolRequest.isEmpty() || !m_protocolReleaseRequest.isEmpty()
+            || !receiveBundle(payload)) close();
+        return;
+    }
+    if (m_bundleMetadata && m_bundleResult.isEmpty()
+        && (messageType == QStringLiteral("PrepareConfig")
+            || messageType == QStringLiteral("ActivateConfig")
+            || messageType == QStringLiteral("QueryConfigState"))) { close(); return; }
     if(messageType=="ProtocolControlContextQuery"){
         const auto query=document.object();
         if(!m_welcome||!m_welcome->negotiatedCapabilities.contains("controlContextV1")||!PowerComm::ControlWire::validContextQuery(query)
@@ -325,11 +387,164 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
                                       m_factory, m_hello.capabilities)
             || !send(result)) close();
     } else if (messageType == QStringLiteral("ActivateConfig")) {
-
         if (!m_configService->activate(payload, *m_welcome)) close();
+        else { m_bundleDeadline.stop();m_bundleMetadata.reset();resetBundleWork();m_bundleResult.clear(); }
     } else {
         close();
     }
+}
+
+bool ManagedScadaTlsClient::receiveBundle(QByteArrayView payload)
+{
+    using namespace PowerComm::ForwardWire;
+    const auto message = decodeRuntimeBundleMessage(payload);
+    if (!message || !m_welcome || !m_configService || m_configService->isApplying()
+        || !m_welcome->negotiatedCapabilities.contains("runtimeBundleV1")
+        || !m_welcome->negotiatedCapabilities.contains("partitionedPointStreamV1")) return false;
+    const auto &id = message->identity;
+    if (id.nodeId != m_welcome->nodeId || id.instanceId != m_welcome->instanceId
+        || id.sessionEpoch != m_welcome->sessionEpoch
+        || !m_welcome->expectedConfigRevisions.contains(id.projectId)) return false;
+    RuntimeBundleMessage ack;
+    ack.kind = RuntimeBundleMessageKind::Ack;
+    ack.identity = id;
+    if (message->kind == RuntimeBundleMessageKind::Begin) {
+        if (message->expectedActualRevision != m_configService->actualRevision()
+            || message->expectedActualRevision != m_welcome->expectedConfigRevisions.value(id.projectId)) return false;
+        for (const auto &cap : message->requiredCapabilities)
+            if (!m_hello.capabilities.contains(cap)) return false;
+        if (m_bundleMetadata) {
+            if (encodeRuntimeBundleMessage(*m_bundleMetadata) != payload) return false;
+        } else {
+            if (!m_bundleBudget.valid()) return false;
+            qsizetype artifactBytes = 0;
+            for (const auto &block : message->manifest.blocks) artifactBytes += block.byteCount;
+            if (artifactBytes > m_bundleBudget.maximumArtifactBytes) return false;
+            ConfigContext context{id.projectId, id.nodeId, id.instanceId, id.sessionEpoch,
+                                  id.publicationId, id.revisionId, id.manifestSha256};
+            const auto root = m_configService->bundleStagingPath(context, message->manifest, *m_welcome);
+            if (!root) return false;
+            m_bundleWork = std::make_shared<BundleWorkState>();
+            m_bundleWork->root = *root;
+            m_bundleWork->publicationId = id.publicationId;
+            if (!m_bundleWork->staging.begin(message->manifest)) { m_bundleWork.reset(); return false; }
+            m_bundleMetadata = *message;
+            m_bundleResult.clear();
+        }
+        ack.blockIndex = -1;
+        ack.ackSha256 = id.manifestSha256;
+    } else if (message->kind == RuntimeBundleMessageKind::Block) {
+        if (!m_bundleMetadata || !(m_bundleMetadata->identity == id)
+            || message->blockIndex < 0 || message->blockIndex >= m_bundleMetadata->manifest.blocks.size()) return false;
+        if (!m_bundleWork || m_bundlePendingBlocks >= m_bundleBudget.maximumPendingBlocks
+            || message->block.size() > m_bundleBudget.maximumPendingBytes - m_bundlePendingBytes) return false;
+        ++m_bundlePendingBlocks;
+        m_bundlePendingBytes += message->block.size();
+        m_bundleQueue.enqueue({message->blockIndex, message->block});
+        if (m_bundleResult.isEmpty() && !m_bundleFinalizing) m_bundleDeadline.start(30000);
+        pumpBundleWork();
+        return true;
+    } else return false;
+    const auto encodedAck = encodeRuntimeBundleMessage(ack);
+    if (encodedAck.isEmpty() || !send(encodedAck)) return false;
+    if (m_bundleResult.isEmpty()) m_bundleDeadline.start(30000);
+    return true;
+}
+
+void ManagedScadaTlsClient::resetBundleWork()
+{
+    ++m_bundleWorkGeneration;
+    if (m_bundleWork) m_bundleWork->cancelled = true;
+    m_bundleWork.reset();
+    m_bundleQueue.clear();
+    m_bundlePendingBlocks = m_bundlePendingBytes = 0;
+    m_bundleBusy = m_bundleFinalizeRequested = m_bundleFinalizing = false;
+}
+
+void ManagedScadaTlsClient::pumpBundleWork()
+{
+    using namespace PowerComm::ForwardWire;
+    if (m_bundleBusy || !m_bundleWork || !m_bundleMetadata) return;
+    const auto state = m_bundleWork;
+    const auto generation = m_bundleWorkGeneration;
+    const auto metadata = *m_bundleMetadata;
+    if (!m_bundleQueue.isEmpty()) {
+        auto item = m_bundleQueue.dequeue();
+        const auto bytes = item.bytes.size();
+        const auto index = item.index;
+        m_bundleBusy = true;
+        m_bundlePool.start(QRunnable::create([this, state, generation, metadata, item = std::move(item), bytes, index]() mutable {
+            bool okay = false, complete = false;
+            try {
+                if (!state->cancelled && !QFileInfo(state->root).isSymLink() && QDir().mkpath(state->root)
+                    && RuntimeBundleStore(state->root).stageBlock(state->publicationId, metadata.manifest, index, item.bytes)) {
+                    okay = state->completed.has_value() || state->staging.accept(index, std::move(item.bytes));
+                    complete = okay && !state->completed && state->staging.complete();
+                }
+            } catch (...) { okay = false; }
+            QMetaObject::invokeMethod(this, [this, state, generation, metadata, index, bytes, okay, complete] {
+                if (generation != m_bundleWorkGeneration || state != m_bundleWork) return;
+                m_bundleBusy = false;
+                --m_bundlePendingBlocks;
+                m_bundlePendingBytes -= bytes;
+                if (!okay || !m_active || !m_welcome || !m_configService || !m_bundleMetadata
+                    || !(metadata.identity == m_bundleMetadata->identity)
+                    || metadata.identity.sessionEpoch != m_welcome->sessionEpoch
+                    || m_configService->isApplying()) { closeWithReason("BUNDLE_BLOCK_FAILED"); return; }
+                RuntimeBundleMessage ack;
+                ack.kind = RuntimeBundleMessageKind::Ack;
+                ack.identity = metadata.identity;
+                ack.blockIndex = index;
+                ack.ackSha256 = metadata.manifest.blocks.at(index).sha256;
+                const auto encoded = encodeRuntimeBundleMessage(ack);
+                if (encoded.isEmpty() || !send(encoded)) { closeWithReason("BUNDLE_ACK_FAILED"); return; }
+                if (complete && m_bundleResult.isEmpty()) m_bundleFinalizeRequested = true;
+                if (m_bundleResult.isEmpty() && !m_bundleFinalizing) m_bundleDeadline.start(30000);
+                pumpBundleWork();
+            }, Qt::QueuedConnection);
+        }));
+        return;
+    }
+    if (!m_bundleFinalizeRequested || !m_bundleResult.isEmpty()) return;
+    m_bundleFinalizeRequested = false;
+    m_bundleBusy = true;
+    m_bundleFinalizing = true;
+    // Validation can be much longer than a block write for a 100k-point model.
+    m_bundleDeadline.start(120000);
+    m_bundlePool.start(QRunnable::create([this, state, generation, metadata] {
+        bool okay = false;
+        try {
+            if (!state->cancelled) {
+                auto bundle = state->staging.take();
+                if (bundle && RuntimeBundleStore(state->root).stage(state->publicationId, *bundle, nullptr, &state->decoded)) {
+                    state->completed = std::move(*bundle);
+                    okay = true;
+                }
+            }
+        } catch (...) { okay = false; }
+        QMetaObject::invokeMethod(this, [this, state, generation, metadata, okay] {
+            if (generation != m_bundleWorkGeneration || state != m_bundleWork) return;
+            m_bundleBusy = false;
+            m_bundleFinalizing = false;
+            if (!okay || !m_active || !m_welcome || !m_configService || !m_bundleMetadata
+                || !(metadata.identity == m_bundleMetadata->identity)
+                || metadata.identity.sessionEpoch != m_welcome->sessionEpoch || !state->completed || !state->decoded) {
+                closeWithReason("BUNDLE_VALIDATION_FAILED"); return;
+            }
+            const auto &id = metadata.identity;
+            PrepareConfig request;
+            request.context = {id.projectId, id.nodeId, id.instanceId, id.sessionEpoch,
+                               id.publicationId, id.revisionId, id.manifestSha256};
+            request.expectedActualRevision = metadata.expectedActualRevision;
+            request.initiatedBy = metadata.initiatedBy;
+            request.requiredCapabilities = metadata.requiredCapabilities;
+            if (!m_configService->prepareStagedBundle(std::move(request), std::move(*state->completed), std::move(*state->decoded), *m_welcome,
+                                                       &m_bundleResult, m_factory, m_hello.capabilities)
+                || !send(m_bundleResult)) { closeWithReason("BUNDLE_PREPARE_FAILED"); return; }
+            m_bundleDeadline.stop();
+            pumpBundleWork();
+        }, Qt::QueuedConnection);
+    }));
 }
 
 quint64 ManagedScadaTlsClient::protocolContextGeneration(const QJsonObject &q) const {
@@ -428,9 +643,10 @@ void ManagedScadaTlsClient::receiveControl(const QJsonObject &request)
 
 void ManagedScadaTlsClient::startPointStream()
 {
-    if (m_hello.appliedConfigRevision.isEmpty()
-        || !m_hello.capabilities.contains(QStringLiteral("pointUpdateBatch"))) return;
+    if (m_hello.appliedConfigRevision.isEmpty()) return;
     if (!m_configService || !m_welcome) { close(); return; }
+    if (!m_configService->realtimeOnly()
+        && !m_hello.capabilities.contains(QStringLiteral("pointUpdateBatch"))) return;
     ManagedPointSource *source = m_configService->pointSource();
     const QString projectId = m_configService->activeProjectId();
     const QString revision = m_configService->actualRevision();
@@ -444,6 +660,40 @@ void ManagedScadaTlsClient::startPointStream()
         || m_welcome->expectedConfigRevisions.value(projectId) != revision) {
         close();
         return;
+    }
+    if (m_configService->realtimeOnly()) {
+        const auto *plan = m_configService->partitionPlan();
+        const auto &caps = m_welcome->negotiatedCapabilities;
+        if (!plan || plan->projectId != projectId || plan->revisionId != revision
+            || plan->nodeId != m_welcome->nodeId
+            || source->thread() != thread() || m_configService->thread() != thread()
+            || !caps.contains("runtimeBundleV1") || !caps.contains("partitionedPointStreamV1")) {
+            failPointStream(QStringLiteral("PARTITIONED_STREAM_CONTEXT")); return;
+        }
+        auto sender = std::make_unique<PartitionedPointSender>();
+        PartitionSenderBudget budget;
+        budget.maxFrameBytes = qMin(m_welcome->maxBatchBytes,
+            int(PowerComm::ForwardWire::PartitionDataFrameLimits::CompleteFrameBytes));
+        budget.timeoutMs = qBound(1000, m_pointAckTimeoutMs, 300000);
+        QString error;
+        if (!sender->begin(*plan, m_welcome->instanceId, m_welcome->sessionEpoch,
+                source->bindings(), source->lastStoreSequence(), source->latest(), {}, budget, &error)) {
+            failPointStream(error); return;
+        }
+        m_partitionSender = std::move(sender); m_partitionClock.start(); m_pointSource = source;
+        m_dataPhase = DataPhase::Streaming;
+        const quint64 generation = ++m_dataGeneration;
+        m_pointObservedConnection = connect(source, &ManagedPointSource::projectedObserved,
+            this, [this, generation](const ProjectedPointObservation &observation) {
+                if (!pointContextCurrent(generation) || !m_partitionSender) return;
+                QString error;
+                if (!m_partitionSender->observe(observation, &error)) { failPointStream(error); return; }
+                schedulePointPump();
+            }, Qt::DirectConnection);
+        m_pointInvalidatedConnection = connect(source, &ManagedPointSource::invalidated,
+            this, [this, generation] { if (pointContextCurrent(generation)) closeWithReason("POINT_SOURCE_INVALIDATED"); },
+            Qt::DirectConnection);
+        m_partitionDeadlineTimer.start(); schedulePointPump(); return;
     }
     for (const auto &binding : source->bindings()) {
         if (std::holds_alternative<PowerComm::App::Iec61850Address>(binding.address)
@@ -507,6 +757,9 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     if (m_eventSender) m_eventSender->suspend();
     if (m_observationSender) m_observationSender->suspend();
     m_pointPumpTimer.stop();
+    m_partitionDeadlineTimer.stop();
+    m_partitionWrites.clear();
+    if (m_partitionSender) { m_partitionSender->clear(); m_partitionSender.reset(); }
     m_pointAckDeadline.stop();
     m_anchorDeadline.stop();
     m_observationBoundaryDeadline.stop();
@@ -531,6 +784,7 @@ void ManagedScadaTlsClient::schedulePointPump()
 void ManagedScadaTlsClient::pumpPointStream()
 {
     if (!pointContextCurrent(m_dataGeneration)) return;
+    if (m_partitionSender) { pumpPartitionStream(); return; }
     if (m_recoveryFence.anchor.awaitingCursor() || m_recoveryFence.observation.awaitingCursor()) return;
     if(m_welcome->negotiatedCapabilities.contains("recoveryObservationsV2")&&m_configService&&!m_configService->observationMonoAvailable()){if(!m_configService->recoveryCaptureValid()||m_configService->observationQueue()->status()["recordSchemaVersion"]==QJsonValue(2)){closeWithReason("MONO_CAPTURE_NOT_READY_INVALID");return;}QTimer::singleShot(10,this,&ManagedScadaTlsClient::schedulePointPump);return;}
     if (m_pointJournal.state() == PointStreamJournal::State::ResyncRequired) {
@@ -653,6 +907,19 @@ void ManagedScadaTlsClient::pumpPointStream()
     }
     if (m_active && m_socket.bytesToWrite() <= 64 * 1024)
         schedulePointPump();
+}
+
+void ManagedScadaTlsClient::pumpPartitionStream()
+{
+    if (!pointContextCurrent(m_dataGeneration) || !m_partitionSender || !m_partitionClock.isValid()) return;
+    int sent = 0;
+    while (m_active && m_socket.bytesToWrite() <= 64 * 1024 && sent++ < 16) {
+        QString error;
+        const auto offer = m_partitionSender->next(m_partitionClock.elapsed(), &error);
+        if (!offer) return;
+        if (!send(offer->encoded, offer->ticket)) { closeWithReason("PARTITION_SEND_FAILED"); return; }
+    }
+    if (m_active && m_socket.bytesToWrite() <= 64 * 1024) schedulePointPump();
 }
 
 bool ManagedScadaTlsClient::anchorContextCurrent() const
@@ -835,6 +1102,16 @@ QJsonObject ManagedScadaTlsClient::observationTransportStats()const{
     return m_observationSender?m_observationSender->stats():QJsonObject{};
 }
 
+QJsonObject ManagedScadaTlsClient::partitionTransportStats() const
+{
+    if (!m_partitionSender) return {};
+    const auto status = m_partitionSender->status();
+    return {{"wireBytes",qint64(status.wireBytes)},{"journalBytes",qint64(status.journalBytes)},
+            {"pendingBytes",qint64(status.pendingBytes)},{"pendingUpdates",qint64(status.pendingUpdates)},
+            {"inFlightFrames",status.inFlightFrames},{"resynchronizing",status.resynchronizing},
+            {"resynchronizations",QString::number(status.resynchronizations)}};
+}
+
 void ManagedScadaTlsClient::closeWithReason(const char *reason)
 {
     if(!m_active)return;
@@ -856,6 +1133,7 @@ void ManagedScadaTlsClient::close()
     m_active = false;
     stopProtocolControl();
     m_welcomeDeadline.stop();
+    m_bundleDeadline.stop();m_bundleMetadata.reset();resetBundleWork();m_bundleResult.clear();
     stopDataSession(DataPhase::Inactive);
     QObject::disconnect(m_captureInvalidatedConnection);
     if (m_eventSender) { m_eventSender->disconnect(this); m_eventSender->deleteLater(); m_eventSender.clear(); }

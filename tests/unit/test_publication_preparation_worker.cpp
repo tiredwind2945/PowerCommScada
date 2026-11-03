@@ -173,6 +173,9 @@ public:
                 {persistence::DbErrorCode::NotFound, {}, {}, false});
         return persistence::DbResult<project::CurrentPublicationSource>::success(current);
     }
+    persistence::DbResult<project::CurrentPublicationSource> loadCurrentLegacyDispatchSource(
+        QStringView id, project::PublicationTaskStatus status) override
+    { return loadCurrentSource(id,status); }
 
     std::shared_ptr<Activity> activity;
     project::CurrentPublicationSource current;

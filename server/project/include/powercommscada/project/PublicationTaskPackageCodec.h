@@ -10,7 +10,7 @@ namespace powercommscada::project {
 class PublicationTaskPackageCodec
 {
 public:
-    static constexpr quint32 SchemaVersion = 2;
+    static constexpr quint32 SchemaVersion = 3;
     static PackageParticipantDescriptor descriptor();
     static QByteArray encode(const PublicationTask &task);
     static bool decode(QByteArrayView payload, ProjectPackageImportMode mode,

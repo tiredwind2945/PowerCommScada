@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringView>
 #include <QVector>
+#include <powercomm/forwardwire/RuntimeBundle.h>
+#include "powercommscada/integration/forward/PointSnapshotStaging.h"
 
 namespace powercommscada::integration::forward_ {
 
@@ -65,15 +67,32 @@ struct RuntimeModelBuildResult
     bool valid() const { return diagnosticCode.isEmpty() && !modelJson.isEmpty(); }
 };
 
+// Pure validated data, not proof of publication or authorization. Callers
+// must obtain the bytes from a committed source and recheck that authority
+// before installing the route.
+struct ValidatedRuntimeBundleInputs {
+    PowerComm::ForwardWire::RuntimePartitionPlan plan;
+    QHash<QString, TrustedSnapshotBinding> bindings;
+};
+
 // The optional Framework/app package owns the wire model. Missing linkage
 // fails closed, including in draft generation.
 class FrameworkAppRuntimeModelBuilder final
 {
 public:
+    std::optional<PowerComm::ForwardWire::RuntimePartitionPlan> validatedBundlePlan(
+        const PowerComm::ForwardWire::RuntimeBundle &, QString *error = nullptr) const;
+    std::optional<ValidatedRuntimeBundleInputs> validatedBundleInputs(
+        const PowerComm::ForwardWire::RuntimeBundle &, QString *error = nullptr) const;
     // targetNodeId selects one node after validating source ownership across
     // the full revision. An empty target retains the single-node draft path.
     RuntimeModelBuildResult build(const RuntimeModelSource &source,
                                   QStringView targetNodeId = {}) const;
+    std::optional<PowerComm::ForwardWire::RuntimeBundle> buildRealtimeBundle(
+        const RuntimeModelSource &source, QStringView revisionId, quint64 sourceRowVersion,
+        QStringView targetNodeId,
+        const PowerComm::ForwardWire::RuntimePartitionPlan *previous = nullptr,
+        QString *error = nullptr) const;
 };
 
 } // namespace powercommscada::integration::forward_

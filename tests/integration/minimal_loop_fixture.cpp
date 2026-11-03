@@ -335,6 +335,7 @@ int main(int argc, char **argv)
             simulation.insert("simulatedInputDeclared", true);
         startup.insert("patrolUdpSimulation", simulation);
     }
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -485,7 +486,7 @@ int main(int argc, char **argv)
     QDateTime capacitySourceTime;
     quint64 capacityOffered=0, capacityAccepted=0, capacityCompleted=0, capacityRejected=0, capacityErrors=0;
     quint64 capacityFramesOffered=0,capacityFramesAccepted=0,capacityFramesCompleted=0,capacityFramesRejected=0,capacityFramesErrors=0;
-    int capacitySeconds=0;
+    int capacitySeconds=0,capacityHz=1;
     struct PendingSource {int group=0,count=0;};
     QHash<quint64,PendingSource> capacityPending;QString capacityFirstError;
     const auto sourceGroupIndex=[&](quint64 ordinal){
@@ -558,7 +559,7 @@ int main(int argc, char **argv)
     QObject::connect(&capacityTimer,&QTimer::timeout,&eventLoop,[&]{
         const auto elapsed=qMin(qint64(capacitySeconds)*1000,sourceElapsed());
         const quint64 dueFrames=auxiliaryMixed?quint64(capacityFrames.size())*quint64(elapsed)/1000:0;
-        const quint64 due=auxiliaryMixed?frameObservationPrefix(dueFrames):quint64(capacitySourcePoints)*quint64(elapsed)/1000;
+        const quint64 due=auxiliaryMixed?frameObservationPrefix(dueFrames):quint64(capacitySourcePoints)*quint64(elapsed)*quint64(capacityHz)/1000;
         // Mixed input schedules 47 complete ASDUs per second independently of
         // receiver speed. Cutting each 25 ms tick at 102 points would create
         // 62 ASDUs/second and concentrate three analog frames into each tick.
@@ -613,12 +614,14 @@ int main(int argc, char **argv)
         const QString action = input.value("action").toString();
         if (action != "status") qInfo().noquote() << "fixture:" << action;
         if (action.startsWith("capacity-")) {
-            if(capacityPoints!=1000&&capacityPoints!=4096)
+            if(capacityPoints!=1000&&capacityPoints!=4096&&!(capacityPoints==288&&qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
             if(action=="capacity-start"){
                 const int seconds=input["seconds"].toInt();
                 if(seconds<1||seconds>(auxiliaryMixed?3600:1800)||capacityTimer.isActive()||!capacityPending.isEmpty())
                     return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);
+                capacityHz=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1?input["hz"].toInt(1):1;
+                if(capacityHz!=1&&capacityHz!=10)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
                 capacityFirstError.clear();capacitySeconds=seconds;capacityOffered=capacityAccepted=capacityCompleted=capacityRejected=capacityErrors=0;
                 capacityFramesOffered=capacityFramesAccepted=capacityFramesCompleted=capacityFramesRejected=capacityFramesErrors=0;
                 for(auto &g:capacityGroups){g.offered=g.accepted=g.completed=g.rejected=g.errors=0;
@@ -647,7 +650,7 @@ int main(int argc, char **argv)
             else if(action!="capacity-status")return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             return capacityStatus();
         }
-        if(action=="aux-runtime-status"&&auxiliaryMixed)
+        if((action=="aux-runtime-status"&&auxiliaryMixed)||(action=="collector-runtime-status"&&qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1))
             return QJsonObject{{"source",capacityStatus()},{"forward",processResources(forward.processId())},
                 {"scada",processResources(scada.processId())},
                 {"observations",localObservationStatus(forwardData,input["inventory"].toBool(false))}};

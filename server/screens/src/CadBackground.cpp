@@ -1,3 +1,4 @@
+#include <QHash>
 #include "powercommscada/screens/ScreenScene.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include <QJsonArray>
@@ -49,8 +50,12 @@ bool validateScreenEquipmentReferences(const QJsonObject &scene,const equipment:
         for(const auto &a:directory.areas)area|=a.areaId==cad["areaId"].toString()&&a.stationId==cad["stationId"].toString();
         if(!station||!area)return fail(error,QStringLiteral("CAD 底图引用的站点或区域不存在"));
     }
+    QHash<QString,QString> collectorGroups;
+    for(const auto &v:scene["collector"].toObject()["devices"].toArray()){
+        const auto d=v.toObject();for(const auto &e:scene["elements"].toArray())if(e.toObject()["id"]==d["anchorId"]&&e.toObject().contains("equipmentId"))collectorGroups.insert(d["groupId"].toString(),e.toObject()["equipmentId"].toString());
+    }
     for(const auto &v:scene["elements"].toArray()){
-        const auto element=v.toObject();if(!element.contains("equipmentId"))continue;
+        auto element=v.toObject();if(!element.contains("equipmentId")&&collectorGroups.contains(element["groupId"].toString()))element["equipmentId"]=collectorGroups.value(element["groupId"].toString());if(!element.contains("equipmentId"))continue;
         const equipment::Equipment *device=nullptr;for(const auto &d:directory.equipment)if(d.equipmentId==element["equipmentId"].toString()){device=&d;break;}
         if(!device)return fail(error,QStringLiteral("定位图元引用的设备不属于当前修订"));
         QSet<QString> points;for(const auto &b:device->pointBindings)points.insert(b.pointId);

@@ -12,7 +12,7 @@ import time
 
 def run(args):
     target = getattr(args, "target", "equipment")
-    if target not in ("equipment", "engineering"):
+    if target not in ("equipment", "engineering", "runtime_bundle", "reports"):
         raise RuntimeError("Unsupported disposable regression target")
     binary = Path(args.build_dir).resolve() / f"tests/integration/powercommscada_integration_mysql_{target}"
     if not binary.is_file():
@@ -57,7 +57,8 @@ def run(args):
         env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
         env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                    POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
-        subprocess.run([str(binary)], env=env, check=True, timeout=120)
+        subprocess.run([str(binary), *getattr(args, "test_functions", [])], env=env, check=True,
+                       timeout=1800 if target == "reports" and os.environ.get("POWERCOMMSCADA_REPORT_SCALE")=="1" else 900 if target == "runtime_bundle" else 600 if target == "engineering" else 120)
     finally:
         if server is not None and server.poll() is None:
             if client is not None:
@@ -77,6 +78,8 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--target", choices=("equipment", "engineering", "runtime_bundle", "reports"), default="equipment")
+    parser.add_argument("--test-function", dest="test_functions", action="append", default=[], help="Run selected QtTest functions in this disposable database")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
     try:

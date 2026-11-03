@@ -39,6 +39,14 @@ public:
     bool stillCurrent(const identity::ScopeGraphStamp &) const override;
     ScopeReadAccess readAccess();
     transport::OutboundGuard guard(quint64 generation,QString projectId={},bool requireOpen=false) const;
+    // Captures the current trusted scope graph, IAM version and lease under one
+    // lock. Enqueue remains inside the same lock as the final version check.
+    transport::OutboundGuard guardRevision(QStringView projectId, QStringView revisionId) const;
+    // Isolated-test building block only: validates the closed scope cache, not
+    // the publication task, candidate revision, node identity or authorization.
+    // Callbacks must only perform short nonblocking enqueues under this lock.
+    transport::OutboundGuard guardPendingPublicationScopeForTests(
+        const identity::ScopeGraphStamp &baseline, QStringView publicationId) const;
 signals:
     void invalidated(const QString &projectId);
     void refreshed(const QString &projectId, bool ready);
@@ -61,6 +69,7 @@ private:
     int m_mutations=0;
     bool m_stopping=true, m_startup=true;
     bool m_loading=false, m_reloadRequested=false;
+    bool m_lastLoadOk=false;
     bool m_leaseFailed=false;
 };
 std::unique_ptr<transport::IHttpTransport> guardScopeTransport(

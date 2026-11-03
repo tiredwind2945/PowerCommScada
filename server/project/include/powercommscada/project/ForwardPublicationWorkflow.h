@@ -4,6 +4,7 @@
 #include "powercommscada/integration/forward/ForwardSessionGuard.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "powercommscada/identity/AuthorizationModels.h"
+#include "powercommscada/project/RuntimeBundleArtifact.h"
 
 #include <QSet>
 
@@ -26,6 +27,8 @@ struct TrustedForwardPublication
     bool activationRequired = false;
     quint64 projectRowVersion = 0;
     quint64 revisionRowVersion = 0;
+    // An authorized, validated bundle; projectModelJson must be empty when set.
+    std::optional<RuntimeBundleArtifact> runtimeBundle;
 };
 
 enum class ForwardPublicationState

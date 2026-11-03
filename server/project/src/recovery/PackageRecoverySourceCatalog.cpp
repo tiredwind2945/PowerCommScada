@@ -1,3 +1,5 @@
+#include "powercommscada/project/RuntimeBundlePackageCodec.h"
+#include "powercommscada/project/PartitionCheckpointPackageCodec.h"
 #include "powercommscada/project/HistoryRetentionPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
 #include "powercommscada/project/RetentionCatalogProof.h"
@@ -100,6 +102,10 @@ public:
     QMap<QString,alarm::ObservationMonoBoundary> monoBoundaries;
     struct MonoRequirement{alarm::ObservationMonoCheckpoint checkpoint;bool bound=false;};
     QVector<MonoRequirement> monoRequirements;QSet<QString> monoHeadStreams;
+    struct StagingProof {bool declared=false;QString revision,state,actor,decisionActor;quint64 taskVersion=0,decisionVersion=0;int expectedCount=0;QJsonObject expectedCounts,counts;QSet<int> sequences;QSet<QString> points;QJsonObject preparation;quint64 preparedVersion=0;int preparedCount=0,preparedLast=0,preparedPoints=0;};
+    QMap<QString,StagingProof> stagingProofs;
+    struct ReportProof {bool declared=false;QString state,sha;int expected=0,rows=0,next=0;std::shared_ptr<QCryptographicHash> hash=std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);};
+    QMap<QString,ReportProof> reportProofs;
     RetentionCatalogProof retentionProof;
     QMap<QString,quint64> eventDeclaredLowers;
     QMap<QString,alarm::RecoveryObservationStream> observationHeads;
@@ -574,6 +580,25 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             check("CALCULATED_ALARM_DEFINITION_REVALIDATION_REQUIRED");}
         ruleFingerprints[packageRecoveryEntityKeyString(k)]=alarm::alarmRuleFingerprint(a);return true;
     }
+    if(participant==u"project.runtimeBundles"){
+        RuntimeBundleArtifact a;if(!RuntimeBundlePackageCodec::decode(bytes,&a))return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto n=a.plan.nodeId;const auto k=scoped(QStringLiteral("runtime_bundle"),p,r,n);
+        if(!entity(k,participant,o,Class::DerivedArtifact,error)||!parent(k,p,r,error)||!node(k,n,error))return false;
+        for(const auto &partition:a.plan.partitions)for(const auto &point:partition.points)
+            if(!pointRefs(k,p,r,point.pointId,point.bindingId,point.channelId,n,error))return false;
+        for(qsizetype i=0;i<a.bundle.manifest.blocks.size();++i){
+            const auto b=scoped(QStringLiteral("runtime_bundle_block"),p,r,n,QString::number(i));
+            if(!ref(k,b,Ref::Required,error)||!relation({"runtime.bundle.block",tuple({p,r,n,QString::number(i)})},a.bundle.manifest.blocks[i].sha256,"RUNTIME_BUNDLE_BLOCK_MISSING_OR_CHANGED",error))return false;
+        }
+        check("DERIVED_RUNTIME_ARTIFACT_REBUILD_REQUIRED");return true;
+    }
+    if(participant==u"project.runtimeBundleBlocks"){
+        RuntimeBundleBlockRecord b;if(!RuntimeBundlePackageCodec::decodeBlock(bytes,&b))return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto k=scoped(QStringLiteral("runtime_bundle_block"),p,r,b.nodeId,QString::number(b.index));
+        return entity(k,participant,o,Class::DerivedArtifact,error,nullptr)
+            &&ref(k,scoped(QStringLiteral("runtime_bundle"),p,r,b.nodeId),Ref::Required,error)
+            &&fact({"runtime.bundle.block",tuple({p,r,b.nodeId,QString::number(b.index)})},QCryptographicHash::hash(b.bytes,QCryptographicHash::Sha256).toHex(),error);
+    }
     if(participant==u"project.nodeRuntimeArtifacts"){
         const auto k=scoped(QStringLiteral("node_runtime_artifact"),p,r,text(o,"nodeId"));
         check("DERIVED_RUNTIME_ARTIFACT_REBUILD_REQUIRED");return entity(k,participant,o,Class::DerivedArtifact,error)&&parent(k,p,r,error)&&node(k,text(o,"nodeId"),error);
@@ -673,6 +698,17 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         return eventRelation(s.projectId,s.nodeId,s.streamId,sample->event,error)
             &&pointProvenance(from,s.projectId,e.effectiveConfigRevision,e.pointId.value_or(QString{}),e.bindingId.value_or(QString{}),e.channelId,s.nodeId,error)
             &&stream(payload,s.projectId,s.nodeId,s.streamId,{},{},0,e.sequence,0,bytes,error);
+    }
+    if(participant==u"realtime.partitionCheckpoints"){
+        std::optional<realtime::PartitionCheckpointRecord> record;
+        if(!PartitionCheckpointPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,&record)||!record)return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto &r=record->value; const auto &c=r.checkpoint;
+        realtime::PointPartitionSnapshot snapshot;if(!realtime::validatePointCheckpoint(c,&snapshot))return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto k=scoped(QStringLiteral("partition_checkpoint"),c.projectId,c.configRevision,c.nodeId+":"+r.partitionId);
+        if(!entity(k,participant,o,Class::RuntimeBoundary,error,nullptr))return false;
+        for(const auto &point:snapshot.points)if(!pointRefs(k,c.projectId,c.configRevision,point.pointId,point.bindingId,point.channelId,c.nodeId,error))return false;
+        check("PARTITION_CHECKPOINT_REQUIRES_PUBLISHED_PLAN_AND_NEW_SESSION");
+        return true;
     }
     if(participant==u"realtime.pointCheckpoints"){
         std::optional<realtime::PointCheckpoint> record;if(!PointCheckpointPackageCodec::decode(bytes,ProjectPackageImportMode::BackupRestore,&record)||!record)return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
@@ -823,20 +859,68 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
     }
     // Archives retain no per-row entity index and never gain current execution
     // or authority. Only bounded deduplicated provenance references survive.
-    if(participant==u"identity.administrationAudit"){
+    if(participant==u"forward.credentials"){
+        const auto from=archive(payload);const auto n=text(o,"nodeId");
+        check("EXTERNAL_NODE_TRUST_REVIEW_REQUIRED");
+        if(!node(from,n,error)||!fact({"forward.credential",n},QByteArray("present"),error)
+            ||!fact({"forward.machineIdentity",text(o,"machineIdentityId")},QByteArray("present"),error)
+            ||!fact({"forward.certificate",text(o,"certificateSha256")},QByteArray("present"),error))return false;
+    }else if(participant==u"forward.projectGrants"){
+        const auto from=archive(payload,p);const auto n=text(o,"nodeId");
+        if(!node(from,n,error)||!ref(from,project(p),Ref::Required,error)
+            ||!fact({"forward.grant",n,p},QByteArray("present"),error)
+            ||!relation({"forward.credential",n},QByteArray("present"),"RECOVERY_FORWARD_CREDENTIAL_MISSING",error))return false;
+    }else if(participant==u"identity.administrationAudit"){
         const auto from=archive(payload,p);if(!ordinal(participant,number(o,"auditSequence"),error))return false;
         if(!p.isEmpty()&&!ref(from,project(p),Ref::HistoricalProvenance,error))return false;
         if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorId")),Ref::HistoricalProvenance,error))return false;
     }else if(participant==u"project.publicationTasks"){
         const auto from=archive(payload,p,r);if(!historical(from,p,r,{},{},{},error)||!node(from,text(o,"nodeId"),error))return false;
         if(!fact({"publication.task.identity",text(o,"publicationId")},digest(QJsonObject{{"projectId",p},{"revisionId",r},{"nodeId",text(o,"nodeId")}}),error))return false;
+        if(!fact({"publication.task.bundleDigest",text(o,"publicationId")},text(o,"modelSha256").toLatin1(),error))return false;
+        if(!fact({"publication.task.artifactFormat",text(o,"publicationId")},(text(o,"artifactFormat").isEmpty()?QByteArray("legacy"):text(o,"artifactFormat").toLatin1()),error))return false;
+        if(text(o,"artifactFormat")==QStringLiteral("bundle_v1")&&!relation({"publication.task.bundleBinding",text(o,"publicationId")},text(o,"modelSha256").toLatin1(),"PUBLICATION_BUNDLE_BINDING_MISSING",error))return false;
         QJsonObject frozen;for(const auto &field:{"projectId","revisionId","sourceRowVersion","initiatedBy","expectedActualRevision","nodeId","artifactRowVersion","modelSha256"})frozen[field]=o[field];
         if(!fact({"publication.task.frozen",text(o,"publicationId")},digest(frozen),error))return false;
         if(!text(o,"expectedActualRevision").isEmpty()&&!ref(from,revision(p,text(o,"expectedActualRevision")),Ref::HistoricalProvenance,error))return false;
         if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"initiatedBy")),Ref::HistoricalProvenance,error))return false;
-    }else if(participant==u"project.engineeringOperations"||participant==u"equipment.operations"||participant==u"project.forwardingOperations"||participant==u"project.calculationOperations"){
+    }else if(participant==u"project.publicationBundleBindings"){
+        std::optional<PublicationBundleBindingRecord> b;
+        if(!RuntimeBundlePackageCodec::decodeBinding(bytes,&b,ProjectPackageImportMode::BackupRestore)||!b)return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto from=archive(payload,p,r);
+        return historical(from,p,r,{},{},{},error)&&node(from,b->nodeId,error)
+            &&fact({"publication.task.bundleBinding",b->publicationId},b->manifestSha256,error)
+            &&relation({"publication.task.artifactFormat",b->publicationId},QByteArray("bundle_v1"),"PUBLICATION_BUNDLE_FORMAT_MISMATCH",error)
+            &&relation({"publication.task.identity",b->publicationId},digest(QJsonObject{{"projectId",p},{"revisionId",r},{"nodeId",b->nodeId}}),"PUBLICATION_BUNDLE_TASK_MISMATCH",error)
+            &&relation({"publication.task.bundleDigest",b->publicationId},b->manifestSha256,"PUBLICATION_BUNDLE_DIGEST_MISMATCH",error);
+    }else if(participant==u"screens.operations"){
+        const auto result=o["result"].toObject();const auto cp=text(result,"projectId"),cr=text(result,"revisionId");
+        const auto from=archive(payload,cp,cr);if(!historical(from,cp,cr,{},{},{},error))return false;
+        if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorUserId")),Ref::HistoricalProvenance,error))return false;
+    }else if(participant==u"project.engineeringStagingTasks"||participant==u"project.engineeringStagedRows"){
+        const auto from=archive(payload,p,r);if(!historical(from,p,r,{},{},{},error))return false;
+        const auto key=tuple({p,text(o,"taskId")});if(!stagingProofs.contains(key)&&!charge(1024,error))return false;
+        auto &proof=stagingProofs[key];if(!proof.revision.isEmpty()&&proof.revision!=r)return fail(error,"RECOVERY_STAGING_REVISION_MISMATCH");proof.revision=r;
+        if(participant==u"project.engineeringStagingTasks"){
+            if(proof.declared)return fail(error,"RECOVERY_STAGING_DUPLICATE_TASK");proof.declared=true;proof.actor=text(o,"actorUserId");proof.taskVersion=text(o,"rowVersion").toULongLong();proof.state=text(o,"state");proof.expectedCount=o["rowCount"].toInt();proof.expectedCounts=o["counts"].toObject();proof.preparation=o["preparation"].toObject();
+            if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorUserId")),Ref::HistoricalProvenance,error)||!relation({"engineering.inspection",p,text(o,"inspectionId")},digest(QJsonObject{{"revisionId",r},{"actorUserId",o["actorUserId"]},{"inputSha256",o["inputSha256"]}}),"RECOVERY_STAGING_INSPECTION_MISMATCH",error))return false;
+        }else{
+            const int seq=o["sequence"].toInt();const auto point=text(o,"pointId"),status=text(o,"status");
+            const auto decision=o["decision"].toObject();if(!decision.isEmpty()){const auto actor=text(decision,"actorUserId");if(!proof.decisionActor.isEmpty()&&proof.decisionActor!=actor)return fail(error,"RECOVERY_STAGING_DECISION_OWNER");proof.decisionActor=actor;proof.decisionVersion=qMax(proof.decisionVersion,text(decision,"taskRowVersion").toULongLong());}
+            const auto prepared=o["prepared"].toObject();if(!prepared.isEmpty()){const auto version=text(prepared,"planTaskRowVersion").toULongLong();if(proof.preparedVersion&&proof.preparedVersion!=version)return fail(error,"RECOVERY_PREPARATION_VERSION");proof.preparedVersion=version;++proof.preparedCount;proof.preparedLast=qMax(proof.preparedLast,seq);if(!prepared["point"].isNull())++proof.preparedPoints;}
+            if(proof.sequences.contains(seq)||proof.points.contains(point)||proof.points.size()>=200000)return fail(error,"RECOVERY_STAGING_DUPLICATE_ROW");
+            if(!charge(160+point.size()*2,error))return false;proof.sequences.insert(seq);proof.points.insert(point);proof.counts[status]=proof.counts[status].toInt()+1;
+        }
+    }else if(participant.startsWith(u"report.")){
+        const auto from=archive(payload,p);if(!ref(from,project(p),Ref::HistoricalProvenance,error))return false;
+        const auto key=tuple({p,text(o,"operationId")});if(!reportProofs.contains(key)&&!charge(1024,error))return false;auto &proof=reportProofs[key];
+        if(participant==u"report.tasks"){if(proof.declared)return fail(error,"RECOVERY_REPORT_DUPLICATE");proof.declared=true;proof.state=text(o,"state");proof.expected=o["rowCount"].toInt();proof.sha=text(o,"resultSha256");}
+        if(participant==u"report.chunks"){if(o["chunkIndex"].toInt()!=proof.next++)return fail(error,"RECOVERY_REPORT_CHUNK_ORDER");proof.rows+=o["rowCount"].toInt();proof.hash->addData(QByteArray::fromBase64(o["contentBase64"].toString().toLatin1()));}
+        if(participant!=u"report.chunks"&&!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorUserId")),Ref::HistoricalProvenance,error))return false;
+    }else if(participant==u"project.engineeringInspections"||participant==u"project.engineeringOperations"||participant==u"equipment.operations"||participant==u"project.forwardingOperations"||participant==u"project.calculationOperations"){
         const auto from=archive(payload,p,r);if(!historical(from,p,r,{},{},{},error))return false;
         if(!ref(from,global(QStringLiteral("historical_actor"),text(o,"actorUserId")),Ref::HistoricalProvenance,error))return false;
+        if(participant==u"project.engineeringInspections"&&!fact({"engineering.inspection",p,text(o,"taskId")},digest(QJsonObject{{"revisionId",r},{"actorUserId",o["actorUserId"]},{"inputSha256",o["inputSha256"]}}),error))return false;
     }else if(participant==u"control.recovery"){
         const auto record=o["record"].toObject(),payload=record["payload"].toObject();const auto cp=text(record,"projectId");const auto from=archive(QStringLiteral("control.recovery"),cp);
         if(!ref(from,project(cp),Ref::HistoricalProvenance,error)
@@ -901,6 +985,18 @@ bool PackageRecoveryCatalogProjector::Impl::close(quint32 source,bool verify,Pac
     if(!out||!valid||failed||finished||!source)return fail(error,"RECOVERY_PROJECTOR_CLOSED");
     finished=true;
     catalog.sourceSchemaVersion=source;
+    for(const auto &proof:reportProofs){if(!proof.declared||proof.rows>100000)return fail(error,"RECOVERY_REPORT_TASK_MISSING");if(proof.state=="completed"&&(proof.rows!=proof.expected||QString::fromLatin1(proof.hash->result().toHex())!=proof.sha))return fail(error,"RECOVERY_REPORT_RESULT_MISMATCH");}
+    for(const auto &proof:stagingProofs){
+        if(!proof.declared||proof.expectedCount!=proof.points.size())return fail(error,"RECOVERY_STAGING_ROWS_MISSING");
+        if((!proof.decisionActor.isEmpty()&&proof.decisionActor!=proof.actor)||proof.decisionVersion>proof.taskVersion)return fail(error,"RECOVERY_STAGING_DECISION_VERSION");
+        if(proof.preparedVersion>proof.taskVersion||(!proof.preparation.isEmpty()&&proof.decisionVersion>text(proof.preparation,"planTaskRowVersion").toULongLong()))return fail(error,"RECOVERY_PREPARATION_VERSION");
+        if(proof.state!="purging"&&proof.state!="purged"){
+            if(proof.preparation.isEmpty()){if(proof.preparedCount)return fail(error,"RECOVERY_PREPARATION_TASK_MISSING");}
+            else if(proof.preparedCount!=proof.preparation["afterRow"].toInt()||proof.preparedLast!=proof.preparedCount||proof.preparedPoints!=proof.preparation["pointCount"].toInt()||(proof.preparedCount&&proof.preparedVersion!=text(proof.preparation,"planTaskRowVersion").toULongLong()))return fail(error,"RECOVERY_PREPARATION_PROGRESS_MISMATCH");
+        }
+        if(proof.state!="purging"&&proof.state!="purged")for(const auto seq:proof.sequences)if(seq>proof.expectedCount)return fail(error,"RECOVERY_STAGING_SEQUENCE_GAP");
+        for(auto it=proof.expectedCounts.begin();it!=proof.expectedCounts.end();++it)if(it.value().toInt()!=proof.counts[it.key()].toInt())return fail(error,"RECOVERY_STAGING_COUNTS_MISMATCH");
+    }
     for(const auto &key:calculationOutputs)if(acquiredPoints.contains(key))return fail(error,"RECOVERY_CALCULATION_DUPLICATE_SOURCE");
     if(!retentionProof.close(error))return false;
     for(const auto &r:retentionProof.heads())if(r.target.kind==u"recoveryObservations"){const auto h=observationHeads.constFind(r.target.streamId);if(h==observationHeads.cend()||text(h->context,"projectId")!=r.target.projectId||text(h->context,"nodeId")!=r.target.nodeId||!ref(global(QStringLiteral("history_retention_task"),tuple({r.recordType,r.recordId})),scoped(QStringLiteral("recovery_observation_stream"),r.target.projectId,text(h->context,"configRevision"),r.target.streamId),Ref::Required,error))return fail(error,"RECOVERY_RETENTION_OBSERVATION_SOURCE_MISSING");}

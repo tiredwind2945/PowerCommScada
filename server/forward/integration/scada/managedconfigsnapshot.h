@@ -15,6 +15,9 @@ struct ManagedConfigSnapshot
     QString publicationId;
     QString configRevision;
     QByteArray projectModelJson;
+    bool partitioned = false;
+    QByteArray manifestSha256;
+    quint64 bundleGeneration = 0;
 };
 
 class ManagedConfigSnapshotStore final
@@ -23,6 +26,8 @@ public:
     explicit ManagedConfigSnapshotStore(QString path) : m_path(std::move(path)) {}
 
     bool save(const PrepareConfig &request, QString *error = nullptr) const;
+    bool saveBundle(const ConfigContext &, quint64 generation, QString *error = nullptr) const;
+    QString bundleDirectory() const { return m_path.isEmpty() ? QString{} : m_path + QStringLiteral(".bundles"); }
     bool load(ManagedConfigSnapshot *snapshot, QString *error = nullptr) const;
     bool confirmedAbsent() const;
     bool enabled() const noexcept { return !m_path.isEmpty(); }

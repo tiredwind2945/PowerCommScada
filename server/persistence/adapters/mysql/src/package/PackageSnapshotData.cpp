@@ -1,3 +1,4 @@
+#include "powercommscada/project/PartitionCheckpointPackageCodec.h"
 #include "PackageSnapshotPrivate.h"
 #include "PackageSnapshotRetentionPrivate.h"
 
@@ -55,6 +56,24 @@ void captureData(Context &c)
                 fail(QStringLiteral("PACKAGE_SNAPSHOT_REVISION_LIMIT"), DbErrorCode::CapacityExceeded);
             revisions.insert(q.value(0).toString(), q.value(1).toString());
         });
+
+    QString afterProject=QStringLiteral(""),afterRevision=QStringLiteral(""),afterNode=QStringLiteral(""),afterPartition=QStringLiteral("");
+    for (;;) {
+        bool found=false;
+        c.scanPrepared(QStringLiteral("SELECT project_id,config_revision,node_id,partition_id,plan_sha256,checkpoint_id,row_version,record_bytes,record_sha256 FROM realtime_partition_checkpoints WHERE (project_id,config_revision,node_id,partition_id)>(?,?,?,?) ORDER BY project_id,config_revision,node_id,partition_id LIMIT 1"),
+            {afterProject,afterRevision,afterNode,afterPartition},[&](QSqlQuery &q){
+                found=true;afterProject=q.value(0).toString();afterRevision=q.value(1).toString();afterNode=q.value(2).toString();afterPartition=q.value(3).toString();
+                const auto bytes=q.value(7).toByteArray();realtime::PartitionCheckpointRecord r;
+                require(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()==q.value(8).toByteArray()
+                    &&realtime::decodePartitionCheckpointRecord(bytes,&r),QStringLiteral("PACKAGE_PARTITION_CHECKPOINT_CORRUPT"));
+                const auto &p=r.value;const auto &v=p.checkpoint;
+                require(v.projectId==afterProject&&v.configRevision==afterRevision&&v.nodeId==afterNode&&p.partitionId==afterPartition
+                    &&p.planSha256==q.value(4).toByteArray()&&v.checkpointId==q.value(5).toString()&&r.rowVersion==number(q.value(6)));
+                publishedRevision(revisions,v.projectId,v.configRevision);
+                c.write(project::PartitionCheckpointPackageCodec::descriptor().participantId,bytes);
+            });
+        if(!found)break;
+    }
 
     c.scan(QStringLiteral("SELECT project_id,node_id,config_revision,checkpoint_id,next_sequence,"
                           "snapshot_bytes,updated_at FROM realtime_point_checkpoints ORDER BY project_id,node_id"),

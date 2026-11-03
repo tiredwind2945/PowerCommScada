@@ -10,13 +10,13 @@ inline QString instanceIdentityLockName(const QString &serverDatabaseIdentity){
 // Adapter-owned metadata only; never accept table identifiers from a package.
 inline const QStringList &instanceStorageTables() {
     static const QStringList tables{
-        "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
+        "forward_node_credentials", "forward_node_project_grants", "report_tasks", "report_chunks", "report_audit", "project_engineering_staged_rows", "project_engineering_staging_tasks", "project_engineering_inspections", "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
         "project_point_assignment_sets", "project_point_assignments", "project_scope_security_heads", "project_scope_graphs", "project_scope_security_points", "project_scope_plans", "project_scope_operations",
-        "project_screen_scenes", "project_alarm_rules", "project_equipment_directories", "project_equipment_operations",
+        "project_screen_operations", "project_screen_scenes", "project_alarm_rules", "project_equipment_directories", "project_equipment_operations",
         "project_forwarding_configs", "project_forwarding_operations", "project_control_targets", "project_control_operations", "control_commands", "control_recovery_records", "control_resource_guards",
         "iam_users", "iam_password_credentials", "iam_roles", "iam_role_permissions", "iam_role_delegable_permissions",
         "iam_subject_role_scope_bindings", "iam_system_subjects", "iam_project_users", "iam_project_roles", "iam_administration_audit",
-        "realtime_point_checkpoints", "history_samples", "calculated_history_samples", "event_input_streams", "event_inputs", "event_consumer_checkpoints", "history_event_samples",
+        "project_publication_bundle_bindings", "project_runtime_bundle_blocks", "project_runtime_bundles", "realtime_partition_checkpoints", "realtime_point_checkpoints", "history_samples", "calculated_history_samples", "event_input_streams", "event_inputs", "event_consumer_checkpoints", "history_event_samples",
         "alarm_runtime_states", "alarm_transitions", "alarm_recovery_records", "alarm_recovery_anchors", "alarm_recovery_anchor_points", "alarm_recovery_checkpoints",
         "recovery_observation_streams", "recovery_observation_inputs", "recovery_observation_boundaries", "recovery_observation_operations", "recovery_observation_installations",
         "history_retention_heads", "history_retention_pins", "history_retention_operations", "history_retention_baselines",

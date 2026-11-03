@@ -62,12 +62,11 @@ function abortIfRequested(signal) {
 }
 
 /**
- * Persist a new pack through the existing per-screen CAS API. All IDs and links
- * are checked before writing. Creation omits links until every target exists;
- * the second pass restores them using confirmed screen and revision versions.
- * This is a sequence of draft saves, not an atomic transaction or a publish.
+ * Production callers supply saveAtomic so every scene and navigation link is
+ * committed together. The sequential fallback remains for legacy adapters and
+ * their reconciliation fixtures; it never implies atomicity or publication.
  */
-export async function installScreenTemplatePack({pack, page, client, signal, onProgress, onSaved}) {
+export async function installScreenTemplatePack({pack, page, client, signal, onProgress, onSaved, saveAtomic}) {
   let input, currentPage;
   try {
     preflight(pack, page, client);
@@ -77,6 +76,14 @@ export async function installScreenTemplatePack({pack, page, client, signal, onP
     throw new ScreenTemplateInstallError(`模板套包校验失败：${cause.message || '输入无效。'}`, {
       revisionRowVersion: page?.revisionRowVersion, cause
     });
+  }
+  if (saveAtomic) {
+    try {
+      const result=await saveAtomic(input.scenes,currentPage.revisionRowVersion,signal);
+      const details=input.scenes.map((scene,i)=>({schemaVersion:1,projectId:page.projectId,revisionId:page.revisionId,revisionRowVersion:result.revisionRowVersion,rowVersion:result.screens[i].rowVersion,scene}));
+      for(const detail of details)await onSaved?.(clone(detail));
+      return {page:{...page,revisionRowVersion:result.revisionRowVersion,screens:[...page.screens,...details.map(d=>({screenId:d.scene.screenId,name:d.scene.name,rowVersion:d.rowVersion}))]},home:details.find(d=>d.scene.screenId===input.homeScreenId)};
+    }catch(cause){throw new ScreenTemplateInstallError('整套画面保存未完成，请查询原操作号',{stage:cause.screenBatchNotSubmitted?'preflight':'create',resultUnknown:!cause.screenBatchNotSubmitted&&![400,401,403,409,413,422].includes(cause.status),cause});}
   }
   const confirmed = new Map();
   const savedDetails = new Map();

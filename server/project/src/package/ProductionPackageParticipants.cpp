@@ -1,3 +1,9 @@
+#include "powercommscada/project/ReportPackageCodec.h"
+#include "powercommscada/project/ForwardNodePackageCodec.h"
+#include "powercommscada/project/RuntimeBundlePackageCodec.h"
+#include "powercommscada/project/PartitionCheckpointPackageCodec.h"
+#include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/HistoryRetentionPackageCodec.h"
 #include "powercommscada/project/PublicationBatchPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
@@ -45,19 +51,21 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
     auto inputs = EventInputPackageCodec::descriptor();
     return {
         ProjectPackageCodec::descriptor(), ProjectRevisionPackageCodec::descriptor(),
-        EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(),
+        ForwardNodePackageCodec::descriptor(u"credentials"), ForwardNodePackageCodec::descriptor(u"projectGrants"),
+        ReportPackageCodec::descriptor(u"tasks"), ReportPackageCodec::descriptor(u"chunks"), ReportPackageCodec::descriptor(u"audit"),
+        EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(), EngineeringInspectionPackageCodec::descriptor(), EngineeringStagingPackageCodec::descriptor(), EngineeringStagingPackageCodec::rowDescriptor(),
         ChannelPackageCodec::descriptor(), LogicalPointPackageCodec::descriptor(),
-        NodeRuntimeArtifactPackageCodec::descriptor(), PublicationTaskPackageCodec::descriptor(),
+        NodeRuntimeArtifactPackageCodec::descriptor(), RuntimeBundlePackageCodec::descriptor(), RuntimeBundlePackageCodec::blockDescriptor(), PublicationTaskPackageCodec::descriptor(), RuntimeBundlePackageCodec::bindingDescriptor(),
         PublicationBatchPackageCodec::descriptor(u"batch"),PublicationBatchPackageCodec::descriptor(u"node"),PublicationBatchPackageCodec::descriptor(u"operation"),
         ForwardingConfigurationPackageCodec::descriptor(), ForwardingOperationPackageCodec::descriptor(),
         CalculationConfigurationPackageCodec::descriptor(), CalculationOperationPackageCodec::descriptor(),
         EquipmentDirectoryPackageCodec::descriptor(), EquipmentOperationPackageCodec::descriptor(),
         PointAssignmentPackageCodec::descriptor(), EquipmentScopeSecurityPackageCodec::descriptor(),
         EquipmentScopePlanPackageCodec::descriptor(), EquipmentScopeOperationPackageCodec::descriptor(),
-        ScreenScenePackageCodec::descriptor(), IdentityPackageCodec::descriptor(),
+        ScreenScenePackageCodec::descriptor(), ScreenOperationPackageCodec::descriptor(), IdentityPackageCodec::descriptor(),
         AuthorizationPackageCodec::descriptor(), SystemSubjectPackageCodec::descriptor(),
         IdentityDirectoryPackageCodec::descriptor(), IdentityAuditPackageCodec::descriptor(),
-        PointCheckpointPackageCodec::descriptor(), HistorySamplePackageCodec::descriptor(), HistorySamplePackageCodec::calculatedDescriptor(),
+        PointCheckpointPackageCodec::descriptor(), PartitionCheckpointPackageCodec::descriptor(), HistorySamplePackageCodec::descriptor(), HistorySamplePackageCodec::calculatedDescriptor(),
         HistoryRetentionPackageCodec::descriptor(),
         RetentionTaskPackageCodec::descriptor(),
         EventInputStreamPackageCodec::descriptor(),
@@ -92,6 +100,8 @@ bool registerProductionPackageParticipants(PackageParticipantRegistry *registry,
 quint32 productionPackageParticipantSchemaVersion(const PackageParticipantDescriptor &descriptor,
                                                  quint32 sourceSchemaVersion)
 {
+    if (descriptor.participantId == u"project.publicationTasks" && sourceSchemaVersion && sourceSchemaVersion < 50)
+        return 2;
     if (descriptor.participantId == u"project.logicalPoints" && sourceSchemaVersion && sourceSchemaVersion < 46)
         return 3;
     if (descriptor.participantId == u"identity.authorization" && sourceSchemaVersion && sourceSchemaVersion < 37)

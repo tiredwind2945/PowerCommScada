@@ -97,6 +97,8 @@ struct Context {
         q.finish(); if(boundaryCheck)boundaryCheck(); check();
     }
 };
+void captureReports(Context &);
+void captureForwardNodes(Context &);
 void captureEngineering(Context &);
 void captureEquipmentScope(Context &);
 void captureIdentity(Context &);

@@ -77,7 +77,10 @@ diagnostics::RuntimeObservation runtimeOnIngressThread(ForwardIngress *ingress,
 {
     diagnostics::RuntimeObservation result;
     if (!ingress) return result; // Ingress is not deployed: no live node observation.
-    result.snapshot = ingress->pointSnapshot(nodeId, projectId);
+    const auto route = ingress->partitionedPointRoute(nodeId, projectId);
+    result.partitionedMode = route.has_value();
+    if (route) result.partitionedStore = *route;
+    else result.snapshot = ingress->pointSnapshot(nodeId, projectId);
     const auto session = ingress->activeSession(nodeId);
     if (session && session->welcome()) {
         const auto *welcome = session->welcome();

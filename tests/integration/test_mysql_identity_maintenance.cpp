@@ -416,8 +416,8 @@ void TestMySqlIdentityMaintenance::unsettledPublicationBlocksOtherTasksAcrossCon
         sql.addBindValue(revisionId); sql.addBindValue(model); sql.addBindValue(digest); return sql.exec();
     };
     const auto seedTask = [&](const QString &id, const QString &projectId, const QString &revisionId, const QString &status) {
-        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,?,?,'gate-node','gate-user','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
-        sql.addBindValue(id); sql.addBindValue(projectId); sql.addBindValue(revisionId); sql.addBindValue(digest); sql.addBindValue(status); return sql.exec();
+        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) VALUES(?,?,?,'gate-node','gate-user','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,'gate-node')");
+        sql.addBindValue(id); sql.addBindValue(projectId); sql.addBindValue(revisionId); sql.addBindValue(digest); sql.addBindValue(status); sql.addBindValue(revisionId); return sql.exec();
     };
     QVERIFY(seedProject("gate-unknown-project", "gate-unknown-draft"));
     QVERIFY(seedTask("gate-unknown", "gate-unknown-project", "gate-unknown-draft", "actual_unknown"));
@@ -471,7 +471,7 @@ void TestMySqlIdentityMaintenance::emptyPublicationRecoveryIsAtomicAndReleasesGa
     QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('empty-draft','empty-project',1,'draft','empty recovery',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
     const QByteArray model("{\"schemaVersion\":6,\"channels\":[]}");const auto hash=QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex();
     sql.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('empty-draft','empty-node',1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(model);sql.addBindValue(hash);QVERIFY(sql.exec());
-    sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES('empty-task','empty-project','empty-draft','empty-node','test-actor','',1,1,?,1,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");sql.addBindValue(hash);QVERIFY(sql.exec());
+    sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) VALUES('empty-task','empty-project','empty-draft','empty-node','test-actor','',1,1,?,1,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'empty-draft','empty-node')");sql.addBindValue(hash);QVERIFY(sql.exec());
     QVERIFY(fixture.db.transaction());auto head=MySqlEquipmentScopeRepository::lockHeadInTransaction(fixture.db,u"empty-project");QVERIFY(head);QVERIFY(fixture.db.commit());
     QVERIFY(sql.exec("UPDATE project_scope_security_heads SET pending_publication_id='empty-task' WHERE project_id='empty-project'"));QCOMPARE(sql.numRowsAffected(),1);
     auto tasks=MySqlPublicationTaskRepository::connect(m_config,m_password);QVERIFY(tasks);
@@ -487,7 +487,7 @@ void TestMySqlIdentityMaintenance::emptyPublicationRecoveryIsAtomicAndReleasesGa
     auto audit=MySqlAuditRepository::connect(m_config,m_password);QVERIFY(audit);auto records=audit.value()->readPage({"empty-project",0,0,1000});QVERIFY(records);QCOMPARE(records.value().records.size(),1);QCOMPARE(records.value().records[0].record.event.context.reasonCode,QString("CONFIG_STATE_CONFIRMED_EMPTY_RUNTIME"));
     // Seed the next pending task as in the existing gate persistence fixture;
     // protocol artifact construction is covered by the runtime publication tests.
-    QVERIFY(sql.exec("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) SELECT 'empty-retry',project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,'pending_authorization',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6) FROM project_publication_tasks WHERE publication_id='empty-task'"));
+    QVERIFY(sql.exec("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) SELECT 'empty-retry',project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,'pending_authorization',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),revision_id,node_id FROM project_publication_tasks WHERE publication_id='empty-task'"));
     auto preparing=tasks.value()->transition(u"empty-retry",Status::PendingAuthorization,Status::Preparing,1);QVERIFY2(preparing,preparing?"":qPrintable(preparing.error().diagnosticCode));
 }
 
@@ -504,7 +504,7 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     // Stored task fixtures exercise persistence and restart reconciliation only;
     // no Forward node is contacted or configuration activated.
     for (const auto &entry : QList<QPair<QString, QString>>{{"maintenance-transition", "pending_authorization"}}) {
-        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'maintenance-draft','maintenance-node')");
         sql.addBindValue(entry.first); sql.addBindValue(digest); sql.addBindValue(entry.second); QVERIFY(sql.exec());
     }
     auto tasksResult = MySqlPublicationTaskRepository::connect(m_config, m_password); QVERIFY(tasksResult);
@@ -518,7 +518,7 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     QVERIFY(transitioned); QCOMPARE(transitioned.value().rowVersion, quint64(2));
     // Recovery must also handle overlapping states left by older versions.
     for (const auto &entry : QList<QPair<QString, QString>>{{"maintenance-before", "prepared"}, {"maintenance-after", "activating"}}) {
-        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) VALUES(?,'maintenance-publication','maintenance-draft','maintenance-node','original-initiator','',1,1,?,1,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'maintenance-draft','maintenance-node')");
         sql.addBindValue(entry.first); sql.addBindValue(digest); sql.addBindValue(entry.second); QVERIFY(sql.exec());
     }
     QVERIFY(sql.exec("CREATE TRIGGER deny_publication_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit unavailable'"));
@@ -560,7 +560,7 @@ void TestMySqlIdentityMaintenance::publicationTransitionAndInterruptedRecoveryAr
     auto scope = MySqlEquipmentScopeRepository::connect(m_config, m_password); QVERIFY(scope);
     const auto baselineGraphs = scope.value()->loadAllCurrent();
     QVERIFY2(baselineGraphs, baselineGraphs ? "" : qPrintable(baselineGraphs.error().diagnosticCode));
-    sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at) VALUES('maintenance-observed','maintenance-publication','maintenance-draft','maintenance-node','original-initiator','maintenance-baseline',1,1,?,0,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+    sql.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id) VALUES('maintenance-observed','maintenance-publication','maintenance-draft','maintenance-node','original-initiator','maintenance-baseline',1,1,?,0,'actual_unknown',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'maintenance-draft','maintenance-node')");
     sql.addBindValue(digest); QVERIFY(sql.exec());
     QVERIFY(sql.exec("CREATE TRIGGER deny_publication_audit BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit unavailable'"));
     QVERIFY(!tasks->reconcileObservedSingleNode(u"maintenance-observed", 1, 2,
@@ -601,12 +601,37 @@ void TestMySqlIdentityMaintenance::committedScopeGraphLoaderFailureNeverReopensO
     auto runtime=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);runtime->setAuthorizationLeaseProof(proof);
     QVERIFY2(runtime->start(&error),qPrintable(error));runtime->allowStartup();QVERIFY(runtime->isOpen(u"scope-loader-project"));
     const auto committed=runtime->currentStamp(u"scope-loader-project");QVERIFY(committed);QCOMPARE(committed->graphVersion,quint64(1));
+    auto revisionGuard=runtime->guardRevision(u"scope-loader-project",u"scope-loader-revision");QVERIFY(revisionGuard);
+    QVERIFY(!runtime->guardRevision(u"scope-loader-project",u"wrong-revision"));
+    bool revisionSent=false;QVERIFY(revisionGuard([&]{revisionSent=true;}));QVERIFY(revisionSent);
     auto oldGuard=runtime->guard(runtime->generation(),"scope-loader-project",true);bool sent=false;QVERIFY(oldGuard([&]{sent=true;}));QVERIFY(sent);
 
     // The pending marker is a real committed SQL record. A new runtime object
     // reads it after the old cache has been destroyed; no live node is faked.
     QVERIFY(sql.exec("UPDATE project_scope_security_heads SET pending_publication_id='scope-loader-publication' WHERE project_id='scope-loader-project'"));
-    runtime->closeProject(u"scope-loader-project");runtime->stop();sent=false;QVERIFY(!oldGuard([&]{sent=true;}));QVERIFY(!sent);oldGuard={};runtime.reset();
+    runtime->closeProject(u"scope-loader-project");revisionSent=false;
+    QVERIFY(!revisionGuard([&]{revisionSent=true;}));QVERIFY(!revisionSent);
+    QVERIFY(!runtime->guardPendingPublicationScopeForTests(*committed,u"scope-loader-publication"));
+    QSignalSpy pendingLoaded(runtime.get(),&app::ScopeRuntime::refreshed);
+    runtime->reload("scope-loader-project",false);QTRY_VERIFY_WITH_TIMEOUT(!pendingLoaded.isEmpty(),5000);
+    QVERIFY(!runtime->isOpen(u"scope-loader-project"));
+    QVERIFY(!runtime->resolve(u"scope-loader-project",identity::ScopeType::Project,u"scope-loader-project"));
+    auto pendingGuard=runtime->guardPendingPublicationScopeForTests(*committed,u"scope-loader-publication");QVERIFY(pendingGuard);
+    QVERIFY(!runtime->guardPendingPublicationScopeForTests(*committed,u"another-publication"));
+    auto wrongStamp=*committed;++wrongStamp.iamVersion;
+    QVERIFY(!runtime->guardPendingPublicationScopeForTests(wrongStamp,u"scope-loader-publication"));
+    wrongStamp=*committed;wrongStamp.revisionId="other-revision";
+    QVERIFY(!runtime->guardPendingPublicationScopeForTests(wrongStamp,u"scope-loader-publication"));
+    bool pendingSent=false;QVERIFY(pendingGuard([&]{pendingSent=true;}));QVERIFY(pendingSent);
+    pendingLoaded.clear();runtime->reload("scope-loader-project",false);pendingSent=false;
+    QVERIFY(!pendingGuard([&]{pendingSent=true;}));QVERIFY(!pendingSent);
+    QVERIFY(!runtime->guardPendingPublicationScopeForTests(*committed,u"scope-loader-publication"));
+    QTRY_VERIFY_WITH_TIMEOUT(!pendingLoaded.isEmpty(),5000);
+    pendingGuard=runtime->guardPendingPublicationScopeForTests(*committed,u"scope-loader-publication");QVERIFY(pendingGuard);
+    auto mutation=runtime->authorizationMutation();QVERIFY(mutation);pendingSent=false;
+    QVERIFY(!pendingGuard([&]{pendingSent=true;}));QVERIFY(!pendingSent);
+    mutation.reset();pendingGuard={};
+    runtime->stop();sent=false;QVERIFY(!oldGuard([&]{sent=true;}));QVERIFY(!sent);oldGuard={};revisionGuard={};runtime.reset();
     runtime=std::make_shared<app::ScopeRuntime>(m_settings,m_secrets);runtime->setAuthorizationLeaseProof(proof);
     QVERIFY2(runtime->start(&error),qPrintable(error));runtime->allowStartup();QVERIFY(!runtime->isOpen(u"scope-loader-project"));
     QCOMPARE(runtime->installation(u"scope-loader-project")["state"].toString(),QString("actual_unknown"));

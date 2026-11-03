@@ -1,3 +1,6 @@
+#include "powercommscada/app/ScreenWebSocketApi.h"
+#include "powercommscada/app/RealtimePointSetHttpApi.h"
+#include "powercommscada/transport/IWebSocketPeer.h"
 #include "powercommscada/app/ScreenHttpApi.h"
 #include "powercommscada/identity/Session.h"
 
@@ -26,6 +29,7 @@ struct State
     identity::AuthorizationSnapshot authorization;
     identity::IssuedSession session;
     bool revoked = false;
+    std::optional<screens::ScreenBatchOperation> operation;
     bool pointExists = true;
     bool revokeDuringBinding = false;
     bool revokeDuringNodes = false;
@@ -169,6 +173,13 @@ public:
         ++m_state->draft.rowVersion;
         return okay(screens::ScreenSaveResult{saved, m_state->draft.rowVersion});
     }
+    persistence::DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &r,std::function<bool()> authorize) override {
+        if(authorize&&!authorize())return persistence::DbResult<screens::ScreenBatchOperation>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false});
+        QMutexLocker lock(&m_state->mutex);QJsonArray results;
+        for(const auto &entry:r.screens)results.append(QJsonObject{{"screenId",entry.screen.screenId},{"rowVersion",QString::number(entry.expectedRowVersion+1)}});
+        ++m_state->saves;m_state->operation=screens::ScreenBatchOperation{r.actorUserId,QString(64,'a'),QJsonObject{{"schemaVersion",1},{"projectId",r.projectId},{"revisionId",r.revisionId},{"operationId",r.operationId},{"revisionRowVersion","6"},{"screens",results}}};return okay(*m_state->operation);
+    }
+    persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView,QStringView) override {QMutexLocker lock(&m_state->mutex);return okay(m_state->operation);}
     persistence::DbResult<bool> containsPoint(QStringView, QStringView, const screens::ScreenPointReference &reference) override
     {
         QMutexLocker lock(&m_state->mutex);
@@ -293,12 +304,57 @@ struct Harness
 transport::HttpResponse wait(QFuture<transport::HttpResponse> future)
 { future.waitForFinished(); return future.result(); }
 QJsonObject json(const transport::HttpResponse &response) { return QJsonDocument::fromJson(response.body).object(); }
+class ScreenPeer final : public transport::IWebSocketPeer {
+public:
+    bool closed=false; qint64 backlog=0;QVector<QByteArray> messages;
+    bool sendText(const QByteArray &m)override{messages.append(m);return true;}
+    qint64 queuedBytes()const override{return backlog;}
+    void close()override{if(closed)return;closed=true;emit disconnected();}
+};
 } // namespace
 
 class ScreenHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void atomicBatchApiChecksScopeCsrfAndOriginalOwner() {
+        Harness h;auto request=h.request(true);request.method="POST";request.path="/api/v1/screens/batch";
+        const QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"operationId","operation-1"},{"expectedRevisionRowVersion","4"},{"screens",QJsonArray{QJsonObject{{"scene",scene("a","point-1")},{"expectedScreenRowVersion","0"}},QJsonObject{{"scene",scene("b","point-2")},{"expectedScreenRowVersion","0"}}}}};
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto missing=request;missing.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.batch(missing)).status,403);QCOMPARE(h.state->saves.load(),0);
+        h.state->pointExists=false;QCOMPARE(wait(h.api.batch(request)).status,400);QCOMPARE(h.state->saves.load(),0);h.state->pointExists=true;
+        QCOMPARE(wait(h.api.batch(request)).status,200);QCOMPARE(h.state->saves.load(),1);
+        auto query=h.request();query.path=request.path;query.query="projectId=project-1&operationId=operation-1";
+        QCOMPARE(wait(h.api.batch(query)).status,200);h.state->operation->actorUserId="someone-else";QCOMPARE(wait(h.api.batch(query)).status,403);
+        h.state->revokeDuringBinding=true;QCOMPARE(wait(h.api.batch(request)).status,403);QCOMPARE(h.state->saves.load(),1);
+    }
+    void collectorWebSocketFullSnapshotDeltaAuthorizationAndQueue() {
+        Harness h;h.state->authorization.bindings[1].permissions.insert("equipment.read");
+        auto value=scene();QJsonArray elements,details;
+        for(int i=0;i<288;i++){auto e=element(QString("point-%1").arg(i));e["id"]=QString("element-%1").arg(i);e["groupId"]="device-group";elements.append(e);if(i>=256)details.append(e["id"]);}
+        value["elements"]=elements;value["collector"]=QJsonObject{{"schemaVersion",1},{"stationName","测试站"},{"source","sample"},{"requiredElementIds",QJsonArray{}},{"devices",QJsonArray{QJsonObject{{"key","device-1"},{"code","A01"},{"line","A"},{"branchBox","F01"},{"groupId","device-group"},{"anchorId","element-0"},{"detailElementIds",details}}}}};
+        h.addRecord("revision-live",value);
+        auto directoryRequest=h.request(false,true);directoryRequest.query="projectId=project-1";
+        const auto directory=wait(h.api.published(directoryRequest));QCOMPARE(directory.status,200);
+        const auto navigation=json(directory)["screens"].toArray().first().toObject()["collectorNavigation"].toObject();
+        QCOMPARE(navigation["stationName"].toString(),QString("测试站"));QCOMPARE(navigation["devices"].toArray().first().toObject()["code"].toString(),QString("A01"));
+        auto snapshot=std::make_shared<realtime::PointPartitionSnapshot>();snapshot->identity={"project-1","node-1","instance-1","revision-live","stream-1"};snapshot->sessionEpoch=1;snapshot->nextSequence=1;
+        app::RealtimePointSetHttpApi points(h.auth,[&](QStringView,QStringView){return realtime::PointPartitionView(snapshot);});
+        app::ScreenWebSocketApi stream(h.api,points,{"https://scada.example.com"});
+        auto request=h.request(false,true);request.path="/api/v1/screens/subscribe";request.query="projectId=project-1&screenId=screen-1&revisionId=revision-live&rowVersion=1&deviceKey=device-1";
+        ScreenPeer peer;QVERIFY(stream.canAccept(request));stream.accept(request,&peer);QTRY_COMPARE_WITH_TIMEOUT(peer.messages.size(),1,3000);QCOMPARE(QJsonDocument::fromJson(peer.messages[0]).object()["points"].toArray().size(),288);
+        QTest::qWait(250);QCOMPARE(peer.messages.size(),1);
+        realtime::PointState point;point.pointId="point-0";point.channelId="input";point.bindingId="binding";point.sourceGeneration=1;point.value=true;point.quality.validity=realtime::Validity::Good;point.quality.freshness=realtime::Freshness::Fresh;
+        auto changed=std::make_shared<realtime::PointPartitionSnapshot>(*snapshot);changed->points.insert(point.pointId,point);snapshot=changed;
+        QTRY_COMPARE_WITH_TIMEOUT(peer.messages.size(),2,3000);const auto delta=QJsonDocument::fromJson(peer.messages[1]).object();QCOMPARE(delta["messageType"].toString(),QString("ScreenDelta"));QCOMPARE(delta["sequence"].toString(),QString("2"));QCOMPARE(delta["points"].toArray().size(),1);
+        changed=std::make_shared<realtime::PointPartitionSnapshot>(*snapshot);++changed->nextSequence;snapshot=changed;QTest::qWait(250);QCOMPARE(peer.messages.size(),2);
+        changed=std::make_shared<realtime::PointPartitionSnapshot>(*snapshot);changed->availability=realtime::PartitionAvailability::Stale;snapshot=changed;
+        QTRY_VERIFY_WITH_TIMEOUT(peer.messages.size()>=3,3000);const auto stale=QJsonDocument::fromJson(peer.messages.last()).object()["points"].toArray();QCOMPARE(stale.size(),1);QCOMPARE(stale.first().toObject()["availability"].toString(),QString("stale"));
+        peer.backlog=1024*1024;QTRY_VERIFY_WITH_TIMEOUT(peer.closed,1500);
+        const auto originalSnapshot=snapshot;changed=std::make_shared<realtime::PointPartitionSnapshot>(*snapshot);changed->identity.configRevision="next-published";snapshot=changed;
+        ScreenPeer wrongVersion;stream.accept(request,&wrongVersion);QTRY_VERIFY_WITH_TIMEOUT(wrongVersion.closed,3000);QVERIFY(wrongVersion.messages.isEmpty());snapshot=originalSnapshot;
+        ScreenPeer revoked;stream.accept(request,&revoked);QTRY_COMPARE_WITH_TIMEOUT(revoked.messages.size(),1,3000);{QMutexLocker lock(&h.state->mutex);h.state->authorization.bindings.clear();}QTRY_VERIFY_WITH_TIMEOUT(revoked.closed,1500);
+    }
     void requiresCurrentSessionBeforeStorage()
     {
         Harness h;

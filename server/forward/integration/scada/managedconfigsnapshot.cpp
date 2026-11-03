@@ -37,6 +37,8 @@ bool validModel(const QByteArray &model)
 bool ManagedConfigSnapshotStore::confirmedAbsent() const
 {
     if (!enabled()) return false;
+    const QFileInfo bundleReceipt(bundleDirectory()+"/committed.json");
+    if (bundleReceipt.exists() || bundleReceipt.isSymLink()) return false;
     std::error_code error;
     const auto path=std::filesystem::u8path(m_path.toUtf8().constData());
     const auto status=std::filesystem::symlink_status(path,error);
@@ -90,6 +92,22 @@ bool ManagedConfigSnapshotStore::save(const PrepareConfig &request,
     return true;
 }
 
+bool ManagedConfigSnapshotStore::saveBundle(const ConfigContext &c,quint64 generation,QString *error) const
+{
+    static const QRegularExpression sha("^[0-9a-f]{64}$");
+    if(!enabled()||!generation||!stableId(c.projectId)||!stableId(c.nodeId)||!stableId(c.publicationId)
+        ||!stableId(c.configRevision)||!sha.match(QString::fromLatin1(c.modelSha256)).hasMatch()||QFileInfo(m_path).isSymLink())
+        return fail(u"分块配置提交指针无效",error);
+    QJsonObject o{{"formatVersion",2},{"projectId",c.projectId},{"nodeId",c.nodeId},{"publicationId",c.publicationId},
+        {"configRevision",c.configRevision},{"manifestSha256",QString::fromLatin1(c.modelSha256)},{"bundleGeneration",QString::number(generation)}};
+    o["snapshotSha256"]=QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(o).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+    const auto bytes=QJsonDocument(o).toJson(QJsonDocument::Compact);
+    QSaveFile file(m_path);file.setDirectWriteFallback(false);
+    if(!file.open(QIODevice::WriteOnly)||!file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
+        ||file.write(bytes)!=bytes.size()||!file.commit())return fail(u"分块配置提交指针保存失败",error);
+    return true;
+}
+
 bool ManagedConfigSnapshotStore::load(ManagedConfigSnapshot *snapshot,
                                       QString *error) const
 {
@@ -107,6 +125,20 @@ bool ManagedConfigSnapshotStore::load(ManagedConfigSnapshot *snapshot,
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return fail(u"已应用配置快照格式无效", error);
     QJsonObject object = document.object();
+    if(object["formatVersion"]==2) {
+        static const QRegularExpression sha("^[0-9a-f]{64}$");
+        if(object.size()!=8||!stableId(object["projectId"])||!stableId(object["nodeId"])
+            ||!stableId(object["publicationId"])||!stableId(object["configRevision"])
+            ||!sha.match(object["manifestSha256"].toString()).hasMatch())return fail(u"分块配置提交指针字段无效",error);
+        const auto hash=object.take("snapshotSha256").toString().toLatin1();
+        if(hash!=QCryptographicHash::hash(QJsonDocument(object).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex())return fail(u"分块配置提交指针摘要无效",error);
+        const auto gen=object["bundleGeneration"].toString();const auto generation=gen.toULongLong();
+        if(!generation||QString::number(generation)!=gen)return fail(u"分块配置提交代次无效",error);
+        ManagedConfigSnapshot value;value.projectId=object["projectId"].toString();value.nodeId=object["nodeId"].toString();
+        value.publicationId=object["publicationId"].toString();value.configRevision=object["configRevision"].toString();
+        value.partitioned=true;value.manifestSha256=object["manifestSha256"].toString().toLatin1();value.bundleGeneration=generation;
+        *snapshot=std::move(value);return true;
+    }
     if (object.size() != 10
         || object.value(QStringLiteral("formatVersion")) != 1
         || object.value(QStringLiteral("modelSchemaVersion")) != 6

@@ -45,6 +45,7 @@ add_library(powercommscada_app STATIC
     src/composition/DraftArtifactComposition.cpp
     src/http/ProjectHttpApi.cpp
     src/http/ScreenHttpApi.cpp
+    src/http/ScreenWebSocketApi.cpp
     src/runtime/ControlFeedbackPipeline.cpp
     src/runtime/AutomaticScenePipeline.cpp
     src/http/ControlHttpApi.cpp
@@ -170,3 +171,6 @@ target_sources(powercommscada_app PRIVATE src/runtime/RcdInspectionWorker.cpp in
 target_sources(powercommscada_app PRIVATE src/composition/CalculationComposition.cpp)
 
 target_sources(powercommscada_app PRIVATE src/http/BusinessSelectionHttpApi.cpp include/powercommscada/app/BusinessSelectionHttpApi.h)
+
+target_sources(powercommscada_app PRIVATE src/http/ReportHttpApi.cpp)
+target_link_libraries(powercommscada_app PUBLIC powercommscada_report)

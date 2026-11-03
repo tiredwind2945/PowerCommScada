@@ -30,10 +30,14 @@ struct EngineeringOperationRecord {
     quint64 setupRowVersion = 0, revisionRowVersion = 0;
     QDateTime createdAtUtc;
 };
-struct EngineeringSnapshot {
+// Input edits need versioned provenance, not a materialized runtime model.
+struct EngineeringInputState {
     Project project;
     ProjectRevision revision;
     EngineeringSetupRecord setup;
+    qsizetype channelCount=0, pointCount=0, screenCount=0;
+};
+struct EngineeringSnapshot : EngineeringInputState {
     QList<Channel> channels;
     QList<LogicalPoint> points;
     equipment::EquipmentDirectoryRecord directory;
@@ -64,5 +68,7 @@ QByteArray engineeringDigest(const QJsonObject &);
 // Structural fingerprint used by engineering package reference rewriting.
 QByteArray engineeringStructureDigest(const QJsonObject &);
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {});
+int engineeringSourceLimit(QStringView scheme);
+int engineeringPointFileLimit(QStringView scheme);
 
 } // namespace powercommscada::project

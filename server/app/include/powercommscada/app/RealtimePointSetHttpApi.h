@@ -2,6 +2,7 @@
 #include "powercommscada/app/ScopeReadAccess.h"
 
 #include "powercommscada/realtime/PointPartitionStore.h"
+#include "powercommscada/realtime/PartitionedPointStore.h"
 #include "powercommscada/transport/HttpTypes.h"
 
 #include <QFuture>
@@ -36,6 +37,9 @@ public:
     void setScopeReadAccess(ScopeReadAccess access) { m_scopeAccess = std::move(access); }
     using SnapshotReader = std::function<realtime::PointPartitionView(
         QStringView nodeId, QStringView projectId)>;
+    using PartitionedReader = std::function<std::optional<std::shared_ptr<realtime::PartitionedPointStore>>(
+        QStringView nodeId, QStringView projectId)>;
+    void setPartitionedReader(PartitionedReader reader) { m_partitionedReader = std::move(reader); }
     static constexpr qsizetype MaximumPoints = 32;
     static constexpr qsizetype MaximumQueryCharacters = 16384;
     static constexpr qsizetype MaximumResponseBytes = 512 * 1024;
@@ -44,14 +48,18 @@ public:
     RealtimePointSetHttpApi(identity::BoundedAuthenticationWorker &worker,
                             SnapshotReader reader, QObject *parent = nullptr);
     QFuture<transport::HttpResponse> latestPoints(const transport::HttpRequest &request);
+    // Internal only: references resolved from an authorized published screen.
+    QFuture<transport::HttpResponse> latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query);
     static std::optional<RealtimePointSetQuery> parseQuery(
         const transport::HttpRequest &request);
     static bool hasSessionCookie(const transport::HttpRequest &request);
 
 private:
+    QFuture<transport::HttpResponse> readPoints(const transport::HttpRequest &, const RealtimePointSetQuery &, bool screen);
     ScopeReadAccess m_scopeAccess;
     identity::BoundedAuthenticationWorker &m_worker;
     SnapshotReader m_reader;
+    PartitionedReader m_partitionedReader;
 };
 
 } // namespace powercommscada::app

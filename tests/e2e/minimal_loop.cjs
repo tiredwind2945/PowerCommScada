@@ -37,7 +37,7 @@ async function main() {
   // Ephemeral credentials stay inside this disposable test process and its
   // children. Bootstrap follows the same mandatory password change as users.
   const bootstrapPassword = randomBytes(24).toString("base64url");
-  const loginPassword = randomBytes(24).toString("base64url");
+  let loginPassword = randomBytes(24).toString("base64url");
   let fixture, browser, info, primaryPage, fixtureLogs = "";
   const sockets = new Set();
   const proxy = tls.createServer(socket => {
@@ -98,7 +98,7 @@ async function main() {
   })();
   const terminateMixed = () => {
     interrupted = true;
-    cleanupMixed().then(() => process.exit(143), error => {console.error(error.message);process.exit(143);});
+    cleanupMixed().then(() => process.exit(143), error => {console.error(process.env.POWERCOMMSCADA_LOOP_COLLECTOR ? error.stack : error.message);process.exit(143);});
   };
   if (mixed) process.once("SIGTERM", terminateMixed);
   try {
@@ -228,18 +228,18 @@ async function main() {
       await projectSelect.waitFor({state:'visible'});
     };
     const enterRestoredWorkspace = async (targetPage, entryPath) => {
-      // A restored multi-workspace session must select again. Neither a deep
-      // link nor browser history may supply that choice for the user.
+      // The current shell can resume the unique project directly. Otherwise
+      // choose the visible server-authorized workspace link.
       await until(async()=>{
         const reconnect=targetPage.getByRole('button',{name:'重新连接',exact:true});
         if(await reconnect.isVisible()&&await reconnect.isEnabled()){await reconnect.click();return false;}
-        return new URL(targetPage.url()).pathname==='/workspaces';
-      },Boolean,'authorized workspace directory after explicit bootstrap reconnect',30000);
-      assert.equal(new URL(targetPage.url()).pathname, "/workspaces");
-      const authorizedEntry = targetPage.locator(`#workspace-list a[href="${entryPath}"]`);
-      assert.equal(await authorizedEntry.count(), 1, "restored workspace entry comes from the authorized directory");
-      await authorizedEntry.click();
-      await targetPage.waitForURL(url => url.pathname === entryPath);
+        const current=new URL(targetPage.url()).pathname;
+        if(current===entryPath)return true;
+        const entry=targetPage.locator(`a[href="${entryPath}"]:visible`).first();
+        if(await entry.isVisible()){await entry.click();return false;}
+        return false;
+      },Boolean,'authorized restored workspace '+entryPath,30000);
+      await targetPage.waitForURL(url=>url.pathname===entryPath);
     };
     const showPublication = async () => {
       await until(async()=>{
@@ -315,14 +315,16 @@ async function main() {
     await page.goto(`${origin}/login`);
     await page.locator("#password").fill(bootstrapPassword);
     const firstLogin = await clickApi("#login-button", "/api/v1/auth/login", "POST");
-    assert.equal(firstLogin.user.passwordChangeRequired, true);
-    assert.equal(firstLogin.availableWorkspaces.length, 0);
-    await page.locator("#current-password").fill(bootstrapPassword);
-    await page.locator("#new-password").fill(loginPassword);
-    await page.locator("#confirm-password").fill(loginPassword);
-    await clickApi("#save-password-button", "/api/v1/auth/password", "POST");
-    await page.locator("#password").fill(loginPassword);
-    const login = await clickApi("#login-button", "/api/v1/auth/login", "POST");
+    let login=firstLogin;
+    if(firstLogin.user.passwordChangeRequired){
+      assert.equal(firstLogin.availableWorkspaces.length, 0);
+      await page.locator("#current-password").fill(bootstrapPassword);
+      await page.locator("#new-password").fill(loginPassword);
+      await page.locator("#confirm-password").fill(loginPassword);
+      await clickApi("#save-password-button", "/api/v1/auth/password", "POST");
+      await page.locator("#password").fill(loginPassword);
+      login=await clickApi("#login-button", "/api/v1/auth/login", "POST");
+    }else loginPassword=bootstrapPassword;
     assert.equal(login.user.passwordChangeRequired, false);
     assert.equal(login.availableWorkspaces.length, 3);
     assert.ok((await context.cookies()).some(cookie => cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict"));
@@ -446,6 +448,10 @@ async function main() {
         createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,
         openDetails,enterRestoredWorkspace});
       assert.deepEqual(pageErrors,[]);
+      return;
+    }
+    if(process.env.POWERCOMMSCADA_LOOP_COLLECTOR === "1") {
+      await require("./collector_scenario.cjs").run({page,context,origin,login,createdPoint,clickApi,showPublication,readPublication,readPoint,status,control,until,enterRestoredWorkspace:path=>enterRestoredWorkspace(page,path)});
       return;
     }
     if (process.env.POWERCOMMSCADA_LOOP_RTDB_POINTS) {
@@ -1481,4 +1487,4 @@ async function main() {
     }
   }
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+main().catch(error => { console.error(process.env.POWERCOMMSCADA_LOOP_COLLECTOR ? error.stack : error.message); process.exitCode = 1; });

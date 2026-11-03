@@ -1,4 +1,7 @@
 #include "managedconfigservice.h"
+#include <powercomm/forwardmodel/RuntimeBundleModel.h>
+#include <QDir>
+#include <QFileInfo>
 #include "pointobservationprojector.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +14,7 @@
 #include <powercomm/app/runtime/channelmanager.h>
 #include <QDateTime>
 #include <QDebug>
+#include <QRunnable>
 
 namespace PowerCommForwarder::Scada {
 
@@ -20,6 +24,8 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                                            QString snapshotPath, QObject *parent)
     : QObject(parent), m_snapshotStore(std::move(snapshotPath))
 {
+    m_bundleIo.setMaxThreadCount(1);
+    m_bundleIo.setExpiryTimeout(-1);
     connect(&m_pointSource, &ManagedPointSource::rawObserved,
             &m_eventCollector, &SoeEventCollector::observe, Qt::DirectConnection);
     connect(&m_pointSource,&ManagedPointSource::projectedObserved,this,[this](const ProjectedPointObservation &observation){
@@ -121,18 +127,37 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                     finish(ConfigPhase::Failed, QStringLiteral("ACTIVATION_FAILED"));
                     return;
                 }
-                if (m_snapshotStore.enabled() && !m_snapshotStore.save(*m_prepared)) {
-                    activationFailed();
+                if(m_preparedBundle) {
+                    if (m_bundleCommitPending) return;
+                    m_bundleCommitPending = true;
+                    const auto context=m_prepared->context;
+                    const auto generation=m_bundleGeneration;
+                    const auto snapshots=m_snapshotStore;
+                    m_bundleIo.start(QRunnable::create([this,context,generation,snapshots] {
+                        bool committed=false;
+                        try {
+                            RuntimeBundleStore store(snapshots.bundleDirectory());
+                            committed=store.commit(context.publicationId,context.modelSha256,generation)
+                                && snapshots.saveBundle(context,generation+1);
+                        } catch (...) { committed=false; }
+                        QMetaObject::invokeMethod(this,[this,committed,generation] {
+                            if (!m_bundleCommitPending || !m_activating) return;
+                            m_bundleCommitPending=false;
+                            if (!committed || m_host.runtime().state()!=ProjectRuntimeState::Running) {
+                                // The bundle pointer may already have changed. An
+                                // uncertain durable outcome can never roll back.
+                                m_committed.reset();m_committedBundle.reset();m_committedModel.reset();
+                                activationFailed();return;
+                            }
+                            m_bundleGeneration=generation+1;m_committedBundle=m_preparedBundle;m_committedModel=m_preparedModel;
+                            finishActivation();
+                        },Qt::QueuedConnection);
+                    }));
                     return;
+                } else if (m_snapshotStore.enabled() && !m_snapshotStore.save(*m_prepared)) {
+                    activationFailed();return;
                 }
-                m_committed = m_prepared;
-                m_committedFactory = m_preparedFactory;
-                m_actualRevision = m_prepared->context.configRevision;
-                m_activeProjectId = m_prepared->context.projectId;
-                m_activating = false;
-                m_transition = Transition::None;
-                m_activationDeadline.stop();
-                finish(ConfigPhase::Applied);
+                finishActivation();
             });
         } else if (state == ProjectRuntimeState::Error) {
             QTimer::singleShot(0, this, &ManagedConfigService::activationFailed);
@@ -140,7 +165,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     });
 }
 
-ManagedConfigService::~ManagedConfigService(){m_pointSource.detach();(void)flushObservations();}
+ManagedConfigService::~ManagedConfigService(){m_bundleIo.waitForDone();m_pointSource.detach();(void)flushObservations();}
 bool ManagedConfigService::flushObservations(){
     m_observationFlushTimer.stop();
     if(m_pendingObservations.isEmpty())return true;
@@ -295,6 +320,66 @@ bool ManagedConfigService::prepare(
     if (!resultPayload) return false;
     PrepareConfig request;
     if (!ConfigPublicationCodec::decodePrepare(payload, &request, error)) return false;
+    return prepareRequest(std::move(request),std::nullopt,trustedWelcome,resultPayload,std::move(factory),trustedCapabilities,error);
+}
+
+bool ManagedConfigService::stageBundleBlock(const ConfigContext &c,const PowerComm::ForwardWire::RuntimeBundleManifest &manifest,
+    qsizetype index,QByteArrayView bytes,const ForwardWelcome &welcome,QString *error)
+{
+    const auto root=bundleStagingPath(c,manifest,welcome);
+    return root && !QFileInfo(*root).isSymLink() && QDir().mkpath(*root)
+        && RuntimeBundleStore(*root).stageBlock(c.publicationId,manifest,index,bytes,error);
+}
+
+std::optional<QString> ManagedConfigService::bundleStagingPath(const ConfigContext &c,
+    const PowerComm::ForwardWire::RuntimeBundleManifest &manifest,const ForwardWelcome &welcome) const
+{
+    if(!m_snapshotStore.enabled()||m_activating||m_restoring||m_actualUnknown
+        ||!ConfigPublicationCodec::matchesWelcome(c,welcome)||c.projectId!=manifest.projectId||c.nodeId!=manifest.nodeId
+        ||c.configRevision!=manifest.revisionId||c.modelSha256!=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex()
+        ||!welcome.negotiatedCapabilities.contains("runtimeBundleV1")||!welcome.negotiatedCapabilities.contains("partitionedPointStreamV1"))return std::nullopt;
+    return m_snapshotStore.bundleDirectory();
+}
+
+bool ManagedConfigService::prepareBundle(PrepareConfig metadata,PowerComm::ForwardWire::RuntimeBundle bundle,
+    const ForwardWelcome &welcome,QByteArray *result,std::shared_ptr<PowerComm::App::EndpointFactory> factory,
+    const QSet<QString> &capabilities,QString *error)
+{
+    return prepareBundleChecked(std::move(metadata),std::move(bundle),welcome,result,std::move(factory),capabilities,error,false);
+}
+
+bool ManagedConfigService::prepareStagedBundle(PrepareConfig metadata,PowerComm::ForwardWire::RuntimeBundle bundle,
+    PowerComm::ForwardModel::DecodedRuntimeBundle decoded,
+    const ForwardWelcome &welcome,QByteArray *result,std::shared_ptr<PowerComm::App::EndpointFactory> factory,
+    const QSet<QString> &capabilities,QString *error)
+{
+    return prepareBundleChecked(std::move(metadata),std::move(bundle),welcome,result,std::move(factory),capabilities,error,true,std::move(decoded));
+}
+
+bool ManagedConfigService::prepareBundleChecked(PrepareConfig metadata,PowerComm::ForwardWire::RuntimeBundle bundle,
+    const ForwardWelcome &welcome,QByteArray *result,std::shared_ptr<PowerComm::App::EndpointFactory> factory,
+    const QSet<QString> &capabilities,QString *error,bool alreadyValidatedAndStaged,
+    std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded)
+{
+    const auto &m=bundle.manifest;const auto &c=metadata.context;
+    static const QRegularExpression id("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$");
+    if(!id.match(metadata.initiatedBy).hasMatch()||!id.match(c.instanceId).hasMatch()
+        ||!id.match(c.publicationId).hasMatch()||!c.sessionEpoch||metadata.requiredCapabilities.size()>32
+        ||(!metadata.expectedActualRevision.isEmpty()&&!id.match(metadata.expectedActualRevision).hasMatch()))return false;
+
+    if(!result||!metadata.projectModelJson.isEmpty()||c.projectId!=m.projectId||c.nodeId!=m.nodeId||c.configRevision!=m.revisionId
+        ||c.modelSha256!=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(m),QCryptographicHash::Sha256).toHex())return false;
+    for(const auto cap:{"runtimeBundleV1","partitionedPointStreamV1"})
+        if(!metadata.requiredCapabilities.contains(cap)||!capabilities.contains(cap)||!welcome.negotiatedCapabilities.contains(cap))
+            return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
+    return prepareRequest(std::move(metadata),std::move(bundle),welcome,result,std::move(factory),capabilities,error,alreadyValidatedAndStaged,std::move(decoded));
+}
+
+bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<PowerComm::ForwardWire::RuntimeBundle> bundle,
+    const ForwardWelcome &trustedWelcome,QByteArray *resultPayload,std::shared_ptr<PowerComm::App::EndpointFactory> factory,
+    const QSet<QString> &trustedCapabilities,QString *error,bool alreadyValidatedAndStaged,
+    std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded)
+{
     const ConfigContext &context = request.context;
     if (!ConfigPublicationCodec::matchesWelcome(context, trustedWelcome))
         return writeResult(context, ConfigPhase::Rejected,
@@ -357,6 +442,23 @@ bool ManagedConfigService::prepare(
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("REVISION_CONFLICT"), resultPayload, error);
     }
+    if(bundle) {
+        // A new real-time deployment cannot silently convert a legacy runtime.
+        if(!m_snapshotStore.enabled()||(m_committed&&!m_committedBundle))
+            return writeResult(context,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",resultPayload,error);
+        if (!alreadyValidatedAndStaged) {
+            const auto root=m_snapshotStore.bundleDirectory();
+            if(QFileInfo(root).isSymLink()||!QDir().mkpath(root)
+                ||!RuntimeBundleStore(root).stage(context.publicationId,*bundle,error,&decoded))
+                return writeResult(context,ConfigPhase::Rejected,"INVALID_CONFIG",resultPayload,error);
+        }
+        if (!decoded) return writeResult(context,ConfigPhase::Rejected,"INVALID_CONFIG",resultPayload,error);
+        m_preparedModel=std::move(decoded);
+        m_preparedBundle=std::move(bundle->manifest);m_preparedFactory=std::move(factory);m_prepared=std::move(request);
+        return writeResult(m_prepared->context,ConfigPhase::Prepared,{},resultPayload,error);
+    }
+    if(m_committedBundle)return writeResult(context,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",resultPayload,error);
+    m_preparedBundle.reset();
     // Preflight never touches the live host or binds an endpoint socket.
     ForwardRuntimeHost staging;
     auto &candidate = m_actualRevision.isEmpty() ? m_host : staging;
@@ -428,7 +530,8 @@ bool ManagedConfigService::activate(QByteArrayView payload,
     m_activationDeadline.start();
     m_pointSource.detach();
     m_eventCollector.detach();
-    if (m_host.runtime().state() == ProjectRuntimeState::Ready
+    if (m_host.runtime().state() == ProjectRuntimeState::Empty
+        || m_host.runtime().state() == ProjectRuntimeState::Ready
         || m_host.runtime().state() == ProjectRuntimeState::Stopped) {
         advanceActivation();
     } else if (!m_host.stop()) {
@@ -463,6 +566,43 @@ bool ManagedConfigService::restore(
     committed.context.configRevision = snapshot.configRevision;
     committed.projectModelJson = snapshot.projectModelJson;
     m_committed = committed;
+    if(snapshot.partitioned) {
+        struct RestoreBundleResult {
+            std::optional<CommittedRuntimeBundle> saved;
+            std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded;
+        };
+        const auto result=std::make_shared<RestoreBundleResult>();
+        const auto root=m_snapshotStore.bundleDirectory();
+        const auto node=expectedNodeId.toString();
+        m_restoreRevision=snapshot.configRevision;m_restoreProjectId=snapshot.projectId;m_restoring=true;
+        m_activationDeadline.start();
+        m_bundleIo.start(QRunnable::create([this,result,root,snapshot,node,factory=std::move(factory)]() mutable {
+            try {
+                result->saved=RuntimeBundleStore(root).committed(nullptr,&result->decoded);
+                const auto &saved=result->saved;
+                if(!saved||!result->decoded||saved->receipt.publicationId!=snapshot.publicationId
+                    ||saved->receipt.manifestSha256!=snapshot.manifestSha256
+                    ||saved->receipt.generation!=snapshot.bundleGeneration||saved->bundle.manifest.projectId!=snapshot.projectId
+                    ||saved->bundle.manifest.revisionId!=snapshot.configRevision||saved->bundle.manifest.nodeId!=node)
+                    result->saved.reset();
+            } catch (...) { result->saved.reset(); }
+            QMetaObject::invokeMethod(this,[this,result,snapshot,factory=std::move(factory)]() mutable {
+                if (!m_restoring) return;
+                if (!result->saved||!result->decoded||!m_host.loadRealtimeModel(*result->decoded,std::move(factory))) {
+                    m_restoring=false;m_actualUnknown=true;m_activationDeadline.stop();emit restored(false);return;
+                }
+                m_activePlan=result->decoded->plan;m_committedModel=std::move(result->decoded);
+                m_committedBundle=std::move(result->saved->bundle.manifest);m_bundleGeneration=result->saved->receipt.generation;
+                m_committed->context.modelSha256=snapshot.manifestSha256;
+                if (!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)) {
+                    m_restoring=false;m_actualUnknown=true;m_activationDeadline.stop();emit restored(false);return;
+                }
+                const auto started=m_host.start();
+                if(!started&&m_restoring){m_restoring=false;m_actualUnknown=true;m_activationDeadline.stop();emit restored(false);}
+            },Qt::QueuedConnection);
+        }));
+        return true;
+    }
     const auto loaded = m_host.load(snapshot.projectModelJson, std::move(factory));
     if (!loaded) {
         m_actualUnknown = true;
@@ -507,7 +647,7 @@ void ManagedConfigService::revokeSession()
     m_host.invalidateDerivedInputs(true);
     // An accepted activation completes locally even when its reply is lost.
     // Re-handshake reports only the revision whose snapshot was committed.
-    if (!m_activating) m_prepared.reset();
+    if (!m_activating) { m_prepared.reset(); m_preparedBundle.reset(); m_preparedModel.reset(); }
 }
 
 void ManagedConfigService::advanceActivation()
@@ -519,6 +659,15 @@ void ManagedConfigService::advanceActivation()
     m_transition = rollback ? Transition::StartRollback : Transition::StartCandidate;
     m_pointSource.detach();
     m_eventCollector.detach();
+    const auto &bundle=rollback?m_committedBundle:m_preparedBundle;
+    m_activePlan.reset();
+    if(bundle) {
+        const auto &decoded=rollback?m_committedModel:m_preparedModel;
+        if(!request||!decoded||!m_host.loadRealtimeModel(*decoded,rollback?m_committedFactory:m_preparedFactory)) {activationFailed();return;}
+        m_activePlan=decoded->plan;
+        if(!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)||!m_host.start())activationFailed();
+        return;
+    }
     if (!request || !m_host.load(request->projectModelJson,
                                 rollback ? m_committedFactory : m_preparedFactory)
         || !m_pointSource.attach(&m_host.runtime())
@@ -531,6 +680,12 @@ void ManagedConfigService::advanceActivation()
 void ManagedConfigService::activationFailed()
 {
     if (!m_activating) return;
+    if (m_bundleCommitPending) {
+        // A worker may have committed the durable pointer even if its result
+        // has not returned. Fence its callback and require reconciliation.
+        m_bundleCommitPending=false;
+        m_committed.reset();m_committedBundle.reset();m_committedModel.reset();
+    }
     invalidateCapture();
     m_pointSource.detach();
     m_eventCollector.detach();
@@ -554,6 +709,18 @@ void ManagedConfigService::activationFailed()
     m_activationDeadline.stop();
     (void)m_host.stop();
     finish(ConfigPhase::ActualUnknown, QStringLiteral("ACTUAL_UNKNOWN"));
+}
+
+void ManagedConfigService::finishActivation()
+{
+    m_committed=m_prepared;
+    m_committedFactory=m_preparedFactory;
+    m_actualRevision=m_prepared->context.configRevision;
+    m_activeProjectId=m_prepared->context.projectId;
+    m_activating=false;
+    m_transition=Transition::None;
+    m_activationDeadline.stop();
+    finish(ConfigPhase::Applied);
 }
 
 void ManagedConfigService::finish(ConfigPhase phase, QString errorCode)
@@ -601,7 +768,7 @@ bool ManagedConfigService::configStateResponse(
     result["publicationId"] = committed ? QJsonValue(m_committed->context.publicationId) : QJsonValue(QJsonValue::Null);
     result["actualRevision"] = committed ? QJsonValue(m_actualRevision) : QJsonValue(QJsonValue::Null);
     result["modelSha256"] = committed
-        ? QJsonValue(QString::fromLatin1(QCryptographicHash::hash(m_committed->projectModelJson, QCryptographicHash::Sha256).toHex()))
+        ? QJsonValue(QString::fromLatin1((m_committedBundle ? m_committed->context.modelSha256 : QCryptographicHash::hash(m_committed->projectModelJson, QCryptographicHash::Sha256).toHex())))
         : QJsonValue(QJsonValue::Null);
     *response = QJsonDocument(result).toJson(QJsonDocument::Compact);
     return true;

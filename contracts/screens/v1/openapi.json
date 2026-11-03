@@ -100,6 +100,9 @@
                               "cadSourceSha256": {
                                 "type": "string",
                                 "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "collectorNavigation": {
+                                "$ref": "#/components/schemas/CollectorNavigation"
                               }
                             }
                           }
@@ -463,6 +466,9 @@
                               "cadSourceSha256": {
                                 "type": "string",
                                 "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "collectorNavigation": {
+                                "$ref": "#/components/schemas/CollectorNavigation"
                               }
                             }
                           }
@@ -770,6 +776,173 @@
           }
         }
       }
+    },
+    "/api/v1/screens/batch": {
+      "post": {
+        "summary": "Atomically save 1–16 draft screens, total <=8MiB; never activate",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenBatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed atomic receipt, original operation only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenBatchResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Current permission or original owner denied"
+          },
+          "404": {
+            "description": "No committed receipt; not proof to resend"
+          },
+          "409": {
+            "description": "Operation content or optimistic version conflict"
+          },
+          "503": {
+            "description": "Unknown commit outcome; retain operation ID and query"
+          }
+        }
+      },
+      "get": {
+        "summary": "Query original screen batch operation; screen.edit and original owner required",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operationId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed atomic receipt, original operation only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenBatchResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Current permission or original owner denied"
+          },
+          "404": {
+            "description": "No committed receipt; not proof to resend"
+          },
+          "409": {
+            "description": "Operation content or optimistic version conflict"
+          },
+          "503": {
+            "description": "Unknown commit outcome; retain operation ID and query"
+          }
+        }
+      }
+    },
+    "/api/v1/screens/subscribe": {
+      "get": {
+        "summary": "Published collector screen WebSocket; 256 overview + 32 selected detail points, snapshot then ordered 200ms deltas",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "screenId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revisionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rowVersion",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deviceKey",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "ScreenSnapshot then ScreenDelta; 512KiB/frame, 1MiB queue, 64 clients. Reconnect requires full snapshot."
+          },
+          "403": {
+            "description": "Origin, screen.view, equipment.read or any point.read denied"
+          },
+          "409": {
+            "description": "Published revision or screen row version changed"
+          }
+        }
+      }
     }
   },
   "security": [
@@ -850,6 +1023,171 @@
       },
       "ComponentTemplate": {
         "$ref": "./scene.schema.json#/$defs/ComponentTemplate"
+      },
+      "ScreenBatchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "projectId",
+          "revisionId",
+          "operationId",
+          "expectedRevisionRowVersion",
+          "screens"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "projectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "revisionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "expectedRevisionRowVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "screens": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scene",
+                "expectedScreenRowVersion"
+              ],
+              "properties": {
+                "scene": {
+                  "$ref": "./scene.schema.json"
+                },
+                "expectedScreenRowVersion": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ScreenBatchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "projectId",
+          "revisionId",
+          "operationId",
+          "revisionRowVersion",
+          "screens"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "projectId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "revisionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "revisionRowVersion": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "screens": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "screenId",
+                "rowVersion"
+              ],
+              "properties": {
+                "screenId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "rowVersion": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,19}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CollectorNavigation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "stationName",
+          "devices"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "stationName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "devices": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "code",
+                "line",
+                "branchBox"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32
+                },
+                "line": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "branchBox": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

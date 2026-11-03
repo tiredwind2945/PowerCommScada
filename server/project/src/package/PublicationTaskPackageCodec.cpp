@@ -37,6 +37,7 @@ QByteArray PublicationTaskPackageCodec::encode(const PublicationTask &task)
         {QStringLiteral("sourceRowVersion"), QString::number(task.sourceRowVersion)},
         {QStringLiteral("artifactRowVersion"), QString::number(task.artifactRowVersion)},
         {QStringLiteral("modelSha256"), QString::fromLatin1(task.modelSha256)},
+        {QStringLiteral("artifactFormat"), task.artifactFormat},
         {QStringLiteral("activationRequired"), task.activationRequired},
         {QStringLiteral("status"), publicationTaskStatusName(task.status)},
         {QStringLiteral("rowVersion"), QString::number(task.rowVersion)},
@@ -58,7 +59,7 @@ bool PublicationTaskPackageCodec::decode(
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return fail(QStringLiteral("发布任务记录不是有效 JSON 对象"), error);
     const QJsonObject object = document.object();
-    static const QSet<QString> keys{
+    QSet<QString> keys{
         QStringLiteral("recordType"), QStringLiteral("schemaVersion"),
         QStringLiteral("publicationId"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("nodeId"),
@@ -68,10 +69,11 @@ bool PublicationTaskPackageCodec::decode(
         QStringLiteral("status"), QStringLiteral("rowVersion"),
         QStringLiteral("createdAt"), QStringLiteral("updatedAt")};
     const int schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
+    if(schemaVersion>=3)keys.insert(QStringLiteral("artifactFormat"));
     if (object.size() != keys.size()
         || object.value(QStringLiteral("recordType")).toString()
                != QStringLiteral("publicationTask")
-        || (schemaVersion != 1 && schemaVersion != SchemaVersion)
+        || (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != SchemaVersion)
         || !object.value(QStringLiteral("activationRequired")).isBool())
         return fail(QStringLiteral("发布任务字段或版本无效"), error);
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
@@ -111,6 +113,10 @@ bool PublicationTaskPackageCodec::decode(
         .toString().toULongLong(&rowOk);
     result.modelSha256 = object.value(QStringLiteral("modelSha256"))
         .toString().toLatin1();
+    if(schemaVersion>=3){
+        if(!object.value(QStringLiteral("artifactFormat")).isString())return fail(QStringLiteral("发布工件格式无效"),error);
+        result.artifactFormat=object.value(QStringLiteral("artifactFormat")).toString();
+    }
     result.activationRequired = object.value(
         QStringLiteral("activationRequired")).toBool();
     result.createdAtUtc = QDateTime::fromString(

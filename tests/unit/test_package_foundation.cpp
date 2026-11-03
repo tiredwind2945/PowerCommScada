@@ -1,4 +1,5 @@
 #include "powercommscada/project/PackageParticipantRegistry.h"
+#include "powercommscada/project/ForwardNodePackageCodec.h"
 #include "powercommscada/project/PackageImportWorkflow.h"
 #include "powercommscada/project/PackageManifest.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
@@ -137,6 +138,7 @@ private slots:
     void productionRegistryIsCompleteAndAtomic();
     void instanceManifestRoundTripsExactSnapshotsAndZeroParticipants();
     void sourceMigrationVersionGatesNewCompleteBackupParticipants();
+    void forwardNodeBackupRetainsEvidenceButDoesNotRestoreTrust();
     void inheritedAuthorizationVersionRejectsOldConsumers();
     void instanceManifestRejectsIncompleteAndMismatchedClaims();
     void legacyManifestCannotClaimInstanceScope();
@@ -667,11 +669,18 @@ void TestPackageFoundation::publicationTaskBackupRoundTripsAndImportDropsRecord(
     QVERIFY(!canTransitionPublicationTask(PublicationTaskStatus::Completed,
                                           PublicationTaskStatus::Preparing));
     QJsonObject legacy = QJsonDocument::fromJson(payload).object();
+    legacy.remove(QStringLiteral("artifactFormat"));
     legacy.insert(QStringLiteral("schemaVersion"), 1);
     QVERIFY(PublicationTaskPackageCodec::decode(
         QJsonDocument(legacy).toJson(QJsonDocument::Compact),
         ProjectPackageImportMode::BackupRestore, &restored, &error));
     QCOMPARE(*restored, source);
+    legacy.insert(QStringLiteral("schemaVersion"), 2);
+    QVERIFY(PublicationTaskPackageCodec::decode(
+        QJsonDocument(legacy).toJson(QJsonDocument::Compact),
+        ProjectPackageImportMode::BackupRestore, &restored, &error));
+    QCOMPARE(*restored, source);
+    legacy.insert(QStringLiteral("schemaVersion"), 1);
     legacy.insert(QStringLiteral("status"), QStringLiteral("preparing"));
     QVERIFY(!PublicationTaskPackageCodec::decode(
         QJsonDocument(legacy).toJson(QJsonDocument::Compact),
@@ -942,10 +951,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(55));
+    QCOMPARE(registry.descriptors().size(), qsizetype(68));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(55));
+    QCOMPARE(ordered.size(), qsizetype(68));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -964,7 +973,7 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
         "alarm.observationMonoHeads","alarm.observationMonoBoundaries","history.retentionTasks"})
         QVERIFY2(seen.contains(QString::fromLatin1(id)),id);
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(55));
+    QCOMPARE(registry.descriptors().size(), qsizetype(68));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
     for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
 }
@@ -1022,6 +1031,34 @@ void TestPackageFoundation::sourceMigrationVersionGatesNewCompleteBackupParticip
     QVERIFY(PackageManifestValidator::validate(withControlRecovery,registry).isValid());
     auto incomplete36=validInstanceManifest(35);incomplete36.sourceSchemaVersion=36;
     QVERIFY(!PackageManifestValidator::validate(incomplete36,registry).isValid());
+}
+
+void TestPackageFoundation::forwardNodeBackupRetainsEvidenceButDoesNotRestoreTrust()
+{
+    using powercommscada::project::ForwardNodePackageCodec;
+    const QJsonObject credential{{"schemaVersion",1},{"nodeId","node-1"},{"machineIdentityId","machine-1"},
+        {"certificateSha256",QString(64,'a')},{"enabled",true},{"managed",true},{"rowVersion","42"},
+        {"authzVersion","13"},{"createdAt","2026-11-03T12:00:00.123456Z"},{"updatedAt","2026-11-03T12:00:01.654321Z"}};
+    const QJsonObject grant{{"schemaVersion",1},{"nodeId","node-1"},{"projectId","project-a"},
+        {"enabled",true},{"rowVersion","7"},{"createdAt","2026-11-03T12:00:00.123456Z"},{"updatedAt","2026-11-03T12:00:01.654321Z"}};
+    for(const auto &entry:QVector<QPair<QString,QJsonObject>>{{"credentials",credential},{"projectGrants",grant}}){
+        const auto bytes=QJsonDocument(entry.second).toJson(QJsonDocument::Compact);
+        std::optional<QJsonObject> restored;
+        QVERIFY(ForwardNodePackageCodec::decode(entry.first,bytes,ProjectPackageImportMode::BackupRestore,&restored));
+        QVERIFY(restored); QCOMPARE(restored->value("enabled").toBool(),false);
+        QCOMPARE(restored->value("createdAt"),entry.second.value("createdAt"));
+        QVERIFY(ForwardNodePackageCodec::decode(entry.first,bytes,ProjectPackageImportMode::Clone,&restored));
+        QVERIFY(!restored);
+        auto broken=entry.second;broken["rowVersion"]="0";
+        QVERIFY(!ForwardNodePackageCodec::decode(entry.first,QJsonDocument(broken).toJson(QJsonDocument::Compact),ProjectPackageImportMode::BackupRestore,&restored));
+    }
+    auto bad=credential;bad["certificateSha256"]=QString(64,'A');std::optional<QJsonObject> out;
+    QVERIFY(!ForwardNodePackageCodec::decode(u"credentials",QJsonDocument(bad).toJson(QJsonDocument::Compact),ProjectPackageImportMode::BackupRestore,&out));
+    PackageParticipantRegistry registry;QVERIFY(registerProductionPackageParticipants(&registry));
+    auto old=validInstanceManifest(51);old.sourceSchemaVersion=52;
+    QVERIFY(!PackageManifestValidator::validate(old,registry).isValid());
+    const auto current=validInstanceManifest(52);
+    QVERIFY(PackageManifestValidator::validate(current,registry).isValid());
 }
 
 void TestPackageFoundation::instanceManifestRejectsIncompleteAndMismatchedClaims()

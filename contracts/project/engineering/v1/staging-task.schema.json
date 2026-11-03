@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/staging-task.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordType",
+    "projectId",
+    "revisionId",
+    "taskId",
+    "inspectionId",
+    "actorUserId",
+    "inputSha256",
+    "rowVersion",
+    "setupRowVersion",
+    "revisionRowVersion",
+    "state",
+    "fileIndex",
+    "afterSourceRow",
+    "afterPointId",
+    "rowCount",
+    "counts",
+    "generationEligible",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "recordType": {
+      "const": "engineeringStaging"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "inspectionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "actorUserId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "inputSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "setupRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "state": {
+      "enum": [
+        "parsing",
+        "comparing",
+        "completed",
+        "cancelled",
+        "purging",
+        "purged"
+      ]
+    },
+    "fileIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 160
+    },
+    "afterSourceRow": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 11000
+    },
+    "afterPointId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "rowCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "added",
+        "modified",
+        "unchanged",
+        "conflict",
+        "source_removed"
+      ],
+      "properties": {
+        "added": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "modified": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "conflict": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "source_removed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        }
+      }
+    },
+    "generationEligible": {
+      "const": false
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "reviewPlan": {
+      "$ref": "staging-review-plan.schema.json"
+    },
+    "preparation": {
+      "$ref": "staging-preparation.schema.json"
+    },
+    "verification": {
+      "$ref": "staging-verification.schema.json"
+    },
+    "commit": {
+      "$ref": "staging-commit.schema.json"
+    }
+  }
+}

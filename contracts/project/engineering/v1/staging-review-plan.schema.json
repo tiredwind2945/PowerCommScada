@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/project/engineering/v1/staging-review-plan.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "taskRowVersion",
+    "readyForGeneration",
+    "generationEligible",
+    "counts",
+    "pointCount",
+    "blockerCount",
+    "blockers",
+    "contentSha256",
+    "createdAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "taskRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "readyForGeneration": {
+      "type": "boolean"
+    },
+    "generationEligible": {
+      "const": false
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "added",
+        "modified",
+        "kept",
+        "deleted",
+        "unresolved"
+      ],
+      "properties": {
+        "added": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "modified": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "kept": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "deleted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        },
+        "unresolved": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200000
+        }
+      }
+    },
+    "pointCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "blockerCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4000000
+    },
+    "blockers": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "pointId",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+          },
+          "pointId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 160
+          }
+        }
+      }
+    },
+    "contentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

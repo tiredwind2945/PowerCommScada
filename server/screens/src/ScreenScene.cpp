@@ -477,7 +477,7 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             QStringLiteral("screenId"), QStringLiteral("name"), QStringLiteral("width"),
             QStringLiteral("height"), QStringLiteral("background"),
             QStringLiteral("gridSize"), QStringLiteral("elements"),
-            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation"), QStringLiteral("cadBackground")})
+            QStringLiteral("resources")}, {QStringLiteral("componentTemplates"), QStringLiteral("navigation"), QStringLiteral("cadBackground"), QStringLiteral("collector")})
         || !number(object.value("schemaVersion"), 1, 1, true)
         || !id(object.value("projectId")) || !id(object.value("screenId"))
         || !text(object.value("name"), 128, true)
@@ -529,7 +529,8 @@ bool decodeScreenScene(QByteArrayView payload, QJsonObject *scene, QString *erro
             templateIds.insert(componentId);
         }
     }
-    if (screenPointReferences(object).size() > 32)
+    if (!validateCollectorScene(object, error)) return false;
+    if (screenPointReferences(object).size() > (object.contains("collector") ? 1280 : 32))
         return fail(u"画面主状态与附加状态绑定的不同来源合计超过 32 个上限", error);
     *scene = object;
     if (error) error->clear();

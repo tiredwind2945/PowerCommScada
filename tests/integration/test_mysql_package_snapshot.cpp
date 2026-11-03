@@ -1,6 +1,11 @@
+#include "powercommscada/project/PartitionCheckpointPackageCodec.h"
+#include "powercommscada/project/ForwardNodePackageCodec.h"
+#include "powercommscada/project/ScreenScenePackageCodec.h"
+#include <QJsonArray>
 #include "powercommscada/app/EventHistoryConsumer.h"
 #include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventConsumerRepository.h"
 #include "powercommscada/persistence/mysql/MySqlEventHistorySampleRepository.h"
@@ -71,6 +76,8 @@ class MySqlPackageSnapshotTest final : public QObject
 private slots:
     void initTestCase();
     void nonemptyInstanceSnapshotSurvivesConcurrentCommit();
+    void forwardNodeEvidenceIsCapturedDisabledOnRestore();
+    void forwardNodeTrustUsesCasFenceAndAudit();
     void sinkFailureAndCapacityCloseTheSnapshot();
     void sourceBlobQuotaFailsBeforeSink();
     void orphanRevisionAndAuthorizationSubjectsAreRefused();
@@ -94,6 +101,61 @@ bool MySqlPackageSnapshotTest::execute(const QString &sql, const QVariantList &v
     for (const auto &value : values) query.addBindValue(value);
     if (!query.exec()) { m_error = query.lastError().text(); return false; }
     return true;
+}
+
+void MySqlPackageSnapshotTest::forwardNodeTrustUsesCasFenceAndAudit()
+{
+    auto repository = MySqlForwardNodeTrustRepository::connect(m_config, {}); QVERIFY(repository);
+    bool allowed = true;
+    identity::ForwardNodeTrustService service(*repository.value(),
+        [] { return std::static_pointer_cast<void>(std::make_shared<int>(1)); }, [&] { return allowed; });
+    identity::ForwardNodeMutation m;
+    m.actorId = QStringLiteral("global-user");
+    m.desired.nodeId = QStringLiteral("trust-node");
+    m.desired.machineIdentityId = QStringLiteral("trust-machine");
+    m.desired.certificateSha256 = QString(64, u'b');
+    m.desired.grants = {{QStringLiteral("snapshot-a"), true, 0}};
+    auto created = service.replace(m); QVERIFY2(created, created ? "" : qPrintable(created.error().diagnosticCode));
+    QCOMPARE(created.value().rowVersion, quint64(1)); QVERIFY(!created.value().enabled);
+    m.expectedRowVersion = 1; m.desired.enabled = true; m.desired.managed = true;
+    allowed = false; QVERIFY(!service.replace(m)); allowed = true;
+    auto enabled = service.replace(m); QVERIFY2(enabled, enabled ? "" : qPrintable(enabled.error().diagnosticCode));
+    QCOMPARE(enabled.value().authzVersion, quint64(2)); QVERIFY(enabled.value().enabled);
+    auto stale = service.replace(m); QVERIFY(!stale); QCOMPARE(stale.error().code, persistence::DbErrorCode::Conflict);
+    m.expectedRowVersion = 2; m.desired.certificateSha256 = QString(64, u'c');
+    auto rotateEnabled = service.replace(m); QVERIFY(!rotateEnabled);
+    m.desired.enabled = false; m.desired.certificateSha256 = QString(64, u'b');
+    auto revoked = service.replace(m); QVERIFY2(revoked, revoked ? "" : qPrintable(revoked.error().diagnosticCode));
+    QCOMPARE(revoked.value().authzVersion, quint64(3)); QVERIFY(!revoked.value().enabled);
+    auto current = repository.value()->find(u"trust-node"); QVERIFY(current); QVERIFY(current.value());
+    QCOMPARE(current.value()->rowVersion, quint64(3));
+    m.expectedRowVersion = 3; m.auditContext.requestId = QStringLiteral("invalid request id!");
+    auto invalidAudit = service.replace(m); QVERIFY(!invalidAudit);
+    current = repository.value()->find(u"trust-node"); QVERIFY(current); QVERIFY(current.value());
+    QCOMPARE(current.value()->rowVersion, quint64(3));
+    QSqlQuery audits(m_writer);
+    QVERIFY(audits.exec(QStringLiteral("SELECT COUNT(*) FROM iam_administration_audit WHERE action='forward_node_trust_replace' AND subject_id='trust-node'")));
+    QVERIFY(audits.next()); QCOMPARE(audits.value(0).toInt(), 3);
+    QVERIFY(execute("DELETE FROM forward_node_project_grants WHERE node_id='trust-node'"));
+    QVERIFY(execute("DELETE FROM forward_node_credentials WHERE node_id='trust-node'"));
+}
+
+void MySqlPackageSnapshotTest::forwardNodeEvidenceIsCapturedDisabledOnRestore()
+{
+    QVERIFY2(execute("INSERT INTO forward_node_credentials(node_id,machine_identity_id,certificate_sha256,enabled,managed,row_version,authz_version,created_at,updated_at) VALUES('backup-node','backup-machine',?,1,1,7,11,'2026-11-03 12:00:00.123456','2026-11-03 12:00:01.654321')",{QString(64,'a')}),qPrintable(m_error));
+    QVERIFY2(execute("INSERT INTO forward_node_project_grants(node_id,project_id,enabled,row_version,created_at,updated_at) VALUES('backup-node','snapshot-a',1,3,'2026-11-03 12:00:00.123456','2026-11-03 12:00:01.654321')"),qPrintable(m_error));
+    auto capture=MySqlPackageSnapshotRepository::connect(m_config,{}); QVERIFY(capture);
+    QMap<QString,int> counts;
+    const auto result=capture.value()->captureInstance([&](QStringView id,QByteArrayView raw,QString *){
+        if(!id.startsWith(u"forward."))return true;
+        ++counts[id.toString()]; std::optional<QJsonObject> out;
+        if(!project::ForwardNodePackageCodec::decode(id.mid(8),raw,project::ProjectPackageImportMode::BackupRestore,&out)||!out||out->value("enabled").toBool())return false;
+        return out->value("createdAt").toString()==u"2026-11-03T12:00:00.123456Z";
+    });
+    QVERIFY2(result,result?"":qPrintable(result.error().diagnosticCode));
+    QCOMPARE(counts.value("forward.credentials"),1); QCOMPARE(counts.value("forward.projectGrants"),1);
+    QVERIFY(execute("DELETE FROM forward_node_project_grants WHERE node_id='backup-node'"));
+    QVERIFY(execute("DELETE FROM forward_node_credentials WHERE node_id='backup-node'"));
 }
 
 void MySqlPackageSnapshotTest::initTestCase()
@@ -127,6 +189,8 @@ void MySqlPackageSnapshotTest::initTestCase()
             {revision, project}), qPrintable(m_error));
         QVERIFY(execute("UPDATE projects SET project_status='active',active_revision_id=? WHERE project_id=?", {revision, project}));
     }
+    const QJsonObject screenResult{{"schemaVersion",1},{"projectId","snapshot-a"},{"revisionId","revision-a"},{"operationId","screen-operation"},{"revisionRowVersion","1"},{"screens",QJsonArray{QJsonObject{{"screenId","archived-screen"},{"rowVersion","1"}}}}};
+    QVERIFY(execute("INSERT INTO project_screen_operations(project_id,operation_id,revision_id,actor_user_id,request_sha256,result_json) VALUES('snapshot-a','screen-operation','revision-a','global-user',?,?)",{QString(64,'a'),QJsonDocument(screenResult).toJson(QJsonDocument::Compact)}));
     auto accounts = MySqlIdentityRepository::connect(m_config, {}); QVERIFY(accounts);
     for (const auto user : {"global-user", "user-a", "user-b"}) {
         identity::LoginIdentityRecord record; record.user.userId = user;
@@ -197,6 +261,24 @@ void MySqlPackageSnapshotTest::initTestCase()
     realtime::PointCheckpoint record; QVERIFY(realtime::makePointCheckpoint(snapshot, &record));
     auto pointCheckpoints = MySqlPointCheckpointRepository::connect(m_config, {}); QVERIFY(pointCheckpoints);
     QVERIFY(pointCheckpoints.value()->replace(record, std::nullopt));
+    realtime::PartitionCheckpointRecord partition{{"partition-a",QByteArray(64,'a'),record},1};
+    QVERIFY(pointCheckpoints.value()->replacePartition(partition,0));
+    QVERIFY(!pointCheckpoints.value()->replacePartition(partition,0));
+    auto restored=pointCheckpoints.value()->loadPartition(u"snapshot-a",u"revision-a",u"node-a",u"partition-a");
+    QVERIFY(restored&&restored.value());QCOMPARE(restored.value()->rowVersion,quint64(1));
+    partition.rowVersion=2;
+    auto wrongPlan=partition;wrongPlan.value.planSha256=QByteArray(64,'b');
+    QVERIFY(!pointCheckpoints.value()->replacePartition(wrongPlan,1));
+    QVERIFY(pointCheckpoints.value()->replacePartition(partition,1));
+    auto stale=partition;stale.rowVersion=2;QVERIFY(!pointCheckpoints.value()->replacePartition(stale,1));
+    auto other=partition;other.value.partitionId="partition-b";other.rowVersion=1;
+    QVERIFY(pointCheckpoints.value()->replacePartition(other,0));
+    QVERIFY(execute("UPDATE realtime_partition_checkpoints SET record_sha256=? WHERE partition_id='partition-a'",{QByteArray(64,'0')}));
+    QVERIFY(!pointCheckpoints.value()->loadPartition(u"snapshot-a",u"revision-a",u"node-a",u"partition-a"));
+    QVERIFY(pointCheckpoints.value()->loadPartition(u"snapshot-a",u"revision-a",u"node-a",u"partition-b"));
+    const auto hash=QCryptographicHash::hash(realtime::encodePartitionCheckpointRecord(partition),QCryptographicHash::Sha256).toHex();
+    QVERIFY(execute("UPDATE realtime_partition_checkpoints SET record_sha256=? WHERE partition_id='partition-a'",{hash}));
+
     auto history = MySqlHistorySampleRepository::connect(m_config, {}); QVERIFY(history);
     QVERIFY(history.value()->appendBatch({{snapshot.identity, 1, 2, point}}));
     m_available = true;
@@ -228,7 +310,16 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
     QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
     QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
-    QCOMPARE(result.value().sourceSchemaVersion, quint64(46));
+    QCOMPARE(result.value().sourceSchemaVersion, quint64(52));
+    QCOMPARE(payloads["realtime.partitionCheckpoints"].size(),2);
+    for(const auto &bytes:payloads["realtime.partitionCheckpoints"]) {
+        std::optional<realtime::PartitionCheckpointRecord> restored;
+        QVERIFY(project::PartitionCheckpointPackageCodec::decode(bytes,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);
+        QCOMPARE(project::PartitionCheckpointPackageCodec::encode(*restored),bytes);
+        QVERIFY(project::PartitionCheckpointPackageCodec::decode(bytes,project::ProjectPackageImportMode::Clone,&restored));QVERIFY(!restored);
+    }
+    QCOMPARE(payloads["screens.operations"].size(),1);
+    std::optional<screens::ScreenBatchOperation> operation;QVERIFY(project::ScreenOperationPackageCodec::decode(payloads["screens.operations"].first(),project::ProjectPackageImportMode::BackupRestore,&operation));QVERIFY(operation);QCOMPARE(operation->result["operationId"].toString(),QString("screen-operation"));
     const auto packageJobs = payloads.value("project.packageJobs");
     for (const auto &payload : packageJobs) {
         std::optional<project::PackageJobArchive> archive;

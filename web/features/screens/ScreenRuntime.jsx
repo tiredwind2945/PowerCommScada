@@ -1,3 +1,4 @@
+import {CollectorRuntime} from './CollectorRuntime.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createScadaRequester} from '../../shared/http/scada-http.mjs';
 import {createScreenClient} from './client.mjs';
@@ -17,6 +18,7 @@ const validId = id => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
 const kindLabels = Object.fromEntries(kinds.map(({kind, label}) => [kind, label]));
 export function ScreenRuntime({context}) {
   const [projectId,setProjectId]=useState(''), [projects,setProjects]=useState([]), [directoryNote,setDirectoryNote]=useState('');
+  const [collectorDevice,setCollectorDevice]=useState('');
   const [selected,setSelected]=useState(''), [page,setPage]=useState(null), [document,setDocument]=useState(null), [readings,setReadings]=useState({});
   const [message,setMessage]=useState('选择工程，读取已发布画面。'), [busy,setBusy]=useState(false), [failure,setFailure]=useState(false);
   const [zoom,setZoom]=useState(1), [fitted,setFitted]=useState(true), [foreground,setForeground]=useState(!globalThis.document.hidden);
@@ -83,7 +85,8 @@ export function ScreenRuntime({context}) {
       if(result.screens.length===1||(context.autoSelectFirst&&result.screens.length>0)){const detail=await client.get(result.screens[0].screenId,true,abort.current.signal);if(n===request.current)applyDocument(detail,result.screens[0].screenId);}
     }catch(reason){if(n===request.current)error(reason);}finally{if(n===request.current)setBusy(false);}
   }
-  async function load(id,quiet=false){
+  async function load(id,quiet=false,deviceKey=''){
+    if(!quiet)setCollectorDevice(deviceKey);
     if(!id||!context.visible||!foreground)return;
     abort.current?.abort();abort.current=new AbortController();const n=++request.current;
     if(!quiet){setBusy(true);setDocument(null);setReadings({});setLastUpdated(null);}
@@ -99,7 +102,7 @@ export function ScreenRuntime({context}) {
     return()=>clearInterval(timer);
   },[context.visible,foreground,client,selected]);
   useEffect(()=>{
-    if(!document||!context.visible||!foreground)return;
+    if(!document||document.scene.collector||!context.visible||!foreground)return;
     setReadings({});setLastUpdated(null);previousReadings.current={};
     return subscribeScene(document.scene,document.revisionId,next=>{
       const advanced=Object.entries(next).some(([key,item])=>item.confirmed&&item.state!==previousReadings.current[key]?.state);
@@ -135,6 +138,7 @@ export function ScreenRuntime({context}) {
   }
   function adjustZoom(factor){setFitted(false);setZoom(value=>Math.max(.05,Math.min(3,value*factor)));}
   function fit(){setFitted(true);if(scene&&viewport.current)setZoom(fitZoom({...scene,height:sceneCanvasHeight(scene,true)},viewport.current.clientWidth,viewport.current.clientHeight,24));}
+  if(scene?.collector)return <CollectorRuntime document={document} page={page} visible={context.visible&&foreground} initialDeviceKey={collectorDevice} onLoad={(id,key)=>void load(id,false,key)} onReload={()=>void load(selected)}/>;
   return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
     <header className="sc-runtime-heading"><div><span className="sc-runtime-breadcrumb">运行监控 / 图形画面</span><h2>监控画面</h2></div><span className="sc-runtime-badge"><Icon name="monitor" size={15}/>运行只读</span></header>
     <form className="sc-runtime-toolbar" onSubmit={list}>

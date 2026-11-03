@@ -2,6 +2,7 @@
 
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/project/IProjectRevisionRepository.h"
+#include "powercommscada/project/RuntimeBundleArtifact.h"
 
 #include <memory>
 
@@ -32,6 +33,8 @@ public:
         int limit = 50) override;
     DbResult<project::DraftRuntimeModelSource> loadDraftRuntimeModelSource(
         QStringView revisionId) override;
+    DbResult<project::DraftRuntimeModelSource> loadDraftRealtimeBundleSource(
+        QStringView revisionId) override;
     DbResult<project::ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) override;
@@ -39,8 +42,17 @@ public:
         QStringView revisionId, quint64 expectedRowVersion,
         QByteArrayView modelJson) override;
 
+    // Builds only from the frozen draft; callers cannot supply model bytes.
+    DbResult<project::RuntimeBundleArtifact> prepareRuntimeBundle(
+        QStringView revision, quint64 expectedDraftVersion, QStringView node,
+        quint64 expectedArtifactVersion);
+    DbResult<std::optional<project::RuntimeBundleArtifact>> runtimeBundle(
+        QStringView revision, QStringView node);
+
 private:
     class Impl;
+    DbResult<project::DraftRuntimeModelSource> loadRuntimeSource(
+        QStringView revisionId, bool realtimeOnly);
     explicit MySqlProjectRevisionRepository(std::unique_ptr<Impl> impl);
     DbResult<std::optional<project::ProjectRevision>> findOne(
         QStringView column, QStringView value, bool latest);

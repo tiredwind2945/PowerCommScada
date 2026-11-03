@@ -1,0 +1,22 @@
+{
+  "diagnosis": "unchanged equipment directory retained by functional React state update closures",
+  "extraEquipmentResponses": 13,
+  "extraEquipmentObjects": 832,
+  "extraSlotObjects": 7488,
+  "extraBindingObjects": 7488,
+  "collectorPointObjectsAfter": 576,
+  "collectorSceneObjectsAfter": 1,
+  "retainer": "directory response -> updater closure -> action/next linked updates -> hook queue -> screen-runtime-root",
+  "snapshotHashes": {
+    "before-load": "c7f7a07a03cebeeecfd38772f4f7f4e18619846560bb0faf05106467555738d4",
+    "after-load": "285c7d4148217417a184968444d6e670b72bfde9b78f6f5a1db9e73c862fd1c5"
+  },
+  "fixedFastRegression": {
+    "result": "PASS",
+    "reads": 313,
+    "before": 8676396,
+    "after": 8713516,
+    "growthBytes": 37120,
+    "revocationCleared": true
+  }
+}
