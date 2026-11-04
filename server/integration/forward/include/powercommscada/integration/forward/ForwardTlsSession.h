@@ -11,6 +11,7 @@
 #include "powercommscada/integration/forward/PartitionFrameReceiver.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/transport/QtTlsFrameServer.h"
+#include "powercommscada/transport/HttpTypes.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <powercomm/forwardwire/RuntimeBundleTransfer.h>
 
@@ -24,6 +25,9 @@ namespace powercommscada::integration::forward_ {
 
 struct TrustedForwardPeer
 {
+    // Empty only for the legacy static registration mode. Dynamic resolvers
+    // must supply a rejecting guard when evidence is missing, never an empty one.
+    transport::OutboundGuard nodeTrustGuard;
     RegisteredForwardNode registration;
     QSet<QString> requiredCapabilities;
     QSet<QString> requiredValueKinds;
@@ -130,6 +134,10 @@ private:
     enum class Stage { Hello, Ready, Preparing, Prepared, Activating,
                        ActualUnknown, Closed };
     void receive(const QByteArray &payload);
+    void receiveAuthorized(const QByteArray &, const std::optional<TrustedForwardPeer> &);
+    bool withNodeTrust(const std::function<void()> &);
+    bool sendTrusted(QByteArrayView);
+    transport::QtTlsFrameConnection::SendResult trySendTrusted(QByteArrayView);
     void receiveChannelStates(const QJsonObject &object);
     void probeChannelStates();
     void close();
@@ -142,6 +150,8 @@ private:
 
     transport::QtTlsFrameConnection *m_connection = nullptr;
     PeerResolver m_resolver;
+    transport::OutboundGuard m_nodeTrustGuard;
+    QTimer m_nodeTrustTimer;
     quint64 m_sessionEpoch = 0;
     ForwardSessionGuard m_guard;
     IsolatedPartitionReceiver m_isolatedPartitionReceiver;

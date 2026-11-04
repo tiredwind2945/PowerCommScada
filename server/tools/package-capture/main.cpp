@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
             && manifest.sourceSchemaVersion != 32 && manifest.sourceSchemaVersion != 33
             && manifest.sourceSchemaVersion != 34 && manifest.sourceSchemaVersion != 35
             && manifest.sourceSchemaVersion != 36 && manifest.sourceSchemaVersion != 37
-            && manifest.sourceSchemaVersion != 38 && manifest.sourceSchemaVersion != 39 && manifest.sourceSchemaVersion != 40 && manifest.sourceSchemaVersion != 41 && manifest.sourceSchemaVersion != 42 && manifest.sourceSchemaVersion != 43 && manifest.sourceSchemaVersion != 44 && manifest.sourceSchemaVersion != 45 && manifest.sourceSchemaVersion != 46 && manifest.sourceSchemaVersion != 47 && manifest.sourceSchemaVersion != 48 && manifest.sourceSchemaVersion != 49 && manifest.sourceSchemaVersion != 50 && manifest.sourceSchemaVersion != 51 && manifest.sourceSchemaVersion != 52)
+            && manifest.sourceSchemaVersion != 38 && manifest.sourceSchemaVersion != 39 && manifest.sourceSchemaVersion != 40 && manifest.sourceSchemaVersion != 41 && manifest.sourceSchemaVersion != 42 && manifest.sourceSchemaVersion != 43 && manifest.sourceSchemaVersion != 44 && manifest.sourceSchemaVersion != 45 && manifest.sourceSchemaVersion != 46 && manifest.sourceSchemaVersion != 47 && manifest.sourceSchemaVersion != 48 && manifest.sourceSchemaVersion != 49 && manifest.sourceSchemaVersion != 50 && manifest.sourceSchemaVersion != 51 && manifest.sourceSchemaVersion != 52 && manifest.sourceSchemaVersion != 53 && manifest.sourceSchemaVersion != 54)
             return failure(u"CAPTURE_SOURCE_SCHEMA_UNSUPPORTED");
         report(manifest, manifest.sourceSchemaVersion); return 0;
     }

@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QThread>
+#include <QDebug>
 
 namespace powercommscada::app {
 
@@ -82,6 +83,7 @@ bool ForwardPublicationDispatch::sendPrepare(
     if (!workflow->begin(authorized.publication, *session->welcome(),
                          authorized.authorization, &request))
         return false;
+    m_reauthorizationTimeoutMs = authorized.publication.runtimeBundle ? 120000 : 30000;
     m_session = session;
     m_workflow = std::move(workflow);
     connect(session, &ForwardTlsSession::configResultReceived,
@@ -109,17 +111,26 @@ bool ForwardPublicationDispatch::sendActivate(
         || state() != ForwardPublicationState::AwaitingReauthorization
         || !trustedReservation(authorized, reservedTask,
                                PublicationTaskStatus::Activating))
+    {
+        qWarning() << "PUBLICATION_ACTIVATE_RESERVATION_REJECTED"
+                   << authorized.publication.publicationId
+                   << authorized.authorizationEvaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
         return false;
+    }
     ForwardConfigContext context;
     if (!m_workflow->reauthorizeAndActivate(
             authorized.publication, *m_session->welcome(),
             authorized.authorization, &context))
+    {
+        qWarning() << "PUBLICATION_ACTIVATE_REAUTHORIZATION_REJECTED" << authorized.publication.publicationId;
         return false;
+    }
     if (!m_session->sendActivate(context)) {
+        qWarning() << "PUBLICATION_ACTIVATE_SEND_REJECTED" << context.publicationId;
         m_session->revoke();
         return false;
     }
-    m_deadline.start(15000);
+    m_deadline.start(authorized.publication.runtimeBundle?120000:15000);
     emit stateChanged(state());
     return true;
 }
@@ -145,11 +156,13 @@ bool ForwardPublicationDispatch::recordCommitOutcome(bool committed)
 void ForwardPublicationDispatch::onResult(const ForwardConfigResult &result)
 {
     if (!m_workflow || !m_workflow->receive(result)) {
+        qWarning() << "PUBLICATION_RESULT_CONTEXT_REJECTED" << result.context.publicationId
+                   << int(result.phase) << result.errorCode;
         if (m_session) m_session->revoke();
         return;
     }
     if (state() == ForwardPublicationState::AwaitingReauthorization)
-        m_deadline.start(30000);
+        m_deadline.start(m_reauthorizationTimeoutMs);
     else
         m_deadline.stop();
     emit stateChanged(state());

@@ -12,7 +12,9 @@
 namespace PowerCommForwarder {
 
 // Owns one SQLite writer thread. Enqueue acceptance is not a durability receipt;
-// eventStored is emitted only after the event and its sequence commit together.
+// Adjacent writes share transactions of at most 32 events. Reads, ACKs, recovery
+// cursors and shutdown flush preceding writes as FIFO fences. eventStored is
+// emitted only after the events and their sequences commit together.
 class DurableEventQueue final : public QObject
 {
     Q_OBJECT

@@ -20,6 +20,9 @@ struct State {
     identity::IssuedSession session;
     project::RuntimeCatalogSnapshot snapshot;
     bool revokeDuringRead = false;
+    bool partitioned = false;
+    bool changePartitionPage = false;
+    int pageReads = 0;
     bool changed = false;
     bool budget = false;
     bool revokeDependencyDuringVerify = false;
@@ -65,6 +68,19 @@ public:
             {persistence::DbErrorCode::CapacityExceeded, {}, {}, false});
         if (m_state->revokeDuringRead) m_state->auth.bindings.clear();
         return okay(m_state->snapshot);
+    }
+    persistence::DbResult<std::optional<project::RuntimeCatalogSnapshot>> partitionPage(QStringView, QStringView after, QStringView = {}, QStringView = {}) override {
+        using R=persistence::DbResult<std::optional<project::RuntimeCatalogSnapshot>>;
+        QMutexLocker lock(&m_state->mutex);
+        if(!m_state->partitioned)return R::success(std::nullopt);
+        ++m_state->pageReads;
+        auto result=m_state->snapshot;result.points.clear();
+        for(const auto &point:m_state->snapshot.points)if(point.pointId>after){result.points.append(point);break;}
+        if(!result.points.isEmpty()&&result.points.last().pointId!=m_state->snapshot.points.last().pointId)
+            result.nextAfterPointId=result.points.last().pointId;
+        if(m_state->changePartitionPage&&!after.isEmpty())++result.project.rowVersion;
+        if(m_state->revokeDuringRead)m_state->auth.bindings.clear();
+        return R::success(result);
     }
     persistence::DbResult<void> verifyBaseline(const project::Project &) override {
         if(m_state->revokeDependencyDuringVerify){QMutexLocker lock(&m_state->mutex);m_state->auth.bindings={grant("history.read",identity::ScopeType::Point,"point-2")};}
@@ -116,6 +132,7 @@ private slots:
     void equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory();
     void pointScopeProjectDiscoveryAndNoScopeUnion();
     void historyOnlyArchivedUnknownPoint();
+    void partitionPagesFilterBeforePaginationAndRejectChangedBaseline();
     void completePaginationAndExactLookup();
     void pointKindFiltersAuthorizedRowsBeforePagination();
     void changedBaselineAndRevocation();
@@ -259,6 +276,21 @@ void RuntimeCatalogHttpTest::historyOnlyArchivedUnknownPoint()
     QCOMPARE(row["sourceStatus"].toString(), QStringLiteral("archived")); QCOMPARE(row["historySources"].toArray(), QJsonArray{QStringLiteral("events")});
     result = api.projects(request(*state, QStringLiteral("purpose=history"))); result.waitForFinished(); QCOMPARE(result.result().status, 200);
     QCOMPARE(json(result.result())["projects"].toArray().size(), 1); api.stop(); auth.stop();
+}
+void RuntimeCatalogHttpTest::partitionPagesFilterBeforePaginationAndRejectChangedBaseline()
+{
+    auto state=initial();state->partitioned=true;
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    auto result=api.points(request(*state,"purpose=realtime&projectId=project-1&limit=1"));result.waitForFinished();
+    QCOMPARE(result.result().status,200);QCOMPARE(json(result.result())["points"].toArray().size(),1);
+    QCOMPARE(json(result.result())["points"].toArray()[0].toObject()["pointId"].toString(),QString("point-2"));
+    QCOMPARE(state->snapshotReads.load(),0);QVERIFY(state->pageReads>=2);
+    state->changePartitionPage=true;
+    result=api.points(request(*state,"purpose=realtime&projectId=project-1"));result.waitForFinished();QCOMPARE(result.result().status,409);
+    state->changePartitionPage=false;state->revokeDuringRead=true;
+    result=api.points(request(*state,"purpose=realtime&projectId=project-1"));result.waitForFinished();QCOMPARE(result.result().status,403);
+    QVERIFY(!result.result().body.contains("point-2"));api.stop();auth.stop();
 }
 void RuntimeCatalogHttpTest::completePaginationAndExactLookup()
 {

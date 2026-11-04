@@ -72,6 +72,8 @@ struct AppConfig
         bool enabled = false;
         QString listenAddress = QStringLiteral("127.0.0.1");
         quint16 port = 9443;
+        bool partitionedPublication = false;
+        QString nodeTrustMode = QStringLiteral("static_v1");
         QString serverCertificatePath;
         QString serverPrivateKeyPath;
         QString caCertificatePath;

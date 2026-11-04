@@ -43,6 +43,7 @@ public:
         const QHash<QString, PowerComm::App::PointStoreEvent> &latest, QString *error = nullptr);
     void expire(qint64 monotonicMs);
     PartitionSenderStatus status() const;
+    QJsonArray unsettledPartitions() const;
     void clear();
 private:
     enum class Phase { Snapshot, SendingSnapshot, SnapshotAck, Catchup, BarrierAck, Live, Resync };
@@ -75,7 +76,8 @@ private:
     QHash<QString, Entry> m_entries;
     QHash<quint64, QString> m_tickets;
     QStringList m_order;
-    qsizetype m_round = 0, m_wireBytes = 0;
+    qsizetype m_round = 0, m_recoveryRound = 0, m_wireBytes = 0;
+    bool m_preferRecovery = true;
     bool m_active = false;
 };
 }

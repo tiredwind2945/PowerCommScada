@@ -103,7 +103,7 @@ private:
 class ForwardingBackend final : public app::IForwardingHttpBackend
 {
 public:
-    persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView revision) override
+    persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &) override
     {
         QMutexLocker lock(&m_state->mutex);
         if(revision!=m_state->draft.revisionId)return error<project::DraftRuntimeModelSource>(persistence::DbErrorCode::NotFound);

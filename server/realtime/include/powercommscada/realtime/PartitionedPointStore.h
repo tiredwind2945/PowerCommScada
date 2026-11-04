@@ -103,11 +103,16 @@ public:
     // node identity and authority; this does not assert a common sample time.
     PartitionReadinessProof captureReadiness() const;
     bool validateReadiness(const PartitionReadinessProof &) const;
+    // A published session may regain readiness after a newer partition incarnation
+    // has completed its authenticated snapshot and synchronization barrier. This
+    // never accepts another session, plan, or an unready/stale partition.
+    bool validateSessionReadiness(const PartitionReadinessProof &) const;
     QByteArray planDigest() const { return m_digest; }
     QString projectId() const { return m_plan.projectId; }
     QString nodeId() const { return m_plan.nodeId; }
     QString revisionId() const { return m_plan.revisionId; }
 private:
+    bool validateReadiness(const PartitionReadinessProof &, bool allowResynchronized) const;
     struct Entry {
         mutable QMutex mutex;
         PowerComm::ForwardWire::RuntimePartition definition;

@@ -106,7 +106,8 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
     const project::PublicationTask &task, QString rawSessionToken, bool reconcile,bool deferCommit)
 {
     if (QThread::currentThread() != thread() || m_stopped
-        || !project::validatePublicationTask(task) || rawSessionToken.isEmpty())
+        || !project::validatePublicationTask(task) || rawSessionToken.isEmpty()
+        || (task.artifactFormat==u"bundle_v1"&&!deferCommit))
         return PublicationDispatchStartResult::Unavailable;
     if (task.status != (reconcile ? project::PublicationTaskStatus::ActualUnknown
                                  : project::PublicationTaskStatus::PendingAuthorization))

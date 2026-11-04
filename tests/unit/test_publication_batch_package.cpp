@@ -19,6 +19,14 @@ QJsonObject operation(const PublicationBatch &b){return {{"batchId",b.batchId},{
 class PublicationBatchPackageTest:public QObject{
  Q_OBJECT
 private slots:
+ void partitionVectorArchiveKeepsEveryPartition(){
+  const auto b=batch();auto n=member(b,0);n["artifactFormat"]="bundle_v1";n["inputCount"]="100000";
+  QJsonArray parts;for(int i=0;i<80;++i)parts.append(QJsonArray{QString("partition-%1").arg(i,3,10,QChar('0')),"1","stream","snapshot","1","1250"});
+  QJsonObject p{{"kind","partitionVector"},{"projectId",b.projectId},{"nodeId",b.nodes[0].task.nodeId},{"configRevision",b.revisionId},{"publicationId",b.nodes[0].task.publicationId},{"modelSha256",QString::fromLatin1(b.nodes[0].task.modelSha256)},{"instanceId","instance"},{"sessionEpoch","1"},{"observedAt",b.createdAtUtc.toString(Qt::ISODateWithMs)},{"committed",true},{"inputCount","100000"},{"planSha256",QString(64,'a')},{"partitions",parts}};
+  n["readyProof"]=p;const auto bytes=PublicationBatchPackageCodec::encode(u"node",n);QVERIFY(!bytes.isEmpty());std::optional<QJsonObject> decoded;
+  QVERIFY(PublicationBatchPackageCodec::decode(u"node",bytes,ProjectPackageImportMode::BackupRestore,&decoded));QCOMPARE(*decoded,n);
+  parts.removeLast();p["partitions"]=parts;n["readyProof"]=p;QVERIFY(PublicationBatchPackageCodec::encode(u"node",n).isEmpty());
+ }
  void threeNonemptyKindsRoundTripAndCloneDropsExecution(){
   const auto b=batch();QVERIFY(validatePublicationBatch(b));
   for(const auto &entry:{qMakePair(QStringLiteral("batch"),header(b)),qMakePair(QStringLiteral("node"),member(b,0)),qMakePair(QStringLiteral("operation"),operation(b))}){

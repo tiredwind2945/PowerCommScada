@@ -10,6 +10,14 @@ public:
     static bool decode(QByteArrayView, ProjectPackageImportMode, const ReferenceRewriteMap &,
         equipment::PointAssignmentRecord *, QString *error = nullptr);
 };
+// A bounded archive segment; it never represents a complete live assignment set.
+struct PointAssignmentSegment { equipment::PointAssignmentRecord record; int index=0,totalCount=0; };
+class PointAssignmentSegmentPackageCodec final {
+public:
+    static QByteArray encode(const PointAssignmentSegment &, PackageCoverage = PackageCoverage::FullProject);
+    static bool decode(QByteArrayView, ProjectPackageImportMode, const ReferenceRewriteMap &,
+        PointAssignmentSegment *, QString *error = nullptr);
+};
 /// Current trust and publication receipts are historical backup facts only.
 /// Decoding never authorizes or installs them into a live deployment.
 struct EquipmentScopeSecurityArchive { QString kind, projectId; QJsonObject record; };

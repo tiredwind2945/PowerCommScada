@@ -60,6 +60,7 @@ class MySqlForwardingTest final : public QObject
 private slots:
     void initTestCase();
     void atomicCasAuditReplayAndUnknownCommit();
+    void rangedOutputReferencesAndPagedSources();
     void sourceOwnershipAndDraftMutationProtection();
     void publishedIsolationInheritanceAndBoundedPointBatches();
     void corruptConfigurationCannotBypassArtifactAndPublicationGates();
@@ -146,6 +147,32 @@ QJsonObject MySqlForwardingTest::configuration(bool enabled) const
         mappings.append(mapping(QStringLiteral("map-%1").arg(i), m_points[i].pointId, int(i + 1000), enabled));
     return {{"schemaVersion", 1}, {"projectId", m_project}, {"destinations", QJsonArray{destination(m_node, enabled)}}, {"mappings", mappings}};
 }
+void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
+{
+    QVERIFY2(createBase("ranges",3),qPrintable(m_failure));
+    project::DraftSourcePageRequest page;page.limit=2;page.nodeId=m_node;
+    auto first=m_revisions->loadDraftSourcePage(m_revision,page);
+    QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));
+    QCOMPARE(first.value().points.size(),2);QCOMPARE(first.value().channels.size(),1);
+    page.afterPointId=first.value().points.last().pointId;page.search=QStringLiteral("状态点2");
+    auto tail=m_revisions->loadDraftSourcePage(m_revision,page);QVERIFY(tail);
+    QCOMPARE(tail.value().points.size(),1);QCOMPARE(tail.value().points[0].pointId,m_points[2].pointId);
+    page.search="%";QVERIFY(m_revisions->loadDraftSourcePage(m_revision,page).value().points.isEmpty());
+    page.search.clear();page.nodeId="other-node";QVERIFY(m_revisions->loadDraftSourcePage(m_revision,page).value().points.isEmpty());
+    auto json=configuration();json["schemaVersion"]=2;json["mappings"]=QJsonArray{};
+    json["iec104Ranges"]=QJsonArray{QJsonObject{{"rangeId","range"},{"destinationId","dispatch"},
+        {"sourceChannelId",m_channel.channelId},{"sourceTypeId",1},{"firstInputIoa",100},{"lastInputIoa",102},
+        {"firstOutputIoa",1000},{"outputTypeId",1},{"enabled",true}}};
+    auto saved=m_repository->saveDraft(record(json),0,m_revisionVersion,u"range-save",u"engineer",[]{return true;});
+    QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value().revisionRowVersion;
+    auto duplicate=m_points[0];duplicate.pointId="new-colliding-point";duplicate.iec104Inputs[0].bindingId="new-binding";
+    auto inserted=m_pointRepository->createInDraft(duplicate,m_revisionVersion);
+    QVERIFY(!inserted);QCOMPARE(inserted.error().diagnosticCode,QStringLiteral("FORWARDING_RANGE_DUPLICATE_SOURCE"));
+    auto changed=m_points[0];changed.iec104Inputs[0].ioa=200;
+    QVERIFY(!m_pointRepository->updateInDraft(changed,m_revisionVersion,changed.rowVersion));
+    QCOMPARE(m_revisions->findById(m_revision).value()->rowVersion,m_revisionVersion);
+}
+
 void MySqlForwardingTest::atomicCasAuditReplayAndUnknownCommit()
 {
     QVERIFY2(createBase("atomic"), qPrintable(m_failure));
@@ -412,9 +439,11 @@ void MySqlForwardingTest::corruptConfigurationCannotBypassArtifactAndPublication
     destination["name"] = "版本变更后的出口"; destinations[0] = destination; edited["destinations"] = destinations;
     saved = m_repository->saveDraft(record(edited), 1, m_revisionVersion, u"gates-next-version", u"engineer"); QVERIFY(saved); ++m_revisionVersion;
     const auto staleArtifact = artifacts.value()->saveFromDraft(model.value(), 1);
-    QVERIFY(!staleArtifact); QCOMPARE(staleArtifact.error().diagnosticCode, QStringLiteral("NODE_ARTIFACT_SOURCE_CONFLICT"));
+    QVERIFY(!staleArtifact); QCOMPARE(staleArtifact.error().diagnosticCode,
+        QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED/forwarding-valid-task"));
     const auto staleTask = tasks.value()->createPending(u"forwarding-stale-task", artifact.value(), u"engineer", {}, true);
-    QVERIFY(!staleTask); QCOMPARE(staleTask.error().diagnosticCode, QStringLiteral("PUBLICATION_TASK_SOURCE_CONFLICT"));
+    // The unresolved activation fence is stronger than the later source check.
+    QVERIFY(!staleTask); QCOMPARE(staleTask.error().diagnosticCode, QStringLiteral("PUBLICATION_UNSETTLED_TASK/forwarding-valid-task"));
 }
 QTEST_GUILESS_MAIN(MySqlForwardingTest)
 #include "test_mysql_forwarding.moc"

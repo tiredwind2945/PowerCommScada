@@ -4,6 +4,7 @@
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 #include <QJsonDocument>
 #include <QTest>
+#include <QElapsedTimer>
 
 using namespace powercommscada;
 namespace {
@@ -48,6 +49,7 @@ QJsonObject analog(QJsonObject event,double value) {event["value"]=QJsonObject{{
 class TestAlarmEventRecovery:public QObject {
     Q_OBJECT
 private slots:
+    void eightyRulesPreservePagedTransitionsAndRejectChangedCatalog();
     void compoundReplayUsesOriginalCondition();
     void heartbeatReplayReportsCoverageGap();
     void isolatedNormalAbnormalNormalAndStableIdentity();
@@ -68,6 +70,31 @@ private slots:
     void backupRoundTripRetainsEvidenceButImportDropsExecutionRecords();
     void backupConsumerPositionAlwaysResetsToRawInputStart();
 };
+void TestAlarmEventRecovery::eightyRulesPreservePagedTransitionsAndRejectChangedCatalog() {
+    QVector<alarm::AlarmRule> rules; QJsonArray baseline, changes;
+    const auto eventAt=[](quint64 seq,int index,bool value) {
+        auto event=input(seq,value,100+qint64(seq));
+        for(const auto key:{"pointId","bindingId","channelId"})
+            event[key]=QString::fromLatin1(key)+QString::number(index);
+        return event;
+    };
+    for(int i=0;i<80;++i){auto r=rule();r.ruleId="rule-"+QString::number(i);
+        r.pointId="pointId"+QString::number(i);r.bindingId="bindingId"+QString::number(i);r.channelId="channelId"+QString::number(i);
+        rules.append(r);baseline.append(eventAt(i+1,i,false));}
+    for(int i=0;i<100;++i)changes.append(eventAt(81+i,i%80,i<80));
+    QElapsedTimer elapsed;elapsed.start();
+    const auto initial=alarm::AlarmEventRecovery::prepare(page(baseline),catalog(rules),{500,0});QVERIFY(initial);
+    const auto replay=nextPage(initial.value(),changes);
+    const auto result=alarm::AlarmEventRecovery::prepare(replay,catalog(rules),{500,0});QVERIFY(result);
+    qInfo("80-rule baseline plus 100 changes: %lld ms",qlonglong(elapsed.elapsed()));
+    QCOMPARE(result.value().nextSequence,quint64(181));
+    const auto events=transitions(result.value());QCOMPARE(events.size(),100);
+    for(int i=0;i<100;++i){QCOMPARE(events[i].sequence,quint64(81+i));
+        QCOMPARE(events[i].ruleId,rules[i%80].ruleId);
+        QCOMPARE(events[i].transition,i<80?alarm::AlarmTransitionKind::Activated:alarm::AlarmTransitionKind::Recovered);}
+    rules.last().booleanValue=false;
+    QVERIFY(!alarm::AlarmEventRecovery::prepare(replay,catalog(rules),{500,0}));
+}
 void TestAlarmEventRecovery::isolatedNormalAbnormalNormalAndStableIdentity() {
     const auto original=page({input(1,false),input(2,true,101),input(3,false,102)});
     const auto result=alarm::AlarmEventRecovery::prepare(original,catalog(),{500,100});QVERIFY(result);

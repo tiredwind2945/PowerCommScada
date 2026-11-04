@@ -1,9 +1,18 @@
 // Test-only stack: real SCADA composition/MySQL, an independent Forward process,
-// and one loopback IEC104 simulator. No business records are seeded by this fixture.
+// and loopback IEC104 simulators. Only the explicit partition capacity mode seeds a draft.
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/integration/forward/EventBatch.h"
+#include "powercommscada/integration/forward/EventHistorySampleCodec.h"
+#include "powercommscada/alarm/AlarmRuntimeRecord.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
+#include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h"
+#include "powercommscada/identity/ForwardNodeTrust.h"
+#include <vector>
 #include <powercomm/iec104/iec104server.h>
 #include <powercomm/app/protocol/udppayloadcodec.h>
 #include <QCoreApplication>
@@ -27,6 +36,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QEventLoop>
 #include <QElapsedTimer>
 #include <QSet>
 #include <QUdpSocket>
@@ -51,8 +61,16 @@ QProcessEnvironment productEnvironment()
 
 quint16 unusedPort()
 {
-    QTcpServer probe;
-    return probe.listen(QHostAddress::LocalHost, 0) ? probe.serverPort() : 0;
+    // Product listeners start after the simulators. Do not hand a simulator
+    // the same ephemeral port already selected for HTTP or Forward TLS.
+    static QSet<quint16> selected;
+    for (int attempt = 0; attempt < 128; ++attempt) {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHost, 0)) return 0;
+        const auto port = probe.serverPort();
+        if (!selected.contains(port)) { selected.insert(port); return port; }
+    }
+    return 0;
 }
 
 bool certificate(const QString &directory, const QString &name)
@@ -168,6 +186,10 @@ QJsonObject localObservationStatus(const QString &dataDirectory,bool inventory)
 }
 } // namespace
 
+#include "partition_browser_fixture.inc"
+#include "powercommscada/history/HistorySample.h"
+#include "partition_history_fixture.inc"
+
 int main(int argc, char **argv)
 {
     QCoreApplication eventLoop(argc, argv);
@@ -237,6 +259,7 @@ int main(int argc, char **argv)
         }
     }
 
+    const bool partitionBrowser=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_BROWSER")==1;
     const bool calculationsEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CALCULATIONS")==1;
     const bool auxiliaryMixed=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_AUX_MIXED")==1;
     if(auxiliaryMixed&&(calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_RTDB_POINTS")!=4096)){
@@ -336,6 +359,7 @@ int main(int argc, char **argv)
         startup.insert("patrolUdpSimulation", simulation);
     }
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
+    if(partitionBrowser){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -362,7 +386,7 @@ int main(int argc, char **argv)
         }
         return scada.exitStatus() == QProcess::NormalExit && scada.exitCode() == 0;
     };
-    if (!startScada()) return 1;
+    if (!startScada()) {qCritical()<<"SCADA start failed"<<scada.errorString();return 1;}
     PowerComm::Iec104::Iec104Server device;
     QJsonArray commandFrames;
     if(config.protocolControlEnabled){
@@ -381,6 +405,51 @@ int main(int argc, char **argv)
     PowerComm::Iec104::Iec104Server secondaryDevice;
     const quint16 secondaryDevicePort=secondaryEnabled?unusedPort():0;
     if(secondaryEnabled){if(!secondaryDevicePort)return 1;secondaryDevice.start("127.0.0.1",secondaryDevicePort,1);}
+    if(partitionBrowser)qInfo()<<"Partition fixture starting sources";
+    std::vector<std::unique_ptr<PowerComm::Iec104::Iec104Server>> partitionDevices;
+    QVector<quint16> partitionPorts; int partitionGi=0,partitionGiPoints=0,partitionGiFailures=0;
+    const bool partitionHistory=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_HISTORY")==1;
+    const bool partitionJoint=qEnvironmentVariableIntValue("POWERCOMMSCADA_PARTITION_JOINT")==1;
+    if(partitionBrowser)for(int channel=0;channel<80;++channel){
+        auto source=std::make_unique<PowerComm::Iec104::Iec104Server>();
+        for(int i=channel;i<100000;i+=80) {
+            if(partitionHistory && i>=99920)source->setPointValue(i/80+1,2,false,10.0f+channel);
+            else source->setPointValue(i/80+1,1,i%2==0,0);
+        }
+        QObject::connect(source.get(),&PowerComm::Iec104::Iec104Server::interrogationEvent,&eventLoop,[&](const PowerComm::Iec104::ServerInterrogationEvent &event){
+            using Stage=PowerComm::Iec104::InterrogationStage;
+            if(event.stage==Stage::Submitted){++partitionGi;partitionGiPoints+=event.pointCount;}
+            if(event.stage==Stage::Rejected||event.stage==Stage::TimedOut||event.stage==Stage::Aborted)++partitionGiFailures;
+        });
+        const auto port=unusedPort();if(!port)return 1;source->start("127.0.0.1",port,1);
+        if(partitionJoint){PowerComm::Iec104::DataUpdate u;u.ioa=1;u.typeId=30;u.value=channel%2==0;
+            const auto now=QDateTime::currentDateTimeUtc();u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
+            if(!source->requestPointUpdate(u))return 1;}
+        partitionPorts.append(port);partitionDevices.push_back(std::move(source));
+    }
+    if(partitionBrowser)qInfo()<<"Partition fixture sources created";
+    QTimer jointTimer; jointTimer.setInterval(1000); jointTimer.setTimerType(Qt::PreciseTimer);
+    quint64 jointCycles=0,jointOffered=0,jointAccepted=0,jointCompleted=0,jointErrors=0,jointChanges=0;
+    QSet<int> jointExcluded; QHash<int,bool> jointValues; QHash<int,QSet<quint64>> jointPending;
+    QDateTime jointStarted;
+    QByteArray jointDigest(32, char(0));
+    for(int c=0;partitionJoint&&c<80;++c)QObject::connect(partitionDevices[c].get(),&PowerComm::Iec104::Iec104Server::pointUpdateFinished,&eventLoop,
+        [&,c](quint64 requestId,const PowerComm::Error &error){
+            if(!jointPending[c].remove(requestId))return;
+            if(!error)++jointCompleted;else ++jointErrors;
+        });
+    QObject::connect(&jointTimer,&QTimer::timeout,&eventLoop,[&]{
+        const auto now=QDateTime::currentDateTimeUtc();
+        for(int c=0;c<80;++c){if(jointExcluded.contains(c))continue;
+            if(jointPending[c].size()>=4){++jointErrors;jointTimer.stop();return;}
+            const bool value=(jointCycles+c)%2==0;PowerComm::Iec104::DataUpdate u;u.ioa=1;u.typeId=30;u.value=value;
+            u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
+            ++jointOffered;const auto id=partitionDevices[c]->requestPointUpdate(u);
+            if(id){++jointAccepted;jointDigestAccumulate(jointDigest,c,now.toMSecsSinceEpoch(),value);jointPending[c].insert(id);if(jointValues.value(c,c%2!=0)!=value)++jointChanges;jointValues[c]=value;}
+            else ++jointErrors;
+        }++jointCycles;
+    });
+
     QProcess forward;
     forward.setProcessEnvironment(productEnvironment());
     // Forward output stays out of the JSON control channel.
@@ -613,6 +682,51 @@ int main(int argc, char **argv)
         const auto input = QJsonDocument::fromJson(request.body()).object();
         const QString action = input.value("action").toString();
         if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if(partitionJoint&&action.startsWith("partition-joint-")) {
+            if(action=="partition-joint-start"){if(jointTimer.isActive())return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);if(!jointStarted.isValid())jointStarted=QDateTime::currentDateTimeUtc();jointTimer.start();}
+            else if(action=="partition-joint-pause")jointTimer.stop();
+            else if(action=="partition-joint-source-pause")jointExcluded.insert(0);
+            else if(action=="partition-joint-source-stop"){jointExcluded.insert(0);partitionDevices[0]->stop();}
+            else if(action=="partition-joint-source-start"){partitionDevices[0]->start("127.0.0.1",partitionPorts[0],1);}
+            else if(action=="partition-joint-source-resume")jointExcluded.remove(0);
+            else if(action=="partition-joint-trust-disable"||action=="partition-joint-trust-enable"){
+                return QHttpServerResponse(QJsonObject{{"updated",setPartitionBrowserTrustEnabled(connection,password,action.endsWith("enable"))}});
+            }
+            else if(action=="partition-joint-inventory")return QHttpServerResponse(partitionJointInventory(connection,password,input.value("verify").toBool()?jointStarted.toMSecsSinceEpoch():0));
+            else if(action!="partition-joint-status")return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            int pending=0;for(const auto &set:jointPending)pending+=set.size();
+            return QHttpServerResponse(QJsonObject{{"active",jointTimer.isActive()},{"cycles",double(jointCycles)},{"offered",double(jointOffered)},
+                {"accepted",double(jointAccepted)},{"completed",double(jointCompleted)},{"errors",double(jointErrors)},{"changes",double(jointChanges)},{"pending",pending},
+                {"sourcePending",jointPending.value(0).size()},{"sourceDigest",QString::fromLatin1(jointDigest.toHex())},{"started",jointStarted.toString(Qt::ISODateWithMs)},{"forward",processResources(forward.processId())},{"scada",processResources(scada.processId())}});
+        }
+        if(partitionHistory&&action=="partition-history-setup") {
+            QJsonArray ports;for(auto port:partitionPorts)ports.append(int(port));
+            return QHttpServerResponse(QJsonObject{{"registered",registerPartitionBrowserTrust(connection,password,registration.certificateSha256)},{"ports",ports}});
+        }
+        if(partitionHistory&&action=="partition-history-inventory")return QHttpServerResponse(partitionHistoryInventory(connection,password,input["verify"].toBool()));
+        if(partitionHistory&&action=="partition-history-update") {
+            const int first=input["first"].toInt(-1),count=input["count"].toInt(),step=input["step"].toInt();
+            if(first<0||count<1||count>200||first+count>100000||step<1||step>3)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            QVector<QPair<int,PowerComm::Iec104::DataUpdate>> updates;
+            for(int index=first;index<first+count;++index) {
+                PowerComm::Iec104::DataUpdate u;u.ioa=index/80+1;
+                if(partitionJoint&&index<80){u.typeId=30;u.value=index%2!=0;
+                    const auto now=QDateTime::currentDateTimeUtc();u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
+                } else if(index>=99920){u.typeId=13;u.value=10.0f+index%80+step;}
+                else {u.typeId=1;u.value=index%2!=0;}
+                updates.append({index%80,u});
+            }
+            const auto delivered=publishPartitionUpdates(partitionDevices,updates);
+            return QHttpServerResponse(delivered,delivered["completed"].toInt()==count
+                ?QHttpServerResponder::StatusCode::Ok:QHttpServerResponder::StatusCode::ServiceUnavailable);
+        }
+        if(partitionBrowser&&action=="partition-seed")return QHttpServerResponse(QJsonObject{{"seeded",seedPartitionBrowser(connection,password,partitionPorts,registration.certificateSha256)}});
+        if(partitionBrowser&&action=="partition-status")return QHttpServerResponse(QJsonObject{{"gi",partitionGi},{"points",partitionGiPoints},{"failures",partitionGiFailures}});
+        if(partitionBrowser&&action=="partition-update"){
+            const int index=input["index"].toInt(-1);if(index<0||index>=100000)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            partitionDevices[index%80]->setPointValue(index/80+1,1,input["value"].toBool(),0,0,true);
+            return QHttpServerResponse(QJsonObject{{"updated",true}});
+        }
         if (action.startsWith("capacity-")) {
             if(capacityPoints!=1000&&capacityPoints!=4096&&!(capacityPoints==288&&qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::Forbidden);
@@ -678,7 +792,7 @@ int main(int argc, char **argv)
             }
             if (!(secondaryEnabled&&input.value("device").toInt()==2?secondaryDevice:device).requestPointUpdate(update))
                 return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
-        } else if (action == "event-status") {
+        } else if (action == "event-status" || (partitionJoint && action == "event-watermark")) {
             const QString observerName=QStringLiteral("event-test-observer");
             QJsonObject result;
             {
@@ -687,11 +801,20 @@ int main(int argc, char **argv)
                 observer.setDatabaseName(connection.databaseName);
                 if (!observer.open(connection.username,password)) return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
                 QSqlQuery query(observer);
-                if (!query.exec("SELECT COUNT(*),COUNT(DISTINCT event_id) FROM event_inputs WHERE project_id='default-project' AND node_id='loop-node'") || !query.next())
-                    return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
-                result.insert("persisted",query.value(0).toInt());result.insert("unique",query.value(1).toInt());
-                if (query.exec("SELECT event_bytes FROM event_inputs WHERE project_id='default-project' ORDER BY sequence LIMIT 1") && query.next())
-                    result.insert("first",QJsonDocument::fromJson(query.value(0).toByteArray()).object());
+                if (action == "event-watermark") {
+                    // Periodic load sampling must not scan the growing inbox on
+                    // the simulator event loop. Final inventory still counts
+                    // and decodes actual rows independently of this watermark.
+                    if (!query.exec("SELECT COALESCE(SUM(next_sequence-1),0) FROM event_input_streams WHERE project_id='default-project' AND node_id='loop-node'") || !query.next())
+                        return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                    result.insert("persistedWatermark", query.value(0).toDouble());
+                } else {
+                    if (!query.exec("SELECT COUNT(*),COUNT(DISTINCT event_id) FROM event_inputs WHERE project_id='default-project' AND node_id='loop-node'") || !query.next())
+                        return QHttpServerResponse(QHttpServerResponder::StatusCode::ServiceUnavailable);
+                    result.insert("persisted",query.value(0).toInt());result.insert("unique",query.value(1).toInt());
+                    if (query.exec("SELECT event_bytes FROM event_inputs WHERE project_id='default-project' ORDER BY sequence LIMIT 1") && query.next())
+                        result.insert("first",QJsonDocument::fromJson(query.value(0).toByteArray()).object());
+                }
             }
             QSqlDatabase::removeDatabase(observerName);
             {
@@ -701,7 +824,7 @@ int main(int argc, char **argv)
             }
             QSqlDatabase::removeDatabase(observerName);
             return result;
-        } else if (action == "publication-commit-block" || action == "publication-commit-unblock") {
+        } else if (action == "publication-commit-block" || action == "publication-commit-unblock" || (partitionJoint&&(action=="history-write-block"||action=="history-write-unblock"))) {
             // Fault injection is confined to the empty disposable loop database.
             // MySQL binlog trigger restrictions require this fixture-only admin,
             // never a global privilege grant to the product's dedicated user.
@@ -734,7 +857,13 @@ int main(int argc, char **argv)
                         && QDir::cleanPath(q.value(1).toString()) == QDir::cleanPath(adminSocket);
                     if (!queried) recordError(q.lastError());
                     q.finish();
-                    if (sameDaemon) ok = q.exec("DROP TRIGGER IF EXISTS reject_publication_commit");
+                    const bool historyFault=action.startsWith("history-write-");
+                    if(sameDaemon)ok=q.exec(historyFault?"DROP TRIGGER IF EXISTS reject_joint_history":"DROP TRIGGER IF EXISTS reject_publication_commit");
+                    if(ok&&historyFault)ok=q.exec("DROP TRIGGER IF EXISTS reject_joint_soe_history");
+                    if(ok&&action=="history-write-block") {
+                        ok=q.exec("CREATE TRIGGER reject_joint_history BEFORE INSERT ON history_samples FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated history fault'")
+                            &&q.exec("CREATE TRIGGER reject_joint_soe_history BEFORE INSERT ON history_event_samples FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated SOE history fault'");
+                    }
                     if (ok && action == "publication-commit-block")
                         ok = q.exec("CREATE TRIGGER reject_publication_commit BEFORE UPDATE ON project_publication_tasks "
                             "FOR EACH ROW BEGIN IF NEW.task_status='completed' AND OLD.task_status='node_applied_pending_commit' "

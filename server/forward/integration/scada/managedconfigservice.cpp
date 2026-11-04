@@ -52,7 +52,9 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         invalidateCapture("POINT_SOURCE_INVALIDATED");
     });
     connect(&m_eventCollector, &SoeEventCollector::captureFailed,
-            this, [this] { invalidateCapture("SOE_CAPTURE_FAILED"); });
+            this, [this] { invalidateCapture("SOE_CAPTURE_FAILED");
+                if(m_activePlan){m_actualUnknown=true;m_pointSource.detach();(void)m_host.stop();}
+            });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
             this, [this](const PowerComm::App::AppError &error) {
         if (!isPendingOutputSnapshot(error)){
@@ -68,7 +70,8 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
     connect(&m_observationTimer,&QTimer::timeout,this,[this]{if(!m_observationClock.isValid()||!m_observationQueue)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos()))invalidateCapture("CLOCK_FENCE_UNAVAILABLE");});
     connect(m_host.runtime().channelManager(),&PowerComm::App::ChannelManager::channelStateChanged,this,[this](const PowerComm::App::ChannelStateSnapshot &){if(!m_observationMonoEnabled||!m_observationClock.isValid()||!m_observationQueue||m_pointSource.bindings().size()>128)return;const auto proof=observationFence();if(proof.isEmpty()||!m_observationQueue->fence(proof,m_pointSource.lastStoreSequence(),observationMonotonicNanos(),true))invalidateCapture("SOURCE_FENCE_UNAVAILABLE");},Qt::DirectConnection);
     m_activationDeadline.setSingleShot(true);
-    m_activationDeadline.setInterval(qMax(1, activationTimeoutMs));
+    m_legacyActivationTimeoutMs=qMax(1,activationTimeoutMs);
+    m_activationDeadline.setInterval(m_legacyActivationTimeoutMs);
     connect(&m_activationDeadline, &QTimer::timeout, this, [this] {
         if (m_restoring) {
             m_restoring = false;
@@ -78,10 +81,12 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
             emit restored(false);
             return;
         }
-        if (m_activating) activationFailed();
+        if (m_activating) {qWarning()<<"BUNDLE_ACTIVATION_DEADLINE"<<int(m_transition)<<m_bundleCommitPending;activationFailed();}
     });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::stateChanged,
-            this, [this](ProjectRuntimeState state, const PowerComm::App::AppError &) {
+            this, [this](ProjectRuntimeState state, const PowerComm::App::AppError &stateError) {
+        if(state==ProjectRuntimeState::Starting)indexPendingOutputs();
+        if(m_activating && m_preparedBundle)qInfo()<<"BUNDLE_RUNTIME_STATE"<<int(state)<<int(stateError.code)<<stateError.message;
         if (state == ProjectRuntimeState::Stopped || state == ProjectRuntimeState::Error)
             invalidateCapture();
         if (m_restoring) {
@@ -137,8 +142,10 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                         bool committed=false;
                         try {
                             RuntimeBundleStore store(snapshots.bundleDirectory());
-                            committed=store.commit(context.publicationId,context.modelSha256,generation)
+                            QString commitError;QElapsedTimer timing;timing.start();
+                            committed=store.commit(context.publicationId,context.modelSha256,generation,&commitError)
                                 && snapshots.saveBundle(context,generation+1);
+                            qInfo()<<"BUNDLE_COMMIT_RESULT"<<committed<<commitError<<timing.elapsed();
                         } catch (...) { committed=false; }
                         QMetaObject::invokeMethod(this,[this,committed,generation] {
                             if (!m_bundleCommitPending || !m_activating) return;
@@ -223,25 +230,29 @@ bool ManagedConfigService::isPendingOutputSnapshot(const PowerComm::App::AppErro
     const auto pointId = pointValue.toString();
     if (channelId.isEmpty() || bindingId.isEmpty() || pointId.isEmpty()
         || m_pointSource.bindings().contains(pointId)) return false;
-    auto &runtime = m_host.runtime();
-    const auto &model = runtime.project();
-    if (runtime.pointStore()->value(PointId{pointId})
-        || std::any_of(model.bindings.cbegin(), model.bindings.cend(),
-            [&](const PointBinding &binding) {
-                return binding.pointId.value == pointId && binding.mode == BindingMode::DataInput;
-            })) return false;
-    const auto binding = std::find_if(model.bindings.cbegin(), model.bindings.cend(),
-        [&](const PointBinding &candidate) {
-            return candidate.enabled && candidate.mode == BindingMode::DataOutput
-                && candidate.id.value == bindingId && candidate.channelId.value == channelId
-                && candidate.pointId.value == pointId;
-        });
-    if (binding == model.bindings.cend()) return false;
-    return std::any_of(model.channels.cbegin(), model.channels.cend(),
-        [&](const ChannelDefinition &channel) {
-            return channel.enabled && channel.id.value == channelId
-                && (channel.role == ChannelRole::Server || channel.role == ChannelRole::Sender);
-        });
+    if (m_host.runtime().pointStore()->value(PointId{pointId})) return false;
+    const auto binding=m_pendingOutputBindings.constFind(bindingId);
+    return binding!=m_pendingOutputBindings.cend()
+        && binding->first==channelId && binding->second==pointId;
+}
+
+void ManagedConfigService::indexPendingOutputs()
+{
+    using namespace PowerComm::App;
+    // Rebuild before every start, including rollback/restore. Do not rescan the
+    // whole model for each missing initial output value during startup GI.
+    m_pendingOutputBindings.clear();
+    const auto &model=m_host.runtime().project();
+    QSet<QString> inputs,channels;
+    for(const auto &channel:model.channels)
+        if(channel.enabled&&(channel.role==ChannelRole::Server||channel.role==ChannelRole::Sender))
+            channels.insert(channel.id.value);
+    for(const auto &binding:model.bindings)
+        if(binding.mode==BindingMode::DataInput)inputs.insert(binding.pointId.value);
+    for(const auto &binding:model.bindings)
+        if(binding.enabled&&binding.mode==BindingMode::DataOutput
+            &&channels.contains(binding.channelId.value)&&!inputs.contains(binding.pointId.value))
+            m_pendingOutputBindings.insert(binding.id.value,{binding.channelId.value,binding.pointId.value});
 }
 
 bool ManagedConfigService::enableObservationMono(){
@@ -527,7 +538,7 @@ bool ManagedConfigService::activate(QByteArrayView payload,
     m_transition = Transition::StopCandidate;
     emit activationStarting();
     invalidateCapture();
-    m_activationDeadline.start();
+    m_activationDeadline.start((m_preparedBundle||m_committedBundle)?120000:m_legacyActivationTimeoutMs);
     m_pointSource.detach();
     m_eventCollector.detach();
     if (m_host.runtime().state() == ProjectRuntimeState::Empty
@@ -575,7 +586,7 @@ bool ManagedConfigService::restore(
         const auto root=m_snapshotStore.bundleDirectory();
         const auto node=expectedNodeId.toString();
         m_restoreRevision=snapshot.configRevision;m_restoreProjectId=snapshot.projectId;m_restoring=true;
-        m_activationDeadline.start();
+        m_activationDeadline.start(120000);
         m_bundleIo.start(QRunnable::create([this,result,root,snapshot,node,factory=std::move(factory)]() mutable {
             try {
                 result->saved=RuntimeBundleStore(root).committed(nullptr,&result->decoded);
@@ -594,7 +605,8 @@ bool ManagedConfigService::restore(
                 m_activePlan=result->decoded->plan;m_committedModel=std::move(result->decoded);
                 m_committedBundle=std::move(result->saved->bundle.manifest);m_bundleGeneration=result->saved->receipt.generation;
                 m_committed->context.modelSha256=snapshot.manifestSha256;
-                if (!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)) {
+                if (!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)
+                    || (m_eventQueue&&!m_eventCollector.attach(&m_host.runtime(),m_eventQueue,snapshot.projectId,snapshot.nodeId,snapshot.configRevision,true))) {
                     m_restoring=false;m_actualUnknown=true;m_activationDeadline.stop();emit restored(false);return;
                 }
                 const auto started=m_host.start();
@@ -630,7 +642,7 @@ bool ManagedConfigService::restore(
     m_restoreRevision = snapshot.configRevision;
     m_restoreProjectId = snapshot.projectId;
     m_restoring = true;
-    m_activationDeadline.start();
+    m_activationDeadline.start((m_preparedBundle||m_committedBundle)?120000:m_legacyActivationTimeoutMs);
     const auto started = m_host.start();
     if (!started && m_restoring) {
         m_restoring = false;
@@ -663,9 +675,14 @@ void ManagedConfigService::advanceActivation()
     m_activePlan.reset();
     if(bundle) {
         const auto &decoded=rollback?m_committedModel:m_preparedModel;
+        QElapsedTimer timing;timing.start();
         if(!request||!decoded||!m_host.loadRealtimeModel(*decoded,rollback?m_committedFactory:m_preparedFactory)) {activationFailed();return;}
+        qInfo()<<"BUNDLE_RUNTIME_LOADED_MS"<<timing.restart();
         m_activePlan=decoded->plan;
-        if(!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)||!m_host.start())activationFailed();
+        if(!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)
+            ||(m_eventQueue&&!m_eventCollector.attach(&m_host.runtime(),m_eventQueue,request->context.projectId,request->context.nodeId,request->context.configRevision,true))
+            ||!m_host.start())activationFailed();
+        qInfo()<<"BUNDLE_RUNTIME_START_SUBMITTED_MS"<<timing.elapsed();
         return;
     }
     if (!request || !m_host.load(request->projectModelJson,
@@ -679,6 +696,7 @@ void ManagedConfigService::advanceActivation()
 
 void ManagedConfigService::activationFailed()
 {
+    if(m_preparedBundle)qWarning()<<"BUNDLE_ACTIVATION_FAILED"<<int(m_transition)<<int(m_host.runtime().state())<<m_bundleCommitPending;
     if (!m_activating) return;
     if (m_bundleCommitPending) {
         // A worker may have committed the durable pointer even if its result
@@ -692,7 +710,7 @@ void ManagedConfigService::activationFailed()
     if (m_committed && m_transition != Transition::StopRollback
         && m_transition != Transition::StartRollback) {
         m_transition = Transition::StopRollback;
-        m_activationDeadline.start();
+        m_activationDeadline.start((m_preparedBundle||m_committedBundle)?120000:m_legacyActivationTimeoutMs);
         if (m_host.runtime().state() == ProjectRuntimeState::Stopped
             || m_host.runtime().state() == ProjectRuntimeState::Ready) {
             QTimer::singleShot(0, this, &ManagedConfigService::advanceActivation);

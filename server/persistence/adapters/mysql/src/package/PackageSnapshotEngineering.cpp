@@ -1,4 +1,5 @@
 #include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "PackageSnapshotPrivate.h"
@@ -109,6 +110,20 @@ void captureEngineering(Context &c) {
         equipment::EquipmentDirectoryRecord r;r.projectId=q.value(0).toString();r.revisionId=q.value(1).toString();r.rowVersion=number(q.value(2));r.directoryJson=q.value(3).toByteArray();
         c.write(EquipmentDirectoryPackageCodec::descriptor().participantId,EquipmentDirectoryPackageCodec::encode(r,PackageCoverage::FullBackup),r.projectId,true);
     });
+    QString baselineRevision=QStringLiteral(""),baselinePoint=QStringLiteral("");
+    for(;;) {
+        int count=0;
+        c.scanPrepared(QStringLiteral("SELECT r.project_id,b.revision_id,b.point_id,b.source_sha256,b.row_version,CASE WHEN OCTET_LENGTH(b.point_json)<=16384 THEN b.point_json END,CASE WHEN OCTET_LENGTH(b.origin_json)<=16384 THEN b.origin_json END FROM project_engineering_point_baselines b FORCE INDEX(PRIMARY) STRAIGHT_JOIN project_revisions r ON r.revision_id=b.revision_id WHERE b.revision_id>? OR (b.revision_id=? AND b.point_id>?) ORDER BY b.revision_id,b.point_id LIMIT 500"),
+            {baselineRevision,baselineRevision,baselinePoint},[&](QSqlQuery &q) {
+                EngineeringPointBaseline row{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),number(q.value(4)),
+                    QJsonDocument::fromJson(q.value(5).toByteArray()).object(),QJsonDocument::fromJson(q.value(6).toByteArray()).object()};
+                require(validateEngineeringPointBaseline(row)&&engineeringBaselineSourceKey(row.origin)==q.value(3).toByteArray());
+                c.write(EngineeringPointBaselinePackageCodec::descriptor().participantId,EngineeringPointBaselinePackageCodec::encode(row),row.projectId,true);
+                baselineRevision=row.revisionId;baselinePoint=row.pointId;++count;
+            });
+        if(count<500)break;
+    }
+
     c.scan(QStringLiteral("SELECT project_id,revision_id,operation_id,actor_user_id,request_sha256,content_sha256,saved_directory_row_version,saved_revision_row_version,created_at FROM project_equipment_operations ORDER BY project_id,operation_id"),[&](QSqlQuery &q){
         equipment::EquipmentOperationRecord r{q.value(0).toString(),q.value(1).toString(),q.value(2).toString(),q.value(3).toString(),binaryDigest(q.value(4)),binaryDigest(q.value(5)),number(q.value(6)),number(q.value(7)),utc(q.value(8))};
         c.write(EquipmentOperationPackageCodec::descriptor().participantId,EquipmentOperationPackageCodec::encode(r));

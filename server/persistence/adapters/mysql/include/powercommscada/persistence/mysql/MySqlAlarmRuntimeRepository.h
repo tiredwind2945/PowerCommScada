@@ -26,9 +26,15 @@ public:
     DbResult<void> replaceState(const alarm::AlarmRuntimeRecord &, quint64 expectedRowVersion,
         const std::optional<alarm::AlarmTransition> &) override;
     qsizetype maximumAtomicWrites() const override { return alarm::MaximumAlarmAtomicWrites; }
+    qsizetype maximumSequentialWrites() const override { return alarm::MaximumAlarmAtomicWrites; }
+    DbResult<void> replaceSequenceGuarded(const QVector<alarm::AlarmRuntimeWrite> &,
+        const std::function<bool()> & = {}) override;
     DbResult<void> replaceStatesGuarded(const QVector<alarm::AlarmRuntimeWrite> &,
         const std::function<bool()> & = {}) override;
 private:
+    DbResult<void> replaceStatesOnce(const QVector<alarm::AlarmRuntimeWrite> &, const std::function<bool()> &);
+    DbResult<void> replaceSequenceOnce(const QVector<alarm::AlarmRuntimeWrite> &, const std::function<bool()> &);
+    DbResult<void> lockPublishedRule(const alarm::AlarmRule &);
     DbResult<void> writeState(const alarm::AlarmRuntimeRecord &,quint64,
         const std::optional<alarm::AlarmTransition> &,const std::function<bool()> &,bool *replayed);
     class Impl;

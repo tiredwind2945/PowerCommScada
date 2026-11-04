@@ -30,7 +30,8 @@ createMySqlPublicationPreparationWorker(
     const AppConfig::IdentitySettings &settings,
     std::shared_ptr<const ISecretProvider> secrets,
     QSet<QString> startupProjectIds,
-    QString *error)
+    QString *error,
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> partitionBudget)
 {
     if (!settings.enabled || !secrets) {
         if (error) *error = QStringLiteral("发布准备需要已启用的身份服务和部署密钥提供器");
@@ -39,8 +40,17 @@ createMySqlPublicationPreparationWorker(
     project::PublicationPreparationPolicy policy;
     policy.maximumInFlightRequests = 16;
     policy.startupProjectIds = std::move(startupProjectIds);
+    policy.enableBundleTaskCreation = true;
+    policy.taskCreationBudget = std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(
+        PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+    if(partitionBudget){policy.taskCreationBudget=partitionBudget;policy.bundleBudget=partitionBudget;policy.enableBundleDispatch=true;}
     return std::make_unique<project::BoundedPublicationPreparationWorker>(
-        [settings, secrets = std::move(secrets)](QString *factoryError)
+        createMySqlPublicationTaskRepositoryFactory(settings,std::move(secrets)),policy);
+}
+project::PublicationTaskRepositoryFactory createMySqlPublicationTaskRepositoryFactory(
+    AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets)
+{
+    return [settings, secrets = std::move(secrets)](QString *factoryError)
             -> std::unique_ptr<project::IPublicationTaskRepository> {
             QString password;
             ScopedStringWipe passwordWipe(password);
@@ -71,7 +81,7 @@ createMySqlPublicationPreparationWorker(
                 return nullptr;
             }
             return repository.takeValue();
-        }, policy);
+        };
 }
 
 } // namespace powercommscada::app

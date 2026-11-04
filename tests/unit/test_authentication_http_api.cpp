@@ -2021,6 +2021,18 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
                  .value(QStringLiteral("artifactRowVersion")),
              QJsonValue(QStringLiteral("1")));
     QCOMPARE(writes->load(), 2);
+    // Bundle preparation is an explicit server-side operation. Adapters that
+    // do not implement it remain closed; client-provided model bytes cannot mix.
+    auto bundle=save;
+    auto bundleBody=QJsonDocument::fromJson(save.body).object();bundleBody.insert("artifactFormat","bundle_v1");
+    bundle.body=QJsonDocument(bundleBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(bundle)).status,503);
+    QCOMPARE(writes->load(),2);
+    bundleBody.insert("runtimeModelBase64","e30=");bundle.body=QJsonDocument(bundleBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(bundle)).status,400);
+    bundleBody.remove("runtimeModelBase64");bundleBody["artifactFormat"]="unknown";bundle.body=QJsonDocument(bundleBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.saveDraftArtifact(bundle)).status,400);
+    QCOMPARE(writes->load(),2);
     auto createDraft = request(QStringLiteral("POST"),
         QStringLiteral("/api/v1/draft-revisions"));
     createDraft.headers = save.headers;

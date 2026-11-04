@@ -19,3 +19,22 @@ ready是当前运行证明，非永久SQL成功标志。失联、授权/图变�
 当前批次 GET 在领域回执外附加 `runtimeReady:boolean,operationReceipt:false`；operations 返回冻结回执并附加 `operationReceipt:true`。每个 nodes 项含 nodeId/publicationId/artifactRowVersion/modelSha256/inputCount/derived/taskStatus/taskRowVersion/rowVersion/appliedProof/readyProof。proof缺失使用null，inputCount和版本用十进制字符串。sources返回 numeric schemaVersion:1、projectId/revisionId/projectRowVersion/revisionRowVersion与排序nodes；节点还含modelSha256/inputCount/derived。创建201，派发与核查接纳202，查询200；任何接纳均不代表运行Ready。
 
 schema43完整备份增加 `project.publicationBatches`、`project.publicationBatchNodes` 与 `project.publicationBatchOperations` 三项。归档包装 `schemaVersion:1,recordType:publicationBatchArchive,kind:batch|node|operation,executionEligible:false,record`；头记录冻结排序nodeIds，成员保留原任务的来源/工件版本、摘要、发起人及基线，操作保留原收据与实际操作者。导出使用同一RR快照，源目录双向核对精确成员、原task及冻结来源/工件证明，缺项、额外成员或不符拒绝。克隆/普通工程导入丢弃执行记录，完整备份也只产生归档证据，不恢复调度资格。
+
+## 分区工件增量（schema54）
+
+正式装配显式设置 `forwardIngress.partitionedPublication:true`，同时要求 `nodeTrustMode:database_v1` 和身份数据库。默认关闭；旧格式发布上限保持4096，不能靠声明分区格式放宽旧工件。分块输入支持实时历史策略及显式关闭；事件历史、告警、控制和输出仍拒绝，不自动忽略或删除已保存策略。
+
+批次请求仍为 numeric schemaVersion:1。含 `bundle_v1` 的领域回执采用 numeric schemaVersion:2，成员增加 `artifactFormat`（`legacy`/`bundle_v1`）；纯旧格式回执字节结构保持1。当前一次批次不混用两种工件格式。sources新增artifactFormat；分区成员输入总数1..100000，派生标志为false。全部节点共用512MiB工件核验准入预算，逐节点处理。服务端核对冻结清单、计划、每个块、唯一输入归属及完整安全安装计划，任务绑定清单摘要和计划摘要。分区工件只能通过聚合批次推进工程；单节点旧提交路径仍拒绝它。
+
+提交前，各节点分块Prepare/Activate保留原publicationId；数据库提交完成后任务为completed，批次为committed_waiting_ready。中心从已提交任务及不可变工件异步装配分区，未装载时拒绝新数据会话。摄入守卫仅允许当前已提交修订；它不开放用户读取。所有分区快照与同步屏障完成后，保存 `kind:partitionVector` 就绪证明，字段沿用projectId/nodeId/instanceId/sessionEpoch/configRevision/publicationId/modelSha256/committed/observedAt，增加inputCount、planSha256及partitions。每行固定为 `[partitionId,incarnation,streamId,snapshotId,nextSequence,pointCount]`，数字为规范十进制字符串，partitionId排序且唯一，非空分区数及各点数必须与已绑定清单精确一致。不得使用部分分区或历史会话证据置ready。
+
+持久回执不替代实时证明。最终读取栅栏复核当前分区实例、快照、代次及序号；任一分区失同步、会话关闭或授权失效便关闭运行读取。重启将批次恢复为committed_waiting_ready，原completed任务不再Activate；显式reconcile沿用原任务取得新会话完整向量。
+
+schema54保留旧input_count的4096约束，分区成员写入互斥的partition_input_count（1..100000），不以虚假旧计数绕过约束。备份节点记录显式携带artifactFormat时使用归档包装schemaVersion:2，旧节点仍为1；分区向量最多64KiB。恢复仅保存证据，仍不自动恢复执行资格。安全图超过10000点时使用紧凑schema字符串"2"点行，编码总预算仍为8MiB；已有小图schema字符串"1"保持兼容。
+
+
+## 大容量主归属字典（2026-11-03）
+
+安全图在原 schema 字符串 "2" 紧凑行仍超过 8 MiB 时使用 "3"：额外增加 `owners` 数组，每项为 `[ownerType, ownerId]`；`points` 每项为 `[pointId, ownerIndex, tombstone]`，ownerIndex 为从零开始的 JSON 整数。字典按排序后的点首次出现顺序编码，禁止重复、未引用项、越界/非整数索引，最多2001项。解码还原全部逐点主归属后执行原图验证，读取权限与墓碑语义不变。总编码预算仍为8MiB；旧1/2格式保持可读且未超限时编码不变。工程安装、当前安全图及完整备份共用该解码器；旧二进制不能读取新3格式，含该格式的备份必须使用支持版本校验。
+
+同一认证会话内的分区重同步不撤销已提交配置的摄入授权：运行读取立即失效并通知订阅，只有同一计划/实例/会话中更高分区代次的新快照及同步屏障全部完成，才重新开放。未换代的分区仍须精确匹配原流、快照且序号不回退；旧代次、不同计划/点数或不同会话不得沿用就绪证明。原持久回执不改写，严格旧向量校验仍拒绝换代；节点换会话仍通过原批次reconcile获取新完整向量。授权变更、租约失效和显式发布关闭继续撤销提交授权，不受瞬态恢复规则豁免。

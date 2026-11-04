@@ -174,6 +174,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [businessSetting, setBusinessSetting] = useState(null);
   const [contextNotice, setContextNotice] = useState('');
   const [authorityPaused,setAuthorityPaused]=useState(false);
+  const [publicationAuthorityRecheck,setPublicationAuthorityRecheck]=useState(false);
   const [workspaceNavigationLocked,setWorkspaceNavigationLock]=useState(false);
   const revalidator = useRef(null);
   const guards = useRef(new Set()), router = useRef(null);
@@ -191,7 +192,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     router.current?.navigate('/login', {replace: true, force: true});
   }, [scope]);
 
-  useEffect(()=>subscribeAuthorityInvalidation(()=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityPaused(true);setContextNotice('工程安全范围已变化，旧数据已清除。重新核验后继续。');}),[registry.authKind,scope]);
+  useEffect(()=>subscribeAuthorityInvalidation(options=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityPaused(true);setPublicationAuthorityRecheck(options?.publicationRecovery===true&&browser.location.pathname==='/engineering');setContextNotice('工程安全范围已变化，旧数据已清除。重新核验后继续。');}),[registry.authKind,scope,browser]);
 
   useEffect(() => {
     const generation = scope.advance();
@@ -345,6 +346,13 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       }
     } finally {setAuthorityChecking(false);}
   };
+  useEffect(()=>{
+    if(!authorityPaused||!publicationAuthorityRecheck)return;
+    // A publication installs a new scope. Clear the old UI first, then use the
+    // normal authenticated revalidator; restored editors only query their journal.
+    setPublicationAuthorityRecheck(false);
+    void resumeAuthority();
+  },[authorityPaused,publicationAuthorityRecheck]);
   const refreshAuthorizationContext = useCallback(() => revalidator.current?.refresh(), []);
   const requestGeneration = scope.generation;
   const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness,

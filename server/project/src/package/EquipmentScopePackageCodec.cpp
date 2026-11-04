@@ -50,6 +50,28 @@ bool PointAssignmentPackageCodec::decode(QByteArrayView payload, ProjectPackageI
     if(mode!=ProjectPackageImportMode::BackupRestore) {record.rowVersion=1;for(auto &row:record.assignments)row.rowVersion=1;}
     *out=std::move(record);if(error)error->clear();return true;
 }
+QByteArray PointAssignmentSegmentPackageCodec::encode(const PointAssignmentSegment &s,PackageCoverage coverage) {
+    if(s.totalCount<1||s.totalCount>100000||s.index<0||s.index>=(s.totalCount+499)/500
+        ||s.record.assignments.size()!=qMin(500,s.totalCount-s.index*500))return {};
+    QString prior;for(const auto &row:s.record.assignments){if(row.pointId<=prior)return {};prior=row.pointId;}
+    const auto plain=PointAssignmentPackageCodec::encode(s.record,coverage);if(plain.isEmpty())return {};
+    auto o=QJsonDocument::fromJson(plain).object();o["recordType"]="pointAssignmentsSegment";
+    o["segment"]=QJsonObject{{"index",s.index},{"count",(s.totalCount+499)/500},{"totalCount",s.totalCount}};return bytes(o);
+}
+bool PointAssignmentSegmentPackageCodec::decode(QByteArrayView raw,ProjectPackageImportMode mode,const ReferenceRewriteMap &rewrites,PointAssignmentSegment *out,QString *error) {
+    QJsonObject o;if(!out||raw.size()>512*1024||!parse(raw,&o)||!exact(o,{"schemaVersion","recordType","projectId","revisionId","rowVersion","assignments","segment"})||o["recordType"]!="pointAssignmentsSegment")return fail(error);
+    const auto part=o.take("segment").toObject();
+    if(!exact(part,{"index","count","totalCount"}))return fail(error);
+    for(const auto *key:{"index","count","totalCount"})if(!part[key].isDouble()||part[key].toDouble()!=double(part[key].toInt(-1)))return fail(error);
+    const int index=part["index"].toInt(),total=part["totalCount"].toInt();
+    if(total<1||total>100000||index<0||index>=(total+499)/500||part["count"].toInt()!=(total+499)/500)return fail(error);
+    o["recordType"]="pointAssignments";equipment::PointAssignmentRecord record;
+    if(!PointAssignmentPackageCodec::decode(bytes(o),ProjectPackageImportMode::BackupRestore,{},&record,error)
+        ||record.assignments.size()!=qMin(500,total-index*500))return fail(error);
+    QString prior;for(const auto &row:record.assignments){if(row.pointId<=prior)return fail(error);prior=row.pointId;}
+    if(mode!=ProjectPackageImportMode::BackupRestore&&!PointAssignmentPackageCodec::decode(bytes(o),mode,rewrites,&record,error))return false;
+    *out={std::move(record),index,total};if(error)error->clear();return true;
+}
 PackageParticipantDescriptor EquipmentScopeSecurityPackageCodec::descriptor() { return {"equipment.scopeSecurity","equipment",1,{"project.revisions","equipment.pointAssignments"},{PackageCoverage::FullBackup},37}; }
 QByteArray EquipmentScopeSecurityPackageCodec::encode(const EquipmentScopeSecurityArchive &record) {
     if(!securityRecord(record))return {};auto o=wrapper("scopeSecurity",record.projectId,record.record);o["kind"]=record.kind;return bytes(o);

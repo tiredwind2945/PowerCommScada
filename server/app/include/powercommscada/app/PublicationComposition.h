@@ -15,6 +15,10 @@ createMySqlPublicationPreparationWorker(
     const AppConfig::IdentitySettings &settings,
     std::shared_ptr<const ISecretProvider> secrets,
     QSet<QString> startupProjectIds,
-    QString *error = nullptr);
+    QString *error = nullptr,
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> partitionBudget = {});
+
+project::PublicationTaskRepositoryFactory createMySqlPublicationTaskRepositoryFactory(
+    AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>);
 
 } // namespace powercommscada::app

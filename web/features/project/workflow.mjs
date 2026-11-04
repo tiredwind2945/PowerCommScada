@@ -222,5 +222,5 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
   }
-  return {listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, query, queryById, reconcile};
+  return {artifactVersions:(revisionId,nodeId)=>get('/api/v1/draft-artifacts',{revisionId,nodeId}), listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, query, queryById, reconcile};
 }

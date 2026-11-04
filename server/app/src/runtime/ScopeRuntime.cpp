@@ -70,7 +70,7 @@ ScopeRuntime::Loaded ScopeRuntime::load() const {
     loaded.ok=true;return loaded;
 }
 bool ScopeRuntime::start(QString *error){
-    stop();{QMutexLocker lock(&m_mutex);m_stopping=false;m_startup=true;m_leaseFailed=false;m_publicationClosed.clear();m_bindingReady.clear();++m_generation;}
+    stop();{QMutexLocker lock(&m_mutex);m_stopping=false;m_startup=true;m_leaseFailed=false;m_publicationClosed.clear();m_bindingReady.clear();m_partitionReadiness.clear();++m_generation;}
     auto promise=std::make_shared<QPromise<Loaded>>();promise->start();auto future=promise->future();
     m_pool.start([this,promise]{promise->addResult(load());promise->finish();});
     future.waitForFinished();const auto loaded=future.result();
@@ -87,7 +87,7 @@ void ScopeRuntime::stop(){
 }
 void ScopeRuntime::allowStartup(){QMutexLocker lock(&m_mutex);m_startup=false;for(auto &view:m_views)view.open=bool(view.index)&&view.graph.graphVersion>0&&!m_stopping&&!m_mutations&&view.pendingPublicationId.isEmpty()&&!m_publicationClosed.contains(view.graph.projectId);}
 void ScopeRuntime::closeProject(QStringView project){
-    const auto id=project.toString();{QMutexLocker lock(&m_mutex);++m_generation;++m_loadGeneration;m_publicationClosed.insert(id);m_bindingReady.remove(id);if(m_views.contains(id))m_views[id].open=false;}
+    const auto id=project.toString();{QMutexLocker lock(&m_mutex);++m_generation;++m_loadGeneration;m_publicationClosed.insert(id);m_bindingReady.remove(id);if(m_partitionReadiness.contains(id))m_partitionReadiness[id].current={};if(m_views.contains(id))m_views[id].open=false;}
     emit invalidated(id);
 }
 void ScopeRuntime::reload(QString project,bool bindingsReady,QString expectedRevision){
@@ -123,7 +123,7 @@ void ScopeRuntime::observeBoundary(QStringView project,QStringView revision){
     reload(project.toString(),true,revision.toString());
 }
 std::shared_ptr<void> ScopeRuntime::authorizationMutation(){
-    {QMutexLocker lock(&m_mutex);if(m_stopping||m_leaseFailed||!m_leaseProof||!m_leaseProof->usable())return {};++m_mutations;++m_generation;++m_loadGeneration;for(auto &view:m_views)view.open=false;}
+    {QMutexLocker lock(&m_mutex);if(m_stopping||m_leaseFailed||!m_leaseProof||!m_leaseProof->usable())return {};++m_mutations;++m_generation;++m_loadGeneration;for(auto &view:m_views)view.open=false;for(auto &readiness:m_partitionReadiness)readiness.current={};}
     auto self=shared_from_this();
     if(QThread::currentThread()==thread())emit invalidated({});
     else {
@@ -139,7 +139,7 @@ void ScopeRuntime::endMutation(){
     const auto self=shared_from_this();QMetaObject::invokeMethod(this,[self]{self->reload();},Qt::QueuedConnection);
 }
 quint64 ScopeRuntime::generation()const{QMutexLocker lock(&m_mutex);return m_generation;}
-bool ScopeRuntime::isOpen(QStringView project)const{QMutexLocker lock(&m_mutex);return !m_stopping&&!m_startup&&!m_mutations&&!m_leaseFailed&&m_leaseProof&&m_leaseProof->usable()&&m_views.contains(project.toString())&&m_views[project.toString()].open;}
+bool ScopeRuntime::isOpen(QStringView project)const{QMutexLocker lock(&m_mutex);return !m_stopping&&!m_startup&&!m_mutations&&!m_leaseFailed&&m_leaseProof&&m_leaseProof->usable()&&m_views.contains(project.toString())&&m_views[project.toString()].open&&([&]{const auto r=m_partitionReadiness.constFind(project.toString());return r==m_partitionReadiness.cend()||(r->revision==m_views[project.toString()].graph.revisionId&&r->current&&r->current());})();}
 QJsonObject ScopeRuntime::installation(QStringView project)const{
     QMutexLocker lock(&m_mutex);const auto found=m_views.constFind(project.toString());
     return {{"schemaVersion",2},{"projectId",project.toString()},{"revisionId",found==m_views.cend()?QString{}:found->graph.revisionId},
@@ -165,6 +165,26 @@ transport::OutboundGuard ScopeRuntime::guard(quint64 ticket,QString project,bool
         QMutexLocker lock(&self->m_mutex);
         if(self->m_stopping||self->m_leaseFailed||!self->m_leaseProof||!self->m_leaseProof->usable(epoch)||ticket!=self->m_generation||self->m_mutations)return false;
         if(requireOpen&&!self->isOpen(project))return false;
+        enqueue();return true;
+    };
+}
+void ScopeRuntime::notifyPartitionReadiness(QStringView project){
+    const auto id=project.toString();
+    if(isOpen(id))emit refreshed(id,true);else emit invalidated(id);
+}
+void ScopeRuntime::setPartitionReadiness(QString project,QString revision,std::function<bool()> current){
+    QMutexLocker lock(&m_mutex);m_partitionReadiness.insert(std::move(project),Readiness{std::move(revision),std::move(current)});
+}
+transport::OutboundGuard ScopeRuntime::guardCommittedRevision(QStringView project,QStringView revision)const{
+    QMutexLocker lock(&m_mutex);const auto view=m_views.constFind(project.toString());
+    if(m_stopping||m_startup||m_loading||!m_lastLoadOk||m_mutations||m_leaseFailed||!m_leaseProof||!m_leaseProof->usable()
+        ||view==m_views.cend()||!view->index||!view->graph.graphVersion||view->graph.revisionId!=revision)return {};
+    const auto graph=view->sha256;const auto iam=view->graph.iamVersion;const auto ticket=m_generation;const auto epoch=m_leaseProof->stamp();
+    const auto self=shared_from_this();return [self,project=project.toString(),revision=revision.toString(),graph,iam,ticket,epoch](const std::function<void()> &enqueue){
+        QMutexLocker lock(&self->m_mutex);const auto view=self->m_views.constFind(project);
+        if(self->m_stopping||self->m_startup||!self->m_lastLoadOk||self->m_mutations||self->m_leaseFailed
+            ||!self->m_leaseProof||!self->m_leaseProof->usable(epoch)||ticket!=self->m_generation
+            ||view==self->m_views.cend()||view->sha256!=graph||view->graph.revisionId!=revision||view->graph.iamVersion!=iam)return false;
         enqueue();return true;
     };
 }

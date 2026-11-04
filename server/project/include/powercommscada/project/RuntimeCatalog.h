@@ -45,6 +45,8 @@ struct RuntimeCatalogSnapshot {
     Project project;
     QList<RuntimeCatalogChannel> channels;
     QList<RuntimeCatalogPoint> points;
+    QString nextAfterPointId;
+    bool completeChannelSet = false;
 };
 
 inline QString runtimeCatalogChannelKey(QStringView nodeId, QStringView channelId);
@@ -57,6 +59,11 @@ public:
                                                           int limit) = 0;
     virtual persistence::DbResult<RuntimeCatalogSnapshot> snapshot(
         QStringView projectId, RuntimeCatalogPurpose purpose) = 0;
+    // nullopt: this revision uses the legacy catalog. A partition page retains
+    // at most 500 logical points and never decodes complete runtime artifacts.
+    virtual persistence::DbResult<std::optional<RuntimeCatalogSnapshot>> partitionPage(
+        QStringView, QStringView, QStringView = {}, QStringView = {})
+    { return persistence::DbResult<std::optional<RuntimeCatalogSnapshot>>::success(std::nullopt); }
     virtual persistence::DbResult<void> verifyBaseline(const Project &project) = 0;
 };
 } // namespace powercommscada::project

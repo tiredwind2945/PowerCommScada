@@ -467,6 +467,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         p.issue("SETUP_INVALID",validation.isEmpty()?QStringLiteral("输入与当前草稿基线不一致"):validation);return {{ {"ready",false},{"issues",p.issues}}, {}, {}, false};
     }
     decodeEngineeringSetup(snapshot.setup.setupJson,&p.data);p.old=p.data.value("generated").toObject();p.resolutions=p.data.value("resolutions").toObject();
+    if(p.old.contains("pointStorage")){p.issue("EXTERNAL_BASELINE_REQUIRES_STAGING",QStringLiteral("逐点来源基线须使用候选审阅流程"));return {{{"ready",false},{"issues",p.issues}}, {}, {}, false};}
     p.baselineChannels=p.old.value("channels").toObject();p.baselinePoints=p.old.value("points").toObject();
     p.baselineEquipment=p.old.value("equipment").toObject();p.baselineScreens=p.old.value("screens").toObject();p.origins=p.old.value("origins").toObject();
     p.screenKeys=p.old.value("screenKeys").toObject();

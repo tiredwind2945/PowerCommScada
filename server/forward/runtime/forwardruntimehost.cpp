@@ -1,6 +1,9 @@
 #include <QMutexLocker>
 #include "forwardruntimehost.h"
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
+#include <powercomm/iec104/iec104server.h>
+static_assert(PowerComm::Iec104::Iec104Server::MaximumPointCount >= 100000,
+              "Rebuild Framework with the 100000-point IEC104 server capacity contract");
 #include "ev8000pointendpoint.h"
 #include "../application/iec61850resources.h"
 #include <QCryptographicHash>

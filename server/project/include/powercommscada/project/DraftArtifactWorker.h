@@ -24,6 +24,8 @@ struct DraftArtifactVersions
     quint64 revisionRowVersion = 0;
     quint64 artifactRowVersion = 0;
     bool artifactCurrent = false;
+    QString artifactFormat = QStringLiteral("legacy");
+    bool bundlePreparationEnabled = false;
 };
 
 struct DraftArtifactSaveRequest
@@ -34,6 +36,7 @@ struct DraftArtifactSaveRequest
     quint64 expectedRevisionRowVersion = 0;
     quint64 expectedArtifactRowVersion = 0;
     QByteArray runtimeModelJson;
+    QString artifactFormat = QStringLiteral("legacy");
 };
 
 struct DraftCreateRequest
@@ -109,6 +112,10 @@ public:
         QStringView projectId, QStringView revisionId, QStringView nodeId) = 0;
     virtual persistence::DbResult<NodeRuntimeArtifact> save(
         const DraftArtifactSaveRequest &request) = 0;
+    virtual persistence::DbResult<DraftArtifactVersions> prepareBundle(
+        const DraftArtifactSaveRequest &, const identity::CurrentSessionResult &)
+    { return persistence::DbResult<DraftArtifactVersions>::failure({persistence::DbErrorCode::Unavailable,
+        QStringLiteral("分区发布未启用"), QStringLiteral("BUNDLE_PREPARATION_DISABLED"), false}); }
     virtual persistence::DbResult<ProjectRevision> createDraft(
         const DraftCreateRequest &request) = 0;
     virtual persistence::DbResult<std::optional<ProjectRevision>> findDraft(
@@ -177,6 +184,8 @@ public:
     DraftArtifactSubmission<DraftArtifactVersions> submitVersions(
         QString projectId, QString revisionId, QString nodeId,
         identity::CurrentSessionResult session);
+    DraftArtifactSubmission<DraftArtifactVersions> submitBundle(
+        DraftArtifactSaveRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<NodeRuntimeArtifact> submitSave(
         DraftArtifactSaveRequest request,
         identity::CurrentSessionResult session);

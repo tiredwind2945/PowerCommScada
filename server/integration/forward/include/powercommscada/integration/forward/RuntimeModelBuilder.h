@@ -40,6 +40,13 @@ struct RuntimeIec104InputSource
     bool enabled = false;
 };
 
+// Frozen, domain-validated range expansion. Only a block's rows are serialized.
+struct RuntimeRangeOutputSource {
+    QString mappingId, destinationId;
+    quint32 ioa = 0;
+    quint8 typeId = 0;
+    bool enabled = false;
+};
 struct RuntimePointSource
 {
     QString pointId;
@@ -47,6 +54,7 @@ struct RuntimePointSource
     QString unit;
     RuntimePointType type = RuntimePointType::Unsupported;
     QVector<RuntimeIec104InputSource> inputs;
+    QVector<RuntimeRangeOutputSource> rangeOutputs;
 };
 
 struct RuntimeModelSource

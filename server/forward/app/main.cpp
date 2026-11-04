@@ -442,7 +442,7 @@ int main(int argc, char *argv[])
             // A fresh client creates a fresh instance ID for each authenticated session.
             scadaClient.reset();
             if (!managedService->actualRevision().isEmpty() && managedService->pointSource()->needsResubscribe()
-                && !managedService->pointSource()->attach(&managedService->runtime())) {
+                && !managedService->pointSource()->attach(&managedService->runtime(), managedService->partitionPlan())) {
                 qCritical().noquote() << "Managed point source resubscription failed";
                 result = 4;
                 stopRequested = 1;
@@ -457,7 +457,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.unite({QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1")});
+            hello.capabilities.unite({QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));

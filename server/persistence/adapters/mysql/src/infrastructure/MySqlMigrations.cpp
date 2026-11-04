@@ -489,6 +489,17 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{52, QStringLiteral("0052-forward-node-credentials"), MigrationPhase::Expand,
         nodeCredentialStatements, QStringLiteral("登记默认为关闭；迁移和恢复不自动赋予节点信任，核对迁移记录后重试"), true});
+    const auto baselineStatement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0053_engineering_point_baselines.sql"));
+    if(!baselineStatement)return DbResult<QVector<MigrationDefinition>>::failure(baselineStatement.error());
+    migrations.push_back(MigrationDefinition{53,QStringLiteral("0053-engineering-point-baselines"),MigrationPhase::Expand,
+        {baselineStatement.value()},QStringLiteral("逐点来源基线与草稿同事务提交；不改变运行修订"),true});
+    QStringList partitionBatchStatements;
+    for(const auto &file:{"0054_01_partition_batch_count.sql","0054_02_partition_batch_count.sql","0054_03_partition_batch_count.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());partitionBatchStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{54,QStringLiteral("0054-partition-publication-batches"),MigrationPhase::Expand,
+        partitionBatchStatements,QStringLiteral("保留旧批次输入数；分区批次独立保存总数，不改旧任务、不自动派发或就绪"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

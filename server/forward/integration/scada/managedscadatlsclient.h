@@ -157,6 +157,8 @@ private:
     QTimer m_pointPumpTimer;
     QTimer m_partitionDeadlineTimer;
     QElapsedTimer m_partitionClock;
+    qint64 m_lastPartitionDiagnosticMs = 0;
+    bool m_partitionFirstValuesComplete = false;
     struct PartitionWrite { quint64 ticket = 0, generation = 0, through = 0; };
     QQueue<PartitionWrite> m_partitionWrites;
     std::unique_ptr<PartitionedPointSender> m_partitionSender;

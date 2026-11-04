@@ -40,6 +40,7 @@ add_library(powercommscada_app STATIC
     src/composition/AuthenticationComposition.cpp
     src/runtime/EventHistoryConsumer.cpp
     src/composition/HistoryEventComposition.cpp
+    src/composition/PartitionHistoryComposition.cpp
     src/composition/EventInputComposition.cpp
     src/runtime/ForwardEventInputService.cpp
     src/composition/DraftArtifactComposition.cpp
@@ -92,6 +93,8 @@ add_library(powercommscada_app STATIC
     src/http/RealtimePointWebSocketApi.cpp
     src/runtime/PointCheckpointService.cpp
     src/runtime/ScopeRuntime.cpp
+    src/runtime/ForwardNodeTrustRuntime.cpp
+    include/powercommscada/app/ForwardNodeTrustRuntime.h
     src/http/EquipmentScopeHttpApi.cpp
     include/powercommscada/app/ScopeRuntime.h
     include/powercommscada/app/EquipmentScopeHttpApi.h

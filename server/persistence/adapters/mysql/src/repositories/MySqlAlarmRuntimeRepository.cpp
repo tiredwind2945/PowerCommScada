@@ -18,6 +18,8 @@
 #include <QSqlQuery>
 #include <QUuid>
 #include <QSet>
+#include <QThread>
+#include <QDebug>
 
 #include <limits>
 
@@ -47,6 +49,21 @@ DbError sqlError(QString message, const QSqlError &source, QString diagnostic)
     if (source.type() == QSqlError::ConnectionError)
         return {DbErrorCode::Unavailable, std::move(message), std::move(diagnostic), true};
     return error(DbErrorCode::Internal, std::move(message), std::move(diagnostic));
+}
+// Retry only transactions whose statement failed with a definite lock error
+// and whose rollback left the connection usable. COMMIT-unknown and connection
+// failures never enter this path. Six 2s lock waits fit the 30s consumer budget.
+template<typename Work> DbResult<void> retryLockContention(QSqlDatabase &db, Work work)
+{
+    QDeadlineTimer deadline(15000);
+    for(int attempt=0;;++attempt){
+        auto result=work();
+        if(result || attempt>=5 || deadline.hasExpired() || !db.isOpen()
+            || result.error().code!=DbErrorCode::Timeout || !result.error().retryable
+            || (result.error().diagnosticCode!=u"QMYSQL:1205" && result.error().diagnosticCode!=u"QMYSQL:1213"))return result;
+        qWarning().noquote()<<"ALARM_TRANSACTION_LOCK_RETRY"<<result.error().diagnosticCode<<"attempt"<<attempt+1;
+        QThread::msleep(25);
+    }
 }
 bool id(QStringView value)
 {
@@ -106,6 +123,10 @@ DbResult<std::unique_ptr<MySqlAlarmRuntimeRepository>> MySqlAlarmRuntimeReposito
     QSqlQuery timezone(impl->database);
     if (!timezone.exec(QStringLiteral("SET time_zone = '+00:00'")))
         return Result::failure(sqlError(QStringLiteral("无法设置告警仓储 UTC 时区"), timezone.lastError(), QStringLiteral("MYSQL_ALARM_RUNTIME_TIMEZONE_FAILED")));
+    // A row-lock wait must resolve before the normal 5s socket read timeout;
+    // otherwise the client loses the explicit rollback/error classification.
+    if(!timezone.exec(QStringLiteral("SET SESSION innodb_lock_wait_timeout=2")))
+        return Result::failure(sqlError(QStringLiteral("无法设置告警事务锁等待期限"),timezone.lastError(),QStringLiteral("MYSQL_ALARM_LOCK_TIMEOUT_FAILED")));
     return Result::success(std::unique_ptr<MySqlAlarmRuntimeRepository>(new MySqlAlarmRuntimeRepository(std::move(impl))));
 }
 DbResult<std::optional<alarm::AlarmRuntimeRecord>> MySqlAlarmRuntimeRepository::findState(const alarm::AlarmRule &rule)
@@ -308,6 +329,9 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceStateGuarded(const alarm::Ala
 { return replaceStatesGuarded({{candidate, expectedRowVersion, transition}}, guard); }
 DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesGuarded(
     const QVector<alarm::AlarmRuntimeWrite> &writes, const std::function<bool()> &guard)
+{ return retryLockContention(m_impl->database,[&]{return replaceStatesOnce(writes,guard);}); }
+DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesOnce(
+    const QVector<alarm::AlarmRuntimeWrite> &writes, const std::function<bool()> &guard)
 {
     using Result = DbResult<void>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-repository"));
@@ -344,7 +368,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesGuarded(
             m_impl->database.lastError(), QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
         return Result::success();
     };
-    const auto fail = [&](DbError reason) { m_impl->database.rollback(); return Result::failure(std::move(reason)); };
+    const auto fail = [&](DbError reason) { if(!m_impl->database.rollback())m_impl->database.close(); return Result::failure(std::move(reason)); };
     const auto started = begin(); if (!started) return started;
     // Preserve retention -> project lock order even if a caller supplies a
     // mixed group whose first write is an ordinary rule.
@@ -369,6 +393,127 @@ DbResult<void> MySqlAlarmRuntimeRepository::replaceStatesGuarded(
         return Result::failure(error(DbErrorCode::CommitResultUnknown,
             QStringLiteral("告警事务提交结果未知，需要重新同步并核查"), QStringLiteral("MYSQL_ALARM_COMMIT_UNKNOWN")));
     }
+    return Result::success();
+}
+DbResult<void> MySqlAlarmRuntimeRepository::replaceSequenceGuarded(
+    const QVector<alarm::AlarmRuntimeWrite> &writes, const std::function<bool()> &guard)
+{ return retryLockContention(m_impl->database,[&]{return replaceSequenceOnce(writes,guard);}); }
+DbResult<void> MySqlAlarmRuntimeRepository::replaceSequenceOnce(
+    const QVector<alarm::AlarmRuntimeWrite> &writes, const std::function<bool()> &guard)
+{
+    using Result=DbResult<void>;
+    const auto access=m_impl->owner.verifyAccess(QStringLiteral("mysql-alarm-runtime-sequence"));
+    if(!access)return Result::failure(access.error());
+    if(writes.size()==1)return replaceStatesOnce(writes,guard);
+    const auto invalid=[](){return error(DbErrorCode::InvalidData,QStringLiteral("告警连续原子组内容无效"),QStringLiteral("ALARM_SEQUENCE_INVALID"));};
+    if(writes.size()<2||writes.size()>maximumSequentialWrites())return Result::failure(invalid());
+    const auto &rule=writes.first().candidate.rule;
+    const auto fingerprint=alarm::alarmRuleFingerprint(rule);
+    quint64 expected=writes.first().expectedRowVersion;
+    QCryptographicHash hash(QCryptographicHash::Sha256);hash.addData(QByteArrayLiteral("alarm-sequence-v1\0"));
+    QVector<QByteArray> states,events;QSet<QString> ids;
+    for(const auto &write:writes){
+        const auto state=alarm::encodeAlarmRuntimeRecord(write.candidate);
+        const auto event=write.transition?alarm::encodeAlarmTransitionRecord({0,write.candidate.rule,*write.transition}):QByteArray{};
+        if(state.isEmpty()||alarm::alarmRuleFingerprint(write.candidate.rule)!=fingerprint
+            ||expected==std::numeric_limits<quint64>::max()||write.expectedRowVersion!=expected
+            ||write.candidate.state.rowVersion!=expected+1
+            ||(write.transition&&(event.isEmpty()||ids.contains(write.transition->transitionId))))return Result::failure(invalid());
+        if(write.transition)ids.insert(write.transition->transitionId);
+        // JSON encoders escape embedded NULs; separators bind every complete
+        // intermediate state and transition, not just the last visible head.
+        hash.addData(state);hash.addData(QByteArray(1,'\0'));hash.addData(event);hash.addData(QByteArray(1,'\0'));
+        states.append(state);events.append(event);++expected;
+    }
+    const auto digest=QString::fromLatin1(hash.result().toHex());
+    const auto expired=[](){return error(DbErrorCode::Conflict,{},QStringLiteral("ALARM_EVIDENCE_EXPIRED"));};
+    if(guard&&!guard())return Result::failure(expired());
+    auto &db=m_impl->database;
+    if(!db.transaction())return Result::failure(sqlError({},db.lastError(),QStringLiteral("MYSQL_ALARM_BEGIN_FAILED")));
+    const auto fail=[&](DbError reason){if(!db.rollback())db.close();return Result::failure(std::move(reason));};
+    if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(db);if(!locked)return fail(locked.error());}
+    const auto proof=lockPublishedRule(rule);if(!proof)return fail(proof.error());
+    QSqlQuery head(db);head.prepare("SELECT row_version,commit_digest,state_json FROM alarm_runtime_states WHERE project_id=? AND config_revision=? AND rule_id=? FOR UPDATE");
+    head.addBindValue(rule.projectId);head.addBindValue(rule.configRevision);head.addBindValue(rule.ruleId);
+    if(!head.exec())return fail(sqlError({},head.lastError(),QStringLiteral("MYSQL_ALARM_STATE_LOCK_FAILED")));
+    const bool exists=head.next();bool numeric=false;const auto version=exists?head.value(0).toString().toULongLong(&numeric):0;
+    if(exists&&(!numeric||!version))return fail(invalid());
+    const bool retry=exists&&version==expected&&head.value(1).toString()==digest&&head.value(2).toByteArray()==states.last();
+    head.finish();
+    if(retry){
+        for(qsizetype i=0;i<writes.size();++i)if(writes[i].transition){
+            QSqlQuery row(db);row.prepare("SELECT transition_json FROM alarm_transitions WHERE transition_id=? FOR SHARE");
+            row.addBindValue(writes[i].transition->transitionId);
+            if(!row.exec())return fail(sqlError({},row.lastError(),QStringLiteral("MYSQL_ALARM_RETRY_VERIFY_FAILED")));
+            if(!row.next()||row.value(0).toByteArray()!=events[i])return fail(invalid());
+        }
+    }else{
+        if(version!=writes.first().expectedRowVersion)return fail(error(DbErrorCode::Conflict,{},QStringLiteral("ALARM_STATE_VERSION_CONFLICT")));
+        for(const auto &write:writes){
+            bool replayed=false;const auto saved=writeState(write.candidate,write.expectedRowVersion,write.transition,guard,&replayed);
+            if(!saved)return fail(saved.error());
+            if(replayed)return fail(invalid());
+        }
+        QSqlQuery receipt(db);receipt.prepare("UPDATE alarm_runtime_states SET commit_digest=? WHERE project_id=? AND config_revision=? AND rule_id=? AND row_version=?");
+        receipt.addBindValue(digest);receipt.addBindValue(rule.projectId);receipt.addBindValue(rule.configRevision);receipt.addBindValue(rule.ruleId);receipt.addBindValue(QString::number(expected));
+        if(!receipt.exec())return fail(sqlError({},receipt.lastError(),QStringLiteral("MYSQL_ALARM_SEQUENCE_RECEIPT_FAILED")));
+        if(receipt.numRowsAffected()!=1)return fail(invalid());
+    }
+    if(guard&&!guard())return fail(expired());
+    if(!db.commit()){db.rollback();db.close();return Result::failure(error(DbErrorCode::CommitResultUnknown,{},QStringLiteral("MYSQL_ALARM_COMMIT_UNKNOWN")));}
+    return Result::success();
+}
+DbResult<void> MySqlAlarmRuntimeRepository::lockPublishedRule(const alarm::AlarmRule &rule)
+{
+    using Result=DbResult<void>;
+    const auto fail=[](DbError reason){return Result::failure(std::move(reason));};
+    // A locking shared read fences publication until the enclosing commit,
+    // while allowing history's project foreign-key checks to proceed.
+    QSqlQuery project(m_impl->database);
+    project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR SHARE"));
+    project.addBindValue(rule.projectId);
+    if (!project.exec()) return fail(sqlError(QStringLiteral("无法锁定告警工程"), project.lastError(), QStringLiteral("MYSQL_ALARM_PROJECT_LOCK_FAILED")));
+    if (!project.next() || project.value(0).toString() != "active" || project.value(1).toString() != rule.configRevision)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警工程当前生效修订已经变化"), QStringLiteral("ALARM_ACTIVE_REVISION_CHANGED")));
+    project.finish();
+    QSqlQuery revision(m_impl->database);
+    // These rows are authority proofs, not mutable alarm state. Shared locks
+    // still fence edits/deletion through commit without serializing unrelated
+    // event-history transactions on the entire published revision.
+    revision.prepare(QStringLiteral("SELECT project_id, revision_status FROM project_revisions WHERE revision_id=? FOR SHARE"));
+    revision.addBindValue(rule.configRevision);
+    if (!revision.exec()) return fail(sqlError(QStringLiteral("无法锁定告警修订"), revision.lastError(), QStringLiteral("MYSQL_ALARM_REVISION_LOCK_FAILED")));
+    if (!revision.next() || revision.value(0).toString() != rule.projectId || revision.value(1).toString() != "published")
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则修订尚未发布"), QStringLiteral("ALARM_REVISION_NOT_PUBLISHED")));
+    revision.finish();
+    QSqlQuery storedRule(m_impl->database);
+    storedRule.prepare(QStringLiteral("SELECT enabled, conditions_json, node_id, rule_version, point_id, binding_id, channel_id "
+        "FROM project_alarm_rules WHERE revision_id=? AND rule_id=? FOR SHARE"));
+    storedRule.addBindValue(rule.configRevision); storedRule.addBindValue(rule.ruleId);
+    if (!storedRule.exec()) return fail(sqlError(QStringLiteral("无法读取当前告警规则"), storedRule.lastError(), QStringLiteral("MYSQL_ALARM_RULE_READ_FAILED")));
+    alarm::AlarmRule trusted;
+    if (!storedRule.next() || storedRule.value(0).toInt() != 1)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则未启用"), QStringLiteral("ALARM_PUBLISHED_RULE_CHANGED")));
+    QJsonParseError parse;
+    const auto conditionDocument = QJsonDocument::fromJson(storedRule.value(1).toByteArray(), &parse);
+    auto condition = conditionDocument.object();
+    for (const auto &field : {"projectId", "configRevision", "ruleId", "nodeId", "ruleVersion", "pointId", "bindingId", "channelId"})
+        if (condition.contains(field)) return fail(error(DbErrorCode::InvalidData,
+            QStringLiteral("数据库告警条件包含重复归属字段"), QStringLiteral("MYSQL_ALARM_RULE_CONDITION_INVALID")));
+    if (parse.error != QJsonParseError::NoError || !conditionDocument.isObject())
+        return fail(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警条件无效"), QStringLiteral("MYSQL_ALARM_RULE_CONDITION_INVALID")));
+    condition["projectId"] = rule.projectId; condition["configRevision"] = rule.configRevision;
+    condition["ruleId"] = rule.ruleId;
+    condition["ruleVersion"] = storedRule.value(3).toString(); condition["pointId"] = storedRule.value(4).toString();
+    if(rule.calculation){if(!storedRule.value(2).isNull()||!storedRule.value(5).isNull()||!storedRule.value(6).isNull())return fail(error(DbErrorCode::InvalidData,QStringLiteral("计算告警不能包含采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));}
+    else {condition["nodeId"] = storedRule.value(2).toString();condition["bindingId"] = storedRule.value(5).toString(); condition["channelId"] = storedRule.value(6).toString();}
+    if (!alarm::decodeAlarmRule(QJsonDocument(condition).toJson(QJsonDocument::Compact), &trusted)
+        || alarm::alarmRuleFingerprint(trusted) != alarm::alarmRuleFingerprint(rule)
+        || storedRule.value(2).toString() != rule.nodeId || storedRule.value(3).toString() != rule.ruleVersion
+        || storedRule.value(4).toString() != rule.pointId || storedRule.value(5).toString() != rule.bindingId
+        || storedRule.value(6).toString() != rule.channelId)
+        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则未启用或内容已变化"), QStringLiteral("ALARM_PUBLISHED_RULE_CHANGED")));
+    storedRule.finish();
     return Result::success();
 }
 DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntimeRecord &candidate,quint64 expectedRowVersion,
@@ -412,50 +557,7 @@ DbResult<void> MySqlAlarmRuntimeRepository::writeState(const alarm::AlarmRuntime
     const auto fail = [](DbError reason) { return Result::failure(std::move(reason)); };
     const auto &rule = candidate.rule;
     if(alarm::observationMono(rule)){const auto locked=history_retention::lockGuard(m_impl->database);if(!locked)return fail(locked.error());}
-    // A locking shared read fences publication until the enclosing commit,
-    // while allowing history's project foreign-key checks to proceed.
-    QSqlQuery project(m_impl->database);
-    project.prepare(QStringLiteral("SELECT project_status, active_revision_id FROM projects WHERE project_id=? FOR SHARE"));
-    project.addBindValue(rule.projectId);
-    if (!project.exec()) return fail(sqlError(QStringLiteral("无法锁定告警工程"), project.lastError(), QStringLiteral("MYSQL_ALARM_PROJECT_LOCK_FAILED")));
-    if (!project.next() || project.value(0).toString() != "active" || project.value(1).toString() != rule.configRevision)
-        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警工程当前生效修订已经变化"), QStringLiteral("ALARM_ACTIVE_REVISION_CHANGED")));
-    project.finish();
-    QSqlQuery revision(m_impl->database);
-    revision.prepare(QStringLiteral("SELECT project_id, revision_status FROM project_revisions WHERE revision_id=? FOR UPDATE"));
-    revision.addBindValue(rule.configRevision);
-    if (!revision.exec()) return fail(sqlError(QStringLiteral("无法锁定告警修订"), revision.lastError(), QStringLiteral("MYSQL_ALARM_REVISION_LOCK_FAILED")));
-    if (!revision.next() || revision.value(0).toString() != rule.projectId || revision.value(1).toString() != "published")
-        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则修订尚未发布"), QStringLiteral("ALARM_REVISION_NOT_PUBLISHED")));
-    revision.finish();
-    QSqlQuery storedRule(m_impl->database);
-    storedRule.prepare(QStringLiteral("SELECT enabled, conditions_json, node_id, rule_version, point_id, binding_id, channel_id "
-        "FROM project_alarm_rules WHERE revision_id=? AND rule_id=? FOR UPDATE"));
-    storedRule.addBindValue(rule.configRevision); storedRule.addBindValue(rule.ruleId);
-    if (!storedRule.exec()) return fail(sqlError(QStringLiteral("无法读取当前告警规则"), storedRule.lastError(), QStringLiteral("MYSQL_ALARM_RULE_READ_FAILED")));
-    alarm::AlarmRule trusted;
-    if (!storedRule.next() || storedRule.value(0).toInt() != 1)
-        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则未启用"), QStringLiteral("ALARM_PUBLISHED_RULE_CHANGED")));
-    QJsonParseError parse;
-    const auto conditionDocument = QJsonDocument::fromJson(storedRule.value(1).toByteArray(), &parse);
-    auto condition = conditionDocument.object();
-    for (const auto &field : {"projectId", "configRevision", "ruleId", "nodeId", "ruleVersion", "pointId", "bindingId", "channelId"})
-        if (condition.contains(field)) return fail(error(DbErrorCode::InvalidData,
-            QStringLiteral("数据库告警条件包含重复归属字段"), QStringLiteral("MYSQL_ALARM_RULE_CONDITION_INVALID")));
-    if (parse.error != QJsonParseError::NoError || !conditionDocument.isObject())
-        return fail(error(DbErrorCode::InvalidData, QStringLiteral("数据库告警条件无效"), QStringLiteral("MYSQL_ALARM_RULE_CONDITION_INVALID")));
-    condition["projectId"] = rule.projectId; condition["configRevision"] = rule.configRevision;
-    condition["ruleId"] = rule.ruleId;
-    condition["ruleVersion"] = storedRule.value(3).toString(); condition["pointId"] = storedRule.value(4).toString();
-    if(rule.calculation){if(!storedRule.value(2).isNull()||!storedRule.value(5).isNull()||!storedRule.value(6).isNull())return fail(error(DbErrorCode::InvalidData,QStringLiteral("计算告警不能包含采集归属"),QStringLiteral("CALCULATED_ALARM_SOURCE_INVALID")));}
-    else {condition["nodeId"] = storedRule.value(2).toString();condition["bindingId"] = storedRule.value(5).toString(); condition["channelId"] = storedRule.value(6).toString();}
-    if (!alarm::decodeAlarmRule(QJsonDocument(condition).toJson(QJsonDocument::Compact), &trusted)
-        || alarm::alarmRuleFingerprint(trusted) != alarm::alarmRuleFingerprint(rule)
-        || storedRule.value(2).toString() != rule.nodeId || storedRule.value(3).toString() != rule.ruleVersion
-        || storedRule.value(4).toString() != rule.pointId || storedRule.value(5).toString() != rule.bindingId
-        || storedRule.value(6).toString() != rule.channelId)
-        return fail(error(DbErrorCode::Conflict, QStringLiteral("告警规则未启用或内容已变化"), QStringLiteral("ALARM_PUBLISHED_RULE_CHANGED")));
-    storedRule.finish();
+    const auto proof=lockPublishedRule(rule);if(!proof)return fail(proof.error());
     QSqlQuery current(m_impl->database);
     current.prepare(QStringLiteral("SELECT row_version, commit_digest, state_json FROM alarm_runtime_states "
         "WHERE project_id=? AND config_revision=? AND rule_id=? FOR UPDATE"));

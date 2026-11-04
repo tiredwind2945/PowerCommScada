@@ -1,4 +1,5 @@
 #include "powercommscada/project/EngineeringReview.h"
+#include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
 #include "powercommscada/project/EngineeringStaging.h"
@@ -68,6 +69,20 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void pointBaselineRoundTripCloneAndTampering() {
+        auto s=snapshot();const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
+        const auto generated=plan.projection.generated;const auto points=generated["points"].toObject(),origins=generated["origins"].toObject();
+        const auto id=points.begin().key();EngineeringPointBaseline source{s.project.projectId,s.revision.revisionId,id,7,points[id].toObject(),origins[id].toObject()};
+        const auto raw=EngineeringPointBaselinePackageCodec::encode(source);QVERIFY(!raw.isEmpty());EngineeringPointBaseline restored;
+        QVERIFY(EngineeringPointBaselinePackageCodec::decode(raw,ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.point,source.point);QCOMPARE(restored.origin,source.origin);QCOMPARE(restored.rowVersion,quint64(7));
+        auto bad=QJsonDocument::fromJson(raw).object();bad["pointId"]="invalid id";QVERIFY(!EngineeringPointBaselinePackageCodec::decode(encoded(bad),ProjectPackageImportMode::BackupRestore,{},&restored));
+        bad=QJsonDocument::fromJson(raw).object();auto origin=source.origin;origin["sourcePointKey"]="tampered";bad["origin"]=origin;QVERIFY(!EngineeringPointBaselinePackageCodec::decode(encoded(bad),ProjectPackageImportMode::BackupRestore,{},&restored));
+        ReferenceRewriteMap map;QVERIFY(map.add(u"project",source.projectId,u"new-project"));QVERIFY(map.add(u"projectRevision",source.revisionId,u"new-revision"));QVERIFY(map.add(u"logicalPoint",source.pointId,u"new-point"));
+        QVERIFY(map.add(u"channel",source.origin["channelId"].toString(),u"new-channel"));QVERIFY(map.add(u"equipment",source.origin["equipmentId"].toString(),u"new-equipment"));QVERIFY(map.add(u"station",source.origin["stationId"].toString(),u"new-station"));QVERIFY(map.add(u"sourceBinding",source.point["inputs"].toArray().first().toObject()["bindingId"].toString(),u"new-binding"));
+        QVERIFY(EngineeringPointBaselinePackageCodec::decode(raw,ProjectPackageImportMode::Clone,map,&restored));QCOMPARE(restored.pointId,QString("new-point"));QCOMPARE(restored.origin["channelId"].toString(),QString("new-channel"));QCOMPARE(restored.point["inputs"].toArray().first().toObject()["enabled"],QJsonValue(false));QCOMPARE(restored.origin["sourcePointKey"],source.origin["sourcePointKey"]);
+        QVERIFY(!EngineeringPointBaselinePackageCodec::decode(raw,ProjectPackageImportMode::Clone,{},&restored));
+    }
+
     void reviewDecisionsValidateOwnersGlobalInputsReferencesAndCodecs() {
         auto state=snapshot();auto input=QJsonDocument::fromJson(state.setup.setupJson).object();input["scheme"]="central";state.setup.setupJson=encoded(input);
         auto inspection=createEngineeringInspection(state,u"inspect",u"actor");while(inspection->state=="pending")inspection=advanceEngineeringInspection(*inspection,state);

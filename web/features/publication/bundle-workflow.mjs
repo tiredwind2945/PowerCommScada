@@ -1,0 +1,78 @@
+import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
+import {createPublicationBatchClient,validBatchId,validateBatch} from './client.mjs';
+import {publicationBatchIntent,validPublicationBatchIntent} from './pending.mjs';
+import {createEngineeringWorkflow} from '../project/workflow.mjs';
+const key=c=>'powercomm.partition-publication:'+JSON.stringify([c.actorUserId,c.projectId]);
+const version=v=>typeof v==='string'&&/^(0|[1-9][0-9]*)$/.test(v)&&BigInt(v)<18446744073709551615n;
+export function readBundlePublication(c,storage=globalThis.sessionStorage){
+  const raw=storage?.getItem(key(c));if(!raw)return null;
+  let v;try{v=JSON.parse(raw);}catch{throw Error('原分区发布记录损坏，请保留记录并核查服务端原批次。');}
+  if(raw.length>65536||v.schemaVersion!==1||v.actorUserId!==c.actorUserId||v.projectId!==c.projectId||!validBatchId(v.revisionId)||!validBatchId(v.batchId)||!['preparing','create','dispatch','reconcile','observing'].includes(v.stage)||v.intent&&!validPublicationBatchIntent(v.intent,c)||v.batch&&!validateBatch(v.batch,c.projectId,v.batchId))throw Error('原分区发布记录无法核验，请查原批次。');
+  return v;
+}
+export function hasBundlePublication(c,storage=globalThis.sessionStorage){try{return !!storage?.getItem(key(c));}catch{return true;}}
+export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,storage=globalThis.sessionStorage,onProgress=()=>{},makeId=p=>`${p}-${crypto.randomUUID()}`}={}){
+  const request=createScadaRequester(fetcher,{timeoutMs:120000});
+  const batches=createPublicationBatchClient(c,fetcher);
+  const engineering=createEngineeringWorkflow({...c,fetchImpl:fetcher});
+  let journal=readBundlePublication(c,storage);
+  function retain(value){const encoded=JSON.stringify(value);if(encoded.length>65536||!storage)throw Error('无法保留原发布标识，操作未提交。');storage.setItem(key(c),encoded);if(storage.getItem(key(c))!==encoded)throw Error('原发布标识未保存，操作未提交。');journal=value;onProgress(value);}
+  async function metadata(revisionId,nodeId,signal){
+    const v=await request('/api/v1/draft-artifacts?'+new URLSearchParams({projectId:c.projectId,revisionId,nodeId}),{signal});
+    if(v.schemaVersion!=='1'||v.projectId!==c.projectId||v.revisionId!==revisionId||v.nodeId!==nodeId||!version(v.revisionRowVersion)||v.revisionRowVersion==='0'||!version(v.artifactRowVersion)||typeof v.artifactCurrent!=='boolean')throw new ScadaApiError(502,'工件版本无法核验。');return v;
+  }
+  async function command(action,source,batch,signal){
+    const intent=publicationBatchIntent(c,action,{source,batch,batchId:journal.batchId,operationId:makeId('op')});
+    retain({...journal,stage:action,intent});
+    let value;
+    try{value=await batches.submitIntent(intent,signal);}catch(error){
+      if(action!=='dispatch'||error.status&&error.status<500)throw error;
+      // Dispatch can close the scope before its HTTP reply is enqueued. Read
+      // the original batch only; retain the exact intent and never send again.
+      value=await batches.find(journal.batchId,signal);retain({...journal,batch:value});return value;
+    }
+    retain({...journal,stage:'observing',intent:null,batch:value});return value;
+  }
+  async function publish(revisionId,signal){
+    if(journal)throw Error('请先核查原批次，不能创建新的发布。');
+    retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null});
+    const target=await engineering.targets(revisionId);
+    if(!target.nodes.length||target.nodes.length>16)throw Error('发布节点集合无效。');
+    for(const nodeId of target.nodes){
+      const v=await metadata(revisionId,nodeId,signal);
+      if(v.bundlePreparationEnabled!==true)throw Error('服务尚未启用分区发布。');
+      if(v.revisionRowVersion!==target.revisionRowVersion)throw Error('草稿已变化，请重新核验。');
+      if(v.artifactCurrent&&v.artifactFormat==='bundle_v1')continue;
+      if(v.artifactFormat!=='bundle_v1'&&v.artifactRowVersion!=='0')throw Error('当前修订包含旧格式工件，不能混合发布。');
+      // Save the exact expected version before sending. An uncertain reply is
+      // resolved only by reading this same revision/node, never by rewriting.
+      retain({...journal,artifact:{nodeId,revisionRowVersion:v.revisionRowVersion,artifactRowVersion:v.artifactRowVersion}});
+      try{await request('/api/v1/draft-artifacts',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':c.csrfToken},body:JSON.stringify({schemaVersion:'1',projectId:c.projectId,revisionId,nodeId,artifactFormat:'bundle_v1',expectedRevisionRowVersion:v.revisionRowVersion,expectedArtifactRowVersion:v.artifactRowVersion})});}
+      catch(error){if(error.status&&error.status<500)throw error;}
+      const saved=await metadata(revisionId,nodeId,signal);
+      if(!saved.artifactCurrent||saved.artifactFormat!=='bundle_v1'||saved.revisionRowVersion!==v.revisionRowVersion||BigInt(saved.artifactRowVersion)!==BigInt(v.artifactRowVersion)+1n)throw Error('工件保存结果待核查；未创建或派发任务。');
+    }
+    const source=await batches.sources(revisionId,signal);
+    if(source.revisionRowVersion!==target.revisionRowVersion||source.nodes.some(n=>n.artifactFormat!=='bundle_v1')||source.nodes.map(n=>n.nodeId).join('\n')!==target.nodes.join('\n'))throw Error('完整来源集合已变化，未派发。');
+    const created=await command('create',source,null,signal);
+    return command('dispatch',null,created,signal);
+  }
+  async function check(signal){
+    if(!journal)return null;
+    if(journal.stage==='preparing'){
+      if(journal.artifact)await metadata(journal.revisionId,journal.artifact.nodeId,signal);
+      return null;
+    }
+    const batch=await batches.find(journal.batchId,signal);
+    retain({...journal,batch});return batch;
+  }
+  async function dispatchPending(signal){const batch=await check(signal);if(batch?.status!=='pending_authorization')throw Error('原批次已进入执行阶段，请只核查原任务。');return command('dispatch',null,batch,signal);}
+  async function reconcile(signal){const batch=await check(signal);if(!batch)throw Error('工件准备阶段没有执行任务。');return command('reconcile',null,batch,signal);}
+  async function retryOriginal(signal){
+    if(!journal?.intent)throw Error('没有待核查的原请求。');
+    try{await batches.operation(journal.intent.request.operationId,signal);return check(signal);}catch(e){if(e.status!==404)throw e;}
+    const value=await batches.submitIntent(journal.intent,signal);retain({...journal,stage:'observing',intent:null,batch:value});return value;
+  }
+  function finish(){if(journal?.stage!=='preparing'&&!(journal?.batch?.status==='ready'&&journal.batch.runtimeReady))throw Error('原发布尚未就绪。');storage.removeItem(key(c));journal=null;onProgress(null);}
+  return {publish,check,dispatchPending,reconcile,retryOriginal,finish,get journal(){return journal;}};
+}

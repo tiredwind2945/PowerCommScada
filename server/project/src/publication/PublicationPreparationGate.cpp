@@ -100,8 +100,8 @@ PublicationPreparationGate::authorize(
     }();
     if (!loaded) return Result::failure(loaded.error());
     const auto &source = loaded.value();
-    if (source.runtimeBundle && !m_allowBundleDispatch
-        && expectedStatus != PublicationTaskStatus::ActualUnknown)
+    if (source.runtimeBundle && (!m_bundleBudget || (!m_allowBundleDispatch
+        && expectedStatus != PublicationTaskStatus::ActualUnknown)))
         return Result::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("分块实时发布尚未开放"),QStringLiteral("PUBLICATION_BUNDLE_NOT_READY"),false});
     const auto &task = source.task;
@@ -114,8 +114,7 @@ PublicationPreparationGate::authorize(
         const auto &manifest = bundle.bundle.manifest;
         const auto manifestBytes = encodeRuntimeBundleManifest(manifest);
         const auto planBytes = encodeRuntimePartitionPlan(bundle.plan);
-        validArtifact = ((!m_allowBundleDispatch && !m_bundleBudget)
-                         || (m_bundleBudget && m_bundleBudget->owns(bundle.publicationLease)))
+        validArtifact = (m_bundleBudget && m_bundleBudget->owns(bundle.publicationLease))
             && artifact.modelJson.isEmpty()
             && validateRuntimeBundle(bundle.bundle)
             && !planBytes.isEmpty() && !manifestBytes.isEmpty()

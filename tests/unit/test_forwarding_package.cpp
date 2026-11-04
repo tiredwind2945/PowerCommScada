@@ -60,6 +60,19 @@ class ForwardingPackageTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void rangesBackupCloneAndImportPreserveReferences() {
+        auto c=sourceConfiguration();c.mappings.clear();auto &d=c.destinations[0];
+        d.protocol=ForwardingProtocol::Iec104Server;d.udpSender.reset();d.iec104Server=ForwardingIec104ServerSettings{};
+        c.iec104Ranges.append({"range-1",d.destinationId,"channel-1",1,1,100000,1,1,true});
+        auto bytes=encodeForwardingConfiguration(c);ForwardingConfigurationRecord r{"project-1","revision-1",1,bytes,QCryptographicHash::hash(bytes,QCryptographicHash::Sha256)};
+        const auto package=ForwardingConfigurationPackageCodec::encode(r);QVERIFY(!package.isEmpty());
+        ForwardingConfigurationRecord restored;QVERIFY(ForwardingConfigurationPackageCodec::decode(package,ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.configurationJson,bytes);
+        auto rewrites=cloneRewrites();rewrites.add(u"forwardingRange",u"range-1",u"range-copy");rewrites.add(u"channel",u"channel-1",u"channel-copy");
+        QVERIFY(ForwardingConfigurationPackageCodec::decode(package,ProjectPackageImportMode::Clone,rewrites,&restored));
+        QVERIFY(decodeForwardingConfiguration(restored.configurationJson,&c));QCOMPARE(c.iec104Ranges[0].rangeId,QString("range-copy"));
+        QCOMPARE(c.iec104Ranges[0].sourceChannelId,QString("channel-copy"));QVERIFY(!c.iec104Ranges[0].enabled);QVERIFY(c.destinations[0].nodeId.isEmpty());
+        QVERIFY(!ForwardingConfigurationPackageCodec::decode(package,ProjectPackageImportMode::Clone,cloneRewrites(),&restored));
+    }
     void backupPreservesExactConfigurationAndVersions();
     void projectImportDisablesAndUnassignsPhysicalOutputs();
     void cloneRewritesStableReferencesThenRequiresAssignment();

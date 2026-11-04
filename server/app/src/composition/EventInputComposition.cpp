@@ -50,10 +50,10 @@ EventInputPersister createMySqlEventInputPersister(
         auto inbox = persistence::mysql::MySqlEventInboxRepository::connect(config, password);
         if (!inbox) return std::nullopt;
         ForwardEventInputService service(*inbox.value(),
-            [&points](QStringView projectId, QStringView revisionId, QStringView nodeId)
+            [&points](QStringView projectId, QStringView revisionId, QStringView nodeId, const QStringList &selectedPoints)
                 -> std::optional<ForwardEventInputService::PublishedBindings> {
                 auto bindings = points.value()->publishedForwardInputBindings(
-                    projectId, revisionId, nodeId, true);
+                    projectId, revisionId, nodeId, true, selectedPoints);
                 return bindings ? std::optional{bindings.takeValue()} : std::nullopt;
             });
         return service.persist(payload);

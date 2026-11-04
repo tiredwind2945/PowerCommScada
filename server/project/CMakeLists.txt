@@ -15,6 +15,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IEngineeringSetupRepository.h
     src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp
     src/engineering/EngineeringStructureDigest.cpp
+    src/engineering/EngineeringPointBaseline.cpp
     src/engineering/EngineeringStaging.cpp
     src/engineering/EngineeringReview.cpp
     src/engineering/EngineeringPreparation.cpp
@@ -68,6 +69,7 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ForwardingConfiguration.h
     include/powercommscada/project/IForwardingRepository.h
     src/catalog/ForwardingConfiguration.cpp
+    src/catalog/ForwardingRanges.cpp
     include/powercommscada/project/ForwardingConfigurationPackageCodec.h
     include/powercommscada/project/ForwardingOperationPackageCodec.h
     src/package/ForwardingConfigurationPackageCodec.cpp

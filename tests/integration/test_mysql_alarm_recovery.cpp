@@ -97,6 +97,18 @@ void MySqlAlarmRecoveryTest::atomicRecordsCheckpointOriginalRulesAndBackupReplay
         page=consumer.value()->loadPage(u"alarm-events-v1",source,3); QVERIFY(page); QCOMPARE(page.value().checkpoint.nextSequence,quint64(1));
         QCOMPARE(page.value().checkpoint.rowVersion,quint64(0));
         QVERIFY(sql.exec("DROP TRIGGER alarm_recovery_fault"));
+        // Live and recovery consumers may concurrently hold the immutable
+        // revision/rule proofs. Recovery still locks its own checkpoint/rows.
+        QVERIFY(fixture.transaction());
+        QVERIFY(sql.exec("SELECT revision_id FROM project_revisions WHERE revision_id='revision-old' FOR SHARE"));sql.finish();
+        QVERIFY(sql.exec("SELECT rule_id FROM project_alarm_rules WHERE revision_id='revision-old' AND rule_id='rule-1' FOR SHARE"));sql.finish();
+        auto concurrent=std::async(std::launch::async,[&]{
+            auto worker=MySqlAlarmRecoveryRepository::connect(config,{});
+            return worker && bool(worker.value()->commit(candidate.value()));
+        });
+        const bool sharedProofCompleted=concurrent.wait_for(std::chrono::seconds(3))==std::future_status::ready;
+        fixture.rollback();const bool concurrentCommitted=concurrent.get();
+        QVERIFY(sharedProofCompleted);QVERIFY(concurrentCommitted);
         auto committed=repository->commit(candidate.value()); QVERIFY2(committed,committed?"":qPrintable(committed.error().diagnosticCode));
         QCOMPARE(committed.value().nextSequence,quint64(4)); QCOMPARE(committed.value().rowVersion,quint64(1));
         QVERIFY(repository->commit(candidate.value())); // exact retry has no duplicate rows

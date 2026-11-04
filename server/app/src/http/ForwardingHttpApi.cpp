@@ -148,7 +148,7 @@ QJsonObject receipt(const project::ForwardingSaveResult &result) {
 class MySqlBackend final : public IForwardingHttpBackend {
 public:
     std::unique_ptr<project::IProjectRepository> projects;
-    std::unique_ptr<project::IProjectRevisionRepository> revisions;
+    std::unique_ptr<persistence::mysql::MySqlProjectRevisionRepository> revisions;
     std::unique_ptr<project::IForwardingRepository> forwardingRepository;
     DbResult<std::optional<project::Project>> project(QStringView id) override { return projects->findById(id); }
     DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override { return revisions->findById(id); }
@@ -158,7 +158,7 @@ public:
         return forwardingRepository->saveDraft(r,d,v,operation,actor,std::move(authorize));
     }
     DbResult<std::optional<project::ForwardingOperationRecord>> operation(QStringView p, QStringView o) override { return forwardingRepository->findOperation(p,o); }
-    DbResult<project::DraftRuntimeModelSource> sources(QStringView revision) override {return revisions->loadDraftRuntimeModelSource(revision);}
+    DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &page) override {return revisions->loadDraftSourcePage(revision,page);}
 };
 } // namespace
 
@@ -283,7 +283,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 return transport::HttpResponse::json(result);
             }
             if(sources){
-                auto loaded=backend->sources(query.revisionId);if(!loaded)return storageError(context,loaded.error());
+                auto loaded=backend->sources(query.revisionId,{query.afterPointId,query.search,query.nodeId,query.limit+1});if(!loaded)return storageError(context,loaded.error());
                 auto snapshot=loaded.takeValue();
                 if(snapshot.revision.projectId!=query.projectId||snapshot.revision.revisionId!=query.revisionId
                     ||snapshot.revision.rowVersion!=revision.value()->rowVersion||snapshot.revision.status!=project::ProjectRevisionStatus::Draft)

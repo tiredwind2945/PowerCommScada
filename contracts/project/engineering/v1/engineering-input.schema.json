@@ -1119,6 +1119,24 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "generated": {
+                "required": [
+                  "pointStorage"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scheme": {
+                "const": "central"
+              }
+            }
+          }
         }
       ]
     },
@@ -1311,6 +1329,24 @@
         "structureInputSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "pointStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "count"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": 1
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
         }
       },
       "required": [
@@ -1323,6 +1359,25 @@
         "screenKeys",
         "inputSha256",
         "revisionRowVersion"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "pointStorage"
+            ]
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "maxProperties": 0
+              },
+              "origins": {
+                "maxProperties": 0
+              }
+            }
+          }
+        }
       ]
     },
     "summary": {

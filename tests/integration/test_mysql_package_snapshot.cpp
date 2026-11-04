@@ -310,7 +310,7 @@ void MySqlPackageSnapshotTest::nonemptyInstanceSnapshotSurvivesConcurrentCommit(
     QCOMPARE(result.value().identitySnapshot.roleCount, quint64(2));
     QCOMPARE(result.value().identitySnapshot.bindingCount, quint64(2));
     QVERIFY(result.value().recordCount > 0); QVERIFY(result.value().totalBytes > 0);
-    QCOMPARE(result.value().sourceSchemaVersion, quint64(52));
+    QCOMPARE(result.value().sourceSchemaVersion, quint64(54));
     QCOMPARE(payloads["realtime.partitionCheckpoints"].size(),2);
     for(const auto &bytes:payloads["realtime.partitionCheckpoints"]) {
         std::optional<realtime::PartitionCheckpointRecord> restored;

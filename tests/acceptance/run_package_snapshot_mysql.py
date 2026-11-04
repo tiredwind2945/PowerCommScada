@@ -29,7 +29,7 @@ import time
 from installed_runtime import product_environment, resolve_product_executable, validate_product_overrides
 
 
-CURRENT_SOURCE_SCHEMA = 52
+CURRENT_SOURCE_SCHEMA = 54
 # Migration-version additions are explicit: a count alone cannot detect a
 # missing participant replaced by an unrelated or duplicate participant.
 PARTICIPANTS_BY_INTRODUCTION = {
@@ -61,6 +61,8 @@ PARTICIPANTS_BY_INTRODUCTION = {
     51: frozenset({"report.tasks", "report.chunks", "report.audit"}),
     50: frozenset({"realtime.partitionCheckpoints", "project.runtimeBundles", "project.runtimeBundleBlocks", "project.publicationBundleBindings"}),
     52: frozenset({"forward.credentials", "forward.projectGrants"}),
+    53: frozenset({"project.engineeringPointBaselines"}),
+    54: frozenset(),
 }
 
 

@@ -681,6 +681,8 @@ void ManagedScadaTlsClient::startPointStream()
             failPointStream(error); return;
         }
         m_partitionSender = std::move(sender); m_partitionClock.start(); m_pointSource = source;
+        m_lastPartitionDiagnosticMs = 0;
+        m_partitionFirstValuesComplete = false;
         m_dataPhase = DataPhase::Streaming;
         const quint64 generation = ++m_dataGeneration;
         m_pointObservedConnection = connect(source, &ManagedPointSource::projectedObserved,
@@ -912,6 +914,24 @@ void ManagedScadaTlsClient::pumpPointStream()
 void ManagedScadaTlsClient::pumpPartitionStream()
 {
     if (!pointContextCurrent(m_dataGeneration) || !m_partitionSender || !m_partitionClock.isValid()) return;
+    if (m_pointSource && !m_partitionFirstValuesComplete
+        && m_pointSource->latest().size() == m_pointSource->bindings().size()) {
+        m_partitionFirstValuesComplete = true;
+        qInfo().noquote() << "FORWARD_PARTITION_INPUT_READY"
+            << QJsonDocument(m_pointSource->deliveryStatus()).toJson(QJsonDocument::Compact);
+    }
+    if (m_pointSource && m_pointSource->latest().size() < m_pointSource->bindings().size()
+        && m_partitionClock.elapsed() - m_lastPartitionDiagnosticMs >= 10000) {
+        m_lastPartitionDiagnosticMs = m_partitionClock.elapsed();
+        qInfo().noquote() << "FORWARD_PARTITION_FIRST_VALUES_PENDING"
+            << QJsonDocument(m_pointSource->deliveryStatus()).toJson(QJsonDocument::Compact);
+    }
+    if(m_pointSource&&m_partitionFirstValuesComplete
+        &&m_partitionClock.elapsed()-m_lastPartitionDiagnosticMs>=30000) {
+        m_lastPartitionDiagnosticMs=m_partitionClock.elapsed();
+        qInfo().noquote()<<"FORWARD_PARTITION_DELIVERY"<<QJsonDocument(m_pointSource->deliveryStatus()).toJson(QJsonDocument::Compact);
+        qInfo().noquote()<<"FORWARD_PARTITION_TRANSPORT"<<QJsonDocument(partitionTransportStats()).toJson(QJsonDocument::Compact);
+    }
     int sent = 0;
     while (m_active && m_socket.bytesToWrite() <= 64 * 1024 && sent++ < 16) {
         QString error;
@@ -1109,7 +1129,8 @@ QJsonObject ManagedScadaTlsClient::partitionTransportStats() const
     return {{"wireBytes",qint64(status.wireBytes)},{"journalBytes",qint64(status.journalBytes)},
             {"pendingBytes",qint64(status.pendingBytes)},{"pendingUpdates",qint64(status.pendingUpdates)},
             {"inFlightFrames",status.inFlightFrames},{"resynchronizing",status.resynchronizing},
-            {"resynchronizations",QString::number(status.resynchronizations)}};
+            {"resynchronizations",QString::number(status.resynchronizations)},
+            {"unsettledPartitions",m_partitionSender->unsettledPartitions()}};
 }
 
 void ManagedScadaTlsClient::closeWithReason(const char *reason)

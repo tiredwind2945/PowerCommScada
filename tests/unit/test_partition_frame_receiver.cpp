@@ -6,6 +6,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTest>
+#include <QElapsedTimer>
+#include <QThread>
+#include <atomic>
 using namespace powercommscada;
 using namespace integration::forward_;
 using namespace realtime;
@@ -46,6 +49,138 @@ bool open(ForwardSessionGuard &guard,QString actualRevision="revision") {
 class PartitionFrameReceiverTest : public QObject {
     Q_OBJECT
 private slots:
+    void sharedDecoderRecoversAlongsideContinuouslyRefilledLiveQueues() {
+        QVector<RuntimePartitionInput> points;QHash<QString,TrustedSnapshotBinding> bindings;
+        for(int i=0;i<80;++i){
+            const auto p=QString("point-%1").arg(i),b=QString("binding-%1").arg(i),c=QString("channel-%1").arg(i);
+            points.append({p,b,c});bindings.insert(p,{b,c,"iec104","singlePoint",1});
+        }
+        const auto plan=buildRuntimePartitionPlan("project","revision","node",1,points);QVERIFY(plan);
+        auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
+        SharedPartitionFrameWorkerGroup group;
+        QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store,
+            [](QStringView,const PointPartitionBatch &){QThread::msleep(1);return true;}));
+        ForwardSessionGuard guard;QVERIFY(open(guard));const PartitionFrameSessionSnapshot session(guard);
+        QHash<QString,int> numbers;QVector<QString> ids(80);
+        for(const auto &part:plan->partitions){const int n=part.channelId.mid(8).toInt();numbers.insert(part.partitionId,n);ids[n]=part.partitionId;}
+        auto send=[&](int n,PartitionDataKind kind,QByteArray payload,quint64 sequence=42){
+            const auto c=store->cursor(ids[n]);if(!c)return false;
+            PartitionDataFrame f;f.identity={"project","revision","node","instance",c->partitionId,c->planSha256,7,c->incarnation};
+            f.kind=kind;f.payload=std::move(payload);f.sequence=sequence;
+            if(kind==PartitionDataKind::SyncBarrier){f.streamId=QString("stream-%1").arg(n);f.snapshotId=QString("snapshot-%1").arg(n);}
+            return group.submit(session,encodePartitionDataFrame(f)).status==PartitionFrameSubmitStatus::Accepted;
+        };
+        for(int n=0;n<80;++n){QVERIFY(send(n,PartitionDataKind::SnapshotBegin,begin(n)));QVERIFY(send(n,PartitionDataKind::SnapshotChunk,chunk(n)));QVERIFY(send(n,PartitionDataKind::SnapshotCursor,cursor(n)));QVERIFY(send(n,PartitionDataKind::SnapshotEnd,end(n)));}
+        auto drain=[&]{QElapsedTimer t;t.start();while(group.status().items && t.elapsed()<5000){for(const auto &r:group.takeResults())if(r.value.nodeProtocolError || r.value.result.outcome==PartitionFrameResult::Outcome::ResyncRequired)return false;QTest::qWait(1);}return group.status().items==0;};
+        QVERIFY(drain());for(int n=0;n<80;++n)QVERIFY(send(n,PartitionDataKind::SyncBarrier,{}));QVERIFY(drain());QCOMPARE(store->status().current,80);
+        const int target=numbers.value(plan->partitions.last().partitionId);
+        for(int n=0;n<80;++n)if(n!=target)QVERIFY(send(n,PartitionDataKind::Delta,delta(n,42)));
+        QVERIFY(send(target,PartitionDataKind::Resync,{},1));
+        bool restarted=false,snapshotAck=false;int liveAfterResync=0;QElapsedTimer deadline;deadline.start();
+        while(!snapshotAck && deadline.elapsed()<5000){
+            const auto results=group.takeResults();
+            for(const auto &r:results){
+                QVERIFY(!r.value.nodeProtocolError);if(!r.value.result.ack)continue;
+                const auto &ack=*r.value.result.ack;const int n=numbers.value(ack.identity.partitionId);
+                if(n==target && ack.kind==PartitionDataKind::ResyncAck){
+                    QVERIFY(!restarted);restarted=true;
+                    const auto fresh=[](QByteArray payload){auto o=QJsonDocument::fromJson(payload).object();o["streamId"]=o["streamId"].toString()+"-fresh";o["snapshotId"]=o["snapshotId"].toString()+"-fresh";return encode(o);};
+                    const auto newChunk=fresh(chunk(n));auto newEnd=QJsonDocument::fromJson(fresh(end(n))).object();
+                    const quint64 size=newChunk.size();char prefix[8];for(int i=0;i<8;++i)prefix[i]=char((size>>(56-8*i))&255);
+                    QCryptographicHash digest(QCryptographicHash::Sha256);digest.addData(QByteArrayView(prefix,8));digest.addData(newChunk);
+                    newEnd["chunksSha256"]=QString::fromLatin1(digest.result().toHex());
+                    QVERIFY(send(n,PartitionDataKind::SnapshotBegin,fresh(begin(n))));QVERIFY(send(n,PartitionDataKind::SnapshotChunk,newChunk));QVERIFY(send(n,PartitionDataKind::SnapshotCursor,fresh(cursor(n))));QVERIFY(send(n,PartitionDataKind::SnapshotEnd,encode(newEnd)));
+                }else if(n==target && ack.kind==PartitionDataKind::SnapshotAck)snapshotAck=true;
+                else if(ack.kind==PartitionDataKind::DeltaAck){
+                    if(restarted&&!snapshotAck)++liveAfterResync;
+                    QVERIFY(send(n,PartitionDataKind::Delta,delta(n,ack.sequence+1),ack.sequence+1));
+                }
+            }
+            QTest::qWait(1);
+        }
+        QVERIFY(restarted);QVERIFY(snapshotAck);QVERIFY(liveAfterResync>0);
+        QVERIFY2(liveAfterResync<=16,qPrintable(QString("snapshot waited behind %1 live commits").arg(liveAfterResync)));
+        QCOMPARE(store->status().current,79); // Snapshot alone is not a readiness proof.
+        group.stop();
+    }
+    void snapshotBoundaryWaitsForDurableConsumerBeforeAck() {
+        SharedPartitionFrameWorkerGroup group;
+        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
+        QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
+        std::atomic<int> attempts{0};std::atomic<bool> available{false},valid{true};
+        QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store,{},
+            [&](QStringView partition,const PointPartitionSnapshot &snapshot){++attempts;
+                if(partition!=plan->partitions[0].partitionId || snapshot.points.size()!=1 || snapshot.nextSequence!=42)valid=false;
+                return available.load();}));
+        ForwardSessionGuard guard;QVERIFY(open(guard));const PartitionFrameSessionSnapshot session(guard);
+        const auto c=*store->cursor(plan->partitions[0].partitionId);
+        PartitionDataFrame f;f.identity={"project","revision","node","instance",c.partitionId,c.planSha256,7,c.incarnation};f.sequence=42;
+        auto send=[&](PartitionDataKind kind,QByteArray payload){f.kind=kind;f.payload=std::move(payload);
+            QCOMPARE(group.submit(session,encodePartitionDataFrame(f)).status,PartitionFrameSubmitStatus::Accepted);
+            QTRY_VERIFY_WITH_TIMEOUT(group.status().completed>0,3000);group.takeResults();};
+        send(PartitionDataKind::SnapshotBegin,begin(0));send(PartitionDataKind::SnapshotChunk,chunk(0));send(PartitionDataKind::SnapshotCursor,cursor(0));
+        f.kind=PartitionDataKind::SnapshotEnd;f.payload=end(0);
+        QCOMPARE(group.submit(session,encodePartitionDataFrame(f)).status,PartitionFrameSubmitStatus::Accepted);
+        QTRY_VERIFY_WITH_TIMEOUT(attempts.load()>=2,3000);QCOMPARE(group.status().completed,0);QCOMPARE(group.status().items,1);
+        available=true;QTRY_VERIFY_WITH_TIMEOUT(group.status().completed==1,3000);
+        auto result=group.takeResults();QVERIFY(valid.load());QVERIFY(result.first().value.result.ack);
+        QCOMPARE(result.first().value.result.ack->kind,PartitionDataKind::SnapshotAck);QCOMPARE(group.status().items,0);
+        const auto committedAttempts=attempts.load();send(PartitionDataKind::SnapshotEnd,end(0));QCOMPARE(attempts.load(),committedAttempts);
+    }
+    void historyHoldsOriginalBatchCreditUntilCommitAndFencesRetry_data() {
+        QTest::addColumn<bool>("expires");
+        QTest::newRow("retry-duplicate-and-revoke") << false;
+        QTest::newRow("database-failure-deadline") << true;
+    }
+    void historyHoldsOriginalBatchCreditUntilCommitAndFencesRetry() {
+        QFETCH(bool,expires);
+        SharedPartitionFrameWorkerGroup group;
+        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
+        QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
+        std::atomic<int> attempts{0},commits{0};std::atomic<bool> available{false},valid{true};
+        QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store,
+            [&](QStringView partition,const PointPartitionBatch &batch) {
+                ++attempts;
+                if(partition!=plan->partitions[0].partitionId || batch.updates.size()!=1
+                    || batch.updates[0].sequence!=42 || batch.updates[0].point.sourceTime
+                    || batch.updates[0].point.receivedTime.nanos!=5)valid=false;
+                if(!available)return false;
+                ++commits;return true;
+            }));
+        ForwardSessionGuard guard;QVERIFY(open(guard));const PartitionFrameSessionSnapshot session(guard);
+        auto c=*store->cursor(plan->partitions[0].partitionId);
+        PartitionDataFrame f;f.identity={"project","revision","node","instance",c.partitionId,c.planSha256,7,c.incarnation};f.sequence=42;
+        auto send=[&](PartitionDataKind kind,QByteArray payload){f.kind=kind;f.payload=std::move(payload);
+            QCOMPARE(group.submit(session,encodePartitionDataFrame(f)).status,PartitionFrameSubmitStatus::Accepted);
+            QTRY_VERIFY_WITH_TIMEOUT(group.status().completed>0,3000);group.takeResults();};
+        send(PartitionDataKind::SnapshotBegin,begin(0));send(PartitionDataKind::SnapshotChunk,chunk(0));
+        send(PartitionDataKind::SnapshotCursor,cursor(0));send(PartitionDataKind::SnapshotEnd,end(0));
+        QCOMPARE(attempts.load(),0); // Restored/current snapshots never manufacture history.
+        f.kind=PartitionDataKind::Delta;f.payload=delta(0,42);
+        QCOMPARE(group.submit(session,encodePartitionDataFrame(f)).status,PartitionFrameSubmitStatus::Accepted);
+        QTRY_VERIFY_WITH_TIMEOUT(attempts.load()>=2,3000);
+        QCOMPARE(group.status().items,1);QCOMPARE(group.status().completed,0);QVERIFY(group.takeResults().isEmpty());
+        if(expires) {
+            QTRY_VERIFY_WITH_TIMEOUT(group.status().completed==1,32000);
+            const auto failed=group.takeResults();QVERIFY(failed[0].value.nodeProtocolError);
+            QCOMPARE(failed[0].value.result.outcome,PartitionFrameResult::Outcome::ConsumerFailed);
+            QVERIFY(!failed[0].value.result.ack);QVERIFY(!store->cursor(c.partitionId));
+            QCOMPARE(commits.load(),0);QCOMPARE(group.status().items,0);group.stop();return;
+        }
+        available=true;QTRY_VERIFY_WITH_TIMEOUT(group.status().completed==1,3000);
+        const auto committed=group.takeResults();QVERIFY(committed[0].value.result.ack);QVERIFY(valid.load());QCOMPARE(commits.load(),1);
+        QCOMPARE(group.status().items,0);
+        // An ACK lost on the wire is a duplicate, not another history write.
+        send(PartitionDataKind::Delta,delta(0,42));QCOMPARE(commits.load(),1);
+        available=false;f.sequence=43;f.payload=delta(0,43);
+        QCOMPARE(group.submit(session,encodePartitionDataFrame(f)).status,PartitionFrameSubmitStatus::Accepted);
+        const auto before=attempts.load();QTRY_VERIFY_WITH_TIMEOUT(attempts.load()>before,3000);
+        group.fenceNode(u"node");QTRY_VERIFY_WITH_TIMEOUT(group.status().completed==1,3000);
+        const auto fenced=group.takeResults();QVERIFY(!fenced[0].value.result.ack);QCOMPARE(commits.load(),1);
+        group.stop();
+    }
     void completeSnapshotDeltaBarrierAndIsolateGap() {
         QVector<RuntimePartitionInput> points;
         for(int i=0;i<2;++i)points.append({QString("point-%1").arg(i),QString("binding-%1").arg(i),QString("channel-%1").arg(i)});

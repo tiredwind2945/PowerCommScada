@@ -30,7 +30,8 @@ persistence::DbResult<T> unavailable()
 
 TaskResult createAuthorized(IPublicationTaskRepository &repository,
                             const PublicationTaskCreationRequest &request,
-                            const identity::CurrentSessionResult &current)
+                            const identity::CurrentSessionResult &current,
+                            const PowerComm::ForwardWire::RuntimeBundleBudget *creationBudget)
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
     const auto denied = [](QString code) -> TaskResult {
@@ -60,6 +61,8 @@ TaskResult createAuthorized(IPublicationTaskRepository &repository,
     auto auditedRequest=request;
     auditedRequest.auditContext.sessionId=session.session.sessionId;
     auditedRequest.auditContext.authzVersion=session.user.authzVersion;
+    if (creationBudget)
+        return repository.createPendingAuthorizedBounded(auditedRequest, current, *creationBudget);
     return repository.createPendingFromStoredForDispatch(auditedRequest, session.user.userId);
 }
 } // namespace
@@ -110,7 +113,10 @@ public:
             && policy.shutdownTimeoutMilliseconds > 0
             && policy.shutdownTimeoutMilliseconds <= 60000
             && (!policy.enableBundleDispatch
-                || (policy.bundleBudget && policy.bundleBudget->valid()));
+                || (policy.bundleBudget && policy.bundleBudget->valid()))
+            && (!policy.enableBundleTaskCreation
+                || (policy.taskCreationBudget && policy.taskCreationBudget->valid()
+                    && (!policy.bundleBudget || policy.taskCreationBudget == policy.bundleBudget)));
     }
 
     void run() override
@@ -125,7 +131,7 @@ public:
             factoryError = QStringLiteral("发布任务仓储初始化异常");
         }
         PublicationRecoverySummary recovered;
-        QHash<QString, QString> activeRevisions;
+        QHash<QString, QString> activeRevisions;QVector<PublicationTask> partitionTasks;
         if (repository) {
             try {
                 const auto result = repository->reconcileInterrupted();
@@ -145,7 +151,7 @@ public:
         }
         if (repository) {
             try {
-                const auto result = repository->activeRevisions(policy.startupProjectIds);
+                const auto result = policy.enableBundleDispatch?repository->activeRevisionsForPartitionRuntime(policy.startupProjectIds):repository->activeRevisions(policy.startupProjectIds);
                 if (result) activeRevisions = result.value();
                 else {
                     factoryError = QStringLiteral("工程生效版本读取失败（%1）")
@@ -158,6 +164,14 @@ public:
             } catch (...) {
                 factoryError = QStringLiteral("工程生效版本读取异常");
                 repository.reset();
+            }
+        }
+        if(repository&&policy.enableBundleDispatch&&!policy.startupProjectIds.isEmpty()){
+            try {
+                const auto tasks=repository->committedPartitionTasks(policy.startupProjectIds);
+                if(tasks)partitionTasks=tasks.value();else{factoryError=tasks.error().diagnosticCode;repository.reset();}
+            } catch (...) {
+                factoryError=QStringLiteral("已提交分区任务读取异常");repository.reset();
             }
         }
         {
@@ -174,13 +188,14 @@ public:
                 return;
             }
             recovery = recovered;
-            startupRevisions = std::move(activeRevisions);
+            startupRevisions = std::move(activeRevisions);startupPartitions=std::move(partitionTasks);
             state = State::Running;
             initialized.wakeAll();
         }
-        auto bundleBudget = policy.bundleBudget ? policy.bundleBudget
-            : std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(
-                PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        // A creation budget must not implicitly enable bundle reconciliation.
+        // Explicit partition dispatch/reconciliation owns its own opt-in,
+        // sharing the creation controller when both paths are configured.
+        const auto bundleBudget = policy.bundleBudget;
         PublicationPreparationGate gate(*repository, policy.enableBundleDispatch,
                                          bundleBudget.get());
         for (;;) {
@@ -229,7 +244,8 @@ public:
                         item.expectedStatus, item.retained ? &*item.retained : nullptr));
                 else if (item.kind == Pending::Kind::Create)
                     item.transitionCompletion->addResult(createAuthorized(
-                        *repository, item.creation, item.session));
+                        *repository, item.creation, item.session,
+                        policy.enableBundleTaskCreation ? policy.taskCreationBudget.get() : nullptr));
                 else if (item.kind == Pending::Kind::Transition)
                     item.transitionCompletion->addResult(repository->transition(
                         item.publicationId, item.expectedStatus, item.nextStatus,
@@ -350,6 +366,7 @@ public:
     QString initializationError;
     PublicationRecoverySummary recovery;
     QHash<QString, QString> startupRevisions;
+    QVector<PublicationTask> startupPartitions;
 };
 
 BoundedPublicationPreparationWorker::BoundedPublicationPreparationWorker(
@@ -375,7 +392,7 @@ bool BoundedPublicationPreparationWorker::start(QString *error)
     m_impl->state = Impl::State::Starting;
     m_impl->initializationError.clear();
     m_impl->recovery = {};
-    m_impl->startupRevisions.clear();
+    m_impl->startupRevisions.clear();m_impl->startupPartitions.clear();
     m_impl->QThread::start();
     while (m_impl->state == Impl::State::Starting) {
         if (!m_impl->initialized.wait(
@@ -689,4 +706,7 @@ BoundedPublicationPreparationWorker::startupActiveRevisions() const
         ? m_impl->startupRevisions : QHash<QString, QString>{};
 }
 
+QVector<PublicationTask> BoundedPublicationPreparationWorker::startupPartitionTasks()const {
+    QMutexLocker lock(&m_impl->mutex);return m_impl->state==Impl::State::Running?m_impl->startupPartitions:QVector<PublicationTask>{};
+}
 } // namespace powercommscada::project

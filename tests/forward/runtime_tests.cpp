@@ -402,6 +402,7 @@ private slots:
     void managedTlsPointSnapshotAndIncrementRespectAckBoundary();
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
     void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
+    void managedPendingOutputDiagnosticsScale();
 };
 
 void RuntimeTests::patrolOutputRequiresNegotiatedCapability()
@@ -1038,6 +1039,31 @@ void RuntimeTests::managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt()
     QTRY_VERIFY(!service.canRecoveryAnchor());
     QCOMPARE(service.captureId(), capture);
     QVERIFY(service.runtime().stop());
+}
+
+void RuntimeTests::managedPendingOutputDiagnosticsScale()
+{
+    auto model=projectWithDerivedOutput();
+    const auto point=model.points.last();const auto binding=model.bindings.last();
+    const auto mapping=model.mappings.first();
+    model.points.removeLast();model.bindings.removeLast();model.mappings.clear();
+    for(int i=0;i<100000;++i) {
+        auto p=point;p.id={QString("output-point-%1").arg(i)};model.points.append(p);
+        auto b=binding;b.id={QString("output-binding-%1").arg(i)};b.pointId=p.id;
+        b.address=UdpPointAddress{QString("value-%1").arg(i)};model.bindings.append(b);
+        auto m=mapping;m.id={QString("mapping-%1").arg(i)};m.targetPointId=p.id;model.mappings.append(m);
+    }
+    Scada::ManagedConfigService service;
+    QVERIFY(service.runtime().load(model,{},std::make_shared<SimulatedFactory>()));
+    const auto generation=service.captureFailureGeneration();int missing=0;
+    connect(&service.runtime(),&ProjectRuntime::runtimeError,this,[&](const AppError &error){
+        if(error.code==AppErrorCode::ReferenceNotFound)++missing;
+    });
+    QElapsedTimer timer;timer.start();QVERIFY(service.runtime().start());
+    QTRY_COMPARE_WITH_TIMEOUT(service.runtime().state(),ProjectRuntimeState::Running,30000);
+    QCOMPARE(missing,100000);QCOMPARE(service.captureFailureGeneration(),generation);
+    qInfo()<<"100000 pending output diagnostics ms"<<timer.elapsed();QVERIFY(timer.elapsed()<30000);
+    QVERIFY(service.runtime().stop());QTRY_COMPARE(service.runtime().state(),ProjectRuntimeState::Stopped);
 }
 
 void RuntimeTests::managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput()

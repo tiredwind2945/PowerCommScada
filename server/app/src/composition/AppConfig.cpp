@@ -396,7 +396,7 @@ void readForwardIngressSettings(const QJsonObject &root, AppConfig *config,
         {QStringLiteral("enabled"), QStringLiteral("listenAddress"),
          QStringLiteral("port"), QStringLiteral("serverCertificatePath"),
          QStringLiteral("serverPrivateKeyPath"), QStringLiteral("caCertificatePath"),
-         QStringLiteral("registrations")}, QStringLiteral("forwardIngress"), errors);
+         QStringLiteral("registrations"), QStringLiteral("nodeTrustMode"),QStringLiteral("partitionedPublication")}, QStringLiteral("forwardIngress"), errors);
     const QJsonValue enabled = object.value(QStringLiteral("enabled"));
     if (enabled.isBool()) config->forwardIngress.enabled = enabled.toBool();
     else if (!enabled.isUndefined())
@@ -417,6 +417,16 @@ void readForwardIngressSettings(const QJsonObject &root, AppConfig *config,
     readBoundedInteger(object, QStringLiteral("port"),
                        QStringLiteral("forwardIngress"), 1, 65535, &port, errors);
     config->forwardIngress.port = quint16(port);
+    readOptionalString(object, QStringLiteral("nodeTrustMode"), QStringLiteral("forwardIngress"),
+                       &config->forwardIngress.nodeTrustMode, errors);
+    if (!QStringList{"static_v1", "database_v1"}.contains(config->forwardIngress.nodeTrustMode)
+        || (config->forwardIngress.nodeTrustMode == "database_v1" && !config->identity.enabled))
+        errors->append(QStringLiteral("节点信任模式无效；database_v1 需要身份数据库"));
+    const auto partitioned=object.value(QStringLiteral("partitionedPublication"));
+    if(partitioned.isBool())config->forwardIngress.partitionedPublication=partitioned.toBool();
+    else if(!partitioned.isUndefined())errors->append(QStringLiteral("forwardIngress.partitionedPublication 必须是布尔值"));
+    if(config->forwardIngress.partitionedPublication&&(!config->forwardIngress.enabled||config->forwardIngress.nodeTrustMode!="database_v1"||!config->identity.enabled))
+        errors->append(QStringLiteral("分区发布需要启用 Forward 监听及数据库节点信任"));
     const QJsonValue registrations = object.value(QStringLiteral("registrations"));
     if (registrations.isArray()) {
         const QJsonArray array = registrations.toArray();

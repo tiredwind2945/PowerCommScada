@@ -5,6 +5,8 @@
 
 #include <memory>
 
+namespace powercommscada::equipment { struct ScopeAuthorization; }
+
 namespace powercommscada::persistence::mysql {
 
 class MySqlPublicationTaskRepository final : public project::IPublicationTaskRepository
@@ -18,6 +20,9 @@ public:
         const MySqlProbeConfig &config, QStringView password);
     void rememberScopeAuthorization(QStringView, const identity::CurrentSessionResult &) override;
     DbResult<project::PublicationRecoverySummary> reconcileInterrupted() override;
+    DbResult<QHash<QString,QString>> activeRevisionsForPartitionRuntime(const QSet<QString> &) override;
+    DbResult<QVector<project::PublicationTask>> committedPartitionTasks(const QSet<QString> &) override;
+    DbResult<QHash<QString,QString>> readActiveRevisions(const QSet<QString> &,bool partitionRuntime);
     DbResult<QHash<QString, QString>> activeRevisions(
         const QSet<QString> &projectIds) override;
     DbResult<project::PublicationTask> createPending(
@@ -30,6 +35,10 @@ public:
     DbResult<project::PublicationTask> createPendingFromStoredForDispatch(
         const project::PublicationTaskCreationRequest &request,
         QStringView initiatedBy) override;
+    DbResult<project::PublicationTask> createPendingAuthorizedBounded(
+        const project::PublicationTaskCreationRequest &request,
+        const identity::CurrentSessionResult &session,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
     DbResult<project::PublicationSourceSummary> publicationSource(
         QStringView projectId, QStringView revisionId,
         QStringView nodeId) override;
@@ -75,12 +84,15 @@ public:
 
 private:
     DbResult<project::PublicationTask> createPendingFromStoredImpl(
-        const project::PublicationTaskCreationRequest &, QStringView initiatedBy, bool allowBundle);
+        const project::PublicationTaskCreationRequest &, QStringView initiatedBy, bool allowBundle,
+        const PowerComm::ForwardWire::RuntimeBundleBudget *budget = nullptr,
+        const equipment::ScopeAuthorization *actor = nullptr);
     DbResult<project::PublicationTask> createPendingAudited(QStringView publicationId,
         const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
         QStringView expectedActualRevision,bool activationRequired,
         const identity::audit::AuditContext &context,
-        const project::RuntimeBundleArtifact *bundle = nullptr);
+        const project::RuntimeBundleArtifact *bundle = nullptr,
+        const equipment::ScopeAuthorization *actor = nullptr);
     DbResult<project::CurrentPublicationSource> loadCurrentBundleSource(
         QStringView publicationId, project::PublicationTaskStatus expectedStatus);
     DbResult<project::PublicationTask> commitApplied(

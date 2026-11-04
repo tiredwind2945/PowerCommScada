@@ -1,5 +1,6 @@
 #include "partitionedpointjournal.h"
 #include <QUuid>
+#include <QDebug>
 #include <QCryptographicHash>
 #include <limits>
 
@@ -98,14 +99,16 @@ bool PartitionedPointJournal::observe(const ProjectedPointObservation &observati
     const auto partition = m_owners.value(observation.event().current.pointId.value);
     if (!partition) return true;
     if (partition->resync) return true;
-    if (!observation.hasUpdate()) { invalidate(*partition); return true; }
+    if (!observation.hasUpdate()) { qWarning().noquote()<<"PARTITION_JOURNAL_UNPROJECTABLE"<<partition->id<<"incarnation"<<partition->incarnation; invalidate(*partition); return true; }
     const auto beforeCount = partition->journal->pendingCount();
     const auto beforeBytes = partition->journal->pendingBytes();
     const bool accepted = partition->journal->observeRouted(observation, error);
     m_pendingUpdates += partition->journal->pendingCount() - beforeCount;
     m_pendingBytes += partition->journal->pendingBytes() - beforeBytes;
-    if (!accepted || m_pendingUpdates > m_budget.nodeUpdates || m_pendingBytes > m_budget.nodeBytes)
+    if (!accepted || m_pendingUpdates > m_budget.nodeUpdates || m_pendingBytes > m_budget.nodeBytes) {
+        qWarning().noquote()<<"PARTITION_JOURNAL_REJECTED"<<partition->id<<"incarnation"<<partition->incarnation<<"accepted"<<accepted<<"code"<<(error?*error:QString{})<<"pendingUpdates"<<m_pendingUpdates<<"pendingBytes"<<m_pendingBytes;
         invalidate(*partition);
+    }
     return true;
 }
 std::optional<PartitionJournalSnapshot> PartitionedPointJournal::nextSnapshot(int maxBytes, QString *error)

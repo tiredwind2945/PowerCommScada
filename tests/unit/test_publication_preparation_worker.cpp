@@ -225,6 +225,7 @@ class TestPublicationPreparationWorker : public QObject
     Q_OBJECT
 private slots:
     void boundsRequestsAndOwnsRepositoryThread();
+    void boundedCreationRequiresBudgetAndNoFallback();
     void recoveryFailurePreventsWorkerStartup();
     void revisionReadFailurePreventsWorkerStartup();
     void reconciliationRejectsUntrustedEvidenceBeforeRepositoryWrite_data();
@@ -232,6 +233,36 @@ private slots:
     void reconciliationCommitsOnRepositoryThread();
     void emptyProofRequiresFirstActivationAndCapability();
 };
+
+void TestPublicationPreparationWorker::boundedCreationRequiresBudgetAndNoFallback()
+{
+    auto activity=std::make_shared<Activity>();
+    const auto factory=[activity](QString *) -> std::unique_ptr<project::IPublicationTaskRepository> {
+        return std::make_unique<FakeTasks>(activity,QDateTime::currentDateTimeUtc());
+    };
+    project::PublicationPreparationPolicy policy;
+    policy.enableBundleTaskCreation=true;
+    project::BoundedPublicationPreparationWorker missingBudget(factory,policy);
+    QVERIFY(!missingBudget.start());
+    using Budget=PowerComm::ForwardWire::RuntimeBundleBudget;
+    policy.taskCreationBudget=std::make_shared<Budget>(Budget::MaximumBytes);
+    policy.bundleBudget=std::make_shared<Budget>(Budget::MaximumBytes);
+    project::BoundedPublicationPreparationWorker separateBudgets(factory,policy);
+    QVERIFY(!separateBudgets.start());
+    policy.bundleBudget.reset();
+    project::BoundedPublicationPreparationWorker worker(factory,policy);
+    QVERIFY(worker.start());
+    project::PublicationTaskCreationRequest request;
+    request.publicationId="publication-1";request.projectId="project-1";
+    request.revisionId="revision-1";request.nodeId="node-1";
+    request.sourceRowVersion=2;request.artifactRowVersion=1;
+    auto submitted=worker.submitCreatePending(request,session(QDateTime::currentDateTimeUtc()));
+    QVERIFY(submitted.accepted());submitted.result.waitForFinished();
+    const auto result=submitted.result.result();QVERIFY(!result);
+    QCOMPARE(result.error().diagnosticCode,QString("PUBLICATION_BOUNDED_CREATE_UNAVAILABLE"));
+    QCOMPARE(activity->creations.load(),0);
+    QVERIFY(worker.stop());
+}
 
 void TestPublicationPreparationWorker::boundsRequestsAndOwnsRepositoryThread()
 {

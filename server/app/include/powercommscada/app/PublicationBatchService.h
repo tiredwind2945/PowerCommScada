@@ -8,13 +8,14 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <atomic>
+#include <powercomm/forwardwire/RuntimeBundleBudget.h>
 
 namespace powercommscada::app {
 class PublicationDispatchService;
 class ForwardIngress;
 class ScopeRuntime;
 using PublicationBatchRepositoryFactory=std::function<std::unique_ptr<project::IPublicationBatchRepository>()>;
-PublicationBatchRepositoryFactory createMySqlPublicationBatchRepositoryFactory(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>);
+PublicationBatchRepositoryFactory createMySqlPublicationBatchRepositoryFactory(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>,std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> = {});
 /// Socket work remains on the ingress thread; every bounded SQL job owns its connection.
 class PublicationBatchService final:public QObject {
     Q_OBJECT
@@ -40,6 +41,7 @@ private:
     void query(QString,QString,bool ready);
     bool currentNode(const project::PublicationBatch &,const project::PublicationBatchNode &,bool requireProof) const;
     void blocked(QString,QString);
+    void verifyWatched(const project::PublicationBatch &);
     identity::BoundedAuthenticationWorker &m_auth;
     PublicationDispatchService &m_dispatch;
     ForwardIngress &m_ingress;
@@ -49,6 +51,7 @@ private:
     QTimer m_timer;
     QHash<QString,Drive> m_drives;
     QHash<QString,project::PublicationBatch> m_watched;
+    QSet<QString> m_unready;
     std::atomic<int> m_pending{0};
     std::atomic<bool> m_stopping{false};
 };

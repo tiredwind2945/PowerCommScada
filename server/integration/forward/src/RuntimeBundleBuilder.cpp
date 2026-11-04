@@ -2,6 +2,9 @@
 #include <QCryptographicHash>
 #include <QHash>
 #include <QSet>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
@@ -22,6 +25,7 @@ std::optional<ValidatedRuntimeBundleInputs> FrameworkAppRuntimeModelBuilder::val
     inputs.plan=std::move(decoded->plan);
     inputs.bindings.reserve(decoded->model.bindings.size());
     for(const auto &binding:decoded->model.bindings) {
+        if(binding.mode!=BindingMode::DataInput)continue;
         const auto *address=std::get_if<Iec104Address>(&binding.address);
         const auto point=pointTypes.constFind(binding.pointId.value);
         if(!address || point==pointTypes.cend() || inputs.bindings.contains(binding.pointId.value)) {
@@ -67,8 +71,21 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
     if (source.channels.isEmpty() || source.channels.size() > RuntimePartitionLimits::Channels
         || source.points.isEmpty() || source.points.size() > RuntimePartitionLimits::Points)
         return fail("RUNTIME_BUNDLE_SOURCE_CAPACITY");
-    if (!source.forwardingConfigurationJson.isEmpty() || !source.calculationJson.isEmpty())
+    if (!source.calculationJson.isEmpty())
         return fail("RUNTIME_BUNDLE_REALTIME_ONLY_REQUIRED");
+    QJsonObject forwarding;
+    if (!source.forwardingConfigurationJson.isEmpty()) {
+        if (source.forwardingConfigurationJson.size()>2*1024*1024) return fail("RUNTIME_BUNDLE_FORWARDING_CAPACITY");
+        forwarding=QJsonDocument::fromJson(source.forwardingConfigurationJson).object();
+        if(forwarding.size()!=4 || forwarding["schemaVersion"]!=QJsonValue(1)
+            ||forwarding["projectId"]!=QJsonValue(source.projectId)||!forwarding["destinations"].isArray()
+            ||!forwarding["mappings"].isArray())return fail("RUNTIME_BUNDLE_FORWARDING_INVALID");
+        for(const auto &v:forwarding["destinations"].toArray()) {
+            const auto d=v.toObject();
+            if(d["enabled"].toBool()&&(d["protocol"]!=QJsonValue("iec104Server")||d["nodeId"].toString()!=nodeId))
+                return fail("RUNTIME_BUNDLE_FORWARDING_SCOPE");
+        }
+    }
     QHash<QString, const RuntimeIec104ChannelSource *> channels;
     QHash<QString, const RuntimePointSource *> points;
     for (const auto &channel : source.channels) {
@@ -100,6 +117,24 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
             const auto end = qMin(start + RuntimePartitionLimits::ModelBlockPoints, partition.points.size());
             for (qsizetype index = start; index < end; ++index)
                 block.points.append(*points.value(partition.points[index].pointId));
+            if (!forwarding.isEmpty()) {
+                QSet<QString> blockIds, usedDestinations;
+                for (const auto &point:block.points) {
+                    blockIds.insert(point.pointId);
+                    for(const auto &output:point.rangeOutputs) if(output.enabled) usedDestinations.insert(output.destinationId);
+                }
+                QJsonArray mappings,destinations;
+                for(const auto &v:forwarding["mappings"].toArray()) {
+                    const auto m=v.toObject();
+                    if(blockIds.contains(m["sourcePointId"].toString())) {
+                        mappings.append(v);if(m["enabled"].toBool())usedDestinations.insert(m["destinationId"].toString());
+                    }
+                }
+                for(const auto &v:forwarding["destinations"].toArray())
+                    if(usedDestinations.contains(v.toObject()["destinationId"].toString()))destinations.append(v);
+                auto selected=forwarding;selected["mappings"]=mappings;selected["destinations"]=destinations;
+                block.forwardingConfigurationJson=QJsonDocument(selected).toJson(QJsonDocument::Compact);
+            }
             auto generated = build(block, nodeId);
             if (!generated.valid()) {
                 if (error) *error = generated.diagnosticCode;

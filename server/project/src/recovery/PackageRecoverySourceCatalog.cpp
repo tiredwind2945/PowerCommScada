@@ -1,4 +1,5 @@
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
+#include "powercommscada/identity/ScopeGraph.h"
 #include "powercommscada/project/PartitionCheckpointPackageCodec.h"
 #include "powercommscada/project/HistoryRetentionPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
@@ -104,6 +105,10 @@ public:
     QVector<MonoRequirement> monoRequirements;QSet<QString> monoHeadStreams;
     struct StagingProof {bool declared=false;QString revision,state,actor,decisionActor;quint64 taskVersion=0,decisionVersion=0;int expectedCount=0;QJsonObject expectedCounts,counts;QSet<int> sequences;QSet<QString> points;QJsonObject preparation;quint64 preparedVersion=0;int preparedCount=0,preparedLast=0,preparedPoints=0;};
     QMap<QString,StagingProof> stagingProofs;
+    struct BaselineProof { int declared=-1,actual=0; };
+    QMap<QString,BaselineProof> baselineProofs;
+    struct AssignmentSegments { int total=0,rows=0;QString version;QMap<int,QPair<QString,QString>> ranges; };
+    QMap<QString,AssignmentSegments> assignmentSegments;
     struct ReportProof {bool declared=false;QString state,sha;int expected=0,rows=0,next=0;std::shared_ptr<QCryptographicHash> hash=std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);};
     QMap<QString,ReportProof> reportProofs;
     RetentionCatalogProof retentionProof;
@@ -306,6 +311,19 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         if(!text(o,"forwardRuntimeModelBase64").isEmpty())check("DERIVED_RUNTIME_ARTIFACT_REBUILD_REQUIRED");
         return text(o,"basedOnRevisionId").isEmpty()||ref(k,revision(p,text(o,"basedOnRevisionId")),Ref::Required,error);
     }
+    if(participant==u"project.engineeringPointBaselines") {
+        const auto k=scoped(QStringLiteral("engineering_point_baseline"),p,r,text(o,"pointId"));
+        if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error)
+            ||!ref(k,scoped(QStringLiteral("engineering_setup"),p,r,QStringLiteral("setup")),Ref::Required,error))return false;
+        const auto key=tuple({p,r});if(!baselineProofs.contains(key)&&!charge(256,error))return false;
+        if(++baselineProofs[key].actual>100000)return fail(error,"RECOVERY_BASELINE_BUDGET");
+        const auto origin=o["origin"].toObject();
+        if(!fact({"engineering.baseline.source",p,r,text(origin,"channelId"),text(origin,"sourcePointKey")},digest(QJsonObject{{"pointId",o["pointId"]}}),error))return false;
+        // Source evidence may outlive manual point removal; it is not live scope.
+        for(const auto &pair:{qMakePair("channelId","channel"),qMakePair("equipmentId","equipment"),qMakePair("stationId","station")})
+            if(!ref(k,scoped(QLatin1String(pair.second),p,r,text(origin,pair.first)),Ref::HistoricalProvenance,error))return false;
+        return true;
+    }
     if(participant==u"project.engineeringSetups"){
         const auto k=scoped(QStringLiteral("engineering_setup"),p,r,QStringLiteral("setup"));
         if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
@@ -315,6 +333,8 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         }
         // Previous generator baselines are provenance, not additional live entities.
         const auto g=setup["generated"].toObject();
+        const auto baselineKey=tuple({p,r});if(!baselineProofs.contains(baselineKey)&&!charge(256,error))return false;
+        baselineProofs[baselineKey].declared=g.contains("pointStorage")?g["pointStorage"].toObject()["count"].toInt():0;
         for(const auto &kind:{"channels","points","equipment","screens"}){
             const auto values=g[QLatin1String(kind)].toObject();
             const auto type=QByteArrayView(kind)==QByteArrayView("channels",8)?QStringLiteral("channel"):QByteArrayView(kind)==QByteArrayView("points",6)?QStringLiteral("logical_point"):QByteArrayView(kind)==QByteArrayView("equipment",9)?QStringLiteral("equipment"):QStringLiteral("screen");
@@ -342,7 +362,18 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
     }
     if(participant==u"equipment.pointAssignments") {
         const auto body=o["assignments"].toObject();const auto k=scoped(QStringLiteral("point_assignment_set"),p,r,"assignments");
-        if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
+        if(o["recordType"]=="pointAssignmentsSegment") {
+            const auto key=tuple({p,r});const auto part=o["segment"].toObject();const int index=part["index"].toInt(),total=part["totalCount"].toInt();
+            if(!assignmentSegments.contains(key)) {
+                if(!charge(512,error))return false;
+                const QJsonObject header{{"projectId",p},{"revisionId",r},{"rowVersion",o["rowVersion"]},{"totalCount",total}};
+                if(!entity(k,participant,header,Class::Configuration,error)||!parent(k,p,r,error))return false;
+                assignmentSegments[key].total=total;assignmentSegments[key].version=text(o,"rowVersion");
+            }
+            auto &proof=assignmentSegments[key];const auto rows=body["assignments"].toArray();
+            if(proof.total!=total||proof.version!=text(o,"rowVersion")||proof.ranges.contains(index)||!charge(512,error))return fail(error,"RECOVERY_ASSIGNMENT_SEGMENT_CONFLICT");
+            proof.rows+=rows.size();proof.ranges[index]={text(rows.first().toObject(),"pointId"),text(rows.last().toObject(),"pointId")};
+        } else if(!entity(k,participant,o,Class::Configuration,error)||!parent(k,p,r,error))return false;
         for(const auto &value:body["assignments"].toArray()) {
             const auto row=value.toObject();const auto point=text(row,"pointId");const auto key=scoped(QStringLiteral("point_assignment"),p,r,point);
             if(!entity(key,participant,row,Class::Configuration,error)||!ref(key,k,Ref::Required,error)||!ref(key,scoped(QStringLiteral("logical_point"),p,r,point),Ref::Required,error))return false;
@@ -359,14 +390,18 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             if(version!=u"0"&&(!ref(key,scoped(QStringLiteral("scope_graph"),p,{},version),Ref::Required,error)||!relation({"scope.graph",p,version},text(body,"contentSha256").toLatin1(),"RECOVERY_SCOPE_HEAD_DIGEST_MISMATCH",error)))return false;
         } else if(kind==u"graph") {
             const auto graph=body["graph"].toObject();const auto version=text(graph,"graphVersion"),revisionId=text(graph,"revisionId");const auto key=scoped(QStringLiteral("scope_graph"),p,{},version);
-            if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!parent(key,p,revisionId,error)||!fact({"scope.graph",p,version},text(body,"contentSha256").toLatin1(),error)||!fact({"scope.points",p,version},digest(graph["points"]),error))return false;
+            identity::ScopeGraph decoded;
+            if(!identity::decodeScopeGraph(QJsonDocument(graph).toJson(QJsonDocument::Compact),&decoded))return fail(error,"RECOVERY_SCOPE_GRAPH_INVALID");
+            QJsonArray normalizedPoints;
+            for(const auto &point:decoded.points)normalizedPoints.append(QJsonObject{{"pointId",point.pointId},{"ownerType",identity::pointOwnerTypeName(point.ownerType)},{"ownerId",point.ownerId},{"tombstone",point.tombstone}});
+            if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!parent(key,p,revisionId,error)||!fact({"scope.graph",p,version},text(body,"contentSha256").toLatin1(),error)||!fact({"scope.points",p,version},digest(normalizedPoints),error))return false;
             auto &resources=scopeGraphResources[tuple({p,version})];
             for(const auto &field:{"stations","areas","equipment"})for(const auto &value:graph[QLatin1String(field)].toArray()) {
                 const auto type=QByteArrayView(field)==QByteArrayView("stations",8)?QStringLiteral("station"):QByteArrayView(field)==QByteArrayView("areas",5)?QStringLiteral("area"):QStringLiteral("equipment");
                 const auto local=text(value.toObject(),type==u"station"?"stationId":type==u"area"?"areaId":"equipmentId");
                 if(!charge(256+quint64(local.size())*3,error))return false;resources.append({type,local});
             }
-            for(const auto &value:graph["points"].toArray()) {const auto row=value.toObject();if(!fact({"scope.point",p,version,text(row,"pointId")},digest(row),error)||(!row["tombstone"].toBool()&&!ref(key,scoped(QStringLiteral("logical_point"),p,revisionId,text(row,"pointId")),Ref::Required,error)))return false;}
+            for(const auto &value:normalizedPoints) {const auto row=value.toObject();if(!fact({"scope.point",p,version,text(row,"pointId")},digest(row),error)||(!row["tombstone"].toBool()&&!ref(key,scoped(QStringLiteral("logical_point"),p,revisionId,text(row,"pointId")),Ref::Required,error)))return false;}
         } else {
             auto row=body;const auto version=row.take("graphVersion").toString();const auto point=text(row,"pointId");
             const auto key=scoped(QStringLiteral("scope_security_point"),p,{},point);if(!entity(key,participant,body,Class::RuntimeBoundary,error,nullptr)||!ref(key,scoped(QStringLiteral("scope_graph"),p,{},version),Ref::Required,error))return false;
@@ -528,6 +563,12 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             if(!entity(sub,participant,m,Class::Configuration,error,nullptr)||!ref(sub,scoped(QStringLiteral("forward_destination"),p,r,text(m,"destinationId")),Ref::Required,error)
                 ||!required(sub,scoped(QStringLiteral("logical_point"),p,r,text(m,"sourcePointId")),m["enabled"].toBool(),error))return false;
             if(m["sourceKind"]==QJsonValue("calculated")&&!ref(sub,scoped(QStringLiteral("calculation_definition"),p,r,text(m,"sourcePointId")),Ref::Required,error))return false;
+        }
+        for(const auto &value:configuration["iec104Ranges"].toArray()){
+            const auto range=value.toObject();const auto sub=scoped(QStringLiteral("forward_range"),p,r,text(range,"rangeId"));
+            if(!entity(sub,participant,range,Class::Configuration,error,nullptr)
+                ||!ref(sub,scoped(QStringLiteral("forward_destination"),p,r,text(range,"destinationId")),Ref::Required,error)
+                ||!ref(sub,scoped(QStringLiteral("channel"),p,r,text(range,"sourceChannelId")),Ref::Required,error))return false;
         }
         return true;
     }
@@ -986,6 +1027,14 @@ bool PackageRecoveryCatalogProjector::Impl::close(quint32 source,bool verify,Pac
     finished=true;
     catalog.sourceSchemaVersion=source;
     for(const auto &proof:reportProofs){if(!proof.declared||proof.rows>100000)return fail(error,"RECOVERY_REPORT_TASK_MISSING");if(proof.state=="completed"&&(proof.rows!=proof.expected||QString::fromLatin1(proof.hash->result().toHex())!=proof.sha))return fail(error,"RECOVERY_REPORT_RESULT_MISMATCH");}
+    if(source<53&&!assignmentSegments.isEmpty())return fail(error,"RECOVERY_ASSIGNMENT_SEGMENT_SCHEMA");
+    for(const auto &proof:assignmentSegments) {
+        if(proof.rows!=proof.total||proof.ranges.size()!=(proof.total+499)/500)return fail(error,"RECOVERY_ASSIGNMENT_SEGMENTS_MISSING");
+        QString prior;int index=0;for(auto it=proof.ranges.cbegin();it!=proof.ranges.cend();++it) {
+            if(it.key()!=index++||it.value().first<=prior)return fail(error,"RECOVERY_ASSIGNMENT_SEGMENT_ORDER");prior=it.value().second;
+        }
+    }
+    for(const auto &proof:baselineProofs)if(proof.declared<0||proof.actual!=proof.declared)return fail(error,"RECOVERY_BASELINE_ROWS_MISSING");
     for(const auto &proof:stagingProofs){
         if(!proof.declared||proof.expectedCount!=proof.points.size())return fail(error,"RECOVERY_STAGING_ROWS_MISSING");
         if((!proof.decisionActor.isEmpty()&&proof.decisionActor!=proof.actor)||proof.decisionVersion>proof.taskVersion)return fail(error,"RECOVERY_STAGING_DECISION_VERSION");

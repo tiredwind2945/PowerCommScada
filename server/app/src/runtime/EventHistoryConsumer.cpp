@@ -31,6 +31,9 @@ realtime::PointState pointOf(const integration::forward_::ForwardEvent &event)
 }
 EventHistoryConsumer::EventHistoryConsumer(event::IEventConsumerRepository &checkpoints,
     history::IEventHistorySampleRepository &history, PolicyLoader policies)
+    : EventHistoryConsumer(checkpoints, history, SelectedPolicyLoader{[policies=std::move(policies)](QStringView p,QStringView r,QStringView n,const QStringList &){return policies?policies(p,r,n):std::nullopt;}}) {}
+EventHistoryConsumer::EventHistoryConsumer(event::IEventConsumerRepository &checkpoints,
+    history::IEventHistorySampleRepository &history, SelectedPolicyLoader policies)
     : m_checkpoints(checkpoints), m_history(history), m_policies(std::move(policies)) {}
 
 Result EventHistoryConsumer::process(const event::EventStreamId &stream)
@@ -67,6 +70,14 @@ Result EventHistoryConsumer::process(const event::EventStreamId &stream)
         }
     } else if (checkpoint.nextSequence != 1) return invalid();
 
+    QHash<QString, QStringList> selectedPoints;
+    for (const auto &value : page.events) {
+        integration::forward_::ForwardEvent event;
+        if (!value.isObject() || !integration::forward_::EventBatchCodec::decodeEvent(value.toObject(), &event)
+            || !event.pointId || !event.bindingId || !event.value) return invalid();
+        auto &ids=selectedPoints[event.effectiveConfigRevision];
+        if(!ids.contains(*event.pointId))ids.append(*event.pointId);
+    }
     QHash<QString, QHash<QString, history::HistoryRecordPolicy>> revisions;
     QVector<history::EventHistorySample> selected;
     quint64 next = checkpoint.nextSequence;
@@ -79,7 +90,7 @@ Result EventHistoryConsumer::process(const event::EventStreamId &stream)
             return invalid();
         ++next;
         if (!revisions.contains(event.effectiveConfigRevision)) {
-            auto policies = m_policies(stream.projectId, event.effectiveConfigRevision, stream.nodeId);
+            auto policies = m_policies(stream.projectId, event.effectiveConfigRevision, stream.nodeId, selectedPoints.value(event.effectiveConfigRevision));
             if (!policies) return invalid();
             revisions.insert(event.effectiveConfigRevision, std::move(*policies));
         }

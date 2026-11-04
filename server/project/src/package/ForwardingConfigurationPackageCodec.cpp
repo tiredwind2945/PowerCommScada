@@ -95,6 +95,11 @@ bool ForwardingConfigurationPackageCodec::decode(QByteArrayView payload, Project
                 || !rewrite(rewrites, u"forwardingDestination", &mapping.destinationId, error)
                 || !rewrite(rewrites, u"logicalPoint", &mapping.sourcePointId, error)) return false;
         }
+        for (auto &range : configuration.iec104Ranges) {
+            if (!rewrite(rewrites, u"forwardingRange", &range.rangeId, error)
+                || !rewrite(rewrites, u"forwardingDestination", &range.destinationId, error)
+                || !rewrite(rewrites, u"channel", &range.sourceChannelId, error)) return false;
+        }
     }
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.rowVersion = 1;
@@ -105,6 +110,7 @@ bool ForwardingConfigurationPackageCodec::decode(QByteArrayView payload, Project
             destination.nodeId.clear();
         }
         for (auto &mapping : configuration.mappings) mapping.enabled = false;
+        for (auto &range : configuration.iec104Ranges) range.enabled = false;
     }
     result.configurationJson = encodeForwardingConfiguration(configuration);
     if (result.configurationJson.isEmpty()) return fail(u"重写后的转发配置无效", error);

@@ -4,6 +4,7 @@
 #include "powercommscada/realtime/GlobalPartitionWriterPool.h"
 #include <powercomm/forwardwire/PartitionDataFrame.h>
 #include <memory>
+#include <functional>
 
 namespace powercommscada::integration::forward_ {
 
@@ -14,7 +15,7 @@ struct PartitionFrameBudget {
     bool valid() const;
 };
 struct PartitionFrameResult {
-    enum class Outcome { Accepted, Pending, Duplicate, ResyncRequired, Rejected };
+    enum class Outcome { Accepted, Pending, Duplicate, ResyncRequired, Rejected, ConsumerRetry, ConsumerFailed };
     Outcome outcome = Outcome::Rejected;
     // For ResyncRequired this may contain the authoritative ResyncAck, not
     // a data acceptance; no response means the session must be re-established.
@@ -43,10 +44,14 @@ private:
 // This component is inert until explicitly assembled by the host.
 class PartitionFrameReceiver final {
 public:
+    // Owned decoder thread; immutable published policies are captured by the host.
+    // False retains the exact batch and its admission credit for bounded retry.
+    using DeltaConsumer = std::function<bool(QStringView, const realtime::PointPartitionBatch &)>;
+    using BoundaryConsumer = std::function<bool(QStringView, const realtime::PointPartitionSnapshot &)>;
     PartitionFrameReceiver(PowerComm::ForwardWire::RuntimePartitionPlan,
         QHash<QString, TrustedSnapshotBinding>, realtime::PartitionWriterRoute,
         std::shared_ptr<realtime::PartitionedPointStore>, realtime::GlobalPartitionWriterPool &,
-        PartitionFrameBudget = {});
+        PartitionFrameBudget = {}, DeltaConsumer = {}, BoundaryConsumer = {});
     ~PartitionFrameReceiver();
     bool valid() const;
     PartitionFrameResult receive(const PowerComm::ForwardWire::PartitionDataFrame &,
@@ -56,6 +61,8 @@ public:
     PartitionFrameResult requestResync(QStringView partitionId, const PartitionFrameSessionSnapshot &, qint64 monotonicMs);
     QVector<PowerComm::ForwardWire::PartitionDataFrame> expire(qint64 monotonicMs);
     qsizetype stagedBytes() const;
+    // Decoder-owner scheduling hint only; never grants admission or readiness.
+    bool awaitingSynchronization(QStringView partitionId) const;
     // Called only after all prior-session work and results have drained.
     // Retains the trusted binding index while discarding stream state.
     bool resetForNewSession();

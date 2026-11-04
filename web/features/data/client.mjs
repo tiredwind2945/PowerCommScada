@@ -33,7 +33,7 @@ export function validatePointSet(body, projectId, references, activeRevisionId, 
   return oldRevision ? {...body, points: normalized} : body;
 }
 export function createDataClient(context = {}, fetcher = globalThis.fetch) {
-  const request = createScadaRequester(fetcher);
+  const request = createScadaRequester(fetcher, {timeoutMs: 25000});
   function catalogQuery(fields) {
     const query = new URLSearchParams({purpose: context.purpose || 'realtime', limit: String(fields.limit || 32)});
     for (const [key, value] of Object.entries(fields)) if (value !== '' && value !== undefined && value !== null) query.set(key, String(value));

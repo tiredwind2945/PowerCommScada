@@ -323,7 +323,8 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
 {
     using Result = persistence::DbResult<qsizetype>;
     using Saved = persistence::DbResult<void>;
-    const qsizetype capacity = qBound<qsizetype>(1, m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
+    const bool sequential=rules.size()==1 && m_repository.maximumSequentialWrites()>1;
+    const qsizetype capacity = qBound<qsizetype>(1, sequential?m_repository.maximumSequentialWrites():m_repository.maximumAtomicWrites(), MaximumAlarmAtomicWrites);
     if (capacity == 1) return processBatchDirect(batch, rules, processedTime);
     if (!batch.sessionEpoch || batch.updates.isEmpty() || batch.updates.size() > 1024
         || processedTime.nanos >= 1000000000 || !validRules(rules, batch.identity))
@@ -351,14 +352,14 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
     pending.reserve(capacity); notifications.reserve(capacity);
     const auto flush = [&]() -> Saved {
         if (pending.isEmpty()) return Saved::success();
-        const auto saved = m_repository.replaceStatesGuarded(pending);
+        const auto saved = sequential?m_repository.replaceSequenceGuarded(pending):m_repository.replaceStatesGuarded(pending);
         if (!saved) return saved;
         qsizetype notification = 0;
         for (qsizetype index = 0; index < pending.size(); ++index) {
             const auto &candidate = pending[index].candidate;
             // All affected machines were loaded above. Install each committed
             // step before its observer, preserving inhibition/intermediate
-            // state semantics. Repeated rules start a new group below.
+            // state semantics even when one ordered chain repeats a rule.
             m_state.machines.at(key(candidate.rule))->m_state = candidate.state;
             while (notification < notifications.size() && notifications[notification].index == index) {
                 const auto &event = notifications[notification++];
@@ -369,7 +370,7 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
         return Saved::success();
     };
     StagingRepository repository(m_repository, [&](const AlarmRuntimeWrite &write) -> Saved {
-        if (pending.size() == capacity || pendingRules.contains(write.candidate.rule.ruleId)) {
+        if (pending.size() == capacity || (!sequential && pendingRules.contains(write.candidate.rule.ruleId))) {
             const auto saved = flush(); if (!saved) return saved;
         }
         pending.append(write);

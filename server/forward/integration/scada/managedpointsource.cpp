@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #include "managedpointsource.h"
 
 #include "pointobservationprojector.h"
@@ -33,6 +34,48 @@ bool localChannelInvalidation(const PointStoreEvent &event,const PointBinding &b
 ManagedPointSource::~ManagedPointSource()
 {
     detach();
+}
+
+QJsonObject ManagedPointSource::deliveryStatus() const
+{
+    quint64 received = 0;
+    QJsonArray outputs;
+    if (m_runtime) for (const auto &channel : m_runtime->project().channels) {
+        const auto status = m_runtime->channelManager()->statistics(channel.id);
+        if (status) {
+            received += status.value().receivedPointCount;
+            if(channel.role==ChannelRole::Server||channel.role==ChannelRole::Sender) {
+                const auto &v=status.value();
+                outputs.append(QJsonObject{{"channelId",channel.id.value},{"submitted",QString::number(v.submittedRequestCount)},
+                    {"completed",QString::number(v.completedRequestCount)},{"failed",QString::number(v.failedRequestCount)},
+                    {"timedOut",QString::number(v.timedOutRequestCount)},{"cancelled",QString::number(v.cancelledRequestCount)},
+                    {"queued",v.queuedRequestCount},{"inFlight",v.inFlightRequestCount}});
+            }
+        }
+    }
+    const auto output = m_runtime ? m_runtime->outputDeliveryStatistics() : OutputDeliveryStatistics{};
+    const auto input = m_runtime ? m_runtime->inputDeliveryStatistics() : InputDeliveryStatistics{};
+    return {{"mode", !m_supported ? QStringLiteral("inactive") :
+                (m_subscriptionId ? QStringLiteral("framework_subscription") : QStringLiteral("store_owner_notification"))},
+        {"storePendingLimit", PointRuntimeStore::MaximumPendingEvents},
+        {"subscriptionPendingLimit", m_subscriptionId ? PointRuntimeStore::MaximumPendingSubscriptionEvents : 0},
+        {"receivedProtocolEvents", QString::number(received)},
+        {"outputChannels",outputs},
+        {"outputPolicies",QJsonObject{{"tracked",output.trackedBindings},{"pendingRequests",output.pendingRequests},
+            {"retrying",output.retryingBindings},{"scheduled",output.scheduledBindings}}},
+        {"storeSequence", QString::number(m_store ? m_store->sequence() : 0)},
+        {"observedStoreSequence", QString::number(m_lastStoreSequence)},
+        {"runtimeQueueFullErrors", QString::number(m_queueFullErrors)},
+        {"expectedInputPoints", m_bindings.size()}, {"latestInputPoints", m_latest.size()},
+        {"missingInputPoints", m_bindings.size() - m_latest.size()},
+        {"inputPendingEvents", input.pendingEvents}, {"inputPendingBytes", input.pendingBytes},
+        {"inputDeferredEvents", QString::number(input.deferredEvents)},
+        {"inputRetriedEvents", QString::number(input.retriedEvents)},
+        {"inputDiscardedEvents", QString::number(input.discardedEvents)},
+        {"inputOverflows", QString::number(input.overflows)},
+        {"inputHighWaterEvents", input.highWaterEvents}, {"inputHighWaterBytes", input.highWaterBytes},
+        {"inputPendingLimit", ProjectRuntime::MaximumPendingInputs},
+        {"inputPendingByteLimit", ProjectRuntime::MaximumPendingInputBytes}};
 }
 
 bool ManagedPointSource::attach(ProjectRuntime *runtime,
@@ -95,6 +138,12 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
         return true;
     }
     m_store = runtime->pointStore();
+    m_runtime = runtime;
+    m_storeConnections.append(connect(runtime, &ProjectRuntime::runtimeError, this,
+        [this](const AppError &error) {
+            if (error.code == AppErrorCode::QueueFull
+                && m_queueFullErrors < std::numeric_limits<quint64>::max()) ++m_queueFullErrors;
+        }));
     if(m_attachmentGeneration==std::numeric_limits<quint64>::max()){detach();return false;}
     const auto generation=m_attachmentGeneration;
     const bool ownerDelivery=m_store->thread()==thread();
@@ -187,6 +236,8 @@ void ManagedPointSource::detach()
     if (m_store && m_subscriptionId) m_store->unsubscribe(m_subscriptionId);
     m_subscriptionId = 0;
     m_store.clear();
+    m_runtime.clear();
+    m_queueFullErrors = 0;
     m_bindings.clear();
     m_latest.clear();
     m_lastStoreSequence = 0;

@@ -1,7 +1,12 @@
 add_executable(powercommscada_integration_pdf_reader test_pdf_reader.cpp)
+add_executable(powercommscada_integration_mysql_forward_node_trust test_mysql_forward_node_trust.cpp)
+target_link_libraries(powercommscada_integration_mysql_forward_node_trust PRIVATE
+    powercommscada_app powercommscada_transport_qttlsframe powercommscada_persistence_mysql Qt6::Test Qt6::Sql Qt6::Network)
+add_test(NAME powercommscada_integration_mysql_forward_node_trust COMMAND powercommscada_integration_mysql_forward_node_trust)
+set_tests_properties(powercommscada_integration_mysql_forward_node_trust PROPERTIES TIMEOUT 180 LABELS "integration;mysql;forward-node-trust")
 add_executable(powercommscada_integration_mysql_runtime_bundle test_mysql_runtime_bundle.cpp)
 target_link_libraries(powercommscada_integration_mysql_runtime_bundle PRIVATE
-    powercommscada_persistence_mysql powercommscada_project Qt6::Test Qt6::Sql)
+    powercommscada_persistence_mysql powercommscada_project powercommscada_app powercommscada_transport_qttlsframe Qt6::Network Qt6::Test Qt6::Sql)
 add_test(NAME powercommscada_integration_mysql_runtime_bundle COMMAND powercommscada_integration_mysql_runtime_bundle)
 set_tests_properties(powercommscada_integration_mysql_runtime_bundle PROPERTIES TIMEOUT 900 LABELS "integration;mysql;runtime-bundle")
 add_executable(powercommscada_test_reset_development_admin ../../tools/ops/reset_development_admin.cpp)
@@ -120,6 +125,9 @@ set_tests_properties(powercommscada_integration_application PROPERTIES
 
 # The complete SCADA product always tests its own Forward target.
 set(_forwarder_test_executable "$<TARGET_FILE:powercommforwarder>")
+target_link_libraries(powercommscada_integration_mysql_runtime_bundle PRIVATE PowerComm::App)
+target_compile_definitions(powercommscada_integration_mysql_runtime_bundle PRIVATE FORWARDER_TEST_EXECUTABLE="${_forwarder_test_executable}")
+add_dependencies(powercommscada_integration_mysql_runtime_bundle powercommforwarder)
 if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     add_executable(powercommscada_integration_forward_process_publication
         test_forward_process_publication.cpp)

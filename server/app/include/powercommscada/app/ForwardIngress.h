@@ -68,14 +68,15 @@ public:
     // derived from the actual persister, never just this advertised set.
     bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
     // Explicitly isolated test composition only; never enabled by Application.
-    bool enableIsolatedPartitionTransportForTests();
+    bool enableIsolatedPartitionTransportForTests() { return enablePartitionTransport(); }
     using PartitionAuthorityGuardFactory = std::function<transport::OutboundGuard(
         QStringView projectId, QStringView nodeId, QStringView revisionId)>;
-    // A fixture must explicitly inject its authorization proof. Production
-    // capability negotiation remains closed until machine identity can also be
-    // dynamically fenced, not just the project security directory.
+    // A fixture must explicitly inject its authorization proof. Production uses
+    // configurePartitionRuntime and additionally requires dynamic node trust.
     bool setIsolatedPartitionAuthorityGuardForTests(PartitionAuthorityGuardFactory);
     using NodeTrustRepositoryFactory = std::function<std::unique_ptr<identity::IForwardNodeTrustRepository>()>;
+    using NodeTrustGuardFactory = std::function<transport::OutboundGuard(QStringView nodeId)>;
+    bool setNodeTrustGuardFactory(NodeTrustGuardFactory);
     // The captured guard must be acquired before this asynchronous read and
     // invalidated by every node-trust mutation. This is not a production API.
     bool loadIsolatedNodeTrustForTests(NodeTrustRepositoryFactory, QString projectId,
@@ -85,13 +86,23 @@ public:
         PowerComm::ForwardWire::RuntimePartitionPlan,
         QHash<QString, integration::forward_::TrustedSnapshotBinding>,
         std::shared_ptr<realtime::PartitionedPointStore>, quint64 routeVersion);
-    // Test-only host composition. The factory opens its repository on the
-    // assembly worker; caller-supplied IDs are selectors, never authority.
+    // The factory opens its repository on the assembly worker; caller-supplied
+    // IDs are selectors, never authority. Production assembly is opt-in.
     using CommittedBundleRepositoryFactory = std::function<std::unique_ptr<project::IPublicationTaskRepository>()>;
+    bool setPartitionStartupTasks(QVector<project::PublicationTask>);
+    bool configurePartitionRuntime(CommittedBundleRepositoryFactory,
+        std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>,PartitionAuthorityGuardFactory);
     bool setIsolatedCommittedBundleRepositoryForTests(CommittedBundleRepositoryFactory,
         std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>);
     bool loadIsolatedCommittedPartitionRouteForTests(QString publicationId, QString projectId,
-        QString nodeId, QString revisionId, quint64 routeVersion);
+        QString nodeId, QString revisionId, quint64 routeVersion) {
+        return loadCommittedPartitionRoute(std::move(publicationId),std::move(projectId),std::move(nodeId),std::move(revisionId),routeVersion);
+    }
+    using PartitionHistoryFactory = std::function<std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer>(const PowerComm::ForwardWire::RuntimePartitionPlan &)>;
+    bool setPartitionHistoryFactory(PartitionHistoryFactory);
+    void setPartitionAlarmBoundary(integration::forward_::PartitionFrameReceiver::BoundaryConsumer consumer) {
+        m_partitionAlarmBoundary=std::move(consumer);
+    }
     using ConnectionObserver = std::function<void(const QString &, const QString &, const QString &, const ForwardNodeConnectionObservation &)>;
     bool setConnectionObserver(ConnectionObserver observer);
     explicit ForwardIngress(QObject *parent = nullptr);
@@ -160,6 +171,8 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
+    bool enablePartitionTransport();
+    bool loadCommittedPartitionRoute(QString publicationId,QString projectId,QString nodeId,QString revisionId,quint64 routeVersion);
     void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,
         const PowerComm::ForwardWire::Recovery::ValidatedBatch &,qsizetype wireBytes);
     void dispatchObservations();
@@ -206,10 +219,19 @@ private:
     };
     std::optional<IsolatedNodeTrustProof> m_isolatedNodeTrustProof;
     bool m_isolatedNodeTrustLoading = false;
+    NodeTrustGuardFactory m_nodeTrustGuardFactory;
     QHash<QString,QHash<QString,transport::OutboundGuard>> m_isolatedPartitionGuards;
+    PartitionHistoryFactory m_partitionHistoryFactory;
+    integration::forward_::PartitionFrameReceiver::BoundaryConsumer m_partitionAlarmBoundary;
     CommittedBundleRepositoryFactory m_isolatedCommittedBundleFactory;
     std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> m_isolatedCommittedBundleBudget;
     bool m_isolatedCommittedBundleLoading = false;
+    bool m_partitionRuntime = false;
+    QTimer m_partitionAssemblyTimer;
+    quint64 m_partitionRouteVersion = 1;
+    QHash<QString,project::PublicationTask> m_partitionPending;
+    QVector<project::PublicationTask> m_partitionStartup;
+    bool adoptCommittedPartition(const project::PublicationTask &);
     struct IsolatedStartupRoute {
         project::PublicationTask task;
         PowerComm::ForwardWire::RuntimeBundleManifest manifest;

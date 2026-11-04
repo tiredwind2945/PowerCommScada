@@ -241,8 +241,8 @@ def run(args):
         cleanup_path = Path(str(evidence_path) + ".runtime-cleanup.json")
         if any(path.exists() or path.is_symlink() for path in (evidence_path, cleanup_path)):
             raise RuntimeError("Auxiliary mixed evidence already exists; use a new output path")
-    if args.mysql_capacity_profile and not (args.auxiliary_rtdb_points or args.auxiliary_mixed):
-        raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary scene")
+    if args.mysql_capacity_profile and not (args.auxiliary_rtdb_points or args.auxiliary_mixed or args.partition_history):
+        raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary or partition-history scene")
     validate_product_overrides()
     cleanup_evidence = os.environ.get("POWERCOMM_TEST_CLEANUP_EVIDENCE")
     if cleanup_evidence is not None:
@@ -426,14 +426,14 @@ def run(args):
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
                            POWERCOMMSCADA_LOOP_LIFETIME_MS=str((mixed_seconds + 1800) * 1000),
                            POWERCOMMSCADA_LOOP_RTDB_EVIDENCE=str(Path(args.auxiliary_mixed_evidence).resolve()))
-            script = Path(__file__).resolve().parents[1] / ("e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
+            script = Path(__file__).resolve().parents[1] / ("e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
             browser_command = [args.node, str(script), str(fixture)]
             if mixed_profile:
                 run_mixed_browser(browser_command, env, mixed_seconds + 1800)
                 validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
             else:
                 subprocess.run(browser_command, env=env, check=True,
-                               timeout=420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+                               timeout=2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -506,6 +506,8 @@ def run(args):
 def create_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
+    parser.add_argument("--partition-history", action="store_true", help="Normal 80-file import, default history, 100000-point publication and persisted history")
+    parser.add_argument("--partition-browser", action="store_true", help="100000-point production browser publication and runtime queries")
     parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")
     parser.add_argument("--quick-forward-dangtian", action="store_true", help="Run the isolated real-service Dangtian quick setup walkthrough")

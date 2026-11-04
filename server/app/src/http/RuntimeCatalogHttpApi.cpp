@@ -223,6 +223,60 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             QHash<QString,QStringList> calculationClosures;
             const auto remember=[&](const QString &projectId,const project::RuntimeCatalogPoint &point){calculationClosures[projectId+QChar(31)+point.pointId]=point.calculationDependencies;};
             QList<QPair<QString, QString>> returnedEquipment;
+            const auto catalog = [&](QStringView projectId) -> persistence::DbResult<project::RuntimeCatalogSnapshot> {
+                using R=persistence::DbResult<project::RuntimeCatalogSnapshot>;
+                if (query.purpose!=project::RuntimeCatalogPurpose::Realtime) return repository->snapshot(projectId,query.purpose);
+                QString after=kind==2 ? query.after : QString{};
+                project::RuntimeCatalogSnapshot assembled;
+                QMap<QString,project::RuntimeCatalogChannel> channels;
+                QSet<QString> witnessedChannels;
+                qsizetype scanned=0; bool havePage=false;
+                do {
+                    auto page=repository->partitionPage(projectId,after,kind==2?query.q:QString{},kind==2?query.exactPointId:QString{});
+                    if (!page) return R::failure(page.error());
+                    if (!page.value()) {
+                        if (havePage) return R::failure({persistence::DbErrorCode::Conflict,"运行版本变化","RUNTIME_CATALOG_CHANGED",false});
+                        return repository->snapshot(projectId,query.purpose);
+                    }
+                    const auto &value=*page.value();
+                    if (value.points.size()>500 || (!value.nextAfterPointId.isEmpty()
+                        && (value.points.isEmpty() || value.nextAfterPointId!=value.points.last().pointId)))
+                        return R::failure({persistence::DbErrorCode::InvalidData,"目录页无效","RUNTIME_CATALOG_PAGE_INVALID",false});
+                    if (havePage && (assembled.project.rowVersion!=value.project.rowVersion
+                        || assembled.project.activeRevisionId!=value.project.activeRevisionId))
+                        return R::failure({persistence::DbErrorCode::Conflict,"运行版本变化","RUNTIME_CATALOG_CHANGED",false});
+                    assembled.project=value.project; havePage=true;
+                    auth=current();
+                    if (!validSession(auth)) return R::failure({persistence::DbErrorCode::PermissionDenied,"会话已变化","RUNTIME_CATALOG_ACCESS_DENIED",false});
+                    for (const auto &channel:value.channels) channels.insert(channel.channelKey,channel);
+                    if (channels.size()>80) return R::failure({persistence::DbErrorCode::CapacityExceeded,"通道超限","RUNTIME_CATALOG_BUDGET_EXCEEDED",false});
+                    QString previous=after;
+                    for (const auto &point:value.points) {
+                        if (!stableId(point.pointId) || point.pointId<=previous)
+                            return R::failure({persistence::DbErrorCode::InvalidData,"目录顺序无效","RUNTIME_CATALOG_PAGE_INVALID",false});
+                        previous=point.pointId;
+                        if (++scanned>100000 || taskDeadline.hasExpired())
+                            return R::failure({persistence::DbErrorCode::CapacityExceeded,"目录扫描预算用尽","RUNTIME_CATALOG_BUDGET_EXCEEDED",true});
+                        if (!allowed(m_scopeAccess,auth,projectId,point.pointId,action,point.calculationDependencies)) continue;
+                        if (kind==2 && ((!query.exactPointId.isEmpty() && point.pointId!=query.exactPointId)
+                            || !matches(point.name,point.pointId,query.q)
+                            || (!query.filterChannel.isEmpty() && !point.channelKeys.contains(query.filterChannel))
+                            || (!query.pointKind.isEmpty() && query.pointKind!=(point.valueKind==u"single_point" || point.valueKind==u"double_point" ? u"signal" : point.valueKind==u"analog" ? u"measurement" : u"other")))) continue;
+                        if (kind==1) {
+                            auto fresh=point.channelKeys; fresh.subtract(witnessedChannels);
+                            if (fresh.isEmpty()) continue;
+                            witnessedChannels.unite(fresh);
+                        }
+                        assembled.points.append(point);
+                        if (kind==0 || (kind==2 && assembled.points.size()>query.limit)) break;
+                    }
+                    after=value.nextAfterPointId;
+                    if (kind==1 && value.completeChannelSet && witnessedChannels.size()==channels.size()) break;
+                    if (kind==0 && !assembled.points.isEmpty() || kind==2 && assembled.points.size()>query.limit) break;
+                } while (!after.isEmpty());
+                for (const auto &channel:channels) assembled.channels.append(channel);
+                return R::success(std::move(assembled));
+            };
             if (kind == 0) {
                 QJsonArray entries;
                 QString after = query.after;
@@ -258,7 +312,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                             if (entries.size() > query.limit) break;
                             continue;
                         }
-                        auto snapshot = repository->snapshot(project.projectId, query.purpose);
+                        auto snapshot = catalog(project.projectId);
                         if (!snapshot) return storageError(context, snapshot.error());
                         auth = current();
                         if (!validSession(auth)) return authError(auth);
@@ -284,7 +338,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             } else {
                 if (!candidateProject(auth, query.projectId, action)) return denied();
                 if (!m_scopeAccess.capture(query.projectId, scopeStamps)) return denied();
-                auto stored = repository->snapshot(query.projectId, query.purpose);
+                auto stored = catalog(query.projectId);
                 if (!stored) return storageError(context, stored.error());
                 const auto &snapshot = stored.value();
                 auth = current();

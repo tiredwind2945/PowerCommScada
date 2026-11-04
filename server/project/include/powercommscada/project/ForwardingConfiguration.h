@@ -13,6 +13,8 @@ inline constexpr qsizetype MaximumForwardingConfigurationBytes = 2 * 1024 * 1024
 inline constexpr qsizetype MaximumForwardingDestinations = 128;
 inline constexpr qsizetype MaximumForwardingMappings = 4096;
 inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 2048;
+inline constexpr qsizetype MaximumForwardingIec104Ranges = 256;
+inline constexpr qsizetype MaximumForwardingRangePoints = 100000;
 
 enum class ForwardingProtocol { Iec104Server, ModbusTcpServer, UdpSender };
 enum class ForwardingQualityLossPolicy { AllowWithDiagnostic, Reject };
@@ -108,10 +110,19 @@ struct ForwardingMapping {
     QString sourceKind = QStringLiteral("acquired");
 };
 
+struct ForwardingIec104Range {
+    QString rangeId, destinationId, sourceChannelId;
+    quint8 sourceTypeId = 1;
+    quint32 firstInputIoa = 1, lastInputIoa = 1, firstOutputIoa = 1;
+    quint8 outputTypeId = 1;
+    bool enabled = false;
+};
+
 struct ForwardingConfiguration {
     QString projectId;
     QVector<ForwardingDestination> destinations;
     QVector<ForwardingMapping> mappings;
+    QVector<ForwardingIec104Range> iec104Ranges;
 };
 
 struct ForwardingConfigurationRecord {
@@ -170,6 +181,11 @@ bool decodeForwardingConfiguration(QByteArrayView payload,
     ForwardingConfiguration *configuration, QString *error = nullptr);
 bool validateForwardingConfiguration(const ForwardingConfiguration &configuration,
     QString *error = nullptr);
+bool validateForwardingIec104Ranges(const ForwardingConfiguration &, QString *error = nullptr);
+/// Expand one already-authorized source row. Caller validates the configuration
+/// once and independently checks the source channel/node and global uniqueness.
+bool expandForwardingRangesForPoint(const ForwardingConfiguration &, const LogicalPoint &,
+    QVector<ForwardingMapping> *out, QString *error = nullptr);
 bool validateForwardingConfigurationRecord(const ForwardingConfigurationRecord &record,
     QString *error = nullptr);
 bool validateForwardingOperationRecord(const ForwardingOperationRecord &record,

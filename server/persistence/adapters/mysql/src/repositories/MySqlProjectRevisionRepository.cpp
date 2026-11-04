@@ -1,3 +1,4 @@
+#include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
 #include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
@@ -9,6 +10,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Project.h"
 
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include <QSqlDatabase>
 #include <QCryptographicHash>
 #include <QSqlError>
@@ -406,6 +408,30 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             return DbResult<project::ProjectRevision>::failure(failure);
         }
         copyEngineering.finish();
+        QString afterBaseline=QStringLiteral("");int baselineCount=0;
+        for(;;) {
+            QSqlQuery page(m_impl->database);
+            page.prepare(QStringLiteral("SELECT point_id FROM project_engineering_point_baselines WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500"));
+            page.addBindValue(draft.basedOnRevisionId);page.addBindValue(afterBaseline);
+            if(!page.exec()) {
+                const auto failure=sqlError(QStringLiteral("无法读取逐点来源基线"),page.lastError(),QStringLiteral("MYSQL_REVISION_BASELINE_COPY_FAILED"));
+                m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(failure);
+            }
+            QString last=afterBaseline;int count=0;while(page.next()){last=page.value(0).toString();++count;}page.finish();
+            if(!count)break;
+            baselineCount+=count;
+            if(baselineCount>100000) {
+                m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure({DbErrorCode::CapacityExceeded,QStringLiteral("来源基线超过10万条"),QStringLiteral("MYSQL_REVISION_BASELINE_COPY_BUDGET"),false});
+            }
+            QSqlQuery copyBaselines(m_impl->database);
+            copyBaselines.prepare(QStringLiteral("INSERT INTO project_engineering_point_baselines(revision_id,point_id,source_sha256,row_version,point_json,origin_json) SELECT ?,point_id,source_sha256,1,point_json,origin_json FROM project_engineering_point_baselines WHERE revision_id=? AND point_id>? AND point_id<=? ORDER BY point_id"));
+            copyBaselines.addBindValue(draft.revisionId);copyBaselines.addBindValue(draft.basedOnRevisionId);copyBaselines.addBindValue(afterBaseline);copyBaselines.addBindValue(last);
+            if(!copyBaselines.exec()) {
+                const auto failure=sqlError(QStringLiteral("无法复制逐点来源基线"),copyBaselines.lastError(),QStringLiteral("MYSQL_REVISION_BASELINE_COPY_FAILED"));
+                m_impl->database.rollback();return DbResult<project::ProjectRevision>::failure(failure);
+            }
+            copyBaselines.finish();afterBaseline=last;
+        }
         QSqlQuery copyForwarding(m_impl->database);
         copyForwarding.prepare(QStringLiteral(
             "INSERT INTO project_forwarding_configs(revision_id,row_version,configuration_json) "
@@ -657,12 +683,21 @@ MySqlProjectRevisionRepository::loadDraftRealtimeBundleSource(QStringView revisi
 }
 
 DbResult<project::DraftRuntimeModelSource>
-MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool realtimeOnly)
+MySqlProjectRevisionRepository::loadDraftSourcePage(QStringView revisionId,
+    const project::DraftSourcePageRequest &page)
+{
+    return loadRuntimeSource(revisionId, false, &page);
+}
+
+DbResult<project::DraftRuntimeModelSource>
+MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool realtimeOnly, const project::DraftSourcePageRequest *page)
 {
     using Result = DbResult<project::DraftRuntimeModelSource>;
     const auto thread = m_impl->verifyThread();
     if (!thread) return Result::failure(thread.error());
-    if (revisionId.isEmpty() || revisionId.size() > 64)
+    if (revisionId.isEmpty() || revisionId.size() > 64
+        || (page && (page->afterPointId.size()>64 || page->search.size()>128
+            || page->nodeId.size()>64 || page->limit<1 || page->limit>101)))
         return Result::failure(simpleError(DbErrorCode::InvalidData,
             QStringLiteral("草稿修订查询参数无效"),
             QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
@@ -680,6 +715,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         return Result::failure(std::move(error));
     };
     project::DraftRuntimeModelSource source;
+    qsizetype eventPolicies=0;
     {
         QSqlQuery revision(m_impl->database);
         revision.prepare(kSelectRevision + QStringLiteral("WHERE revision_id=? LIMIT 1"));
@@ -745,19 +781,33 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
     {
         // A null QString binds as SQL NULL in QMYSQL: point_id > NULL would
         // silently return an empty first page. The initial cursor is empty text.
-        QString afterPoint = QStringLiteral("");
+        QString afterPoint = page && !page->afterPointId.isEmpty() ? page->afterPointId : QStringLiteral("");
         for (;;) {
             qsizetype pageCount = 0;
             QSqlQuery points(m_impl->database);
-            points.prepare(QStringLiteral(
+            QString pointSql = QStringLiteral(
                 "SELECT point_id, point_type, point_name, unit, row_version, "
                 "created_at, updated_at, CASE WHEN OCTET_LENGTH(iec104_inputs)<=16384 THEN iec104_inputs END, "
                 "CASE WHEN OCTET_LENGTH(history_policy)<=1024 THEN history_policy END, "
                 "CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END, "
                 "OCTET_LENGTH(state_semantics), OCTET_LENGTH(iec104_inputs), OCTET_LENGTH(history_policy) FROM logical_points "
-                "WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500"));
+                "WHERE revision_id=? AND point_id>?");
+            if (page && !page->search.isEmpty())
+                pointSql += QStringLiteral(" AND (LOWER(CONVERT(point_id USING utf8mb4)) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin OR LOWER(point_name) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
+            if (page && !page->nodeId.isEmpty())
+                pointSql += QStringLiteral(" AND (EXISTS(SELECT 1 FROM project_channels c WHERE c.revision_id=logical_points.revision_id AND c.node_id=? AND JSON_CONTAINS(logical_points.iec104_inputs,JSON_OBJECT('channelId',c.channel_id))) OR (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id)))))");
+            pointSql += QStringLiteral(" ORDER BY point_id LIMIT ?");
+            points.prepare(pointSql);
             points.addBindValue(revisionId.toString());
             points.addBindValue(afterPoint);
+            if (page && !page->search.isEmpty()) {
+                QString literal=page->search;
+                literal.replace(u'!',QStringLiteral("!!"));literal.replace(u'%',QStringLiteral("!%"));literal.replace(u'_',QStringLiteral("!_"));
+                literal.prepend(u'%');literal.append(u'%');
+                points.addBindValue(literal);points.addBindValue(literal);
+            }
+            if (page && !page->nodeId.isEmpty()) points.addBindValue(page->nodeId);
+            points.addBindValue(page ? page->limit : 500);
             if (!points.exec())
                 return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
                     points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
@@ -814,24 +864,48 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                     return fail(simpleError(DbErrorCode::InvalidData,
                         QStringLiteral("草稿逻辑点记录无效"),
                         QStringLiteral("MODEL_SOURCE_POINT_INVALID")));
-                if (realtimeOnly && point.historyPolicy)
+                if (realtimeOnly && point.historyPolicy
+                    && point.historyPolicy->inputSource == history::HistoryInputSource::Events
+                    && ++eventPolicies > history::HistoryRecordSelector::MaximumTrackedPoints)
                     return fail(simpleError(DbErrorCode::InvalidData,
-                        QStringLiteral("实时分块模式不接受历史策略配置"), QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
+                        QStringLiteral("分块模式事件历史点数超过消费者基线上限"), QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
                 afterPoint = point.pointId; ++pageCount;
                 source.points.append(std::move(point));
             }
             points.finish();
-            if (pageCount < 500) break;
+            if (page || pageCount < 500) break;
         }
     }
     if (realtimeOnly) {
+        QHash<QString,const project::LogicalPoint*> points;
+        QHash<QString,const project::Channel*> channels;
+        for(const auto &point:source.points)points.insert(point.pointId,&point);
+        for(const auto &channel:source.channels)channels.insert(channel.channelId,&channel);
         QSqlQuery alarms(m_impl->database);
-        alarms.prepare(QStringLiteral("SELECT rule_id FROM project_alarm_rules WHERE revision_id=? LIMIT 1"));
+        alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT 257"));
         alarms.addBindValue(revisionId.toString());
-        if (!alarms.exec()) return fail(sqlError(QStringLiteral("无法核对实时模式告警策略"),
+        if (!alarms.exec()) return fail(sqlError(QStringLiteral("无法核对分区告警策略"),
             alarms.lastError(), QStringLiteral("REALTIME_BUNDLE_ALARM_READ_FAILED")));
-        if (alarms.next()) return fail(simpleError(DbErrorCode::InvalidData,
-            QStringLiteral("实时分块模式不接受告警规则配置"), QStringLiteral("REALTIME_BUNDLE_ALARM_UNSUPPORTED")));
+        int count=0;
+        while(alarms.next()) {
+            auto object=QJsonDocument::fromJson(alarms.value(6).toByteArray()).object();
+            const QStringList fields{"ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"};
+            bool duplicate=object.contains("projectId")||object.contains("configRevision");
+            for(int i=0;i<fields.size();++i){duplicate|=object.contains(fields[i]);object[fields[i]]=alarms.value(i).toString();}
+            object["projectId"]=source.revision.projectId;object["configRevision"]=revisionId.toString();
+            alarm::AlarmRule rule;
+            if(++count>alarm::MaximumRevisionAlarmRules || duplicate
+                || !alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact),&rule)
+                || alarm::observationMono(rule)||alarm::connectionAlarm(rule)||rule.calculation||rule.inhibition
+                ||rule.activationDelayMillis||rule.recoveryDelayMillis||!rule.inputs.isEmpty()
+                ||rule.kind==alarm::AlarmConditionKind::CrossPoint||rule.kind==alarm::AlarmConditionKind::HeartbeatTimeout)
+                return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("分区告警暂只接受无延时的单点规则"),QStringLiteral("REALTIME_BUNDLE_ALARM_UNSUPPORTED")));
+            const auto *point=points.value(rule.pointId,nullptr);const auto *channel=channels.value(rule.channelId,nullptr);
+            if(!point||!channel||!channel->enabled||channel->nodeId!=rule.nodeId||point->iec104Inputs.size()!=1
+                ||!point->iec104Inputs[0].enabled||point->iec104Inputs[0].bindingId!=rule.bindingId
+                ||point->iec104Inputs[0].channelId!=rule.channelId)
+                return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("分区告警来源引用不一致"),QStringLiteral("REALTIME_BUNDLE_ALARM_SOURCE_INVALID")));
+        }
     }
     {
         QSqlQuery forwarding(m_impl->database);
@@ -914,8 +988,27 @@ MySqlProjectRevisionRepository::runtimeBundle(QStringView revision,QStringView n
     return R::success(std::move(artifact));
 }
 
+DbResult<project::DraftArtifactVersions> MySqlProjectRevisionRepository::runtimeBundleVersions(
+    QStringView project, QStringView revision, QStringView node)
+{
+    using R = DbResult<project::DraftArtifactVersions>;
+    const auto thread = m_impl->verifyThread(); if (!thread) return R::failure(thread.error());
+    QSqlQuery q(m_impl->database);
+    q.prepare("SELECT r.row_version,b.row_version,b.source_row_version, (SELECT COUNT(*) FROM logical_points p WHERE p.revision_id=r.revision_id) FROM project_revisions r "
+              "LEFT JOIN project_runtime_bundles b ON b.revision_id=r.revision_id AND b.node_id=? "
+              "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft'");
+    q.addBindValue(node.toString()); q.addBindValue(project.toString()); q.addBindValue(revision.toString());
+    if (!q.exec()) return R::failure(sqlError("工件版本读取失败",q.lastError(),"BUNDLE_VERSION_READ"));
+    if (!q.next()) return R::failure(simpleError(DbErrorCode::NotFound,"草稿不存在","BUNDLE_DRAFT_NOT_FOUND"));
+    project::DraftArtifactVersions v{project.toString(),revision.toString(),node.toString(),
+        q.value(0).toULongLong(),q.value(1).toULongLong(),
+        !q.value(1).isNull() && q.value(0).toULongLong()==q.value(2).toULongLong()};
+    v.artifactFormat=(!q.value(1).isNull() || q.value(3).toULongLong()>4096) ? "bundle_v1" : "legacy"; return R::success(v);
+}
+
 DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepareRuntimeBundle(
-    QStringView revision,quint64 expectedDraftVersion,QStringView node,quint64 expectedArtifactVersion)
+    QStringView revision,quint64 expectedDraftVersion,QStringView node,quint64 expectedArtifactVersion,
+    const equipment::ScopeAuthorization *actor)
 {
     using R=DbResult<project::RuntimeBundleArtifact>;
     using namespace PowerComm::ForwardWire;
@@ -943,7 +1036,7 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     if(!plan)return R::failure(simpleError(DbErrorCode::InvalidData,"工件模型无效","BUNDLE_MODEL"));
     const auto &m=built.value().manifest;const auto manifestBytes=encodeRuntimeBundleManifest(m),planBytes=encodeRuntimePartitionPlan(*plan);
     if(!m_impl->database.transaction())return R::failure(simpleError(DbErrorCode::Unavailable,"工件保存事务不可用","BUNDLE_SAVE_BEGIN"));
-    const auto fail=[&](DbError e){m_impl->database.rollback();return R::failure(std::move(e));};
+    const auto fail=[&](DbError e){if(!m_impl->database.rollback())m_impl->database.close();return R::failure(std::move(e));};
     const auto reject=[&](DbErrorCode code,QString reason){return fail(simpleError(code,"运行工件未保存",reason));};
     QSqlQuery projectLock(m_impl->database);projectLock.prepare("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE");projectLock.addBindValue(m.projectId);
     if(!projectLock.exec()||!projectLock.next())return reject(DbErrorCode::Unavailable,"BUNDLE_PROJECT_LOCK");projectLock.finish();
@@ -956,6 +1049,11 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     tasks.addBindValue(m.projectId);tasks.addBindValue(m.revisionId);
     if(!tasks.exec())return reject(DbErrorCode::Unavailable,"BUNDLE_TASK_READ");
     if(tasks.next())return reject(DbErrorCode::Conflict,"BUNDLE_PUBLICATION_UNSETTLED");tasks.finish();
+    QSqlQuery batches(m_impl->database);
+    batches.prepare("SELECT batch_id FROM project_publication_batches WHERE project_id=? AND revision_id=? AND batch_status<>'ready' LIMIT 1 FOR UPDATE");
+    batches.addBindValue(m.projectId);batches.addBindValue(m.revisionId);
+    if(!batches.exec())return reject(DbErrorCode::Unavailable,"BUNDLE_BATCH_READ");
+    if(batches.next())return reject(DbErrorCode::Conflict,"BUNDLE_PUBLICATION_UNSETTLED");batches.finish();
     QSqlQuery legacy(m_impl->database);legacy.prepare("SELECT node_id FROM project_node_runtime_artifacts WHERE revision_id=? LIMIT 1");legacy.addBindValue(m.revisionId);
     if(!legacy.exec())return reject(DbErrorCode::Unavailable,"BUNDLE_LEGACY_READ");
     if(legacy.next())return reject(DbErrorCode::Conflict,"BUNDLE_MIXED_FORMATS");legacy.finish();
@@ -964,6 +1062,11 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     if(control.next())return reject(DbErrorCode::InvalidData,"BUNDLE_CONTROL_UNSUPPORTED");control.finish();
     const auto equipment=validateEquipmentReferences(m_impl->database,m.projectId,m.revisionId);if(!equipment)return fail(equipment.error());
     const auto controls=validateControlReferences(m_impl->database,m.projectId,m.revisionId);if(!controls)return fail(controls.error());
+    if (actor) {
+        const auto check = MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(
+            m_impl->database, m.projectId, *actor, false, true);
+        if (!check) return fail(check.error());
+    }
     QSqlQuery row(m_impl->database);row.prepare("SELECT row_version FROM project_runtime_bundles WHERE revision_id=? AND node_id=? FOR UPDATE");row.addBindValue(m.revisionId);row.addBindValue(m.nodeId);
     if(!row.exec())return reject(DbErrorCode::Unavailable,"BUNDLE_CAS_READ");const auto version=row.next()?row.value(0).toULongLong():0;row.finish();
     if(version!=expectedArtifactVersion)return reject(DbErrorCode::Conflict,"BUNDLE_ARTIFACT_CAS");
@@ -980,6 +1083,20 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
         QSqlQuery block(m_impl->database);block.prepare("INSERT INTO project_runtime_bundle_blocks(revision_id,node_id,block_index,block_bytes,block_sha256) VALUES(?,?,?,?,?)");
         block.addBindValue(m.revisionId);block.addBindValue(m.nodeId);block.addBindValue(index);block.addBindValue(built.value().blocks[index]);block.addBindValue(m.blocks[index].sha256);
         if(!block.exec())return fail(sqlError("工件块保存失败",block.lastError(),"BUNDLE_BLOCK_WRITE"));
+    }
+    if (actor) {
+        identity::audit::AuditEvent event;
+        event.projectId=m.projectId; event.actorId=actor->actorUserId;
+        event.action="project.artifact.prepare"; event.subjectType="project";
+        event.subjectId=m.projectId; event.outcome="success"; event.occurredAtUtc=QDateTime::currentDateTimeUtc(); event.moduleId="project";
+        event.context.configRevision=m.revisionId; event.context.sourceId="artifact.repository";
+        event.context.sessionId=actor->sessionId; event.context.authzVersion=actor->authzVersion;
+        event.context.reasonCode="RUNTIME_BUNDLE_PREPARED";
+        const auto audit=appendAuditWithinTransaction(m_impl->database,event);
+        if (!audit) return fail(audit.error());
+        const auto check=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(
+            m_impl->database,m.projectId,*actor,false,true);
+        if (!check) return fail(check.error());
     }
     if(!m_impl->database.commit()) {
         // QMYSQL can report a lost COMMIT reply as a statement error as well

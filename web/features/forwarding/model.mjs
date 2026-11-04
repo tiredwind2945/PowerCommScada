@@ -1,3 +1,4 @@
+import {rangeIssues} from './iec104-ranges.mjs';
 export const protocolLabels = {iec104Server: 'IEC 60870-5-104 服务端', modbusTcpServer: 'Modbus TCP 服务端（只读）', udpSender: 'UDP 点流发送'};
 export const pointLabels = {single_point: '单点状态', double_point: '双点状态', analog: '模拟量'};
 export const sendModeLabels = {onChange: '变化发送', everyUpdate: '每次更新发送', periodic: '周期发送', changeOrPeriodic: '变化或周期发送'};
@@ -67,8 +68,9 @@ export function sourceEligibility(point, nodeId = '') {
 
 export function validateConfiguration(value) {
   const errors = [];
-  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings']) || value.schemaVersion !== 1 || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
+  if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', ...(value?.schemaVersion === 2 ? ['iec104Ranges'] : [])]) || ![1,2].includes(value.schemaVersion) || value.schemaVersion === 2 && (!Array.isArray(value.iec104Ranges) || !value.iec104Ranges.length) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
   if (value.destinations.length > 128 || value.mappings.length > 4096) errors.push('转发目标或映射数量超过当前限制。');
+  errors.push(...rangeIssues(value, validId));
   const destinations = new Map(), mappings = new Set(), addresses = new Map(), endpointKeys = new Set();
   for (const destination of value.destinations) {
     const prefix = destination?.name || '转发目标';

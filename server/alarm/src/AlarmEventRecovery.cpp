@@ -229,6 +229,7 @@ Result AlarmEventRecovery::prepare(const event::EventConsumerPage &page,const Po
         ||!decodeState(cp.stream,cp.nextSequence,cp.stateBytes,&state))return invalid();
     AlarmRecoveryCandidate result;result.expected=cp;result.nextSequence=cp.nextSequence;
     QHash<QString,std::optional<QVector<AlarmRule>>> policies;qsizetype outputBytes=0;
+    bool catalogVerified=false;
     auto append=[&](AlarmRecoveryRecord r) {
         r.recordId=recordIdentity(r);if(r.transition==AlarmTransitionKind::Activated)r.occurrenceId=r.recordId;
         const auto bytes=encodeAlarmRecoveryRecord(r);if(bytes.isEmpty()||result.records.size()>=MaximumRecords||outputBytes+bytes.size()>MaximumOutputBytes)return false;
@@ -252,16 +253,22 @@ Result AlarmEventRecovery::prepare(const event::EventConsumerPage &page,const Po
         }
         const auto &catalog=policies[e.effectiveConfigRevision];
         if(!catalog) {
-            state.revision=e.effectiveConfigRevision;state.rules.clear();
+            state.revision=e.effectiveConfigRevision;state.rules.clear();catalogVerified=false;
             auto r=makeRecord(cp.stream,e,raw,std::nullopt,processedTime);r.gapCode=AlarmRecoveryGapCode::RuleVersionMissing;
             if(!append(r))return invalid(persistence::DbErrorCode::CapacityExceeded);continue;
         }
-        if(state.revision!=e.effectiveConfigRevision) {state.revision=e.effectiveConfigRevision;state.rules.clear();}
+        if(state.revision!=e.effectiveConfigRevision) {state.revision=e.effectiveConfigRevision;state.rules.clear();catalogVerified=false;}
         if(state.rules.isEmpty())for(const auto &rule:*catalog) {Tracked t;t.rule=rule;state.rules.insert(rule.ruleId,std::move(t));}
-        if(state.rules.size()!=catalog->size())return invalid();
-        for(const auto &rule:*catalog) {
-            const auto existing=state.rules.constFind(rule.ruleId);
-            if(existing==state.rules.cend()||alarmRuleFingerprint(existing->rule)!=alarmRuleFingerprint(rule))return invalid();
+        // The catalog is frozen within this bounded page and reduction never
+        // edits a tracked rule. Verify restored definitions once per contiguous
+        // revision, including after a missing-version gap, not once per event.
+        if(!catalogVerified) {
+            if(state.rules.size()!=catalog->size())return invalid();
+            for(const auto &rule:*catalog) {
+                const auto existing=state.rules.constFind(rule.ruleId);
+                if(existing==state.rules.cend()||alarmRuleFingerprint(existing->rule)!=alarmRuleFingerprint(rule))return invalid();
+            }
+            catalogVerified=true;
         }
         for(auto it=state.rules.begin();it!=state.rules.end();++it) {
             auto &t=it.value();if(t.rule.pointId!=*e.pointId)continue;

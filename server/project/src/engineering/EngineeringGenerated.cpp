@@ -39,7 +39,7 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
     for(const auto &ref:equipment::equipmentPointReferences(directory))if(!points.contains(ref.pointId))return invalid();
     for(auto i=scenes.begin();i!=scenes.end();++i){if(!equipment::isEquipmentIdentifier(i.key())||!i.value().isObject())return invalid();const auto o=i.value().toObject();
         if(o.value("projectId")!=projectId.toString()||o.value("screenId")!=i.key())return invalid();QJsonObject parsed;
-        if(!screens::decodeScreenScene(encoded(o),&parsed))return invalid();for(const auto &r:screens::screenPointReferences(parsed))if(!points.contains(r.pointId))return invalid();}
+        if(!screens::decodeScreenScene(encoded(o),&parsed))return invalid();for(const auto &r:screens::screenPointReferences(parsed))if(!points.contains(r.pointId)&&!g.contains("pointStorage"))return invalid();}
     static const QRegularExpression screenKey(QStringLiteral("\\A(general|fire|security|monitoring|environment|power|water|lighting):[1-9][0-9]{0,2}\\z"));
     for(auto i=screenKeys.begin();i!=screenKeys.end();++i)if(!screenKey.match(i.key()).hasMatch()||!id(i.value())||!scenes.contains(i.value().toString()))return invalid();
     QSet<QString> sourceKeys;QMap<QString,QString> equipmentKeys,stationKeys;

@@ -33,13 +33,13 @@ class SnapshotRunnerPolicyTests(unittest.TestCase):
             parser.parse_args(["--build-dir", "/fixture", "--capture-only", "--storage-transaction-only"])
 
     def report(self):
-        return {"sourceSchemaVersion": "52", "scope": "instance",
+        return {"sourceSchemaVersion": "54", "scope": "instance",
                 "participants": [{"participantId": item, "recordCount": "0"}
-                                 for item in sorted(runner.expected_participants(52))]}
+                                 for item in sorted(runner.expected_participants(54))]}
 
     def test_current_capture_requires_exact_current_participant_inventory(self):
         report = self.report()
-        self.assertEqual(len(report["participants"]), 68)
+        self.assertEqual(len(report["participants"]), 69)
         runner.validate_capture_report(report, deepcopy(report))
         for mode in ("missing", "duplicate", "replacement", "extra"):
             altered = deepcopy(report)
@@ -72,14 +72,14 @@ class SnapshotRunnerPolicyTests(unittest.TestCase):
         # capture as an older supported source or claim binary compatibility.
         counts = {30: 31, 31: 32, 32: 33, 33: 35, 34: 35, 35: 35, 36: 36,
                   37: 40, 38: 42, 39: 47, 40: 48, 41: 49, 42: 49,
-                  43: 52, 44: 54, 45: 55, 46: 55, 47: 56, 48: 57, 49: 59, 50: 63, 51: 66, 52: 68}
+                  43: 52, 44: 54, 45: 55, 46: 55, 47: 56, 48: 57, 49: 59, 50: 63, 51: 66, 52: 68, 53: 69, 54: 69}
         for version, count in counts.items():
             with self.subTest(version=version):
                 self.assertEqual(len(runner.expected_participants(version)), count)
                 if version > 30:
                     self.assertLessEqual(runner.expected_participants(version - 1),
                                          runner.expected_participants(version))
-        for invalid in (29, 53, 100, "50", True, None):
+        for invalid in (29, 54, 100, "50", True, None):
             with self.subTest(version=invalid), self.assertRaises(RuntimeError):
                 runner.expected_participants(invalid)
 
@@ -96,7 +96,7 @@ class SnapshotRunnerPolicyTests(unittest.TestCase):
             header = b"PCSPKG2\n" + secrets.token_bytes(12)
             source = root / "source.pcspkg"
             source.write_bytes(header + cipher.encrypt(header[8:20], plain, header))
-            for version in (53, 100):
+            for version in (54, 100):
                 target = root / f"future-{version}.pcspkg"
                 runner.unsupported_source_capture(source, target, key.hex(), version)
                 sealed = target.read_bytes()

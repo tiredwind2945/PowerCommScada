@@ -5,6 +5,8 @@
 #include "powercommscada/project/RuntimeBundleArtifact.h"
 
 #include <memory>
+#include "powercommscada/project/DraftArtifactWorker.h"
+#include "powercommscada/equipment/EquipmentScope.h"
 
 namespace powercommscada::persistence::mysql {
 
@@ -35,6 +37,8 @@ public:
         QStringView revisionId) override;
     DbResult<project::DraftRuntimeModelSource> loadDraftRealtimeBundleSource(
         QStringView revisionId) override;
+    DbResult<project::DraftRuntimeModelSource> loadDraftSourcePage(
+        QStringView revisionId, const project::DraftSourcePageRequest &);
     DbResult<project::ProjectRevision> updateDraftNote(
         QStringView revisionId, quint64 expectedRowVersion,
         QStringView changeNote) override;
@@ -45,14 +49,16 @@ public:
     // Builds only from the frozen draft; callers cannot supply model bytes.
     DbResult<project::RuntimeBundleArtifact> prepareRuntimeBundle(
         QStringView revision, quint64 expectedDraftVersion, QStringView node,
-        quint64 expectedArtifactVersion);
+        quint64 expectedArtifactVersion, const equipment::ScopeAuthorization *actor = nullptr);
+    DbResult<project::DraftArtifactVersions> runtimeBundleVersions(
+        QStringView project, QStringView revision, QStringView node);
     DbResult<std::optional<project::RuntimeBundleArtifact>> runtimeBundle(
         QStringView revision, QStringView node);
 
 private:
     class Impl;
     DbResult<project::DraftRuntimeModelSource> loadRuntimeSource(
-        QStringView revisionId, bool realtimeOnly);
+        QStringView revisionId, bool realtimeOnly, const project::DraftSourcePageRequest *page = nullptr);
     explicit MySqlProjectRevisionRepository(std::unique_ptr<Impl> impl);
     DbResult<std::optional<project::ProjectRevision>> findOne(
         QStringView column, QStringView value, bool latest);

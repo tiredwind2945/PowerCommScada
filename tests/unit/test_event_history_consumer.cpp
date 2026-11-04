@@ -112,12 +112,39 @@ app::EventHistoryConsumer::PolicyLoader policies(bool events=true) {
 class TestEventHistoryConsumer : public QObject {
     Q_OBJECT
 private slots:
+    void sameValueNewSourceGenerationIsRecordedAfterConsumerRestart();
+    void loadsOnlyDistinctPagePointsInOriginalRevision();
     void retryAfterTargetCommitDoesNotDuplicateAndRestoresSelectionBaseline();
     void retainsInputOnTargetFailureAndUnknownRevision();
     void realtimeAndEventPoliciesAreMutuallyExclusive();
     void pollExceptionsDoNotDisableRecoveryOrStopping();
     void workerFactoryOwnsResourcesAcrossPollsAndReleasesThemOnStop();
 };
+void TestEventHistoryConsumer::sameValueNewSourceGenerationIsRecordedAfterConsumerRestart() {
+    Checkpoints cp;Samples samples;cp.inputs={eventAt(1)};
+    app::EventHistoryConsumer first(cp,samples,policies());QVERIFY(first.process(cp.checkpoint.stream));
+    auto newGeneration=eventAt(3);newGeneration["sourceGeneration"]="4";
+    auto repeated=eventAt(4);repeated["sourceGeneration"]="4";
+    cp.inputs.append(eventAt(2));cp.inputs.append(newGeneration);cp.inputs.append(repeated);
+    app::EventHistoryConsumer restarted(cp,samples,policies());
+    const auto result=restarted.process(cp.checkpoint.stream);QVERIFY(result);
+    QCOMPARE(result.value().processed,qsizetype(3));QCOMPARE(result.value().recorded,qsizetype(1));
+    QCOMPARE(samples.saved.size(),2);QCOMPARE(samples.saved.value("event-3"),newGeneration);
+    QVERIFY(!samples.saved.contains("event-2"));QVERIFY(!samples.saved.contains("event-4"));
+    QVERIFY(restarted.process(cp.checkpoint.stream));QCOMPARE(samples.saved.size(),2);
+}
+void TestEventHistoryConsumer::loadsOnlyDistinctPagePointsInOriginalRevision() {
+    Checkpoints cp;Samples samples;cp.inputs={eventAt(1),eventAt(2)};
+    auto other=eventAt(3);other["effectiveConfigRevision"]="revision-other";other["pointId"]="point-2";cp.inputs.append(other);
+    QHash<QString,QStringList> selections;
+    app::EventHistoryConsumer consumer(cp,samples,app::EventHistoryConsumer::SelectedPolicyLoader{
+        [&](QStringView p,QStringView r,QStringView n,const QStringList &ids)->std::optional<QHash<QString,history::HistoryRecordPolicy>>{
+            selections.insert(r.toString(),ids);return QHash<QString,history::HistoryRecordPolicy>{};
+        }});
+    const auto result=consumer.process(cp.checkpoint.stream);QVERIFY(result);QCOMPARE(result.value().processed,qsizetype(3));
+    QCOMPARE(selections.size(),2);QCOMPARE(selections.value("revision-old"),QStringList{"point-1"});
+    QCOMPARE(selections.value("revision-other"),QStringList{"point-2"});QCOMPARE(samples.saved.size(),0);
+}
 void TestEventHistoryConsumer::retryAfterTargetCommitDoesNotDuplicateAndRestoresSelectionBaseline() {
     Checkpoints cp; Samples samples;
     cp.inputs={eventAt(1),eventAt(2)}; cp.failCommit=true;

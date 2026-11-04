@@ -4,11 +4,13 @@
 #include "../infrastructure/ForwardingArtifactPrivate.h"
 #include "../infrastructure/PublicationNodeOwnershipPrivate.h"
 #include "../infrastructure/ControlPersistencePrivate.h"
+#include "../infrastructure/RuntimeBundlePrivate.h"
 #include <QCryptographicHash>
 #include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include "powercommscada/project/PublicationBatch.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 
@@ -79,42 +81,6 @@ QDateTime utcDateTime(const QVariant &value)
     QDateTime result = value.toDateTime();
     result.setTimeZone(QTimeZone::UTC);
     return result;
-}
-
-// Call within a repeatable-read transaction. The data block queries stay bounded
-// and every byte is validated before the artifact is admitted for dispatch.
-DbResult<std::optional<project::RuntimeBundleArtifact>> readRuntimeBundle(
-    QSqlDatabase &database, QStringView revision, QStringView node)
-{
-    using Result = DbResult<std::optional<project::RuntimeBundleArtifact>>;
-    using namespace PowerComm::ForwardWire;
-    const auto invalid=[](QString code){return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("分块发布工件无效"),std::move(code)));};
-    QSqlQuery q(database);
-    q.prepare(QStringLiteral("SELECT project_id,source_row_version,row_version,CASE WHEN OCTET_LENGTH(plan_bytes)<=33554432 THEN plan_bytes END,plan_sha256,CASE WHEN OCTET_LENGTH(manifest_bytes)<=1048576 THEN manifest_bytes END,manifest_sha256 FROM project_runtime_bundles WHERE revision_id=? AND node_id=?"));
-    q.addBindValue(revision.toString());q.addBindValue(node.toString());
-    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法读取分块工件"),q.lastError(),QStringLiteral("PUBLICATION_BUNDLE_READ")));
-    if(!q.next())return Result::success(std::nullopt);
-    const auto planBytes=q.value(3).toByteArray(),manifestBytes=q.value(5).toByteArray();
-    const auto plan=decodeRuntimePartitionPlan(planBytes);const auto manifest=decodeRuntimeBundleManifest(manifestBytes);
-    if(!plan||!manifest||runtimePartitionPlanDigest(*plan)!=q.value(4).toByteArray()
-        ||QCryptographicHash::hash(manifestBytes,QCryptographicHash::Sha256).toHex()!=q.value(6).toByteArray()
-        ||manifest->projectId!=q.value(0).toString()||manifest->sourceRowVersion!=q.value(1).toULongLong()
-        ||manifest->revisionId!=revision||manifest->nodeId!=node||!q.value(2).toULongLong())return invalid(QStringLiteral("PUBLICATION_BUNDLE_HEADER_INVALID"));
-    project::RuntimeBundleArtifact result;result.plan=*plan;result.bundle.manifest=*manifest;result.rowVersion=q.value(2).toULongLong();q.finish();
-    for(qsizetype i=0;i<manifest->blocks.size();++i){
-        QSqlQuery block(database);block.prepare(QStringLiteral("SELECT CASE WHEN OCTET_LENGTH(block_bytes)<=716800 THEN block_bytes END,block_sha256 FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=? AND block_index=?"));
-        block.addBindValue(revision.toString());block.addBindValue(node.toString());block.addBindValue(i);
-        if(!block.exec())return Result::failure(sqlError(QStringLiteral("无法读取工件数据块"),block.lastError(),QStringLiteral("PUBLICATION_BUNDLE_BLOCK_READ")));
-        if(!block.next()||block.value(1).toByteArray()!=manifest->blocks[i].sha256)return invalid(QStringLiteral("PUBLICATION_BUNDLE_BLOCK_MISSING"));
-        result.bundle.blocks.append(block.value(0).toByteArray());
-    }
-    QSqlQuery count(database);count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_runtime_bundle_blocks WHERE revision_id=? AND node_id=?"));
-    count.addBindValue(revision.toString());count.addBindValue(node.toString());
-    if(!count.exec()||!count.next()||count.value(0).toLongLong()!=manifest->blocks.size())return invalid(QStringLiteral("PUBLICATION_BUNDLE_BLOCK_COUNT"));count.finish();
-    integration::forward_::FrameworkAppRuntimeModelBuilder builder;
-    const auto validated=builder.validatedBundlePlan(result.bundle);
-    if(!validated||encodeRuntimePartitionPlan(*validated)!=planBytes)return invalid(QStringLiteral("PUBLICATION_BUNDLE_CONTENT_INVALID"));
-    return Result::success(std::move(result));
 }
 
 // The caller must hold the project row lock, shared by creation and every
@@ -261,9 +227,26 @@ MySqlPublicationTaskRepository::reconcileInterrupted()
     return Result::success(summary);
 }
 
+DbResult<QHash<QString,QString>> MySqlPublicationTaskRepository::activeRevisions(const QSet<QString> &ids){return readActiveRevisions(ids,false);}
+DbResult<QHash<QString,QString>> MySqlPublicationTaskRepository::activeRevisionsForPartitionRuntime(const QSet<QString> &ids){return readActiveRevisions(ids,true);}
+DbResult<QVector<project::PublicationTask>> MySqlPublicationTaskRepository::committedPartitionTasks(const QSet<QString> &ids){
+    using R=DbResult<QVector<project::PublicationTask>>;QVector<project::PublicationTask> tasks;
+    const auto thread=m_impl->owner.verifyAccess(u"mysql-publication-task-repository");if(!thread)return R::failure(thread.error());
+    if(ids.size()>256)return R::failure(error(DbErrorCode::CapacityExceeded,{},"PARTITION_STARTUP_CAPACITY"));
+    for(const auto &id:ids){QSqlQuery q(m_impl->database);
+        q.prepare("SELECT b.node_id,t.publication_id FROM projects p JOIN project_runtime_bundles b ON b.revision_id=p.active_revision_id LEFT JOIN project_publication_tasks t ON t.project_id=p.project_id AND t.revision_id=b.revision_id AND t.node_id=b.node_id AND t.artifact_format='bundle_v1' AND t.task_status='completed' AND t.model_sha256=b.manifest_sha256 WHERE p.project_id=? AND p.project_status='active' ORDER BY b.node_id,t.publication_id LIMIT 17");q.addBindValue(id);
+        if(!q.exec())return R::failure(sqlError({},q.lastError(),"PARTITION_STARTUP_READ"));
+        QStringList publications;QSet<QString> nodes;
+        while(q.next()){if(q.value(1).isNull()||nodes.contains(q.value(0).toString())||tasks.size()+publications.size()>=16)return R::failure(error(DbErrorCode::InvalidData,{},"PARTITION_STARTUP_TASK_INVALID"));nodes.insert(q.value(0).toString());publications.append(q.value(1).toString());}
+        if(q.lastError().isValid())return R::failure(sqlError({},q.lastError(),"PARTITION_STARTUP_READ"));q.finish();
+        for(const auto &publication:publications){const auto found=find(publication);if(!found)return R::failure(found.error());if(!found.value())return R::failure(error(DbErrorCode::Conflict,{},"PARTITION_STARTUP_TASK_CHANGED"));tasks.append(*found.value());}
+    }
+    return R::success(std::move(tasks));
+}
+
 DbResult<QHash<QString, QString>>
-MySqlPublicationTaskRepository::activeRevisions(
-    const QSet<QString> &projectIds)
+MySqlPublicationTaskRepository::readActiveRevisions(
+    const QSet<QString> &projectIds,bool partitionRuntime)
 {
     using Result = DbResult<QHash<QString, QString>>;
     const auto thread = m_impl->owner.verifyAccess(
@@ -342,7 +325,7 @@ MySqlPublicationTaskRepository::activeRevisions(
             // The production startup path can currently install only a legacy
             // node snapshot. Refuse to reopen a published bundle as if it were
             // legacy until committed-plan assembly and readiness are wired.
-            if (status == QStringLiteral("active") && query.value(5).toBool())
+            if (!partitionRuntime && status == QStringLiteral("active") && query.value(5).toBool())
                 return fail(error(DbErrorCode::Unavailable,
                     QStringLiteral("已发布分块工程的运行装配尚未开放"),
                     QStringLiteral("PUBLICATION_ACTIVE_BUNDLE_NOT_READY")));
@@ -429,10 +412,33 @@ MySqlPublicationTaskRepository::createPendingFromStoredForDispatch(
     return createPendingFromStoredImpl(request,initiatedBy,false);
 }
 
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPendingAuthorizedBounded(
+    const project::PublicationTaskCreationRequest &request,
+    const identity::CurrentSessionResult &session,
+    const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
+{
+    // Reuse the aggregate publication's same-binding/fresh-session predicate;
+    // the SQL check below is authoritative after potentially slow validation.
+    if (!project::publicationBatchAuthorized(session, request.projectId, request.activationRequired))
+        return DbResult<project::PublicationTask>::failure(error(DbErrorCode::PermissionDenied,
+            QStringLiteral("当前会话无权创建发布任务"), QStringLiteral("PUBLICATION_CREATE_PERMISSION_DENIED")));
+    equipment::ScopeAuthorization actor;
+    actor.actorUserId = session.success->user.userId;
+    actor.sessionId = session.success->session.sessionId;
+    actor.authzVersion = session.success->user.authzVersion;
+    actor.publicationAllowed = true;
+    auto audited = request;
+    audited.auditContext.sessionId = actor.sessionId;
+    audited.auditContext.authzVersion = actor.authzVersion;
+    return createPendingFromStoredImpl(audited, actor.actorUserId, true, &budget, &actor);
+}
+
 DbResult<project::PublicationTask>
 MySqlPublicationTaskRepository::createPendingFromStoredImpl(
     const project::PublicationTaskCreationRequest &request,
-    QStringView initiatedBy, bool allowBundle)
+    QStringView initiatedBy, bool allowBundle,
+    const PowerComm::ForwardWire::RuntimeBundleBudget *budget,
+    const equipment::ScopeAuthorization *actor)
 {
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(
@@ -454,10 +460,13 @@ MySqlPublicationTaskRepository::createPendingFromStoredImpl(
     const bool hasBundle=bundleExists.value(0).toLongLong()!=0,hasLegacy=bundleExists.value(1).toLongLong()!=0;bundleExists.finish();
     if(hasBundle&&hasLegacy)return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("发布工件格式冲突"),QStringLiteral("PUBLICATION_FORMAT_CONFLICT")));
     if(hasBundle){
-        // Full validation can exceed the authorization freshness window. Until
-        // reauthorization at the commit fence and partition-ready proofs are
-        // wired, an external request must not create a bundle publication task.
+        // The old entry has no budget or commit-time authorization boundary.
         if(!allowBundle)return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("分块实时发布尚未开放"),QStringLiteral("PUBLICATION_BUNDLE_NOT_READY")));
+        auto lease = budget ? budget->tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes)
+                            : std::shared_ptr<const PowerComm::ForwardWire::RuntimeBundleLease>{};
+        if (budget && !lease)
+            return Result::failure(error(DbErrorCode::CapacityExceeded,
+                QStringLiteral("分块发布工作内存预算不足"), QStringLiteral("PUBLICATION_BUNDLE_BUDGET_EXHAUSTED")));
         QSqlQuery isolation(m_impl->database);
         if(!isolation.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))||!m_impl->database.transaction())
             return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("无法开始工件快照"),QStringLiteral("PUBLICATION_BUNDLE_BEGIN")));
@@ -472,7 +481,7 @@ MySqlPublicationTaskRepository::createPendingFromStoredImpl(
         identity.projectId=manifest.projectId;identity.revisionId=manifest.revisionId;identity.nodeId=manifest.nodeId;
         identity.sourceRowVersion=manifest.sourceRowVersion;identity.rowVersion=b.rowVersion;
         identity.modelSha256=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex();
-        return createPendingAudited(request.publicationId,identity,initiatedBy,request.expectedActualRevision,request.activationRequired,request.auditContext,&b);
+        return createPendingAudited(request.publicationId,identity,initiatedBy,request.expectedActualRevision,request.activationRequired,request.auditContext,&b,actor);
     }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
@@ -510,7 +519,7 @@ MySqlPublicationTaskRepository::createPendingFromStoredImpl(
             QStringLiteral("PUBLICATION_TASK_ARTIFACT_CONFLICT")));
     return createPendingAudited(request.publicationId, artifact, initiatedBy,
                          request.expectedActualRevision,
-                         request.activationRequired,request.auditContext);
+                         request.activationRequired,request.auditContext,nullptr,actor);
 }
 
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending(
@@ -524,7 +533,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPendingAudited(
     QStringView publicationId,const project::NodeRuntimeArtifact &artifact,QStringView initiatedBy,
     QStringView expectedActualRevision,bool activationRequired,const identity::audit::AuditContext &context,
-    const project::RuntimeBundleArtifact *bundle)
+    const project::RuntimeBundleArtifact *bundle, const equipment::ScopeAuthorization *actor)
 {
     using Result = DbResult<project::PublicationTask>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
@@ -539,7 +548,7 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
         return Result::failure(sqlError(QStringLiteral("无法开始发布任务事务"),
             m_impl->database.lastError(), QStringLiteral("PUBLICATION_TASK_BEGIN_FAILED")));
     const auto fail = [this](DbError failure) -> Result {
-        m_impl->database.rollback();
+        if (!m_impl->database.rollback()) m_impl->database.close();
         return Result::failure(std::move(failure));
     };
     QSqlQuery projectRow(m_impl->database);
@@ -644,6 +653,11 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     const auto forwardingReferences = validateForwardingReferences(m_impl->database,
         artifact.projectId, artifact.revisionId);
     if (!forwardingReferences) return fail(forwardingReferences.error());
+    if (actor) {
+        const auto authorized = MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(
+            m_impl->database, artifact.projectId, *actor, activationRequired);
+        if (!authorized) return fail(authorized.error());
+    }
     QSqlQuery insert(m_impl->database);
     insert.prepare(QStringLiteral(
         "INSERT INTO project_publication_tasks "
@@ -679,6 +693,13 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::createPending
     auto creationContext=context;creationContext.reasonCode=QStringLiteral("PUBLICATION_TASK_CREATED");
     const auto audit=appendPublicationAudit(m_impl->database,auditTask,u"project.publication.create",{},creationContext);
     if(!audit)return fail(audit.error());
+    if (actor) {
+        // Session or time-bounded binding may expire even while SQL locks are
+        // held. Recheck after audit, immediately before the commit boundary.
+        const auto authorized = MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(
+            m_impl->database, artifact.projectId, *actor, activationRequired);
+        if (!authorized) return fail(authorized.error());
+    }
     if (!m_impl->database.commit()) {
         // A lost COMMIT reply may be reported as StatementError by QMYSQL.
         // Retire the connection and require lookup by stable publication ID.

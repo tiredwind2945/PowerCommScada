@@ -10,6 +10,10 @@
 #include <QTextStream>
 #include <QTimer>
 #include <csignal>
+#include <QHash>
+#include <QSet>
+#include <QJsonArray>
+#include <array>
 
 namespace {
 volatile std::sig_atomic_t stopping = 0;
@@ -26,7 +30,7 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.setApplicationDescription("Local IEC104 receiving master; connects to a Forward listening endpoint.");
-    parser.addOptions({{"port", "Loopback server port", "port", "2405"},
+    parser.addOptions({{"verify-partition-history", "Verify the bounded 80 x 1250 test address/value profile"},{"port", "Loopback server port", "port", "2405"},
         {"common-address", "ASDU common address", "address", "1"},
         {"state-dir", "Private directory for status and bounded received samples", "directory"},
         {"run-for", "Stop after this many seconds (0 means persistent)", "seconds", "0"}});
@@ -55,12 +59,32 @@ int main(int argc, char **argv)
     QByteArray pending;
     constexpr qsizetype queueLimit = 1024 * 1024;
     constexpr qint64 fileLimit = 4 * 1024 * 1024;
+    const bool capacityProfile=parser.isSet("verify-partition-history");
+    QHash<quint32,int> latestPhase;
+    QSet<quint32> interrogationPoints;
+    int lastInterrogationPoints = 0;
+    quint64 invalidProfile=0;
+    std::array<int,5> phases{};
     QJsonObject last;
     QString lastError;
     bool ioFailure = false;
     const QString startedAt = now();
     QObject::connect(&client, &Iec104Client::pointSampleReceived, &app, [&](const auto &point) {
         ++received;
+        if(capacityProfile) {
+            if(point.causeOfTransmission==20)interrogationPoints.insert(point.ioa);
+            int phase=4;
+            if(point.ioa>=1&&point.ioa<=100000&&point.quality==0&&point.timestamp.kind==PowerComm::Iec104::TimestampKind::None) {
+                const int channel=(point.ioa-1)/1250,offset=(point.ioa-1)%1250,index=offset*80+channel;
+                if(offset<1249&&point.typeId==1)phase=point.value.toBool()==(index%2!=0)?1:0;
+                else if(offset==1249&&point.typeId==13){const double delta=point.value.toDouble()-10-channel;if(delta>=0&&delta<=3&&delta==int(delta))phase=int(delta);}
+            }
+            if(phase==4)++invalidProfile;
+            if(point.ioa>=1&&point.ioa<=100000) {
+                auto it=latestPhase.find(point.ioa);if(it!=latestPhase.end())--phases[*it];
+                latestPhase.insert(point.ioa,phase);++phases[phase];
+            }
+        }
         last = {{"receivedAt", now()}, {"commonAddress", point.commonAddress}, {"ioa", int(point.ioa)},
             {"typeId", point.typeId}, {"cause", point.causeOfTransmission}, {"test", point.test},
             {"negative", point.negative}, {"value", QJsonValue::fromVariant(point.value)},
@@ -75,9 +99,20 @@ int main(int argc, char **argv)
         else pending.append(row);
     });
     QObject::connect(&client, &Iec104Client::stateChanged, &app, [&](auto state) {
-        if (state == Iec104Client::Connected) { ++connections; lastError.clear(); client.sendGeneralInterrogation(); }
+        if (state == Iec104Client::Connected) {
+            ++connections; lastError.clear();
+            latestPhase.clear(); phases.fill(0); interrogationPoints.clear(); lastInterrogationPoints=0;
+            client.sendGeneralInterrogation();
+        }
     });
-    QObject::connect(&client, &Iec104Client::generalInterrogationComplete, &app, [&] { ++giComplete; });
+    QObject::connect(&client, &Iec104Client::generalInterrogationFinished, &app, [&](quint64, const PowerComm::Error &error) {
+        if(!error)++giComplete;
+        lastInterrogationPoints=error?0:interrogationPoints.size();
+        const auto connection=connections;
+        if(capacityProfile&&lastInterrogationPoints<100000)QTimer::singleShot(5000,&app,[&,connection]{
+            if(client.isConnected()&&connections==connection){interrogationPoints.clear();client.sendGeneralInterrogation();}
+        });
+    });
     QObject::connect(&client, &Iec104Client::errorOccurred, &app, [&](const auto &error) { lastError = error.message.left(512); });
     auto flush = [&] {
         if (!pending.isEmpty()) {
@@ -93,13 +128,17 @@ int main(int argc, char **argv)
             else ioFailure = true;
             pending.clear();
         }
-        const QJsonObject status{{"schemaVersion", 1}, {"pid", QString::number(app.applicationPid())},
+        QJsonObject status{{"schemaVersion", 1}, {"pid", QString::number(app.applicationPid())},
             {"startedAt", startedAt}, {"updatedAt", now()}, {"host", "127.0.0.1"},
             {"port", port}, {"commonAddress", address}, {"connected", client.isConnected()},
             {"state", stopping ? "stopped" : ioFailure ? "io_error" : client.isConnected() ? "connected" : "waiting_for_server"},
             {"connections", QString::number(connections)}, {"samplesReceived", QString::number(received)},
             {"samplesWritten", QString::number(written)}, {"samplesDropped", QString::number(dropped)},
             {"generalInterrogationsCompleted", QString::number(giComplete)}, {"lastSample", last}, {"lastError", lastError}};
+        if(capacityProfile)status["capacityProfile"]=QJsonObject{{"unique",latestPhase.size()},
+            {"lastGiUnique",lastInterrogationPoints},
+            {"initial",phases[0]},{"changed",phases[1]},{"earlyAnalog",phases[2]},
+            {"finalAnalog",phases[3]},{"invalidLatest",phases[4]},{"invalidReceived",QString::number(invalidProfile)}};
         QSaveFile file(dir.filePath("status.json"));
         const auto bytes = QJsonDocument(status).toJson();
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) ioFailure = true;

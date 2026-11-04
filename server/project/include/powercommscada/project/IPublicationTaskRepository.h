@@ -88,6 +88,10 @@ public:
     // registered projects. Missing or disabled projects have no trusted revision.
     virtual persistence::DbResult<QHash<QString, QString>> activeRevisions(
         const QSet<QString> &projectIds) = 0;
+    virtual persistence::DbResult<QHash<QString,QString>> activeRevisionsForPartitionRuntime(const QSet<QString> &ids)
+    { return activeRevisions(ids); }
+    virtual persistence::DbResult<QVector<PublicationTask>> committedPartitionTasks(const QSet<QString> &ids)
+    { Q_UNUSED(ids);return persistence::DbResult<QVector<PublicationTask>>::failure({persistence::DbErrorCode::Unavailable,{},QStringLiteral("PARTITION_STARTUP_UNAVAILABLE"),false}); }
     // Only an inert task is persisted. Dispatch must later re-read source,
     // reauthorize and check the current node session.
     virtual persistence::DbResult<PublicationTask> createPending(
@@ -104,6 +108,19 @@ public:
     virtual persistence::DbResult<PublicationTask> createPendingFromStoredForDispatch(
         const PublicationTaskCreationRequest &request, QStringView initiatedBy)
     { return createPendingFromStored(request, initiatedBy); }
+    // Inert task creation only. Acquire the shared budget before bundle reads
+    // and recheck current SQL session/same-binding authority at commit. Other
+    // adapters must implement this boundary explicitly rather than falling back.
+    virtual persistence::DbResult<PublicationTask> createPendingAuthorizedBounded(
+        const PublicationTaskCreationRequest &request,
+        const identity::CurrentSessionResult &session,
+        const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
+    {
+        Q_UNUSED(request); Q_UNUSED(session); Q_UNUSED(budget);
+        return persistence::DbResult<PublicationTask>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("有界发布任务创建不可用"),
+            QStringLiteral("PUBLICATION_BOUNDED_CREATE_UNAVAILABLE"), false});
+    }
     // Read-only hint for the editor; createPendingFromStored still checks every
     // version and the project baseline under locks before persisting a task.
     virtual persistence::DbResult<PublicationSourceSummary> publicationSource(

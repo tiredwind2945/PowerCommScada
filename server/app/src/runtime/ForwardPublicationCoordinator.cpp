@@ -270,6 +270,7 @@ void ForwardPublicationCoordinator::failReserved(QString diagnosticCode)
 void ForwardPublicationCoordinator::fail(QString diagnosticCode)
 {
     if (m_phase == Phase::Finished) return;
+    qWarning() << "PUBLICATION_COORDINATOR_REJECTED" << m_publicationId << diagnosticCode;
     if (m_recorder) {
         if (m_session) m_session->revoke();
         // The recorder owns the durable terminal transition after revocation.

@@ -1,4 +1,5 @@
 #include "partitionedpointsender.h"
+#include <QDebug>
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -30,7 +31,7 @@ void PartitionedPointSender::clear()
     // Never reuse a handoff ticket when a session is replaced: a late
     // transport completion must not release a new session's frame budget.
     m_plan = {}; m_planDigest.clear(); m_instance.clear(); m_sessionEpoch = 0;
-    m_round = 0; m_wireBytes = 0; m_resynchronizations = 0;
+    m_round = m_recoveryRound = 0; m_preferRecovery = true; m_wireBytes = 0; m_resynchronizations = 0;
 }
 bool PartitionedPointSender::begin(const RuntimePartitionPlan &plan, QString instance, quint64 epoch,
     const QHash<QString, PowerComm::App::PointBinding> &bindings, quint64 sequence,
@@ -59,6 +60,7 @@ PartitionDataIdentity PartitionedPointSender::identity(const Entry &e) const
 void PartitionedPointSender::fail(Entry &e)
 {
     if (e.phase == Phase::Resync) return;
+    qWarning().noquote()<<"PARTITION_SENDER_RESYNC"<<e.id<<"incarnation"<<e.incarnation<<"phase"<<int(e.phase)<<"sentKind"<<int(e.sentKind)<<"ticket"<<e.ticket<<"transportDone"<<e.transportDone<<"ackDone"<<e.ackDone;
     m_journal.failPartition(e.id, e.incarnation);
     e.phase = Phase::Resync; e.snapshot = {}; e.receipt.clear(); e.deadline = 0;
     e.ackDone = false; ++m_resynchronizations;
@@ -86,7 +88,7 @@ void PartitionedPointSender::expire(qint64 now)
     for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
         auto &e = *it;
         if (!e.deadline || now < e.deadline) continue;
-        if (e.phase != Phase::Resync) fail(e);
+        if (e.phase != Phase::Resync) {qWarning().noquote()<<"PARTITION_SENDER_TIMEOUT"<<e.id<<"now"<<now<<"deadline"<<e.deadline; fail(e);}
         else if (e.ticket && e.transportDone) {
             // The response was lost. Retry the same old incarnation; the
             // authority must return its cached old-to-new decision.
@@ -102,9 +104,16 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
     // Reserve before previewing: a preview changes journal state and cannot
     // be rolled back if the transport budget turns out to be full.
     if (m_budget.maxFrameBytes > m_budget.nodeWireBytes - m_wireBytes) return std::nullopt;
-    for (qsizetype count = 0; count < m_order.size(); ++count) {
-        auto &e = m_entries[m_order[m_round]]; m_round = (m_round + 1) % m_order.size();
-        if (e.ticket) continue;
+    // Alternate recovery and live work, round-robin within each class.
+    // Otherwise each frame of a recovering snapshot waits behind every live
+    // partition's durable ACK, exhausting the whole-snapshot deadline even
+    // when the wire and consumer are healthy. No extra credits or deadlines.
+    for (int pass = 0; pass < 2; ++pass) {
+      const bool recovery = pass == 0 ? m_preferRecovery : !m_preferRecovery;
+      auto &round = recovery ? m_recoveryRound : m_round;
+      for (qsizetype count = 0; count < m_order.size(); ++count) {
+        auto &e = m_entries[m_order[round]]; round = (round + 1) % m_order.size();
+        if (e.ticket || recovery != (e.phase != Phase::Live)) continue;
         PartitionDataFrame frame; frame.identity = identity(e);
         if (e.phase == Phase::Snapshot) {
             QString snapshotError;
@@ -160,7 +169,9 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
         else if (frame.kind == PartitionDataKind::SyncBarrier) e.receipt = sha(bytes);
         else e.receipt.clear();
         if (e.phase != Phase::SendingSnapshot) e.deadline = now + m_budget.timeoutMs;
+        m_preferRecovery = !recovery;
         return PartitionSenderOffer{e.ticket, bytes};
+      }
     }
     return std::nullopt;
 }
@@ -201,6 +212,8 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
     if (!m_active || now < 0 || encodePartitionDataFrame(frame).isEmpty()) return false;
     auto it = m_entries.find(frame.identity.partitionId); if (it == m_entries.end()) return false;
     auto &e = *it; auto expected = identity(e);
+    if(frame.kind==PartitionDataKind::SnapshotAck && frame.identity.incarnation>1)
+        qInfo().noquote()<<"PARTITION_SENDER_SNAPSHOT_ACK"<<e.id<<"incarnation"<<frame.identity.incarnation<<"now"<<now<<"deadline"<<e.deadline<<"phase"<<int(e.phase)<<"sentKind"<<int(e.sentKind)<<"sequenceMatches"<<(frame.sequence==e.sentSequence)<<"receiptMatches"<<(frame.receiptSha256==e.receipt);
     if (frame.kind == PartitionDataKind::ResyncAck) {
         if (frame.identity == expected && frame.sequence == 1
             && e.lastResyncAckIncarnation == e.incarnation) return true;
@@ -241,6 +254,17 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
     else if (frame.kind == PartitionDataKind::DeltaAck) e.lastDeltaAck=frame;
     else e.lastBarrierAck=frame;
     e.ackDone = true; finish(e, now); return true;
+}
+QJsonArray PartitionedPointSender::unsettledPartitions() const
+{
+    QJsonArray rows;
+    for(const auto &id:m_order){const auto &e=m_entries[id];if(e.phase==Phase::Live)continue;
+        rows.append(QJsonObject{{"partitionId",id},{"phase",int(e.phase)},{"incarnation",QString::number(e.incarnation)},
+            {"nextSequence",QString::number(e.sequence)},{"catchupTarget",QString::number(e.catchupTarget)},
+            {"ticket",QString::number(e.ticket)},{"transportDone",e.transportDone},{"ackDone",e.ackDone},
+            {"sentKind",int(e.sentKind)},{"deadline",e.deadline}});
+    }
+    return rows;
 }
 PartitionSenderStatus PartitionedPointSender::status() const
 {

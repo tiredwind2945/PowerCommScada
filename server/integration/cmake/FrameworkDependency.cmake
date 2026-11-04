@@ -45,6 +45,28 @@ function(powercomm_resolve_framework_app)
         # RCD inspection uses the separate public Data component.
         find_package(PowerCommCore 1.5 CONFIG REQUIRED COMPONENTS Data)
     endif()
+    # Runtime input retry is required even when partition publication is off:
+    # Forward's diagnostics and the runtime must agree on the same public ABI.
+    get_target_property(_input_imported PowerComm::App IMPORTED)
+    if(_input_imported)
+        include(CheckCXXSourceCompiles)
+        set(CMAKE_REQUIRED_LIBRARIES PowerComm::App)
+        unset(POWERCOMMSCADA_FRAMEWORK_INPUT_BACKLOG_API CACHE)
+        check_cxx_source_compiles("#include <powercomm/app/runtime/projectruntime.h>\n#ifndef POWERCOMM_APP_INPUT_BACKLOG_V1\n#error Missing bounded input retry API\n#endif\nint main() { PowerComm::App::ProjectRuntime r; return int(r.inputDeliveryStatistics().pendingEvents); }" POWERCOMMSCADA_FRAMEWORK_INPUT_BACKLOG_API)
+        unset(CMAKE_REQUIRED_LIBRARIES)
+        if(NOT POWERCOMMSCADA_FRAMEWORK_INPUT_BACKLOG_API)
+            message(FATAL_ERROR "PowerComm App requires POWERCOMM_APP_INPUT_BACKLOG_V1 (bounded input retry). Rebuild/install the matching Framework before building PowerCommSCADA.")
+        endif()
+    else()
+        get_target_property(_input_source_dir PowerComm::App SOURCE_DIR)
+        set(_input_header "${_input_source_dir}/include/powercomm/app/runtime/projectruntime.h")
+        if(EXISTS "${_input_header}")
+            file(STRINGS "${_input_header}" _input_capability REGEX "^#define POWERCOMM_APP_INPUT_BACKLOG_V1 1$")
+            if(NOT _input_capability)
+                message(FATAL_ERROR "PowerComm Framework checkout lacks POWERCOMM_APP_INPUT_BACKLOG_V1: update the external dependency before building PowerCommSCADA.")
+            endif()
+        endif()
+    endif()
     # The semantic API was added without changing the Framework 0.10 package
     # version. Check the actual capability for installed packages, rather than
     # accepting an older 0.10 and failing later with an obscure linker error.

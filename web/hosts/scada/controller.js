@@ -1,3 +1,4 @@
+import {hasBundlePublication} from '../../features/publication/bundle-workflow.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {publicationDeniedMessage, publicationRestoreDenied, publicationEditingLocked, publicationDispatchRejected, pendingPublicationState, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
 import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
@@ -239,7 +240,7 @@ function renderEngineeringView() {
   for (const id of ['forwarding', 'control', 'alarms', 'screens', 'publication'])
     dom.querySelector(`#engineering-nav-${id}`).hidden = published && id !== 'publication';
   dom.querySelector('#engineering-nav-publication').querySelector('span').textContent = published ? '发布状态核查' : '检查与发布';
-  dom.querySelector('#publication-flow-panel').hidden = published && !state.engineering.flow.task;
+  dom.querySelector('#publication-flow-panel').hidden = !!state.engineering.partitionPublication || hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:state.engineering.selectedProjectId}) || published && !state.engineering.flow.task;
   dom.querySelector('#publication-flow-title').textContent = published && !state.engineering.flow.task ? '发布状态核查' : '发布配置';
   dom.querySelector('#engineering-nav-setup').hidden = published;dom.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits||simpleFlowLocked();
   if (published && ['overview', 'acquisition', 'equipment'].includes(view)) {
@@ -434,11 +435,19 @@ function renderEngineering() {
     csrfToken: state.csrfToken, epoch: state.epoch, editable: !!canEditProject && !data.browsingPublished && !data.creatingDraft && !data.sealedRevisionId && !flowLocked && !data.discoveringDrafts,
     activeRevisionId: selectedProject?.activeRevisionId,
     onSessionExpired: () => {if (current()) expireSession();}};
+  const partitioned=data.partitionPublication||hasBundlePublication(commonContext);
+  const batchRoot=dom.querySelector('#publication-batch-root'),advancedPublication=dom.querySelector('#publication-advanced');
+  if(partitioned){advancedPublication.before(batchRoot);dom.querySelector('#publication-flow-panel').hidden=true;}
+  else if(batchRoot.parentNode!==advancedPublication)advancedPublication.prepend(batchRoot);
   ui?.updatePublicationBatch?.({...commonContext,revisionId:data.channelRevisionId,
-    visible:data.view==='publication'&&currentPath==='/engineering',
+    partitioned,publishRequest:data.partitionPublishRequest||0,
+    visible:partitioned&&currentPath==='/engineering'||data.view==='publication'&&currentPath==='/engineering',
+    hidden:partitioned&&data.view!=='publication',
+    onReturn:()=>{data.partitionPublication=false;data.partitionPublishRequest=0;data.view='setup';renderEngineering();},
+    onRuntime:()=>openProjectRuntime(projectId),
     locked:Object.entries(data.pendingSources).some(([source,pending])=>source!=='publication'&&pending)||data.creatingDraft||data.discoveringDrafts,
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
-    onCommitted:value=>{if(current()&&value.status==='ready')void loadProjects(false);}});
+    onCommitted:value=>{if(current()&&value.status==='ready'&&value.runtimeReady){data.sealedRevisionId=value.revisionId;retirePublishedDraft();void loadProjects(false);}}});
   ui?.updateAcquisition({
     singlePage:singlePageEngineering(),
     inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
@@ -1422,6 +1431,7 @@ function rememberSimplePublication(task) {
 async function restoreSimplePublication() {
   const data = state.engineering, flow = data.flow;
   if (flow.task || !['idle','restore_error'].includes(flow.phase) || flow.restored || !data.selectedProjectId || !state.session?.user?.userId) return;
+  if(hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId})){flow.restored=true;flow.phase='idle';return;}
   let cached;
   const cacheKey = `powercomm-publication:${state.session.user.userId}:${data.selectedProjectId}`;
   try {cached = JSON.parse(window.sessionStorage?.getItem(cacheKey) || 'null');} catch (_) {}
@@ -1526,6 +1536,16 @@ async function prepareSimplePublication() {
   try {
     const target = await client.targets(revisionId);
     if (data !== state.engineering || flow.generation !== generation || data.channelRevisionId !== revisionId) return;
+    if(callbacks.context?.business==='central' && target.nodes.length){
+      const versions=await client.artifactVersions(revisionId,target.nodes[0]);
+      if(data!==state.engineering||flow.generation!==generation)return;
+      if(versions.artifactFormat==='bundle_v1'){
+        if(versions.bundlePreparationEnabled!==true)throw Error('服务尚未启用分区发布。');
+        flow.phase='idle';flow.message='正在准备分区发布…';
+        data.partitionPublication=true;data.partitionPublishRequest=(data.partitionPublishRequest||0)+1;
+        renderEngineering();return;
+      }
+    }
     flow.nodes = target.nodes;
     if (!target.channels.length) throw Error("尚未生成采集运行配置。请返回工程资料，补齐采集节点、装置连接和地址映射，再检查并生成。");
     if (!target.nodes.length) throw Error("请先为采集设备指定负责节点，并保存配置。");

@@ -118,6 +118,38 @@ bool AlarmPipeline::live(realtime::PointPartitionBatch batch)
     invalidate(projectId, nodeId);
     return false;
 }
+QFuture<bool> AlarmPipeline::partitionBoundary(realtime::PointPartitionSnapshot snapshot)
+{
+    auto promise=std::make_shared<QPromise<bool>>();promise->start();auto future=promise->future();
+    Work work;work.projectId=snapshot.identity.projectId;work.nodeId=snapshot.identity.nodeId;
+    work.revisionId=snapshot.identity.configRevision;work.boundary=true;work.partitioned=true;work.bytes=512;
+    for(const auto &point:snapshot.points){work.points.insert(point.pointId);work.bytes+=pointBudget(point);}
+    work.execute=[snapshot=std::move(snapshot)](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
+        const auto result=processor.processBoundary(snapshot,rules);
+        return result?DbResult<void>::success():DbResult<void>::failure(result.error());
+    };
+    work.completed=[promise](bool success){promise->addResult(success);promise->finish();};
+    const auto completed=work.completed;
+    if(!submit(std::move(work)))completed(false);
+    return future;
+}
+QFuture<bool> AlarmPipeline::partitionLive(realtime::PointPartitionBatch batch)
+{
+    auto promise=std::make_shared<QPromise<bool>>();promise->start();auto future=promise->future();
+    Work work;work.projectId=batch.identity.projectId;work.nodeId=batch.identity.nodeId;
+    work.revisionId=batch.identity.configRevision;work.liveInput=true;work.partitioned=true;work.bytes=512;
+    work.updates=batch.updates.size();
+    for(const auto &update:batch.updates){work.points.insert(update.point.pointId);work.bytes+=pointBudget(update.point);}
+    work.execute=[batch=std::move(batch)](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        const auto result=processor.processBatch(batch,rules,{now/1000,quint32(now%1000)*1000000});
+        return result?DbResult<void>::success():DbResult<void>::failure(result.error());
+    };
+    work.completed=[promise](bool success){promise->addResult(success);promise->finish();};
+    const auto completed=work.completed;
+    if(!submit(std::move(work)))completed(false);
+    return future;
+}
 bool AlarmPipeline::observeObservationBatch(const QJsonObject &batch){
  namespace R=PowerComm::ForwardWire::Recovery;if(!R::batch(batch))return false;if(batch["schemaVersion"]!=QJsonValue(2))return true;
  if(!m_settings.enabled||!m_secrets)return false;
@@ -536,6 +568,7 @@ void AlarmPipeline::drain()
                                 && project.value()->status == project::ProjectStatus::Active && loaded;
                             if (trusted) for (const auto &record : loaded.value())
                                 if (record.enabled && record.rule.nodeId == work.nodeId
+                                    && (!work.partitioned || work.points.contains(record.rule.pointId))
                                     && (!alarm::observationMono(record.rule)||work.mono||work.acknowledgement)
                                     && (work.channel ? record.rule.kind==alarm::AlarmConditionKind::ChannelConnectionLost
                                         : work.connection ? record.rule.kind==alarm::AlarmConditionKind::NodeConnectionLost
@@ -578,6 +611,9 @@ void AlarmPipeline::drain()
                             });
                         const auto result = work.execute(processor, rules);
                         success = bool(result);
+                        if(!result)qWarning().noquote()<<"ALARM_PIPELINE_WRITE_REJECTED"<<work.projectId<<work.nodeId
+                            <<"partitioned"<<work.partitioned<<"boundary"<<work.boundary<<"updates"<<work.updates
+                            <<result.error().diagnosticCode<<"retryable"<<result.error().retryable;
                         if (success) {
                             QMutexLocker lock(&m_mutex);
                             const auto source = sourceKey(work.projectId, work.nodeId);
@@ -592,6 +628,7 @@ void AlarmPipeline::drain()
                             for (const auto &entry : m_state.machines) {
                                 const auto &machine = *entry.second;
                                 if (machine.rule().projectId != work.projectId || machine.rule().nodeId != work.nodeId) continue;
+                                if(work.partitioned && !work.points.contains(machine.rule().pointId))continue;
                                 if(alarm::observationMono(machine.rule())){const auto &state=machine.state();const auto fingerprint=QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule()));const auto proof=m_monoSources.constFind(source);if(proof!=m_monoSources.cend()&&proof->generation==m_generations.value(source)&&state.identity.streamId==proof->streamId&&state.identity.instanceId==proof->captureId&&state.synchronized&&!state.indeterminate&&m_availableSources.contains(source)&&!m_faulted.contains(source))m_current.insert(fingerprint,source);else m_current.remove(fingerprint);delays.erase(entry.first);continue;}
                                 if(machine.rule().kind==alarm::AlarmConditionKind::ChannelConnectionLost){
                                     const auto fingerprint=QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule()));
@@ -673,6 +710,7 @@ void AlarmPipeline::drain()
                 if (--m_inputPending[source] == 0) m_inputPending.remove(source);
             }
         }
+        if(work.completed)work.completed(success && !cancelled);
         // Publish action candidates only after every input in this FIFO job is
         // durably reflected in the gate. A later queued input still blocks it.
         if (success && m_observer) for (const auto &notification : notifications) {

@@ -41,6 +41,13 @@ public:
     transport::OutboundGuard guard(quint64 generation,QString projectId={},bool requireOpen=false) const;
     // Captures the current trusted scope graph, IAM version and lease under one
     // lock. Enqueue remains inside the same lock as the final version check.
+    // Ingestion may build a committed revision while user reads stay closed.
+    // This guard grants no user permission and survives only the same graph/IAM.
+    transport::OutboundGuard guardCommittedRevision(QStringView projectId,QStringView revisionId) const;
+    // Notify consumers of transient freshness changes without revoking committed
+    // configuration authority. The readiness predicate remains the read gate.
+    void notifyPartitionReadiness(QStringView projectId);
+    void setPartitionReadiness(QString projectId,QString revisionId,std::function<bool()> current);
     transport::OutboundGuard guardRevision(QStringView projectId, QStringView revisionId) const;
     // Isolated-test building block only: validates the closed scope cache, not
     // the publication task, candidate revision, node identity or authorization.
@@ -63,6 +70,8 @@ private:
     mutable QRecursiveMutex m_mutex;
     QHash<QString,View> m_views;
     QSet<QString> m_publicationClosed;
+    struct Readiness {QString revision;std::function<bool()> current;};
+    QHash<QString,Readiness> m_partitionReadiness;
     QHash<QString,QString> m_bindingReady;
     QThreadPool m_pool;
     quint64 m_generation=1, m_loadGeneration=0;

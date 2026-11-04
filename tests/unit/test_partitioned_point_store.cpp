@@ -2,6 +2,7 @@
 #include "powercommscada/realtime/PartitionWriterPool.h"
 #include <QTest>
 #include <atomic>
+#include <algorithm>
 #include <thread>
 
 using namespace powercommscada::realtime;
@@ -68,6 +69,33 @@ private slots:
         QVERIFY(store.openSession("instance-new",2));QVERIFY(!store.validateReadiness(proof));
         QVERIFY(!store.captureReadiness().allReady());
         store.closeSession();QVERIFY(!store.captureReadiness().allReady());
+    }
+    void publishedSessionRecoversOnlyAfterFreshBarrier()
+    {
+        const auto definition=plan(8,2);PartitionedPointStore store(definition);
+        QVERIFY(store.openSession("instance",1));
+        for(const auto &part:definition.partitions)QVERIFY(installReady(store,*store.cursor(part.partitionId),snapshot(part)));
+        const auto proof=store.captureReadiness();QVERIFY(store.validateSessionReadiness(proof));
+        const auto old=proof.partitions.first().cursor;
+        QVERIFY(store.resynchronize(old));QVERIFY(!store.validateSessionReadiness(proof));
+        const auto fresh=*store.cursor(old.partitionId);
+        const auto definitionPart=std::find_if(definition.partitions.begin(),definition.partitions.end(),[&](const auto &p){return p.partitionId==old.partitionId;});
+        QVERIFY(definitionPart!=definition.partitions.end());
+        const auto snap=snapshot(*definitionPart,"fresh-stream");
+        QVERIFY(store.installSnapshot(fresh,snap));QVERIFY(!store.validateSessionReadiness(proof));
+        QVERIFY(!store.completeSynchronization(old,{snap.identity.streamId,snap.snapshotId,1}));
+        QVERIFY(store.completeSynchronization(fresh,{snap.identity.streamId,snap.snapshotId,1}));
+        QVERIFY(!store.validateReadiness(proof));QVERIFY(store.validateSessionReadiness(proof));
+        auto bad=proof;bad.partitions.first().cursor.incarnation=fresh.incarnation+1;QVERIFY(!store.validateSessionReadiness(bad));
+        bad=proof;bad.planSha256[0]='!';QVERIFY(!store.validateSessionReadiness(bad));
+        bad=proof;bad.partitions.first().expectedPoints++;QVERIFY(!store.validateSessionReadiness(bad));
+        bad=proof;bad.partitions.removeLast();QVERIFY(!store.validateSessionReadiness(bad));
+        bad=store.captureReadiness();bad.partitions.first().streamId="wrong";QVERIFY(!store.validateSessionReadiness(bad));
+        bad=store.captureReadiness();bad.partitions.first().nextSequence++;QVERIFY(!store.validateSessionReadiness(bad));
+        QVERIFY(store.openSession("instance",2));
+        for(const auto &part:definition.partitions)QVERIFY(installReady(store,*store.cursor(part.partitionId),snapshot(part,"session-2",2)));
+        QVERIFY(store.captureReadiness().allReady());QVERIFY(!store.validateSessionReadiness(proof));
+        store.closeSession();QVERIFY(!store.validateSessionReadiness(proof));
     }
     void boundedWritersRetainCompletionCreditsAndIsolateOverflow()
     {

@@ -1,3 +1,4 @@
+#include "powercommscada/project/ForwardingConfiguration.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "../infrastructure/AlarmMmsSourcePrivate.h"
 #include "../infrastructure/ForwardingPersistencePrivate.h"
@@ -125,7 +126,7 @@ MySqlLogicalPointRepository::~MySqlLogicalPointRepository() = default;
 
 DbResult<QHash<QString, project::Iec104InputBinding>>
 MySqlLogicalPointRepository::publishedInputBindings(
-    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints)
 {
     using Result = DbResult<QHash<QString, project::Iec104InputBinding>>;
     if (!m_impl->owner.isOwnerThread() || projectId.isEmpty()
@@ -169,10 +170,20 @@ MySqlLogicalPointRepository::publishedInputBindings(
         channelIds.insert(channels.value(0).toString());
     }
 
+    if(selectedPoints.size()>1024)return Result::failure(error(DbErrorCode::CapacityExceeded,
+        "事件点位核验超过批预算","PUBLISHED_SELECTED_POINT_LIMIT"));
+    QStringList placeholders;
+    for(const auto &id:selectedPoints) {
+        if(!project::isForwardingIdentifier(id))return Result::failure(error(DbErrorCode::InvalidData,
+            "事件点位身份无效","PUBLISHED_SELECTED_POINT_INVALID"));
+        placeholders.append("?");
+    }
     QSqlQuery points(m_impl->database);
-    points.prepare(QStringLiteral(
-        "SELECT point_id, iec104_inputs FROM logical_points WHERE revision_id=?"));
+    points.prepare(QStringLiteral("SELECT point_id, iec104_inputs FROM logical_points WHERE revision_id=?")
+        +(selectedPoints.isEmpty()?QString{}:QStringLiteral(" AND point_id IN (")+placeholders.join(',')+')')
+        +QStringLiteral(" LIMIT 4097"));
     points.addBindValue(revisionId.toString());
+    for(const auto &id:selectedPoints)points.addBindValue(id);
     if (!points.exec())
         return Result::failure(sqlError(QStringLiteral("无法读取已发布逻辑点"),
             points.lastError(), QStringLiteral("MYSQL_PUBLISHED_POINTS_FAILED")));
@@ -211,7 +222,7 @@ MySqlLogicalPointRepository::publishedInputBindings(
 
 DbResult<QHash<QString, integration::forward_::PublishedInputBinding>>
 MySqlLogicalPointRepository::publishedForwardInputBindings(
-    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints)
 {
     using Result=DbResult<QHash<QString,integration::forward_::PublishedInputBinding>>;
     if (!m_impl->owner.isOwnerThread()) return Result::failure(error(DbErrorCode::InvalidData,
@@ -239,7 +250,7 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
             return Result::failure(error(DbErrorCode::InvalidData,"已发布节点工件输入模型无效","PUBLISHED_SOURCE_MODEL_INVALID"));
         return Result::success(std::move(bindings));
     }
-    const auto legacy=publishedInputBindings(projectId,revisionId,nodeId,allowHistorical);
+    const auto legacy=publishedInputBindings(projectId,revisionId,nodeId,allowHistorical,selectedPoints);
     if (!legacy) return Result::failure(legacy.error());
     QHash<QString,integration::forward_::PublishedInputBinding> converted;
     for (auto it=legacy.value().cbegin();it!=legacy.value().cend();++it)
@@ -249,18 +260,21 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
 
 DbResult<QHash<QString, history::HistoryRecordPolicy>>
 MySqlLogicalPointRepository::publishedHistoryPolicies(
-    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints)
 {
     using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
-    const auto bindings = publishedForwardInputBindings(projectId, revisionId, nodeId, allowHistorical);
+    const auto bindings = publishedForwardInputBindings(projectId, revisionId, nodeId, allowHistorical, selectedPoints);
     if (!bindings) return Result::failure(bindings.error());
+    QStringList placeholders;for(const auto &id:selectedPoints){Q_UNUSED(id);placeholders.append("?");}
     QSqlQuery query(m_impl->database);
     if (!query.prepare(QStringLiteral(
         "SELECT point_id, history_policy FROM logical_points "
-        "WHERE revision_id=? AND history_policy IS NOT NULL")))
+        "WHERE revision_id=? AND history_policy IS NOT NULL")
+        +(selectedPoints.isEmpty()?QString{}:QStringLiteral(" AND point_id IN (")+placeholders.join(',')+')')))
         return Result::failure(sqlError(QStringLiteral("无法准备已发布历史策略读取"),
             query.lastError(), QStringLiteral("MYSQL_HISTORY_POLICY_PREPARE_FAILED")));
     query.addBindValue(revisionId.toString());
+    for(const auto &id:selectedPoints)query.addBindValue(id);
     if (!query.exec())
         return Result::failure(sqlError(QStringLiteral("无法读取已发布历史策略"),
             query.lastError(), QStringLiteral("MYSQL_HISTORY_POLICY_READ_FAILED")));
@@ -475,6 +489,8 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
         return DbResult<project::LogicalPoint>::failure(failure);
     }
     query.finish();
+    const auto forwarding = validateForwardingReferences(m_impl->database,point.projectId,point.revisionId);
+    if (!forwarding) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(forwarding.error()); }
     const auto bumped = bumpRevision(point.revisionId, expectedRevisionRowVersion);
     if (!bumped) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(bumped.error()); }
     return finishWrite(point.revisionId, point.pointId);
@@ -543,6 +559,8 @@ DbResult<quint64> MySqlLogicalPointRepository::createBatchInDraft(
     if (insert.numRowsAffected() != points.size())
         return fail(error(DbErrorCode::Internal, "草稿点批次写入不完整", "POINT_BATCH_INSERT_COUNT"));
     insert.finish();
+    const auto forwarding = validateForwardingReferences(m_impl->database,points.first().projectId,points.first().revisionId);
+    if (!forwarding) return fail(forwarding.error());
     const auto bumped = bumpRevision(points.first().revisionId, expectedRevisionRowVersion);
     if (!bumped) return fail(bumped.error());
     if (!m_impl->database.commit()) {

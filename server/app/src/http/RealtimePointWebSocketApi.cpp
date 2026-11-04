@@ -40,6 +40,8 @@ RealtimePointWebSocketApi::RealtimePointWebSocketApi(
 {
     connect(&ingress, &ForwardIngress::pointStateChanged,
             this, &RealtimePointWebSocketApi::pointChanged);
+    connect(&ingress, &ForwardIngress::pointPartitionChanged,
+            this, &RealtimePointWebSocketApi::pointChanged);
     m_recheck.setInterval(10000);
     connect(&m_recheck, &QTimer::timeout, this, [this] {
         const auto clients = m_clients.values();

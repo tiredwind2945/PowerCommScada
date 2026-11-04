@@ -55,6 +55,7 @@ private:
     std::unique_ptr<project::ForwardPublicationWorkflow> m_workflow;
     const integration::forward_::IRuntimeModelValidator &m_validator;
     QTimer m_deadline;
+    int m_reauthorizationTimeoutMs = 30000;
 };
 
 } // namespace powercommscada::app

@@ -36,7 +36,7 @@ public:
     bool valid() const;
     bool registerRoute(PowerComm::ForwardWire::RuntimePartitionPlan,
         QHash<QString, TrustedSnapshotBinding>, realtime::PartitionWriterRoute,
-        std::shared_ptr<realtime::PartitionedPointStore>);
+        std::shared_ptr<realtime::PartitionedPointStore>, PartitionFrameReceiver::DeltaConsumer = {}, PartitionFrameReceiver::BoundaryConsumer = {});
     PartitionFrameSubmission submit(const PartitionFrameSessionSnapshot &, QByteArray);
     QVector<SharedPartitionFrameResult> takeResults(qsizetype maximum=128);
     SharedPartitionFrameStatus status() const;

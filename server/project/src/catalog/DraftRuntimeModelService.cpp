@@ -31,8 +31,11 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
 {
     integration::forward_::RuntimeModelSource source;
     source.projectId = snapshot.revision.projectId;
-    if (snapshot.forwarding)
-        source.forwardingConfigurationJson = encodeForwardingConfiguration(*snapshot.forwarding);
+    if (snapshot.forwarding) {
+        auto config = *snapshot.forwarding;
+        config.iec104Ranges.clear();
+        source.forwardingConfigurationJson = encodeForwardingConfiguration(config);
+    }
     if(snapshot.calculations)source.calculationJson=encodeCalculationConfiguration(*snapshot.calculations);
     source.channels.reserve(snapshot.channels.size());
     source.points.reserve(snapshot.points.size());
@@ -59,6 +62,7 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
         }
         source.channels.append(std::move(item));
     }
+    QSet<QString> matchedRanges;
     for (const auto &point : snapshot.points) {
         integration::forward_::RuntimePointSource item;
         item.pointId = point.pointId;
@@ -68,8 +72,23 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
         for (const auto &binding : point.iec104Inputs)
             item.inputs.append({binding.bindingId, binding.channelId,
                                 binding.ioa, binding.typeId, binding.enabled});
+        if (snapshot.forwarding) {
+            for(const auto &r:snapshot.forwarding->iec104Ranges)
+                for(const auto &input:point.iec104Inputs)
+                    if(input.enabled&&input.channelId==r.sourceChannelId&&input.typeId==r.sourceTypeId&&input.ioa>=r.firstInputIoa&&input.ioa<=r.lastInputIoa)matchedRanges.insert(r.rangeId);
+            QVector<ForwardingMapping> expanded;
+            if (!expandForwardingRangesForPoint(*snapshot.forwarding, point, &expanded)) {
+                // Fail closed in the builder; never silently omit a bad mapping.
+                source.forwardingConfigurationJson = QByteArrayLiteral("invalid range source");
+            } else for (const auto &mapping : expanded)
+                item.rangeOutputs.append({mapping.mappingId, mapping.destinationId,
+                    mapping.iec104Address->ioa, mapping.iec104Address->typeId, mapping.enabled});
+        }
         source.points.append(std::move(item));
     }
+    if(snapshot.forwarding)for(const auto &r:snapshot.forwarding->iec104Ranges)
+        if(r.enabled&&!matchedRanges.contains(r.rangeId))for(const auto &d:snapshot.forwarding->destinations)
+            if(d.destinationId==r.destinationId&&d.enabled)source.forwardingConfigurationJson=QByteArrayLiteral("empty active range");
     return source;
 }
 
@@ -157,9 +176,11 @@ DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
         || snapshot.revision.status != ProjectRevisionStatus::Draft)
         return Result::failure(failure(persistence::DbErrorCode::Conflict,
             QStringLiteral("草稿修订已变化或不可编辑"), QStringLiteral("REALTIME_BUNDLE_REVISION_CONFLICT")));
+    qsizetype eventPolicies=0;
     for (const auto &point : snapshot.points) if (point.historyPolicy) {
         const auto &policy = *point.historyPolicy;
-        if (policy.onValueChange || policy.onQualityChange || policy.periodicMillis || policy.maximumGapMillis)
+        if (!history::validateHistoryRecordPolicy(policy)
+            || (policy.inputSource==history::HistoryInputSource::Events && ++eventPolicies>history::HistoryRecordSelector::MaximumTrackedPoints))
             return Result::failure(modelFailure(QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
     }
     QString error;

@@ -39,13 +39,15 @@ public:
     /// 只读投影：从已发布修订和节点通道取得快照预期点位归属。
     /// 不信任 Forward 自报的点表，调用方按工程/修订/节点缓存并在发布后刷新。
     DbResult<QHash<QString, project::Iec104InputBinding>> publishedInputBindings(
-        QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical = false);
+        QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical = false,
+        const QStringList &selectedPoints = {});
     DbResult<QHash<QString, integration::forward_::PublishedInputBinding>> publishedForwardInputBindings(
-        QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical = false);
+        QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical = false,
+        const QStringList &selectedPoints = {});
     /// 只返回当前已发布、该节点可信输入点的历史策略；缺省点不记录。
     DbResult<QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies(
         QStringView projectId, QStringView revisionId, QStringView nodeId,
-        bool allowHistorical = false);
+        bool allowHistorical = false, const QStringList &selectedPoints = {});
 
 private:
     class Impl;

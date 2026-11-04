@@ -951,10 +951,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(68));
+    QCOMPARE(registry.descriptors().size(), qsizetype(69));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(68));
+    QCOMPARE(ordered.size(), qsizetype(69));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -973,7 +973,7 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
         "alarm.observationMonoHeads","alarm.observationMonoBoundaries","history.retentionTasks"})
         QVERIFY2(seen.contains(QString::fromLatin1(id)),id);
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(68));
+    QCOMPARE(registry.descriptors().size(), qsizetype(69));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
     for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
 }

@@ -59,6 +59,7 @@ public:
         QString revisionId;
         QString nodeId;
         DraftArtifactSaveRequest saveRequest;
+        bool bundle = false;
         DraftCreateRequest createRequest;
         DraftRevisionListRequest revisionListRequest;
         std::shared_ptr<QPromise<persistence::DbResult<DraftRevisionPage>>> revisionList;
@@ -119,7 +120,8 @@ public:
                 if (item.versions) {
                     item.versions->addResult(authorized(item.session, item.projectId,
                             u"project.edit")
-                        ? operations->versions(item.projectId, item.revisionId, item.nodeId)
+                        ? (item.bundle ? operations->prepareBundle(item.saveRequest, item.session)
+                                             : operations->versions(item.projectId, item.revisionId, item.nodeId))
                         : denied<DraftArtifactVersions>());
                     item.versions->finish();
                 } else if (item.revisionList) {
@@ -394,6 +396,25 @@ BoundedDraftArtifactWorker::submitVersions(
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<DraftArtifactVersions> BoundedDraftArtifactWorker::submitBundle(
+    DraftArtifactSaveRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16 ? DraftArtifactSubmitStatus::CapacityExceeded
+                                      : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<DraftArtifactVersions>>>();
+    completion->start(); auto future = completion->future();
+    Impl::Pending item; item.projectId = request.projectId; item.bundle = true;
+    item.saveRequest = std::move(request); item.session = std::move(session);
+    item.versions = std::move(completion); m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight; m_impl->work.wakeOne();
     return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
 }
 

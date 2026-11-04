@@ -19,13 +19,16 @@ public:
     using BindingsLoader = std::function<std::optional<PublishedBindings>(
         QStringView projectId, QStringView revisionId, QStringView nodeId)>;
 
+    using SelectedBindingsLoader = std::function<std::optional<PublishedBindings>(
+        QStringView projectId, QStringView revisionId, QStringView nodeId, const QStringList &pointIds)>;
+    ForwardEventInputService(event::IEventInboxRepository &inbox, SelectedBindingsLoader bindings);
     ForwardEventInputService(event::IEventInboxRepository &inbox,
                              BindingsLoader bindings);
     std::optional<event::EventReceipt> persist(const QByteArray &payload);
 
 private:
     event::IEventInboxRepository &m_inbox;
-    BindingsLoader m_bindings;
+    SelectedBindingsLoader m_bindings;
 };
 
 } // namespace powercommscada::app

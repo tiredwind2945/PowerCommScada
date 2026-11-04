@@ -6,6 +6,7 @@
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
+#include "powercommscada/project/PublicationBatch.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -49,10 +50,11 @@ public:
                                 std::unique_ptr<RevisionRepository> revisions,
                                 std::unique_ptr<ArtifactRepository> artifacts,
                                 std::unique_ptr<ChannelRepository> channels,
-                                std::unique_ptr<PointRepository> points)
+                                std::unique_ptr<PointRepository> points,
+                                std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget)
         : m_projects(std::move(projects)), m_revisions(std::move(revisions)),
           m_artifacts(std::move(artifacts)), m_channels(std::move(channels)),
-          m_points(std::move(points)) {}
+          m_points(std::move(points)), m_budget(std::move(budget)) {}
 
     persistence::DbResult<project::ProjectRevision> createDraft(
         const project::DraftCreateRequest &request) override
@@ -108,11 +110,18 @@ public:
         if (artifact.value() && artifact.value()->projectId != projectId)
             return Result::failure(unavailable(
                 QStringLiteral("DRAFT_ARTIFACT_PROJECT_MISMATCH")));
+        const auto bundle = m_revisions->runtimeBundleVersions(projectId, revisionId, nodeId);
+        if (!bundle) return Result::failure(bundle.error());
+        if (bundle.value().artifactFormat == "bundle_v1") {
+            if (artifact.value()) return Result::failure(unavailable("BUNDLE_MIXED_FORMATS"));
+            auto result=bundle.value(); result.bundlePreparationEnabled=bool(m_budget);
+            return Result::success(std::move(result));
+        }
         return Result::success({projectId.toString(), revisionId.toString(),
             nodeId.toString(), revision.value()->rowVersion,
             artifact.value() ? artifact.value()->rowVersion : 0,
             artifact.value()
-                && artifact.value()->currentFor(revision.value()->rowVersion)});
+                && artifact.value()->currentFor(revision.value()->rowVersion), "legacy", bool(m_budget)});
     }
 
     persistence::DbResult<std::optional<project::ProjectRevision>> findDraft(
@@ -310,6 +319,31 @@ public:
         return Result::success(std::move(page));
     }
 
+    persistence::DbResult<project::DraftArtifactVersions> prepareBundle(
+        const project::DraftArtifactSaveRequest &request,
+        const identity::CurrentSessionResult &session) override
+    {
+        using R = persistence::DbResult<project::DraftArtifactVersions>;
+        if (!m_budget || !request.runtimeModelJson.isEmpty() || request.artifactFormat != "bundle_v1")
+            return R::failure({persistence::DbErrorCode::InvalidData,"分区工件准备未启用","BUNDLE_PREPARATION_DISABLED",false});
+        if (!project::publicationBatchAuthorized(session,request.projectId,false))
+            return R::failure({persistence::DbErrorCode::PermissionDenied,"无权准备发布工件","BUNDLE_PREPARATION_DENIED",false});
+        auto lease=m_budget->tryAcquire(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
+        if (!lease) return R::failure({persistence::DbErrorCode::CapacityExceeded,"分块工件准备忙碌","BUNDLE_PREPARATION_BUSY",true});
+        const auto revision=m_revisions->findById(request.revisionId);
+        if (!revision) return R::failure(revision.error());
+        if (!revision.value() || revision.value()->projectId!=request.projectId)
+            return R::failure({persistence::DbErrorCode::NotFound,"草稿不存在","BUNDLE_DRAFT_NOT_FOUND",false});
+        equipment::ScopeAuthorization actor;
+        actor.actorUserId=session.success->user.userId; actor.sessionId=session.success->session.sessionId;
+        actor.authzVersion=session.success->user.authzVersion; actor.publicationAllowed=true;
+        const auto saved=m_revisions->prepareRuntimeBundle(request.revisionId,request.expectedRevisionRowVersion,
+            request.nodeId,request.expectedArtifactRowVersion,&actor);
+        if (!saved) return R::failure(saved.error());
+        return R::success({request.projectId,request.revisionId,request.nodeId,request.expectedRevisionRowVersion,
+            saved.value().rowVersion,true,"bundle_v1",true});
+    }
+
     persistence::DbResult<project::NodeRuntimeArtifact> save(
         const project::DraftArtifactSaveRequest &request) override
     {
@@ -376,16 +410,18 @@ private:
     std::unique_ptr<ChannelRepository> m_channels;
     std::unique_ptr<PointRepository> m_points;
     integration::forward_::FrameworkAppRuntimeModelBuilder m_builder;
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> m_budget;
 };
 
 } // namespace
 
 std::unique_ptr<project::BoundedDraftArtifactWorker> createMySqlDraftArtifactWorker(
     const AppConfig::IdentitySettings &settings,
-    std::shared_ptr<const ISecretProvider> secrets)
+    std::shared_ptr<const ISecretProvider> secrets,
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget)
 {
     return std::make_unique<project::BoundedDraftArtifactWorker>(
-        [settings, secrets = std::move(secrets)](QString *error)
+        [settings, secrets = std::move(secrets), budget = std::move(budget)](QString *error)
             -> std::unique_ptr<project::IDraftArtifactOperations> {
             if (!settings.enabled || !secrets) {
                 if (error) *error = QStringLiteral("草稿工件需要身份数据库配置");
@@ -434,7 +470,7 @@ std::unique_ptr<project::BoundedDraftArtifactWorker> createMySqlDraftArtifactWor
             }
             return std::make_unique<MySqlDraftArtifactOperations>(
                 projects.takeValue(), revisions.takeValue(), artifacts.takeValue(),
-                channels.takeValue(), points.takeValue());
+                channels.takeValue(), points.takeValue(), budget);
         });
 }
 

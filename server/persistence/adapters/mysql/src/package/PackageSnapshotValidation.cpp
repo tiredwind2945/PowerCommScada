@@ -8,6 +8,7 @@
 #include "powercommscada/project/PublicationBatchPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
+#include "powercommscada/project/EngineeringPointBaseline.h"
 #include "PackageSnapshotPrivate.h"
 #include "powercommscada/project/PackageRecoveryIsolation.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
@@ -55,6 +56,7 @@ bool validateSnapshotPayload(QStringView id,QByteArrayView bytes) {
     if(id==u"project.engineeringStagedRows"){std::optional<QJsonObject> r;return EngineeringStagingPackageCodec::decodeRow(bytes,mode,&r);}
     if(id.startsWith(u"report.")){std::optional<QJsonObject> r;return ReportPackageCodec::decode(id.mid(7),bytes,mode,&r);}
     if(id==u"project.engineeringInspections"){std::optional<EngineeringInspectionTask> r;return EngineeringInspectionPackageCodec::decode(bytes,mode,&r);}
+    if(id==u"project.engineeringPointBaselines"){EngineeringPointBaseline r;return EngineeringPointBaselinePackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.engineeringSetups"){EngineeringSetupRecord r;return EngineeringSetupPackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"project.engineeringOperations"){std::optional<EngineeringOperationRecord> r;return EngineeringOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.metadata"){Project r;return ProjectPackageCodec::decode(bytes,mode,rewrites,&r);}
@@ -71,7 +73,7 @@ bool validateSnapshotPayload(QStringView id,QByteArrayView bytes) {
     if(id==u"identity.administrationAudit"){std::optional<IdentityAuditPackageRecord> r;return IdentityAuditPackageCodec::decode(bytes,mode,&r);}
     if(id==u"screens.scenes"){screens::ScreenSceneRecord r;return ScreenScenePackageCodec::decode(bytes,mode,rewrites,&r);}
     if(id==u"equipment.directory"){equipment::EquipmentDirectoryRecord r;return EquipmentDirectoryPackageCodec::decode(bytes,mode,rewrites,&r);}
-    if(id==u"equipment.pointAssignments"){equipment::PointAssignmentRecord r;return PointAssignmentPackageCodec::decode(bytes,mode,rewrites,&r);}
+    if(id==u"equipment.pointAssignments"){equipment::PointAssignmentRecord r;if(PointAssignmentPackageCodec::decode(bytes,mode,rewrites,&r))return true;PointAssignmentSegment segment;return PointAssignmentSegmentPackageCodec::decode(bytes,mode,rewrites,&segment);}
     if(id==u"equipment.scopeSecurity"){std::optional<EquipmentScopeSecurityArchive> r;return EquipmentScopeSecurityPackageCodec::decode(bytes,mode,&r);}
     if(id==u"equipment.scopePlans"){std::optional<EquipmentScopePlanArchive> r;return EquipmentScopePlanPackageCodec::decode(bytes,mode,&r);}
     if(id==u"equipment.scopeOperations"){std::optional<equipment::EquipmentScopeOperation> r;return EquipmentScopeOperationPackageCodec::decode(bytes,mode,&r);}

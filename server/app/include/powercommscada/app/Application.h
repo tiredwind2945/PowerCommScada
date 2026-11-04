@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <mutex>
+#include <powercomm/forwardwire/RuntimeBundleBudget.h>
 
 namespace powercommscada::transport {
 class IHttpTransport;
@@ -25,6 +26,7 @@ class IPackageRecoveryRuntimeGuard;
 namespace powercommscada::app {
 class ISecretProvider;
 class ScopeRuntime;
+class ForwardNodeTrustRuntime;
 class EquipmentScopeHttpApi;
 class AuthenticationHttpApi;
 class BusinessSelectionHttpApi;
@@ -109,6 +111,7 @@ private:
     std::unique_ptr<transport::IHttpTransport> m_transport;
     std::shared_ptr<const ISecretProvider> m_secrets;
     std::shared_ptr<ScopeRuntime> m_scopeRuntime;
+    std::shared_ptr<ForwardNodeTrustRuntime> m_nodeTrustRuntime;
     QMetaObject::Connection m_scopeInvalidationConnection,m_scopeBindingsConnection,m_scopeActivationConnection;
     QMetaObject::Connection m_scopeLeaseConnection;
     std::unique_ptr<EquipmentScopeHttpApi> m_equipmentScopeHttpApi;
@@ -146,6 +149,7 @@ private:
     std::unique_ptr<history::HistoryBatchQueue> m_historyBatchQueue;
     QMetaObject::Connection m_historyBatchConnection;
     std::unique_ptr<PublicationDispatchService> m_publicationDispatch;
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> m_partitionBudget;
     std::unique_ptr<PublicationBatchService> m_publicationBatches;
     std::unique_ptr<PublicationBatchHttpApi> m_publicationBatchHttpApi;
     std::unique_ptr<RealtimePointHttpApi> m_realtimePointHttpApi;

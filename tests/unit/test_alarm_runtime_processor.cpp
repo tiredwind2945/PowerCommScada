@@ -59,7 +59,7 @@ public:
     QHash<QString,alarm::AlarmRuntimeRecord> states;
     QVector<qsizetype> groupSizes;
     qsizetype failAttempt=0;
-    bool unknownAfterCommit=false;
+    bool unknownAfterCommit=false,sequenceMode=false;
     std::function<void()> beforeGroup;
     persistence::DbResult<std::optional<alarm::AlarmRuntimeRecord>> findState(const alarm::AlarmRule &r) override {
         const auto found=states.constFind(r.ruleId);
@@ -74,8 +74,13 @@ public:
         return result;
     }
     qsizetype maximumAtomicWrites() const override { return alarm::MaximumAlarmAtomicWrites; }
+    qsizetype maximumSequentialWrites() const override { return sequenceMode?alarm::MaximumAlarmAtomicWrites:1; }
+    persistence::DbResult<void> replaceSequenceGuarded(const QVector<alarm::AlarmRuntimeWrite> &writes,const std::function<bool()> &current={}) override { return replaceGroup(writes,current,true); }
     persistence::DbResult<void> replaceStatesGuarded(const QVector<alarm::AlarmRuntimeWrite> &writes,
         const std::function<bool()> &current={}) override {
+        return replaceGroup(writes,current,false);
+    }
+    persistence::DbResult<void> replaceGroup(const QVector<alarm::AlarmRuntimeWrite> &writes,const std::function<bool()> &current,bool sequential) {
         using R=persistence::DbResult<void>;
         groupSizes.append(writes.size());
         if(beforeGroup)beforeGroup();
@@ -84,7 +89,7 @@ public:
         AtomicRepository pending;pending.states=states;pending.stored=stored;pending.transitions=transitions;
         QSet<QString> rules;
         for(const auto &write:writes){
-            if(rules.contains(write.candidate.rule.ruleId))
+            if(!sequential&&rules.contains(write.candidate.rule.ruleId))
                 return R::failure({persistence::DbErrorCode::Conflict,{},"TEST_REPEATED_RULE",false});
             rules.insert(write.candidate.rule.ruleId);
             const auto result=pending.replaceState(write.candidate,write.expectedRowVersion,write.transition);
@@ -131,6 +136,7 @@ private slots:
     void boundariesNeverInventTransitionsAndGenerationChangeRequiresSync();
     void publicationRetiresOldRevisionForEveryNode();
     void capturesOnlyExactOwnerBoundaryWithoutRestoringOrWriting();
+    void orderedChainsKeepEveryTransitionAndAtomicPrefix();
     void atomicGroupPreservesEveryFlipAndObserverState();
     void atomicGroupFailurePreservesOnlyEarlierCommittedGroups();
     void atomicUnknownCommitDoesNotInstallOrNotify();
@@ -143,6 +149,27 @@ private slots:
     void atomicBoundaryCompositeUsesPreparedSourcesAcrossGroups();
     void atomicBoundaryRetiresEveryOldNodeBeforeCurrentGroup();
 };
+void TestAlarmRuntimeProcessor::orderedChainsKeepEveryTransitionAndAtomicPrefix()
+{
+    for(const int mode:{0,1,2}){
+        AtomicRepository repo;repo.sequenceMode=true;alarm::AlarmRuntimeProcessor::State owner;QVector<quint64> notifications;
+        alarm::AlarmRuntimeProcessor processor(repo,owner,[&](const auto &transition,quint64){
+            const auto &state=owner.machines.begin()->second->state();
+            QCOMPARE(state.lastSequence,transition.sequence);QCOMPARE(state.active,transition.kind==alarm::AlarmTransitionKind::Activated);
+            QVERIFY(repo.transitions.size()>=qsizetype(transition.sequence));notifications.append(transition.sequence);
+        });
+        QVERIFY(processor.processBoundary(snapshot(),{rule()}));repo.groupSizes.clear();
+        repo.failAttempt=mode==1?2:0;repo.unknownAfterCommit=mode==2;
+        const auto result=processor.processBatch(alternatingBatch(70),{rule()},{200,0});
+        if(mode==2){QVERIFY(!result);QCOMPARE(notifications.size(),0);QCOMPARE(owner.machines.begin()->second->state().lastSequence,quint64(0));QCOMPARE(repo.transitions.size(),32);continue;}
+        if(mode==1){QVERIFY(!result);QCOMPARE(notifications.size(),32);QCOMPARE(repo.transitions.size(),32);
+            repo.failAttempt=0;QVERIFY(processor.processBatch(alternatingBatch(70),{rule()},{200,0}));}
+        else {QVERIFY(result);QCOMPARE(repo.groupSizes,(QVector<qsizetype>{32,32,6}));}
+        QCOMPARE(repo.transitions.size(),70);QCOMPARE(notifications.size(),70);
+        for(int i=0;i<70;++i)QCOMPARE(notifications[i],quint64(i+1));
+        QVERIFY(processor.processBatch(alternatingBatch(70),{rule()},{200,0}));QCOMPARE(notifications.size(),70);
+    }
+}
 void TestAlarmRuntimeProcessor::atomicGroupPreservesEveryFlipAndObserverState()
 {
     AtomicRepository repo;alarm::AlarmRuntimeProcessor::State owner;QVector<quint64> notifications;

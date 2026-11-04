@@ -134,11 +134,28 @@ QByteArray encodeScopeGraph(const ScopeGraph &graph) {
     for (const auto &s : sortedStations) stations.append(QJsonObject{{"stationId",s.stationId}});
     for (const auto &a : sortedAreas) areas.append(QJsonObject{{"areaId",a.areaId},{"stationId",a.stationId},{"parentAreaId",a.parentAreaId}});
     for (const auto &e : sortedEquipment) equipment.append(QJsonObject{{"equipmentId",e.equipmentId},{"stationId",e.stationId},{"areaId",e.areaId}});
-    for (const auto &p : sortedPoints) points.append(QJsonObject{{"pointId",p.pointId},{"ownerType",pointOwnerTypeName(p.ownerType)},{"ownerId",p.ownerId},{"tombstone",p.tombstone}});
-    auto encoded = QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId",graph.projectId},{"revisionId",graph.revisionId},
+    const bool compact=sortedPoints.size()>10000;
+    for (const auto &p : sortedPoints) { if(compact) {points.append(QJsonArray{p.pointId,pointOwnerTypeName(p.ownerType),p.ownerId,p.tombstone});continue;} points.append(QJsonObject{{"pointId",p.pointId},{"ownerType",pointOwnerTypeName(p.ownerType)},{"ownerId",p.ownerId},{"tombstone",p.tombstone}});}
+    auto object = QJsonObject{{"schemaVersion",compact?"2":"1"},{"projectId",graph.projectId},{"revisionId",graph.revisionId},
         {"graphVersion",QString::number(graph.graphVersion)},{"directoryRowVersion",QString::number(graph.directoryRowVersion)},
         {"assignmentRowVersion",QString::number(graph.assignmentRowVersion)},{"iamVersion",QString::number(graph.iamVersion)},
-        {"stations",stations},{"areas",areas},{"equipment",equipment},{"points",points}}).toJson(QJsonDocument::Compact);
+        {"stations",stations},{"areas",areas},{"equipment",equipment},{"points",points}};
+    auto encoded = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    if (encoded.size() > 8 * 1024 * 1024 && compact) {
+        QJsonArray owners, rows; QHash<QString, int> ownerIndices;
+        for (const auto &point : sortedPoints) {
+            const auto type = pointOwnerTypeName(point.ownerType);
+            const auto key = type + QChar('/') + point.ownerId;
+            auto found = ownerIndices.constFind(key);
+            int owner = found == ownerIndices.cend() ? owners.size() : found.value();
+            if (found == ownerIndices.cend()) {
+                ownerIndices.insert(key, owner); owners.append(QJsonArray{type, point.ownerId});
+            }
+            rows.append(QJsonArray{point.pointId, owner, point.tombstone});
+        }
+        object["schemaVersion"]="3";object["owners"]=owners;object["points"]=rows;
+        encoded=QJsonDocument(object).toJson(QJsonDocument::Compact);
+    }
     return encoded.size() <= 8 * 1024 * 1024 ? encoded : QByteArray{};
 }
 bool decodeScopeGraph(QByteArrayView bytes, ScopeGraph *graph, QString *error) {
@@ -146,8 +163,10 @@ bool decodeScopeGraph(QByteArrayView bytes, ScopeGraph *graph, QString *error) {
     QJsonParseError parseError; const auto document = QJsonDocument::fromJson(bytes.toByteArray(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject() || duplicateKeys(bytes)) return fail(u"安全图JSON无效或字段重复",error);
     const auto o = document.object(); ScopeGraph result;
-    if (!fields(o,{"schemaVersion","projectId","revisionId","graphVersion","directoryRowVersion","assignmentRowVersion","iamVersion","stations","areas","equipment","points"})
-        || o.value("schemaVersion") != QJsonValue(QStringLiteral("1")) || !o.value("projectId").isString() || !o.value("revisionId").isString()
+    const bool dictionary=o.value("schemaVersion")==QJsonValue("3");
+    auto header=o;if(dictionary)header.remove("owners");
+    if (!fields(header,{"schemaVersion","projectId","revisionId","graphVersion","directoryRowVersion","assignmentRowVersion","iamVersion","stations","areas","equipment","points"})
+        || (!dictionary && o.value("schemaVersion") != QJsonValue(QStringLiteral("1")) && o.value("schemaVersion") != QJsonValue(QStringLiteral("2"))) || !o.value("projectId").isString() || !o.value("revisionId").isString()
         || !number(o.value("graphVersion"),&result.graphVersion) || !number(o.value("iamVersion"),&result.iamVersion)
         || !number(o.value("directoryRowVersion"),&result.directoryRowVersion,true)
         || !number(o.value("assignmentRowVersion"),&result.assignmentRowVersion,true)) return fail(u"安全图字段或版本无效",error);
@@ -165,12 +184,39 @@ bool decodeScopeGraph(QByteArrayView bytes, ScopeGraph *graph, QString *error) {
         const auto e = v.toObject(); if (!v.isObject() || !fields(e,{"equipmentId","stationId","areaId"}) || !e.value("equipmentId").isString() || !e.value("stationId").isString() || !e.value("areaId").isString()) return fail(u"安全图设备字段无效",error);
         result.equipment.push_back({e.value("equipmentId").toString(),e.value("stationId").toString(),e.value("areaId").toString()});
     }
+    QVector<ScopeGraphPoint> owners;QSet<QString> ownerKeys;QSet<int> usedOwners;
+    if(dictionary) {
+        if(!o.value("owners").isArray()||o.value("owners").toArray().size()>2001)return fail(u"安全图主归属字典无效",error);
+        for(const auto &v:o.value("owners").toArray()) {
+            const auto row=v.toArray();ScopeGraphPoint owner;
+            if(!v.isArray()||row.size()!=2||!row[0].isString()||!row[1].isString()
+                ||!parsePointOwnerType(row[0].toString(),&owner.ownerType))return fail(u"安全图主归属字典项无效",error);
+            owner.ownerId=row[1].toString();const auto key=row[0].toString()+QChar('/')+owner.ownerId;
+            if(ownerKeys.contains(key))return fail(u"安全图主归属字典重复",error);
+            ownerKeys.insert(key);owners.append(owner);
+        }
+    }
     for (const auto &v : o.value("points").toArray()) {
+        if(dictionary) {
+            const auto row=v.toArray();
+            if(!v.isArray()||row.size()!=3||!row[0].isString()||!row[1].isDouble()||!row[2].isBool())return fail(u"安全图字典点字段无效",error);
+            const int owner=row[1].toInt(-1);
+            if(owner<0||owner>=owners.size()||row[1].toDouble()!=owner)return fail(u"安全图主归属索引无效",error);
+            auto point=owners[owner];point.pointId=row[0].toString();point.tombstone=row[2].toBool();
+            usedOwners.insert(owner);result.points.append(point);continue;
+        }
+        if(o.value("schemaVersion")==QJsonValue("2")) {
+            const auto a=v.toArray();ScopeGraphPoint point;
+            if(!v.isArray()||a.size()!=4||!a[0].isString()||!a[1].isString()||!a[2].isString()||!a[3].isBool()
+                ||!parsePointOwnerType(a[1].toString(),&point.ownerType))return fail(u"安全图紧凑点字段无效",error);
+            point.pointId=a[0].toString();point.ownerId=a[2].toString();point.tombstone=a[3].toBool();result.points.append(point);continue;
+        }
         const auto p = v.toObject(); ScopeGraphPoint point;
         if (!v.isObject() || !fields(p,{"pointId","ownerType","ownerId","tombstone"}) || !p.value("pointId").isString() || !p.value("ownerType").isString() || !p.value("ownerId").isString() || !p.value("tombstone").isBool()
             || !parsePointOwnerType(p.value("ownerType").toString(),&point.ownerType)) return fail(u"安全图点字段无效",error);
         point.pointId = p.value("pointId").toString(); point.ownerId = p.value("ownerId").toString(); point.tombstone = p.value("tombstone").toBool(); result.points.push_back(point);
     }
+    if (dictionary && usedOwners.size()!=owners.size())return fail(u"安全图包含未引用主归属",error);
     if (!validateScopeGraph(result,error)) return false;
     *graph = std::move(result); return true;
 }

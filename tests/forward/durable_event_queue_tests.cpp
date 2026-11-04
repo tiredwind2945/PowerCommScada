@@ -7,6 +7,9 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QSemaphore>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -50,6 +53,8 @@ class DurableEventQueueTests final : public QObject
 {
     Q_OBJECT
 private slots:
+    void burstCommitsBoundedBatchesAndFencesCursor();
+    void failedBatchRollsBackRowsSequencesAndReceipts();
     void restartPreservesIdentityAndOnlyDurableAckDeletes();
     void committedEventSurvivesProcessKill();
     void limitsPreserveOldEventsAndReportFailure();
@@ -61,6 +66,87 @@ private slots:
     void recoveryCursorExposesPriorWriteFailure();
     void sharedCollectorCapturesBeforeCurrentFenceExactlyOnce();
 };
+
+void DurableEventQueueTests::burstCommitsBoundedBatchesAndFencesCursor()
+{
+    QTemporaryDir directory;
+    const auto path = directory.filePath("events.db");
+    {
+        DurableEventQueue queue;
+        QSemaphore entered, release;
+        QObject::connect(&queue, &DurableEventQueue::ready, &queue, [&](bool) {
+            entered.release();
+            release.tryAcquire(1, 5000);
+        }, Qt::DirectConnection);
+        QVERIFY(queue.open(path));
+        QVERIFY(entered.tryAcquire(1, 5000));
+        QSignalSpy stored(&queue, &DurableEventQueue::eventStored);
+        QSignalSpy cursors(&queue, &DurableEventQueue::recoveryCursorReady);
+        for (int i = 0; i < 40; ++i) QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+        QVERIFY(queue.requestRecoveryCursor("middle", "project-a", "node-1"));
+        for (int i = 0; i < 40; ++i) QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+        release.release();
+        QTRY_COMPARE(stored.size(), 80);
+        QTRY_COMPARE(cursors.size(), 1);
+        QCOMPARE(cursors.first().at(1).toJsonObject().value("nextSequence").toString(), QString("41"));
+        QCOMPARE(queue.status().value("writeTransactions").toString(), QString("4"));
+        QCOMPARE(queue.status().value("largestWriteBatch").toInt(), 32);
+        QCOMPARE(queue.status().value("pendingWrites").toInt(), 0);
+        for (int i = 0; i < 80; ++i) QCOMPARE(stored.at(i).at(2).toULongLong(), quint64(i + 1));
+        // Destruction must commit the last partial batch before closing SQLite.
+        for (int i = 0; i < 7; ++i) QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+    }
+    DurableEventQueue reopened;
+    QVERIFY(open(reopened, path));
+    const auto rows = page(reopened).value("items").toArray();
+    QCOMPARE(rows.size(), 87);
+    for (int i = 0; i < rows.size(); ++i)
+        QCOMPARE(rows[i].toObject().value("event").toObject().value("sequence").toString(), QString::number(i + 1));
+}
+
+void DurableEventQueueTests::failedBatchRollsBackRowsSequencesAndReceipts()
+{
+    QTemporaryDir directory;
+    const auto path = directory.filePath("events.db");
+    DurableEventQueue queue;
+    QSemaphore entered, release;
+    QObject::connect(&queue, &DurableEventQueue::ready, &queue, [&](bool) {
+        entered.release();
+        release.tryAcquire(1, 5000);
+    }, Qt::DirectConnection);
+    QVERIFY(queue.open(path));
+    QVERIFY(entered.tryAcquire(1, 5000));
+    const QString connection = "event-batch-failure";
+    auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+    db.setDatabaseName(path);
+    QVERIFY(db.open());
+    {
+        QSqlQuery q(db);
+        QVERIFY(q.exec("CREATE TRIGGER reject_event BEFORE INSERT ON events WHEN NEW.sequence=17 BEGIN SELECT RAISE(ABORT,'injected'); END"));
+    }
+    QSignalSpy stored(&queue, &DurableEventQueue::eventStored);
+    QSignalSpy failed(&queue, &DurableEventQueue::operationFailed);
+    for (int i = 0; i < 32; ++i) QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+    release.release();
+    QTRY_COMPARE(failed.size(), 1);
+    QCOMPARE(stored.size(), 0);
+    QCOMPARE(page(queue).value("items").toArray().size(), 0);
+    QCOMPARE(queue.status().value("pendingWrites").toInt(), 0);
+    {
+        QSqlQuery q(db);
+        QVERIFY(q.exec("SELECT COUNT(*) FROM streams"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 0);
+        q.finish();
+        QVERIFY(q.exec("DROP TRIGGER reject_event"));
+    }
+    QVERIFY(queue.enqueue("project-a", "node-1", testEvent()));
+    QTRY_COMPARE(stored.size(), 1);
+    QCOMPARE(stored.first().at(2).toULongLong(), quint64(1));
+    db.close();
+    db = {};
+    QSqlDatabase::removeDatabase(connection);
+}
 
 void DurableEventQueueTests::recoveryCursorFencesPriorWritesAndPreservesEmptyIdentity()
 {

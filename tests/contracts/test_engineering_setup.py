@@ -35,6 +35,32 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_assignment_archive_segments_stay_bounded(self):
+        schema=json.loads((ROOT/'contracts/equipment/v2/point-assignment-segment.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
+        row=dict(pointId='p1',ownerType='equipment',ownerId='device',rowVersion='1')
+        record=dict(schemaVersion=1,recordType='pointAssignmentsSegment',projectId='p',revisionId='r',rowVersion='1',assignments=dict(schemaVersion=2,projectId='p',revisionId='r',rowVersion='1',assignments=[row]),segment=dict(index=0,count=1,totalCount=1));v.validate(record)
+        for segment in [dict(index=200,count=201,totalCount=100001),dict(index=-1,count=1,totalCount=1)]:self.assertFalse(v.is_valid({**record,'segment':segment}))
+        bad=deepcopy(record);bad['assignments']['assignments']=[row]*501;self.assertFalse(v.is_valid(bad))
+        self.assertFalse(v.is_valid({**record,'activationEligible':True}))
+
+    def test_point_baseline_payload_contract_resolves_and_rejects_extra_fields(self):
+        schema=json.loads((PATH/'point-baseline.schema.json').read_text());Draft202012Validator.check_schema(schema)
+        v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
+        row=dict(schemaVersion=1,recordType='engineeringPointBaseline',projectId='p',revisionId='r',pointId='pt',rowVersion='1',contentSha256='a'*64,
+                 point=dict(type='single_point',name='Signal',unit='',inputs=[dict(bindingId='b',channelId='c',ioa=1,typeId=1,enabled=True)],historyPolicy=None),
+                 origin=dict(channelId='c',sourcePointKey='source',fileId='f',row=2,equipmentId='e',equipmentCode='device',stationId='s',stationCode='station'))
+        v.validate(row)
+        for patch in [dict(approved=True),dict(pointId='bad id'),dict(contentSha256='invalid'),dict(rowVersion='0')]:self.assertFalse(v.is_valid({**row,**patch}))
+        bad=deepcopy(row);bad['point']['inputs']=[];self.assertFalse(v.is_valid(bad))
+
+    def test_external_baselines_only_belong_to_central(self):
+        value=setup();value['generated']=dict(templateVersion='engineering.v1',channels={},points={},equipment={},screens={},origins={},screenKeys={},inputSha256='a'*64,revisionRowVersion='1',pointStorage=dict(schemaVersion=1,count=0))
+        # Obtain the current template constant from the schema itself.
+        schema=json.loads((PATH/'engineering-input.schema.json').read_text())
+        value['generated']['templateVersion']=schema['$defs']['generated']['properties']['templateVersion']['const']
+        v=validator('engineering-input','persisted');self.assertFalse(v.is_valid(value))
+        value['scheme']='central';v.validate(value)
+
     def test_verification_is_only_a_bounded_receipt(self):
         schema=json.loads((PATH/'staging-verification.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
         receipt=dict(schemaVersion=1,verifiedTaskRowVersion='5',planTaskRowVersion='3',rowCount=100000,pointCount=100000,draftCommitted=False,verifiedAt='2026-11-03T00:00:00.000Z',sourceSha256='a'*64,preparedSha256='b'*64,structureSha256='c'*64,assignmentsSha256='d'*64);v.validate(receipt)
@@ -146,6 +172,14 @@ class EngineeringContracts(unittest.TestCase):
         changed=deepcopy(value);changed['auxiliaryDraft']['activate']=True;self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);changed['sources'][0]['files'][0]['format']='pdf';self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);changed['auxiliaryDraft']['acquisitionMode']='automatic';self.assertFalse(v.is_valid(changed))
+    def test_external_baseline_header_cannot_mix_inline_points(self):
+        v=validator('engineering-input','generated')
+        value=dict(templateVersion='auxiliary-monitor.v1',channels={},points={},equipment={},screens={},origins={},screenKeys={},inputSha256='a'*64,revisionRowVersion='2',pointStorage=dict(schemaVersion=1,count=100000))
+        v.validate(value)
+        bad=deepcopy(value);bad['pointStorage']['count']=100001;self.assertFalse(v.is_valid(bad))
+        bad=deepcopy(value);bad['origins']={'p':{}};self.assertFalse(v.is_valid(bad))
+        bad=deepcopy(value);bad['pointStorage']['mode']='unsafe';self.assertFalse(v.is_valid(bad))
+
     def test_raw_files_and_generated_baselines_are_strict(self):
         v=validator('engineering-input','persisted');value=setup();v.validate(value)
         for key in ['approved','activeRevisionId']:

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <vector>
 
 namespace PowerCommForwarder {
 namespace {
@@ -59,6 +60,8 @@ public:
             owner->m_status.insert(QStringLiteral("ready"), available);
             owner->m_status.insert(QStringLiteral("count"), count);
             owner->m_status.insert(QStringLiteral("bytes"), bytes);
+            owner->m_status.insert(QStringLiteral("writeTransactions"), QString::number(writeTransactions));
+            owner->m_status.insert(QStringLiteral("largestWriteBatch"), largestWriteBatch);
         }
         emit owner->changed();
     }
@@ -134,69 +137,116 @@ public:
         }
         emit owner->ready(available);
     }
-    void append(const QString &projectId, const QString &nodeId, QJsonObject event)
+    struct PendingEvent { QString projectId, nodeId; QJsonObject event; };
+    struct Receipt { QString eventId, streamId; quint64 sequence; };
+    static constexpr size_t MaximumBatchEvents = 32;
+    std::vector<PendingEvent> pending;
+    bool flushScheduled = false;
+
+    void stage(const QString &projectId, const QString &nodeId, QJsonObject event)
+    {
+        pending.push_back({projectId, nodeId, std::move(event)});
+        if (pending.size() == MaximumBatchEvents) flush();
+        if (!flushScheduled && !pending.empty()) {
+            flushScheduled = true;
+            QMetaObject::invokeMethod(worker, [this] {
+                flushScheduled = false;
+                flush();
+            }, Qt::QueuedConnection);
+        }
+    }
+    void flush()
+    {
+        if (pending.empty()) return;
+        auto batch = std::move(pending);
+        pending.clear();
+        appendBatch(batch);
+        owner->m_pendingWrites.fetch_sub(int(batch.size()));
+    }
+    void appendBatch(const std::vector<PendingEvent> &batch)
     {
         if (!available) {
             owner->fail(QStringLiteral("EVENT_QUEUE_NOT_READY"), QStringLiteral("事件尚未持久化：队列未就绪"));
             return;
         }
         if (!db.transaction()) { storageError(QStringLiteral("无法开始事件写入事务")); return; }
-        QSqlQuery stream(db);
-        stream.prepare(QStringLiteral("SELECT stream_id,next_sequence FROM streams WHERE project_id=? AND node_id=?"));
-        stream.addBindValue(projectId);
-        stream.addBindValue(nodeId);
-        if (!stream.exec()) { db.rollback(); storageError(QStringLiteral("无法读取事件流")); return; }
-        QString streamId;
-        qint64 sequence = 1;
-        if (stream.next()) {
-            streamId = stream.value(0).toString();
-            sequence = stream.value(1).toLongLong();
-        } else {
-            streamId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        std::vector<Receipt> receipts;
+        qint64 addedBytes = 0;
+        bool capacityExceeded = false;
+        for (const auto &item : batch) {
+            QSqlQuery stream(db);
+            stream.prepare(QStringLiteral("SELECT stream_id,next_sequence FROM streams WHERE project_id=? AND node_id=?"));
+            stream.addBindValue(item.projectId);
+            stream.addBindValue(item.nodeId);
+            if (!stream.exec()) { db.rollback(); storageError(QStringLiteral("无法读取事件流")); return; }
+            QString streamId;
+            qint64 sequence = 1;
+            if (stream.next()) {
+                streamId = stream.value(0).toString();
+                sequence = stream.value(1).toLongLong();
+            }
+            stream.finish();
+            if (sequence == std::numeric_limits<qint64>::max()) {
+                db.rollback();
+                owner->fail(QStringLiteral("EVENT_SEQUENCE_EXHAUSTED"), QStringLiteral("事件序号已耗尽"));
+                return;
+            }
+            const QString eventId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            auto event = item.event;
+            event.insert(QStringLiteral("eventId"), eventId);
+            event.insert(QStringLiteral("sequence"), QString::number(sequence));
+            const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
+            if (count + qint64(receipts.size()) >= owner->m_limits.maximumEvents
+                || bytes + addedBytes + payload.size() > owner->m_limits.maximumBytes) {
+                // Preserve the fitting FIFO prefix, just as individual writes
+                // did. Never evict old events or advance a rejected sequence.
+                capacityExceeded = true;
+                break;
+            }
+            if (streamId.isEmpty()) {
+                streamId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                QSqlQuery create(db);
+                create.prepare(QStringLiteral("INSERT INTO streams(stream_id,project_id,node_id,next_sequence) VALUES(?,?,?,1)"));
+                create.addBindValue(streamId);
+                create.addBindValue(item.projectId);
+                create.addBindValue(item.nodeId);
+                if (!create.exec()) { db.rollback(); storageError(QStringLiteral("无法建立事件流")); return; }
+            }
             QSqlQuery insert(db);
-            insert.prepare(QStringLiteral("INSERT INTO streams(stream_id,project_id,node_id,next_sequence) VALUES(?,?,?,1)"));
+            insert.prepare(QStringLiteral("INSERT INTO events(stream_id,sequence,event_id,config_revision,payload,payload_bytes,stored_at) VALUES(?,?,?,?,?,?,?)"));
             insert.addBindValue(streamId);
-            insert.addBindValue(projectId);
-            insert.addBindValue(nodeId);
-            if (!insert.exec()) { db.rollback(); storageError(QStringLiteral("无法建立事件流")); return; }
+            insert.addBindValue(sequence);
+            insert.addBindValue(eventId);
+            insert.addBindValue(event.value(QStringLiteral("effectiveConfigRevision")).toString());
+            insert.addBindValue(QString::fromUtf8(payload));
+            insert.addBindValue(payload.size());
+            insert.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+            QSqlQuery advance(db);
+            advance.prepare(QStringLiteral("UPDATE streams SET next_sequence=? WHERE stream_id=?"));
+            advance.addBindValue(sequence + 1);
+            advance.addBindValue(streamId);
+            if (!insert.exec() || !advance.exec()) {
+                db.rollback();
+                storageError(QStringLiteral("事件批次写入失败，未确认持久化"));
+                return;
+            }
+            receipts.push_back({eventId, streamId, quint64(sequence)});
+            addedBytes += payload.size();
         }
-        if (sequence == std::numeric_limits<qint64>::max()) {
-            db.rollback();
-            owner->fail(QStringLiteral("EVENT_SEQUENCE_EXHAUSTED"), QStringLiteral("事件序号已耗尽"));
-            return;
-        }
-        const QString eventId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        event.insert(QStringLiteral("eventId"), eventId);
-        event.insert(QStringLiteral("sequence"), QString::number(sequence));
-        const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
-        if (count >= owner->m_limits.maximumEvents
-            || bytes + payload.size() > owner->m_limits.maximumBytes) {
-            db.rollback();
-            owner->fail(QStringLiteral("EVENT_QUEUE_FULL"), QStringLiteral("事件队列已满；旧事件保留，新事件未持久化"));
-            return;
-        }
-        QSqlQuery insert(db);
-        insert.prepare(QStringLiteral("INSERT INTO events(stream_id,sequence,event_id,config_revision,payload,payload_bytes,stored_at) VALUES(?,?,?,?,?,?,?)"));
-        insert.addBindValue(streamId);
-        insert.addBindValue(sequence);
-        insert.addBindValue(eventId);
-        insert.addBindValue(event.value(QStringLiteral("effectiveConfigRevision")).toString());
-        insert.addBindValue(QString::fromUtf8(payload));
-        insert.addBindValue(payload.size());
-        insert.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-        QSqlQuery advance(db);
-        advance.prepare(QStringLiteral("UPDATE streams SET next_sequence=? WHERE stream_id=?"));
-        advance.addBindValue(sequence + 1);
-        advance.addBindValue(streamId);
-        if (!insert.exec() || !advance.exec() || !db.commit()) {
+        if (!db.commit()) {
             db.rollback();
             storageError(QStringLiteral("事件事务提交失败，未确认持久化"));
             return;
         }
-        ++count;
-        bytes += payload.size();
+        ++writeTransactions;
+        largestWriteBatch = std::max(largestWriteBatch, int(receipts.size()));
+        count += qint64(receipts.size());
+        bytes += addedBytes;
         publish();
-        emit owner->eventStored(eventId, streamId, quint64(sequence));
+        for (const auto &receipt : receipts)
+            emit owner->eventStored(receipt.eventId, receipt.streamId, receipt.sequence);
+        if (capacityExceeded)
+            owner->fail(QStringLiteral("EVENT_QUEUE_FULL"), QStringLiteral("事件队列已满；旧事件保留，新事件未持久化"));
     }
     void page(const QString &requestId, quint64 afterQueueId, int limit)
     {
@@ -344,6 +394,8 @@ public:
     bool available = false;
     qint64 count = 0;
     qint64 bytes = 0;
+    quint64 writeTransactions = 0;
+    int largestWriteBatch = 0;
 };
 
 DurableEventQueue::DurableEventQueue(QObject *parent) : DurableEventQueue(Limits{}, parent) {}
@@ -362,13 +414,14 @@ DurableEventQueue::DurableEventQueue(Limits limits, QObject *parent)
 DurableEventQueue::~DurableEventQueue()
 {
     // Drain accepted writes while queued callbacks can still access m_impl.
-    QMetaObject::invokeMethod(m_impl->worker, [] {}, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_impl->worker, [this] { m_impl->flush(); }, Qt::BlockingQueuedConnection);
     m_impl.reset();
 }
 
 void DurableEventQueue::probe(std::function<void()> completion)
 {
     QMetaObject::invokeMethod(m_impl->worker, [this, completion = std::move(completion)] {
+        m_impl->flush();
         QMetaObject::invokeMethod(this, completion, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
@@ -395,8 +448,7 @@ bool DurableEventQueue::enqueue(const QString &projectId, const QString &nodeId,
     }
     const bool queued = QMetaObject::invokeMethod(m_impl->worker,
         [this, projectId, nodeId, event] {
-            m_impl->append(projectId, nodeId, event);
-            --m_pendingWrites;
+            m_impl->stage(projectId, nodeId, event);
         }, Qt::QueuedConnection);
     if (!queued) --m_pendingWrites;
     return queued;
@@ -411,6 +463,7 @@ void DurableEventQueue::requestPage(const QString &requestId, quint64 afterQueue
     }
     const bool queued = QMetaObject::invokeMethod(m_impl->worker,
         [this, requestId, afterQueueId, limit] {
+            m_impl->flush();
             m_impl->page(requestId, afterQueueId, limit);
             --m_pendingRequests;
         }, Qt::QueuedConnection);
@@ -429,6 +482,7 @@ bool DurableEventQueue::requestRecoveryCursor(const QString &requestId,
     }
     const bool queued = QMetaObject::invokeMethod(m_impl->worker,
         [this, requestId, projectId, nodeId] {
+            m_impl->flush();
             m_impl->recoveryCursor(requestId, projectId, nodeId);
             --m_pendingRequests;
         }, Qt::QueuedConnection);
@@ -445,6 +499,7 @@ void DurableEventQueue::acknowledge(const QString &streamId, quint64 nextSequenc
     }
     const bool queued = QMetaObject::invokeMethod(m_impl->worker,
         [this, streamId, nextSequence, level, checkpointId, consumers] {
+            m_impl->flush();
             m_impl->acknowledge(streamId, nextSequence, level, checkpointId, consumers);
             --m_pendingRequests;
         }, Qt::QueuedConnection);

@@ -59,8 +59,15 @@ public:
     // path accepts one write only; sequential writes are not an atomic group.
     // Groups use one project/revision/node and at most one write per rule, so
     // each persisted head/digest proves the complete candidate and transition.
-    // Repeated samples of one rule must be split without merging their values.
+    // Repeated samples must be split unless the separate ordered-chain
+    // capability below is used; values/transitions must never be merged away.
     virtual qsizetype maximumAtomicWrites() const { return 1; }
+    // Optional ordered chain for one rule. Every intermediate transition is
+    // retained; the final receipt must bind the complete chain for exact retry.
+    virtual qsizetype maximumSequentialWrites() const { return 1; }
+    virtual persistence::DbResult<void> replaceSequenceGuarded(
+        const QVector<AlarmRuntimeWrite> &writes, const std::function<bool()> &current = {})
+    { return replaceStatesGuarded(writes, current); }
     virtual persistence::DbResult<void> replaceStatesGuarded(
         const QVector<AlarmRuntimeWrite> &writes, const std::function<bool()> &current = {})
     {

@@ -285,6 +285,10 @@ PartitionReadinessProof PartitionedPointStore::captureReadiness() const
     return result;
 }
 bool PartitionedPointStore::validateReadiness(const PartitionReadinessProof &proof) const
+{ return validateReadiness(proof, false); }
+bool PartitionedPointStore::validateSessionReadiness(const PartitionReadinessProof &proof) const
+{ return validateReadiness(proof, true); }
+bool PartitionedPointStore::validateReadiness(const PartitionReadinessProof &proof, bool allowResynchronized) const
 {
     if(!proof.allReady())return false;
     const auto current=captureReadiness();
@@ -296,9 +300,11 @@ bool PartitionedPointStore::validateReadiness(const PartitionReadinessProof &pro
         const auto &a=proof.partitions[i],&b=current.partitions[i];
         if(a.availability!=RuntimePartitionAvailability::Current || a.cursor.partitionId!=b.cursor.partitionId
             ||a.cursor.planSha256!=b.cursor.planSha256 || a.cursor.sessionEpoch!=b.cursor.sessionEpoch
-            ||a.cursor.incarnation!=b.cursor.incarnation || a.expectedPoints!=b.expectedPoints
-            ||a.streamId.isEmpty() || a.snapshotId.isEmpty() || !a.nextSequence
-            ||a.streamId!=b.streamId || a.snapshotId!=b.snapshotId || b.nextSequence<a.nextSequence)return false;
+            ||!a.cursor.incarnation || b.cursor.incarnation<a.cursor.incarnation || a.expectedPoints!=b.expectedPoints
+            ||a.streamId.isEmpty() || a.snapshotId.isEmpty() || !a.nextSequence)return false;
+        if(a.cursor.incarnation==b.cursor.incarnation){
+            if(a.streamId!=b.streamId || a.snapshotId!=b.snapshotId || b.nextSequence<a.nextSequence)return false;
+        }else if(!allowResynchronized)return false;
     }
     return true;
 }

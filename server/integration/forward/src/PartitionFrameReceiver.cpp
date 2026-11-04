@@ -3,6 +3,9 @@
 
 #include <QCryptographicHash>
 #include <limits>
+#include <QDeadlineTimer>
+#include <QDebug>
+#include <QElapsedTimer>
 
 namespace powercommscada::integration::forward_ {
 using namespace PowerComm::ForwardWire;
@@ -56,7 +59,12 @@ struct PartitionFrameReceiver::Impl {
         PointBatchSequenceGate gate;
         PointStreamIdentity stream;
         QString snapshotId;
+        std::optional<PointPartitionBatch> historyBatch;
+        QDeadlineTimer historyDeadline{30000};
+        std::optional<PointPartitionSnapshot> alarmBoundary;
     };
+    DeltaConsumer consume;
+    BoundaryConsumer boundary;
     RuntimePartitionPlan plan;
     PartitionWriterRoute route;
     std::shared_ptr<PartitionedPointStore> store;
@@ -114,10 +122,10 @@ struct PartitionFrameReceiver::Impl {
 PartitionFrameReceiver::PartitionFrameReceiver(RuntimePartitionPlan plan,
     QHash<QString, TrustedSnapshotBinding> bindings, PartitionWriterRoute route,
     std::shared_ptr<PartitionedPointStore> store, GlobalPartitionWriterPool &pool,
-    PartitionFrameBudget budget) : m_impl(std::make_unique<Impl>())
+    PartitionFrameBudget budget, DeltaConsumer consume, BoundaryConsumer boundary) : m_impl(std::make_unique<Impl>())
 {
     auto &s = *m_impl; s.plan = std::move(plan); s.route = std::move(route);
-    s.store = std::move(store); s.pool = &pool; s.budget = budget;
+    s.store = std::move(store); s.pool = &pool; s.budget = budget; s.consume = std::move(consume); s.boundary=std::move(boundary);
     if (!validateRuntimePartitionPlan(s.plan) || !budget.valid() || !s.store || !s.store->valid()
         || !s.route.version || s.route.projectId != s.plan.projectId || s.route.nodeId != s.plan.nodeId
         || s.route.revisionId != s.plan.revisionId || s.store->planDigest() != runtimePartitionPlanDigest(s.plan)
@@ -140,6 +148,11 @@ PartitionFrameReceiver::PartitionFrameReceiver(RuntimePartitionPlan plan,
 PartitionFrameReceiver::~PartitionFrameReceiver() = default;
 bool PartitionFrameReceiver::valid() const { return m_impl->good; }
 qsizetype PartitionFrameReceiver::stagedBytes() const { return m_impl->bytes; }
+bool PartitionFrameReceiver::awaitingSynchronization(QStringView partitionId) const
+{
+    const auto entry=m_impl->entries.value(partitionId.toString());
+    return entry && !entry->synchronized;
+}
 bool PartitionFrameReceiver::resetForNewSession()
 {
     auto &s = *m_impl;
@@ -174,7 +187,11 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
         || activeCursor->incarnation != frame.identity.incarnation
         || activeCursor->planSha256 != frame.identity.planSha256) return {};
     const auto cursor = *activeCursor;
-    const auto failure = [&]() { return s.invalidate(frame.identity, cursor, e); };
+    const auto failure = [&]() {
+        qWarning().noquote()<<"PARTITION_FRAME_RESYNC"<<frame.identity.partitionId<<"incarnation"<<frame.identity.incarnation
+            <<"kind"<<int(frame.kind)<<"pending"<<e.pending<<"receiving"<<e.receiving<<"ready"<<e.ready;
+        return s.invalidate(frame.identity, cursor, e);
+    };
     if (encodedFrame.size() + 4 > welcome->maxBatchBytes) return failure();
     if (e.pending) {
         const auto pending = s.pending.constFind(e.pending);
@@ -192,6 +209,8 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
         // before the prior one applied is explicitly fenced and resynced.
         return failure();
     }
+    if (frame.identity.incarnation>1 && (frame.kind==PartitionDataKind::SnapshotBegin || frame.kind==PartitionDataKind::SnapshotEnd))
+        qInfo().noquote()<<"PARTITION_RESYNC_SNAPSHOT"<<frame.identity.partitionId<<"incarnation"<<frame.identity.incarnation<<"kind"<<int(frame.kind)<<"pending"<<e.pending;
     if (frame.kind == PartitionDataKind::SnapshotBegin) {
         if (e.receiving || e.ready || now > std::numeric_limits<qint64>::max() - s.budget.snapshotTimeoutMs)
             return failure();
@@ -235,12 +254,14 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
             snapshot.points.insert(it.key(), {p.pointId,p.bindingId,p.channelId,p.sourceGeneration,
                 std::move(p.value),std::move(p.quality),std::move(p.sourceTime),p.receivedTime});
         }
+        auto alarmBoundary=s.boundary?std::optional<PointPartitionSnapshot>{snapshot}:std::nullopt;
         const auto ticket = s.pool->submitSnapshot(s.route, cursor, std::move(snapshot));
         if (!ticket) return failure();
         PartitionDataFrame ack; ack.identity = frame.identity; ack.kind = PartitionDataKind::SnapshotAck;
         ack.sequence = frame.sequence; ack.receiptSha256 = sha(frame.payload);
         s.pending.insert(*ticket, {frame.identity.partitionId,cursor,ack,std::move(gate),image.identity,image.snapshotId});
-        e.pending = *ticket; s.clearStage(e);
+        s.pending[*ticket].alarmBoundary=std::move(alarmBoundary);
+        e.pending = *ticket; if(!s.boundary)s.clearStage(e);
         return {PartitionFrameResult::Outcome::Pending, {}, *ticket};
     }
     if (frame.kind == PartitionDataKind::Delta) {
@@ -274,11 +295,17 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
                           std::move(p.quality),std::move(p.sourceTime),p.receivedTime};
             batch.updates.append(std::move(update));
         }
+        std::optional<PointPartitionBatch> historyBatch;
+        if (s.consume) {
+            // Account the retained decoded copy until history commits; no unbounded signal queue.
+            if (!s.charge(e, frame.payload.size())) return failure();
+            historyBatch = batch;
+        }
         const auto ticket = s.pool->submitBatch(s.route,cursor,std::move(batch));
         if (!ticket) return failure();
         PartitionDataFrame ack; ack.identity=frame.identity; ack.kind=PartitionDataKind::DeltaAck;
         ack.sequence=frame.sequence; ack.receiptSha256=digest;
-        s.pending.insert(*ticket,{frame.identity.partitionId,cursor,ack,std::move(gate),e.stream,e.snapshotId});
+        s.pending.insert(*ticket,{frame.identity.partitionId,cursor,ack,std::move(gate),e.stream,e.snapshotId,std::move(historyBatch)});
         e.pending=*ticket;
         return {PartitionFrameResult::Outcome::Pending, {}, *ticket};
     }
@@ -306,7 +333,32 @@ PartitionFrameResult PartitionFrameReceiver::completed(const GlobalPartitionWrit
     const auto &session = sessionSnapshot.m_guard;
     const auto it=s.pending.find(result.write.ticket);
     if (it==s.pending.end()) return {};
+    if(it->cursor.incarnation>1 && it->ack.kind==PartitionDataKind::SnapshotAck)
+        qInfo().noquote()<<"PARTITION_RESYNC_SNAPSHOT_APPLIED"<<it->partition<<"incarnation"<<it->cursor.incarnation
+            <<"ticket"<<result.write.ticket<<"applied"<<result.write.applied<<"current"<<s.matches(it->ack.identity,session);
+    if ((it->historyBatch || it->alarmBoundary) && result.write.applied && sameRoute(result.route,s.route)
+        && sameCursor(result.write.cursor,it->cursor) && s.matches(it->ack.identity,session)) {
+        QElapsedTimer consumerTimer; consumerTimer.start();
+        bool committed = false;
+        try { committed = it->alarmBoundary?s.boundary(it->partition,*it->alarmBoundary)
+            :s.consume(it->partition, *it->historyBatch); } catch (...) {}
+        if(it->alarmBoundary && it->cursor.incarnation>1)
+            qInfo().noquote()<<"PARTITION_RESYNC_BOUNDARY"<<it->partition<<"incarnation"<<it->cursor.incarnation<<"committed"<<committed<<"elapsedMs"<<consumerTimer.elapsed();
+        if (!committed && !it->historyDeadline.hasExpired())
+            return {PartitionFrameResult::Outcome::ConsumerRetry, {}};
+        if (!committed) {
+            const auto entry = s.entries.value(it->partition);
+            if (entry && entry->pending == result.write.ticket) { entry->pending = 0; s.clearStage(*entry); }
+            s.pending.erase(it);
+            s.store->closeSession();
+            return {PartitionFrameResult::Outcome::ConsumerFailed, {}};
+        }
+    }
     auto pending=std::move(it.value()); s.pending.erase(it);
+    if (pending.historyBatch || pending.alarmBoundary) {
+        const auto entry = s.entries.value(pending.partition);
+        if (entry && entry->pending == result.write.ticket) s.clearStage(*entry);
+    }
     const auto entry=s.entries.value(pending.partition);
     if (!entry || entry->pending!=result.write.ticket) return {};
     entry->pending=0;
@@ -327,6 +379,8 @@ PartitionFrameResult PartitionFrameReceiver::completed(const GlobalPartitionWrit
     } else if (pending.ack.kind==PartitionDataKind::SyncBarrierAck) {
         entry->synchronized=true; entry->lastBarrier=pending.ack.receiptSha256;
     }
+    if(pending.ack.kind==PartitionDataKind::SnapshotAck && pending.cursor.incarnation>1)
+        qInfo().noquote()<<"PARTITION_RESYNC_ACK_READY"<<pending.partition<<"incarnation"<<pending.cursor.incarnation;
     return {PartitionFrameResult::Outcome::Accepted,std::move(pending.ack)};
 }
 

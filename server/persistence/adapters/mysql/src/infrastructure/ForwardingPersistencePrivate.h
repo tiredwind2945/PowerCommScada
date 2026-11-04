@@ -33,6 +33,10 @@ inline DbResult<void> timedOut()
 }
 }
 
+} // namespace powercommscada::persistence::mysql
+#include "ForwardingRangePersistencePrivate.h"
+namespace powercommscada::persistence::mysql {
+
 /// Adapter-only validator. The caller owns the database thread and holds the
 /// draft/revision lock. Replacements are checked before their SQL mutation.
 inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &database,
@@ -49,6 +53,9 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
     if ((replacement && (replacement->projectId != projectId || replacement->revisionId != revisionId))
         || (replacementChannel && (replacementChannel->projectId != projectId || replacementChannel->revisionId != revisionId)))
         return invalid(QStringLiteral("FORWARDING_PROJECT_MISMATCH"));
+    const auto ranges = validateForwardingRangeReferences(database, projectId, revisionId, configuration,
+        replacement, replacementChannel, deletedPointId, deletedChannelId);
+    if (!ranges) return ranges;
     const auto references = project::forwardingSourceReferences(configuration);
     project::CalculationConfiguration calculations;
     bool needsCalculations=false;for(const auto &reference:references)needsCalculations|=reference.sourceKind==u"calculated";

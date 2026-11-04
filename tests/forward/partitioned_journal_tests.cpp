@@ -157,6 +157,65 @@ private slots:
         const auto restored=store->read({decoded->model.points[0].id.value});QVERIFY(restored);
         QVERIFY(restored->points[0].value.has_value());QCOMPARE(std::get<bool>(restored->points[0].value->value),false);
     }
+    void recoverySnapshotMakesProgressAlongsideLivePartitions()
+    {
+        QString error;
+        const auto bundle=build(source(80,80),&error);QVERIFY2(bundle,qPrintable(error));
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);QVERIFY(decoded);
+        PowerComm::App::ProjectRuntime runtime;QVERIFY(runtime.load(decoded->model,{}));
+        ManagedPointSource pointSource;QVERIFY(pointSource.attach(&runtime,&decoded->plan));
+        auto update=[&](const QString &id,bool value){
+            const auto binding=pointSource.bindings().value(id);
+            PowerComm::App::PointValue point;point.pointId=binding.pointId;point.value=value;
+            point.quality.validity=PowerComm::App::Validity::Good;point.quality.protocolRawCode=QByteArray(1,char(0));
+            point.receiveTimestamp.absoluteUtc=QDateTime::currentDateTimeUtc();
+            PowerComm::App::PropagationContext origin;origin.originBindingId=binding.id;
+            origin.originChannelId=binding.channelId;origin.originGeneration=1;
+            QVERIFY(runtime.pointStore()->update(point,origin));
+        };
+        for(const auto &point:decoded->model.points)update(point.id.value,false);
+        QTRY_COMPARE(pointSource.latest().size(),80);
+        PartitionedPointSender sender;PartitionSenderBudget budget;budget.timeoutMs=10000;
+        QVERIFY(sender.begin(decoded->plan,"instance",7,pointSource.bindings(),pointSource.lastStoreSequence(),pointSource.latest(),{},budget));
+        connect(&pointSource,&ManagedPointSource::projectedObserved,&pointSource,[&](const auto &event){QVERIFY(sender.observe(event));});
+        auto acknowledge=[&](const PartitionDataFrame &frame,const QByteArray &encoded,qint64 now){
+            PartitionDataFrame ack;ack.identity=frame.identity;ack.sequence=frame.sequence;
+            if(frame.kind==PartitionDataKind::Resync){ack.kind=PartitionDataKind::ResyncAck;++ack.identity.incarnation;}
+            else if(frame.kind==PartitionDataKind::SnapshotEnd)ack.kind=PartitionDataKind::SnapshotAck;
+            else if(frame.kind==PartitionDataKind::Delta)ack.kind=PartitionDataKind::DeltaAck;
+            else if(frame.kind==PartitionDataKind::SyncBarrier){ack.kind=PartitionDataKind::SyncBarrierAck;ack.streamId=frame.streamId;ack.snapshotId=frame.snapshotId;}
+            else return true;
+            if(frame.kind!=PartitionDataKind::Resync)ack.receiptSha256=QCryptographicHash::hash(frame.kind==PartitionDataKind::SyncBarrier?encoded:frame.payload,QCryptographicHash::Sha256).toHex();
+            return sender.receive(ack,now,pointSource.latest());
+        };
+        int ready=0;
+        for(int i=0;i<500&&ready<80;++i){
+            const auto offer=sender.next(1,&error);QVERIFY2(offer,qPrintable(error));
+            const auto frame=decodePartitionDataFrame(offer->encoded);QVERIFY(frame);
+            QVERIFY(sender.completed(offer->ticket,true,1));QVERIFY(acknowledge(*frame,offer->encoded,1));
+            if(frame->kind==PartitionDataKind::SyncBarrier)++ready;
+        }
+        QCOMPARE(ready,80);
+        for(const auto &point:decoded->model.points)update(point.id.value,true);
+        QTRY_COMPARE(sender.status().pendingUpdates,80);
+        const auto failed=sender.next(2,&error);QVERIFY(failed);
+        const auto damaged=decodePartitionDataFrame(failed->encoded);QVERIFY(damaged);QCOMPARE(damaged->kind,PartitionDataKind::Delta);
+        const auto recovering=damaged->identity.partitionId;
+        QVERIFY(sender.completed(failed->ticket,false,2));
+        int liveProgress=0;bool restored=false;
+        // Each competing live ACK takes 500 ms. A recovering partition must
+        // complete its bounded snapshot/barrier without one full 79-node lap
+        // between frames, while healthy partitions still get service.
+        for(int i=0;i<16&&!restored;++i){
+            const qint64 now=3+i*500;
+            const auto offer=sender.next(now,&error);QVERIFY2(offer,qPrintable(error));
+            const auto frame=decodePartitionDataFrame(offer->encoded);QVERIFY(frame);
+            QVERIFY(sender.completed(offer->ticket,true,now));QVERIFY(acknowledge(*frame,offer->encoded,now));
+            if(frame->identity.partitionId!=recovering&&frame->kind==PartitionDataKind::Delta)++liveProgress;
+            if(frame->identity.partitionId==recovering&&frame->kind==PartitionDataKind::SyncBarrier)restored=true;
+        }
+        QVERIFY(restored);QVERIFY(liveProgress>0);QCOMPARE(sender.status().resynchronizations,quint64(1));
+    }
     void senderIsolatesStalledPartitionAndRequiresMatchingBarrier()
     {
         QString error;

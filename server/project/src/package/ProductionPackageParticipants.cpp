@@ -8,6 +8,7 @@
 #include "powercommscada/project/PublicationBatchPackageCodec.h"
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
+#include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/CalculationConfigurationPackageCodec.h"
 #include "powercommscada/project/CalculationOperationPackageCodec.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
@@ -53,7 +54,7 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
         ProjectPackageCodec::descriptor(), ProjectRevisionPackageCodec::descriptor(),
         ForwardNodePackageCodec::descriptor(u"credentials"), ForwardNodePackageCodec::descriptor(u"projectGrants"),
         ReportPackageCodec::descriptor(u"tasks"), ReportPackageCodec::descriptor(u"chunks"), ReportPackageCodec::descriptor(u"audit"),
-        EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(), EngineeringInspectionPackageCodec::descriptor(), EngineeringStagingPackageCodec::descriptor(), EngineeringStagingPackageCodec::rowDescriptor(),
+        EngineeringPointBaselinePackageCodec::descriptor(), EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(), EngineeringInspectionPackageCodec::descriptor(), EngineeringStagingPackageCodec::descriptor(), EngineeringStagingPackageCodec::rowDescriptor(),
         ChannelPackageCodec::descriptor(), LogicalPointPackageCodec::descriptor(),
         NodeRuntimeArtifactPackageCodec::descriptor(), RuntimeBundlePackageCodec::descriptor(), RuntimeBundlePackageCodec::blockDescriptor(), PublicationTaskPackageCodec::descriptor(), RuntimeBundlePackageCodec::bindingDescriptor(),
         PublicationBatchPackageCodec::descriptor(u"batch"),PublicationBatchPackageCodec::descriptor(u"node"),PublicationBatchPackageCodec::descriptor(u"operation"),

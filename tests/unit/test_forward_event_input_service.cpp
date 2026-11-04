@@ -101,6 +101,15 @@ class TestForwardEventInputService final : public QObject
 {
     Q_OBJECT
 private slots:
+    void selectedLoaderReceivesOnlyDistinctOriginalRevisionPoints() {
+        Inbox inbox;int loads=0;
+        app::ForwardEventInputService service(inbox,[&](QStringView,QStringView revision,QStringView,const QStringList &ids){
+            ++loads; if(revision!=u"revision-old"||ids!=QStringList{"point-1"})return std::optional<app::ForwardEventInputService::PublishedBindings>{};
+            return std::optional{trustedBindings()};
+        });
+        auto second=sampleEvent();second["eventId"]="event-2";second["sequence"]="19";
+        QVERIFY(service.persist(bytes(sampleBatch({sampleEvent(),second}))));QCOMPARE(loads,1);QCOMPARE(inbox.writes,1);
+    }
     void usesOriginalPublishedRevisionAndPreservesRawEvent();
     void rejectsEntireBatchBeforeWritingWhenAnyBindingIsInvalid();
     void rejectsUnknownRevisionAndWrongType();

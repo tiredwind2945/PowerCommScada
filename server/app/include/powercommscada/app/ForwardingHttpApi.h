@@ -26,7 +26,7 @@ public:
         const project::ForwardingConfigurationRecord &, quint64, quint64, QStringView,
         QStringView, std::function<bool()>) = 0;
     virtual persistence::DbResult<std::optional<project::ForwardingOperationRecord>> operation(QStringView, QStringView) = 0;
-    virtual persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView) = 0;
+    virtual persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView, const project::DraftSourcePageRequest &) = 0;
 };
 using ForwardingHttpBackendFactory = std::function<std::unique_ptr<IForwardingHttpBackend>()>;
 ForwardingHttpBackendFactory createMySqlForwardingHttpBackendFactory(

@@ -1,14 +1,17 @@
 # Partitioned realtime runtime v1
 
-This is the versioned contract for the 100,000-input, 80-channel realtime-only
+This is the versioned contract for the 100,000-input, 80-channel partitioned
 runtime. Implementation and acceptance status are recorded separately. Existing
 single-stream configurations retain their original behavior.
 
 ## Authority and limits
 
 The center freezes a partition plan with the project revision and node artifact.
-Only an explicitly published `realtimeOnly` artifact selects this mode. It has no
-history, alarm, calculation, control or output configuration. Incoming data cannot
+Only an explicitly published `realtimeOnly` artifact selects this mode. The mode
+name is retained for wire compatibility. Published history policies, bounded
+single-point zero-delay alarms and same-node IEC104 forwarding ranges may be
+assembled by their existing modules; calculation and control remain gated out.
+Incoming data cannot
 create partitions or redefine point ownership. A node has at most 100,000 inputs,
 80 acquisition channels and 128 partitions. Each partition has at most 4,096
 points/bindings and belongs to exactly one acquisition channel. Splitting a
@@ -40,7 +43,9 @@ snapshot, delta, receipt and resynchronization message binds project, revision,
 node, instance, session epoch, plan digest, partition ID and stream incarnation.
 Snapshots use at most 256 points per chunk; deltas at most 1,024 updates and 1 MiB
 per frame. Credits include queued and in-flight data, with both per-partition and
-node-wide record/byte limits. Receipts acknowledge memory application only.
+node-wide record/byte limits. A delta receipt follows memory application and
+configured realtime-history/alarm consumers. Raw SOE uses its separate durable
+event receipt; a partition receipt does not prove complete durable raw recovery.
 
 The partition-data frame begins with the four ASCII bytes `PDP1`, one unsigned
 byte containing the length of a stable ASCII partition ID, and the ID itself.
@@ -62,9 +67,19 @@ Checkpoints bind the plan digest, revision and partition. Restored values are
 always stale until a new authenticated snapshot and continuous tail are installed.
 The checkpoint is a current-value cache, not a durable observation receipt.
 Initial publication readiness requires every expected partition. Subsequent
-partition failures produce degraded status without revoking authorized reads of
-healthy partitions. Security graph or publication uncertainty remains fail-closed.
+partition failures produce degraded status without revoking the committed
+configuration authority needed for recovery. The project readiness gate stays
+closed until all partitions have fresh snapshots and synchronization barriers.
+Within the same authenticated session and immutable plan, a later incarnation
+can satisfy that gate; a new session requires original-publication reconciliation.
+Security graph or publication uncertainty remains fail-closed.
 
 Queries retain existing authorization and point-count budgets. Cross-partition
 results bind one revision/plan and include per-partition cursors and per-point
 availability; they do not claim a simultaneous physical sample across sources.
+
+Both the sender and the shared decoder owner alternate recovery (snapshot, catch-up, resync and barrier) and live
+work, round-robin within each class. An empty class yields its turn. This prevents
+a recovering snapshot from waiting for a full live-partition lap between chunks
+while retaining live progress. Existing per-frame/in-flight/byte limits and the
+whole-snapshot deadline remain unchanged; exhausted deadlines still resynchronize.

@@ -19,6 +19,12 @@ namespace {
 
 QString draftModelFailureMessage(QStringView diagnostic)
 {
+    if (diagnostic == u"REALTIME_BUNDLE_HISTORY_UNSUPPORTED")
+        return QStringLiteral("此草稿包含暂不支持的事件历史策略，不能发布；实时历史策略可用于分区发布，已保存的策略保持不变。");
+    if (diagnostic == u"REALTIME_BUNDLE_ALARM_UNSUPPORTED")
+        return QStringLiteral("此草稿包含告警规则，分区告警链路尚未接通，不能发布。");
+    if (diagnostic == u"BUNDLE_PREPARATION_DISABLED")
+        return QStringLiteral("服务尚未启用分区发布，请检查服务端部署配置。");
     // Only exact, curated diagnostics become public guidance. Raw database or
     // Framework errors, paths and arbitrary diagnostics stay inside the server.
     if (diagnostic == u"MODEL_INPUT_CHANNEL_INVALID")
@@ -160,8 +166,8 @@ std::optional<project::DraftArtifactSaveRequest> parseDraftArtifactSave(
         QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
         QStringLiteral("revisionId"), QStringLiteral("nodeId"),
         QStringLiteral("expectedRevisionRowVersion"),
-        QStringLiteral("expectedArtifactRowVersion"), QStringLiteral("runtimeModelBase64")};
-    if (object.size() != allowed.size() - (object.contains("runtimeModelBase64") ? 0 : 1)
+        QStringLiteral("expectedArtifactRowVersion"), QStringLiteral("runtimeModelBase64"), QStringLiteral("artifactFormat")};
+    if (object.size() != allowed.size() - (object.contains("runtimeModelBase64") ? 0 : 1) - (object.contains("artifactFormat") ? 0 : 1)
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
@@ -194,6 +200,11 @@ std::optional<project::DraftArtifactSaveRequest> parseDraftArtifactSave(
         || !version(u"expectedArtifactRowVersion",
                     &result.expectedArtifactRowVersion)
         || result.expectedRevisionRowVersion == 0) return std::nullopt;
+    if (object.contains("artifactFormat")) {
+        if (object.value("artifactFormat") != QJsonValue("bundle_v1") || object.contains("runtimeModelBase64"))
+            return std::nullopt;
+        result.artifactFormat="bundle_v1";
+    }
     if (object.contains("runtimeModelBase64")) {
         const auto input=object.value("runtimeModelBase64");
         if (!input.isString() || input.toString().size()>11184812) return std::nullopt;
@@ -2021,7 +2032,9 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftArtifactVersions(
                          QString::number(versions.revisionRowVersion)},
                         {QStringLiteral("artifactRowVersion"),
                          QString::number(versions.artifactRowVersion)},
-                        {QStringLiteral("artifactCurrent"), versions.artifactCurrent}});
+                        {QStringLiteral("artifactCurrent"), versions.artifactCurrent},
+                        {QStringLiteral("artifactFormat"), versions.artifactFormat},
+                        {QStringLiteral("bundlePreparationEnabled"), versions.bundlePreparationEnabled}});
                     disableCaching(&response);
                     return response;
                 });
@@ -2090,6 +2103,38 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
             }
             if (!result.succeeded() || !drafts)
                 return ready(unavailableResponse(context, false));
+            if (requestData.artifactFormat == "bundle_v1") {
+                auto saved = drafts->submitBundle(requestData, std::move(result));
+                if (!saved.accepted()) return ready(unavailableResponse(context,
+                    saved.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+                return saved.result.then(QtFuture::Launch::Sync,
+                    [context, requestData](persistence::DbResult<project::DraftArtifactVersions> stored) {
+                    if (!stored) {
+                        const auto code=stored.error().code;
+                        if (code==persistence::DbErrorCode::PermissionDenied)
+                            return publicError(context,403,"DRAFT_ARTIFACT_ACCESS_DENIED","无权准备该发布工件");
+                        if (code==persistence::DbErrorCode::InvalidData)
+                            return publicError(context,400,"DRAFT_ARTIFACT_INVALID",draftModelFailureMessage(stored.error().diagnosticCode));
+                        if (code==persistence::DbErrorCode::NotFound)
+                            return publicError(context,404,"DRAFT_REVISION_NOT_FOUND","草稿不存在");
+                        if (code==persistence::DbErrorCode::Conflict)
+                            return publicError(context,409,"DRAFT_ARTIFACT_CONFLICT","草稿、工件或发布状态已变化，请重新核查");
+                        if (code==persistence::DbErrorCode::CommitResultUnknown)
+                            return publicError(context,503,"DRAFT_ARTIFACT_RESULT_UNKNOWN","工件保存结果未知，请查询原修订和节点版本",true);
+                        return unavailableResponse(context,code==persistence::DbErrorCode::CapacityExceeded);
+                    }
+                    const auto &v=stored.value();
+                    if (v.projectId!=requestData.projectId || v.revisionId!=requestData.revisionId
+                        || v.nodeId!=requestData.nodeId || v.revisionRowVersion!=requestData.expectedRevisionRowVersion
+                        || !v.artifactRowVersion || v.artifactFormat!="bundle_v1" || !v.artifactCurrent)
+                        return unavailableResponse(context,false);
+                    auto response=transport::HttpResponse::json(QJsonObject{{"schemaVersion","1"},
+                        {"projectId",v.projectId},{"revisionId",v.revisionId},{"nodeId",v.nodeId},
+                        {"sourceRowVersion",QString::number(v.revisionRowVersion)},
+                        {"artifactRowVersion",QString::number(v.artifactRowVersion)},{"artifactFormat","bundle_v1"}});
+                    disableCaching(&response); return response;
+                });
+            }
             auto saved = drafts->submitSave(requestData, std::move(result));
             if (!saved.accepted())
                 return ready(unavailableResponse(context,

@@ -1,7 +1,6 @@
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/app/validation/projectvalidator.h>
-
 #include <QHash>
 #include <QHostAddress>
 #include <QSet>
@@ -21,13 +20,14 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     const auto &manifest = bundle.manifest;
     DecodedRuntimeBundle result;
     result.plan = {manifest.projectId, manifest.revisionId, manifest.nodeId, manifest.sourceRowVersion, {}};
-    QHash<QString, qsizetype> partitions;
+    QHash<QString, qsizetype> partitions, ruleIndexes;
     for (const auto &partition : manifest.partitions) {
         partitions.insert(partition.partitionId, result.plan.partitions.size());
         result.plan.partitions.append({partition.partitionId, partition.channelId, {}});
     }
-    QHash<QString, QByteArray> channelBytes;
-    QSet<QString> points, bindings, endpoints, addresses;
+    QHash<QString, QByteArray> channelBytes, groupBytes, ruleBytes;
+    QSet<QString> points, bindings, endpoints, addresses, mappingIds;
+    qsizetype outputCount=0;
     for (qsizetype i = 0; i < bundle.blocks.size(); ++i) {
         const auto &descriptor = manifest.blocks[i];
         const auto decoded = ProjectModelJsonCodec::decode(bundle.blocks[i]);
@@ -35,65 +35,122 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
         const auto &model = decoded.value();
         const auto encoded = ProjectModelJsonCodec::encode(model);
         if (!encoded || encoded.value() != bundle.blocks[i]) return fail("RUNTIME_BUNDLE_MODEL_CANONICAL");
-        if (model.schemaVersion != 6 || model.channels.size() != 1 || !model.mappings.isEmpty()
-            || !model.mappingGroups.isEmpty() || !model.forwardRules.isEmpty()
-            || model.points.size() != descriptor.pointCount || model.bindings.size() != model.points.size())
+        if (model.schemaVersion != 6 || model.channels.isEmpty() || model.channels.size()>129
+            || model.points.size()!=descriptor.pointCount+model.mappings.size()
+            || model.bindings.size()!=model.points.size()
+            || model.forwardConflictPolicy!=result.model.forwardConflictPolicy
+            || model.channelFailurePolicy!=result.model.channelFailurePolicy
+            || !ProjectValidator{}.validate(model).isValid())
             return fail("RUNTIME_BUNDLE_MODEL_SCOPE");
+        outputCount+=model.mappings.size();
+        if(outputCount>100000)return fail("RUNTIME_BUNDLE_OUTPUT_CAPACITY");
         auto &partition = result.plan.partitions[partitions.value(descriptor.partitionId)];
-        const auto &channel = model.channels.first();
-        if (channel.id.value != partition.channelId || !channel.enabled
-            || channel.protocol != ProtocolKind::Iec104 || channel.role != ChannelRole::Client)
+        QHash<QString,ChannelRole> blockChannels;
+        int inputs=0;
+        for(const auto &channel:model.channels) {
+            if(!channel.enabled || channel.protocol!=ProtocolKind::Iec104)
+                return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
+            blockChannels.insert(channel.id.value,channel.role);
+            const auto *config=std::get_if<Iec104ClientConfig>(&channel.config);
+            const auto *output=std::get_if<Iec104ServerConfig>(&channel.config);
+            if(channel.role==ChannelRole::Client) {
+                if(!config||channel.id.value!=partition.channelId||++inputs!=1)
+                    return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
+            } else if(channel.role!=ChannelRole::Server||!output||output->clockSynchronizationEnabled)
+                return fail("RUNTIME_BUNDLE_OUTPUT_CHANNEL_SCOPE");
+            ProjectModel single;single.channels.append(channel);
+            const auto bytes=ProjectModelJsonCodec::encode(single);
+            if(!bytes)return fail("RUNTIME_BUNDLE_CHANNEL_ENCODING");
+            const auto existing=channelBytes.constFind(channel.id.value);
+            if(existing!=channelBytes.cend()) {
+                if(*existing!=bytes.value())return fail("RUNTIME_BUNDLE_CHANNEL_CONFLICT");
+                continue;
+            }
+            if(config) {
+                const QHostAddress address(config->remoteAddress);
+                if(address.isNull()||address==QHostAddress::Any||address==QHostAddress::AnyIPv4||address==QHostAddress::AnyIPv6)
+                    return fail("RUNTIME_BUNDLE_SOURCE_ADDRESS");
+                bool ipv4=false;const auto v4=address.toIPv4Address(&ipv4);
+                const auto canonical=ipv4?QHostAddress(v4).toString():address.toString();
+                const auto endpoint=canonical+'/'+QString::number(config->port)+'/'+QString::number(config->commonAddress);
+                if(endpoints.contains(endpoint))return fail("RUNTIME_BUNDLE_DUPLICATE_SOURCE");
+                endpoints.insert(endpoint);
+            }
+            channelBytes.insert(channel.id.value,bytes.value());result.model.channels.append(channel);
+        }
+        if(inputs!=1||result.model.channels.size()>RuntimePartitionLimits::Channels+128)
             return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
-        const auto *config = std::get_if<Iec104ClientConfig>(&channel.config);
-        if (!config) return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
-        ProjectModel channelModel;
-        channelModel.channels.append(channel);
-        const auto channelEncoded = ProjectModelJsonCodec::encode(channelModel);
-        if (!channelEncoded) return fail("RUNTIME_BUNDLE_CHANNEL_ENCODING");
-        const auto existing = channelBytes.constFind(channel.id.value);
-        if (existing == channelBytes.cend()) {
-            const QHostAddress address(config->remoteAddress);
-            if (address.isNull() || address == QHostAddress::Any || address == QHostAddress::AnyIPv4
-                || address == QHostAddress::AnyIPv6) return fail("RUNTIME_BUNDLE_SOURCE_ADDRESS");
-            bool ipv4 = false;
-            const auto v4 = address.toIPv4Address(&ipv4);
-            const auto canonicalAddress = ipv4 ? QHostAddress(v4).toString() : address.toString();
-            const auto endpoint = canonicalAddress + '/' + QString::number(config->port)
-                + '/' + QString::number(config->commonAddress);
-            if (endpoints.contains(endpoint)) return fail("RUNTIME_BUNDLE_DUPLICATE_SOURCE");
-            endpoints.insert(endpoint);
-            channelBytes.insert(channel.id.value, channelEncoded.value());
-            result.model.channels.append(channel);
-        } else if (*existing != channelEncoded.value()) return fail("RUNTIME_BUNDLE_CHANNEL_CONFLICT");
-        QSet<QString> blockPoints, boundPoints;
+        QSet<QString> blockPoints, boundPoints, inputPoints, outputPoints;
+        QHash<QString,QString> pointChannels;
         for (const auto &point : model.points) {
             if (points.contains(point.id.value)) return fail("RUNTIME_BUNDLE_POINT_DUPLICATE");
-            points.insert(point.id.value);
-            blockPoints.insert(point.id.value);
-            result.model.points.append(point);
+            points.insert(point.id.value); blockPoints.insert(point.id.value); result.model.points.append(point);
         }
         for (const auto &binding : model.bindings) {
             const auto *address = std::get_if<Iec104Address>(&binding.address);
-            if (!binding.enabled || binding.mode != BindingMode::DataInput || !address || address->typeId == 16
-                || binding.channelId != channel.id || !blockPoints.contains(binding.pointId.value)
-                || boundPoints.contains(binding.pointId.value) || bindings.contains(binding.id.value))
-                return fail("RUNTIME_BUNDLE_BINDING_SCOPE");
-            const auto key = channel.id.value + '/' + QString::number(address->ioa) + '/' + QString::number(address->typeId);
-            if (addresses.contains(key)) return fail("RUNTIME_BUNDLE_INPUT_DUPLICATE");
-            addresses.insert(key);
-            bindings.insert(binding.id.value);
-            boundPoints.insert(binding.pointId.value);
-            partition.points.append({binding.pointId.value, binding.id.value, binding.channelId.value});
+            const bool input=binding.mode==BindingMode::DataInput;
+            if (!binding.enabled || (!input&&binding.mode!=BindingMode::DataOutput) || !address || address->typeId == 16
+                || !blockChannels.contains(binding.channelId.value)
+                || blockChannels.value(binding.channelId.value)!=(input?ChannelRole::Client:ChannelRole::Server)
+                || !blockPoints.contains(binding.pointId.value) || boundPoints.contains(binding.pointId.value)
+                || bindings.contains(binding.id.value))return fail("RUNTIME_BUNDLE_BINDING_SCOPE");
+            if(!input && address->typeId!=1 && address->typeId!=13 && address->typeId!=30 && address->typeId!=36)
+                return fail("RUNTIME_BUNDLE_OUTPUT_TYPE");
+            const auto key=binding.channelId.value+'/'+QString::number(address->ioa)
+                +(input?'/'+QString::number(address->typeId):QString{});
+            if(addresses.contains(key))return fail(input?"RUNTIME_BUNDLE_INPUT_DUPLICATE":"RUNTIME_BUNDLE_OUTPUT_DUPLICATE");
+            addresses.insert(key);bindings.insert(binding.id.value);boundPoints.insert(binding.pointId.value);
+            pointChannels.insert(binding.pointId.value,binding.channelId.value);
+            if(input) {
+                inputPoints.insert(binding.pointId.value);
+                partition.points.append({binding.pointId.value,binding.id.value,binding.channelId.value});
+            } else outputPoints.insert(binding.pointId.value);
             result.model.bindings.append(binding);
         }
+        if(inputPoints.size()!=descriptor.pointCount)return fail("RUNTIME_BUNDLE_INPUT_COUNT");
+        QHash<QString,QString> outputGroups;
+        for(const auto &mapping:model.mappings) {
+            if(!mapping.enabled || !inputPoints.contains(mapping.sourcePointId.value)
+                ||!outputPoints.contains(mapping.targetPointId.value)||outputGroups.contains(mapping.targetPointId.value)
+                ||mappingIds.contains(mapping.id.value))return fail("RUNTIME_BUNDLE_MAPPING_SCOPE");
+            mappingIds.insert(mapping.id.value);outputGroups.insert(mapping.targetPointId.value,mapping.groupId.value);
+            result.model.mappings.append(mapping);
+        }
+        for(const auto &group:model.mappingGroups) {
+            ProjectModel single;single.mappingGroups.append(group);const auto bytes=ProjectModelJsonCodec::encode(single);
+            if(!group.enabled||!bytes)return fail("RUNTIME_BUNDLE_GROUP_SCOPE");
+            if(groupBytes.contains(group.id.value)) {
+                if(groupBytes.value(group.id.value)!=bytes.value())return fail("RUNTIME_BUNDLE_GROUP_CONFLICT");
+            } else {groupBytes.insert(group.id.value,bytes.value());result.model.mappingGroups.append(group);}
+        }
+        QSet<QString> routed;
+        for(const auto &rule:model.forwardRules) {
+            if(!rule.enabled||rule.sourceChannelId.value!=partition.channelId||rule.sendPolicy.durable
+                ||rule.filter.pointIds.isEmpty())return fail("RUNTIME_BUNDLE_RULE_SCOPE");
+            for(const auto &point:rule.filter.pointIds) {
+                if(!outputPoints.contains(point.value)||routed.contains(point.value)
+                    ||pointChannels.value(point.value)!=rule.targetChannelId.value
+                    ||outputGroups.value(point.value)!=rule.mappingGroupId.value)return fail("RUNTIME_BUNDLE_RULE_SCOPE");
+                routed.insert(point.value);
+            }
+            auto identity=rule;identity.filter.pointIds.clear();ProjectModel single;single.forwardRules.append(identity);
+            const auto bytes=ProjectModelJsonCodec::encode(single);if(!bytes)return fail("RUNTIME_BUNDLE_RULE_SCOPE");
+            if(ruleBytes.contains(rule.id.value)) {
+                if(ruleBytes.value(rule.id.value)!=bytes.value())return fail("RUNTIME_BUNDLE_RULE_CONFLICT");
+                result.model.forwardRules[ruleIndexes.value(rule.id.value)].filter.pointIds+=rule.filter.pointIds;
+            } else {
+                ruleBytes.insert(rule.id.value,bytes.value());ruleIndexes.insert(rule.id.value,result.model.forwardRules.size());
+                result.model.forwardRules.append(rule);
+            }
+        }
+        if(routed!=outputPoints||groupBytes.size()>4096||ruleBytes.size()>4096)
+            return fail("RUNTIME_BUNDLE_OUTPUT_ROUTE_COVERAGE");
     }
     for (auto &partition : result.plan.partitions)
         std::sort(partition.points.begin(), partition.points.end(), [](const auto &a, const auto &b) { return a.pointId < b.pointId; });
-    if (runtimePartitionPlanDigest(result.plan) != manifest.planSha256)
-        return fail("RUNTIME_BUNDLE_PLAN_DIGEST");
+    if (runtimePartitionPlanDigest(result.plan) != manifest.planSha256)return fail("RUNTIME_BUNDLE_PLAN_DIGEST");
     if (!ProjectValidator{}.validate(result.model).isValid()
-        || !ProjectPreflightValidator{}.validate(result.model, {}).isValid())
-        return fail("RUNTIME_BUNDLE_MODEL_INVALID");
+        || !ProjectPreflightValidator{}.validate(result.model, {}).isValid())return fail("RUNTIME_BUNDLE_MODEL_INVALID");
     return result;
 }
 } // namespace PowerComm::ForwardModel

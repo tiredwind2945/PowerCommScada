@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <QElapsedTimer>
 
 using namespace PowerComm::ForwardWire;
 using namespace powercommscada::integration::forward_;
@@ -65,6 +66,36 @@ private slots:
         PowerComm::App::ProjectRuntime runtime;
         QVERIFY(runtime.load(decoded->model, {}));
         QCOMPARE(runtime.project().channels.size(), 80);
+    }
+    void unifiedOutputAcrossBlocksAndInputOnlyProjection()
+    {
+        QElapsedTimer timing;timing.start();
+        auto values=source(100000,80);
+        QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
+            {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+            {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+            {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},
+                {"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},
+                {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        values.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project"},
+            {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        for(int i=0;i<values.points.size();++i)
+            values.points[i].rangeOutputs.append({QString("range-%1").arg(i),"upstream",quint32(i+1),1,true});
+        QString error;const auto bundle=build(values,&error);QVERIFY2(bundle,qPrintable(error));
+        qInfo()<<"output bundle build ms"<<timing.restart();
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.channels.size(),81);
+        QCOMPARE(decoded->model.points.size(),200000);QCOMPARE(decoded->model.mappings.size(),100000);
+        qInfo()<<"output bundle decode ms"<<timing.restart();
+        QCOMPARE(decoded->model.forwardRules.size(),80);
+        QCOMPARE(decoded->model.forwardRules.first().filter.pointIds.size(),1250);
+        const auto projected=FrameworkAppRuntimeModelBuilder{}.validatedBundleInputs(*bundle,&error);
+        QVERIFY2(projected,qPrintable(error));QCOMPARE(projected->bindings.size(),100000);
+        qInfo()<<"output bundle projection ms"<<timing.restart();
+        PowerComm::App::ProjectRuntime runtime;QVERIFY(runtime.load(decoded->model,{}));
+        qInfo()<<"output runtime load ms"<<timing.restart();
+        values.points.last().rangeOutputs[0].ioa=1;
+        QVERIFY(!build(values,&error));QCOMPARE(error,QString("RUNTIME_BUNDLE_OUTPUT_DUPLICATE"));
     }
     void boundedStagingAndCorruption()
     {

@@ -42,7 +42,7 @@ public:
     static DbResult<bool> validateInstallationAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
         QStringView revisionId, QStringView publicationId, equipment::ScopeAuthorizer);
     static DbResult<bool> validatePublicationAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
-        const equipment::ScopeAuthorization &,bool activationRequired);
+        const equipment::ScopeAuthorization &,bool activationRequired,bool requireEdit = false);
     static DbResult<bool> validateCommittedAuthorizationInTransaction(QSqlDatabase &, QStringView projectId,
         QStringView revisionId, QStringView publicationId, equipment::ScopeAuthorizer);
     static DbResult<bool> clearFailedInstallationInTransaction(QSqlDatabase &, QStringView projectId,

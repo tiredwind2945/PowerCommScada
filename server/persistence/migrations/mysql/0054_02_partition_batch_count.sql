@@ -1,0 +1,1 @@
+ALTER TABLE project_publication_batch_nodes ADD partition_input_count BIGINT NULL

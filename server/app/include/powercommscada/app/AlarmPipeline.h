@@ -54,6 +54,8 @@ public:
         QString projectId,QString nodeId,QString revisionId,QString operationId,QString installationId,
         std::function<bool()> stillAuthorized,QString actorId=QStringLiteral("system"),identity::audit::AuditContext audit={});
     bool live(realtime::PointPartitionBatch batch);
+    QFuture<bool> partitionBoundary(realtime::PointPartitionSnapshot);
+    QFuture<bool> partitionLive(realtime::PointPartitionBatch);
     bool observeObservationBatch(const QJsonObject &batch);
     void requestObservationSnapshot(QString installationId,QString projectId,QString nodeId);
     bool observeChannels(QString project,QString revision,QString node);
@@ -77,6 +79,8 @@ private:
         QString projectId, nodeId;
         qsizetype bytes = 0, updates = 0;
         bool boundary = false, stale = false, acknowledgement = false, liveInput = false, elapsed = false, connection = false, channel = false,mono=false;
+        bool partitioned = false;
+        std::function<void(bool)> completed;
         bool observationInput = false; // Raw handoff only; never capture/install work.
         QSet<QString> points;
         quint64 generation = 0;

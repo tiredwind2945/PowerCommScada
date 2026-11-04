@@ -99,6 +99,30 @@ DbResult<void> MySqlRuntimeCatalogRepository::verifyBaseline(const project::Proj
 DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapshot(
     QStringView projectId, project::RuntimeCatalogPurpose purpose)
 {
+    return readSnapshot(projectId,purpose,false);
+}
+DbResult<std::optional<project::RuntimeCatalogSnapshot>> MySqlRuntimeCatalogRepository::partitionPage(
+    QStringView projectId, QStringView after, QStringView text, QStringView exactPointId)
+{
+    using R=DbResult<std::optional<project::RuntimeCatalogSnapshot>>;
+    const auto access=m_impl->owner.verifyAccess(u"runtime-catalog");
+    if (!access) return R::failure(access.error());
+    QSqlQuery q(m_impl->db);
+    q.prepare("SELECT b.revision_id FROM project_runtime_bundles b JOIN projects p "
+              "ON p.active_revision_id=b.revision_id WHERE p.project_id=? LIMIT 1");
+    q.addBindValue(projectId.toString());
+    if (!q.exec()) return R::failure(sqlFailure(q.lastError()));
+    if (!q.next()) return R::success(std::nullopt);
+    const auto revision=q.value(0).toString(); q.finish();
+    auto page=readSnapshot(projectId,project::RuntimeCatalogPurpose::Realtime,true,after,text,exactPointId);
+    if (!page) return R::failure(page.error());
+    if (page.value().project.activeRevisionId!=revision)
+        return R::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));
+    return R::success(page.takeValue());
+}
+DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSnapshot(
+    QStringView projectId, project::RuntimeCatalogPurpose purpose, bool paged, QStringView after, QStringView text, QStringView exactPointId)
+{
     using Result = DbResult<project::RuntimeCatalogSnapshot>;
     const auto access = m_impl->owner.verifyAccess(u"runtime-catalog");
     if (!access) return Result::failure(access.error());
@@ -157,8 +181,15 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
     QSqlQuery pointQuery(m_impl->db);
     pointQuery.prepare(QStringLiteral("SELECT /*+ MAX_EXECUTION_TIME(5000) */ p.revision_id,p.point_id,p.point_name,p.unit,p.point_type,p.iec104_inputs,r.revision_number,p.history_policy,CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END,OCTET_LENGTH(p.state_semantics) "
         "FROM logical_points p JOIN project_revisions r ON r.revision_id=p.revision_id "
-        "WHERE r.project_id=? AND r.revision_status='published'") + selection + QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145"));
+        "WHERE r.project_id=? AND r.revision_status='published'") + selection
+        + (paged && !exactPointId.isEmpty() ? QStringLiteral(" AND p.point_id=?") : QString{})
+        + (paged && !text.isEmpty() ? QStringLiteral(" AND (LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_id))>0 OR LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_name))>0)") : QString{})
+        + (paged ? QStringLiteral(" AND p.point_id>? ORDER BY p.point_id LIMIT 500")
+                                            : QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145")));
     bindProject(pointQuery);
+    if (paged && !exactPointId.isEmpty()) pointQuery.addBindValue(exactPointId.toString());
+    if (paged && !text.isEmpty()) { pointQuery.addBindValue(text.toString()); pointQuery.addBindValue(text.toString()); }
+    if (paged) pointQuery.addBindValue(after.isEmpty() ? QStringLiteral("") : after.toString());
     if (!pointQuery.exec()) return Result::failure(sqlFailure(pointQuery.lastError()));
     while (pointQuery.next()) {
         if (!budget()) return Result::failure(budgetError());
@@ -201,6 +232,24 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapsho
                 item.point.sources.append({channel->nodeId, input.channelId, input.bindingId, current && input.enabled && channel->enabled});
         }
         if (points.size() > MaximumDistinctPoints) return Result::failure(budgetError());
+    }
+    if (paged) {
+        // These published sources were checked against the committed bundle at
+        // preparation/commit. Runtime queries read only bounded metadata pages.
+        for (auto &item : points) {
+            qsizetype enabled=0;
+            for (const auto &source:item.point.sources) if(source.enabled) ++enabled;
+            item.point.sourceStatus=enabled==1 ? "active" : enabled>1 ? "ambiguous" : item.point.sources.isEmpty() ? "unbound" : "disabled";
+            result.points.append(std::move(item.point));
+        }
+        // Include the complete bounded channel set so the API can stop once
+        // every channel has an authorized point witness.
+        for (auto it=channelRows.cbegin();it!=channelRows.cend();++it)
+            addChannel(it->nodeId,it->name,it->name,true);
+        result.completeChannelSet=true;
+        for (const auto &channel:channels) result.channels.append(channel);
+        if (result.points.size()==500) result.nextAfterPointId=result.points.last().pointId;
+        return Result::success(std::move(result));
     }
     // Preflight large blobs before requesting their contents from the driver.
     QSqlQuery artifactBudget(m_impl->db);

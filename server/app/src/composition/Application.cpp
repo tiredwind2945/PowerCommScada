@@ -9,6 +9,9 @@
 #include "powercommscada/app/ForwardConnectionJournal.h"
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/ScopeRuntime.h"
+#include "powercommscada/app/ForwardNodeTrustRuntime.h"
+#include <QScopeGuard>
+#include <QElapsedTimer>
 #include "powercommscada/app/EquipmentScopeHttpApi.h"
 #include "powercommscada/project/IPackageRecoveryRuntimeGuard.h"
 #include <atomic>
@@ -29,6 +32,7 @@
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "powercommscada/app/PointCheckpointService.h"
 #include "powercommscada/history/HistoryBatchProcessor.h"
+#include "powercommscada/app/PartitionHistoryComposition.h"
 #include "powercommscada/history/HistoryBatchQueue.h"
 #include "powercommscada/app/PublicationComposition.h"
 #include "powercommscada/app/PublicationDispatchService.h"
@@ -276,6 +280,9 @@ Application::~Application()
 
 bool Application::start(QString *error)
 {
+    const auto stopNodeTrustOnFailure=qScopeGuard([this] {
+        if(!m_started && m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
+    });
     if(m_recoveryRuntime->fenced.load()){
         if(error)*error=QStringLiteral("应用已进入恢复维护，必须重建组合根后运行");
         return false;
@@ -315,8 +322,10 @@ bool Application::start(QString *error)
                     for (const QString &projectId : registration.projectIds)
                         startupProjectIds.insert(projectId);
             }
+            if(m_config.forwardIngress.partitionedPublication&&!m_partitionBudget)
+                m_partitionBudget=std::make_shared<PowerComm::ForwardWire::RuntimeBundleBudget>(PowerComm::ForwardWire::RuntimeBundleBudget::MaximumBytes);
             m_publicationPreparation = createMySqlPublicationPreparationWorker(
-                m_config.identity, m_secrets, std::move(startupProjectIds), error);
+                m_config.identity, m_secrets, std::move(startupProjectIds), error,m_partitionBudget);
         }
         if (!m_publicationPreparation || !m_publicationPreparation->start(error)) {
             if (m_publicationPreparation) m_publicationPreparation->stop();
@@ -333,7 +342,7 @@ bool Application::start(QString *error)
                        .arg(recovered.actualUnknownAfterActivation);
         if (!m_draftArtifacts)
             m_draftArtifacts = createMySqlDraftArtifactWorker(
-                m_config.identity, m_secrets);
+                m_config.identity, m_secrets, m_partitionBudget);
         if (!m_draftArtifacts || !m_draftArtifacts->start(error)) {
             if (m_draftArtifacts) m_draftArtifacts->stop();
             m_publicationPreparation->stop();
@@ -388,6 +397,61 @@ bool Application::start(QString *error)
         });
         if (!m_forwardIngress)
             m_forwardIngress = std::make_unique<ForwardIngress>();
+        if (m_config.forwardIngress.nodeTrustMode=="database_v1") {
+            if (!m_authentication) {
+                if(error)*error=QStringLiteral("节点数据库信任需要身份服务");
+                m_modules.stopAll(); return false;
+            }
+            m_nodeTrustRuntime=createMySqlForwardNodeTrustRuntime(m_config.identity,m_secrets,
+                m_config.forwardIngress.registrations,m_authentication->authorizationLeaseProof());
+            if (!m_nodeTrustRuntime || !m_nodeTrustRuntime->start(error)
+                || !m_forwardIngress->setNodeTrustGuardFactory([trust=m_nodeTrustRuntime](QStringView node) {
+                    return trust->guard(node);
+                })) {
+                if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
+                m_authentication->stop(); m_modules.stopAll(); return false;
+            }
+        }
+        if(m_config.forwardIngress.partitionedPublication){
+            const auto factory=createMySqlPublicationTaskRepositoryFactory(m_config.identity,m_secrets);
+            auto historyMetrics=std::make_shared<PartitionHistoryMetrics>();
+            auto historyFactory=createMySqlPartitionHistoryFactory(m_config.identity,m_secrets,historyMetrics);
+            auto *alarms=m_alarmPipeline.get();
+            if (!m_forwardIngress->setPartitionHistoryFactory([historyFactory,alarms](const auto &plan)
+                -> std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer> {
+                auto history=historyFactory(plan);if(!history||!alarms)return std::nullopt;
+                return integration::forward_::PartitionFrameReceiver::DeltaConsumer{
+                    [history=*history,alarms](QStringView partition,const realtime::PointPartitionBatch &batch){
+                        QElapsedTimer elapsed;elapsed.start();
+                        if(history&&!history(partition,batch))return false;
+                        const auto historyMs=elapsed.elapsed();
+                        auto result=alarms->partitionLive(batch);result.waitForFinished();
+                        // Rate-limit diagnostics on the decoder owner. They
+                        // contain durations/counts only, never point values.
+                        static thread_local QElapsedTimer reported;
+                        if(elapsed.elapsed()>250 && (!reported.isValid()||reported.elapsed()>5000)){
+                            reported.start();
+                            qWarning("PARTITION_CONSUMER_SLOW updates=%lld historyMs=%lld alarmMs=%lld",
+                                qlonglong(batch.updates.size()),qlonglong(historyMs),qlonglong(elapsed.elapsed()-historyMs));
+                        }
+                        return result.result();
+                    }};
+            })) return false;
+            m_forwardIngress->setPartitionAlarmBoundary([alarms](QStringView,const realtime::PointPartitionSnapshot &snapshot){
+                if(!alarms)return false;
+                auto result=alarms->partitionBoundary(snapshot);result.waitForFinished();return result.result();
+            });
+            m_health.addCheck(QStringLiteral("partition-history"),[historyMetrics] {
+                return HealthCheckResult{historyMetrics->failures.load()==0?QStringLiteral("ok"):QStringLiteral("degraded"),
+                    QStringLiteral("分区历史：批次 %1，样本 %2，失败尝试 %3")
+                        .arg(historyMetrics->batches.load()).arg(historyMetrics->samples.load()).arg(historyMetrics->failures.load())};
+            });
+            if(!m_scopeRuntime||!m_forwardIngress->configurePartitionRuntime(
+                [factory]{QString error;return factory(&error);},m_partitionBudget,
+                [scope=m_scopeRuntime](QStringView project,QStringView,QStringView revision){return scope->guardCommittedRevision(project,revision);})){
+                if(error)*error=QStringLiteral("分区发布运行装配失败");stop();return false;
+            }
+        }
         QObject::disconnect(m_scopeBindingsConnection);
         if(m_scopeRuntime)m_scopeBindingsConnection=connect(m_forwardIngress.get(),&ForwardIngress::committedBindingsInstalled,this,
             [this](const QString &project,const QString &revision,bool ready){if(m_scopeRuntime&&ready)m_scopeRuntime->reload(project,true,revision);});
@@ -428,6 +492,12 @@ bool Application::start(QString *error)
             });
         m_alarmStateConnection = connect(m_forwardIngress.get(), &ForwardIngress::pointStateChanged, this,
             [this](const QString &node, const QString &project) {
+                const auto partitionRoute=m_forwardIngress->partitionedPointRoute(node,project);
+                if(partitionRoute) {
+                    if(!*partitionRoute || !(*partitionRoute)->captureReadiness().sessionOpen)
+                        if(m_alarmPipeline)m_alarmPipeline->stale(project,node);
+                    return;
+                }
                 const auto snapshot = m_forwardIngress->pointView(node, project);
                 if(m_automaticScenes&&(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current))m_automaticScenes->invalidate();
                 if(m_controlFeedback&&(!snapshot||snapshot.availability()!=realtime::PartitionAvailability::Current))m_controlFeedback->boundary(project,node);
@@ -672,6 +742,7 @@ bool Application::start(QString *error)
         if (m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlContextV1"));
         if (m_config.protocolControlEnabled && m_config.controlEnabled && m_authentication)
             supportedOptionalCapabilities.unite({QStringLiteral("controlProtocolV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1")});
+        if(m_partitionBudget)supportedOptionalCapabilities.unite({"runtimeBundleV1","partitionedPointStreamV1"});
         if(m_authentication)supportedOptionalCapabilities.insert("controlProtocolJournalQueryV1");
         if(m_config.automaticProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlAutomaticProtocolV1");
         if(m_config.protocolControlReleaseEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlProtocolReleaseV1");
@@ -689,6 +760,9 @@ bool Application::start(QString *error)
             if (m_authentication) m_authentication->stop();
             m_modules.stopAll();
             return false;
+        }
+        if(m_partitionBudget&&!m_forwardIngress->setPartitionStartupTasks(m_publicationPreparation->startupPartitionTasks())){
+            if(error)*error=QStringLiteral("分区启动目录无效");stop();return false;
         }
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
@@ -717,7 +791,7 @@ bool Application::start(QString *error)
             m_publicationDispatch->resume();
             if(m_scopeRuntime){
                 m_publicationBatches=std::make_unique<PublicationBatchService>(*m_authentication,*m_publicationDispatch,
-                    *m_forwardIngress,m_scopeRuntime,createMySqlPublicationBatchRepositoryFactory(m_config.identity,m_secrets));
+                    *m_forwardIngress,m_scopeRuntime,createMySqlPublicationBatchRepositoryFactory(m_config.identity,m_secrets,m_partitionBudget));
                 auto initialized=m_publicationBatches->initialize();initialized.waitForFinished();
                 const auto recoveredBatches=initialized.result();
                 // ScopeRuntime was loaded before ingress. Re-read the durable
@@ -734,7 +808,11 @@ bool Application::start(QString *error)
         }
     }
 
-    if(m_scopeRuntime)m_scopeRuntime->allowStartup();
+    if(m_scopeRuntime){
+        if(m_partitionBudget)for(const auto &task:m_publicationPreparation->startupPartitionTasks())
+            m_scopeRuntime->setPartitionReadiness(task.projectId,task.revisionId,{});
+        m_scopeRuntime->allowStartup();
+    }
 
     if (!m_routesRegistered) {
         registerRoutes();
@@ -840,6 +918,7 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
     if(m_scopeRuntime)m_scopeRuntime->stop();
     if(m_equipmentScopeHttpApi)m_equipmentScopeHttpApi->stop();
     if(m_publicationBatches)m_publicationBatches->stop();
@@ -1416,7 +1495,16 @@ void Application::registerRoutes()
                     persistence::DbErrorCode::Unavailable, QStringLiteral("告警工作线程未运行"), QStringLiteral("ALARM_PIPELINE_UNAVAILABLE"), true}));
                 if(rule.calculation&&m_calculatedAlarms)return m_calculatedAlarms->acknowledge(std::move(rule),std::move(ack),expected,std::move(authorize));
                 return m_alarmPipeline->acknowledge(std::move(rule), std::move(ack), expected, std::move(authorize));
-            }, [this](const alarm::AlarmRule &rule) { return rule.calculation ? m_calculatedAlarms&&m_calculatedAlarms->current(rule) : m_alarmPipeline&&m_alarmPipeline->current(rule); },
+            }, [this](const alarm::AlarmRule &rule) {
+                if(rule.calculation)return m_calculatedAlarms&&m_calculatedAlarms->current(rule);
+                if(m_forwardIngress){const auto route=m_forwardIngress->partitionedPointRoute(rule.nodeId,rule.projectId);
+                    if(route){if(!*route||(*route)->revisionId()!=rule.configRevision)return false;
+                        const auto read=(*route)->read({rule.pointId},1);
+                        if(!read||read->points.size()!=1||!read->points[0].value
+                            ||read->points[0].view.availability()!=realtime::PartitionAvailability::Current
+                            ||read->points[0].value->bindingId!=rule.bindingId||read->points[0].value->channelId!=rule.channelId)return false;}}
+                return m_alarmPipeline&&m_alarmPipeline->current(rule);
+            },
             [this](const alarm::AlarmRule &rule) { return m_forwardIngress ? m_forwardIngress->nodeConnection(rule.nodeId) : ForwardNodeConnectionObservation{}; },
             [this](const alarm::AlarmRule &rule) { return m_alarmPipeline ? m_alarmPipeline->inhibitionStatus(rule) : alarm::AlarmInhibitionStatus::Unknown; },
             [this](const alarm::AlarmRule &rule) { return m_forwardIngress ? m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId) : ForwardChannelStateMonitor::unknown(); });

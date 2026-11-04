@@ -5,14 +5,20 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <utility>
+#include <QSet>
 
 namespace powercommscada::app {
 
 ForwardEventInputService::ForwardEventInputService(
     event::IEventInboxRepository &inbox, BindingsLoader bindings)
-    : m_inbox(inbox), m_bindings(std::move(bindings))
+    : m_inbox(inbox), m_bindings([bindings=std::move(bindings)](QStringView p,QStringView r,QStringView n,const QStringList &) {
+        return bindings?bindings(p,r,n):std::nullopt;
+    })
 {
 }
+
+ForwardEventInputService::ForwardEventInputService(event::IEventInboxRepository &inbox, SelectedBindingsLoader bindings)
+    : m_inbox(inbox),m_bindings(std::move(bindings)) {}
 
 std::optional<event::EventReceipt> ForwardEventInputService::persist(
     const QByteArray &payload)
@@ -21,6 +27,11 @@ std::optional<event::EventReceipt> ForwardEventInputService::persist(
     if (!m_bindings || !integration::forward_::EventBatchCodec::decode(payload, &batch))
         return std::nullopt;
 
+    QHash<QString, QSet<QString>> selected;
+    for(const auto &event:batch.events) {
+        if(!event.pointId)return std::nullopt;
+        selected[event.effectiveConfigRevision].insert(*event.pointId);
+    }
     QHash<QString, PublishedBindings> revisions;
     for (const auto &event : batch.events) {
         if (event.kind != integration::forward_::ForwardEventKind::PointTransition
@@ -28,7 +39,7 @@ std::optional<event::EventReceipt> ForwardEventInputService::persist(
             return std::nullopt;
         if (!revisions.contains(event.effectiveConfigRevision)) {
             auto bindings = m_bindings(batch.projectId,
-                event.effectiveConfigRevision, batch.nodeId);
+                event.effectiveConfigRevision, batch.nodeId, selected.value(event.effectiveConfigRevision).values());
             if (!bindings) return std::nullopt;
             revisions.insert(event.effectiveConfigRevision, std::move(*bindings));
         }

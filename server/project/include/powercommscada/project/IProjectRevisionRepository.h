@@ -21,6 +21,13 @@ struct DraftRuntimeModelSource
     std::optional<CalculationConfiguration> calculations;
 };
 
+// SQL-filtered source picker page; limit includes one lookahead row (<=101).
+struct DraftSourcePageRequest
+{
+    QString afterPointId, search, nodeId;
+    int limit = 101;
+};
+
 // Read-only discovery metadata; runtime model bytes and database handles are
 // deliberately absent from this bounded page.
 struct DraftRevisionSummary

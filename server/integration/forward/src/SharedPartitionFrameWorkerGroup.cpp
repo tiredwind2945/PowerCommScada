@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/SharedPartitionFrameWorkerGroup.h"
 #include <chrono>
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -28,14 +29,14 @@ struct SharedPartitionFrameWorkerGroup::Impl {
     struct Usage {qsizetype items=0,bytes=0;};
     struct Route;
     struct Job {quint64 ticket;QString partition;QByteArray bytes;PartitionFrameSessionSnapshot session;qsizetype charge;std::shared_ptr<Route> route;};
-    struct Completion {Job job;GlobalPartitionWriteResult result;};
+    struct Completion {Job job;GlobalPartitionWriteResult result;qint64 retryAt=0;};
     struct Done {SharedPartitionFrameResult result;qsizetype charge=0;bool control=false;std::shared_ptr<Route> route;};
     struct Route {
         RuntimePartitionPlan plan;PartitionWriterRoute identity;std::shared_ptr<PartitionedPointStore> store;
         std::unique_ptr<PartitionFrameReceiver> receiver;int owner=0;bool active=true,retired=false,expiryWorking=false;
         QHash<QString,std::deque<Job>> queue;QHash<QString,Usage> usage;Usage node;
         QHash<QString,PartitionFrameSessionSnapshot> controls;QSet<QString> controlOutstanding;
-        std::optional<PartitionFrameSessionSnapshot> latest;QStringList order;qsizetype round=0;
+        std::optional<PartitionFrameSessionSnapshot> latest;QStringList order;qsizetype round=0,recoveryRound=0;bool preferRecovery=true;
     };
     SharedPartitionFrameBudget budget;GlobalPartitionWriterPool writers;
     mutable std::mutex mutex;std::mutex writerHandoff;std::condition_variable changed;std::vector<std::thread> threads;
@@ -94,16 +95,26 @@ struct SharedPartitionFrameWorkerGroup::Impl {
             {
                 std::unique_lock<std::mutex> lock(mutex);if(!running)break;
                 auto &ready=completions[size_t(owner)];
-                if(!ready.empty()) {completion=std::move(ready.front());ready.pop_front();}
+                auto readyItem=std::find_if(ready.begin(),ready.end(),[](const auto &v){return v.retryAt<=nowMs();});
+                if(readyItem!=ready.end()) {completion=std::move(*readyItem);ready.erase(readyItem);}
                 else for(qsizetype i=0;i<routeOrder.size();++i) {
                     const auto index=(routeRounds[size_t(owner)]+i)%routeOrder.size();
                     const auto r=routes.value(routeOrder[index]);if(!r || r->owner!=owner)continue;
-                    for(qsizetype j=0;j<r->order.size();++j) {
-                        const auto pi=(r->round+j)%r->order.size();const auto &id=r->order[pi];
-                        auto c=r->controls.find(id);
-                        if(c!=r->controls.end()) {control=c.value();r->controls.erase(c);controlId=id;selected=r;r->round=(pi+1)%r->order.size();break;}
-                        auto q=r->queue.find(id);
-                        if(q!=r->queue.end()&&!q->empty()) {job=std::move(q->front());q->pop_front();selected=r;r->round=(pi+1)%r->order.size();break;}
+                    // Mirror sender fairness at the decoder: a queued snapshot
+                    // must not wait behind an entire live-node lap per chunk.
+                    // Completion/consumer credits and all admission limits stay.
+                    for(int pass=0;pass<2 && !job && !control;++pass) {
+                        const bool recovery=pass==0?r->preferRecovery:!r->preferRecovery;
+                        auto &round=recovery?r->recoveryRound:r->round;
+                        for(qsizetype j=0;j<r->order.size();++j) {
+                            const auto pi=(round+j)%r->order.size();const auto &id=r->order[pi];
+                            auto c=r->controls.find(id);
+                            const bool recovering=c!=r->controls.end() || r->receiver->awaitingSynchronization(id);
+                            if(recovery!=recovering)continue;
+                            if(c!=r->controls.end()) {control=c.value();r->controls.erase(c);controlId=id;selected=r;round=(pi+1)%r->order.size();r->preferRecovery=!recovery;break;}
+                            auto q=r->queue.find(id);
+                            if(q!=r->queue.end()&&!q->empty()) {job=std::move(q->front());q->pop_front();selected=r;round=(pi+1)%r->order.size();r->preferRecovery=!recovery;break;}
+                        }
                     }
                     if(job||control){routeRounds[size_t(owner)]=(index+1)%routeOrder.size();break;}
                 }
@@ -114,7 +125,21 @@ struct SharedPartitionFrameWorkerGroup::Impl {
                 {std::lock_guard<std::mutex> lock(mutex);latest=item.job.route->latest;}
                 auto result=item.job.route->receiver->completed(item.result,latest?*latest:item.job.session);
                 std::lock_guard<std::mutex> lock(mutex);
-                done.push_back({{item.job.route->identity.nodeId,{item.job.ticket,item.job.partition,std::move(result),false}},item.job.charge,false,item.job.route});
+                if(result.outcome==PartitionFrameResult::Outcome::ConsumerRetry) {
+                    item.retryAt=nowMs()+250;
+                    completions[size_t(owner)].push_back(std::move(item));
+                    continue;
+                }
+                PartitionFrameWorkerResult output{item.job.ticket,item.job.partition,std::move(result),false};
+                if(output.result.outcome==PartitionFrameResult::Outcome::ConsumerFailed) {
+                    const auto *welcome=item.job.session.welcome();
+                    output.nodeProtocolError=true;
+                    output.failureSessionEpoch=welcome->sessionEpoch;
+                    output.failureInstanceId=welcome->instanceId;
+                    output.failureRouteVersion=item.job.route->identity.version;
+                    item.job.route->active=false;
+                }
+                done.push_back({{item.job.route->identity.nodeId,std::move(output)},item.job.charge,false,item.job.route});
                 continue;
             }
             if(control) {
@@ -158,7 +183,7 @@ SharedPartitionFrameWorkerGroup::SharedPartitionFrameWorkerGroup(SharedPartition
 SharedPartitionFrameWorkerGroup::~SharedPartitionFrameWorkerGroup(){stop();}
 bool SharedPartitionFrameWorkerGroup::valid() const {std::lock_guard<std::mutex> lock(m_impl->mutex);return m_impl->running;}
 bool SharedPartitionFrameWorkerGroup::registerRoute(RuntimePartitionPlan plan,QHash<QString,TrustedSnapshotBinding> bindings,
-    PartitionWriterRoute route,std::shared_ptr<PartitionedPointStore> store) {
+    PartitionWriterRoute route,std::shared_ptr<PartitionedPointStore> store, PartitionFrameReceiver::DeltaConsumer consume, PartitionFrameReceiver::BoundaryConsumer boundary) {
     auto &s=*m_impl;if(!validateRuntimePartitionPlan(plan)||!store)return false;
     std::lock_guard<std::mutex> lock(s.mutex);
     // This also fences ambiguous same-node project ownership in realtime mode.
@@ -168,7 +193,7 @@ bool SharedPartitionFrameWorkerGroup::registerRoute(RuntimePartitionPlan plan,QH
                          ||previous->store==store)))return false;
     auto r=std::make_shared<Impl::Route>();r->plan=std::move(plan);r->identity=std::move(route);r->store=std::move(store);
     if(!s.writers.installRoute(r->identity,r->store))return false;
-    r->receiver=std::make_unique<PartitionFrameReceiver>(r->plan,std::move(bindings),r->identity,r->store,s.writers,s.budget.staging);
+    r->receiver=std::make_unique<PartitionFrameReceiver>(r->plan,std::move(bindings),r->identity,r->store,s.writers,s.budget.staging,std::move(consume),std::move(boundary));
     if(!r->receiver->valid()){s.writers.removeRoute(r->identity);return false;}
     // Reserved empty partition IDs preserve stable allocation but have no
     // Store cursor or data stream; never use one for session admission.
@@ -213,7 +238,8 @@ QVector<SharedPartitionFrameResult> SharedPartitionFrameWorkerGroup::takeResults
     while(!s.done.empty()&&output.size()<maximum){auto result=std::move(s.done.front());s.done.pop_front();
         if(!result.route->active) {
             result.result.value.result.ack.reset();
-            result.result.value.result.outcome=PartitionFrameResult::Outcome::Rejected;
+            if(result.result.value.result.outcome!=PartitionFrameResult::Outcome::ConsumerFailed)
+                result.result.value.result.outcome=PartitionFrameResult::Outcome::Rejected;
         }
         s.release(result);output.append(std::move(result.result));}
     return output;

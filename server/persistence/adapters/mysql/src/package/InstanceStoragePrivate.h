@@ -10,7 +10,7 @@ inline QString instanceIdentityLockName(const QString &serverDatabaseIdentity){
 // Adapter-owned metadata only; never accept table identifiers from a package.
 inline const QStringList &instanceStorageTables() {
     static const QStringList tables{
-        "forward_node_credentials", "forward_node_project_grants", "report_tasks", "report_chunks", "report_audit", "project_engineering_staged_rows", "project_engineering_staging_tasks", "project_engineering_inspections", "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
+        "forward_node_credentials", "forward_node_project_grants", "report_tasks", "report_chunks", "report_audit", "project_engineering_staged_rows", "project_engineering_staging_tasks", "project_engineering_inspections", "project_engineering_point_baselines", "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
         "project_point_assignment_sets", "project_point_assignments", "project_scope_security_heads", "project_scope_graphs", "project_scope_security_points", "project_scope_plans", "project_scope_operations",
         "project_screen_operations", "project_screen_scenes", "project_alarm_rules", "project_equipment_directories", "project_equipment_operations",
         "project_forwarding_configs", "project_forwarding_operations", "project_control_targets", "project_control_operations", "control_commands", "control_recovery_records", "control_resource_guards",
@@ -46,6 +46,7 @@ inline const QVector<QPair<QString,QString>> &instanceStorageQueryAliases() {
         {"logical_points","logical_points_p"},{"package_jobs","package_jobs_j"},
         {"project_alarm_rules","project_alarm_rules_a"},{"project_channels","project_channels_c"},
         {"project_control_targets","project_control_targets_t"},
+        {"project_engineering_point_baselines","b"},{"project_revisions","r"},
         {"project_engineering_setups","project_engineering_setups_e"},
         {"project_equipment_directories","project_equipment_directories_e"},
         {"project_forwarding_configs","project_forwarding_configs_f"},

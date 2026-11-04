@@ -13,12 +13,27 @@ void captureEquipmentScope(Context &c)
     });
     for(auto a:assignmentHeaders) {
         ++c.observedTableRows["project_point_assignment_sets"];
-        c.scanPrepared(QStringLiteral("SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? ORDER BY point_id"),{a.revisionId},[&](QSqlQuery &row) {
-            if(a.assignments.size()>=equipment::MaximumPointAssignments)fail("PACKAGE_SCOPE_ASSIGNMENT_LIMIT",DbErrorCode::CapacityExceeded);
-            a.assignments.append({row.value(0).toString(),row.value(1).toString(),row.value(2).toString(),number(row.value(3))});
-            ++c.observedTableRows["project_point_assignments"];
-        });
-        c.write(u"equipment.pointAssignments",PointAssignmentPackageCodec::encode(a,PackageCoverage::FullBackup),a.projectId,true);
+        quint64 total=0;
+        c.scanPrepared(QStringLiteral("SELECT COUNT(*) FROM project_point_assignments WHERE revision_id=?"),{a.revisionId},[&](QSqlQuery &q){total=number(q.value(0));});
+        require(total<=100000,"PACKAGE_SCOPE_ASSIGNMENT_LIMIT");
+        if(total<=quint64(equipment::MaximumPointAssignments)) {
+            c.scanPrepared(QStringLiteral("SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? ORDER BY point_id"),{a.revisionId},[&](QSqlQuery &row) {
+                require(a.assignments.size()<equipment::MaximumPointAssignments,"PACKAGE_SCOPE_ASSIGNMENT_LIMIT");
+                a.assignments.append({row.value(0).toString(),row.value(1).toString(),row.value(2).toString(),number(row.value(3))});++c.observedTableRows["project_point_assignments"];
+            });
+            require(quint64(a.assignments.size())==total,"PACKAGE_SCOPE_ASSIGNMENT_COUNT");
+            c.write(u"equipment.pointAssignments",PointAssignmentPackageCodec::encode(a,PackageCoverage::FullBackup),a.projectId,true);
+        } else {
+            QString after=QStringLiteral("");int seen=0,index=0;
+            while(seen<int(total)) {
+                a.assignments.clear();
+                c.scanPrepared(QStringLiteral("SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500"),{a.revisionId,after},[&](QSqlQuery &row) {
+                    after=row.value(0).toString();a.assignments.append({after,row.value(1).toString(),row.value(2).toString(),number(row.value(3))});++c.observedTableRows["project_point_assignments"];
+                });
+                require(a.assignments.size()==qMin(500,int(total)-seen),"PACKAGE_SCOPE_ASSIGNMENT_COUNT");seen+=a.assignments.size();
+                c.write(u"equipment.pointAssignments",PointAssignmentSegmentPackageCodec::encode({a,index++,int(total)},PackageCoverage::FullBackup),a.projectId,true);
+            }
+        }
     }
     QVector<EquipmentScopeSecurityArchive> heads;
     c.scan(QStringLiteral("SELECT project_id,revision_id,graph_version,iam_version,content_sha256,pending_publication_id FROM project_scope_security_heads ORDER BY project_id"),[&](QSqlQuery &q) {

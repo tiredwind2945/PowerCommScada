@@ -8,12 +8,14 @@
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 
 #include <QSqlDatabase>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
 #include <future>
+#include <atomic>
 #include <limits>
 #include <vector>
 
@@ -51,6 +53,7 @@ private slots:
     void retainedPointHistoryAcrossRevisionsAndBoundedScan();
     void calculatedSourcesHaveNullAcquisitionIdentityAndAtomicTransitions();
     void boundedGroupsAreAtomicExactAndFencePublication();
+    void orderedSequenceReceiptBindsEveryIntermediateWrite();
 };
 void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuard()
 {
@@ -515,6 +518,10 @@ void MySqlAlarmRuntimeTest::boundedGroupsAreAtomicExactAndFencePublication()
             { auto db=QSqlDatabase::addDatabase("QMYSQL",connection); db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(database);
               if (db.open("root",{})) { QSqlQuery query(db); query.exec("SET SESSION innodb_lock_wait_timeout=2");
                   ok=db.transaction() && query.exec("SELECT active_revision_id FROM projects WHERE project_id='alarm-group-project' FOR SHARE") && query.next();
+                  query.finish();
+                  ok=ok && query.exec("SELECT revision_status FROM project_revisions WHERE revision_id='alarm-group-revision' FOR SHARE") && query.next();
+                  query.finish();
+                  ok=ok && query.exec("SELECT enabled FROM project_alarm_rules WHERE revision_id='alarm-group-revision' AND rule_id='group-rule-0' FOR SHARE") && query.next();
                   query.finish(); db.rollback(); } db.close(); }
             QSqlDatabase::removeDatabase(connection); return ok;
         });
@@ -567,6 +574,86 @@ void MySqlAlarmRuntimeTest::boundedGroupsAreAtomicExactAndFencePublication()
         }
         QCOMPARE(count("alarm_transitions"),65); QCOMPARE(count("iam_administration_audit"),65);
         fixture.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+}
+void MySqlAlarmRuntimeTest::orderedSequenceReceiptBindsEveryIntermediateWrite()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_alarm_runtime_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="alarm-sequence-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    const QString name="alarm-sequence-fixture";
+    {
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);QVERIFY(db.open("root",{}));QSqlQuery sql(db);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES('sequence-project','sequence','active','sequence-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('sequence-revision','sequence-project',NULL,1,'published','test',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        auto r=rule();r.projectId="sequence-project";r.configRevision="sequence-revision";r.ruleId="sequence-rule";
+        auto condition=QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object();
+        for(const auto key:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})condition.remove(key);
+        sql.prepare("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES('sequence-revision','sequence-rule','node-1','version-1','point-1','binding-1','channel-1',1,1,?)");sql.addBindValue(QJsonDocument(condition).toJson(QJsonDocument::Compact));QVERIFY(sql.exec());
+        auto connected=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(connected);auto repository=connected.takeValue();
+        alarm::AlarmStateMachine machine(r);auto identity=snapshot().identity;identity.projectId=r.projectId;identity.configRevision=r.configRevision;
+        auto initial=machine.prepareBoundary({identity,0,"sequence-boundary",alarm::AlarmInputOrigin::Live,point(false)});
+        QVERIFY(repository->replaceState({r,initial.state,machine.checkpoint(initial)},initial.expectedRowVersion,{}));QVERIFY(machine.commit(initial));
+        QVector<alarm::AlarmRuntimeWrite> chain;
+        for(quint64 i=1;i<=32;++i){auto prepared=machine.prepareLive({identity,i,"sequence-input-"+QString::number(i),alarm::AlarmInputOrigin::Live,point(i%2!=0,100+i)},{200,123});QVERIFY(prepared.transition);
+            chain.append({{r,prepared.state,machine.checkpoint(prepared)},prepared.expectedRowVersion,prepared.transition});QVERIFY(machine.commit(prepared));}
+        const auto count=[&]{QSqlQuery q(db);return q.exec("SELECT COUNT(*) FROM alarm_transitions WHERE project_id='sequence-project'")&&q.next()?q.value(0).toInt():-1;};
+        const auto version=[&]{auto s=repository->findState(r);return s&&s.value()?s.value()->state.rowVersion:quint64(0);};
+        QVERIFY(sql.exec(QString("CREATE TRIGGER sequence_fault BEFORE INSERT ON alarm_transitions FOR EACH ROW BEGIN IF NEW.transition_id='%1' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='sequence tail fault'; END IF; END").arg(chain[16].transition->transitionId)));
+        QVERIFY(!repository->replaceSequenceGuarded(chain));QCOMPARE(version(),quint64(1));QCOMPARE(count(),0);QVERIFY(sql.exec("DROP TRIGGER sequence_fault"));
+        int checks=0;QVERIFY(!repository->replaceSequenceGuarded(chain,[&]{return ++checks<10;}));QCOMPARE(version(),quint64(1));QCOMPARE(count(),0);
+        auto oversized=chain;oversized.append(chain.last());QVERIFY(!repository->replaceSequenceGuarded(oversized));
+        auto discontinuous=chain;discontinuous[4].expectedRowVersion=1;QVERIFY(!repository->replaceSequenceGuarded(discontinuous));
+        QElapsedTimer elapsed;elapsed.start();
+        QVERIFY(repository->replaceSequenceGuarded(chain));qInfo("32 ordered alarm writes committed in %lld ms",qlonglong(elapsed.elapsed()));QCOMPARE(version(),quint64(33));QCOMPARE(count(),32);
+        repository.reset();connected=MySqlAlarmRuntimeRepository::connect(config,{});QVERIFY(connected);repository=connected.takeValue();
+        QVERIFY(repository->replaceSequenceGuarded(chain));QCOMPARE(count(),32); // Reconnect exact receipt read-back.
+        QVERIFY(!repository->replaceState(chain.last().candidate,chain.last().expectedRowVersion,chain.last().transition)); // The last row alone is not the chain receipt.
+        auto altered=chain;altered[8].transition.reset();QVERIFY(!repository->replaceSequenceGuarded(altered));
+        altered=chain;altered[8].transition->processedTime.seconds+=1;QVERIFY(!repository->replaceSequenceGuarded(altered));
+        const auto bytes=alarm::encodeAlarmTransitionRecord({0,r,*chain[8].transition});
+        sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");sql.addBindValue(bytes+' ');sql.addBindValue(chain[8].transition->transitionId);QVERIFY(sql.exec());
+        QVERIFY(!repository->replaceSequenceGuarded(chain));
+        sql.prepare("UPDATE alarm_transitions SET transition_json=? WHERE transition_id=?");sql.addBindValue(bytes);sql.addBindValue(chain[8].transition->transitionId);QVERIFY(sql.exec());QVERIFY(repository->replaceSequenceGuarded(chain));
+        const auto next=machine.prepareLive({identity,33,"sequence-next",alarm::AlarmInputOrigin::Live,point(true,133)},{200,123});QVERIFY(next.transition);
+        // A publication proof may briefly hold the project row. Keep this
+        // below the transport consumer budget, but past a 5s socket read timeout.
+        QVERIFY(db.transaction());QVERIFY(sql.exec("SELECT project_id FROM projects WHERE project_id='sequence-project' FOR UPDATE"));QVERIFY(sql.next());sql.finish();
+        const alarm::AlarmRuntimeWrite pending{{r,next.state,machine.checkpoint(next)},next.expectedRowVersion,next.transition};
+        auto pendingWrite=std::async(std::launch::async,[config,pending]{
+            auto limited=config;limited.connectOptions="MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5";
+            auto worker=MySqlAlarmRuntimeRepository::connect(limited,{});
+            return worker?worker.value()->replaceStatesGuarded({pending}):DbResult<void>::failure(worker.error());
+        });
+        QTest::qWait(6000);QVERIFY(db.rollback());
+        const auto afterContention=pendingWrite.get();
+        if(!afterContention)qWarning()<<"Publication contention"<<afterContention.error().diagnosticCode<<"retryable"<<afterContention.error().retryable;
+        QVERIFY2(afterContention,qPrintable(afterContention?QString{}:afterContention.error().diagnosticCode));
+        QVERIFY(repository->replaceState({r,next.state,machine.checkpoint(next)},next.expectedRowVersion,next.transition));QCOMPARE(count(),33);QCOMPARE(version(),quint64(34));
+        QVERIFY(!repository->replaceSequenceGuarded(chain)); // A later committed head cannot prove the old chain.
+        QVERIFY(machine.commit(next));QVector<alarm::AlarmRuntimeWrite> following;
+        for(quint64 i=34;i<=35;++i){auto candidate=machine.prepareLive({identity,i,"contended-input-"+QString::number(i),alarm::AlarmInputOrigin::Live,point(i%2!=0,100+i)},{200,123});
+            QVERIFY(candidate.transition);following.append({{r,candidate.state,machine.checkpoint(candidate)},candidate.expectedRowVersion,candidate.transition});QVERIFY(machine.commit(candidate));}
+        const auto holdPublication=[&]{return db.transaction()&&sql.exec("SELECT project_id FROM projects WHERE project_id='sequence-project' FOR UPDATE")&&sql.next();};
+        std::atomic<bool> authorized{true};QVERIFY(holdPublication());sql.finish();
+        auto revoked=std::async(std::launch::async,[&]{auto worker=MySqlAlarmRuntimeRepository::connect(config,{});return worker?worker.value()->replaceSequenceGuarded(following,[&]{return authorized.load();}):DbResult<void>::failure(worker.error());});
+        QTest::qWait(2500);authorized=false;QVERIFY(db.rollback());
+        const auto rejected=revoked.get();QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("ALARM_EVIDENCE_EXPIRED"));QCOMPARE(count(),33);QCOMPARE(version(),quint64(34));
+        QVERIFY(holdPublication());sql.finish();
+        auto sequenceWrite=std::async(std::launch::async,[&]{auto worker=MySqlAlarmRuntimeRepository::connect(config,{});return worker?worker.value()->replaceSequenceGuarded(following):DbResult<void>::failure(worker.error());});
+        QTest::qWait(6000);QVERIFY(db.rollback());const auto sequenceResult=sequenceWrite.get();
+        QVERIFY2(sequenceResult,qPrintable(sequenceResult?QString{}:sequenceResult.error().diagnosticCode));QCOMPARE(count(),35);QCOMPARE(version(),quint64(36));
+        QVERIFY(repository->replaceSequenceGuarded(following));QCOMPARE(count(),35);
+        const auto exhausted=machine.prepareLive({identity,36,"bounded-lock-wait",alarm::AlarmInputOrigin::Live,point(false,136)},{200,123});QVERIFY(exhausted.transition);
+        const alarm::AlarmRuntimeWrite exhaustedWrite{{r,exhausted.state,machine.checkpoint(exhausted)},exhausted.expectedRowVersion,exhausted.transition};
+        QVERIFY(holdPublication());sql.finish();
+        auto bounded=std::async(std::launch::async,[&]{auto worker=MySqlAlarmRuntimeRepository::connect(config,{});return worker?worker.value()->replaceStatesGuarded({exhaustedWrite}):DbResult<void>::failure(worker.error());});
+        const bool boundedFinished=bounded.wait_for(std::chrono::seconds(15))==std::future_status::ready;
+        QVERIFY(db.rollback());const auto exhaustedResult=bounded.get();QVERIFY(boundedFinished);QVERIFY(!exhaustedResult);
+        QCOMPARE(exhaustedResult.error().diagnosticCode,QStringLiteral("QMYSQL:1205"));QCOMPARE(count(),35);QCOMPARE(version(),quint64(36));
+        db.close();
     }
     QSqlDatabase::removeDatabase(name);
 }

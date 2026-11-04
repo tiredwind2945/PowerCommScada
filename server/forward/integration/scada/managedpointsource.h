@@ -31,11 +31,7 @@ public:
     // its already captured channel/source fence preserves capture continuity.
     bool isChannelValidityInvalidation() const noexcept { return m_channelValidityInvalidation; }
     quint64 lastStoreSequence() const noexcept { return m_lastStoreSequence; }
-    QJsonObject deliveryStatus() const {
-        return {{"mode",!m_supported?QStringLiteral("inactive"):(m_storeConnections.isEmpty()?QStringLiteral("framework_subscription"):QStringLiteral("store_owner_notification"))},
-            {"storePendingLimit",PowerComm::App::PointRuntimeStore::MaximumPendingEvents},
-            {"subscriptionPendingLimit",m_subscriptionId?PowerComm::App::PointRuntimeStore::MaximumPendingSubscriptionEvents:0}};
-    }
+    QJsonObject deliveryStatus() const;
     const QHash<QString, PowerComm::App::PointBinding> &bindings() const noexcept
     { return m_bindings; }
     const QHash<QString, PowerComm::App::PointStoreEvent> &latest() const noexcept
@@ -51,6 +47,8 @@ signals:
     void invalidated();
 
 private:
+    QPointer<PowerComm::App::ProjectRuntime> m_runtime;
+    quint64 m_queueFullErrors = 0;
     QPointer<PowerComm::App::PointRuntimeStore> m_store;
     PowerComm::App::PointStoreSubscriptionId m_subscriptionId = 0;
     QVector<QMetaObject::Connection> m_storeConnections;

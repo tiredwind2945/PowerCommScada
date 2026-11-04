@@ -18,7 +18,7 @@ void ForwardTlsSession::probeChannelStates(){
         const QJsonObject query{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ChannelStateRequest"},
             {"projectId",it.key()},{"nodeId",w->nodeId},{"instanceId",w->instanceId},
             {"sessionEpoch",QString::number(w->sessionEpoch)},{"configRevision",revision},{"requestId",probe.requestId}};
-        if(m_connection->send(QJsonDocument(query).toJson(QJsonDocument::Compact)))m_channelProbes.insert(it.key(),std::move(probe));
+        if(sendTrusted(QJsonDocument(query).toJson(QJsonDocument::Compact)))m_channelProbes.insert(it.key(),std::move(probe));
     }
 }
 void ForwardTlsSession::receiveChannelStates(const QJsonObject &o)

@@ -125,6 +125,8 @@ private:
                        const QString &revision);
     void invalidateCapture(const char *reason="CAPTURE_REPLACED_OR_REVOKED");
     bool isPendingOutputSnapshot(const PowerComm::App::AppError &error);
+    void indexPendingOutputs();
+    QHash<QString, QPair<QString, QString>> m_pendingOutputBindings;
     enum class Transition { None, StopCandidate, StartCandidate, StopRollback, StartRollback };
     Transition m_transition = Transition::None;
     std::optional<PrepareConfig> m_committed;
@@ -143,6 +145,7 @@ private:
     bool m_restoring = false;
     bool m_actualUnknown = false;
     QTimer m_activationDeadline;
+    int m_legacyActivationTimeoutMs = 10000;
     QThreadPool m_bundleIo;
     bool m_bundleCommitPending = false;
     ManagedConfigSnapshotStore m_snapshotStore;

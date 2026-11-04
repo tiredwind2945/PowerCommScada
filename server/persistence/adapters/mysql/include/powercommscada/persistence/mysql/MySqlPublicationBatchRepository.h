@@ -2,10 +2,11 @@
 #include "powercommscada/project/PublicationBatch.h"
 #include "MySqlConnectionProbe.h"
 #include <memory>
+#include <powercomm/forwardwire/RuntimeBundleBudget.h>
 namespace powercommscada::persistence::mysql {
 class MySqlPublicationBatchRepository final:public project::IPublicationBatchRepository {
 public:
-    static DbResult<std::unique_ptr<MySqlPublicationBatchRepository>> connect(const MySqlProbeConfig &,QStringView);
+    static DbResult<std::unique_ptr<MySqlPublicationBatchRepository>> connect(const MySqlProbeConfig &,QStringView, std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget = {});
     ~MySqlPublicationBatchRepository() override;
     DbResult<QJsonObject> sources(QStringView,QStringView) override;
     DbResult<project::PublicationBatch> create(const project::PublicationBatchCreate &,const identity::CurrentSessionResult &) override;

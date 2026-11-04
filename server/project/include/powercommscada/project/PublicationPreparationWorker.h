@@ -16,6 +16,11 @@ struct PublicationPreparationPolicy
     unsigned long initializationTimeoutMilliseconds = 30000;
     unsigned long shutdownTimeoutMilliseconds = 30000;
     QSet<QString> startupProjectIds;
+    // Enables bounded, SQL-reauthorized inert task creation independently of
+    // dispatch/reconciliation. If both paths are enabled their budgets must
+    // refer to the same admission controller.
+    bool enableBundleTaskCreation = false;
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> taskCreationBudget;
     // Explicit experimental opt-in only. Production remains closed until the
     // full partition publication/readiness path is wired and verified.
     bool enableBundleDispatch = false;
@@ -136,6 +141,7 @@ public:
     PublicationPreparationWorkerMetrics metrics() const;
     PublicationRecoverySummary recoverySummary() const;
     QHash<QString, QString> startupActiveRevisions() const;
+    QVector<PublicationTask> startupPartitionTasks() const;
 
 private:
     class Impl;

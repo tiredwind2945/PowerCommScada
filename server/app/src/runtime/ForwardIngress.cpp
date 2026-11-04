@@ -67,6 +67,7 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
             if(!node.value())continue;
             const auto guards=m_isolatedPartitionGuards.value(node.key());
             for(const auto &guard:guards)if(!usePartitionGuard(guard,[]{})) {
+                pipelineFailure(node.key(),u"partition.authority",u"PARTITION_AUTHORITY_EXPIRED");
                 node.value()->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
                 break;
             }
@@ -79,7 +80,11 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
                 if (!welcome || welcome->sessionEpoch!=item.value.failureSessionEpoch
                     || welcome->instanceId!=item.value.failureInstanceId
                     || !m_isolatedPartitionWorkers->isCurrentRoute(item.nodeId,item.value.failureRouteVersion)) continue;
-                session->revoke(integration::forward_::ForwardSessionCloseReason::ProtocolRejected);continue;
+                pipelineFailure(item.nodeId,u"partition.consume",item.value.result.outcome == integration::forward_::PartitionFrameResult::Outcome::ConsumerFailed
+                    ? u"PARTITION_CONSUMER_FAILED" : u"PARTITION_PROTOCOL_REJECTED");
+                session->revoke(item.value.result.outcome == integration::forward_::PartitionFrameResult::Outcome::ConsumerFailed
+                    ? integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed
+                    : integration::forward_::ForwardSessionCloseReason::ProtocolRejected);continue;
             }
             if(!item.value.result.ack)continue;
             const auto &ack=*item.value.result.ack;const auto &id=ack.identity;
@@ -96,6 +101,8 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
             if(!usePartitionGuard(guard,[&]{delivered=session->sendIsolatedPartitionReply(ack);}) || !delivered) {
                 session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);continue;
             }
+            if(ack.kind==PowerComm::ForwardWire::PartitionDataKind::SnapshotAck && id.incarnation>1)
+                qInfo().noquote()<<"PARTITION_RESYNC_ACK_SENT"<<id.partitionId<<"incarnation"<<id.incarnation;
             emit pointPartitionChanged(item.nodeId,id.projectId);
         }
     });
@@ -108,11 +115,23 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
             this, &ForwardIngress::onPeer);
 }
 
-bool ForwardIngress::enableIsolatedPartitionTransportForTests()
+bool ForwardIngress::setPartitionHistoryFactory(PartitionHistoryFactory factory)
+{
+    if (QThread::currentThread()!=thread() || m_server.serverPort()!=0 || !factory) return false;
+    m_partitionHistoryFactory=std::move(factory);return true;
+}
+
+bool ForwardIngress::enablePartitionTransport()
 {
     if(QThread::currentThread()!=thread()||m_server.serverPort()!=0||m_isolatedPartitionWorkers)return false;
     auto workers=std::make_shared<integration::forward_::SharedPartitionFrameWorkerGroup>();
     if(!workers->valid())return false;m_isolatedPartitionWorkers=std::move(workers);return true;
+}
+
+bool ForwardIngress::setNodeTrustGuardFactory(NodeTrustGuardFactory factory)
+{
+    if (QThread::currentThread()!=thread() || m_server.serverPort()!=0 || !factory) return false;
+    m_nodeTrustGuardFactory=std::move(factory); return true;
 }
 
 bool ForwardIngress::setIsolatedPartitionAuthorityGuardForTests(PartitionAuthorityGuardFactory factory)
@@ -167,6 +186,54 @@ bool ForwardIngress::loadIsolatedNodeTrustForTests(NodeTrustRepositoryFactory fa
     return true;
 }
 
+bool ForwardIngress::setPartitionStartupTasks(QVector<project::PublicationTask> tasks){
+    if(!m_partitionRuntime||m_server.serverPort()!=0||tasks.size()>16)return false;
+    QSet<QString> nodes;for(const auto &task:tasks){if(!project::validatePublicationTask(task)||task.status!=project::PublicationTaskStatus::Completed||task.artifactFormat!=u"bundle_v1"||nodes.contains(task.nodeId))return false;nodes.insert(task.nodeId);}
+    m_partitionStartup=std::move(tasks);return true;
+}
+bool ForwardIngress::configurePartitionRuntime(CommittedBundleRepositoryFactory factory,
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget,PartitionAuthorityGuardFactory authority)
+{
+    if(!m_nodeTrustGuardFactory||!authority||!factory||!budget||!budget->valid()
+        ||QThread::currentThread()!=thread()||m_server.serverPort()!=0||m_partitionRuntime)return false;
+    if(!enablePartitionTransport())return false;
+    m_isolatedPartitionAuthority=std::move(authority);m_isolatedCommittedBundleFactory=std::move(factory);
+    m_isolatedCommittedBundleBudget=std::move(budget);m_partitionRuntime=true;
+    m_partitionAssemblyTimer.setInterval(250);
+    disconnect(&m_partitionAssemblyTimer,nullptr,this,nullptr);
+    disconnect(this,&ForwardIngress::isolatedCommittedPartitionRouteLoaded,this,nullptr);
+    connect(&m_partitionAssemblyTimer,&QTimer::timeout,this,[this]{
+        if(!m_partitionRuntime||m_isolatedCommittedBundleLoading||m_server.serverPort()==0)return;
+        for(const auto &task:m_partitionPending){
+            if(m_activeNodes.contains(task.nodeId))continue;
+            if(loadCommittedPartitionRoute(task.publicationId,task.projectId,task.nodeId,task.revisionId,m_partitionRouteVersion)){
+                ++m_partitionRouteVersion;break;
+            }
+        }
+    });
+    connect(this,&ForwardIngress::isolatedCommittedPartitionRouteLoaded,this,[this](const QString &id,bool installed){
+        if(!m_partitionRuntime||!installed)return;
+        for(auto it=m_partitionPending.begin();it!=m_partitionPending.end();++it)if(it->publicationId==id){m_partitionPending.erase(it);break;}
+    });
+    m_partitionAssemblyTimer.start();return true;
+}
+bool ForwardIngress::adoptCommittedPartition(const project::PublicationTask &task)
+{
+    if(!m_partitionRuntime||!project::validatePublicationTask(task)||task.status!=project::PublicationTaskStatus::Completed||task.artifactFormat!=u"bundle_v1")return false;
+    for(auto peer=m_trustedPeers.begin();peer!=m_trustedPeers.end();++peer)if(peer->registration.nodeId==task.nodeId
+        &&peer->registration.projectIds.size()==1&&peer->registration.projectIds.contains(task.projectId)){
+        auto &store=m_partitionedStores[task.nodeId][task.projectId];if(store)store->closeSession();store.reset();
+        m_isolatedPartitionGuards[task.nodeId].remove(task.projectId);
+        m_isolatedPartitionWorkers->fenceNode(task.nodeId);
+        peer->trustedConfigRevisions.insert(task.projectId,task.revisionId);
+        peer->publishedPointBindings.remove(task.projectId);peer->publishedHistoryPolicies.remove(task.projectId);
+        peer->pointPartitions.remove(task.projectId);
+        m_partitionPending.insert(task.nodeId,task);
+        if(auto session=activeSession(task.nodeId))session->revoke(integration::forward_::ForwardSessionCloseReason::ConfigurationChanged);
+        emit pointPartitionChanged(task.nodeId,task.projectId);return true;
+    }
+    return false;
+}
 bool ForwardIngress::setIsolatedCommittedBundleRepositoryForTests(CommittedBundleRepositoryFactory factory,
     std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget)
 {
@@ -176,7 +243,7 @@ bool ForwardIngress::setIsolatedCommittedBundleRepositoryForTests(CommittedBundl
     return true;
 }
 
-bool ForwardIngress::loadIsolatedCommittedPartitionRouteForTests(QString publicationId,QString projectId,
+bool ForwardIngress::loadCommittedPartitionRoute(QString publicationId,QString projectId,
     QString nodeId,QString revisionId,quint64 version)
 {
     if(QThread::currentThread()==thread() && m_server.serverPort()==0)
@@ -205,7 +272,9 @@ bool ForwardIngress::loadIsolatedCommittedPartitionRouteForTests(QString publica
     const auto factory=m_isolatedCommittedBundleFactory;
     const auto budget=m_isolatedCommittedBundleBudget;
     const auto workers=m_isolatedPartitionWorkers;
-    m_bindingPool.start([this,publicationId,projectId,nodeId,revisionId,version,generation,factory,budget,workers,startup,authority] {
+    const auto historyFactory=m_partitionHistoryFactory;
+    const auto alarmBoundary=m_partitionAlarmBoundary;
+    m_bindingPool.start([this,historyFactory,alarmBoundary,publicationId,projectId,nodeId,revisionId,version,generation,factory,budget,workers,startup,authority] {
         struct Prepared {
             project::PublicationTask task;
             PowerComm::ForwardWire::RuntimeBundleManifest manifest;
@@ -236,13 +305,15 @@ bool ForwardIngress::loadIsolatedCommittedPartitionRouteForTests(QString publica
                     const project::PublicationCommittedBundleStamp stamp{publicationId,task.rowVersion,
                         source.projectRowVersion,source.revisionRowVersion,task.sourceRowVersion,
                         task.artifactRowVersion,digest,manifest.planSha256};
-                    if(inputs && PowerComm::ForwardWire::runtimePartitionPlanDigest(inputs->plan)==manifest.planSha256
+                    auto historyConsumer=inputs && historyFactory ? historyFactory(inputs->plan)
+                        : std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer>{integration::forward_::PartitionFrameReceiver::DeltaConsumer{}};
+                    if(inputs && historyConsumer && PowerComm::ForwardWire::runtimePartitionPlanDigest(inputs->plan)==manifest.planSha256
                         && repo->verifyCommittedBundleStamp(stamp)) {
                         auto store=std::make_shared<realtime::PartitionedPointStore>(inputs->plan);
                         const realtime::PartitionWriterRoute route{projectId,revisionId,nodeId,version};
-                        bool installed=workers->registerRoute(inputs->plan,inputs->bindings,route,store);
+                        bool installed=workers->registerRoute(inputs->plan,inputs->bindings,route,store,*historyConsumer,alarmBoundary);
                         if(!installed && workers->retireFencedRoute(nodeId))
-                            installed=workers->registerRoute(std::move(inputs->plan),std::move(inputs->bindings),route,store);
+                            installed=workers->registerRoute(std::move(inputs->plan),std::move(inputs->bindings),route,store,*historyConsumer,alarmBoundary);
                         if(installed) {registeredNew=true;prepared=Prepared{task,manifest,std::move(store)};}
                     }
                 }
@@ -522,8 +593,8 @@ bool ForwardIngress::setSupportedOptionalCapabilities(QSet<QString> capabilities
         || !(capabilities - integration::forward_::knownOptionalForwardCapabilities()).isEmpty()
         // The bundle protocol is not ready for production negotiation until
         // publication, partition routing and recovery are assembled together.
-        || capabilities.contains(QStringLiteral("runtimeBundleV1"))
-        || capabilities.contains(QStringLiteral("partitionedPointStreamV1")))
+        || (!m_partitionRuntime && (capabilities.contains(QStringLiteral("runtimeBundleV1"))
+        || capabilities.contains(QStringLiteral("partitionedPointStreamV1")))))
         return false;
     m_supportedOptionalCapabilities = std::move(capabilities);
     return true;
@@ -632,6 +703,10 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         if(error)*error=QStringLiteral("已提交分区启动证明不可用");
         return false;
     }
+    if (!QStringList{"static_v1","database_v1"}.contains(settings.nodeTrustMode)
+        || (settings.nodeTrustMode=="database_v1" && !m_nodeTrustGuardFactory)) {
+        if(error)*error=QStringLiteral("节点数据库信任证明未装配"); return false;
+    }
     const QByteArray certificate = credential(settings.serverCertificatePath);
     const QByteArray keyBytes = credential(settings.serverPrivateKeyPath);
     const QByteArray ca = credential(settings.caCertificatePath);
@@ -712,6 +787,12 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
                     peer.supportedOptionalCapabilities.insert(QStringLiteral("partitionedPointStreamV1"));
                     continue;
                 }
+                bool partitionStartup=false;
+                for(const auto &task:m_partitionStartup)if(task.projectId==projectId&&task.nodeId==registration.nodeId){
+                    if(task.revisionId!=revision.value()||peer.registration.projectIds.size()!=1){if(error)*error=QStringLiteral("分区启动节点修订不匹配");return false;}
+                    m_partitionPending.insert(task.nodeId,task);m_partitionedStores[task.nodeId][task.projectId].reset();partitionStartup=true;break;
+                }
+                if(partitionStartup)continue;
                 const auto bindings = loadPublishedBindings(
                     projectId, registration.nodeId, revision.value(), error);
                 if (!bindings) return false;
@@ -811,6 +892,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
 
 void ForwardIngress::stop()
 {
+    m_partitionAssemblyTimer.stop();m_partitionPending.clear();m_partitionStartup.clear();m_partitionRuntime=false;
     m_isolatedPartitionDrain.stop();
     ++m_bindingGeneration;
     m_isolatedNodeTrustLoading=false;
@@ -970,6 +1052,14 @@ bool ForwardIngress::adoptCommittedBatch(const project::PublicationBatch &batch)
     QSet<QString> registered;
     for(const auto &peer:m_trustedPeers)if(peer.registration.projectIds.contains(batch.projectId))registered.insert(peer.registration.nodeId);
     for(const auto &n:batch.nodes)if(n.task.status!=project::PublicationTaskStatus::Completed||!registered.contains(n.task.nodeId)||n.appliedProof.isEmpty())return false;
+    const bool partitioned=std::any_of(batch.nodes.cbegin(),batch.nodes.cend(),[](const auto &n){return n.task.artifactFormat==u"bundle_v1";});
+    if(partitioned){
+        // A mixed legacy/partition installation needs a separately validated
+        // assembly; never let the legacy loader reopen its scope implicitly.
+        for(const auto &n:batch.nodes)if(n.task.artifactFormat!=u"bundle_v1")return false;
+        for(const auto &n:batch.nodes)if(!adoptCommittedPartition(n.task))return false;
+        return true;
+    }
     // The existing installation operation reloads every registered peer in the
     // project, each with that peer's own authoritative bindings and policies.
     return adoptCommittedSingleNode(batch.nodes.first().task);
@@ -1101,8 +1191,14 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         [this](QByteArrayView fingerprint)
             -> std::optional<integration::forward_::TrustedForwardPeer> {
             const auto it = m_trustedPeers.constFind(fingerprint.toByteArray());
-            return it == m_trustedPeers.cend() ? std::nullopt
-                                               : std::optional{it.value()};
+            if (it == m_trustedPeers.cend()) return std::nullopt;
+            auto peer=it.value();
+            if(m_partitionRuntime&&m_partitionPending.contains(peer.registration.nodeId))return std::nullopt;
+            if (m_nodeTrustGuardFactory) {
+                peer.nodeTrustGuard=m_nodeTrustGuardFactory(peer.registration.nodeId);
+                if (!peer.nodeTrustGuard) return std::nullopt;
+            }
+            return peer;
         }, epoch, this);
     if(m_isolatedPartitionWorkers)
         session->setIsolatedPartitionReceiver([this](const integration::forward_::PartitionFrameSessionSnapshot &guard,QByteArray frame) {
@@ -1125,6 +1221,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         m_activeNodes.insert(nodeId, session);
         if (m_isolatedPartitionWorkers && m_partitionedStores.contains(nodeId)
             && !m_isolatedPartitionWorkers->prepareRouteForSession(nodeId)) {
+            pipelineFailure(nodeId,u"partition.reconnect",u"PARTITION_ROUTE_NOT_DRAINED");
             // No event-loop wait: the peer retries after the bounded old work
             // has drained, preserving the prior Store as stale in the interim.
             session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
@@ -1135,6 +1232,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             const auto authority=m_isolatedPartitionGuards.value(nodeId).value(store->projectId());
             if (!usePartitionGuard(authority,[]{}) || welcome->sessionEpoch != epoch
                 || !openAuthenticatedPartitionStore(*store, *welcome, session->reportedActualRevision())) {
+                pipelineFailure(nodeId,u"partition.reconnect",u"PARTITION_STORE_OPEN_REJECTED");
                 store->closeSession();
                 session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
                 return;

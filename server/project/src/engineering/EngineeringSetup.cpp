@@ -172,12 +172,18 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         return fail(QStringLiteral("差异处理选择无效"),error);
     const auto generated=o.value("generated").toObject();
     if (!generated.isEmpty()) {
-        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"},{"structureInputSha256"})
+        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"},{"structureInputSha256","pointStorage"})
             ||generated.value("templateVersion").toString()!=QLatin1String(EngineeringTemplateVersion))
             return fail(QStringLiteral("生成来源或模板版本无效"),error);
         for (const auto &key:{"channels","points","equipment","screens","origins","screenKeys"})
             if(!generated.value(key).isObject()||generated.value(key).toObject().size()>MaximumEngineeringRows)
                 return fail(QStringLiteral("生成来源对象无效或超出预算"),error);
+        if(generated.contains("pointStorage")) {
+            const auto storage=generated["pointStorage"].toObject();
+            if(o["scheme"]!="central"||!fields(storage,{"schemaVersion","count"})||storage["schemaVersion"]!=1
+                ||!number(storage["count"],100000)||!generated["points"].toObject().isEmpty()
+                ||!generated["origins"].toObject().isEmpty())return fail(QStringLiteral("逐点来源基线声明无效"),error);
+        }
         if(!validateEngineeringGenerated(o.value("projectId").toString(),o.value("scheme").toString(),generated,error))return false;
     }
     *out=o;return true;

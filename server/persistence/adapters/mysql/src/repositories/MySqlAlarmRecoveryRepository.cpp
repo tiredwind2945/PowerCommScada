@@ -37,7 +37,9 @@ DbResult<std::optional<QVector<alarm::AlarmRule>>> loadRules(QSqlDatabase &db,
     using R = DbResult<std::optional<QVector<alarm::AlarmRule>>>;
     if (deadline.hasExpired()) return R::failure(error(DbErrorCode::Timeout));
     QSqlQuery revision(db);
-    revision.prepare(QStringLiteral("SELECT project_id,revision_status FROM project_revisions WHERE revision_id=? FOR UPDATE"));
+    // Freeze original published authority through this commit, but do not
+    // exclude live alarm consumers reading the same immutable definition.
+    revision.prepare(QStringLiteral("SELECT project_id,revision_status FROM project_revisions WHERE revision_id=? FOR SHARE"));
     revision.addBindValue(revisionId.toString());
     if (!revision.exec()) return R::failure(sqlError(revision.lastError()));
     const bool published = revision.next() && revision.value(0).toString() == project
@@ -46,7 +48,7 @@ DbResult<std::optional<QVector<alarm::AlarmRule>>> loadRules(QSqlDatabase &db,
     if (!published) return R::success(std::nullopt);
     QSqlQuery q(db);
     q.prepare(QStringLiteral("SELECT rule_id,conditions_json,node_id,rule_version,point_id,binding_id,channel_id "
-        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT 257 FOR UPDATE"));
+        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT 257 FOR SHARE"));
     q.addBindValue(revisionId.toString()); q.addBindValue(node.toString());
     if (!q.exec()) return R::failure(sqlError(q.lastError()));
     QVector<alarm::AlarmRule> rules;

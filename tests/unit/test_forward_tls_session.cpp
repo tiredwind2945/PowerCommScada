@@ -5,6 +5,7 @@
 #include "powercommscada/app/ProtocolControlDispatch.h"
 #include "powercommscada/app/ControlForwardBridge.h"
 #include <future>
+#include <stdexcept>
 #include "powercommscada/app/ForwardPublicationResultRecorder.h"
 #include "powercommscada/app/PublicationDispatchService.h"
 #include "powercommscada/app/PublicationBatchService.h"
@@ -425,6 +426,8 @@ class TestForwardTlsSession : public QObject
 {
     Q_OBJECT
 private slots:
+    void nodeTrustFencesTls_data();
+    void nodeTrustFencesTls();
     void initTestCase();
     void authenticatesCertificateAndAdmitsHello_data();
     void authenticatesCertificateAndAdmitsHello();
@@ -1049,6 +1052,57 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     QCOMPARE(batches.size(), 3);
     QVERIFY(!session->completeRecoveryObservationInput("already-completed", 2));
     client.disconnectFromHost();
+}
+
+void TestForwardTlsSession::nodeTrustFencesTls_data()
+{
+    QTest::addColumn<QString>("action");
+    for(const auto *name:{"hello","idle","inbound","outbound","exception"})QTest::newRow(name)<<QString::fromLatin1(name);
+}
+void TestForwardTlsSession::nodeTrustFencesTls()
+{
+    QFETCH(QString,action);
+    const auto clientCert=cert(m_directory.path(),"client");
+    const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),"localhost",{clientCert})));
+    bool allowed=action!="hello",admitted=false,closed=false;
+    auto reason=ForwardSessionCloseReason::None;
+    QPointer<ForwardTlsSession> session;
+    connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *connection){
+        session=new ForwardTlsSession(connection,[&](QByteArrayView cert)->std::optional<TrustedForwardPeer>{
+            if(cert!=fingerprint)return std::nullopt;
+            auto peer=trustedPeer();
+            peer.nodeTrustGuard=[&](const std::function<void()> &next){
+                if(!allowed){if(action=="exception")throw std::runtime_error("unavailable");return false;}
+                next();return true;
+            };
+            return peer;
+        },7,&server);
+        connect(session,&ForwardTlsSession::admitted,&server,[&]{admitted=true;});
+        connect(session,&ForwardTlsSession::closed,&server,[&]{closed=true;reason=session->closeReason();});
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
+    client.connectToHostEncrypted("127.0.0.1",server.serverPort(),"localhost");
+    QTRY_VERIFY(client.isEncrypted());
+    auto greeting=QJsonDocument::fromJson(hello(false,true)).object();
+    auto caps=greeting["capabilities"].toArray();caps.append("configStateQuery");greeting["capabilities"]=caps;
+    client.write(frame(QJsonDocument(greeting).toJson(QJsonDocument::Compact)));
+    if(action=="hello") {QTRY_VERIFY(closed);QVERIFY(!admitted);}
+    else {
+        QTRY_VERIFY(admitted);QByteArray buffer;QVERIFY(!takeFrame(&client,&buffer).isEmpty());
+        allowed=false;
+        if(action=="outbound"||action=="exception") {
+            ConfigStateQuery query;query.requestId="trust-query";query.projectId="project-a";query.nodeId="node-1";
+            query.instanceId="instance-1";query.sessionEpoch=7;
+            QVERIFY(!session->queryConfigState(query));QVERIFY(closed);
+        } else if(action=="inbound")client.write(frame("invalid payload after revocation"));
+        QTRY_VERIFY(closed);
+    }
+    QCOMPARE(reason,ForwardSessionCloseReason::CenterRevoked);
+    QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+    QCOMPARE(client.readAll().size(),qsizetype(0));
 }
 
 void TestForwardTlsSession::authenticatesCertificateAndAdmitsHello_data(){QTest::addColumn<bool>("deferBatchCommit");QTest::newRow("single-node-commit")<<false;QTest::newRow("batch-member-defers-commit")<<true;}
@@ -1744,13 +1798,17 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization_data()
 void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames_data()
 {
     QTest::addColumn<bool>("timeout");
-    QTest::newRow("drain-and-prepare")<<false;
-    QTest::newRow("duplicate-acks-cannot-extend-timeout")<<true;
+    QTest::addColumn<bool>("revokeTrust");
+    QTest::newRow("drain-and-prepare")<<false<<false;
+    QTest::newRow("duplicate-acks-cannot-extend-timeout")<<true<<false;
+    QTest::newRow("node-revoked-before-pending-begin")<<false<<true;
 }
 
 void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
 {
     QFETCH(bool,timeout);
+    QFETCH(bool,revokeTrust);
+    bool trusted=true;
     using namespace PowerComm::ForwardWire;
     const auto clientCert=cert(m_directory.path(),QStringLiteral("client"));
     const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
@@ -1759,8 +1817,9 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     QPointer<ForwardTlsSession> session;
     QPointer<powercommscada::transport::QtTlsFrameConnection> connection;
     QObject::connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *accepted){
-        connection=accepted;session=new ForwardTlsSession(accepted,[fingerprint](QByteArrayView id)->std::optional<TrustedForwardPeer>{
+        connection=accepted;session=new ForwardTlsSession(accepted,[fingerprint,&trusted](QByteArrayView id)->std::optional<TrustedForwardPeer>{
             if(id!=fingerprint)return std::nullopt;auto peer=trustedPeer();
+            peer.nodeTrustGuard=[&trusted](const std::function<void()> &next){if(!trusted)return false;next();return true;};
             peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1"};return peer;
         },7,&server);
     });
@@ -1790,6 +1849,13 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     QCOMPARE(connection->trySend(QByteArrayView("x",1)),powercommscada::transport::QtTlsFrameConnection::SendResult::Backpressure);
     // The bounded Begin is retained in memory until this existing frame drains.
     QVERIFY(session->sendPrepareBundle(prepare,*bundle));
+    if(revokeTrust){
+        trusted=false;
+        QVERIFY(QMetaObject::invokeMethod(connection,"writeCapacityAvailable",Qt::DirectConnection));
+        QCOMPARE(session->closeReason(),ForwardSessionCloseReason::CenterRevoked);
+        QTRY_COMPARE(client.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(!client.readAll().contains("RuntimeBundleBegin"));return;
+    }
     QCOMPARE(takeFrame(&client,&received),control);
     const auto begin=decodeRuntimeBundleMessage(takeFrame(&client,&received));QVERIFY(begin);
     QCOMPARE(begin->kind,RuntimeBundleMessageKind::Begin);

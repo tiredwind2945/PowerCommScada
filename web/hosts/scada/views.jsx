@@ -1,5 +1,6 @@
 import {Reports} from '../../features/reports/Reports.jsx';
 import '../../features/common/configuration-navigation.css';
+import {PartitionPublicationEditor} from '../../features/publication/PartitionPublicationEditor.jsx';
 import {PublicationBatchEditor} from '../../features/publication/PublicationBatchEditor.jsx';
 import {EquipmentPlacement} from '../../workspaces/engineering/EquipmentPlacement.jsx';
 import {ProjectSetup} from '../../workspaces/engineering/ProjectSetup.jsx';
@@ -56,7 +57,7 @@ export function createScadaViews(container) {
   }
   function dispose() { disposed = true; reset(); }
   return {icons, createEngineeringWorkflow, reset, dispose,
-    updatePublicationBatch(context) { render("publication-batch-root", PublicationBatchEditor, context, `${context.epoch}:${context.projectId}`); },
+    updatePublicationBatch(context) { render("publication-batch-root", context.partitioned?PartitionPublicationEditor:PublicationBatchEditor, context, `${context.epoch}:${context.projectId}`); },
     updateEquipmentPlacement(context) { render("equipment-placement-root", EquipmentPlacement, context, `${context.epoch}:${context.project?.projectId||""}`); },
     updatePublishedConfiguration(context) { render("engineering-published-root", PublishedConfiguration, context, `${context.epoch}:${context.project?.projectId||""}`); },
     updateProjectSetup(context) { render("engineering-setup-root", ProjectSetup, context, `${context.epoch}:${context.project?.projectId||""}`); },

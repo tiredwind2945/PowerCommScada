@@ -124,6 +124,25 @@ void TestAppConfig::forwardIngressRequiresPinnedRegistration()
     const auto protocol=loadAppConfig(writeConfigFile(dir,QJsonDocument(enabled).toJson()));
     QVERIFY2(protocol.ok(),qPrintable(protocol.errors.join(u'\n')));QVERIFY(protocol.config.protocolControlEnabled);
     QVERIFY(protocol.config.patrolUdpSimulation.nodeId.isEmpty());
+    QCOMPARE(protocol.config.forwardIngress.nodeTrustMode,QString("static_v1"));
+    auto dynamic=enabled;
+    auto ingress=dynamic["forwardIngress"].toObject();ingress["nodeTrustMode"]="database_v1";
+    dynamic["forwardIngress"]=ingress;
+    const auto databaseTrust=loadAppConfig(writeConfigFile(dir,QJsonDocument(dynamic).toJson()));
+    QVERIFY2(databaseTrust.ok(),qPrintable(databaseTrust.errors.join(u'\n')));
+    QCOMPARE(databaseTrust.config.forwardIngress.nodeTrustMode,QString("database_v1"));
+    QVERIFY(!databaseTrust.config.forwardIngress.partitionedPublication);
+    auto partitioned=dynamic;auto partitionIngress=ingress;partitionIngress["partitionedPublication"]=true;partitioned["forwardIngress"]=partitionIngress;
+    auto partitionResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(partitioned).toJson()));
+    QVERIFY2(partitionResult.ok(),qPrintable(partitionResult.errors.join(u'\n')));QVERIFY(partitionResult.config.forwardIngress.partitionedPublication);
+    partitionIngress["nodeTrustMode"]="static_v1";partitioned["forwardIngress"]=partitionIngress;
+    QVERIFY(!loadAppConfig(writeConfigFile(dir,QJsonDocument(partitioned).toJson())).ok());
+    auto missingIdentity=dynamic;missingIdentity.remove("identity");missingIdentity.remove("control");
+    QVERIFY(!loadAppConfig(writeConfigFile(dir,QJsonDocument(missingIdentity).toJson())).ok());
+    for(const auto &bad:QJsonArray{"database",true,1,QJsonValue::Null}) {
+        ingress["nodeTrustMode"]=bad;dynamic["forwardIngress"]=ingress;
+        QVERIFY(!loadAppConfig(writeConfigFile(dir,QJsonDocument(dynamic).toJson())).ok());
+    }
     auto simulation=enabled;
     simulation["patrolUdpSimulation"]=QJsonObject{{"projectId","project-a"},{"nodeId","node-1"}};
     auto simResult=loadAppConfig(writeConfigFile(dir,QJsonDocument(simulation).toJson()));

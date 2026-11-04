@@ -2,6 +2,7 @@
 #include "powercommscada/identity/AuthorizationModels.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QTest>
 using namespace powercommscada::identity;
 namespace {
@@ -23,6 +24,36 @@ const auto now=QDateTime::fromString("2026-10-23T00:00:00Z",Qt::ISODate);
 class ScopeGraphTest : public QObject {
     Q_OBJECT
 private slots:
+    void importedHundredThousandPointsKeepLongOwnerIdentities(){
+        auto g=graph();g.points.clear();const QString owner="e-"+QString(62,'a');
+        g.equipment.append({owner,"station","room"});
+        for(int i=0;i<100000;++i)g.points.append({QString("p-%1").arg(i,62,16,QChar('0')),PointOwnerType::Equipment,owner,i%2==0});
+        const auto bytes=encodeScopeGraph(g);QVERIFY2(!bytes.isEmpty(),"Normal imported IDs and equipment ownership must fit the bounded security graph");
+        QVERIFY(bytes.size()<=8*1024*1024);ScopeGraph decoded;QVERIFY(decodeScopeGraph(bytes,&decoded));
+        QCOMPARE(decoded.points.size(),100000);QCOMPARE(encodeScopeGraph(decoded),bytes);
+        for(const auto &point:decoded.points)QCOMPARE(point.ownerId,owner);
+        const auto index=compileScopeGraph(decoded);QVERIFY(index);
+        const auto tail=index->resolve(ScopeType::Point,g.points.last().pointId);QVERIFY(tail);
+        QVERIFY(tail->trustedAncestorIds[ScopeType::Equipment].contains(owner));
+        QVERIFY(decoded.points.first().tombstone);QVERIFY(!decoded.points.last().tombstone);
+        const auto wire=QJsonDocument::fromJson(bytes).object();QCOMPARE(wire["schemaVersion"],QJsonValue("3"));
+        for(const auto bad:QJsonArray{0.5,-1,1,"0"}) {
+            auto malformed=wire;auto points=wire["points"].toArray();auto first=points[0].toArray();first[1]=bad;points[0]=first;malformed["points"]=points;
+            QVERIFY(!decodeScopeGraph(QJsonDocument(malformed).toJson(QJsonDocument::Compact),&decoded));
+        }
+        auto malformed=wire;auto owners=wire["owners"].toArray();owners.append(owners.first());malformed["owners"]=owners;
+        QVERIFY(!decodeScopeGraph(QJsonDocument(malformed).toJson(QJsonDocument::Compact),&decoded));
+        owners[1]=QJsonArray{"unassigned",""};malformed["owners"]=owners;
+        QVERIFY(!decodeScopeGraph(QJsonDocument(malformed).toJson(QJsonDocument::Compact),&decoded));
+    }
+    void compactHundredThousandPointGraphKeepsOwnershipAndTombstones(){
+        auto g=graph();for(int i=0;i<100000;++i)g.points.append({QString("p-%1").arg(i),PointOwnerType::Equipment,"device",i%2==0});
+        const auto bytes=encodeScopeGraph(g);QVERIFY(!bytes.isEmpty());QVERIFY(bytes.size()<8*1024*1024);
+        auto wire=QJsonDocument::fromJson(bytes).object();QCOMPARE(wire["schemaVersion"],QJsonValue("2"));
+        ScopeGraph decoded;QVERIFY(decodeScopeGraph(bytes,&decoded));QCOMPARE(encodeScopeGraph(decoded),bytes);
+        const auto index=compileScopeGraph(decoded);QVERIFY(index);const auto point=index->resolve(ScopeType::Point,u"p-99999");QVERIFY(point);QVERIFY(point->trustedAncestorIds[ScopeType::Equipment].contains("device"));
+        auto points=wire["points"].toArray();auto first=points[0].toArray();first[3]="false";points[0]=first;wire["points"]=points;QVERIFY(!decodeScopeGraph(QJsonDocument(wire).toJson(),&decoded));
+    }
     void explicitPolicyCannotBroadenExactOrWriteAuthorization() {
         const auto resource=resolveScopeGraphResource(graph(),ScopeType::Point,u"point"); QVERIFY(resource);
         auto role=grant(ScopeType::Area,"building",{"point.read","point.edit","control.request","history.export","control.read","screen.view","workspace.ops.enter"});

@@ -382,7 +382,11 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0051_02_report_chunks.sql
 0051_03_report_audit.sql
 0052_01_forward_node_credentials.sql
-0052_02_forward_node_project_grants.sql)
+0052_02_forward_node_project_grants.sql
+0053_engineering_point_baselines.sql
+0054_01_partition_batch_count.sql
+0054_02_partition_batch_count.sql
+0054_03_partition_batch_count.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()

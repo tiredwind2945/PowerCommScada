@@ -11,6 +11,8 @@
 #include <QThread>
 #include <QUuid>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <algorithm>
 
 namespace powercommscada::app {
 using namespace project;
@@ -20,8 +22,34 @@ template<typename T> DbResult<T> failure(QString code,persistence::DbErrorCode k
 template<typename T,typename F>void observe(QObject *owner,QFuture<T> future,F callback){auto *watcher=new QFutureWatcher<T>(owner);QObject::connect(watcher,&QFutureWatcher<T>::finished,owner,[watcher,callback=std::move(callback)]()mutable{const auto result=watcher->future().result();watcher->deleteLater();callback(result);});watcher->setFuture(std::move(future));}
 QString operationId(){return QStringLiteral("batch-op-")+QUuid::createUuid().toString(QUuid::WithoutBraces);}
 QJsonObject proof(const PublicationBatch &b,const PublicationBatchNode &n,const integration::forward_::ForwardWelcome &w,QString kind){return {{"kind",kind},{"projectId",b.projectId},{"nodeId",n.task.nodeId},{"instanceId",w.instanceId},{"sessionEpoch",QString::number(w.sessionEpoch)},{"configRevision",b.revisionId},{"publicationId",n.task.publicationId},{"modelSha256",QString::fromLatin1(n.task.modelSha256)},{"committed",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};}
+QJsonObject partitionProof(const PublicationBatch &b,const PublicationBatchNode &n,
+    const integration::forward_::ForwardWelcome &w,const realtime::PartitionReadinessProof &captured){
+    auto p=proof(b,n,w,"partitionVector");p.insert("inputCount",QString::number(n.inputCount));
+    p.insert("planSha256",QString::fromLatin1(captured.planSha256));QJsonArray rows;
+    auto parts=captured.partitions;std::sort(parts.begin(),parts.end(),[](const auto&a,const auto&b){return a.cursor.partitionId<b.cursor.partitionId;});
+    for(const auto &part:parts)rows.append(QJsonArray{part.cursor.partitionId,QString::number(part.cursor.incarnation),part.streamId,part.snapshotId,QString::number(part.nextSequence),QString::number(part.expectedPoints)});
+    p.insert("partitions",rows);return p;
 }
-PublicationBatchRepositoryFactory createMySqlPublicationBatchRepositoryFactory(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets){return [settings=std::move(settings),secrets=std::move(secrets)]()->std::unique_ptr<IPublicationBatchRepository>{if(!settings.enabled||!secrets)return {};QString password;if(!settings.mysql.allowEmptyPassword){auto secret=secrets->resolve(settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value||secret.value->isEmpty())return {};const auto bytes=secret.value->bytes();password=QString::fromUtf8(bytes.data(),bytes.size());}persistence::mysql::MySqlProbeConfig config;config.host=settings.mysql.host;config.port=settings.mysql.port;config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;config.connectOptions=settings.mysql.connectOptions;auto result=persistence::mysql::MySqlPublicationBatchRepository::connect(config,password);session_http::wipe(password);return result?result.takeValue():nullptr;};}
+std::optional<realtime::PartitionReadinessProof> liveProof(
+    const std::shared_ptr<realtime::PartitionedPointStore> &store,const PublicationBatchNode &n,bool required){
+    if(!store)return {};auto live=store->captureReadiness();if(!live.allReady())return {};
+    quint64 points=0;for(const auto &part:live.partitions)points+=part.expectedPoints;if(points!=n.inputCount)return {};
+    if(required){const auto &p=n.readyProof;
+        if(!validatePartitionReadyProof(p,n.inputCount)||p["planSha256"]!=QJsonValue(QString::fromLatin1(live.planSha256))
+            ||p["sessionEpoch"]!=QJsonValue(QString::number(live.sessionEpoch))||p["instanceId"]!=QJsonValue(live.instanceId))return {};
+        const auto rows=p["partitions"].toArray();if(rows.size()!=live.partitions.size())return {};
+        auto baseline=live;
+        for(auto &part:baseline.partitions){bool found=false;for(const auto &row:rows){const auto a=row.toArray();if(a[0]!=QJsonValue(part.cursor.partitionId))continue;
+            if(a[5]!=QJsonValue(QString::number(part.expectedPoints)))return {};
+            part.cursor.incarnation=a[1].toString().toULongLong();part.streamId=a[2].toString();part.snapshotId=a[3].toString();
+            part.nextSequence=a[4].toString().toULongLong();found=true;break;}if(!found)return {};}
+        if(!store->validateSessionReadiness(baseline))return {};
+    }
+    return store->validateReadiness(live)?std::optional<realtime::PartitionReadinessProof>{std::move(live)}:std::nullopt;
+}
+
+}
+PublicationBatchRepositoryFactory createMySqlPublicationBatchRepositoryFactory(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets,std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget){return [settings=std::move(settings),secrets=std::move(secrets),budget=std::move(budget)]()->std::unique_ptr<IPublicationBatchRepository>{if(!settings.enabled||!secrets)return {};QString password;if(!settings.mysql.allowEmptyPassword){auto secret=secrets->resolve(settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value||secret.value->isEmpty())return {};const auto bytes=secret.value->bytes();password=QString::fromUtf8(bytes.data(),bytes.size());}persistence::mysql::MySqlProbeConfig config;config.host=settings.mysql.host;config.port=settings.mysql.port;config.databaseName=settings.mysql.databaseName;config.username=settings.mysql.username;config.connectOptions=settings.mysql.connectOptions;auto result=persistence::mysql::MySqlPublicationBatchRepository::connect(config,password,budget);session_http::wipe(password);return result?result.takeValue():nullptr;};}
 template<typename T,typename Work>QFuture<DbResult<T>> PublicationBatchService::run(QString token,Work work){
     if(m_stopping){session_http::wipe(token);return QtFuture::makeReadyValueFuture(failure<T>("PUBLICATION_BATCH_STOPPED"));}
     if(m_pending.fetch_add(1)>=24){--m_pending;session_http::wipe(token);return QtFuture::makeReadyValueFuture(failure<T>("PUBLICATION_BATCH_BUSY",persistence::DbErrorCode::CapacityExceeded));}
@@ -34,15 +62,15 @@ template<typename T,typename Work>QFuture<DbResult<T>> PublicationBatchService::
 }
 PublicationBatchService::PublicationBatchService(identity::BoundedAuthenticationWorker &auth,PublicationDispatchService &dispatch,ForwardIngress &ingress,std::shared_ptr<ScopeRuntime> scope,PublicationBatchRepositoryFactory factory,QObject *parent):QObject(parent),m_auth(auth),m_dispatch(dispatch),m_ingress(ingress),m_scope(std::move(scope)),m_factory(std::move(factory)){
     m_pool.setMaxThreadCount(2);m_pool.setExpiryTimeout(-1);m_timer.setInterval(250);
-    connect(&m_timer,&QTimer::timeout,this,[this]{for(const auto &b:m_watched){bool current=true;for(const auto &n:b.nodes)current=current&&currentNode(b,n,true);if(!current&&m_scope&&m_scope->isOpen(b.projectId))m_scope->closeProject(b.projectId);}for(const auto &id:m_drives.keys())drive(id);});m_timer.start();
-    const auto verifyWatched=[this](const QString &,const QString &project){for(const auto &b:m_watched)if(b.projectId==project){for(const auto &n:b.nodes)if(!currentNode(b,n,true)){if(m_scope)m_scope->closeProject(project);break;}}};
+    connect(&m_timer,&QTimer::timeout,this,[this]{for(const auto &b:m_watched)verifyWatched(b);for(const auto &id:m_drives.keys())drive(id);});m_timer.start();
+    const auto verifyWatched=[this](const QString &,const QString &project){for(const auto &b:m_watched)if(b.projectId==project)this->verifyWatched(b);};
     connect(&m_ingress,&ForwardIngress::pointStateChanged,this,verifyWatched);
     connect(&m_ingress,&ForwardIngress::pointPartitionChanged,this,verifyWatched);
     connect(&m_dispatch,&PublicationDispatchService::batchMemberApplied,this,[this](const PublicationTask &task,const QJsonObject &proof){for(auto i=m_drives.begin();i!=m_drives.end();++i)if(i->waitingNode==task.nodeId&&i->batch.projectId==task.projectId){i->waitingNode.clear();i->busy=false;persist(i.key(),"applied",task.nodeId,proof);break;}});
     connect(&m_dispatch,&PublicationDispatchService::batchMemberBlocked,this,[this](const QString &id,const QString &code){for(auto i=m_drives.begin();i!=m_drives.end();++i)for(const auto &n:i->batch.nodes)if(n.task.publicationId==id){blocked(i.key(),code);return;}});
 }
 PublicationBatchService::~PublicationBatchService(){stop();}
-void PublicationBatchService::stop(){m_stopping=true;m_timer.stop();for(auto &d:m_drives)session_http::wipe(d.token);m_drives.clear();m_pool.waitForDone();}
+void PublicationBatchService::stop(){m_stopping=true;m_timer.stop();m_watched.clear();m_unready.clear();for(auto &d:m_drives)session_http::wipe(d.token);m_drives.clear();m_pool.waitForDone();}
 QFuture<DbResult<quint64>> PublicationBatchService::initialize(){return run<quint64>({},[](IPublicationBatchRepository &r,const auto &){return r.recover();});}
 QFuture<DbResult<QJsonObject>> PublicationBatchService::sources(QString p,QString revision,QString token){return run<QJsonObject>(std::move(token),[p=std::move(p),revision=std::move(revision)](IPublicationBatchRepository &r,const auto &auth){if(!publicationBatchAuthorized(auth,p,false))return failure<QJsonObject>("PUBLICATION_BATCH_ACCESS_DENIED",persistence::DbErrorCode::PermissionDenied);return r.sources(p,revision);});}
 QFuture<PublicationBatchService::BatchResult> PublicationBatchService::create(PublicationBatchCreate request,QString token){return run<PublicationBatch>(std::move(token),[request=std::move(request)](IPublicationBatchRepository&r,const auto &auth){return r.create(request,auth);});}
@@ -51,7 +79,7 @@ QFuture<PublicationBatchService::BatchResult> PublicationBatchService::operation
 QFuture<PublicationBatchService::BatchResult> PublicationBatchService::command(PublicationBatchCommand command,QString token){return run<PublicationBatch>(std::move(token),[command=std::move(command)](IPublicationBatchRepository&r,const auto &auth){return r.command(command,auth);});}
 QFuture<PublicationBatchService::BatchResult> PublicationBatchService::start(PublicationBatchCommand request,QString token,bool dispatch){
     request.action="begin";request.proof={{"mode",dispatch?"dispatch":"reconcile"}};
-    return command(request,token).then(this,[this,token=std::move(token),dispatch](BatchResult result)mutable{if(!result){session_http::wipe(token);return result;}const auto &b=result.value();if(m_drives.contains(b.batchId)){session_http::wipe(token);return result;}if(m_drives.size()>=16){session_http::wipe(token);return failure<PublicationBatch>("PUBLICATION_BATCH_ACTIVE_CAPACITY",persistence::DbErrorCode::CapacityExceeded);}Drive d;d.batch=b;d.token=std::move(token);d.dispatch=dispatch;m_drives.insert(b.batchId,std::move(d));if(m_scope&&b.status!="ready")m_scope->closeProject(b.projectId);QTimer::singleShot(0,this,[this,id=b.batchId]{drive(id);});return result;});
+    return command(request,token).then(this,[this,token=std::move(token),dispatch](BatchResult result)mutable{if(!result){session_http::wipe(token);return result;}const auto &b=result.value();if(m_drives.contains(b.batchId)){session_http::wipe(token);return result;}if(m_drives.size()>=16){session_http::wipe(token);return failure<PublicationBatch>("PUBLICATION_BATCH_ACTIVE_CAPACITY",persistence::DbErrorCode::CapacityExceeded);}Drive d;d.batch=b;d.token=std::move(token);d.dispatch=dispatch;m_drives.insert(b.batchId,std::move(d));if(b.status!="ready"){for(auto w=m_watched.begin();w!=m_watched.end();)if(w->projectId==b.projectId){m_unready.remove(w.key());w=m_watched.erase(w);}else ++w;if(m_scope)m_scope->closeProject(b.projectId);}QTimer::singleShot(0,this,[this,id=b.batchId]{drive(id);});return result;});
 }
 QFuture<PublicationBatchService::BatchResult> PublicationBatchService::retryKnownOld(PublicationBatchCommand request,QString token){
     auto promise=std::make_shared<QPromise<BatchResult>>();promise->start();auto future=promise->future();
@@ -73,20 +101,42 @@ QFuture<PublicationBatchService::BatchResult> PublicationBatchService::retryKnow
 bool PublicationBatchService::currentNode(const PublicationBatch &b,const PublicationBatchNode &n,bool requireProof)const{
     const auto session=m_ingress.activeSession(n.task.nodeId);if(!session||!session->welcome()||session->reportedActualRevision()!=b.revisionId)return false;const auto &w=*session->welcome();if(w.expectedConfigRevisions.value(b.projectId)!=b.revisionId)return false;
     if(requireProof&&(n.readyProof.isEmpty()||n.readyProof["sessionEpoch"].toString()!=QString::number(w.sessionEpoch)||n.readyProof["instanceId"].toString()!=w.instanceId))return false;
+    if(n.task.artifactFormat==u"bundle_v1"){
+        const auto captured=liveProof(m_ingress.partitionedPointStore(n.task.nodeId,b.projectId),n,requireProof);
+        return captured&&captured->projectId==b.projectId&&captured->revisionId==b.revisionId&&captured->nodeId==n.task.nodeId&&captured->sessionEpoch==w.sessionEpoch&&captured->instanceId==w.instanceId;
+    }
     if(n.inputCount){const auto snapshot=m_ingress.pointSnapshot(n.task.nodeId,b.projectId);return snapshot&&snapshot->availability==realtime::PartitionAvailability::Current&&snapshot->identity.configRevision==b.revisionId&&snapshot->identity.nodeId==n.task.nodeId&&snapshot->identity.instanceId==w.instanceId&&snapshot->sessionEpoch==w.sessionEpoch&&snapshot->points.size()==qsizetype(n.inputCount)&&!snapshot->snapshotId.isEmpty();}
     return n.derived&&w.negotiatedCapabilities.contains("derivedPointInputV1")&&(!requireProof||n.readyProof["kind"]==QJsonValue("outputState"));
 }
+void PublicationBatchService::verifyWatched(const PublicationBatch &b){
+    if(!m_scope)return;
+    bool current=true;for(const auto &n:b.nodes)current=current&&currentNode(b,n,true);
+    if(!b.nodes.isEmpty()&&b.nodes.first().task.artifactFormat==u"bundle_v1"){
+        // Runtime freshness gates reads dynamically. Closing the committed graph
+        // here would also revoke the authority needed to finish synchronization.
+        const bool wasCurrent=!m_unready.contains(b.batchId);
+        if(current)m_unready.remove(b.batchId);else m_unready.insert(b.batchId);
+        if(current!=wasCurrent)m_scope->notifyPartitionReadiness(b.projectId);
+    }else if(!current&&m_scope->isOpen(b.projectId))m_scope->closeProject(b.projectId);
+}
 bool PublicationBatchService::runtimeReady(const PublicationBatch &b)const{if(b.status!="ready"||!m_scope||!m_scope->isOpen(b.projectId))return false;for(const auto &n:b.nodes)if(!currentNode(b,n,true))return false;return true;}
-void PublicationBatchService::persist(QString id,QString action,QString node,QJsonObject proof){auto i=m_drives.find(id);if(i==m_drives.end()||i->busy)return;i->busy=true;PublicationBatchCommand request{i->batch.projectId,id,operationId(),std::move(action),std::move(node),i->batch.rowVersion,std::move(proof)};observe(this,command(request,i->token),[this,id,action=request.action](BatchResult result){auto i=m_drives.find(id);if(i==m_drives.end())return;i->busy=false;if(!result){if(m_scope)m_scope->closeProject(i->batch.projectId);session_http::wipe(i->token);m_drives.erase(i);return;}i->batch=result.value();if(action==u"block"){session_http::wipe(i->token);m_drives.erase(i);return;}if(action==u"commit"){for(auto w=m_watched.begin();w!=m_watched.end();)if(w->projectId==i->batch.projectId)w=m_watched.erase(w);else ++w;i->adopted=true;if(!m_ingress.adoptCommittedBatch(i->batch)){blocked(id,"PUBLICATION_BATCH_BINDINGS_FAILED");return;}}if(action==u"ready"){m_watched.insert(id,i->batch);if(m_scope)m_scope->reload(i->batch.projectId,true,i->batch.revisionId);session_http::wipe(i->token);m_drives.erase(i);return;}QTimer::singleShot(0,this,[this,id]{drive(id);});});}
-void PublicationBatchService::blocked(QString id,QString code){Q_UNUSED(code);auto i=m_drives.find(id);if(i==m_drives.end())return;if(m_scope)m_scope->closeProject(i->batch.projectId);i->waitingNode.clear();i->busy=false;persist(id,"block");}
+void PublicationBatchService::persist(QString id,QString action,QString node,QJsonObject proof){auto i=m_drives.find(id);if(i==m_drives.end()||i->busy)return;i->busy=true;PublicationBatchCommand request{i->batch.projectId,id,operationId(),std::move(action),std::move(node),i->batch.rowVersion,std::move(proof)};observe(this,command(request,i->token),[this,id,action=request.action](BatchResult result){auto i=m_drives.find(id);if(i==m_drives.end())return;i->busy=false;if(!result){qWarning()<<"Publication batch transition rejected"<<action<<result.error().diagnosticCode;if(m_scope)m_scope->closeProject(i->batch.projectId);session_http::wipe(i->token);m_drives.erase(i);return;}i->batch=result.value();if(action==u"block"){session_http::wipe(i->token);m_drives.erase(i);return;}if(action==u"commit"){for(auto w=m_watched.begin();w!=m_watched.end();)if(w->projectId==i->batch.projectId){m_unready.remove(w.key());w=m_watched.erase(w);}else ++w;i->adopted=true;if(m_scope&&i->batch.nodes.first().task.artifactFormat==u"bundle_v1"){m_scope->setPartitionReadiness(i->batch.projectId,i->batch.revisionId,{});m_scope->reload(i->batch.projectId,false,i->batch.revisionId);}if(!m_ingress.adoptCommittedBatch(i->batch)){blocked(id,"PUBLICATION_BATCH_BINDINGS_FAILED");return;}}if(action==u"ready"){
+            if(m_scope&&i->batch.nodes.first().task.artifactFormat==u"bundle_v1"){
+                QVector<std::pair<std::shared_ptr<realtime::PartitionedPointStore>,realtime::PartitionReadinessProof>> proofs;
+                bool valid=true;for(const auto &n:i->batch.nodes){auto store=m_ingress.partitionedPointStore(n.task.nodeId,i->batch.projectId);const auto p=liveProof(store,n,true);if(!p){valid=false;break;}proofs.append({store,*p});}
+                m_scope->setPartitionReadiness(i->batch.projectId,i->batch.revisionId,[valid,proofs]{if(!valid||proofs.isEmpty())return false;for(const auto &p:proofs)if(!p.first->validateSessionReadiness(p.second))return false;return true;});
+            }
+            m_unready.remove(id);m_watched.insert(id,i->batch);if(m_scope)m_scope->reload(i->batch.projectId,true,i->batch.revisionId);session_http::wipe(i->token);m_drives.erase(i);return;}QTimer::singleShot(0,this,[this,id]{drive(id);});});}
+void PublicationBatchService::blocked(QString id,QString code){qWarning()<<"Publication batch blocked"<<code;auto i=m_drives.find(id);if(i==m_drives.end())return;if(m_scope)m_scope->closeProject(i->batch.projectId);i->waitingNode.clear();i->busy=false;persist(id,"block");}
 void PublicationBatchService::drive(QString id){
     auto i=m_drives.find(id);if(i==m_drives.end()||i->busy||!i->waitingNode.isEmpty()||m_stopping)return;const auto b=i->batch;
     if(b.status==u"ready"){if(runtimeReady(b)){m_watched.insert(id,b);session_http::wipe(i->token);m_drives.erase(i);return;}persist(id,"block");return;}
     if(b.status==u"committed_waiting_ready"){
-        if(!i->adopted){i->adopted=true;if(!m_ingress.adoptCommittedBatch(b)){blocked(id,"PUBLICATION_BATCH_BINDINGS_FAILED");return;}return;}
+        if(!i->adopted){i->adopted=true;if(m_scope&&b.nodes.first().task.artifactFormat==u"bundle_v1"){m_scope->setPartitionReadiness(b.projectId,b.revisionId,{});m_scope->reload(b.projectId,false,b.revisionId);}if(!m_ingress.adoptCommittedBatch(b)){blocked(id,"PUBLICATION_BATCH_BINDINGS_FAILED");return;}return;}
         bool all=true;for(const auto &n:b.nodes){if(!currentNode(b,n,false)){all=false;break;}}
         if(!all)return;
         for(const auto &n:b.nodes){const auto session=m_ingress.activeSession(n.task.nodeId);const auto &w=*session->welcome();const auto at=QDateTime::fromString(n.readyProof["observedAt"].toString(),Qt::ISODateWithMs);if(!n.readyProof.isEmpty()&&n.readyProof["sessionEpoch"]==QJsonValue(QString::number(w.sessionEpoch))&&at.msecsTo(QDateTime::currentDateTimeUtc())<1000)continue;
+            if(n.task.artifactFormat==u"bundle_v1"){const auto captured=liveProof(m_ingress.partitionedPointStore(n.task.nodeId,b.projectId),n,false);if(!captured)return;persist(id,"readyProof",n.task.nodeId,partitionProof(b,n,w,*captured));return;}
             if(!n.inputCount){query(id,n.task.nodeId,true);return;}auto p=proof(b,n,w,"inputSnapshot");p.insert("inputCount",QString::number(n.inputCount));p.insert("snapshotId",m_ingress.pointSnapshot(n.task.nodeId,b.projectId)->snapshotId);persist(id,"readyProof",n.task.nodeId,p);return;}
         persist(id,"ready");return;
     }
