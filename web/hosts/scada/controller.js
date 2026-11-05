@@ -1536,7 +1536,7 @@ async function prepareSimplePublication() {
   try {
     const target = await client.targets(revisionId);
     if (data !== state.engineering || flow.generation !== generation || data.channelRevisionId !== revisionId) return;
-    if(callbacks.context?.business==='central' && target.nodes.length){
+    if(['central','forward'].includes(callbacks.context?.business) && target.nodes.length){
       const versions=await client.artifactVersions(revisionId,target.nodes[0]);
       if(data!==state.engineering||flow.generation!==generation)return;
       if(versions.artifactFormat==='bundle_v1'){

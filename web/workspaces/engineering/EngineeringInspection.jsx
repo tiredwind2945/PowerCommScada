@@ -28,7 +28,7 @@ export function EngineeringInspection({context,loaded,dirty,disabled,onBusy,onCo
  async function retryStart(){await execute(async()=>{const prior=JSON.parse(localStorage.getItem(key)||'null');if(!prior||prior.taskId!==taskId||prior.expectedSetupRowVersion!==loaded.setupRowVersion||prior.expectedRevisionRowVersion!==loaded.revisionRowVersion)throw Error('原请求版本无法核验，请联系维护人员核查任务');const t=await client.start(prior);if(current.current){accept(t);setMessage('原请求已核验，可继续检查。');}});}
  async function cancel(){await execute(async()=>{setUnknown(true);const t=await client.cancel(taskId,task.rowVersion);if(current.current){accept(t);setMessage('检查任务已取消，资料保持已保存。');}});}
  const editable=!disabled&&!dirty&&!busy&&!stagingBusy;
- return <><section className="ps-card" aria-label="分批检查集控资料"><h2>分批检查资料</h2><p>先逐份检查表格结构，再检查104输入类型、地址和重复来源，刷新后可继续。检查不生成或发布点位。</p>
+  return <><section className="ps-card" aria-label="分批检查采集资料"><h2>分批检查资料</h2><p>先逐份检查表格结构，再检查104输入类型、地址和重复来源，刷新后可继续。每份点表需明确表头和工作表；通道需填写节点、站点及设备编码。检查不生成或发布点位。</p>
   <button type="button" disabled={!editable||unknown||!loaded.setup.sources.some(s=>s.files.length)||!!task&&task.state==='pending'} onClick={()=>void run(true)}>开始分批检查</button>
   {task?.state==='pending'&&<><button type="button" disabled={!editable||unknown||stale} onClick={()=>void run(false)}>继续检查</button><button type="button" disabled={!busy} onClick={()=>{paused.current=true;setMessage('当前检查步骤完成后暂停。');}}>暂停检查</button><button type="button" disabled={disabled||busy||stagingBusy||unknown} onClick={()=>void cancel()}>取消检查任务</button></>}
   {taskId&&<button type="button" disabled={busy||disabled||stagingBusy} onClick={()=>void reconcile()}>核查原任务</button>}

@@ -359,6 +359,7 @@ int main(int argc, char **argv)
         startup.insert("patrolUdpSimulation", simulation);
     }
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1)startup.insert("businessPresentation","forward");
     if(partitionBrowser){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
@@ -409,11 +410,12 @@ int main(int argc, char **argv)
     std::vector<std::unique_ptr<PowerComm::Iec104::Iec104Server>> partitionDevices;
     QVector<quint16> partitionPorts; int partitionGi=0,partitionGiPoints=0,partitionGiFailures=0;
     const bool partitionHistory=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_HISTORY")==1;
+    const int partitionPointCount=qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1?60000:100000;
     const bool partitionJoint=qEnvironmentVariableIntValue("POWERCOMMSCADA_PARTITION_JOINT")==1;
     if(partitionBrowser)for(int channel=0;channel<80;++channel){
         auto source=std::make_unique<PowerComm::Iec104::Iec104Server>();
-        for(int i=channel;i<100000;i+=80) {
-            if(partitionHistory && i>=99920)source->setPointValue(i/80+1,2,false,10.0f+channel);
+        for(int i=channel;i<partitionPointCount;i+=80) {
+            if(partitionHistory && i>=partitionPointCount-80)source->setPointValue(i/80+1,2,false,10.0f+channel);
             else source->setPointValue(i/80+1,1,i%2==0,0);
         }
         QObject::connect(source.get(),&PowerComm::Iec104::Iec104Server::interrogationEvent,&eventLoop,[&](const PowerComm::Iec104::ServerInterrogationEvent &event){
@@ -706,13 +708,13 @@ int main(int argc, char **argv)
         if(partitionHistory&&action=="partition-history-inventory")return QHttpServerResponse(partitionHistoryInventory(connection,password,input["verify"].toBool()));
         if(partitionHistory&&action=="partition-history-update") {
             const int first=input["first"].toInt(-1),count=input["count"].toInt(),step=input["step"].toInt();
-            if(first<0||count<1||count>200||first+count>100000||step<1||step>3)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+            if(first<0||count<1||count>200||first+count>partitionPointCount||step<1||step>3)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
             QVector<QPair<int,PowerComm::Iec104::DataUpdate>> updates;
             for(int index=first;index<first+count;++index) {
                 PowerComm::Iec104::DataUpdate u;u.ioa=index/80+1;
                 if(partitionJoint&&index<80){u.typeId=30;u.value=index%2!=0;
                     const auto now=QDateTime::currentDateTimeUtc();u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
-                } else if(index>=99920){u.typeId=13;u.value=10.0f+index%80+step;}
+                } else if(index>=partitionPointCount-80){u.typeId=13;u.value=10.0f+index%80+step;}
                 else {u.typeId=1;u.value=index%2!=0;}
                 updates.append({index%80,u});
             }

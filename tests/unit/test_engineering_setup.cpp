@@ -69,6 +69,52 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void historySwitchSurvivesSummaryBackupAndDoesNotOverwritePolicies() {
+        QCOMPARE(history::MaximumHistoryPoints,qsizetype(10000));
+        QVERIFY(history::historyRecordingSupported(0));
+        QVERIFY(history::historyRecordingSupported(10000));
+        QVERIFY(!history::historyRecordingSupported(10001));
+        QVERIFY(!emptyEngineeringSetup(u"project-1",u"forward").contains("historyRecordingEnabled"));
+        QVERIFY(!emptyEngineeringSetup(u"project-1",u"auxiliary").contains("historyRecordingEnabled"));
+        QVERIFY(!emptyEngineeringSetup(u"project-1",u"central").contains("historyRecordingEnabled"));
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";
+        const auto legacy=planEngineeringSetup(s,{"node-1"});QVERIFY(legacy.ready);
+        input["historyRecordingEnabled"]=false;s.setup.setupJson=encoded(input);
+        QJsonObject decoded;QVERIFY(decodeEngineeringSetup(s.setup.setupJson,&decoded));
+        QCOMPARE(engineeringSetupSummary(s.setup)["historyRecordingEnabled"],QJsonValue(false));
+        const auto disabled=planEngineeringSetup(s,{"node-1"});QVERIFY(disabled.ready);
+        QCOMPARE(disabled.projection.points.size(),legacy.projection.points.size());
+        for(const auto &point:disabled.projection.points)QVERIFY(point.historyPolicy);
+        s.points=disabled.projection.points;s.points[0].historyPolicy.reset();
+        s.channels=disabled.projection.channels;s.screens=disabled.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(disabled.projection.directory)};
+        input["generated"]=disabled.projection.generated;
+        input["historyRecordingEnabled"]=true;s.setup.setupJson=encoded(input);
+        const auto enabled=planEngineeringSetup(s,{"node-1"});QVERIFY2(enabled.ready,qPrintable(QString::fromUtf8(encoded(enabled.report))));
+        for(const auto &point:enabled.projection.points) {
+            const auto before=std::find_if(s.points.cbegin(),s.points.cend(),[&](const auto &p){return p.pointId==point.pointId;});
+            QVERIFY(before!=s.points.cend());QCOMPARE(point.historyPolicy,before->historyPolicy);
+        }
+        input["historyRecordingEnabled"]=false;s.setup.setupJson=encoded(input);
+        for(auto coverage:{PackageCoverage::FullProject,PackageCoverage::FullBackup}) {
+            const auto raw=EngineeringSetupPackageCodec::encode(s.setup,coverage);QVERIFY(!raw.isEmpty());
+            EngineeringSetupRecord restored;QVERIFY(EngineeringSetupPackageCodec::decode(raw,ProjectPackageImportMode::BackupRestore,{},&restored));
+            QCOMPARE(QJsonDocument::fromJson(restored.setupJson).object()["historyRecordingEnabled"],QJsonValue(false));
+        }
+        input["historyRecordingEnabled"]="false";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        input["historyRecordingEnabled"]=QJsonValue::Null;QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+    }
+    void forwardBulkInspectionPreservesLimitsAndScheme() {
+        auto s=snapshot();auto input=test::centralEngineeringInput(s.project.projectId,750);input["scheme"]="forward";s.setup.setupJson=encoded(input);
+        QJsonObject decoded;QString error;QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&decoded,&error),qPrintable(error));
+        auto task=createEngineeringInspection(s,u"forward-inspect",u"actor");QVERIFY(task);
+        while(task&&task->state=="pending")task=advanceEngineeringInspection(*task,s);
+        QVERIFY(task);QCOMPARE(task->state,QString("completed"));QVERIFY(task->semanticCompleted);QCOMPARE(engineeringInspectionJson(*task)["rowCount"].toInt(),60000);QCOMPARE(engineeringInspectionJson(*task)["errorCount"].toInt(),0);
+        auto chunk=parseEngineeringStagingChunk(s,*task,79,0,[]{return false;});QVERIFY(chunk);QCOMPARE(chunk->rows.size(),500);QVERIFY(chunk->more);
+        auto changed=input;changed["scheme"]="central";s.setup.setupJson=encoded(changed);QVERIFY(!engineeringInspectionMatches(*task,s));
+        auto sources=input["sources"].toArray();auto extra=sources.first().toObject();extra["channelId"]="channel-extra";sources.append(extra);input["sources"]=sources;QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        input["scheme"]="auxiliary";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+    }
     void pointBaselineRoundTripCloneAndTampering() {
         auto s=snapshot();const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(plan.ready);
         const auto generated=plan.projection.generated;const auto points=generated["points"].toObject(),origins=generated["origins"].toObject();
@@ -278,7 +324,7 @@ private slots:
         for(int i=0;i<80;++i){const auto source=cloned[i].toObject();QCOMPARE(source["channelId"].toString(),QString("cloned-channel-%1").arg(i));
             QCOMPARE(source["files"],input["sources"].toArray()[i].toObject()["files"]);QVERIFY(source["remoteAddress"].toString().isEmpty());}
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(!plan.ready);QVERIFY(has(plan,"ROW_LIMIT"));
-        input["scheme"]="forward";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        input["scheme"]="forward";QVERIFY(decodeEngineeringSetup(encoded(input),&decoded));
         input["scheme"]="auxiliary";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
         input["scheme"]="central";auto sources=input["sources"].toArray();auto extra=sources.first().toObject();extra["channelId"]="extra";extra["files"]=QJsonArray{};sources.append(extra);input["sources"]=sources;
         QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));

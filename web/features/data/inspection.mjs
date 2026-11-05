@@ -17,11 +17,12 @@ export function classifyInspectionPoint(point, item, channel, forwarding) {
   return [...new Set(flags)];
 }
 // Bounded sequential read, not a simultaneous RTDB snapshot. Never return partial counts.
-export async function inspectProject({client, projectId, revisionId, signal, readRuntime, onProgress=()=>{}, now=()=>Date.now()}) {
+export async function inspectProject({client, projectId, revisionId, signal, readRuntime, pageFields, onProgress=()=>{}, now=()=>Date.now()}) {
   const startedAt=now();
   const check=()=>{if(signal.aborted)throw new DOMException('巡检已取消','AbortError');if(now()-startedAt>45000)throw Error('全工程巡检超过 45 秒预算，未生成部分统计。请重试。');};
   check();
-  const catalog=await readContinuousDirectory(client,{projectId,expectedActiveRevisionId:revisionId},signal);check();
+  const readCatalog=()=>pageFields?client.points({...pageFields,projectId,expectedActiveRevisionId:revisionId,limit:100},signal):readContinuousDirectory(client,{projectId,expectedActiveRevisionId:revisionId},signal);
+  const catalog=await readCatalog();check();
   if(!catalog || catalog.activeRevisionId!==revisionId)throw Error('巡检期间工程版本已变化，请重新同步。');
   const refs=pageReferences(catalog.points), samples=new Map();
   for(let i=0;i<refs.length;i+=32){
@@ -43,7 +44,7 @@ export async function inspectProject({client, projectId, revisionId, signal, rea
     }
   }
   // Reauthorize and freeze the complete directory again before publishing counts.
-  const final=await readContinuousDirectory(client,{projectId,expectedActiveRevisionId:revisionId},signal);check();
+  const final=await readCatalog();check();
   if(!final||JSON.stringify(final)!==JSON.stringify(catalog))throw Error('巡检期间工程目录或授权范围变化，已丢弃本次统计。');
   const rows=catalog.points.map(point=>{const source=uniqueSource(point);return {point,flags:classifyInspectionPoint(point,source?samples.get(referenceKey({nodeId:source.nodeId,pointId:point.pointId})):null,source?channels.get(JSON.stringify([source.nodeId,source.channelId])):null,rejected.has(point.pointId))};});
   const counts=Object.fromEntries(inspectionFilters.map(([key])=>[key,rows.filter(r=>key==='issues'?r.flags.some(f=>f!=='unchecked'):r.flags.includes(key)).length]));

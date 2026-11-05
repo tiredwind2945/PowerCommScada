@@ -65,10 +65,10 @@ bool decodeEngineeringInspection(QByteArrayView raw,EngineeringInspectionTask *o
 }
 bool engineeringInspectionMatches(const EngineeringInspectionTask &t,const EngineeringInputState &s){
     QJsonObject input;return t.projectId==s.project.projectId&&t.revisionId==s.revision.revisionId&&t.setupRowVersion==s.setup.rowVersion&&t.revisionRowVersion==s.revision.rowVersion
-        &&decodeEngineeringSetup(s.setup.setupJson,&input)&&input["scheme"]=="central"&&t.inputSha256==QString::fromLatin1(engineeringDigest(engineeringEditableSetup(input)));
+        &&decodeEngineeringSetup(s.setup.setupJson,&input)&&(input["scheme"]=="central"||input["scheme"]=="forward")&&t.inputSha256==QString::fromLatin1(engineeringDigest(engineeringEditableSetup(input)));
 }
 std::optional<EngineeringInspectionTask> createEngineeringInspection(const EngineeringInputState &s,QStringView id,QStringView actor){
-    QJsonObject input;if(!s.setup.rowVersion||!decodeEngineeringSetup(s.setup.setupJson,&input)||input["scheme"]!="central")return {};
+    QJsonObject input;if(!s.setup.rowVersion||!decodeEngineeringSetup(s.setup.setupJson,&input)||(input["scheme"]!="central"&&input["scheme"]!="forward"))return {};
     for(const auto &source:input["sources"].toArray())if(source.toObject()["files"].toArray().isEmpty())return {};
     EngineeringInspectionTask t;t.projectId=s.project.projectId;t.revisionId=s.revision.revisionId;t.taskId=id.toString();t.actorUserId=actor.toString();t.setupRowVersion=s.setup.rowVersion;t.revisionRowVersion=s.revision.rowVersion;
     t.inputSha256=QString::fromLatin1(engineeringDigest(engineeringEditableSetup(input)));t.totalFiles=files(input).size();t.validationProfile="iec104-input-v1";t.createdAt=t.updatedAt=QDateTime::currentDateTimeUtc();

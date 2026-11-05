@@ -142,6 +142,42 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
     const bool history = purpose == project::RuntimeCatalogPurpose::History;
     if (!history && (result.project.status != project::ProjectStatus::Active || result.project.activeRevisionId.isEmpty()))
         return Result::success(std::move(result));
+    // Read once per active revision, not once per point: setup_json may contain
+    // MiBs of original point tables. History reads still retain old samples.
+    bool historyEnabled=false;
+    bool historyUnsupported=false;
+    if (!result.project.activeRevisionId.isEmpty()) {
+        QSqlQuery setting(m_impl->db);
+        setting.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
+        setting.addBindValue(result.project.activeRevisionId);
+        if (!setting.exec()) return Result::failure(sqlFailure(setting.lastError()));
+        if (setting.next()) {
+            const auto scheme=setting.value(1).toString();
+            if (scheme==u"forward") {
+                // This business is realtime only; it never offers history.
+                historyEnabled=false;
+                historyUnsupported=true;
+            } else {
+                historyEnabled=scheme==u"auxiliary"||scheme==u"central";
+                if (!setting.value(0).isNull()) {
+                    const auto value=setting.value(0).toString();
+                    if (value!=u"true" && value!=u"false")
+                        return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("HISTORY_SWITCH_INVALID")));
+                    historyEnabled=value==u"true";
+                }
+            }
+        }
+        if (historyEnabled) {
+            // Same temporary limit as capture: over 10000 points reports no
+            // history capability even if the saved switch is still on.
+            QSqlQuery size(m_impl->db);
+            size.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
+            size.addBindValue(result.project.activeRevisionId);
+            size.addBindValue(history::MaximumHistoryPoints);
+            if (!size.exec()) return Result::failure(sqlFailure(size.lastError()));
+            if (size.next()) { historyEnabled=false; historyUnsupported=true; }
+        }
+    }
     const QString selection = history ? QString{} : QStringLiteral(" AND r.revision_id=?");
     const auto bindProject = [&](QSqlQuery &query) {
         query.addBindValue(projectId.toString());
@@ -213,12 +249,14 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                     return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_INVALID")));
                 item.point.stateSemantics = semantics;
             }
-            if (current && !pointQuery.value(7).isNull()) {
+            if (current && historyEnabled && !pointQuery.value(7).isNull()) {
                 history::HistoryRecordPolicy policy;
                 if (!project::decodeHistoryRecordPolicy(pointQuery.value(7).toString().toUtf8(), &policy))
                     return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_HISTORY_POLICY_INVALID")));
                 item.point.historyRecording = policy.inputSource == history::HistoryInputSource::Events
                     ? QStringLiteral("events") : QStringLiteral("realtime");
+            } else if (current && historyUnsupported) {
+                item.point.historyRecording = QStringLiteral("unsupported");
             }
         }
         QVector<project::Iec104InputBinding> inputs;

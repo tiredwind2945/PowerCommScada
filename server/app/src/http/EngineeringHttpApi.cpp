@@ -77,7 +77,12 @@ QJsonObject findFile(const QJsonObject &setup,const QString &id) {
 }
 bool materialize(QJsonObject *input,const QJsonObject &previous,const std::function<QByteArray(const QJsonObject &)> &uploaded={}) {
     auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");if(input&&input->contains("stateDefaults"))editableKeys.insert("stateDefaults");
+    if(input&&input->contains("historyRecordingEnabled"))editableKeys.insert("historyRecordingEnabled");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
+    // The forwarding business is realtime only: a stored true is normalized to
+    // false instead of enabling history.
+    if(input->value("scheme").toString()==u"forward")
+        input->insert("historyRecordingEnabled",false);
     // Older clients do not know this optional field; omission must not erase
     // an engineer's saved defaults. An explicit empty rules array resets them.
     if(!input->contains("stateDefaults")&&previous.contains("stateDefaults"))
@@ -239,7 +244,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     {"format","dxf"},{"sha256",QString::fromLatin1(QCryptographicHash::hash(converted.dxf,QCryptographicHash::Sha256).toHex())},{"contentBase64",QString::fromLatin1(converted.dxf.toBase64())}});
             }
             if(stagingMode){
-                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("候选暂存仅用于集控"));
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central"&&fixedBusiness!="forward")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持候选暂存"));
                 auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
                 QJsonObject body;QString taskId=query.value("taskId");quint64 expected=0;
                 if(write){const auto doc=QJsonDocument::fromJson(bodyBytes);body=doc.object();QSet<QString> keys=mode==Mode::StagingStart?QSet<QString>{"schemaVersion","projectId","inspectionId","taskId"}:QSet<QString>{"schemaVersion","projectId","taskId","expectedTaskRowVersion"};if(mode==Mode::StagingDecision)keys.unite({"pointId","choice","ownerEquipmentId"});taskId=body["taskId"].toString();
@@ -267,7 +272,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 auto result=backend->stepStaging(projectId,taskId,expected,action,c);return result?response(result.value()):storage(context,result.error());
             }
             if(inspecting){
-                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("分批检查仅用于集控资料"));
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="central"&&fixedBusiness!="forward")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持分批检查资料"));
                 auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
                 QJsonObject body;QString taskId=query.value("taskId");quint64 expectedTask=0,expectedSetup=0,expectedRevision=0;
                 if(write){const auto doc=QJsonDocument::fromJson(bodyBytes);body=doc.object();

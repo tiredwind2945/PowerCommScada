@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validateSetupFiles,setupInputLimits} from '../features/project/setup-client.mjs';
 const setup=()=>({scheme:'central',drawings:[],sources:Array.from({length:80},()=>({files:[{format:'csv',size:40000}]}))});
-test('80-source retained inputs stay separate from generation and other business budgets',()=>{
+test('80-source inputs are available to forward and central, but not auxiliary',()=>{
   const input=setup();assert.doesNotThrow(()=>validateSetupFiles(input));
-  for(const scheme of ['forward','auxiliary'])assert.throws(()=>validateSetupFiles({...input,scheme}));
+  assert.doesNotThrow(()=>validateSetupFiles({...input,scheme:'forward'}));
+  assert.throws(()=>validateSetupFiles({...input,scheme:'auxiliary'}));
   assert.throws(()=>validateSetupFiles({...input,sources:[...input.sources,input.sources[0]]}));
   input.sources.forEach(s=>s.files.push({format:'csv',size:1}));assert.doesNotThrow(()=>validateSetupFiles(input));
   input.sources[0].files.push({format:'csv',size:1});assert.throws(()=>validateSetupFiles(input));
   assert.equal(setupInputLimits('central').files,160);
+  assert.equal(setupInputLimits('forward').files,160);
 });
 test('file replacement and added files use the same per-source and byte budgets',()=>{
   const input=setup();input.sources[0].files=Array.from({length:33},()=>({format:'csv',size:1}));

@@ -122,10 +122,19 @@ persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWri
     using R=persistence::DbResult<WritePlan>;WritePlan plan;plan.records=records;plan.previous=m_previous;
     auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
     if(!points)return R::failure(points.error());
+    QHash<QString,bool> historyEnabled;
     for(const auto &record:records){
         const auto value=record["payload"].toObject()["sample"].toObject();history::HistorySample sample;
         if(!history::HistorySampleCodec::fromCalculated(value,&sample))return R::failure({persistence::DbErrorCode::InvalidData,{},"RETENTION_PRODUCER_SAMPLE_INVALID",false});
         const auto inputId=record["recordId"].toString();const auto key=sample.identity.projectId+QLatin1Char('/')+sample.point.pointId;
+        if(!historyEnabled.contains(sample.identity.configRevision)){
+            const auto enabled=points.value()->historyRecordingEnabled(sample.identity.configRevision);
+            if(!enabled)return R::failure(enabled.error());
+            historyEnabled.insert(sample.identity.configRevision,enabled.value());
+        }
+        if(!historyEnabled.value(sample.identity.configRevision)){
+            plan.previous.remove(key);plan.retirements.append({inputId,"filtered",{}});continue;
+        }
         const auto metadata=points.value()->find(sample.identity.configRevision,sample.point.pointId);
         if(!metadata){
             if(retryable(metadata.error()))return R::failure(metadata.error());

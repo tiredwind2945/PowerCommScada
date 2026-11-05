@@ -42,7 +42,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
   };
 }
-export function setupInputLimits(scheme){return {sources:scheme==='central'?80:16,files:scheme==='central'?160:32,filesPerSource:32,rawBytes:8*1024*1024};}
+export function setupInputLimits(scheme){const bulk=scheme==='central'||scheme==='forward';return {sources:bulk?80:16,files:bulk?160:32,filesPerSource:32,rawBytes:8*1024*1024};}
 export function validateSetupFiles(data){
   const limits=setupInputLimits(data.scheme);
   if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；同一通道可以添加多份点表。`);

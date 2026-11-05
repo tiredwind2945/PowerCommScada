@@ -49,6 +49,10 @@ public:
         QStringView projectId, QStringView revisionId, QStringView nodeId,
         bool allowHistorical = false, const QStringList &selectedPoints = {});
 
+    /// Immutable revision setting. Forward/unconfigured revisions default off;
+    /// auxiliary/central default on. Read/format errors are not enabled.
+    DbResult<bool> historyRecordingEnabled(QStringView revisionId);
+
 private:
     class Impl;
     explicit MySqlLogicalPointRepository(std::unique_ptr<Impl> impl);

@@ -4,6 +4,14 @@ import {webcrypto} from 'node:crypto';
 import {createSetupClient,emptySetup,readSetupFile} from '../features/project/setup-client.mjs';
 const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
 const receipt={schemaVersion:'1',projectId:'p',revisionId:'r',operationId:'op-1',action:'save',setupRowVersion:'2',revisionRowVersion:'3'};
+test('history switch is saved through the versioned engineering API without changing point policies',async()=>{
+  const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>{calls.push(JSON.parse(options.body));return reply(receipt);}});
+  const setup=emptySetup('p','auxiliary');assert.equal(setup.historyRecordingEnabled,undefined);
+  assert.equal(emptySetup('p','forward').historyRecordingEnabled,undefined);
+  for(const enabled of [false,true])await client.save({revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',setup:{...setup,historyRecordingEnabled:enabled}});
+  assert.deepEqual(calls.map(call=>call.setup.historyRecordingEnabled),[false,true]);
+  assert.ok(calls.every(call=>call.expectedRevisionRowVersion==='2'&&call.setup.historyPolicy===undefined));
+});
 test('engineering save carries project query, csrf and optimistic versions',async()=>{
   let call;const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>{call={url,options};return reply(receipt);}});
   await client.save({revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',setup:emptySetup('p')});

@@ -191,8 +191,11 @@ private slots:
         h.s->revokeOnRead=true;auto read=h.request("staging");read.query="projectId=project-1&taskId=stage-1";result=wait(h.api.staging(read));QCOMPARE(result.status,403);QVERIFY(!result.body.contains("reviewPlan"));
     }
 
+    void inspectionHttpBindsTaskOwnerVersionsAndCurrentAuthorization_data() {
+        QTest::addColumn<QString>("business");QTest::newRow("central")<<QString("central");QTest::newRow("forward")<<QString("forward");
+    }
     void inspectionHttpBindsTaskOwnerVersionsAndCurrentAuthorization() {
-        Harness h;h.s->snapshot.setup.setupJson=QJsonDocument(test::centralEngineeringInput(u"project-1",1)).toJson(QJsonDocument::Compact);
+        QFETCH(QString,business);Harness h({}, {}, business);auto input=test::centralEngineeringInput(u"project-1",1);input["scheme"]=business;h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
         auto request=h.request("inspection/start",true);auto body=h.base();body["taskId"]="inspect-1";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
         auto started=wait(h.api.startInspection(request));QCOMPARE(started.status,200);QCOMPARE(json(started)["task"].toObject()["totalFiles"].toInt(),80);
         auto step=h.request("inspection/step",true);step.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"taskId","inspect-1"},{"expectedTaskRowVersion","1"}}).toJson(QJsonDocument::Compact);
@@ -267,6 +270,38 @@ private slots:
         auto save=h.request("setup",true);auto body=h.base();body["operationId"]="save-legacy-defaults";body["setup"]=legacy;save.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
         QCOMPARE(wait(h.api.save(save)).status,200);
         QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object().value("stateDefaults"),QJsonValue(defaults));
+    }
+    void forwardingBusinessCannotEnableHistory() {
+        Harness h;
+        auto setup=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        setup["scheme"]="forward";setup["historyRecordingEnabled"]=true;
+        auto request=h.request("setup",true);auto body=h.base();body["operationId"]="forward-history";body["setup"]=setup;
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(request)).status,200);
+        // A forwarding save always stores an explicit false, even if a client
+        // sends true; the runtime gate also refuses forward revisions.
+        QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["historyRecordingEnabled"],QJsonValue(false));
+        auto omitted=setup;omitted.remove("historyRecordingEnabled");
+        auto second=h.request("setup",true);body["operationId"]="forward-history-omit";body["setup"]=omitted;
+        body["expectedRevisionRowVersion"]="2";body["expectedSetupRowVersion"]="2";
+        second.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(second)).status,200);
+        QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["historyRecordingEnabled"],QJsonValue(false));
+    }
+    void historySwitchRequiresCurrentEngineeringAuthorization() {
+        Harness h;
+        auto setup=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        setup["historyRecordingEnabled"]=false;
+        auto request=h.request("setup",true);auto body=h.base();body["operationId"]="history-off";body["setup"]=setup;
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto noCsrf=request;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.save(noCsrf)).status,403);
+        h.s->authorization.bindings={binding({"project.read"})};QCOMPARE(wait(h.api.save(request)).status,403);
+        QCOMPARE(h.s->writes.load(),0);
+        h.s->authorization.bindings={binding(permissions())};
+        const auto response=wait(h.api.save(request));QCOMPARE(response.status,200);
+        QCOMPARE(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["historyRecordingEnabled"],QJsonValue(false));
+        QVERIFY(h.s->snapshot.project.activeRevisionId.isEmpty());
+        QCOMPARE(wait(h.api.save(request)).status,200);QCOMPARE(h.s->writes.load(),1);
     }
     void fixedBusinessRejectsOtherEngineeringWrites() {
         Harness h({}, {}, "forward");

@@ -563,6 +563,9 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     }}
     if(!p.rowCount&&!p.inputReadIncomplete)p.issue("POINTS_EMPTY",QStringLiteral("点表中没有可导入的数据行"));
     if(existingPoints.size()>MaximumEngineeringRows)p.issue("POINT_BUDGET",QStringLiteral("当前草稿点数超出自动组态预算"));
+    if(p.data.value("scheme").toString()!=u"forward"&&p.points.size()>history::MaximumHistoryPoints)
+        p.warnings.append(QJsonObject{{"code","HISTORY_POINT_LIMIT"},
+            {"message",QStringLiteral("当前工程共 %1 点，超过 %2 点的架构上限；本版本不记录历史数据，采集、转发和实时显示不受影响。").arg(p.points.size()).arg(history::MaximumHistoryPoints)}});
     if(existingChannels.size()>256||scenes.size()>screens::MaximumRevisionScreens)p.issue("MODEL_BUDGET",QStringLiteral("通道或画面数量超出预算"));
     qsizetype sceneBytes=0;for(const auto &s:scenes)sceneBytes+=s.sceneJson.size();
     if(sceneBytes>screens::MaximumScreenListBytes)p.issue("SCREEN_BYTES_BUDGET",QStringLiteral("全部画面内容合计超过 16 MiB，请简化 CAD 图层、裁剪范围或拆分内容"),"screens");

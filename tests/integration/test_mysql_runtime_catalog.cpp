@@ -1,4 +1,6 @@
 #include "powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h"
+#include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
@@ -9,6 +11,7 @@
 #include <QJsonObject>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlError>
 #include <QTest>
 
 using namespace powercommscada;
@@ -128,6 +131,96 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
     QVERIFY(byId.value(QStringLiteral("point-missing")).metadataRevisionId.isEmpty());
     QVERIFY(byId.value(QStringLiteral("point-missing")).historySources.contains(QStringLiteral("realtime")));
     QVERIFY(repository->verifyBaseline(history.value().project));
+    // Disposable SQL fixtures model successive immutable revision settings;
+    // production writes remain draft-only and go through publication.
+    {
+        const QString name=QStringLiteral("runtime-history-switch-fixture");
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",name);
+        fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username,password));QSqlQuery query(fixture);
+        auto points=MySqlLogicalPointRepository::connect(config,password);QVERIFY(points);
+        auto unconfigured=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(unconfigured&&!unconfigured.value());
+        query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id='point-1'");
+        query.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(query.exec());
+        auto setup=project::emptyEngineeringSetup(u"catalog-project",u"auxiliary");
+        for(const auto &scheme:{QString("forward"),QString("auxiliary"),QString("central")}) {
+            auto missing=project::emptyEngineeringSetup(u"catalog-project",scheme);missing.remove("historyRecordingEnabled");
+            query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('revision-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
+            query.addBindValue(QJsonDocument(missing).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+            const auto setting=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(setting);QCOMPARE(setting.value(),scheme!="forward");
+            const auto projected=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(projected);
+            for(const auto &point:projected.value().points)if(point.pointId==u"point-1")
+                QCOMPARE(point.historyRecording,scheme=="forward"?QString("unsupported"):QString("realtime"));
+        }
+        // The forwarding business is realtime only even with an explicit true.
+        auto forwarding=project::emptyEngineeringSetup(u"catalog-project",u"forward");forwarding["historyRecordingEnabled"]=true;
+        query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('revision-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
+        query.addBindValue(QJsonDocument(forwarding).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        const auto forwardGate=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(forwardGate&&!forwardGate.value());
+        const auto forwardPolicies=points.value()->publishedHistoryPolicies(u"catalog-project",u"revision-live",u"node-1");
+        QVERIFY(forwardPolicies&&forwardPolicies.value().isEmpty());
+        const auto forwardCatalog=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(forwardCatalog);
+        bool forwardUnsupported=false;for(const auto &point:forwardCatalog.value().points)if(point.pointId==u"point-1")
+            forwardUnsupported=point.historyRecording==u"unsupported";QVERIFY(forwardUnsupported);
+        for(const auto &value:QList<QJsonValue>{false,true,QJsonValue("false"),QJsonValue::Null}) {
+            setup["historyRecordingEnabled"]=value;
+            query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('revision-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
+            query.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+            auto enabled=points.value()->historyRecordingEnabled(u"revision-live");
+            const auto projected=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);
+            if(!value.isBool()){QVERIFY(!enabled);QVERIFY(!projected);continue;}
+            QVERIFY(enabled);QCOMPARE(enabled.value(),value.toBool());QVERIFY(projected);
+            bool found=false;for(const auto &point:projected.value().points)if(point.pointId==u"point-1") {
+                found=true;QCOMPARE(point.historyRecording,value.toBool()?QString("realtime"):QString("disabled"));
+                QCOMPARE(point.sourceStatus,QString("active"));
+            }QVERIFY(found);
+            const auto policies=points.value()->publishedHistoryPolicies(u"catalog-project",u"revision-live",u"node-1");
+            QVERIFY2(policies,policies?"":qPrintable(policies.error().diagnosticCode));
+            QCOMPARE(policies.value().contains("point-1"),value.toBool());
+            const auto metadata=points.value()->find(u"revision-live",u"point-1");QVERIFY(metadata&&metadata.value()&&metadata.value()->historyPolicy);
+            const auto retained=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::History);QVERIFY(retained);
+            bool existingHistory=false;for(const auto &point:retained.value().points)if(point.pointId==u"point-missing")existingHistory=point.historySources.contains("realtime");QVERIFY(existingHistory);
+            auto restarted=MySqlLogicalPointRepository::connect(config,password);QVERIFY(restarted);
+            const auto reloaded=restarted.value()->historyRecordingEnabled(u"revision-live");QVERIFY(reloaded);QCOMPARE(reloaded.value(),value.toBool());
+        }
+        QVERIFY(query.exec("DELETE FROM project_engineering_setups WHERE revision_id='revision-live'"));
+        auto restored=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(restored&&!restored.value());
+        query.finish();fixture.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("runtime-history-switch-fixture"));
+    // Temporary architecture limit: above 10000 points the revision reports no
+    // history capability and capture stays off even with an explicit switch.
+    {
+        const QString name=QStringLiteral("runtime-history-limit-fixture");
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",name);
+        fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);
+        QVERIFY(fixture.open(config.username,password));QSqlQuery query(fixture);
+        auto points=MySqlLogicalPointRepository::connect(config,password);QVERIFY(points);
+        auto setup=project::emptyEngineeringSetup(u"catalog-project",u"auxiliary");setup["historyRecordingEnabled"]=true;
+        query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('revision-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
+        query.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        QVERIFY(query.exec("SELECT COUNT(*) FROM logical_points WHERE revision_id='revision-live'"));QVERIFY(query.next());
+        const int existing=query.value(0).toInt();query.finish();
+        QVERIFY(existing>0&&existing<10001);
+        const int inserted=10001-existing;
+        for(int start=0;start<inserted;start+=1000) {
+            QString statement=QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES");
+            const int end=qMin(inserted,start+1000);
+            for(int i=start;i<end;++i)statement+=QStringLiteral("%1('revision-live','limit-point-%2','analog','limit','V',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").arg(i==start?"":",").arg(i);
+            QVERIFY2(query.exec(statement),qPrintable(query.lastError().text()));
+        }
+        const auto oversized=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(oversized);QVERIFY(!oversized.value());
+        const auto projected=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(projected);
+        bool found=false;for(const auto &point:projected.value().points)if(point.pointId==u"point-1"){found=true;QCOMPARE(point.historyRecording,QString("unsupported"));}QVERIFY(found);
+        QVERIFY(query.exec(QStringLiteral("DELETE FROM logical_points WHERE revision_id='revision-live' AND point_id='limit-point-%1'").arg(inserted-1)));
+        const auto withinLimit=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(withinLimit&&withinLimit.value());
+        const auto reopened=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(reopened);
+        found=false;for(const auto &point:reopened.value().points)if(point.pointId==u"point-1"){found=true;QCOMPARE(point.historyRecording,QString("realtime"));}QVERIFY(found);
+        QVERIFY(query.exec("DELETE FROM logical_points WHERE revision_id='revision-live' AND point_id LIKE 'limit-point-%'"));
+        QVERIFY(query.exec("DELETE FROM project_engineering_setups WHERE revision_id='revision-live'"));
+        query.finish();fixture.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("runtime-history-limit-fixture"));
     if (integration::forward_::FrameworkAppRuntimeModelValidator{}.available()) {
         using namespace integration::forward_;
         RuntimeModelSource source; RuntimeIec104ChannelSource channel;

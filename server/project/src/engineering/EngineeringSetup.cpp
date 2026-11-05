@@ -58,8 +58,8 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
 }
 }
 
-int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"?80:16; }
-int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"?160:32; }
+int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?80:16; }
+int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?160:32; }
 
 QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
     return {{"schemaVersion",1},{"projectId",projectId.toString()},{"scheme",scheme.toString()},
@@ -75,13 +75,14 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
         ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>8
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
-        ||!o.value("generated").isObject()) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
+        ||!o.value("generated").isObject()
+        ||(o.contains("historyRecordingEnabled")&&!o.value("historyRecordingEnabled").isBool())) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
     if(o.contains("stateDefaults")) {
         const auto value=o.value("stateDefaults");const auto defaults=value.toObject();
         if(!value.isObject()||!fields(defaults,{"schemaVersion","rules"})||defaults.value("schemaVersion")!=1
@@ -180,7 +181,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
                 return fail(QStringLiteral("生成来源对象无效或超出预算"),error);
         if(generated.contains("pointStorage")) {
             const auto storage=generated["pointStorage"].toObject();
-            if(o["scheme"]!="central"||!fields(storage,{"schemaVersion","count"})||storage["schemaVersion"]!=1
+            if((o["scheme"]!="central"&&o["scheme"]!="forward")||!fields(storage,{"schemaVersion","count"})||storage["schemaVersion"]!=1
                 ||!number(storage["count"],100000)||!generated["points"].toObject().isEmpty()
                 ||!generated["origins"].toObject().isEmpty())return fail(QStringLiteral("逐点来源基线声明无效"),error);
         }

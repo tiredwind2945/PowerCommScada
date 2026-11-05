@@ -35,6 +35,20 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_history_switch_is_optional_boolean_in_all_input_forms(self):
+        for definition in ('persisted', 'editable', 'summary'):
+            value=setup()
+            if definition!='persisted':value.pop('generated')
+            if definition=='summary':
+                value['generatedTemplateVersion']=None
+                for source in value['sources']:
+                    for file in source['files']:
+                        file['size']=len(base64.b64decode(file.pop('contentBase64')))
+            v=validator('engineering-input',definition)
+            v.validate(value)
+            for enabled in (False,True):v.validate({**value,'historyRecordingEnabled':enabled})
+            for invalid in ('false',0,1,None,{}):self.assertFalse(v.is_valid({**value,'historyRecordingEnabled':invalid}))
+
     def test_assignment_archive_segments_stay_bounded(self):
         schema=json.loads((ROOT/'contracts/equipment/v2/point-assignment-segment.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
         row=dict(pointId='p1',ownerType='equipment',ownerId='device',rowVersion='1')
@@ -103,7 +117,7 @@ class EngineeringContracts(unittest.TestCase):
             sql=(ROOT/'server/persistence/migrations'/dialect/'0047_engineering_inspections.sql').read_text()
             self.assertIn('PRIMARY KEY (project_id, task_id)',sql);self.assertIn('record_json',sql)
 
-    def test_central_80_source_input_keeps_other_business_limits(self):
+    def test_forward_and_central_80_source_input_keeps_auxiliary_limit(self):
         value=setup();value['scheme']='central'
         source=value['sources'][0]
         value['sources']=[]
@@ -118,7 +132,8 @@ class EngineeringContracts(unittest.TestCase):
                     source['files'][0].pop('contentBase64');source['files'][0]['size']=78
             v=validator('engineering-input',definition);v.validate(sample)
             self.assertFalse(v.is_valid({**sample,'sources':sample['sources']+[sample['sources'][0]]}))
-            for scheme in ('forward','auxiliary'):self.assertFalse(v.is_valid({**sample,'scheme':scheme}))
+            v.validate({**sample,'scheme':'forward'})
+            self.assertFalse(v.is_valid({**sample,'scheme':'auxiliary'}))
 
     def test_name_recognition_report_cannot_grant_binding_or_control(self):
         recognition=dict(schemaVersion=1,ruleVersion='2026-10-17.2',originalName='空调适配器1#温度',normalizedName='空调1#温度',direction='input',status='matched',bindingEligible=False,device={},signal={},prefixes=[])

@@ -48,6 +48,8 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
         if (!connection(settings,secrets,conn)) return std::nullopt;
         auto points=persistence::mysql::MySqlLogicalPointRepository::connect(conn.config,conn.password);
         if (!points) return std::nullopt;
+        const auto historyEnabled=points.value()->historyRecordingEnabled(plan.revisionId);
+        if (!historyEnabled) return std::nullopt;
         auto state=std::make_shared<State>();
         state->project=plan.projectId;state->revision=plan.revisionId;state->node=plan.nodeId;
         struct Ref { QString partition, channel, binding; };
@@ -72,7 +74,7 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
                 const auto &input=point.iec104Inputs.first();
                 if (!input.enabled || input.bindingId!=ref->binding || input.channelId!=ref->channel)
                     return std::nullopt;
-                if (point.historyPolicy) {
+                if (historyEnabled.value() && point.historyPolicy) {
                     if (!history::validateHistoryRecordPolicy(*point.historyPolicy))return std::nullopt;
                     if(point.historyPolicy->inputSource==history::HistoryInputSource::Events) {
                         if(++eventPolicies>history::HistoryRecordSelector::MaximumTrackedPoints)return std::nullopt;

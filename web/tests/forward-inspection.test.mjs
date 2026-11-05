@@ -14,6 +14,14 @@ function fixture(){
 test('inspection reads all 65 points in bounded batches, including issues outside visible window',async()=>{
   const f=fixture(),r=await inspectProject(f.args);assert.deepEqual(f.sizes,[32,32,1]);assert.equal(r.total,65);assert.equal(r.counts.quality,1);assert.deepEqual([...inspectionIds(r,'issues')],['64']);
 });
+test('paged inspection rechecks only the requested page and never follows its next cursor',async()=>{
+  const f=fixture(),requests=[];f.client.points=async fields=>{requests.push(fields);return {activeRevisionId:'r',points:structuredClone(f.points),nextAfterPointId:'next-page'};};
+  const pageFields={afterPointId:'prior-page',channelKey:'channel',q:'signal'};
+  const r=await inspectProject({...f.args,pageFields});assert.equal(r.total,65);assert.equal(requests.length,2);
+  assert.ok(requests.every(v=>v.afterPointId==='prior-page'&&v.channelKey==='channel'&&v.q==='signal'&&v.limit===100&&v.expectedActiveRevisionId==='r'));
+  let reads=0;f.client.points=async()=>({activeRevisionId:'r',points:++reads===1?f.points:f.points.slice(1),nextAfterPointId:'next-page'});
+  await assert.rejects(inspectProject({...f.args,pageFields}),/授权范围变化/);
+});
 test('failed later batch, revoked scope and changed final directory yield no partial result',async()=>{
   const f=fixture();let n=0,original=f.client.pointSet;f.client.pointSet=async(...args)=>{if(++n===2)throw Object.assign(Error('撤权'),{status:403});return original(...args);};await assert.rejects(inspectProject(f.args),/撤权/);
   const g=fixture();n=0;g.client.points=async()=>({activeRevisionId:'r',points:++n===1?g.points:g.points.slice(0,64),nextAfterPointId:null});await assert.rejects(inspectProject(g.args),/授权范围变化/);

@@ -572,6 +572,9 @@ private slots:
         const auto metadata=revisions.value()->runtimeBundleVersions(p.projectId,r.revisionId,u"node");QVERIFY(metadata&&metadata.value().artifactCurrent);QCOMPARE(metadata.value().artifactRowVersion,quint64(1));
         const auto bundle=revisions.value()->runtimeBundle(r.revisionId,u"node");QVERIFY(bundle&&bundle.value());
         auto metrics=std::make_shared<app::PartitionHistoryMetrics>();
+        // History is explicit in a forwarding revision under the current design.
+        q.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");
+        q.addBindValue(r.revisionId);q.addBindValue(QByteArrayLiteral("{\"scheme\":\"auxiliary\",\"historyRecordingEnabled\":true}"));QVERIFY(q.exec());
         auto factory=app::createMySqlPartitionHistoryFactory(identity,secrets,metrics);
         auto consumer=factory(bundle.value()->plan);QVERIFY(consumer&&*consumer);
         realtime::PointPartitionBatch batch;batch.identity={p.projectId,"node","instance",r.revisionId,"history-stream"};batch.sessionEpoch=1;
@@ -604,6 +607,28 @@ private slots:
         QVERIFY(!factory(invalid));
         auto subset=bundle.value()->plan;subset.partitions.first().points.removeLast();
         QVERIFY(factory(subset)); // Unrelated points in the same immutable revision belong to other node plans.
+
+        // Isolated SQL fixture: reassembly observes the revision's history gate,
+        // without overwriting point policies or making history SQL calls when off.
+        q.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");
+        q.addBindValue(r.revisionId);q.addBindValue(QByteArrayLiteral("{\"historyRecordingEnabled\":false}"));QVERIFY(q.exec());
+        auto gatedConsumer=factory(bundle.value()->plan);QVERIFY(gatedConsumer&&*gatedConsumer);
+        batch.updates[0].point=value;batch.updates[0].sequence=9;
+        QVERIFY(q.exec("CREATE TRIGGER partition_history_gate_fail BEFORE INSERT ON history_samples FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='history gate must bypass writes'"));
+        QVERIFY((*gatedConsumer)(partition,batch));QCOMPARE(metrics->samples.load(),quint64(4));
+        QVERIFY(q.exec("DROP TRIGGER partition_history_gate_fail"));
+        // A forwarding revision never records history, even with a stored true.
+        q.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+        q.addBindValue(QByteArrayLiteral("{\"scheme\":\"forward\",\"historyRecordingEnabled\":true}"));q.addBindValue(r.revisionId);QVERIFY(q.exec());
+        auto forwardConsumer=factory(bundle.value()->plan);QVERIFY(forwardConsumer&&*forwardConsumer);
+        QVERIFY((*forwardConsumer)(partition,batch));QCOMPARE(metrics->samples.load(),quint64(4));
+        q.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+        q.addBindValue(QByteArrayLiteral("{\"historyRecordingEnabled\":true}"));q.addBindValue(r.revisionId);QVERIFY(q.exec());
+        // Existing consumers stay pinned; only new runtime assembly sees a setting.
+        QVERIFY((*gatedConsumer)(partition,batch));QCOMPARE(metrics->samples.load(),quint64(4));
+        auto reopenedConsumer=factory(bundle.value()->plan);QVERIFY(reopenedConsumer&&*reopenedConsumer);
+        QVERIFY((*reopenedConsumer)(partition,batch));QCOMPARE(metrics->samples.load(),quint64(5));
+        QVERIFY(q.exec("SELECT COUNT(*) FROM history_samples WHERE project_id='browser-prepare'"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),5);q.finish();
 
     }
     void formalPartitionPublication_data();

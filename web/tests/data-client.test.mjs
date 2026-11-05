@@ -182,6 +182,8 @@ test('history recording state is independent of stored history sources and rejec
   assert.equal((await client.points({})).points[0].historyRecording,'disabled');
   point = {...point, historyRecording:'realtime', historySources:[]};
   assert.equal((await client.points({})).points[0].historySources.length,0);
+  point = {...point, historyRecording:'unsupported'};
+  assert.equal((await client.points({})).points[0].historyRecording,'unsupported');
   point = {...point, historyRecording:'writing-successfully'};
   await assert.rejects(() => client.points({}), /目录|游标/);
 });

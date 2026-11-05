@@ -19,14 +19,19 @@ test('forward setup starts in the selected business without choices, CAD or othe
  assert.match(html,/转发协议/);assert.match(html,/UDP 点值转发：向接收端地址发送数据/);assert.match(html,/IEC 60870-5-104 服务端/);
  assert.match(html,/采集通道采集协议/);assert.match(html,/>104<\/option>/);assert.match(html,/IEC 60870-5-104 客户端：连接采集装置获取数据/);assert.match(html,/61850（暂不支持）/);
  assert.match(html,/<div class="ps-title-row"><h1>工程配置<\/h1><button[^>]*>＋ 添加采集装置/);assert.doesNotMatch(html,/更多采集装置|管理采集装置/);
- assert.doesNotMatch(html,/选择业务类型|更换业务类型|辅控系统|集控系统|CAD 文件|ps-cad|监视画面/);
+ assert.match(html,/批量采集（最多80个点表通道）/);
+  assert.doesNotMatch(html,/选择业务类型|更换业务类型|辅控系统|集控系统|CAD 文件|ps-cad|监视画面/);
+  assert.doesNotMatch(html,/存储历史数据/);
+  assert.match(html,/本业务只提供实时数据：采集、转发和实时显示，不记录历史数据/);
+  assert.match(html,/历史库及相关功能不启用/);
 });
 test('an unresolved publication explains why setup is locked and offers task review',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,locked:true,publicationRecovery:{publicationId:'previous-task',phase:'unknown',message:'节点实际配置尚未确认，修改和发布暂时不可用。',status:'实际状态未知'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
  assert.match(html,/原发布任务状态/);assert.match(html,/修改和发布暂时不可用/);
  assert.match(html,/<button type="button" class="ps-add-source" disabled="">＋ 添加采集装置<\/button>/);
  assert.match(html,/<button type="button">查看发布进度<\/button>/);
- assert.match(html,/disabled=""[^>]*>发布/);
+  assert.match(html,/disabled=""[^>]*>发布/);
+  assert.doesNotMatch(html,/存储历史数据/);
 });
 test('publication permission denial leaves configuration editing available and offers permission recheck',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,publicationDenied:true,publicationRecovery:{phase:'read_denied',message:'仍可编辑和保存草稿；发布请联系有权限的人员。'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});

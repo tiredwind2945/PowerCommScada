@@ -207,7 +207,7 @@ public:
     }
     void commitPrepared(const EngineeringStagingTask &task,const QJsonArray &rows,const QHash<QString,QString> &owners,const QJsonObject &structure,const EngineeringWriteContext &c) {
         auto setup=QJsonDocument::fromJson(setupRecord(task.projectId,task.revisionId,true).setupJson).object();
-        if(setup["scheme"]!="central")reject(DbErrorCode::Conflict,"仅集控候选可提交","ENGINEERING_COMMIT_SCHEME");
+        if(setup["scheme"]!="central"&&setup["scheme"]!="forward")reject(DbErrorCode::Conflict,"当前业务不支持候选提交","ENGINEERING_COMMIT_SCHEME");
         // Use the existing, bounded provenance format so draft inheritance and
         // complete engineering packages retain the same stable source identity.
         auto generated=setup["generated"].toObject();
@@ -292,7 +292,7 @@ public:
                 QString::fromUtf8(QJsonDocument(row.point).toJson(QJsonDocument::Compact)),QString::fromUtf8(QJsonDocument(row.origin).toJson(QJsonDocument::Compact))});}
         query("INSERT INTO project_engineering_point_baselines(revision_id,point_id,source_sha256,row_version,point_json,origin_json) VALUES "+groups.join(',')+" ON DUPLICATE KEY UPDATE point_id=IF(point_id=VALUES(point_id),point_id,NULL),source_sha256=VALUES(source_sha256),point_json=VALUES(point_json),origin_json=VALUES(origin_json),row_version=row_version+1",params);
     }
-    int verifyPointBaselines(QStringView project,QStringView revision,const QJsonObject &generated,const EngineeringWriteContext &c) {
+    int verifyPointBaselines(QStringView project,QStringView revision,QStringView scheme,const QJsonObject &generated,const EngineeringWriteContext &c) {
         int total=0;QString after=QStringLiteral("");QHash<QByteArray,QString> deviceKeys;QHash<QString,QString> stationCodes;
         for(;;){authorize(c);auto q=query("SELECT "+baselineColumns+" FROM project_engineering_point_baselines FORCE INDEX(PRIMARY) WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500",{revision.toString(),after});int count=0;QJsonObject points,origins;
             while(q.next()) {auto row=baseline(q,project,revision);after=row.pointId;++count;
@@ -306,7 +306,7 @@ public:
             // Saved scene provenance may refer to other pages; it is unchanged by
             // point commits and validated by the independent screen workflow.
             page["screens"]=QJsonObject{};page["screenKeys"]=QJsonObject{};
-            if(!validateEngineeringGenerated(project,u"central",page,nullptr))reject(DbErrorCode::InvalidData,"逐点基线引用不完整","ENGINEERING_BASELINE_INVALID");
+            if(!validateEngineeringGenerated(project,scheme,page,nullptr))reject(DbErrorCode::InvalidData,"逐点基线引用不完整","ENGINEERING_BASELINE_INVALID");
             if(count<500)break;
         }
         return total;
@@ -365,7 +365,7 @@ public:
         if(!count.next()||count.value(0).toULongLong()>100000)reject(DbErrorCode::CapacityExceeded,"来源基线超过10万点预算","ENGINEERING_BASELINE_BUDGET");
         generated["points"]=QJsonObject{};generated["origins"]=QJsonObject{};generated["equipment"]=baselineDevices;
         const auto expectedCount=count.value(0).toInt();count.finish();
-        if(verifyPointBaselines(task.projectId,task.revisionId,generated,c)!=expectedCount)reject(DbErrorCode::InvalidData,"来源基线不完整","ENGINEERING_BASELINE_COUNT_MISMATCH");
+        if(verifyPointBaselines(task.projectId,task.revisionId,setup["scheme"].toString(),generated,c)!=expectedCount)reject(DbErrorCode::InvalidData,"来源基线不完整","ENGINEERING_BASELINE_COUNT_MISMATCH");
         generated["pointStorage"]=QJsonObject{{"schemaVersion",1},{"count",expectedCount}};setup["generated"]=generated;
         const auto bytes=QJsonDocument(setup).toJson(QJsonDocument::Compact);QJsonObject checked;
         if(!decodeEngineeringSetup(bytes,&checked))reject(DbErrorCode::InvalidData,"逐点基线声明无法核验","ENGINEERING_BASELINE_INVALID");
@@ -588,7 +588,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
             QJsonObject scene;screens::decodeScreenScene(s.sceneJson,&scene);if(!screens::validateScreenEquipmentReferences(scene,plan.projection.directory))reject(DbErrorCode::InvalidData,QStringLiteral("画面设备或位置引用无效"),QStringLiteral("ENGINEERING_REFERENCE_INVALID"));for(const auto &r:screens::screenPointReferences(scene)){if(!points.contains(r.pointId))reject(DbErrorCode::InvalidData,QStringLiteral("画面绑定点缺失"),QStringLiteral("ENGINEERING_REFERENCE_INVALID"));bool belongs=false;for(const auto &b:points.value(r.pointId).iec104Inputs)belongs|=channels.value(b.channelId).nodeId==r.nodeId;if(!belongs)reject(DbErrorCode::InvalidData,QStringLiteral("画面节点与点来源不匹配"),QStringLiteral("ENGINEERING_REFERENCE_INVALID"));}}
         Transaction transaction(m_impl->db);m_impl->projectRecord(snapshot.project.projectId,true);
         if(auto replay=m_impl->replay(snapshot.project.projectId,context,u"generate")){transaction.commit();return Result::success(*replay);}
-        if(input["scheme"]=="central"){auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{snapshot.project.projectId});QStringList ids;while(staged.next())ids.append(staged.value(0).toString());if(ids.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");for(const auto &id:ids){const auto task=m_impl->stagedTask(snapshot.project.projectId,id);if(task&&task->revisionId==snapshot.revision.revisionId)reject(DbErrorCode::Conflict,"已有候选审阅流程，请完成准备与核验后提交草稿","ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED");}}
+        if(input["scheme"]=="central"||input["scheme"]=="forward"){auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{snapshot.project.projectId});QStringList ids;while(staged.next())ids.append(staged.value(0).toString());if(ids.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");for(const auto &id:ids){const auto task=m_impl->stagedTask(snapshot.project.projectId,id);if(task&&task->revisionId==snapshot.revision.revisionId)reject(DbErrorCode::Conflict,"已有候选审阅流程，请完成准备与核验后提交草稿","ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED");}}
         m_impl->verify(snapshot);
         for(const auto &c:channels)m_impl->query(QStringLiteral("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),channel_role=VALUES(channel_role),protocol_id=VALUES(protocol_id),enabled=VALUES(enabled),protocol_config=VALUES(protocol_config),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)"),
             {c.revisionId,c.channelId,c.nodeId,channelRoleName(c.role),c.protocolId,c.enabled,c.iec104Client?QVariant(QString::fromUtf8(encodeIec104ClientSettings(*c.iec104Client))):QVariant{}});

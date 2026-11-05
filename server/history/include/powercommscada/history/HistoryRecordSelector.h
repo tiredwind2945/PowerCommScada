@@ -13,6 +13,12 @@ namespace powercommscada::history {
 /// 应按有界数据分区分别实例化；仅收到新观测时才可能触发周期/最长间隔判定。
 enum class HistoryInputSource { Realtime, Events };
 
+/// Temporary architecture limit: revisions above this published point count
+/// do not capture history, regardless of their saved switch or point policies.
+inline constexpr qsizetype MaximumHistoryPoints = 10000;
+inline bool historyRecordingSupported(qsizetype publishedPointCount)
+{ return publishedPointCount <= MaximumHistoryPoints; }
+
 struct HistoryRecordPolicy
 {
     bool onValueChange = true;

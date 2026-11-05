@@ -258,6 +258,49 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
     return Result::success(std::move(converted));
 }
 
+DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView revisionId)
+{
+    if (!m_impl->owner.isOwnerThread() || revisionId.isEmpty())
+        return DbResult<bool>::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("历史开关查询参数或线程无效"),QStringLiteral("HISTORY_SWITCH_QUERY_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), "
+        "JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) "
+        "FROM project_engineering_setups WHERE revision_id=?"));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec())
+        return DbResult<bool>::failure(sqlError(QStringLiteral("无法读取工程历史开关"),
+            query.lastError(), QStringLiteral("MYSQL_HISTORY_SWITCH_READ_FAILED")));
+    bool enabled=false;
+    if (query.next()) {
+        const auto scheme=query.value(1).toString();
+        // The forwarding business is realtime only. A stored switch or point
+        // policy cannot enable history for it.
+        if (scheme==u"forward") return DbResult<bool>::success(false);
+        if (query.value(0).isNull()) {
+            enabled=scheme==u"auxiliary"||scheme==u"central";
+        } else {
+            const auto value=query.value(0).toString();
+            if (value!=u"true" && value!=u"false")
+                return DbResult<bool>::failure(error(DbErrorCode::InvalidData,
+                    QStringLiteral("工程历史开关内容损坏"),QStringLiteral("HISTORY_SWITCH_INVALID")));
+            enabled=value==u"true";
+        }
+    }
+    if (!enabled) return DbResult<bool>::success(false);
+    // The temporary architecture limit applies to the immutable revision's real
+    // point count, so a saved switch cannot re-enable oversized capture.
+    QSqlQuery size(m_impl->database);
+    size.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
+    size.addBindValue(revisionId.toString());
+    size.addBindValue(history::MaximumHistoryPoints);
+    if (!size.exec())
+        return DbResult<bool>::failure(sqlError(QStringLiteral("无法核对工程历史点数上限"),
+            size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
+    if (size.next()) return DbResult<bool>::success(false);
+    return DbResult<bool>::success(true);
+}
+
 DbResult<QHash<QString, history::HistoryRecordPolicy>>
 MySqlLogicalPointRepository::publishedHistoryPolicies(
     QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints)
@@ -265,6 +308,9 @@ MySqlLogicalPointRepository::publishedHistoryPolicies(
     using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
     const auto bindings = publishedForwardInputBindings(projectId, revisionId, nodeId, allowHistorical, selectedPoints);
     if (!bindings) return Result::failure(bindings.error());
+    const auto enabled = historyRecordingEnabled(revisionId);
+    if (!enabled) return Result::failure(enabled.error());
+    if (!enabled.value()) return Result::success({});
     QStringList placeholders;for(const auto &id:selectedPoints){Q_UNUSED(id);placeholders.append("?");}
     QSqlQuery query(m_impl->database);
     if (!query.prepare(QStringLiteral(
