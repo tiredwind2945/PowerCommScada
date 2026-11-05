@@ -30,18 +30,23 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.setApplicationDescription("Local IEC104 receiving master; connects to a Forward listening endpoint.");
-    parser.addOptions({{"verify-partition-history", "Verify the bounded 80 x 1250 test address/value profile"},{"port", "Loopback server port", "port", "2405"},
+    parser.addOptions({{"verify-partition-history", "Verify the bounded 80-channel test address/value profile"},{"port", "Loopback server port", "port", "2405"},
         {"common-address", "ASDU common address", "address", "1"},
+        {"points-per-channel", "Output points in each of the 80 channel blocks", "points", "1250"},
         {"state-dir", "Private directory for status and bounded received samples", "directory"},
         {"run-for", "Stop after this many seconds (0 means persistent)", "seconds", "0"}});
     parser.process(app);
-    bool portOk = false, addressOk = false, durationOk = false;
+    bool portOk = false, addressOk = false, durationOk = false, channelPointsOk = false;
     const int port = parser.value("port").toInt(&portOk);
     const int address = parser.value("common-address").toInt(&addressOk);
     const int duration = parser.value("run-for").toInt(&durationOk);
+    const int pointsPerChannel = parser.value("points-per-channel").toInt(&channelPointsOk);
+    const int totalPoints = 80 * pointsPerChannel;
     if (!portOk || port < 1 || port > 65535 || !addressOk || address < 1 || address > 65534
-        || !durationOk || duration < 0 || duration > 86400 || parser.value("state-dir").isEmpty()) {
-        QTextStream(stderr) << "Invalid port, common address, duration or state directory\n";
+        || !durationOk || duration < 0 || duration > 86400 || !channelPointsOk
+        || pointsPerChannel < 1 || pointsPerChannel > 100000 / 80 || totalPoints > 100000
+        || parser.value("state-dir").isEmpty()) {
+        QTextStream(stderr) << "Invalid port, common address, points-per-channel, duration or state directory\n";
         return 2;
     }
     QDir dir(parser.value("state-dir"));
@@ -74,13 +79,13 @@ int main(int argc, char **argv)
         if(capacityProfile) {
             if(point.causeOfTransmission==20)interrogationPoints.insert(point.ioa);
             int phase=4;
-            if(point.ioa>=1&&point.ioa<=100000&&point.quality==0&&point.timestamp.kind==PowerComm::Iec104::TimestampKind::None) {
-                const int channel=(point.ioa-1)/1250,offset=(point.ioa-1)%1250,index=offset*80+channel;
-                if(offset<1249&&point.typeId==1)phase=point.value.toBool()==(index%2!=0)?1:0;
-                else if(offset==1249&&point.typeId==13){const double delta=point.value.toDouble()-10-channel;if(delta>=0&&delta<=3&&delta==int(delta))phase=int(delta);}
+            if(point.ioa>=1&&point.ioa<=totalPoints&&point.quality==0&&point.timestamp.kind==PowerComm::Iec104::TimestampKind::None) {
+                const int channel=(point.ioa-1)/pointsPerChannel,offset=(point.ioa-1)%pointsPerChannel,index=offset*80+channel;
+                if(offset<pointsPerChannel-1&&point.typeId==1)phase=point.value.toBool()==(index%2!=0)?1:0;
+                else if(offset==pointsPerChannel-1&&point.typeId==13){const double delta=point.value.toDouble()-10-channel;if(delta>=0&&delta<=3&&delta==int(delta))phase=int(delta);}
             }
             if(phase==4)++invalidProfile;
-            if(point.ioa>=1&&point.ioa<=100000) {
+            if(point.ioa>=1&&point.ioa<=totalPoints) {
                 auto it=latestPhase.find(point.ioa);if(it!=latestPhase.end())--phases[*it];
                 latestPhase.insert(point.ioa,phase);++phases[phase];
             }
@@ -109,7 +114,7 @@ int main(int argc, char **argv)
         if(!error)++giComplete;
         lastInterrogationPoints=error?0:interrogationPoints.size();
         const auto connection=connections;
-        if(capacityProfile&&lastInterrogationPoints<100000)QTimer::singleShot(5000,&app,[&,connection]{
+        if(capacityProfile&&lastInterrogationPoints<totalPoints)QTimer::singleShot(5000,&app,[&,connection]{
             if(client.isConnected()&&connections==connection){interrogationPoints.clear();client.sendGeneralInterrogation();}
         });
     });
@@ -135,7 +140,8 @@ int main(int argc, char **argv)
             {"connections", QString::number(connections)}, {"samplesReceived", QString::number(received)},
             {"samplesWritten", QString::number(written)}, {"samplesDropped", QString::number(dropped)},
             {"generalInterrogationsCompleted", QString::number(giComplete)}, {"lastSample", last}, {"lastError", lastError}};
-        if(capacityProfile)status["capacityProfile"]=QJsonObject{{"unique",latestPhase.size()},
+        if(capacityProfile)status["capacityProfile"]=QJsonObject{{"pointsPerChannel",pointsPerChannel},
+            {"totalPoints",totalPoints},{"unique",latestPhase.size()},
             {"lastGiUnique",lastInterrogationPoints},
             {"initial",phases[0]},{"changed",phases[1]},{"earlyAnalog",phases[2]},
             {"finalAnalog",phases[3]},{"invalidLatest",phases[4]},{"invalidReceived",QString::number(invalidProfile)}};

@@ -243,6 +243,8 @@ def run(args):
             raise RuntimeError("Auxiliary mixed evidence already exists; use a new output path")
     if args.mysql_capacity_profile and not (args.auxiliary_rtdb_points or args.auxiliary_mixed or args.partition_history):
         raise RuntimeError("The diagnostic capacity profile requires an explicit auxiliary or partition-history scene")
+    if (args.forward_80 or args.forward_80_output or args.partition_output) and not args.partition_history:
+        raise RuntimeError("The forward80/output scene requires --partition-history")
     validate_product_overrides()
     cleanup_evidence = os.environ.get("POWERCOMM_TEST_CLEANUP_EVIDENCE")
     if cleanup_evidence is not None:
@@ -392,6 +394,12 @@ def run(args):
                            POWERCOMMSCADA_SCOPE_COMMIT_EVIDENCE=str(destination))
             if args.control:
                 env["POWERCOMMSCADA_CONTROL_SIMULATION"] = "1"
+            if args.forward_80 or args.forward_80_output:
+                env["POWERCOMMSCADA_FORWARD_80"] = "1"
+            if args.partition_output or args.forward_80_output:
+                env["POWERCOMMSCADA_PARTITION_OUTPUT"] = "1"
+            if args.forward_80_output:
+                env["POWERCOMMSCADA_FORWARD_80_OUTPUT"] = "1"
             if args.forwarding:
                 env["POWERCOMMSCADA_LOOP_FORWARDING"] = "1"
                 env["POWERCOMMSCADA_LOOP_EVENTS"] = "1"
@@ -507,6 +515,9 @@ def create_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--partition-history", action="store_true", help="Normal 80-file import, default history, 100000-point publication and persisted history")
+    parser.add_argument("--forward-80", action="store_true", help="Run the forward 80-channel, 60000-point acquisition scene; requires --partition-history")
+    parser.add_argument("--forward-80-output", action="store_true", help="Also verify one 60000-point IEC104 output and a loopback receiver; implies --forward-80 and --partition-output")
+    parser.add_argument("--partition-output", action="store_true", help="Configure and verify one real IEC104 output for the partition scene")
     parser.add_argument("--partition-browser", action="store_true", help="100000-point production browser publication and runtime queries")
     parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")

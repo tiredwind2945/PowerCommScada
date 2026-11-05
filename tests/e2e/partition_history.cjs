@@ -11,8 +11,13 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  assert.ok(process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith('powercommscada_loop_'));assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION,'1');
  const directory=path.resolve(process.env.POWERCOMMSCADA_PARTITION_HISTORY_EVIDENCE||'.build/partition-history-20261103/e2e');fs.mkdirSync(directory,{recursive:true});
  const joint=process.env.POWERCOMMSCADA_PARTITION_JOINT==='1';const enduranceSeconds=Number(process.env.POWERCOMMSCADA_PARTITION_SECONDS||0);assert.ok([0,120,7200].includes(enduranceSeconds));
-  const forward80=process.env.POWERCOMMSCADA_FORWARD_80==='1',pointCount=forward80?60000:100000,rowsPerSource=pointCount/80,scheme=forward80?'forward':'central';
-  const expectedLivePoints=joint?99920:pointCount;const outputEnabled=process.env.POWERCOMMSCADA_PARTITION_OUTPUT==='1';assert.ok(!forward80||(!joint&&!outputEnabled));let outputPort,receiverDir;
+  const forward80=process.env.POWERCOMMSCADA_FORWARD_80==='1',forward80Output=process.env.POWERCOMMSCADA_FORWARD_80_OUTPUT==='1',pointCount=forward80?60000:100000,rowsPerSource=pointCount/80,scheme=forward80?'forward':'central';
+  // The forwarding business is realtime only; even an explicit saved switch is
+  // normalized off. The central 100000-point scene retains its history checks.
+  const historyEnabled=!forward80;
+  const expectedLivePoints=joint?99920:pointCount;const outputEnabled=process.env.POWERCOMMSCADA_PARTITION_OUTPUT==='1';assert.ok(!joint||!forward80Output);assert.ok(!forward80Output||outputEnabled,'forward80-output requires the partition output flag');
+  const outputPoints=pointCount,outputSinglePoints=pointCount-80,outputAnalogPoints=80;
+  let outputPort,receiverDir;
  const receiverStatus=()=>{try{return JSON.parse(fs.readFileSync(path.join(receiverDir,'status.json'),'utf8'));}catch{return null;}};
  let fixture,info,browser,page,receiver,progressTimer,fixtureErrors='';const sockets=new Set(),evidence={complete:false};
  const save=()=>fs.writeFileSync(path.join(directory,'result.json'),JSON.stringify(evidence,null,2));
@@ -39,8 +44,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
      for(let i=0;i<rowsPerSource;i++){const index=i*80+channel,analog=i===rowsPerSource-1;csv+=`source-${i},point-${String(index).padStart(6,'0')},${analog?'analog':'single_point'},${i+1},${analog?13:joint&&i===0?30:1},${analog?'kV':''}\n`;}
     return {channelId:`source-${channel}`,name:`装置${channel}`,vendor:'隔离模拟',protocolId:'iec104',nodeId:'loop-node',remoteAddress:'127.0.0.1',port,commonAddress:1,stationTimeZone:'UTC',equipmentCode:`device-${channel}`,equipmentName:`测控${channel}`,category:'general',stationCode:`station-${channel<40?1:2}`,stationName:`${channel<40?1:2}号站`,files:[{fileId:`file-${channel}`,name:`device-${channel}.csv`,format:'csv',contentBase64:Buffer.from(csv).toString('base64'),sha256:createHash('sha256').update(csv).digest('hex'),sheetName:'',headerRow:1,mapping:{},defaults:{}}]};
   });
-   if(forward80)assert.equal(state.setup.historyRecordingEnabled,false,'new forward setup defaults to no history');
-   await api('/api/v1/engineering/setup?projectId='+projectId,{schemaVersion:'1',projectId,revisionId,operationId:'history-save',expectedSetupRowVersion:state.setupRowVersion,expectedRevisionRowVersion:state.revisionRowVersion,setup:{schemaVersion:1,projectId,scheme,...(forward80?{historyRecordingEnabled:true}:{}),sources,drawings:[],resolutions:{}}});
+   if(forward80)assert.notEqual(state.setup.historyRecordingEnabled,true,'new forward setup defaults to no history');
+   await api('/api/v1/engineering/setup?projectId='+projectId,{schemaVersion:'1',projectId,revisionId,operationId:'history-save',expectedSetupRowVersion:state.setupRowVersion,expectedRevisionRowVersion:state.revisionRowVersion,setup:{schemaVersion:1,projectId,scheme,...(forward80?{historyRecordingEnabled:false}:{}),sources,drawings:[],resolutions:{}}});
    evidence.scope={scheme,pointCount,channels:80};console.log('PASS saved 80 CSV originals',pointCount);
   await page.goto(origin+'/engineering');
   await page.getByRole('button',{name:'开始分批检查',exact:true}).click();await page.getByText('104输入检查已结束，请核对问题列表。',{exact:true}).waitFor({timeout:600000});
@@ -76,10 +81,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   if(outputEnabled) {
     outputPort=await port();
     const destination={destinationId:'central-output',name:'十万点统一104出口',nodeId:'loop-node',enabled:true,protocol:'iec104Server',qualityLossPolicy:'allowWithDiagnostic',sendPolicy:{mode:'onChange',deadband:0,intervalMs:1000,durable:false},iec104Server:{listenAddress:'127.0.0.1',port:outputPort,commonAddress:1,maximumConnections:4,independentSessions:true,interrogationEnabled:true,clockSynchronizationEnabled:false,stationTimeZone:'UTC'}};
+    const singleFirst=joint?2:1,singleLast=rowsPerSource-1,analogIoa=rowsPerSource;
     const iec104Ranges=sources.flatMap((source,channel)=>[
-      {rangeId:`single-${channel}`,destinationId:'central-output',sourceChannelId:source.channelId,sourceTypeId:1,firstInputIoa:joint?2:1,lastInputIoa:1249,firstOutputIoa:channel*1250+(joint?2:1),outputTypeId:1,enabled:true},
-      {rangeId:`analog-${channel}`,destinationId:'central-output',sourceChannelId:source.channelId,sourceTypeId:13,firstInputIoa:1250,lastInputIoa:1250,firstOutputIoa:channel*1250+1250,outputTypeId:13,enabled:true}]);
-    if(joint)for(let channel=0;channel<80;channel++)iec104Ranges.push({rangeId:`soe-${channel}`,destinationId:'central-output',sourceChannelId:`source-${channel}`,sourceTypeId:30,firstInputIoa:1,lastInputIoa:1,firstOutputIoa:channel*1250+1,outputTypeId:1,enabled:true});
+      {rangeId:`single-${channel}`,destinationId:'central-output',sourceChannelId:source.channelId,sourceTypeId:1,firstInputIoa:singleFirst,lastInputIoa:singleLast,firstOutputIoa:channel*rowsPerSource+singleFirst,outputTypeId:1,enabled:true},
+      {rangeId:`analog-${channel}`,destinationId:'central-output',sourceChannelId:source.channelId,sourceTypeId:13,firstInputIoa:analogIoa,lastInputIoa:analogIoa,firstOutputIoa:channel*rowsPerSource+analogIoa,outputTypeId:13,enabled:true}]);
+    if(joint)for(let channel=0;channel<80;channel++)iec104Ranges.push({rangeId:`soe-${channel}`,destinationId:'central-output',sourceChannelId:`source-${channel}`,sourceTypeId:30,firstInputIoa:1,lastInputIoa:1,firstOutputIoa:channel*rowsPerSource+1,outputTypeId:1,enabled:true});
     const began=Date.now();evidence.forwardingReceipt=await api('/api/v1/forwarding/draft',{schemaVersion:1,projectId,revisionId,operationId:'partition-output',expectedRevisionRowVersion:state.revisionRowVersion,expectedConfigurationRowVersion:'0',configuration:{schemaVersion:2,projectId,destinations:[destination],mappings:[],iec104Ranges}},'PUT');
     evidence.forwardingSaveMs=Date.now()-began;save();console.log('PASS saved',iec104Ranges.length,'bounded IEC104 ranges',evidence.forwardingSaveMs);
   }
@@ -102,9 +108,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   console.log('PASS default-history publication and snapshot exclusion',evidence.readyMs);save();
   if(outputEnabled) {
     receiverDir=path.join(directory,'receiver');fs.mkdirSync(receiverDir,{recursive:true});
-    receiver=spawn(path.resolve(path.dirname(process.argv[2]),'../simulators/powercomm-104-receiver'),['--port',String(outputPort),'--state-dir',receiverDir,'--verify-partition-history'],{stdio:['ignore','ignore','pipe']});receiver.stderr.on('data',()=>{});
-    evidence.outputGi=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.unique===100000&&s.capacityProfile.lastGiUnique===100000&&s.capacityProfile.initial===100000&&Number(s.generalInterrogationsCompleted)>0?s:false;},'unified IEC104 100000 point GI',180000);
-    assert.equal(evidence.outputGi.capacityProfile.invalidLatest,0);save();console.log('PASS independent receiver all 100000 GI values and qualities');
+    receiver=spawn(path.resolve(path.dirname(process.argv[2]),'../simulators/powercomm-104-receiver'),['--port',String(outputPort),'--state-dir',receiverDir,'--points-per-channel',String(rowsPerSource),'--verify-partition-history'],{stdio:['ignore','ignore','pipe']});receiver.stderr.on('data',()=>{});
+    evidence.outputGi=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.unique===outputPoints&&s.capacityProfile.lastGiUnique===outputPoints&&s.capacityProfile.initial===outputPoints&&Number(s.generalInterrogationsCompleted)>0?s:false;},`unified IEC104 ${outputPoints} point GI`,180000);
+    assert.equal(evidence.outputGi.capacityProfile.invalidLatest,0);save();console.log(`PASS independent receiver all ${outputPoints} GI values and qualities`);
   }
   const catalog=async name=>api('/api/v1/runtime/catalog/points?'+new URLSearchParams({projectId,purpose:'realtime',q:name,limit:'100'}),null,'GET');
   // Read the generated stable IDs from the authorized catalog, never invent IDs.
@@ -112,22 +118,41 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const changeStart=Date.now();
   evidence.sourceSubmissions={completed:0,queueFullRetries:0};
    for(let first=0;first<pointCount;first+=200){const r=await control('partition-history-update',{first,count:200,step:1});assert.equal(r.completed,200);evidence.sourceSubmissions.completed+=r.completed;evidence.sourceSubmissions.queueFullRetries+=r.queueFullRetries;await delay(100);}
-  inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.ok&&v.points===expectedLivePoints?v:false;},'all 100000 original changes persisted',300000);
-  assert.equal(inventory.rows,expectedLivePoints);evidence.historyMs=Date.now()-changeStart;evidence.firstHistory=inventory;
-  inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.checked,expectedLivePoints);assert.equal(inventory.invalid,0);evidence.verifiedHistory=inventory;save();
-  console.log('PASS all realtime history points individually decoded and checked',expectedLivePoints,evidence.historyMs);
-  if(outputEnabled) {evidence.outputChanges=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===100000?s:false;},'all output changes',120000);save();}
-  // A fresh equal-valued state and an analog change before 60s do not create rows.
-   const baseline=Date.now();await control('partition-history-update',{first:pointCount-80,count:80,step:2});
-  evidence.repeatSoeSubmission=await control('partition-history-update',{first:0,count:80,step:1});assert.equal(evidence.repeatSoeSubmission.completed,80);save();await delay(2000);
-  inventory=await control('partition-history-inventory');assert.equal(inventory.rows,expectedLivePoints);evidence.policySkipped=true;save();
-  await delay(Math.max(0,61000-(Date.now()-baseline)));
-   await control('partition-history-update',{first:pointCount-80,count:80,step:3});
-  inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.rows===expectedLivePoints+80?v:false;},'60s new-observation analog history',30000);
-  const history=await api('/api/v1/history/points?'+new URLSearchParams({projectId,pointId:tailId,fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');
-  assert.equal(history.samples.length,2);assert.deepEqual(history.samples.map(s=>s.point.value.value),[90,92]);assert.ok(history.samples.every(s=>s.point.sourceTime===null));evidence.tailHistory=history;evidence.periodicHistory=inventory;
-  evidence.tailRealtime=await api('/api/v1/realtime/points/latest?'+new URLSearchParams({projectId,nodeId:'loop-node',pointId:tailId}),null,'GET');
-  assert.equal(evidence.tailRealtime.point.value.value,92);assert.equal(evidence.tailRealtime.point.sourceTime,null);
+  if(historyEnabled) {
+    inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.ok&&v.points===expectedLivePoints?v:false;},'all 100000 original changes persisted',300000);
+    assert.equal(inventory.rows,expectedLivePoints);evidence.historyMs=Date.now()-changeStart;evidence.firstHistory=inventory;
+    inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.checked,expectedLivePoints);assert.equal(inventory.invalid,0);evidence.verifiedHistory=inventory;save();
+    console.log('PASS all realtime history points individually decoded and checked',expectedLivePoints,evidence.historyMs);
+    if(outputEnabled) {evidence.outputChanges=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===outputPoints?s:false;},'all output changes',120000);save();}
+    // A fresh equal-valued state and an analog change before 60s do not create rows.
+    const baseline=Date.now();await control('partition-history-update',{first:pointCount-80,count:80,step:2});
+    evidence.repeatSoeSubmission=await control('partition-history-update',{first:0,count:80,step:1});assert.equal(evidence.repeatSoeSubmission.completed,80);save();await delay(2000);
+    inventory=await control('partition-history-inventory');assert.equal(inventory.rows,expectedLivePoints);evidence.policySkipped=true;save();
+    await delay(Math.max(0,61000-(Date.now()-baseline)));
+    await control('partition-history-update',{first:pointCount-80,count:80,step:3});
+    inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.rows===expectedLivePoints+80?v:false;},'60s new-observation analog history',30000);
+    const history=await api('/api/v1/history/points?'+new URLSearchParams({projectId,pointId:tailId,fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');
+    assert.equal(history.samples.length,2);assert.deepEqual(history.samples.map(s=>s.point.value.value),[90,92]);assert.ok(history.samples.every(s=>s.point.sourceTime===null));evidence.tailHistory=history;evidence.periodicHistory=inventory;
+    evidence.tailRealtime=await api('/api/v1/realtime/points/latest?'+new URLSearchParams({projectId,nodeId:'loop-node',pointId:tailId}),null,'GET');
+    assert.equal(evidence.tailRealtime.point.value.value,92);assert.equal(evidence.tailRealtime.point.sourceTime,null);
+  } else {
+    // Forwarding is realtime only: 60000 changes must not create any history row.
+    inventory=await control('partition-history-inventory');
+    assert.equal(inventory.rows,0,'forward changes must not write realtime history');
+    assert.equal(inventory.points??0,0,'forward changes must not write history points');
+    evidence.noHistoryDuringChanges=inventory;
+    if(outputEnabled) {
+      evidence.outputChanges=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===outputPoints?s:false;},'all output changes',120000);
+      await control('partition-history-update',{first:pointCount-80,count:80,step:3});
+      evidence.outputFinal=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===outputSinglePoints&&s.capacityProfile.finalAnalog===outputAnalogPoints?s:false;},'final analog output values',30000);
+    } else {
+      await control('partition-history-update',{first:pointCount-80,count:80,step:3});
+    }
+    evidence.noHistoryAfterChanges=await control('partition-history-inventory');
+    assert.equal(evidence.noHistoryAfterChanges.rows,0,'forward snapshots and changes must not write history');
+    evidence.tailRealtime=await until(async()=>{const r=await api('/api/v1/realtime/points/latest?'+new URLSearchParams({projectId,nodeId:'loop-node',pointId:tailId}),null,'GET');return r.point?.value?.value===92?r:false;},'forward tail realtime value',30000);
+    assert.equal(evidence.tailRealtime.point.sourceTime,null);
+  }
   if(joint) {
     const samplePoint=evidence.alarmPoints[0].pointId;
     evidence.soeQuery=await until(async()=>{const result=await api('/api/v1/history/events?'+new URLSearchParams({projectId,pointId:samplePoint,fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');return result.samples.length?result:false;},'queryable SOE history');
@@ -137,7 +162,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
 
   }
   evidence.health=await api('/api/v1/health',null,'GET');save();
-  if(outputEnabled) {evidence.outputFinal=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===99920&&s.capacityProfile.finalAnalog===80?s:false;},'final analog output values',30000);save();}
+  if(outputEnabled&&historyEnabled) {evidence.outputFinal=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===outputSinglePoints&&s.capacityProfile.finalAnalog===outputAnalogPoints?s:false;},'final analog output values',30000);save();}
   if(joint){
     evidence.initialSoeDurable=await until(async()=>{const s=await control('partition-joint-inventory');evidence.initialSoeCheck=s;save();return s.ok&&s.events===160&&s.eventHistoryLag===0?s:false;},'all 160 initial and repeat SOE observations durable',60000);save();
   }
@@ -171,11 +196,17 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert.equal(evidence.restartReceipt.operationReceipt,true);assert.equal(evidence.restartReceipt.queriedOperationId,restartOperation);assert.equal(evidence.restartReceipt.batchId,evidence.batchId);
   evidence.restartedBatch=await until(async()=>{const r=await recoveryRead('/api/v1/publication-batches?'+new URLSearchParams({projectId,batchId:evidence.batchId}));return r&&r.runtimeReady?r:false;},'original batch ready after both process restarts',180000);
   assert.deepEqual(evidence.restartedBatch.nodes.map(n=>n.taskRowVersion),original.nodes.map(n=>n.taskRowVersion));
-  inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.rows,expectedLivePoints+80);assert.equal(inventory.invalid,0);evidence.restartHistory=inventory;
-  if(outputEnabled) {evidence.outputRestart=await until(()=>{const s=receiverStatus();return s?.connected&&Number(s.connections)>=2&&Number(s.generalInterrogationsCompleted)>=2&&s.capacityProfile.lastGiUnique===100000&&s.capacityProfile.changed===99920&&s.capacityProfile.finalAnalog===80?s:false;},'receiver reconnection and full GI',180000);save();}
+  if(historyEnabled) {
+    inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.rows,expectedLivePoints+80);assert.equal(inventory.invalid,0);evidence.restartHistory=inventory;
+  } else {
+    inventory=await control('partition-history-inventory');
+    assert.equal(inventory.rows,0,'restart must not manufacture forward history');
+    evidence.restartNoHistory=inventory;
+  }
+  if(outputEnabled) {evidence.outputRestart=await until(()=>{const s=receiverStatus();return s?.connected&&Number(s.connections)>=2&&Number(s.generalInterrogationsCompleted)>=2&&s.capacityProfile.lastGiUnique===outputPoints&&s.capacityProfile.changed===outputSinglePoints&&s.capacityProfile.finalAnalog===outputAnalogPoints?s:false;},'receiver reconnection and full GI',180000);save();}
   if(joint)await require('./partition_joint.cjs')({seconds:enduranceSeconds,control,until,evidence,save,receiverStatus,
     stopReceiver:async()=>{receiver.kill('SIGTERM');await exit(receiver);},
-    startReceiver:async()=>{fs.rmSync(path.join(receiverDir,'status.json'),{force:true});receiver=spawn(path.resolve(path.dirname(process.argv[2]),'../simulators/powercomm-104-receiver'),['--port',String(outputPort),'--state-dir',receiverDir,'--verify-partition-history'],{stdio:['ignore','ignore','pipe']});receiver.stderr.on('data',()=>{});},
+    startReceiver:async()=>{fs.rmSync(path.join(receiverDir,'status.json'),{force:true});receiver=spawn(path.resolve(path.dirname(process.argv[2]),'../simulators/powercomm-104-receiver'),['--port',String(outputPort),'--state-dir',receiverDir,'--points-per-channel',String(rowsPerSource),'--verify-partition-history'],{stdio:['ignore','ignore','pipe']});receiver.stderr.on('data',()=>{});},
     readiness:async()=>recoveryRead('/api/v1/publication-batches?'+new URLSearchParams({projectId,batchId:evidence.batchId})),
     recover:async label=>{
       await until(async()=>{try{return(await fetch(`http://127.0.0.1:${info.httpPort}/api/v1/health`,{signal:AbortSignal.timeout(1000)})).ok;}catch{return false;}},'joint center health',180000);
@@ -209,7 +240,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
      evidence.runtimeText=await page.locator('.pc-data-app').innerText();assert.ok(evidence.runtimeText.includes('92'));evidence.boundedPaging=true;
      await page.screenshot({path:path.join(directory,'runtime.png'),fullPage:true});
    }
-   evidence.errors=errors;assert.deepEqual(errors,[]);evidence.complete=true;save();console.log('PASS normal import, policies, publication, history selection and restart',pointCount);
+   evidence.errors=errors;evidence.historyMode=historyEnabled?'enabled':'disabled';assert.deepEqual(errors,[]);evidence.complete=true;save();console.log('PASS normal import, policies, publication, history treatment and restart',pointCount,evidence.historyMode);
  }catch(e){evidence.failure=String(e.stack);save();if(info&&joint){for(const action of ['partition-joint-status','partition-joint-inventory','event-status']){try{(evidence.failureDiagnostics??={})[action]=await control(action);}catch{} }try{evidence.failureHealth=await(await fetch(`http://127.0.0.1:${info.httpPort}/api/v1/health`,{signal:AbortSignal.timeout(3000)})).json();}catch{}save();}if(page)evidence.pageText=await page.locator('body').textContent().catch(()=> '');save();if(page)await page.screenshot({path:path.join(directory,'failure.png'),fullPage:true}).catch(()=>{});if(info)for(const k of ['scadaLog','forwardLog'])if(info[k]&&fs.existsSync(info[k]))fs.copyFileSync(info[k],path.join(directory,k+'.log'));console.error(fixtureErrors);throw e;}
  finally{clearInterval(progressTimer);if(info)for(const k of ['scadaLog','forwardLog'])if(info[k]&&fs.existsSync(info[k]))fs.copyFileSync(info[k],path.join(directory,k+'.log'));receiver?.kill('SIGTERM');await exit(receiver);await browser?.close();if(info)await control('quit').catch(()=>{});try{await exit(fixture);}finally{for(const s of sockets)s.destroy();await new Promise(r=>proxy.close(r));}}
 })().catch(e=>{console.error(e);process.exitCode=1;});
