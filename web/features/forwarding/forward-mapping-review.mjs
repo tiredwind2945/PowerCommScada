@@ -20,7 +20,7 @@ export async function readMappingReview(context, revisionRowVersion, signal, fet
     const page = await client.sources({afterPointId: cursor, limit: 128}, signal);
     if (page.revisionRowVersion !== revisionRowVersion) throw configurationIssue('读取期间配置已变化，请重新检查。');
     points.push(...page.points);
-    if (points.length > 2048) throw configurationIssue('完整映射核对超过 2048 点上限。');
+    if (points.length > 40000) throw configurationIssue('完整映射核对超过 40000 点上限。');
     cursor = page.nextAfterPointId;
   } while (cursor);
   let published=null,comparisonAvailable=true;

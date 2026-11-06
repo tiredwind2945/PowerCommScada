@@ -30,11 +30,14 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
 {
     using namespace PowerComm::App;
     if(source.forwardingConfigurationJson.isEmpty())return {};
-    if(source.forwardingConfigurationJson.size()>2*1024*1024)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+    if(source.forwardingConfigurationJson.size()>64*1024*1024)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
     const auto document=QJsonDocument::fromJson(source.forwardingConfigurationJson);
     if(!document.isObject())return QStringLiteral("MODEL_FORWARDING_INVALID");
     const auto config=document.object();
-    if(config.size()!=4||config.value("schemaVersion")!=QJsonValue(1)||config.value("projectId").toString()!=source.projectId
+    const auto schema=config.value("schemaVersion").toInt();
+    if((schema!=1&&schema!=2)||(schema==2?config.size()!=5:config.size()!=4)
+        ||schema==2&&!config.value("iec104Ranges").isArray()
+        ||config.value("projectId").toString()!=source.projectId
         ||!config.value("destinations").isArray()||!config.value("mappings").isArray())return QStringLiteral("MODEL_FORWARDING_INVALID");
     const auto destinations=config.value("destinations").toArray();
     auto mappings=config.value("mappings").toArray();
@@ -43,7 +46,10 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             {"sourcePointId",point.pointId},{"sourceKind","acquired"},{"enabled",output.enabled},
             {"operation","direct"},{"scale",1.0},{"offset",0.0},
             {"iec104Address",QJsonObject{{"ioa",int(output.ioa)},{"typeId",int(output.typeId)}}}});
-    if(destinations.size()>100||mappings.size()>4096)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+    // Keep in step with project::MaximumForwardingMappings and the per-target
+    // budget. The forward integration module intentionally stays independent of
+    // the project layer, so the numeric budgets are mirrored here.
+    if(destinations.size()>100||mappings.size()>100000)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
     QHash<QString,QJsonObject> calculationDefinitions;
     if(!source.calculationJson.isEmpty()){
         if(source.calculationJson.size()>2*1024*1024)return QStringLiteral("MODEL_CALCULATION_INVALID");
@@ -113,7 +119,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         for(const auto &entry:mappings){
             if(!entry.isObject())return QStringLiteral("MODEL_FORWARDING_INVALID");const auto mapping=entry.toObject();
             if(mapping.value("destinationId").toString()!=id||!mapping.value("enabled").toBool())continue;
-            if(++count>2048)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+            if(++count>40000)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
             const auto mappingId=mapping.value("mappingId").toString(),sourceId=mapping.value("sourcePointId").toString();
             if(mappingId.isEmpty()||mappingIds.contains(mappingId))return QStringLiteral("MODEL_FORWARDING_INVALID");mappingIds.insert(mappingId);
             const auto *point=points.value(sourceId,nullptr);if(!point)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
@@ -189,7 +195,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         if(!count)return QStringLiteral("MODEL_FORWARD_DESTINATION_HAS_NO_ENABLED_MAPPINGS");
         model->channels.append(channel);
         if(ev)evChannels.append(QJsonObject{{"channelId",nativeId},{"profile","ev8000.point.v1"},{"stationId",settings.value("stationId")},{"timestampZone",settings.value("timestampZone")},{"missingSourceTime",settings.value("missingSourceTime")},{"mappings",evMappings}});
-        if(model->channels.size()>256||model->points.size()>4096||model->bindings.size()>8192)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+        if(model->channels.size()>256||model->points.size()>200000||model->bindings.size()>400000)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
     }
     if(!externalRoutes.isEmpty()){
         QJsonArray routes;auto keys=externalRoutes.keys();std::sort(keys.begin(),keys.end());int outputs=0;

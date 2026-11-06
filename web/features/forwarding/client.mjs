@@ -5,7 +5,9 @@ const exact = (value, fields) => value && typeof value === 'object' && !Array.is
 const fail = message => { throw new ScadaApiError(502, message); };
 
 export function createForwardingClient(context, fetcher = globalThis.fetch) {
-  const request = createScadaRequester(fetcher);
+  // Large quick-generation drafts page the full source set and may save a
+  // tens-of-megabytes configuration; per-request timeouts need the same headroom.
+  const request = createScadaRequester(fetcher, {timeoutMs: 240000});
   const query = fields => new URLSearchParams({projectId: context.projectId, ...fields}).toString();
   const scope = draft => {
     if (!validId(context.projectId) || draft && !validId(context.revisionId)) throw new ScadaApiError(400, '先选择有效工程与草稿修订。');

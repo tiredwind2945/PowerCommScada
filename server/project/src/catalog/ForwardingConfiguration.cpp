@@ -110,7 +110,7 @@ QByteArray encodeForwardingConfiguration(const ForwardingConfiguration&c)
 
 bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguration*out,QString*error)
 {
-    if(!out||payload.size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过2MiB或输出无效"));
+    if(!out||payload.size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过容量上限或输出无效"));
     QJsonParseError parse;auto doc=QJsonDocument::fromJson(payload.toByteArray(),&parse);if(parse.error!=QJsonParseError::NoError||!doc.isObject())return fail(error,QStringLiteral("转发配置JSON无效"));
     const auto o=doc.object();ForwardingConfiguration c;
     QStringList rootFields{"schemaVersion","projectId","destinations","mappings","iec104Ranges"};
@@ -204,12 +204,12 @@ bool validateForwardingConfiguration(const ForwardingConfiguration&c,QString*err
         if((m.sourceKind!=u"acquired"&&m.sourceKind!=u"calculated")||!isForwardingIdentifier(m.mappingId)||mappingIds.contains(m.mappingId)||!isForwardingIdentifier(m.sourcePointId)||!d||(!statusType(m.expectedPointType)&&m.expectedPointType!=LogicalPointType::Analog)||forwardingOperationName(m.operation).isEmpty()||!std::isfinite(m.scale)||!std::isfinite(m.offset)
            ||(m.operation==ForwardingOperation::BoolInvert&&m.expectedPointType!=LogicalPointType::SinglePoint)||(m.operation==ForwardingOperation::ScaleOffset&&m.expectedPointType!=LogicalPointType::Analog)
            ||(m.operation!=ForwardingOperation::ScaleOffset&&(m.scale!=1.0||m.offset!=0.0))||!validateAddress(m,*d,error))return fail(error,QStringLiteral("映射身份、类型、参数或协议地址无效"));
-        mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过2048行"));
+        mappingIds.insert(m.mappingId);if(++counts[m.destinationId]>MaximumForwardingMappingsPerDestination)return fail(error,QStringLiteral("单去向映射超过容量上限"));
         QString address=m.destinationId+QLatin1Char('/');if(m.iec104Address)address+=QStringLiteral("iec/%1").arg(m.iec104Address->ioa);else if(m.udpAddress)address+=(m.udpAddress->monitorIndex?QStringLiteral("udp/monitor/%1").arg(*m.udpAddress->monitorIndex):QStringLiteral("udp/key/%1").arg(m.udpAddress->key));else{const auto&a=*m.modbusAddress;for(quint32 offset=a.offset;offset<quint32(a.offset)+a.registerCount;++offset){const auto key=address+QStringLiteral("mb/%1/%2/%3").arg(a.unitId).arg(int(a.table)).arg(offset);if(registers.contains(key))return fail(error,QStringLiteral("Modbus输出寄存器区间重叠"));registers.insert(key);}address.clear();}
         if(!address.isEmpty()){if(addresses.contains(address))return fail(error,QStringLiteral("输出协议地址重复"));addresses.insert(address);}
     }
     if(!validateForwardingIec104Ranges(c,error))return false;
-    if(QJsonDocument(forwardingConfigurationToJson(c)).toJson(QJsonDocument::Compact).size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过2MiB"));return true;
+    if(QJsonDocument(forwardingConfigurationToJson(c)).toJson(QJsonDocument::Compact).size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过容量上限"));return true;
 }
 
 bool validateForwardingConfigurationRecord(const ForwardingConfigurationRecord&r,QString*error)

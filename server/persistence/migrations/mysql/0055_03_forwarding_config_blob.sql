@@ -1,0 +1,1 @@
+ALTER TABLE project_forwarding_configs MODIFY configuration_json LONGBLOB NOT NULL

@@ -174,15 +174,15 @@ void ForwardingRuntimeModelTest::rejectsUnspecifiedAcquisitionEndpointForActiveF
 }
 void ForwardingRuntimeModelTest::allNativeBudgetsIncludeDerivedOutputObjects()
 {
-    auto s=source();auto c=configuration();for(int i=2;i<=4096;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);}auto result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_FORWARDING_LIMIT_EXCEEDED");
-    s.points.removeLast();result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["points"].toArray().size(),4096);
+    auto s=source();auto c=configuration();for(int i=2;i<=40001;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);}auto result=build(s,c);QVERIFY(!result.valid());QCOMPARE(result.diagnosticCode,"MODEL_SOURCE_LIMIT_EXCEEDED");
+    s.points.removeLast();result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["points"].toArray().size(),40001);
 }
 void ForwardingRuntimeModelTest::projectsLargeSingleDestination()
 {
     auto s=source();auto c=configuration();
     for(int i=2;i<=1252;++i){auto p=s.points[0];p.pointId=QStringLiteral("point-%1").arg(i);p.inputs[0].bindingId=QStringLiteral("binding-%1").arg(i);p.inputs[0].ioa=quint32(i);s.points.append(p);auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=p.pointId;m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
     QVERIFY(validateForwardingConfiguration(c));const auto result=build(s,c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));QCOMPARE(model(result)["mappings"].toArray().size(),1252);
-    for(int i=1253;i<=2049;++i){auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=QStringLiteral("point-%1").arg(i);m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
+    for(int i=1253;i<=40001;++i){auto m=c.mappings[0];m.mappingId=QStringLiteral("mapping-%1").arg(i);m.sourcePointId=QStringLiteral("point-%1").arg(i);m.iec104Address->ioa=quint32(i+10);c.mappings.append(m);}
     QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
 }
 QTEST_GUILESS_MAIN(ForwardingRuntimeModelTest)

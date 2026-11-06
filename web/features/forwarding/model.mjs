@@ -69,7 +69,7 @@ export function sourceEligibility(point, nodeId = '') {
 export function validateConfiguration(value) {
   const errors = [];
   if (!exact(value, ['schemaVersion', 'projectId', 'destinations', 'mappings', 'iec104Ranges']) || value.schemaVersion !== 2 || !Array.isArray(value.iec104Ranges) || !validId(value.projectId) || !Array.isArray(value.destinations) || !Array.isArray(value.mappings)) return ['转发配置的结构或工程范围无效。'];
-  if (value.destinations.length > 100 || value.mappings.length > 4096) errors.push('转发目标或映射数量超过当前限制。');
+  if (value.destinations.length > 100 || value.mappings.length > 100000) errors.push('转发目标或映射数量超过当前限制。');
   errors.push(...rangeIssues(value, validId));
   const destinations = new Map(), mappings = new Set(), addresses = new Map(), endpointKeys = new Set();
   for (const destination of value.destinations) {
@@ -106,7 +106,7 @@ export function validateConfiguration(value) {
     if (mappings.has(mapping.mappingId)) errors.push('映射稳定身份重复。');
     mappings.add(mapping.mappingId);
     counts.set(destination.destinationId, (counts.get(destination.destinationId) || 0) + 1);
-    if (counts.get(destination.destinationId) > 2048) errors.push(`${destination.name}：映射超过 2048 个。`);
+    if (counts.get(destination.destinationId) > 40000) errors.push(`${destination.name}：映射超过 40000 个。`);
     if (mapping.operation === 'boolInvert' && mapping.expectedPointType !== 'single_point' || mapping.operation === 'scaleOffset' && mapping.expectedPointType !== 'analog' || mapping.operation !== 'scaleOffset' && (mapping.scale !== 1 || mapping.offset !== 0)) errors.push('转换必须符合源点类型；直接映射与单点取反保持比例 1、偏移 0。');
     const address = mapping[addressKey];
     if (destination.protocol === 'iec104Server') {
@@ -128,6 +128,6 @@ export function validateConfiguration(value) {
       }
     }
   }
-  if (new TextEncoder().encode(JSON.stringify(value)).length > 2 * 1024 * 1024) errors.push('转发配置超过 2 MiB。');
+  if (new TextEncoder().encode(JSON.stringify(value)).length > 64 * 1024 * 1024) errors.push('转发配置超过 64 MiB。');
   return [...new Set(errors)];
 }

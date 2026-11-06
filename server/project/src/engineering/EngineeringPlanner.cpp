@@ -235,7 +235,7 @@ struct Planner {
                 quint32 ordinalValue=0;if(!decimal(ordinal,1000000,&ordinalValue)||!ordinalValue){sourceIdentityIncomplete=true;issue("AUTO_ORDINAL_INVALID",QStringLiteral("数据行的序号不明确，请核对点表范围"),"mapping",channelId,fileId,record.row);return true;}
             }
             ++sequenceIndex;
-            if(++rowCount>MaximumEngineeringRows){inputReadIncomplete=true;issue("ROW_LIMIT",QStringLiteral("本次全部点表超过 2000 行"),"sources",channelId,fileId,record.row);return false;}
+            if(++rowCount>MaximumEngineeringRows){inputReadIncomplete=true;issue("ROW_LIMIT",QStringLiteral("本次全部点表超过 %1 行").arg(MaximumEngineeringRows),"sources",channelId,fileId,record.row);return false;}
             if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
             if(record.cells.size()!=headers.size()) {sourceIdentityIncomplete=true;issue("ROW_WIDTH",QStringLiteral("数据列数与表头不一致"),"mapping",channelId,fileId,record.row);return true;}
             if(!record.errors.isEmpty()) {sourceIdentityIncomplete=true;for(const auto &v:record.errors){const auto e=v.toObject();issue(e.value("code").toString(),e.value("message").toString(),"mapping",channelId,fileId,record.row);}return true;}

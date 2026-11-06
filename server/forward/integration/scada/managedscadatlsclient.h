@@ -109,7 +109,7 @@ private:
         quint64 storeSequence = 0;
         QHash<QString, quint64> sourceGenerations;
     };
-    static constexpr qsizetype MaximumFrameBytes = 12 * 1024 * 1024;
+    static constexpr qsizetype MaximumFrameBytes = 64 * 1024 * 1024;
     bool send(QByteArrayView payload, quint64 partitionTicket = 0);
     void readFrames();
     void parseFrames();

@@ -444,7 +444,7 @@ DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringV
         if(QJsonDocument::fromJson(s.setup.setupJson).object()["generated"].toObject().contains("pointStorage"))
             reject(DbErrorCode::Conflict,"逐点来源基线须使用候选审阅流程","ENGINEERING_EXTERNAL_BASELINE_REQUIRES_STAGING");
         s.channels=m_impl->channels(projectId,revisionId);
-        auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT 2001"),{revisionId.toString()});
+        auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT %1").arg(MaximumEngineeringRows + 1),{revisionId.toString()});
         while(points.next())s.points.append(m_impl->point(points,projectId,revisionId));
         if(s.channels.size()>256||s.points.size()>MaximumEngineeringRows)reject(DbErrorCode::InvalidData,QStringLiteral("当前工程超过自动组态预算，请继续使用详细配置"),QStringLiteral("ENGINEERING_SNAPSHOT_BUDGET"));
         s.directory=m_impl->directory(projectId,revisionId);

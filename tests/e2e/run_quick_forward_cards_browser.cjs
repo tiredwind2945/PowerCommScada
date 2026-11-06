@@ -48,10 +48,8 @@ function App(){const [pending,setPending]=useState(false),[committed,setCommitte
   const firstForwardingText = await firstForwarding.innerText();
   assert.ok(firstForwardingText.indexOf('转发映射') >= 0 && firstForwardingText.indexOf('转发映射') < firstForwardingText.indexOf('转发目标'), 'mapping summary is above the target connection');
   await firstForwarding.getByText('尚未生成采集点').waitFor();
-  const advancedBatch = page.locator('.ps-advanced-batch');
-  assert.equal(await advancedBatch.getAttribute('open'), null, 'advanced batch section is collapsed for a small project');
-  await advancedBatch.locator('summary').click();
-  assert.notEqual(await advancedBatch.getAttribute('open'), null, 'advanced batch section can be opened explicitly');
+  assert.equal(await page.locator('.ps-advanced-batch').count(),0,'advanced batch section is removed from acquisition/forwarding');
+  assert.equal(await page.getByRole('button',{name:/调整映射/}).count(),0,'detailed mapping editor entry is removed');
   assert.equal(await page.getByText(/批量采集|批量导入/).count(),0,'batch import entry is removed');
   await page.getByRole('button',{name:'＋ 添加采集通道'}).click();
   assert.equal(await page.getByRole('region',{name:/采集来源/}).count(),2,'plus adds an acquisition card');

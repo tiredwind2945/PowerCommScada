@@ -24,9 +24,16 @@ test('one-click mapping refuses incomplete or duplicate point-table order and ne
     await assert.rejects(generateQuickForwarding(context,settings,candidates,()=>f.client));assert.equal(f.saved.length,0);
   }
   globalThis.sessionStorage=storage();const f=fixture(2);f.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});
-  await assert.rejects(generateQuickForwarding(context,settings,[],()=>f.client),/高级配置与核查/);assert.equal(f.saved.length,0);
+  await assert.rejects(generateQuickForwarding(context,settings,[],()=>f.client),/其他转发协议|删除该目标/);assert.equal(f.saved.length,0);
 });
 test('reads all points, writes explicitly confirmed monitor indexes with both version guards',async()=>{globalThis.sessionStorage=storage();const f=fixture();const p=await prepareQuickForwarding(context,()=>f.client);assert.equal(p.points.length,140);await saveQuickForwarding(context,p,settings,p.points.map((_,i)=>i+1000),()=>f.client);const [cfg,cv,rv]=f.saved[0];assert.equal(cv,'0');assert.equal(rv,'3');assert.equal(cfg.destinations[0].udpSender.payloadProfileId,'ev8000.point.v1');assert.equal(cfg.destinations[0].udpSender.stationId,0);assert.equal(cfg.destinations[0].udpSender.missingSourceTime,'sendTime');assert.equal(cfg.mappings[0].udpAddress.monitorIndex,1000);assert.equal(cfg.mappings[1].udpAddress.monitorIndex,1001);assert.equal(cfg.destinations[0].enabled,true);});
+test('quick forwarding supports more than the old 2048-point cap',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(2100);
+  const candidates=Array.from({length:2100},(_,i)=>({pointId:`p${String(i+1).padStart(4,'0')}`}));
+  const result=await generateQuickForwarding(context,settings,candidates,()=>f.client);
+  assert.equal(result.status,'saved');assert.equal(result.count,2100);
+  assert.equal(f.saved[0][0].mappings.length,2100);
+});
 test('protects existing configuration and rejects duplicate indexes',async()=>{globalThis.sessionStorage=storage();const f=fixture(2);f.client.draft=async()=>({configuration:{destinations:[{}],mappings:[]}});assert.equal((await prepareQuickForwarding(context,()=>f.client)).status,'existing');const g=fixture(2),p=await prepareQuickForwarding(context,()=>g.client);await assert.rejects(saveQuickForwarding(context,p,settings,[1,1],()=>g.client),/互不重复/);assert.equal(g.saved.length,0);});
 test('uncertain save remains pending and cannot be repeated',async()=>{globalThis.sessionStorage=storage();const f=fixture(1),p=await prepareQuickForwarding(context,()=>f.client);f.client.save=async()=>{throw Object.assign(Error('timeout'),{status:0});};await assert.rejects(saveQuickForwarding(context,p,settings,[1],()=>f.client),/结果未知/);await assert.rejects(saveQuickForwarding(context,p,settings,[1],()=>f.client),/上次转发保存结果/);});
 test('explicit local simulation generates candidate mappings only for its bound project and node',async()=>{
@@ -164,18 +171,17 @@ test('renaming an existing forwarding target is saved and survives later saves',
   assert.equal(f.saved[2][0].destinations[0].name,'1号接收端');
 });
 
-test('quick save keeps an existing target mapping subset instead of forwarding every point',async()=>{
+test('quick save fills an existing target back to every acquisition point',async()=>{
   globalThis.sessionStorage=storage();const f=fixture(4);
   const candidates=[{pointId:'p0001'},{pointId:'p0002'},{pointId:'p0003'},{pointId:'p0004'}];
   await generateQuickForwarding(context,settings,candidates,()=>f.client);
   const original=structuredClone(f.saved[0][0]),kept=original.destinations[0];
-  // The detailed editor can leave a target with only some points mapped.
+  // Legacy or manually edited drafts may contain a partial mapping set.
   original.mappings=original.mappings.filter(mapping=>['p0001','p0002'].includes(mapping.sourcePointId));
   f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:original});
   const result=await generateQuickForwarding(context,{...settings,destinationId:kept.destinationId,remoteAddress:'192.0.2.9'},candidates,()=>f.client);
-  assert.equal(result.count,2);
-  assert.deepEqual(f.saved[1][0].mappings.map(mapping=>mapping.sourcePointId),['p0001','p0002']);
-  assert.equal(f.saved[1][0].mappings.some(mapping=>['p0003','p0004'].includes(mapping.sourcePointId)),false);
+  assert.equal(result.count,4);
+  assert.deepEqual(f.saved[1][0].mappings.map(mapping=>mapping.sourcePointId).sort(),['p0001','p0002','p0003','p0004']);
 });
 
 test('deleting every forwarding target writes an empty configuration',async()=>{
@@ -191,4 +197,12 @@ test('deleting every forwarding target writes an empty configuration',async()=>{
   assert.equal(revisionRowVersion,'3');
   f.client.draft=async()=>({configuration:{destinations:[],mappings:[]}});
   assert.equal((await clearQuickForwarding(context,()=>f.client)).status,'empty');
+});
+test('clearing a range-only forwarding configuration writes an empty configuration',async()=>{
+  globalThis.sessionStorage=storage();const f=fixture(1);
+  f.client.draft=async()=>({revisionRowVersion:'3',configurationRowVersion:'1',configuration:{destinations:[],mappings:[],iec104Ranges:[{rangeId:'r1'}]}});
+  const result=await clearQuickForwarding(context,()=>f.client);
+  assert.equal(result.status,'cleared');
+  const [cfg]=f.saved[0];
+  assert.deepEqual(cfg,{schemaVersion:2,projectId:'project',destinations:[],mappings:[],iec104Ranges:[]});
 });

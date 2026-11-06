@@ -197,6 +197,13 @@ function canSelectEngineeringView(next) {
 const singlePageEngineering = () => ["forward", "auxiliary"].includes(callbacks.context?.business);
 const singlePageSections = new Set(["overview", "setup", "acquisition", "forwarding", "publication"]);
 function openInlineSection(view) {
+  if (view === "forwarding" && callbacks.context?.business === "forward") {
+    // Acquisition/forwarding business only exposes the quick cards. Runtime
+    // troubleshooting still needs to land on the forwarding region, but there
+    // is no detailed editor to open.
+    dom.querySelector('[aria-label="转发区域"]')?.scrollIntoView({block:"start",behavior:"smooth"});
+    return;
+  }
   const id = view === "acquisition" ? "engineering-point-details" : view === "forwarding" ? "engineering-forward-details" : "engineering-publication-view";
   const element = dom.querySelector(`#${id}`);
   if (view === "acquisition" || view === "forwarding") dom.querySelector('#engineering-advanced-details').open = true;
@@ -214,6 +221,8 @@ function renderEngineeringView() {
   const advanced = dom.querySelector('#engineering-advanced-details');
   if (state.engineering.inlineAdvancedSingle !== single) { advanced.open = !single; state.engineering.inlineAdvancedSingle = single; }
   advanced.hidden = single && !state.engineering.channelRevisionId;
+  const advancedSummary=advanced.querySelector(':scope > summary');
+  if(advancedSummary)advancedSummary.textContent=callbacks.context?.business==='forward'?'状态含义预设':'高级配置与核查';
   dom.querySelector("#engineering-panel").classList.toggle("pc-single-engineering", single);
   dom.querySelector('#engineering-setup-root').hidden = view !== 'setup';
   dom.querySelector('#engineering-layout').hidden = view === 'setup';
@@ -265,10 +274,11 @@ function renderEngineeringView() {
     dom.querySelector('#engineering-layout').hidden = false;
     if (engineeringSidebar) engineeringSidebar.hidden = true;
     for (const id of engineeringViews) dom.querySelector(`#engineering-${id}-view`).hidden = true;
-    dom.querySelector('#engineering-acquisition-view').hidden = !state.engineering.channelRevisionId;
-    dom.querySelector('#engineering-forwarding-view').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
-    dom.querySelector('#engineering-point-details').hidden = !state.engineering.channelRevisionId;
-    dom.querySelector('#engineering-forward-details').hidden = !state.engineering.channelRevisionId || callbacks.context?.business !== 'forward';
+    const forwardQuickOnly=callbacks.context?.business==='forward';
+    dom.querySelector('#engineering-acquisition-view').hidden = !state.engineering.channelRevisionId || forwardQuickOnly;
+    dom.querySelector('#engineering-forwarding-view').hidden = true;
+    dom.querySelector('#engineering-point-details').hidden = !state.engineering.channelRevisionId || forwardQuickOnly;
+    dom.querySelector('#engineering-forward-details').hidden = true;
     const presentation=publicationPresentation(state.engineering.flow,{view:state.engineering.view,showOriginal:state.engineering.showOriginalPublication,showCompleted:state.engineering.showCompletedPublication});
     const showPublication=presentation.visible;
     const focusPublication=callbacks.context?.business==='forward'&&presentation.focused;

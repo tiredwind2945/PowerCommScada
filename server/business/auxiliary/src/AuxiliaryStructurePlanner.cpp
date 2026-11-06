@@ -71,7 +71,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
       for(int i=0;i<headers.size();++i)if(QRegularExpression("RTU|序号|编号|源点编码",QRegularExpression::CaseInsensitiveOption).match(headers[i]).hasMatch()){numberColumn=i;break;}
       if(nameColumn<0||nameColumn>=headers.size()){issue("NAME_COLUMN_REQUIRED",QStringLiteral("无法识别点名列"),fileId,record.row);return false;}return true;}
      if(record.cells.join("").trimmed().isEmpty())return true;
-     if(++rowCount>MaximumEngineeringRows){issue("ROW_LIMIT",QStringLiteral("点表总行数超过2000"),fileId,record.row);return false;}++count;
+     if(++rowCount>MaximumEngineeringRows){issue("ROW_LIMIT",QStringLiteral("点表总行数超过%1").arg(MaximumEngineeringRows),fileId,record.row);return false;}++count;
      if(!record.errors.isEmpty()){issue("ROW_INVALID",QStringLiteral("点表含无法读取的单元格"),fileId,record.row);return true;}
      if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
      const auto name=record.cells.value(nameColumn).trimmed();if(name.isEmpty()){issue("POINT_NAME_REQUIRED",QStringLiteral("点名为空"),fileId,record.row);return true;}

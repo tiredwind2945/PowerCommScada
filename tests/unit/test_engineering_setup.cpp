@@ -333,6 +333,19 @@ private slots:
         QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
     }
 
+    void quickGenerationBudgetAllowsFortyThousandRowsPerRun() {
+        auto s=snapshot();
+        auto input=test::centralEngineeringInput(s.project.projectId,500); // 80 x 500 = 40000
+        s.setup.setupJson=encoded(input);
+        auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY(!has(plan,"ROW_LIMIT"));
+        input=test::centralEngineeringInput(s.project.projectId,501); // 40080
+        s.setup.setupJson=encoded(input);
+        plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY(has(plan,"ROW_LIMIT"));
+        QVERIFY(!plan.ready);
+    }
+
     void stateDefaultsOnlyApplyToNewUnambiguousSinglePoints() {
         auto s=snapshot();
         const auto csv=QStringLiteral("sourcePointId,name,type,ioa,typeId\na,田12电压回路断线,single_point,1,1\nb,风机故障,single_point,2,1\nc,风机故障告警,single_point,3,1\nd,备用断线,single_point,4,1\ne,未断线,single_point,5,1\nf,断线,analog,6,13\ng,断路器位置,single_point,7,1\nh,故障录波器运行,single_point,8,1\ni,电压断线保护投入,single_point,9,1\nj,告警指示灯运行,single_point,10,1\nk,故障录波启动,single_point,11,1\nl,故障录波器故障,single_point,12,1\nm,电压告警,single_point,13,1\nn,保护动作,single_point,14,1\n").toUtf8();

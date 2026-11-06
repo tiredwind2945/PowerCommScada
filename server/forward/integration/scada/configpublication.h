@@ -47,8 +47,8 @@ struct ConfigResult
 class ConfigPublicationCodec final
 {
 public:
-    static constexpr qsizetype MaximumModelBytes = 8 * 1024 * 1024;
-    static constexpr qsizetype MaximumPrepareBytes = 12 * 1024 * 1024;
+    static constexpr qsizetype MaximumModelBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumPrepareBytes = 64 * 1024 * 1024;
     static constexpr qsizetype MaximumSmallMessageBytes = 4096;
 
     static bool decodePrepare(QByteArrayView payload, PrepareConfig *request,

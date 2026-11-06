@@ -71,10 +71,6 @@
 .quick-forward-mapping-summary>span.quick-forward-mapping-count{background:#eaf6ef;color:#2f6b4f}
 .quick-forward-mapping-summary>span.quick-forward-mapping-muted{background:#f2f4f7;color:#6a7c90}
 .quick-forward-mapping-summary>span.quick-forward-mapping-warn{background:#fff4e8;color:#9a5b18}
-.quick-forward-mapping-summary>button{margin-left:auto;min-height:32px;padding:4px 12px;border:1px solid #a9c9ec;border-radius:6px;background:#fff;color:#205b9f;font-size:12px;font-weight:600;cursor:pointer}
-.quick-forward-mapping-summary>button:hover:not(:disabled){background:#eef5ff;border-color:#79ace3}
-.quick-forward-mapping-summary>button:disabled{opacity:.5;cursor:default}
-@media(max-width:600px){.quick-forward-mapping-summary>button{margin-left:0}}
 @media(max-width:850px){.quick-region{padding:14px}}
 @media(max-width:600px){.quick-region{padding:12px}.quick-region-heading{flex-direction:column;gap:6px}}
 
@@ -190,10 +186,3 @@
 .forward-mapping-review-table{min-width:1280px;width:100%;border-collapse:collapse;table-layout:auto!important;font-size:13px}.forward-mapping-review-table th,.forward-mapping-review-table td{padding:10px 12px!important;text-align:left;vertical-align:top;white-space:nowrap;border-bottom:1px solid #e4e9f0}.forward-mapping-review-table th:first-child,.forward-mapping-review-table td:first-child{min-width:240px;max-width:340px;white-space:normal}.forward-mapping-review-table th{position:sticky;top:0;background:#f4f7fb;z-index:1}.forward-mapping-review-table tbody tr:hover{background:#f0f6ff}
 .pc-mapping-review .pc-mapping-tools{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0}.pc-mapping-tools label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#536b84}.pc-mapping-tools input,.pc-mapping-tools select{height:36px;padding:0 10px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#263e58;font:inherit}.pc-mapping-tools input{width:min(300px,70vw)}.pc-mapping-tools button{height:36px;padding:0 12px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#2c608f;cursor:pointer}.pc-mapping-review .pc-mapping-note,.pc-mapping-review>[role=status]{font-size:12px;color:#61758b;line-height:1.7;margin:8px 0}.pc-mapping-table{max-height:360px;overflow:auto;border:1px solid #e0e7ef;border-radius:6px}.pc-mapping-table tr[data-attention=true]{background:#fff9ef}.pc-mapping-review input:focus-visible,.pc-mapping-review select:focus-visible,.pc-mapping-review button:focus-visible,.pc-mapping-table:focus-visible{outline:2px solid #4484ce;outline-offset:2px}
 .ps-runtime-context{padding:12px 16px;margin:12px 0;border:1px solid #bcd4ef;border-radius:8px;background:#f0f6fe;color:#345b86;font-size:13px}.ps-runtime-context p{font-size:12px;line-height:1.7}.ps-source.ps-runtime-target{outline:2px solid #69a4df;outline-offset:4px;border-radius:8px}
-
-/* Advanced batch inspection stays available without dominating a normal project. */
-.project-setup .ps-advanced-batch{margin:18px 0 0;padding:12px 16px;border:1px solid #dde5ef;border-radius:10px;background:#f8fafc}
-.project-setup .ps-advanced-batch>summary{cursor:pointer;color:#526984;font-size:13px;font-weight:600;line-height:1.6}
-.project-setup .ps-advanced-batch[open]>summary{margin-bottom:12px}
-.project-setup .ps-advanced-batch .ps-card{margin:0 0 12px}
-.project-setup .ps-advanced-batch .ps-card:last-child{margin-bottom:0}

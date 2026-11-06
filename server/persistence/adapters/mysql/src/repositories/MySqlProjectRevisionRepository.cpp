@@ -110,6 +110,9 @@ const QString kSelectRevision = QStringLiteral(
 
 constexpr qsizetype maximumModelChannels = 256;
 constexpr qsizetype maximumModelPoints = 4096;
+// Forwarding source pages read the full quick-generate draft (40,000 points);
+// legacy full-model generation keeps its own tighter budget.
+constexpr qsizetype maximumSourcePagePoints = 40000;
 
 }  // namespace
 
@@ -812,7 +815,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
                     points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
             while (points.next()) {
-                if (source.points.size() >= (realtimeOnly ? 100000 : maximumModelPoints))
+                if (source.points.size() >= (realtimeOnly ? 100000 : page ? maximumSourcePagePoints : maximumModelPoints))
                     return fail(simpleError(DbErrorCode::CapacityExceeded,
                         QStringLiteral("草稿逻辑点超过运行模型生成上限"),
                         QStringLiteral("MODEL_SOURCE_POINT_LIMIT")));

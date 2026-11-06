@@ -1,0 +1,2 @@
+-- DM migration input; real database verification remains required.
+-- setup_json is already BLOB; no column type change is required.

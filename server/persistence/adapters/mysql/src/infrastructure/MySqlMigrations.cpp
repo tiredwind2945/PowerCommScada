@@ -500,6 +500,14 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{54,QStringLiteral("0054-partition-publication-batches"),MigrationPhase::Expand,
         partitionBatchStatements,QStringLiteral("保留旧批次输入数；分区批次独立保存总数，不改旧任务、不自动派发或就绪"),true});
+    QStringList capacityStatements;
+    for(const auto &file:{"0055_01_engineering_setup_blob.sql","0055_02_engineering_setup_size.sql",
+                         "0055_03_forwarding_config_blob.sql","0055_04_forwarding_config_size.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());capacityStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{55,QStringLiteral("0055-quick-generation-capacity"),MigrationPhase::Expand,
+        capacityStatements,QStringLiteral("采集快捷生成扩至四万行、转发配置扩至六十四MiB；不修改既有数据，首次大容量保存前需确认数据库与网络预算"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

@@ -9,10 +9,10 @@
 
 namespace powercommscada::project {
 
-inline constexpr qsizetype MaximumForwardingConfigurationBytes = 2 * 1024 * 1024;
+inline constexpr qsizetype MaximumForwardingConfigurationBytes = 64 * 1024 * 1024;
 inline constexpr qsizetype MaximumForwardingDestinations = 100;
-inline constexpr qsizetype MaximumForwardingMappings = 4096;
-inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 2048;
+inline constexpr qsizetype MaximumForwardingMappings = 100000;
+inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 40000;
 inline constexpr qsizetype MaximumForwardingIec104Ranges = 256;
 inline constexpr qsizetype MaximumForwardingRangePoints = 100000;
 

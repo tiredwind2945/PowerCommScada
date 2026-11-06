@@ -17,17 +17,17 @@ export function quickForwardingDestinations(configuration) {
   const mappings = configuration.mappings || [];
   if (!destinations.length && !mappings.length) return [];
   if ((configuration.iec104Ranges || []).length)
-    throw Error('现有工程包含 IEC 104 区间，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+    throw Error('现有工程包含 IEC 104 区间配置，本页不能修改；请删除该目标后重新配置，或联系管理员。');
   if (destinations.length > 100)
-    throw Error('现有工程包含超过 100 个转发目标，请使用“高级配置与核查”中的转发配置核对。');
+    throw Error('现有工程包含超过 100 个转发目标，本页不能修改；请删除多余目标后重新配置。');
   const byId = new Map();
   for (const destination of destinations) {
     if (!destination || !['udpSender', 'iec104Server'].includes(destination.protocol))
-      throw Error('现有工程包含其他转发协议，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+      throw Error('现有工程包含其他转发协议，本页不能修改；请删除该目标后重新配置。');
     if (destination.protocol === 'udpSender' && destination.udpSender?.payloadProfileId !== 'ev8000.point.v1')
-      throw Error('现有 UDP 转发不是巡视点值格式，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+      throw Error('现有 UDP 转发不是巡视点值格式，本页不能修改；请删除该目标后重新配置。');
     if (!destination.enabled)
-      throw Error('现有转发目标已停用，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+      throw Error('现有转发目标已停用，本页不能修改；请删除该目标后重新配置。');
     byId.set(destination.destinationId, destination);
   }
   for (const mapping of mappings) {
@@ -35,7 +35,7 @@ export function quickForwardingDestinations(configuration) {
     if (!destination || !mapping.enabled || mapping.operation !== 'direct' || mapping.scale !== 1 || mapping.offset !== 0
       || mapping.sourceKind === 'calculated'
       || destination.protocol === 'iec104Server' && !mappingCanRun(mapping, destination))
-      throw Error('现有工程包含停用或自定义转发规则，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+      throw Error('现有工程包含停用或自定义转发规则，本页不能修改；请删除该目标后重新配置。');
   }
   return destinations;
 }
@@ -43,14 +43,14 @@ export function quickForwardingDestinations(configuration) {
 export function quickForwardingDestination(configuration) {
   const destinations = quickForwardingDestinations(configuration);
   if (destinations.length !== 1)
-    throw Error('现有工程包含多个转发目标，请使用“高级配置与核查”中的转发配置核对；快捷卡片未覆盖。');
+    throw Error('现有工程包含多个转发目标，本页不能自动处理；请保留一个目标后重新配置。');
   return destinations[0];
 }
 
 // The read is version-bound to the draft; the write uses both returned CAS versions.
 export async function prepareQuickForwarding(context, makeClient = createForwardingClient, {updateExisting = false} = {}) {
   if (readPendingForwardingOperation(context))
-    throw Error('上次转发保存结果尚未核实，请在“高级配置与核查”中展开“高级转发映射与操作核查”，查询原操作。');
+    throw Error('上次转发保存结果尚未核实，请重新读取工程并核对后再保存。');
   const client = makeClient(context), draft = await client.draft();
   const hasExisting = draft.configuration.destinations.length || draft.configuration.mappings.length;
   if (hasExisting && !updateExisting) return {status: 'existing'};
@@ -63,18 +63,18 @@ export async function prepareQuickForwarding(context, makeClient = createForward
     for (const point of page.points) {
       const eligible = sourceEligibility(point);
       if (!eligible.eligible || point.sourceKind === 'calculated' || !['single_point', 'analog'].includes(point.type))
-        throw Error(`源点 ${point.name} 不支持此快捷转发，请在“高级配置与核查”中核对。`);
+        throw Error(`源点 ${point.name} 不支持快捷转发，请修正点表或只采集。`);
       if (nodeId && nodeId !== eligible.nodeId)
         throw Error('采集点属于多个节点，请分别配置转发目标。');
       nodeId = eligible.nodeId;
       points.push(point);
-      if (points.length > 2048) throw Error('快捷转发最多支持 2048 个点，请分开配置。');
+      if (points.length > 40000) throw Error('单个转发目标最多支持 40000 个点，请减少采集点。');
     }
     cursor = page.nextAfterPointId;
   } while (cursor);
   if (!points.length) throw Error('没有可转发的采集点，请先生成采集草稿。');
   if (hasExisting && draft.configuration.destinations.some(destination => destination.nodeId !== nodeId))
-    throw Error('已有转发目标与采集节点不一致，请在“高级配置与核查”中核对。');
+    throw Error('已有转发目标与采集节点不一致，请删除该目标后重新配置。');
   return {status: 'ready', points, nodeId, existing: hasExisting ? draft.configuration : null,
     revisionRowVersion: draft.revisionRowVersion, configurationRowVersion: draft.configurationRowVersion};
 }
@@ -119,7 +119,7 @@ function validateConnection(settings, protocol) {
 function buildDestination(setting, protocol, old, prepared, index, options) {
   const destination = old ? structuredClone(old) : createDestination(protocol, prepared.nodeId);
   if (old && old.protocol !== protocol)
-    throw Error('已有转发目标使用其他协议，请在“高级配置与核查”中调整，快捷卡片不会覆盖。');
+    throw Error('已有转发目标使用其他协议，请删除该目标后重新配置。');
   if (!old) {
     destination.enabled = true;
     destination.name = setting.name || (options.simulation ? '巡视模拟接收器（候选索引）'
@@ -170,29 +170,27 @@ function buildMappings(destination, prepared, previous, indexes) {
   const previousByPoint = new Map();
   for (const mapping of previous) {
     if (previousByPoint.has(mapping.sourcePointId))
-      throw Error(`${destination.name}：原转发映射有重复的源点，请在“高级配置与核查”中核对。`);
+      throw Error(`${destination.name}：原转发映射有重复的源点，请删除该目标后重新配置。`);
     previousByPoint.set(mapping.sourcePointId, mapping);
   }
   const positionByPoint = new Map(prepared.points.map((point, index) => [point.id, index]));
   if ([...previousByPoint.keys()].some(id => !positionByPoint.has(id)))
-    throw Error(`${destination.name}：原转发映射包含已移除的源点，请在“高级配置与核查”中核对删除差异。`);
-  // An existing target keeps exactly the mappings the detailed editor left on
-  // it. Quick save must never silently start forwarding points that were
-  // deliberately left out; new points stay unmapped until the operator adds
-  // them in the detailed forwarding editor.
-  if (previous.length)
-    return previous.map(old => {
-      const position = positionByPoint.get(old.sourcePointId), point = prepared.points[position];
-      if (old.expectedPointType !== point.type)
-        throw Error(`点 ${point.name} 的语义已变化，请在“高级配置与核查”中核对。`);
-      const mapping = structuredClone(old);
-      if (destination.protocol === 'udpSender') mapping.udpAddress.monitorIndex = indexes[position];
-      return mapping;
-    });
+    throw Error(`${destination.name}：原转发映射包含已移除的源点，请删除该目标后重新配置。`);
+  // Quick generation is the only exposed path: every target forwards the
+  // complete acquisition point set. Existing mappings are reused so output
+  // addresses stay stable, and missing points are appended.
   return prepared.points.map((point, index) => {
+    const old = previousByPoint.get(point.id);
+    if (old) {
+      if (old.expectedPointType !== point.type)
+        throw Error(`点 ${point.name} 的语义已变化，请删除该目标后重新配置。`);
+      const mapping = structuredClone(old);
+      if (destination.protocol === 'udpSender') mapping.udpAddress.monitorIndex = indexes[index];
+      return mapping;
+    }
     const candidate = createMapping(destination, point, index);
     if (!mappingCanRun(candidate, destination))
-      throw Error(`点 ${point.name} 的类型暂不支持快捷转发，请在“高级配置与核查”中核对。`);
+      throw Error(`点 ${point.name} 的类型暂不支持快捷转发，请修正点表或只采集。`);
     if (destination.protocol === 'iec104Server') {
       const input = point.inputs?.find(item => item.enabled);
       if (!input) throw Error(`点 ${point.name} 没有启用输入，无法生成 IEC 104 映射。`);
@@ -206,7 +204,7 @@ function buildMappings(destination, prepared, previous, indexes) {
 
 export async function saveQuickForwarding(context, prepared, settings, indexes, makeClient = createForwardingClient, options = {}) {
   if (readPendingForwardingOperation(context))
-    throw Error('上次转发保存结果尚未核实，请在“高级配置与核查”中展开“高级转发映射与操作核查”，查询原操作。');
+    throw Error('上次转发保存结果尚未核实，请重新读取工程并核对后再保存。');
   if (!prepared || prepared.status !== 'ready') throw Error('采集点尚未准备完成，请重新检查。');
   const settingsList = normalizedSettings(settings, prepared.existing);
   const destinations = settingsList.map((setting, index) => {
@@ -245,7 +243,7 @@ export async function saveQuickForwarding(context, prepared, settings, indexes, 
   } catch (error) {
     if (error.status !== 0 && error.status !== 502 && !(error.status >= 500))
       clearPendingForwardingOperation(context, operationId);
-    else throw Error('转发草稿保存结果未知，请在“高级配置与核查”中展开“高级转发映射与操作核查”查询原操作，确认前不要重复保存。');
+    else throw Error('转发保存结果未知，请重新读取工程核对后再保存，确认前不要重复保存。');
     throw error;
   }
 }
@@ -254,9 +252,10 @@ export async function saveQuickForwarding(context, prepared, settings, indexes, 
 // configuration instead of leaving stale destinations in the draft.
 export async function clearQuickForwarding(context, makeClient = createForwardingClient) {
   if (readPendingForwardingOperation(context))
-    throw Error('上次转发保存结果尚未核实，请在“高级配置与核查”中展开“高级转发映射与操作核查”，查询原操作。');
+    throw Error('上次转发保存结果尚未核实，请重新读取工程并核对后再保存。');
   const client = makeClient(context), draft = await client.draft();
-  if (!draft.configuration.destinations.length && !draft.configuration.mappings.length)
+  if (!draft.configuration.destinations.length && !draft.configuration.mappings.length
+    && !(draft.configuration.iec104Ranges || []).length)
     return {status: 'empty', count: 0};
   const configuration = {schemaVersion: 2, projectId: context.projectId, destinations: [], mappings: [], iec104Ranges: []};
   const errors = validateConfiguration(configuration);
@@ -272,7 +271,7 @@ export async function clearQuickForwarding(context, makeClient = createForwardin
   } catch (error) {
     if (error.status !== 0 && error.status !== 502 && !(error.status >= 500))
       clearPendingForwardingOperation(context, operationId);
-    else throw Error('转发草稿保存结果未知，请在“高级配置与核查”中展开“高级转发映射与操作核查”查询原操作，确认前不要重复保存。');
+    else throw Error('转发保存结果未知，请重新读取工程核对后再保存，确认前不要重复保存。');
     throw error;
   }
 }
@@ -314,10 +313,10 @@ export async function generateQuickForwarding(context, settings, candidates, mak
   const settingsList = Array.isArray(settings) ? settings : [settings];
   const prepared = await prepareQuickForwarding(context, makeClient, {updateExisting: true});
   if (!Array.isArray(candidates) || candidates.length !== prepared.points.length)
-    throw Error('点表与转发源点数量不一致，请在“高级配置与核查”中核对。');
+    throw Error('点表与转发源点数量不一致，请重新读取后保存。');
   const ids = new Set(candidates.map(candidate => candidate?.pointId));
   if (ids.size !== candidates.length || prepared.points.some(point => !ids.has(point.id)))
-    throw Error('点表与转发源点不一致，请在“高级配置与核查”中核对。');
+    throw Error('点表与转发源点不一致，请重新读取后保存。');
   const normalized = normalizedSettings(settingsList, prepared.existing);
   const indexLists = normalized.map(setting => {
     if (protocolOf(setting) !== 'udpSender') return undefined;
