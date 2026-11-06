@@ -2,7 +2,7 @@ import {outputDisplayState} from './runtime-model.mjs';
 import React,{useEffect,useRef,useState} from 'react';
 import {createDataClient} from '../data/client.mjs';
 import {readContinuousDirectory} from '../data/continuous.mjs';
-import {createPublishedConfigurationClient} from '../project/published-client.mjs';
+import {createPublishedPageClient} from '../project/published-client.mjs';
 import {Icon} from '../screens/ScreenUI.jsx';
 const stateNames={running:'运行中',connecting:'连接中',initializing:'初始化中',starting:'启动中',disconnected:'连接中断',error:'异常',stopped:'已停止',stopping:'停止中',unavailable:'无法观测'};
 export function RuntimeTroubleshooting({target,config,result,fresh,onClose,onPoints,onConfigure,onSessionExpired}) {
@@ -22,7 +22,7 @@ export function RuntimeTroubleshooting({target,config,result,fresh,onClose,onPoi
     (async()=>{
       const catalog=await readContinuousDirectory(createDataClient({projectId:target.projectId,purpose:'realtime'}),{projectId:target.projectId,expectedActiveRevisionId:target.revisionId},abort.signal);
       let published=null,addressError='';
-      if(!target.destinationId)try{published=await createPublishedConfigurationClient(target).read(abort.signal);}catch(error){if(error.status===401)throw error;addressError=error.status===403?'当前账号无权读取采集连接配置。':error.message;}
+      if(!target.destinationId)try{published=await createPublishedPageClient(target).read({limit:1},abort.signal);}catch(error){if(error.status===401)throw error;addressError=error.status===403?'当前账号无权读取采集连接配置。':error.message;}
       if(active)setData({catalog,published,addressError});
     })().catch(error=>{if(active){setData({error:error.message});if(error.status===401)onSessionExpired?.();}});
     return()=>{active=false;abort.abort();};

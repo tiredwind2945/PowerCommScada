@@ -1,6 +1,6 @@
 # IEC104范围映射（配置schemaVersion 2）
 
-扩展既有转发配置；没有范围时仍编码schemaVersion 1。schemaVersion 2增加必填数组 `iec104Ranges`，其他既有字段及语义保持。总配置仍最多2MiB，旧逐点映射仍最多4096条、单目标2048条；范围最多256条，范围声明的总地址跨度最多100000。
+转发配置统一使用schemaVersion 2；`iec104Ranges` 为必填数组，没有范围时保存为空数组，不再编码或读取schemaVersion 1。其他既有字段及语义保持。总配置仍最多2MiB，旧逐点映射仍最多4096条、单目标2048条；范围最多256条，范围声明的总地址跨度最多100000。
 
 每项字段严格为 `rangeId`、`destinationId`、`sourceChannelId`、`sourceTypeId`、`firstInputIoa`、`lastInputIoa`、`firstOutputIoa`、`outputTypeId`、`enabled`。ID沿用既有64字符规则；IOA在1..16777215，起止闭区间，输出尾地址不得溢出。首版支持单点1/30及浮点13/36的相容映射，只做direct，同节点IEC104目标，非持久实时发送。没有源时标的观测不能产生带源时标的输出。
 

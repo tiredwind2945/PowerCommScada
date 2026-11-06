@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Isolated React component browser fixture; no live services or devices.
+// Legacy single-card fixture; the two-region layout is covered by
+// run_quick_forward_cards_browser.cjs. No live services or devices.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -42,7 +43,7 @@ function App(){const [pending,setPending]=useState(false),[navigation,setNavigat
       const issues=Array.from({length:issueBurst?10:1},(_,index)=>({code:selected?'IOA_INVALID':'SHEET_REQUIRED',message:selected?'须提供有效 IEC104 信息体地址':'请选择工作表',channelId:source.channelId,fileId:file.fileId,row:selected?3+index:0}));
       return route.fulfill({json:{...common,revisionId,revisionRowVersion:'2',setupRowVersion:'2',ready:false,issueCount:issueBurst?9470:issues.length,issuesTruncated:issueBurst,issues,files:[{fileId:file.fileId,channelId:source.channelId,sheets:[{name:'遥信'},{name:'遥测'}],headers:selected?(issueBurst?[{index:0,name:'装置点表'}]:[{index:0,name:'点名'},{index:1,name:'地址'}]):[],sampleRows:selected?[{row:3,cells:issueBurst?['点名','地址','类型']:['温度','100']}]:[]}],candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)}});
     }
-    if(url.pathname==='/api/v1/forwarding/draft' && req.method()==='GET')return route.fulfill({json:{schemaVersion:1,projectId:'fixture-project',revisionId,revisionRowVersion:'2',configurationRowVersion:'0',contentSha256:'a'.repeat(64),configuration:{schemaVersion:1,projectId:'fixture-project',destinations:[],mappings:[]}}});
+    if(url.pathname==='/api/v1/forwarding/draft' && req.method()==='GET')return route.fulfill({json:{schemaVersion:1,projectId:'fixture-project',revisionId,revisionRowVersion:'2',configurationRowVersion:'0',contentSha256:'a'.repeat(64),configuration:{schemaVersion:2,projectId:'fixture-project',destinations:[],mappings:[],iec104Ranges:[]}}});
     if(url.pathname==='/api/v1/forwarding/sources')return route.fulfill({json:{schemaVersion:1,projectId:'fixture-project',revisionId,revisionRowVersion:sourceMismatch?'2':forwardConfig?'3':'2',nodes:[{nodeId:'node1'}],points:[{pointId:'p1',name:'状态',type:'single_point',unit:'',sourceStatus:'active',sources:[{bindingId:'in1',channelId:'c1',nodeId:'node1',enabled:true,ioa:10,typeId:1}]},{pointId:'p2',name:'温度',type:'analog',unit:'',sourceStatus:'active',sources:[{bindingId:'in2',channelId:'c1',nodeId:'node1',enabled:true,ioa:20,typeId:13}]}],nextAfterPointId:''}});
     if(url.pathname==='/api/v1/forwarding/draft' && req.method()==='PUT'){const body=req.postDataJSON();assert.equal(body.expectedRevisionRowVersion,'2');assert.equal(body.expectedConfigurationRowVersion,'0');if(process.env.QUICK_SIMULATION_FAIL==='1')return route.fulfill({status:503,json:{message:'temporary unavailable'}});forwardConfig=body.configuration;return route.fulfill({json:{schemaVersion:1,projectId:'fixture-project',revisionId,operationId:body.operationId,configurationRowVersion:'1',revisionRowVersion:'3',contentSha256:'b'.repeat(64),replayed:false}});}
     if(url.pathname==='/api/v1/engineering/generate'){if(!allowGenerate)return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({message:'工程权限不足'})});generated=true;const request=req.postDataJSON();return route.fulfill({json:{...common,revisionId,operationId:request.operationId,action:'generate',setupRowVersion:'2',revisionRowVersion:'2'}});}
@@ -83,7 +84,7 @@ function App(){const [pending,setPending]=useState(false),[navigation,setNavigat
   assert.equal(await page.getByRole('button',{name:'检查并生成工程'}).isDisabled(),true);
   assert.equal(calls.length,0);
   await mode.getByText('更多采集装置',{exact:true}).click();
-  await mode.getByRole('button',{name:'＋ 添加采集装置'}).click();
+  await mode.getByRole('button',{name:'＋ 添加采集通道'}).click();
   assert.equal(await mode.getByRole('region',{name:/采集来源/}).count(),2);
   await mode.getByRole('region',{name:'采集来源 2'}).getByRole('button',{name:'移除来源'}).click();
   await mode.getByRole('region',{name:'采集来源 1'}).getByRole('button',{name:'移除来源'}).click();
@@ -123,7 +124,7 @@ function App(){const [pending,setPending]=useState(false),[navigation,setNavigat
   assert.equal(await address.inputValue(),'192.0.2.10');
   assert.equal(await mode.getByLabel('device端口').inputValue(),'2404');
   assert.equal(await mode.getByLabel('device公共地址').inputValue(),'1');
-  await mode.getByRole('button',{name:'＋ 添加采集装置'}).click();
+  await mode.getByRole('button',{name:'＋ 添加采集通道'}).click();
   const second=mode.getByRole('region',{name:'采集来源 2'});
   assert.equal(await second.getByLabel('采集通道端口').inputValue(),'2404');
   assert.equal(await second.getByLabel('采集通道公共地址').inputValue(),'1');

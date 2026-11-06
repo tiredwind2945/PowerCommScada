@@ -944,7 +944,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 80,
+          "maxItems": 100,
           "items": {
             "$ref": "#/$defs/source"
           }
@@ -1043,7 +1043,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 80,
+          "maxItems": 100,
           "items": {
             "$ref": "#/$defs/sourceFull"
           }
@@ -1411,7 +1411,7 @@
         },
         "sources": {
           "type": "array",
-          "maxItems": 80,
+          "maxItems": 100,
           "items": {
             "$ref": "#/$defs/source"
           }

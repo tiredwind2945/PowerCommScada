@@ -118,7 +118,7 @@ async function serve(host) {
     const {createDestination}=await import(path.resolve(__dirname,'../../web/features/forwarding/model.mjs'));
     const centralProject={projectId:'fixture-project',name:'配置模块验证工程',status:'active',activeRevisionId:'live-1',rowVersion:'3'};
     const centralDraft={schemaVersion:'1',projectId:'fixture-project',revisionId:'draft-1',basedOnRevisionId:'live-1',revisionNumber:'2',rowVersion:'3',status:'draft',changeNote:'导航验证',updatedAtUtc:'2026-10-29T00:00:00Z'};
-    const centralConfiguration={schemaVersion:1,projectId:'fixture-project',destinations:[createDestination('udpSender','node-1')],mappings:[]};
+    const centralConfiguration={schemaVersion:2,projectId:'fixture-project',destinations:[createDestination('udpSender','node-1')],mappings:[],iec104Ranges:[]};
     const calls=[];
     const session={schemaVersion:'1',user:{userId:'operator',username:'operator',displayName:'界面验证'},csrfToken:'fixture-csrf',authzVersion:'1'};
     await page.route('**/api/**',async route=>{

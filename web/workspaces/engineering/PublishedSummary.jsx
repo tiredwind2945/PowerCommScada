@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {createPublishedConfigurationClient} from './../../features/project/published-client.mjs';
+import {createPublishedPageClient} from './../../features/project/published-client.mjs';
 import {createSetupClient} from './../../features/project/setup-client.mjs';
 import {createForwardingClient} from '../../features/forwarding/client.mjs';
 
@@ -17,7 +17,7 @@ export function PublishedSummary({context}) {
     async function readSummary() {
       const results = [];
       for (const read of [
-        () => createPublishedConfigurationClient(scope).read(abort.signal),
+        () => createPublishedPageClient(scope).read({limit:1}, abort.signal),
         () => createSetupClient({...scope, isCurrent: () => current}).read(revisionId),
         () => createForwardingClient(scope).published(abort.signal),
       ]) {
@@ -56,7 +56,7 @@ export function PublishedSummary({context}) {
   const destinations = state.forwarding?.configuration.destinations;
   return <><dl className="ps-published-facts">
     <div><dt>点表文件</dt><dd>{files ? files.length ? files.map(file => <span key={file.fileId}>{file.name}</span>) : '未附点表原件' : '点表资料读取失败'}</dd></div>
-    <div><dt>已发布点位</dt><dd><strong>{state.published.points.length}</strong> 点</dd></div>
+    <div><dt>已发布点位</dt><dd><strong>{state.published.pointCount}</strong> 点</dd></div>
     {state.setup?.setup?.scheme==='forward'&&<div><dt>历史记录</dt><dd>不支持 · 本业务仅采集转发和实时显示</dd></div>}
     <div><dt>采集装置</dt><dd>{channels.length ? channels.map(channel => <span key={channel.id}>{channel.settings?.remoteAddress || '地址未提供'}{channel.settings?.port ? `:${channel.settings.port}` : ''}<small>{channel.protocol.toUpperCase()}{!channel.enabled ? ' · 已停用' : ''}</small></span>) : '未配置'}</dd></div>
     <div><dt>转发目标</dt><dd>{destinations ? destinations.length ? destinations.map(destination => <span key={destination.destinationId}>{destination.udpSender ? `${destination.udpSender.remoteAddress}:${destination.udpSender.remotePort}` : destination.iec104Server ? `监听 ${destination.iec104Server.listenAddress}:${destination.iec104Server.port} · 公共地址 ${destination.iec104Server.commonAddress}` : destination.name || '其他协议目标'}<small>{destination.protocol === 'udpSender' ? 'UDP' : destination.protocol === 'iec104Server' ? 'IEC 104 服务端' : destination.protocol}{!destination.enabled ? ' · 已停用' : ''}</small></span>) : '未配置' : '转发资料读取失败'}</dd></div>

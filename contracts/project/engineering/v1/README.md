@@ -1,6 +1,6 @@
 # 工程初始化、点表导入与自动组态 v1
 
-2026-11-05：采集转发 `scheme=forward` 接入与集控相同的80来源/160份点表、分批检查、候选准备核验、原子提交及逐点来源基线。固定业务HTTP门禁同步开放，原权限、预算及未知结果保护保持；辅控仍为16来源/32份。详见[接口与边界](../../../../docs/interfaces/采集转发80路采集.md)。
+2026-11-05：采集转发 `scheme=forward` 接入与集控相同的100来源/200份点表、分批检查、候选准备核验、原子提交及逐点来源基线。固定业务HTTP门禁同步开放，原权限、预算及未知结果保护保持；辅控仍为16来源/32份。详见[接口与边界](../../../../docs/interfaces/采集转发80路采集.md)。
 
 本契约定义真实工程草稿链路，不使用原型 localStorage、示例设备或模拟启用。安装引导已创建带工程范围授权的待启用工程；首次用户创建初始化该工程的名称、方案与首个草稿，保留预分配 projectId，不复制身份或生成第二套工程。无可读工程不能解释为可创建新授权范围。辅控、集控使用相同模型；forward 是工程用途，不是第三种产品 profile。
 
@@ -13,7 +13,6 @@
 | 方法与路径 | 用途 |
 | --- | --- |
 | GET `/api/v1/engineering/setup?projectId&revisionId` | 当前草稿输入摘要、来源清单、生成状态与能力范围；不返回文件正文 |
-| GET `/api/v1/engineering/published?projectId&revisionId` | 已发布配置只读快照：通道连接、逻辑点及输入绑定、站点设备目录；revisionId 必须等于同一快照中的 activeRevisionId，不创建或选择草稿 |
 | POST `/api/v1/engineering/initialize` | 以 projectId、operationId、revisionId、expectedProjectRowVersion、name、scheme 初始化尚未配置且无生效版本的授权工程；原子保存名称、初始草稿及输入记录 |
 | POST `/api/v1/engineering/setup` | 保存来源和文件、字段映射、人工修正；expectedRevisionRowVersion 与 expectedSetupRowVersion 双 CAS；不生成点、设备或运行连接 |
 | POST `/api/v1/engineering/plan` | 基于已保存输入与一致性草稿，生成有界导入/组态差异计划；不修改工程 |
@@ -55,9 +54,7 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 
 ## 已发布配置只读浏览
 
-`published` 复用既有工程快照 Repository，按同一条当前工程范围角色绑定同时核验 `project.read`、`project.edit`、`channel.edit`、`point.edit`、`point.read`、`equipment.read`；返回前再次核验，不合并多条绑定。既有配置权限覆盖读取配置参数与绑定的动作，不要求导入、发布或设备控制权限。Cookie、参数严格校验与无缓存规则沿用本接口族。
-
-响应见 `published-configuration-response.schema.json`。只返回同一已发布修订的实际配置，不以原点表输入摘要代替配置；没有设备目录时 directory 为 null。节点列表仅表示配置归属，nodeActualStatus 固定为 `not_verified`，不推断在线或实际生效。旧修订、草稿或发布基线变化返回409 `ENGINEERING_PUBLISHED_CHANGED`。沿用当前快照预算（256通道、2000逻辑点及既有设备/画面读取预算），序列化响应最多4MiB，超限显式拒绝，不能截断后报告完整。没有新增持久实体或修改运行配置。
+已发布配置只读浏览只保留分页接口 `GET /api/v1/engineering/published/page`（见下节），旧 `/api/v1/engineering/published` 全量快照接口及 `published-configuration-response.schema.json` 已删除，不再读取或兼容全量快照。分页接口按同一条当前工程范围角色绑定核验 `project.read`、`project.edit`、`channel.edit`、`point.edit`、`point.read`、`equipment.read`，返回前再次核验，不合并多条绑定；Cookie、参数严格校验与无缓存规则沿用本接口族。
 
 通道中显式填写的 nodeId、remoteAddress、port、commonAddress 优先于点表的同名连接字段；空字符串或 0 表示从点表读取。文件级 defaults 仍只填补空单元格。所有生效候选连接参数在计划和发布确认中列出，便于核对；原文件不改写。稳定来源键必须明确提供，不以 IOA 或名称推断身份。
 字段 mapping 为 0～63 的列下标；显式 `-1` 表示忽略该列并使用文件 defaults / 来源默认值，缺少字段则尝试自动识别。忽略不会改写原文件，也不能绕过必填语义、来源键和类型校验。
@@ -72,9 +69,9 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 
 读取同一数据库快照中的工程、已发布修订、通道、设备目录、总点数和本页点。上限10万配置点、256通道、既有2MiB设备目录；响应总预算4MiB。设备过滤只使用该修订目录中的实际绑定，未知设备/通道返回不存在，不退回全工程。状态含义随点返回，源值类型保持。拒绝草稿、旧已发布版本和行版本变化，逐请求同一角色绑定授权及最终出站重查与旧接口相同。不读取工程原文件、生成来源或画面正文；不全量装载逻辑点再做分页。
 
-旧 `/published` 快照接口及2000点预算保持兼容。分页能力不改变导入、生成、转发、运行分区预算，不构成10万点采集转发容量验收。
+分页能力不改变导入、生成、转发、运行分区预算，不构成10万点采集转发容量验收。
 
-2026-11-02 集控资料暂存增量：`scheme=central` 接受至多80来源、160份点表（每来源32份上限仍在）；其他业务保持16来源/32份。单份2MiB、全部非PDF原件8MiB、PDF总128MiB及原件摘要校验保持，跨来源文件总数由服务端校验。GET setup、POST setup 和附件下载使用独立的输入/版本读取，不装载逻辑点、通道、设备目录或画面；计数来自同一数据库快照。保存仍只变更资料、草稿版本和操作凭证，保持CAS、原件引用、生成基线只读及未知结果核查。自动组态仍限2000行，80来源资料可保存不代表10万点可生成或发布。持久格式与工程包参与器不变。
+2026-11-02 集控资料暂存增量：`scheme=central` 接受至多100来源、200份点表（每来源32份上限仍在）；其他业务保持16来源/32份。单份2MiB、全部非PDF原件8MiB、PDF总128MiB及原件摘要校验保持，跨来源文件总数由服务端校验。GET setup、POST setup 和附件下载使用独立的输入/版本读取，不装载逻辑点、通道、设备目录或画面；计数来自同一数据库快照。保存仍只变更资料、草稿版本和操作凭证，保持CAS、原件引用、生成基线只读及未知结果核查。自动组态仍限2000行，100来源资料可保存不代表10万点可生成或发布。持久格式与工程包参与器不变。
 
 ## 持久分批资料检查（schema47）
 
@@ -82,7 +79,7 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 - GET `inspection?projectId=…&taskId=…`：返回原任务；仅创建者且当前同条工程角色具备工程导入/结构编辑等原组态权限可读取。
 - POST `inspection/step?projectId=…` 或 `inspection/cancel?projectId=…`：`schemaVersion:"1",projectId,taskId,expectedTaskRowVersion`。step最多检查一份原件；CAS竞争409；未知结果先GET原任务，不自动重提写入。
 - 响应 `{schemaVersion:"1",projectId,task:<inspection-task.schema.json>}`，任务永久明确 `generationEligible:false`。completed仅表示所有文件均检查过，须结合errorCount和每文件complete判断结构问题。检查编码、表头、记录列宽/格式及总行数，不验证104类型/地址/全局来源唯一性，不生成点或发布。多工作表须选择；autoRecognize多表模式本阶段明确拒绝，不悄悄少读工作表。
-- 每工程最多32任务，每任务至多160份报告、每报告20条问题、持久正文512KiB；原件沿现有2MiB/8MiB预算，单次扫描最多11000记录、任务最多100000数据行。持久任务包含版本/摘要绑定和检查结果，不重复存原件或全部行。每步重核当前输入与草稿基线，变更返回409；GET仍可查旧证据。客户端暂停只停止请求下一步，已完成一步保留；服务端无后台自动执行。
+- 每工程最多32任务，每任务至多200份报告、每报告20条问题、持久正文512KiB；原件沿现有2MiB/8MiB预算，单次扫描最多11000记录、任务最多100000数据行。持久任务包含版本/摘要绑定和检查结果，不重复存原件或全部行。每步重核当前输入与草稿基线，变更返回409；GET仍可查旧证据。客户端暂停只停止请求下一步，已完成一步保留；服务端无后台自动执行。
 - 新表与三库迁移47同步，FullBackup参与器 `project.engineeringInspections` 保留任务证据；FullProject/克隆不导入旧主体任务，不赋予继续执行资格。新增动作使用既有 `project.import` 等同条绑定权限，不新增权限或现场能力。
 
 

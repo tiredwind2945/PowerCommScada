@@ -444,7 +444,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 ## 2026-10-15 当前工程初始化、点表导入与自动组态
 
-2026-10-16 已发布配置只读浏览：`GET /api/v1/engineering/published?projectId&revisionId` 在既有同条工程配置权限下读取当前发布修订的通道、点位输入与设备目录；无草稿/配置写入。节点实际状态恒为未核验，旧修订409，返回前重新授权，响应至多4MiB。见[工程契约](project/engineering/v1/README.md#已发布配置只读浏览)及独立响应 schema。
+2026-10-16 已发布配置只读浏览：`GET /api/v1/engineering/published/page` 在既有同条工程配置权限下分页读取当前发布修订的通道、点位输入与设备目录；无草稿/配置写入。节点实际状态恒为未核验，旧修订409，返回前重新授权，响应至多4MiB。见[工程契约](project/engineering/v1/README.md#已发布配置分页2026-11-02)及分页响应 schema。
 
 [工程配置 v1](project/engineering/v1/README.md) 登记保留工程的首次初始化、多来源/多文件输入、只读检查、原子生成和提交查证。正式 SCADA Web 使用这些中心接口，原型的浏览器存储与模拟启用不参与正式流程。新增 schema 33 的 `project.engineeringSetups` / `project.engineeringOperations` 参与器，完整工程保留输入附件、映射和生成基线，完整备份另保留不可执行的操作凭证；备份生产注册共 35 项，旧 source 30/31/32 保持原参与器范围。
 

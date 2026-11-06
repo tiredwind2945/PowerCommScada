@@ -6,7 +6,7 @@ const range={rangeId:'range',destinationId:'output',sourceChannelId:'source',sou
 function config(){const c=emptyConfiguration('project');const d=createDestination();d.destinationId='output';c.destinations=[d];return withIec104Ranges(c,[range]);}
 test('range schema roundtrip, disabled address reservations and budgets',()=>{
  const c=config();assert.deepEqual(validateConfiguration(c),[]);
- assert.equal(withIec104Ranges(c,[]).schemaVersion,1);assert.equal(Object.hasOwn(withIec104Ranges(c,[]),'iec104Ranges'),false);
+ assert.equal(withIec104Ranges(c,[]).schemaVersion,2);assert.deepEqual(withIec104Ranges(c,[]).iec104Ranges,[]);
  for(const patch of [{lastInputIoa:100001},{firstOutputIoa:16777215},{outputTypeId:13},{sourceTypeId:45}])assert.ok(validateConfiguration(withIec104Ranges(c,[{...range,...patch}])).length);
  const a={...range,lastInputIoa:100};const b={...a,rangeId:'second',enabled:false};
  assert.ok(validateConfiguration(withIec104Ranges(c,[a,b])).length);

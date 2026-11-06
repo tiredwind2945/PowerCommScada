@@ -1,5 +1,5 @@
 import {RuntimeChannelList} from './RuntimeChannelList.jsx';
-import {createPublishedConfigurationClient} from '../project/published-client.mjs';
+import {createPublishedPageClient} from '../project/published-client.mjs';
 import {RuntimeTroubleshooting} from './RuntimeTroubleshooting.jsx';
 import {Icon} from '../screens/ScreenUI.jsx';
 import {channelDisplayName} from '../data/directory-labels.mjs';
@@ -50,7 +50,7 @@ export function RuntimeStatus({projectId, channels = [], visible, onSessionExpir
     if(!visible||!projectId||!revisionId)return;
     let current=true,timer;const abort=new AbortController();
     const read=async()=>{
-      try{const body=await createPublishedConfigurationClient({projectId,revisionId}).read(abort.signal);if(current)setPublishedInputs({projectId,revisionId,channels:body.channels});}
+      try{const body=await createPublishedPageClient({projectId,revisionId}).read({limit:1},abort.signal);if(current)setPublishedInputs({projectId,revisionId,channels:body.channels});}
       catch(error){if(current){setPublishedInputs({projectId,revisionId,error:error.status===403?'无权读取采集地址':error.message||'采集地址暂不可用'});if(error.status===401)onSessionExpired?.();}}
       finally{if(current)timer=setTimeout(read,30000);}
     };

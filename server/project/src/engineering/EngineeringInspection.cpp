@@ -37,7 +37,7 @@ bool decodeEngineeringInspection(QByteArrayView raw,EngineeringInspectionTask *o
     for(const auto *key:{"projectId","revisionId","taskId","actorUserId"})if(!equipment::isEquipmentIdentifier(o[key].toString()))return fail();
     EngineeringInspectionTask t;t.projectId=o["projectId"].toString();t.revisionId=o["revisionId"].toString();t.taskId=o["taskId"].toString();t.actorUserId=o["actorUserId"].toString();t.inputSha256=o["inputSha256"].toString();t.state=o["state"].toString();
     if(!version(o["setupRowVersion"],t.setupRowVersion)||!version(o["revisionRowVersion"],t.revisionRowVersion)||!version(o["rowVersion"],t.rowVersion)
-        ||!QSet<QString>{"pending","completed","failed","cancelled"}.contains(t.state)||!integer(o["totalFiles"],160)||o["totalFiles"].toInt()<1
+        ||!QSet<QString>{"pending","completed","failed","cancelled"}.contains(t.state)||!integer(o["totalFiles"],200)||o["totalFiles"].toInt()<1
         ||!o["reports"].isArray()||o["reports"].toArray().size()>o["totalFiles"].toInt())return fail();
     t.totalFiles=o["totalFiles"].toInt();t.reports=o["reports"].toArray();
     if(o.contains("validation")) {

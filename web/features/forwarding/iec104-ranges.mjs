@@ -1,7 +1,7 @@
 export function withIec104Ranges(configuration, ranges) {
   const result = {...configuration};
-  if (ranges.length) {result.schemaVersion = 2; result.iec104Ranges = ranges;}
-  else {result.schemaVersion = 1; delete result.iec104Ranges;}
+  result.schemaVersion = 2;
+  result.iec104Ranges = ranges;
   return result;
 }
 export function rangePreview(ranges, points, destinationId) {

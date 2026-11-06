@@ -21,7 +21,6 @@ public:
     EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={},std::function<QString()> businessSelection={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
-    QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> publishedPage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> save(const transport::HttpRequest &);
@@ -49,7 +48,7 @@ public:
     QFuture<transport::HttpResponse> stagingOwners(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,Published,PublishedPage,Initialize,Save,Plan,Generate,Operation,File,ConvertCad,UploadPdf};
+    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,Generate,Operation,File,ConvertCad,UploadPdf};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;

@@ -32,15 +32,6 @@ export function validatePublishedConfiguration(body, projectId, revisionId) {
       body.directory.equipment.some(device => device.pointBindings.some(binding => !body.points.some(point => point.pointId === binding.pointId))))) fail();
   return {...body, channels: body.channels.map(channelView), points: body.points.map(pointView)};
 }
-export function createPublishedConfigurationClient({projectId, revisionId}, fetcher = globalThis.fetch) {
-  const request = createScadaRequester(fetcher);
-  return {async read(signal) {
-    if (!validId(projectId) || !validId(revisionId)) fail();
-    const body = await request('/api/v1/engineering/published?' + new URLSearchParams({projectId, revisionId}), {signal});
-    return validatePublishedConfiguration(body, projectId, revisionId);
-  }};
-}
-
 export function validatePublishedPage(body, projectId, revisionId, options = {}) {
   const {pointCount, nextAfterPointId, filter, directory, ...base} = body || {};
   const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;

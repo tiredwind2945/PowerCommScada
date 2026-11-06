@@ -42,10 +42,11 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
   };
 }
-export function setupInputLimits(scheme){const bulk=scheme==='central'||scheme==='forward';return {sources:bulk?80:16,files:bulk?160:32,filesPerSource:32,rawBytes:8*1024*1024};}
+export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:8*1024*1024};}
 export function validateSetupFiles(data){
   const limits=setupInputLimits(data.scheme);
-  if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；同一通道可以添加多份点表。`);
+  if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；${data.scheme==='forward'?'每个采集装置只能使用一个点表。':'同一通道可以添加多份点表。'}`);
+  if(data.scheme==='forward'&&data.sources.some(s=>s.files.length>1))throw Error('一个采集装置只能使用一个点表；其他点表请分别添加采集通道。');
   if(data.sources.some(s=>s.files.length>limits.filesPerSource))throw Error('每个通道最多 32 份点表。');
   const all=[...data.drawings,...data.sources.flatMap(s=>s.files)];
   const total=all.filter(f=>f.format!=='pdf').reduce((n,f)=>n+(f.contentBase64?f.contentBase64.length*3/4-(f.contentBase64.endsWith('==')?2:f.contentBase64.endsWith('=')?1:0):f.size||0),0);

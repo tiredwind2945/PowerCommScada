@@ -73,7 +73,7 @@
     "totalFiles": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 160
+      "maximum": 200
     },
     "rowCount": {
       "type": "integer",
@@ -90,7 +90,7 @@
     },
     "reports": {
       "type": "array",
-      "maxItems": 160,
+      "maxItems": 200,
       "items": {
         "type": "object",
         "additionalProperties": false,

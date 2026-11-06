@@ -12,14 +12,14 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 1
+      "const": 2
     },
     "projectId": {
       "$ref": "#/$defs/identifier"
     },
     "destinations": {
       "type": "array",
-      "maxItems": 128,
+      "maxItems": 100,
       "items": {
         "$ref": "#/$defs/destination"
       }
@@ -29,6 +29,13 @@
       "maxItems": 4096,
       "items": {
         "$ref": "#/$defs/mapping"
+      }
+    },
+    "iec104Ranges": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/iec104Range"
       }
     }
   },
@@ -779,6 +786,32 @@
           }
         }
       ]
+    },
+    "iec104Range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rangeId",
+        "destinationId",
+        "sourceChannelId",
+        "sourceTypeId",
+        "firstInputIoa",
+        "lastInputIoa",
+        "firstOutputIoa",
+        "outputTypeId",
+        "enabled"
+      ],
+      "properties": {
+        "rangeId": { "$ref": "#/$defs/identifier" },
+        "destinationId": { "$ref": "#/$defs/identifier" },
+        "sourceChannelId": { "$ref": "#/$defs/identifier" },
+        "sourceTypeId": { "type": "integer", "minimum": 1, "maximum": 255 },
+        "firstInputIoa": { "type": "integer", "minimum": 1, "maximum": 16777215 },
+        "lastInputIoa": { "type": "integer", "minimum": 1, "maximum": 16777215 },
+        "firstOutputIoa": { "type": "integer", "minimum": 1, "maximum": 16777215 },
+        "outputTypeId": { "type": "integer", "minimum": 1, "maximum": 255 },
+        "enabled": { "type": "boolean" }
+      }
     }
   }
 }

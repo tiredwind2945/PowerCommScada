@@ -43,7 +43,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             {"sourcePointId",point.pointId},{"sourceKind","acquired"},{"enabled",output.enabled},
             {"operation","direct"},{"scale",1.0},{"offset",0.0},
             {"iec104Address",QJsonObject{{"ioa",int(output.ioa)},{"typeId",int(output.typeId)}}}});
-    if(destinations.size()>128||mappings.size()>4096)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
+    if(destinations.size()>100||mappings.size()>4096)return QStringLiteral("MODEL_FORWARDING_LIMIT_EXCEEDED");
     QHash<QString,QJsonObject> calculationDefinitions;
     if(!source.calculationJson.isEmpty()){
         if(source.calculationJson.size()>2*1024*1024)return QStringLiteral("MODEL_CALCULATION_INVALID");

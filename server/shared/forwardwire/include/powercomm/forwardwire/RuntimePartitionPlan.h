@@ -10,7 +10,7 @@ namespace PowerComm::ForwardWire {
 
 struct RuntimePartitionLimits {
     static constexpr qsizetype Points = 100000;
-    static constexpr qsizetype Channels = 80;
+    static constexpr qsizetype Channels = 100;
     static constexpr qsizetype Partitions = 128;
     static constexpr qsizetype PointsPerPartition = 4096;
     static constexpr qsizetype ModelBlockPoints = 500;

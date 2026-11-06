@@ -81,7 +81,7 @@
     "fileIndex": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 160
+      "maximum": 200
     },
     "afterSourceRow": {
       "type": "integer",

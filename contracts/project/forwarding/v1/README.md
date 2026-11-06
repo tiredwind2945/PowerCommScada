@@ -10,7 +10,7 @@
 
 写入携带 `operationId`、`expectedRevisionRowVersion` 和 `expectedConfigurationRowVersion`。旧修订没有配置时 configurationRowVersion 是 `"0"`，持久记录从 1 开始。所有版本为 canonical uint64 十进制字符串。双 CAS、点位与通道引用、正式生效基线和操作审计在同一事务校验并提交。同 actor、operationId 和完整输入重试返回原回执；更改输入或 actor 冲突，已提交回执不因后续编辑或发布变成可重复写入。提交结果未知保留原 operationId 查证，不生成新 ID 自动重发。保存后权限变化不能披露回执，响应仍须明确为结果未知。
 
-配置最多 2 MiB、128 个去向、4096 行映射、单去向 2048 行。各对象 stable ID 为 1～64 个 ASCII 字符（首字母或数字，其余字母/数字/`_.:-`）；未知字段、浮点 NaN/Infinity、未知协议与 ASDU 类型一律拒绝。
+配置最多 2 MiB、100 个去向、4096 行映射、单去向 2048 行。各对象 stable ID 为 1～64 个 ASCII 字符（首字母或数字，其余字母/数字/`_.:-`）；未知字段、浮点 NaN/Infinity、未知协议与 ASDU 类型一律拒绝。
 
 去向包含稳定 destinationId、名称、执行 nodeId、enabled、类型化协议设置、qualityLossPolicy 和发送策略。协议仅为 IEC104 Server、ModbusTCP Server、UDP Sender。IEC104 不接受控制 ASDU，时钟同步关闭；Modbus 写策略固定 reject；UDP profile 可选择原有 powercomm.point.v1 或显式 ev8000.point.v1。禁用去向 nodeId 可为空，普通导入关闭去向和映射并清空节点分配，必须另行授权发布。
 

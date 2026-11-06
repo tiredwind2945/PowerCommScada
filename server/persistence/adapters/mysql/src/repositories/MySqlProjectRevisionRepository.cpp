@@ -744,7 +744,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             return fail(sqlError(QStringLiteral("无法读取草稿通道"),
                 channels.lastError(), QStringLiteral("MODEL_SOURCE_CHANNEL_READ_FAILED")));
         while (channels.next()) {
-            if (source.channels.size() >= (realtimeOnly ? 80 : maximumModelChannels))
+            if (source.channels.size() >= (realtimeOnly ? 100 : maximumModelChannels))
                 return fail(simpleError(DbErrorCode::CapacityExceeded,
                     QStringLiteral("草稿通道超过运行模型生成上限"),
                     QStringLiteral("MODEL_SOURCE_CHANNEL_LIMIT")));

@@ -99,12 +99,10 @@ QJsonObject forwardingConfigurationToJson(const ForwardingConfiguration&c)
         if(m.modbusAddress){const auto&a=*m.modbusAddress;o.insert("modbusAddress",QJsonObject{{"unitId",a.unitId},{"table",forwardingModbusTableName(a.table)},{"offset",a.offset},{"valueEncoding",forwardingModbusEncodingName(a.valueEncoding)},{"registerCount",a.registerCount},{"wordOrder",forwardingWordOrderName(a.wordOrder)},{"byteOrder",forwardingByteOrderName(a.byteOrder)}});}
         if(m.udpAddress){QJsonObject address{{"key",m.udpAddress->key}};if(m.udpAddress->monitorIndex)address.insert("monitorIndex",*m.udpAddress->monitorIndex);o.insert("udpAddress",address);}if(m.sourceKind!=u"acquired")o.insert("sourceKind",m.sourceKind);mappings.append(o);
     }
-    QJsonObject result{{"schemaVersion",c.iec104Ranges.isEmpty()?1:2},{"projectId",c.projectId},{"destinations",destinations},{"mappings",mappings}};
-    if(!c.iec104Ranges.isEmpty()) {
-        QJsonArray ranges;
-        for(const auto &r:c.iec104Ranges) ranges.append(QJsonObject{{"rangeId",r.rangeId},{"destinationId",r.destinationId},{"sourceChannelId",r.sourceChannelId},{"sourceTypeId",r.sourceTypeId},{"firstInputIoa",qint64(r.firstInputIoa)},{"lastInputIoa",qint64(r.lastInputIoa)},{"firstOutputIoa",qint64(r.firstOutputIoa)},{"outputTypeId",r.outputTypeId},{"enabled",r.enabled}});
-        result["iec104Ranges"]=ranges;
-    }
+    QJsonObject result{{"schemaVersion",2},{"projectId",c.projectId},{"destinations",destinations},{"mappings",mappings}};
+    QJsonArray ranges;
+    for(const auto &r:c.iec104Ranges) ranges.append(QJsonObject{{"rangeId",r.rangeId},{"destinationId",r.destinationId},{"sourceChannelId",r.sourceChannelId},{"sourceTypeId",r.sourceTypeId},{"firstInputIoa",qint64(r.firstInputIoa)},{"lastInputIoa",qint64(r.lastInputIoa)},{"firstOutputIoa",qint64(r.firstOutputIoa)},{"outputTypeId",r.outputTypeId},{"enabled",r.enabled}});
+    result["iec104Ranges"]=ranges;
     return result;
 }
 QByteArray encodeForwardingConfiguration(const ForwardingConfiguration&c)
@@ -114,10 +112,9 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
 {
     if(!out||payload.size()>MaximumForwardingConfigurationBytes)return fail(error,QStringLiteral("转发配置超过2MiB或输出无效"));
     QJsonParseError parse;auto doc=QJsonDocument::fromJson(payload.toByteArray(),&parse);if(parse.error!=QJsonParseError::NoError||!doc.isObject())return fail(error,QStringLiteral("转发配置JSON无效"));
-    const auto o=doc.object();int schema;ForwardingConfiguration c;
-    QStringList rootFields{"schemaVersion","projectId","destinations","mappings"};
-    if(o["schemaVersion"]==QJsonValue(2))rootFields.append("iec104Ranges");
-    if(!fields(o,rootFields,error)||!integer(o,"schemaVersion",1,2,&schema,error)||!string(o,"projectId",&c.projectId,error)||!o.value("destinations").isArray()||!o.value("mappings").isArray())return fail(error,QStringLiteral("转发配置根字段无效"));
+    const auto o=doc.object();ForwardingConfiguration c;
+    QStringList rootFields{"schemaVersion","projectId","destinations","mappings","iec104Ranges"};
+    if(!fields(o,rootFields,error)||o["schemaVersion"]!=QJsonValue(2)||!string(o,"projectId",&c.projectId,error)||!o.value("destinations").isArray()||!o.value("mappings").isArray()||!o.value("iec104Ranges").isArray())return fail(error,QStringLiteral("转发配置根字段或版本无效"));
     if(o.value("destinations").toArray().size()>MaximumForwardingDestinations||o.value("mappings").toArray().size()>MaximumForwardingMappings)return fail(error,QStringLiteral("转发配置对象数量超限"));
     for(const auto&v:o.value("destinations").toArray()){
         if(!v.isObject())return fail(error,QStringLiteral("转发去向对象无效"));auto djson=v.toObject();ForwardingDestination d;
@@ -162,17 +159,16 @@ bool decodeForwardingConfiguration(QByteArrayView payload,ForwardingConfiguratio
                ||!enumField(a,"wordOrder",&x.wordOrder,forwardingWordOrderName,{ForwardingWordOrder::MostSignificantFirst,ForwardingWordOrder::LeastSignificantFirst},error)||!enumField(a,"byteOrder",&x.byteOrder,forwardingByteOrderName,{ForwardingByteOrder::BigEndian,ForwardingByteOrder::LittleEndian},error))return false;m.modbusAddress=x;
         }else{ForwardingUdpAddress x;if(a.contains("monitorIndex")){quint16 v;if(!integer(a,"monitorIndex",0,65535,&v,error))return false;x.monitorIndex=v;a.remove("monitorIndex");}if(!fields(a,{"key"},error)||!string(a,"key",&x.key,error))return false;m.udpAddress=x;}c.mappings.append(m);
     }
-    if(schema==2) {
-        if(!o["iec104Ranges"].isArray()||o["iec104Ranges"].toArray().isEmpty()||o["iec104Ranges"].toArray().size()>MaximumForwardingIec104Ranges)return fail(error,QStringLiteral("104范围数组无效"));
-        for(const auto &v:o["iec104Ranges"].toArray()) {
-            const auto r=v.toObject();ForwardingIec104Range x;
-            if(!v.isObject()||!fields(r,{"rangeId","destinationId","sourceChannelId","sourceTypeId","firstInputIoa","lastInputIoa","firstOutputIoa","outputTypeId","enabled"},error)
-                ||!string(r,"rangeId",&x.rangeId,error)||!string(r,"destinationId",&x.destinationId,error)||!string(r,"sourceChannelId",&x.sourceChannelId,error)
-                ||!integer(r,"sourceTypeId",1,255,&x.sourceTypeId,error)||!integer(r,"outputTypeId",1,255,&x.outputTypeId,error)
-                ||!integer(r,"firstInputIoa",1,0xffffff,&x.firstInputIoa,error)||!integer(r,"lastInputIoa",1,0xffffff,&x.lastInputIoa,error)
-                ||!integer(r,"firstOutputIoa",1,0xffffff,&x.firstOutputIoa,error)||!boolean(r,"enabled",&x.enabled,error))return false;
-            c.iec104Ranges.append(x);
-        }
+    if(o["iec104Ranges"].toArray().size()>MaximumForwardingIec104Ranges)return fail(error,QStringLiteral("104范围数组无效"));
+    for(const auto &v:o["iec104Ranges"].toArray()) {
+        if(!v.isObject())return fail(error,QStringLiteral("104范围对象无效"));
+        const auto r=v.toObject();ForwardingIec104Range x;
+        if(!fields(r,{"rangeId","destinationId","sourceChannelId","sourceTypeId","firstInputIoa","lastInputIoa","firstOutputIoa","outputTypeId","enabled"},error)
+            ||!string(r,"rangeId",&x.rangeId,error)||!string(r,"destinationId",&x.destinationId,error)||!string(r,"sourceChannelId",&x.sourceChannelId,error)
+            ||!integer(r,"sourceTypeId",1,255,&x.sourceTypeId,error)||!integer(r,"outputTypeId",1,255,&x.outputTypeId,error)
+            ||!integer(r,"firstInputIoa",1,0xffffff,&x.firstInputIoa,error)||!integer(r,"lastInputIoa",1,0xffffff,&x.lastInputIoa,error)
+            ||!integer(r,"firstOutputIoa",1,0xffffff,&x.firstOutputIoa,error)||!boolean(r,"enabled",&x.enabled,error))return false;
+        c.iec104Ranges.append(x);
     }
     if(!validateForwardingConfiguration(c,error))return false;*out=std::move(c);return true;
 }

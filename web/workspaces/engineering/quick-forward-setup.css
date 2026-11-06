@@ -51,15 +51,50 @@
 .project-setup .ps-address-confirmation p{flex-basis:100%;margin:0 0 2px;color:#53677c;font-size:13px;line-height:1.6}
 .project-setup .ps-address-confirmation button{min-height:38px}
 
+/* Two card regions: acquisition on top, forwarding below. */
+.quick-region{margin:0 0 18px;padding:16px 18px 14px;border:1px solid #dde5ef;border-radius:10px;background:#fbfcfe}
+.quick-region:last-of-type{margin-bottom:0}
+.quick-region-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.quick-region-heading[hidden]{display:none}
+.quick-region-heading h2{margin:0 0 4px;font-size:16px;color:#20344e}
+.quick-region-heading p{margin:0;color:#60748c;font-size:12px;line-height:1.5}
+.quick-region-heading>span{flex:none;padding:3px 8px;border-radius:4px;background:#edf2f7;color:#617388;font-size:12px;white-space:nowrap}
+.quick-region-heading small{display:block;margin-top:4px;color:#7a8da1;font-size:11px;line-height:1.5}
+.quick-forwarding-region{background:#f8fbfc;border-color:#d6e4e8}
+.quick-region .ps-source{margin-bottom:10px}
+.quick-add-card{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin:2px 0 0;padding:8px 12px;border:1px dashed #a9c9ec;border-radius:8px;background:#fff;color:#205b9f;font-size:13px;font-weight:600;cursor:pointer;transition:background-color .15s,border-color .15s}
+.quick-add-card:hover:not(:disabled){background:#eef5ff;border-color:#79ace3}
+.quick-add-card:disabled{opacity:.55;cursor:default}
+.quick-forward-card .ps-source-title span{background:#eaf1f8}
+.quick-forward-mapping-summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.quick-forward-mapping-summary>span{padding:4px 9px;border-radius:4px;background:#eef4fc;color:#345b86;font-size:12px;line-height:1.4;white-space:nowrap}
+.quick-forward-mapping-summary>span.quick-forward-mapping-count{background:#eaf6ef;color:#2f6b4f}
+.quick-forward-mapping-summary>span.quick-forward-mapping-muted{background:#f2f4f7;color:#6a7c90}
+.quick-forward-mapping-summary>span.quick-forward-mapping-warn{background:#fff4e8;color:#9a5b18}
+.quick-forward-mapping-summary>button{margin-left:auto;min-height:32px;padding:4px 12px;border:1px solid #a9c9ec;border-radius:6px;background:#fff;color:#205b9f;font-size:12px;font-weight:600;cursor:pointer}
+.quick-forward-mapping-summary>button:hover:not(:disabled){background:#eef5ff;border-color:#79ace3}
+.quick-forward-mapping-summary>button:disabled{opacity:.5;cursor:default}
+@media(max-width:600px){.quick-forward-mapping-summary>button{margin-left:0}}
+@media(max-width:850px){.quick-region{padding:14px}}
+@media(max-width:600px){.quick-region{padding:12px}.quick-region-heading{flex-direction:column;gap:6px}}
+
 /* A compact, consistent grid for the single-page forward setup. */
 .scada-workspace #engineering-panel.pc-single-engineering #engineering-main:has(.quick-forward){max-width:1120px;margin:0 auto}
 .project-setup:has(.quick-forward){max-width:1120px;padding:24px 28px 36px}
-.project-setup:has(.quick-forward) .ps-heading{align-items:center;gap:16px;margin-bottom:16px}
+.project-setup:has(.quick-forward) .ps-heading{align-items:center;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+.project-setup .ps-heading-meta{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.project-setup .ps-heading-chips,.project-setup .ps-heading-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.project-setup .ps-heading-actions{margin-left:auto}
+.project-setup .ps-project-name{max-width:min(46ch,60vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 9px;border-radius:4px;background:#eef3f9;color:#3d5876;font-size:12px;font-weight:600}
 .project-setup:has(.quick-forward) .ps-heading h1{font-size:25px;margin:0 0 8px}
 .project-setup:has(.quick-forward) .ps-heading p{font-size:13px}
 .project-setup:has(.quick-forward) .ps-eyebrow{display:none}
 .project-setup .ps-main-toolbar{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px;margin:0 0 18px}
 .project-setup .ps-main-toolbar:empty{display:none}
+.project-setup .ps-main-toolbar .ps-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.project-setup .ps-main-toolbar .ps-toolbar-actions>button{min-height:38px}
+.project-setup .ps-main-toolbar .ps-toolbar-actions>.ps-primary{min-width:96px}
+
 .project-setup .ps-main-toolbar>button{min-height:38px;display:inline-flex;align-items:center;justify-content:center;white-space:normal}
 .project-setup .ps-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px}
 .project-setup .ps-heading .ps-title-row h1{margin:0}
@@ -71,6 +106,10 @@
 .quick-forward .ps-source-title{align-items:center;flex-wrap:wrap;gap:10px;padding:14px 20px;border-bottom:1px solid #e8edf3;font-size:13px;color:#53677c}
 .scada-workspace #engineering-panel .quick-forward .ps-source-title .ps-file-action{margin:0}
 .quick-forward .ps-source-title strong{font-size:14px;color:#2b4058;overflow-wrap:anywhere}
+.quick-forward .ps-source-title .ps-rename{margin-left:0;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid transparent;background:transparent;color:#5b7b9e;cursor:pointer}
+.quick-forward .ps-source-title .ps-rename:hover:not(:disabled){background:#eef4fc;border-color:#cfe0f2}
+.quick-forward .ps-source-title .ps-rename:disabled{opacity:.4}
+.quick-forward .ps-rename-edit input{height:30px;min-width:180px;max-width:360px}
 .quick-forward .ps-source-title span{padding:3px 8px;border-radius:4px;background:#edf2f7;color:#617388;white-space:nowrap}
 .quick-forward .quick-setup-row{display:grid;grid-template-columns:178px minmax(0,1fr);gap:18px;align-items:start;padding:16px 20px;margin:0;border:0;background:transparent}
 .quick-forward .quick-setup-row+.quick-setup-row{border-top:1px solid #e8edf3}
@@ -103,8 +142,10 @@
 .quick-forward .ps-source-management{margin-top:16px;padding-top:12px;border-top:1px solid #dfe7ef}
 .quick-forward .ps-source-management p{margin:0 0 8px;color:#60748c;font-size:13px}
 .quick-forward .ps-source-management>div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 0}
-.project-setup:has(.quick-forward) .ps-footer{position:static;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:10px;margin-top:16px;padding:14px 0;background:transparent;border-top:1px solid #dde5ef}
+.project-setup:has(.quick-forward) .ps-footer{position:sticky;bottom:0;z-index:6;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:10px;margin-top:16px;padding:14px 0;background:#fff;border-top:1px solid #dde5ef;box-shadow:0 -8px 18px rgba(31,56,84,.06)}
 .project-setup:has(.quick-forward) .ps-footer p{flex:1 1 230px;margin:0;color:#60748c}
+.project-setup:has(.quick-forward) .ps-footer p.ps-footer-message{color:#2f6b4f;font-weight:600;overflow-wrap:anywhere}
+.project-setup:has(.quick-forward) .ps-footer p.ps-footer-message-error{color:#944322}
 .project-setup:has(.quick-forward) .ps-footer>button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding-top:8px;padding-bottom:8px}
 .project-setup:has(.quick-forward) .ps-footer>details{order:2;margin:0}
 .project-setup:has(.quick-forward) .ps-footer>details:not([open]){padding:0 12px}
@@ -113,6 +154,21 @@
 .project-setup:has(.quick-forward) .ps-footer>details[open] summary{margin-bottom:8px;line-height:1.5}
 .project-setup:has(.quick-forward) .ps-footer>details[open] button+button{margin-left:8px}
 .project-setup:has(.quick-forward) .ps-footer>.ps-primary{order:3;min-height:38px}
+
+/* One control height for the header chips and the save/publish actions. */
+.project-setup:has(.quick-forward) .ps-heading-meta{flex:1 1 100%;justify-content:space-between;gap:12px}
+.project-setup:has(.quick-forward) .ps-heading-chips > *,
+.project-setup:has(.quick-forward) .ps-heading-actions > *{height:32px;display:inline-flex;align-items:center;line-height:1;box-sizing:border-box}
+.project-setup:has(.quick-forward) .ps-heading-chips > span{padding:0 10px;font-size:12px}
+.project-setup:has(.quick-forward) .ps-heading-actions > button{height:32px;min-height:32px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.project-setup:has(.quick-forward) .ps-heading-actions > button.ps-primary{min-width:96px;padding:0 22px}
+.project-setup .ps-heading-meta .ps-project-name{border:1px solid #dbe4ef}
+.project-setup .ps-heading-meta .ps-tag{align-self:center;padding:0 10px;font-size:12px;line-height:1}
+.project-setup:has(.quick-forward) .ps-main-toolbar>button,
+.project-setup:has(.quick-forward) .ps-main-toolbar .ps-toolbar-actions>button,
+.project-setup:has(.quick-forward) .ps-footer>button{height:38px;min-height:38px;padding:0 16px;font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.project-setup:has(.quick-forward) .ps-main-toolbar .ps-toolbar-actions>.ps-primary,
+.project-setup:has(.quick-forward) .ps-footer>.ps-primary{padding:0 22px;min-width:96px}
 @media(max-width:850px){
   .project-setup:has(.quick-forward){padding:20px 16px}
   .quick-forward .quick-setup-row{grid-template-columns:1fr;gap:12px}
@@ -134,3 +190,10 @@
 .forward-mapping-review-table{min-width:1280px;width:100%;border-collapse:collapse;table-layout:auto!important;font-size:13px}.forward-mapping-review-table th,.forward-mapping-review-table td{padding:10px 12px!important;text-align:left;vertical-align:top;white-space:nowrap;border-bottom:1px solid #e4e9f0}.forward-mapping-review-table th:first-child,.forward-mapping-review-table td:first-child{min-width:240px;max-width:340px;white-space:normal}.forward-mapping-review-table th{position:sticky;top:0;background:#f4f7fb;z-index:1}.forward-mapping-review-table tbody tr:hover{background:#f0f6ff}
 .pc-mapping-review .pc-mapping-tools{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0}.pc-mapping-tools label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#536b84}.pc-mapping-tools input,.pc-mapping-tools select{height:36px;padding:0 10px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#263e58;font:inherit}.pc-mapping-tools input{width:min(300px,70vw)}.pc-mapping-tools button{height:36px;padding:0 12px;border:1px solid #cdd9e7;border-radius:6px;background:white;color:#2c608f;cursor:pointer}.pc-mapping-review .pc-mapping-note,.pc-mapping-review>[role=status]{font-size:12px;color:#61758b;line-height:1.7;margin:8px 0}.pc-mapping-table{max-height:360px;overflow:auto;border:1px solid #e0e7ef;border-radius:6px}.pc-mapping-table tr[data-attention=true]{background:#fff9ef}.pc-mapping-review input:focus-visible,.pc-mapping-review select:focus-visible,.pc-mapping-review button:focus-visible,.pc-mapping-table:focus-visible{outline:2px solid #4484ce;outline-offset:2px}
 .ps-runtime-context{padding:12px 16px;margin:12px 0;border:1px solid #bcd4ef;border-radius:8px;background:#f0f6fe;color:#345b86;font-size:13px}.ps-runtime-context p{font-size:12px;line-height:1.7}.ps-source.ps-runtime-target{outline:2px solid #69a4df;outline-offset:4px;border-radius:8px}
+
+/* Advanced batch inspection stays available without dominating a normal project. */
+.project-setup .ps-advanced-batch{margin:18px 0 0;padding:12px 16px;border:1px solid #dde5ef;border-radius:10px;background:#f8fafc}
+.project-setup .ps-advanced-batch>summary{cursor:pointer;color:#526984;font-size:13px;font-weight:600;line-height:1.6}
+.project-setup .ps-advanced-batch[open]>summary{margin-bottom:12px}
+.project-setup .ps-advanced-batch .ps-card{margin:0 0 12px}
+.project-setup .ps-advanced-batch .ps-card:last-child{margin-bottom:0}

@@ -112,7 +112,7 @@ void ForwardingConfigurationTest::validatesRecordReceiptsAndStableDerivedIds()
 void ForwardingConfigurationTest::everyObjectBudgetIncludesDisabledConfiguration()
 {
     auto c=sample();c.mappings.clear();for(int i=0;i<MaximumForwardingMappingsPerDestination+1;++i){auto m=sample().mappings[0];m.mappingId=QStringLiteral("map-%1").arg(i);m.iec104Address->ioa=quint32(i+1);m.enabled=false;c.mappings.append(m);}QVERIFY(!validateForwardingConfiguration(c));c.mappings.removeLast();QVERIFY(validateForwardingConfiguration(c));
-    c=sample();c.destinations.clear();c.mappings.clear();for(int i=0;i<129;++i){auto d=sample().destinations[0];d.destinationId=QStringLiteral("dest-%1").arg(i);d.nodeId.clear();d.enabled=false;c.destinations.append(d);}QVERIFY(!validateForwardingConfiguration(c));
+    c=sample();c.destinations.clear();c.mappings.clear();for(int i=0;i<MaximumForwardingDestinations;++i){auto d=sample().destinations[0];d.destinationId=QStringLiteral("dest-%1").arg(i);d.nodeId.clear();d.enabled=false;c.destinations.append(d);}QVERIFY(validateForwardingConfiguration(c));auto over=c;auto extra=sample().destinations[0];extra.destinationId=QStringLiteral("dest-over");extra.nodeId.clear();extra.enabled=false;over.destinations.append(extra);QVERIFY(!validateForwardingConfiguration(over));
     ForwardingConfiguration decoded;QVERIFY(!decodeForwardingConfiguration(QByteArray(MaximumForwardingConfigurationBytes+1,' '),&decoded));
 }
 void ForwardingConfigurationTest::ev8000ProfileRoundTripAndSafety()
@@ -150,7 +150,7 @@ void ForwardingConfigurationTest::boundedRangesPreserveIdentityAndRejectCollisio
     QVERIFY(!validateForwardingConfiguration(bad)); bad.iec104Ranges[1].firstOutputIoa=101; QVERIFY(validateForwardingConfiguration(bad));
     bad.iec104Ranges[1].sourceChannelId="channel-1"; QVERIFY(!validateForwardingConfiguration(bad));
     auto json=forwardingConfigurationToJson(c); json["schemaVersion"]=1; QVERIFY(!decodeForwardingConfiguration(bytes(json),&decoded));
-    json=forwardingConfigurationToJson(c); json["iec104Ranges"]=QJsonArray{}; QVERIFY(!decodeForwardingConfiguration(bytes(json),&decoded));
+    json=forwardingConfigurationToJson(c); json["iec104Ranges"]=QJsonArray{}; QVERIFY(decodeForwardingConfiguration(bytes(json),&decoded)); QVERIFY(decoded.iec104Ranges.isEmpty());
 }
 QTEST_GUILESS_MAIN(ForwardingConfigurationTest)
 #include "test_forwarding_configuration.moc"

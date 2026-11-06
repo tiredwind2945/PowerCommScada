@@ -99,7 +99,7 @@ class EngineeringContracts(unittest.TestCase):
         schema=json.loads((PATH/'staging-task.schema.json').read_text());Draft202012Validator.check_schema(schema);v=Draft202012Validator(schema)
         task=dict(schemaVersion=1,recordType='engineeringStaging',projectId='p',revisionId='r',taskId='t',inspectionId='i',actorUserId='u',inputSha256='a'*64,setupRowVersion='1',revisionRowVersion='1',rowVersion='1',state='parsing',fileIndex=0,afterSourceRow=0,afterPointId='',rowCount=0,counts={k:0 for k in ['added','modified','unchanged','conflict','source_removed']},generationEligible=False,createdAt='2026-11-02T00:00:00.000Z',updatedAt='2026-11-02T00:00:00.000Z')
         v.validate(task)
-        for patch in [dict(generationEligible=True),dict(state='published'),dict(rowCount=200001),dict(fileIndex=161),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
+        for patch in [dict(generationEligible=True),dict(state='published'),dict(rowCount=200001),dict(fileIndex=201),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
         row=json.loads((PATH/'staged-row.schema.json').read_text());page=json.loads((PATH/'staging-page.schema.json').read_text());Draft202012Validator.check_schema(row);Draft202012Validator.check_schema(page)
         self.assertEqual(page['properties']['rows']['maxItems'],100)
         for dialect in ('mysql','kingbase','dameng'):
@@ -112,16 +112,16 @@ class EngineeringContracts(unittest.TestCase):
         v.validate(task)
         v.validate({**task,'validation':dict(profile='iec104-input-v1',completed=False)})
         for invalid in [None,dict(profile='unknown',completed=False),dict(profile='iec104-input-v1',completed=1),dict(profile='iec104-input-v1',completed=False,approved=True)]:self.assertFalse(v.is_valid({**task,'validation':invalid}))
-        for patch in [dict(generationEligible=True),dict(totalFiles=161),dict(state='published'),dict(rowCount=100002),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
+        for patch in [dict(generationEligible=True),dict(totalFiles=201),dict(state='published'),dict(rowCount=100002),dict(approved=True)]:self.assertFalse(v.is_valid({**task,**patch}))
         for dialect in ('mysql','kingbase','dameng'):
             sql=(ROOT/'server/persistence/migrations'/dialect/'0047_engineering_inspections.sql').read_text()
             self.assertIn('PRIMARY KEY (project_id, task_id)',sql);self.assertIn('record_json',sql)
 
-    def test_forward_and_central_80_source_input_keeps_auxiliary_limit(self):
+    def test_forward_and_central_100_source_input_keeps_auxiliary_limit(self):
         value=setup();value['scheme']='central'
         source=value['sources'][0]
         value['sources']=[]
-        for i in range(80):
+        for i in range(100):
             item=deepcopy(source);item['channelId']=f'channel-{i}';item['files'][0]['fileId']=f'file-{i}';value['sources'].append(item)
         for definition in ('persisted','editable','summary'):
             sample=deepcopy(value)
@@ -130,8 +130,9 @@ class EngineeringContracts(unittest.TestCase):
                 sample['generatedTemplateVersion']=None
                 for source in sample['sources']:
                     source['files'][0].pop('contentBase64');source['files'][0]['size']=78
+            extra=deepcopy(sample['sources'][0]);extra['channelId']='channel-100';extra['files'][0]['fileId']='file-100'
             v=validator('engineering-input',definition);v.validate(sample)
-            self.assertFalse(v.is_valid({**sample,'sources':sample['sources']+[sample['sources'][0]]}))
+            self.assertFalse(v.is_valid({**sample,'sources':sample['sources']+[extra]}))
             v.validate({**sample,'scheme':'forward'})
             self.assertFalse(v.is_valid({**sample,'scheme':'auxiliary'}))
 
@@ -153,17 +154,6 @@ class EngineeringContracts(unittest.TestCase):
         for change in [dict(typeId=16),dict(typeId=45),dict(ioa=16777216),dict(sourceRow=0),dict(pointId=''),dict(approved=True)]:
             changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['mappings'][0].update(change);self.assertFalse(v.is_valid(changed))
         changed=deepcopy(value);changed['auxiliaryDraft']['runtime']['activeRevisionId']='r';self.assertFalse(v.is_valid(changed))
-    def test_published_configuration_is_read_only_and_does_not_claim_node_application(self):
-        schema=json.loads((PATH/'published-configuration-response.schema.json').read_text())
-        v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
-        body=dict(schemaVersion='1',projectId='project-1',projectName='Station',revisionId='published-1',revisionRowVersion='2',nodeActualStatus='not_verified',channels=[],points=[],directory=None)
-        v.validate(body)
-        for change in [dict(nodeActualStatus='applied'),dict(revisionRowVersion=2),dict(approved=True)]:
-            self.assertFalse(v.is_valid({**body,**change}))
-        body['channels']=[dict(channelId='channel-1',nodeId='node-1',role='acquisition',protocolId='iec104',enabled=True,rowVersion='1',iec104Client=dict(schemaVersion=1,configType='iec104Client',remoteAddress='192.0.2.1',port=2404,commonAddress=1,localAddress='',stationTimeZone='UTC',autoReconnect=True,reconnectIntervalMs=5000,automaticGeneralInterrogation=True))]
-        body['points']=[dict(pointId='point-1',type='single_point',name='Door',unit='',rowVersion='1',historyPolicy=None,iec104Inputs=[dict(bindingId='binding-1',channelId='channel-1',ioa=1,typeId=1,enabled=True)])]
-        v.validate(body)
-        body['channels'][0]['password']='not-a-configuration-field';self.assertFalse(v.is_valid(body))
     def test_published_page_is_bounded_and_count_is_not_page_size(self):
         schema=json.loads((PATH/'published-configuration-page.schema.json').read_text())
         v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))

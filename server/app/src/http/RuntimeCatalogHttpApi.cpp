@@ -249,7 +249,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                     auth=current();
                     if (!validSession(auth)) return R::failure({persistence::DbErrorCode::PermissionDenied,"会话已变化","RUNTIME_CATALOG_ACCESS_DENIED",false});
                     for (const auto &channel:value.channels) channels.insert(channel.channelKey,channel);
-                    if (channels.size()>80) return R::failure({persistence::DbErrorCode::CapacityExceeded,"通道超限","RUNTIME_CATALOG_BUDGET_EXCEEDED",false});
+                    if (channels.size()>100) return R::failure({persistence::DbErrorCode::CapacityExceeded,"通道超限","RUNTIME_CATALOG_BUDGET_EXCEEDED",false});
                     QString previous=after;
                     for (const auto &point:value.points) {
                         if (!stableId(point.pointId) || point.pointId<=previous)

@@ -58,8 +58,8 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
 }
 }
 
-int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?80:16; }
-int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?160:32; }
+int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?100:16; }
+int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?200:32; }
 
 QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
     return {{"schemaVersion",1},{"projectId",projectId.toString()},{"scheme",scheme.toString()},

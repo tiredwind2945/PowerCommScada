@@ -302,9 +302,12 @@ private slots:
         for(int i=0;i<sources.size();++i){auto source=sources[i].toObject();auto files=source["files"].toArray();
             auto extra=files.first().toObject();extra["fileId"]=QString("extra-%1").arg(i);files.append(extra);source["files"]=files;sources[i]=source;}
         input["sources"]=sources;QJsonObject decoded;QString error;QVERIFY2(decodeEngineeringSetup(encoded(input),&decoded,&error),qPrintable(error));
-        auto source=sources[0].toObject();auto files=source["files"].toArray();auto extra=files.first().toObject();extra["fileId"]="over-limit";files.append(extra);source["files"]=files;sources[0]=source;input["sources"]=sources;
+        // The fixture now has two files per source (160); add one to 41 sources
+        // to cross the 200-file project budget without exceeding a source-local limit.
+        for(int i=0;i<41;++i){auto source=sources[i].toObject();auto files=source["files"].toArray();auto extra=files.first().toObject();extra["fileId"]=QString("over-limit-%1").arg(i);files.append(extra);source["files"]=files;sources[i]=source;}
+        input["sources"]=sources;
         QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded,&error));QVERIFY(error.contains(QStringLiteral("文件总数")));
-        input=test::centralEngineeringInput(u"project-1",0);sources=input["sources"].toArray();source=sources[79].toObject();files=source["files"].toArray();extra=files[0].toObject();extra["sha256"]=QString(64,'0');files[0]=extra;source["files"]=files;sources[79]=source;input["sources"]=sources;
+        input=test::centralEngineeringInput(u"project-1",0);sources=input["sources"].toArray();auto source=sources[79].toObject();auto files=source["files"].toArray();auto extra=files[0].toObject();extra["sha256"]=QString(64,'0');files[0]=extra;source["files"]=files;sources[79]=source;input["sources"]=sources;
         QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
     }
     void centralInputRetains100kRowsWithoutClaimingGeneration() {
@@ -326,7 +329,7 @@ private slots:
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(!plan.ready);QVERIFY(has(plan,"ROW_LIMIT"));
         input["scheme"]="forward";QVERIFY(decodeEngineeringSetup(encoded(input),&decoded));
         input["scheme"]="auxiliary";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
-        input["scheme"]="central";auto sources=input["sources"].toArray();auto extra=sources.first().toObject();extra["channelId"]="extra";extra["files"]=QJsonArray{};sources.append(extra);input["sources"]=sources;
+        input["scheme"]="central";auto sources=input["sources"].toArray();for(int i=0;i<21;++i){auto extra=sources.first().toObject();extra["channelId"]=QString("extra-%1").arg(i);extra["files"]=QJsonArray{};sources.append(extra);}input["sources"]=sources;
         QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
     }
 

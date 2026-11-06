@@ -13,8 +13,8 @@ export function publicationPresentation(flow, {view, showOriginal, showCompleted
       : '这里显示本次发布的结果。未成功时保留当前配置和任务，请按提示继续。'};
 }
 
-export function canReviewSavedForwardSetup({loaded, revisionId, dirty, receiverPending, planFields, uncertain, pending}) {
+export function canReviewSavedForwardSetup({loaded, revisionId, dirty, receiverPending, planFields, uncertain, pending, forwardingRequired = true}) {
   return !!loaded && loaded.revisionId === revisionId && !!revisionId
     && (loaded.generationInputCurrent ?? loaded.generationCurrent) === true
-    && loaded.forwardingSaved === true && !dirty && !receiverPending && !planFields && !uncertain && !pending;
+    && (!forwardingRequired || loaded.forwardingSaved === true) && !dirty && !receiverPending && !planFields && !uncertain && !pending;
 }

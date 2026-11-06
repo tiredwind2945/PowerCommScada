@@ -41,8 +41,8 @@ private slots:
     }
     void fullCapacityCanonicalAndOrderIndependent()
     {
-        auto values = inputs(100000, 80);
-        const auto first = plan(values); QVERIFY(first); QCOMPARE(first->partitions.size(), 80);
+        auto values = inputs(100000, 100);
+        const auto first = plan(values); QVERIFY(first); QCOMPARE(first->partitions.size(), 100);
         const auto bytes = encodeRuntimePartitionPlan(*first);
         QVERIFY(!bytes.isEmpty()); QVERIFY(decodeRuntimePartitionPlan(bytes));
         QCOMPARE(owners(*first).size(), 100000);
@@ -50,7 +50,7 @@ private slots:
         const auto second = plan(values); QVERIFY(second);
         QCOMPARE(runtimePartitionPlanDigest(*first), runtimePartitionPlanDigest(*second));
         QVERIFY(!plan(inputs(100001, 80)));
-        QVERIFY(!plan(inputs(100, 81)));
+        QVERIFY(!plan(inputs(101, 101)));
     }
     void incrementalOwnershipAndBindingReplacement()
     {

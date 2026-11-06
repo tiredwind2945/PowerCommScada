@@ -1437,7 +1437,6 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
-        m_transport->addAsyncRoute("GET","/api/v1/engineering/published",[this](const auto &r){return m_engineeringHttpApi->published(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});

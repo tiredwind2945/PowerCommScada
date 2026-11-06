@@ -83,10 +83,6 @@ bool materialize(QJsonObject *input,const QJsonObject &previous,const std::funct
     // false instead of enabling history.
     if(input->value("scheme").toString()==u"forward")
         input->insert("historyRecordingEnabled",false);
-    // Older clients do not know this optional field; omission must not erase
-    // an engineer's saved defaults. An explicit empty rules array resets them.
-    if(!input->contains("stateDefaults")&&previous.contains("stateDefaults"))
-        input->insert("stateDefaults",previous.value("stateDefaults"));
     auto resolve=[&](QJsonObject file) {
         file.remove("size");
         if(file.contains("uploadId")){
@@ -132,7 +128,6 @@ void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_
 qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
-QFuture<transport::HttpResponse> EngineeringHttpApi::published(const transport::HttpRequest &r){return handle(r,Mode::Published);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::publishedPage(const transport::HttpRequest &r){return handle(r,Mode::PublishedPage);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
@@ -210,7 +205,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation||inspecting,download=mode==Mode::File;
             auto authorization=current();
             if(!validSession(authorization)){if(authorization.outcome==identity::CurrentSessionOutcome::InvalidSession){auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return r;}return unavailableResponse(context,false);}
-            if(!allowed(authorization,projectId,change,download,(mode==Mode::Published||mode==Mode::PublishedPage)))return denied(context);
+            if(!allowed(authorization,projectId,change,download,mode==Mode::PublishedPage))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
             const auto uploadOwner=QString::fromLatin1(QCryptographicHash::hash((projectId+":"+authorization.success->session.sessionId+":"+authorization.success->user.userId+":"+QString::number(authorization.success->user.authzVersion)).toUtf8(),QCryptographicHash::Sha256).toHex());
             if(mode==Mode::UploadPdf){
@@ -370,7 +365,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             }
             if(snapshot.project.projectId!=projectId||snapshot.revision.projectId!=projectId||snapshot.revision.revisionId!=revisionId
                 ||snapshot.setup.projectId!=projectId||snapshot.setup.revisionId!=revisionId)return unavailableResponse(context,false);
-            if((mode==Mode::Published||mode==Mode::PublishedPage)){
+            if(mode==Mode::PublishedPage){
                 if(snapshot.project.activeRevisionId!=revisionId||snapshot.revision.status!=ProjectRevisionStatus::Published)
                     return publicError(context,409,"ENGINEERING_PUBLISHED_CHANGED",QStringLiteral("已发布版本发生变化，请刷新工程概况"));
                 if(snapshot.channels.size()>256||snapshot.points.size()>MaximumEngineeringRows)
@@ -398,11 +393,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 QJsonObject responseBody{{"schemaVersion","1"},{"projectId",projectId},{"projectName",snapshot.project.name},
                     {"revisionId",revisionId},{"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},
                     {"nodeActualStatus","not_verified"},{"channels",channels},{"points",points},{"directory",directory}};
-                if(mode==Mode::PublishedPage){
-                    responseBody.insert("pointCount",page.pointCount);
-                    responseBody.insert("nextAfterPointId",page.nextAfterPointId.isEmpty()?QJsonValue::Null:QJsonValue(page.nextAfterPointId));
-                    responseBody.insert("filter",QJsonObject{{"channelId",pageQuery.channelId},{"equipmentId",pageQuery.equipmentId},{"text",pageQuery.text}});
-                }
+                responseBody.insert("pointCount",page.pointCount);
+                responseBody.insert("nextAfterPointId",page.nextAfterPointId.isEmpty()?QJsonValue::Null:QJsonValue(page.nextAfterPointId));
+                responseBody.insert("filter",QJsonObject{{"channelId",pageQuery.channelId},{"equipmentId",pageQuery.equipmentId},{"text",pageQuery.text}});
                 auto response=transport::HttpResponse::json(responseBody);
                 if(response.body.size()>4*1024*1024)return publicError(context,422,"ENGINEERING_PUBLISHED_LIMIT",QStringLiteral("只读快照超过4MiB，请缩小工程范围"));
                 return final(std::move(response));
@@ -467,7 +460,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         };
         transport::HttpResponse response;try{
             response=execute();const auto latest=current();
-            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation||inspecting,mode==Mode::File,(mode==Mode::Published||mode==Mode::PublishedPage))) {
+            if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation||inspecting,mode==Mode::File,mode==Mode::PublishedPage)) {
                 if(latest.outcome==identity::CurrentSessionOutcome::InvalidSession){response=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&response);}
                 else response=validSession(latest)?denied(context):unavailableResponse(context,false);
             }

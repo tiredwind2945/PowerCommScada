@@ -12,7 +12,7 @@ function fixture(change=false) {
   const fetcher=async url=>{
     const path=new URL(url,'http://local').pathname;
     let body;
-    if(path==='/api/v1/forwarding/draft')body={schemaVersion:1,projectId:'project',revisionId:'draft',revisionRowVersion:change&&++reads>1?'3':'2',configurationRowVersion:'1',contentSha256:'a'.repeat(64),configuration:{schemaVersion:1,projectId:'project',destinations:[d],mappings:[m]}};
+    if(path==='/api/v1/forwarding/draft')body={schemaVersion:1,projectId:'project',revisionId:'draft',revisionRowVersion:change&&++reads>1?'3':'2',configurationRowVersion:'1',contentSha256:'a'.repeat(64),configuration:{schemaVersion:2,projectId:'project',destinations:[d],mappings:[m],iec104Ranges:[]}};
     else if(path==='/api/v1/draft-channels/list')body={schemaVersion:'1',projectId:'project',revisionId:'draft',revisionRowVersion:'2',channels:[{channelId:'channel',nodeId:'node',rowVersion:'1',role:'acquisition',protocolId:'iec104',enabled:true,iec104Client:{remoteAddress:'127.0.0.1',port:2404,commonAddress:3}}],nextAfterChannelId:null};
     else body={schemaVersion:1,projectId:'project',revisionId:'draft',revisionRowVersion:'2',nodes:[{nodeId:'node'}],points:[{pointId:point.id,name:point.name,type:point.type,unit:point.unit,sourceStatus:'active',sources:point.inputs}],nextAfterPointId:''};
     return {ok:true,json:async()=>body};
