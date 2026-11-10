@@ -24,6 +24,7 @@ struct RuntimeBundleManifest {
     QByteArray planSha256;
     QVector<RuntimeBundlePartition> partitions;
     QVector<RuntimeBundleBlock> blocks;
+    int schemaVersion = 1;
 };
 struct RuntimeBundle {
     RuntimeBundleManifest manifest;

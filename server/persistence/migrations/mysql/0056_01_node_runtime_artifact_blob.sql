@@ -1,0 +1,1 @@
+ALTER TABLE project_node_runtime_artifacts MODIFY model_json LONGBLOB NOT NULL

@@ -6,6 +6,7 @@
 #include "CalculatedAlarmReferencePrivate.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
+#include "powercommscada/project/ProjectRevision.h"
 
 #include <QDeadlineTimer>
 #include <QJsonArray>
@@ -148,18 +149,18 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     if (!project::isForwardingIdentifier(projectId)
         || !project::isForwardingIdentifier(revisionId)
         || (!nodeId.isEmpty() && !project::isForwardingIdentifier(nodeId))
-        || modelJson.isEmpty() || modelJson.size() > 8 * 1024 * 1024)
+        || modelJson.isEmpty() || modelJson.size() > project::MaximumForwardRuntimeModelBytes)
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_INPUT_INVALID"));
     const auto candidateDocument = QJsonDocument::fromJson(modelJson.toByteArray());
     if (!candidateDocument.isObject())
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_JSON_INVALID"));
     const auto candidate = candidateDocument.object();
-    if (candidate.value(QStringLiteral("points")).toArray().size() > 4096
+    if (candidate.value(QStringLiteral("points")).toArray().size() > 200000
         || candidate.value(QStringLiteral("channels")).toArray().size() > 384
-        || candidate.value(QStringLiteral("bindings")).toArray().size() > 8192
-        || candidate.value(QStringLiteral("mappings")).toArray().size() > 4096
-        || candidate.value(QStringLiteral("mappingGroups")).toArray().size() > 4096
-        || candidate.value(QStringLiteral("forwardRules")).toArray().size() > 4096)
+        || candidate.value(QStringLiteral("bindings")).toArray().size() > 400000
+        || candidate.value(QStringLiteral("mappings")).toArray().size() > project::MaximumForwardingMappings
+        || candidate.value(QStringLiteral("mappingGroups")).toArray().size() > project::MaximumForwardingMappings
+        || candidate.value(QStringLiteral("forwardRules")).toArray().size() > project::MaximumForwardingMappings)
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_LIMIT_EXCEEDED"));
     integration::forward_::FrameworkAppRuntimeModelValidator validator;
     const auto nativeValidation = validator.validate(modelJson);
@@ -291,7 +292,7 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
         while (pointQuery.next()) {
             ++found;
             if (deadline.hasExpired()) return forwarding_private::timedOut();
-            if (source.points.size() >= 4096)
+            if (source.points.size() >= 40000)
                 return invalid(QStringLiteral("FORWARDING_ARTIFACT_POINT_LIMIT"));
             project::LogicalPoint point;
             point.projectId = projectId.toString();

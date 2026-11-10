@@ -94,6 +94,7 @@ struct DraftPointListRequest
     QString revisionId;
     QString afterPointId;
     QString channelId;
+    QString searchText;
     int limit = 50;
 };
 

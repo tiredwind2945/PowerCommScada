@@ -2,6 +2,16 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {createSetupClient,emptySetup,readSetupFile} from '../features/project/setup-client.mjs';
+
+test('partition publication capability is read only and bound to the current draft version',async()=>{
+  let body={schemaVersion:'1',projectId:'p',revisionId:'r',nodeId:'n',revisionRowVersion:'3',bundlePreparationEnabled:false};
+  const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async(url,options)=>{calls.push({url,options});return reply(body);}});
+  assert.equal(await client.publicationCapability('r','n','3'),false);
+  assert.match(calls[0].url,/draft-artifacts/);assert.notEqual(calls[0].options.method,'POST');
+  body={...body,bundlePreparationEnabled:true};assert.equal(await client.publicationCapability('r','n','3'),true);
+  body={...body,revisionRowVersion:'4'};await assert.rejects(client.publicationCapability('r','n','3'),/草稿已变化/);
+  body={...body,revisionRowVersion:'3',bundlePreparationEnabled:'true'};await assert.rejects(client.publicationCapability('r','n','3'),/未能核验/);
+});
 const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
 const receipt={schemaVersion:'1',projectId:'p',revisionId:'r',operationId:'op-1',action:'save',setupRowVersion:'2',revisionRowVersion:'3'};
 test('history switch is saved through the versioned engineering API without changing point policies',async()=>{

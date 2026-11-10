@@ -37,6 +37,22 @@ PointPartitionBatch update(const PointPartitionSnapshot &s, quint64 sequence)
 class GlobalPartitionWriterTest : public QObject {
     Q_OBJECT
 private slots:
+    void extendedSnapshotUsesTrustedRoute()
+    {
+        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;
+        QVector<RuntimePartitionInput> inputs;
+        for(int i=0;i<count;++i)inputs.append({QString("p-%1").arg(i,6,10,QChar('0')),QString("b-%1").arg(i),"channel"});
+        const auto plan=buildRuntimePartitionPlan("project","revision","node",1,std::move(inputs),nullptr,nullptr,100000);
+        QVERIFY(plan);auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",1));
+        GlobalPartitionWriterBudget budget;if(count==100000){budget.perNode.partitionBytes=128*1024*1024;budget.perNode.nodeBytes=256*1024*1024;}
+        GlobalPartitionWriterPool pool(budget);PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
+        const auto cursor=*store->cursor(plan->partitions.first().partitionId);const auto snap=makeSnapshot(*plan,0);
+        QVERIFY(pool.submitSnapshot(route,cursor,snap));QTRY_COMPARE_WITH_TIMEOUT(pool.status().completed,1,10000);
+        const auto result=pool.takeResults();QCOMPARE(result.size(),1);QVERIFY2(result.first().write.applied,qPrintable(result.first().write.error));
+        QVERIFY(pool.submitSynchronizationProof(route,cursor,{snap.identity.streamId,snap.snapshotId,1}));
+        QTRY_COMPARE_WITH_TIMEOUT(pool.status().completed,1,10000);QVERIFY(pool.takeResults().first().write.applied);
+        QVERIFY(store->captureReadiness().allReady());
+    }
     void isolatedOverflowRetainsCompletionCredit()
     {
         const auto pa = makePlan("rev-a", "node-a", 2), pb = makePlan("rev-b", "node-b", 1);

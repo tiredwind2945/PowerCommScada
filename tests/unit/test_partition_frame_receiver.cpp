@@ -49,6 +49,34 @@ bool open(ForwardSessionGuard &guard,QString actualRevision="revision") {
 class PartitionFrameReceiverTest : public QObject {
     Q_OBJECT
 private slots:
+    void extendedBudgetScalesWithConfiguredNodes()
+    {
+        const auto one=SharedPartitionFrameBudget::extendedSnapshots(1);
+        QVERIFY(one.valid());QCOMPARE(one.maximumNodes,qsizetype(1));
+        QCOMPARE(one.globalTotalBytes,qsizetype(1040)*1024*1024);
+        const auto full=SharedPartitionFrameBudget::extendedSnapshots(16);
+        QVERIFY(full.valid());QCOMPARE(full.globalTotalBytes,qsizetype(5120)*1024*1024);
+        QVERIFY(!SharedPartitionFrameBudget::extendedSnapshots(0).valid());
+        QVERIFY(!SharedPartitionFrameBudget::extendedSnapshots(17).valid());
+    }
+    void extendedPlanRejectsLegacySnapshot()
+    {
+        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}},nullptr,nullptr,100000);QVERIFY(plan);
+        auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
+        GlobalPartitionWriterPool pool;PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
+        QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
+        PartitionFrameReceiver receiver(*plan,bindings,route,store,pool);QVERIFY(receiver.valid());
+        ForwardHello h;h.nodeId="node";h.instanceId="instance";h.machineIdentityId="machine";h.mode=ForwardMode::Managed;
+        h.appliedConfigRevision="revision";h.capabilities={"pointUpdateBatch","pointSnapshotCursor","capabilityNegotiationV1","partitionedPointStreamV1","pointSnapshotCompactV2"};
+        h.maxBatchBytes=1024*1024;h.supportedValueKinds={"singlePoint"};h.sourceProtocols={"iec104"};
+        RegisteredForwardNode node{"node","machine",true,true,{"project"}};ForwardSessionGuard guard;
+        QVERIFY(guard.open(h,u"machine",node,{"pointUpdateBatch"},{"singlePoint"},{"iec104"},{{"project","revision"}},7,{"partitionedPointStreamV1","pointSnapshotCompactV2"}));
+        const auto c=*store->cursor(plan->partitions.first().partitionId);PartitionDataFrame frame;
+        frame.identity={"project","revision","node","instance",c.partitionId,c.planSha256,7,c.incarnation};
+        frame.kind=PartitionDataKind::SnapshotBegin;frame.sequence=42;frame.payload=begin(0);
+        QCOMPARE(receiver.receive(frame,PartitionFrameSessionSnapshot(guard),1).outcome,PartitionFrameResult::Outcome::ResyncRequired);
+        QCOMPARE(store->status().current,0);
+    }
     void sharedDecoderRecoversAlongsideContinuouslyRefilledLiveQueues() {
         QVector<RuntimePartitionInput> points;QHash<QString,TrustedSnapshotBinding> bindings;
         for(int i=0;i<80;++i){

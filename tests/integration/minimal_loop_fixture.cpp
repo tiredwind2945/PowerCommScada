@@ -260,6 +260,9 @@ int main(int argc, char **argv)
     }
 
     const bool partitionBrowser=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_BROWSER")==1;
+    const bool forwardExtended=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARD_EXTENDED")==1;
+    const bool forwardExtendedLegacy=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARD_EXTENDED_LEGACY")==1;
+    const bool forwardPlantC=qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_PLANT_C")==1;
     const bool calculationsEnabled=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CALCULATIONS")==1;
     const bool auxiliaryMixed=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_AUX_MIXED")==1;
     if(auxiliaryMixed&&(calculationsEnabled||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_RTDB_POINTS")!=4096)){
@@ -359,8 +362,8 @@ int main(int argc, char **argv)
         startup.insert("patrolUdpSimulation", simulation);
     }
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
-    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1)startup.insert("businessPresentation","forward");
-    if(partitionBrowser){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation","forward");
+    if(partitionBrowser||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -410,8 +413,9 @@ int main(int argc, char **argv)
     std::vector<std::unique_ptr<PowerComm::Iec104::Iec104Server>> partitionDevices;
     QVector<quint16> partitionPorts; int partitionGi=0,partitionGiPoints=0,partitionGiFailures=0;
     const bool partitionHistory=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_HISTORY")==1;
-    const int partitionPointCount=qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1?60000:100000;
+    const int partitionPointCount=(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_CENTRAL_HISTORY_60")==1)?60000:100000;
     const bool partitionJoint=qEnvironmentVariableIntValue("POWERCOMMSCADA_PARTITION_JOINT")==1;
+    const bool partitionSoe=partitionJoint||qEnvironmentVariableIntValue("POWERCOMMSCADA_CENTRAL_SOE")==1;
     if(partitionBrowser)for(int channel=0;channel<80;++channel){
         auto source=std::make_unique<PowerComm::Iec104::Iec104Server>();
         for(int i=channel;i<partitionPointCount;i+=80) {
@@ -424,7 +428,7 @@ int main(int argc, char **argv)
             if(event.stage==Stage::Rejected||event.stage==Stage::TimedOut||event.stage==Stage::Aborted)++partitionGiFailures;
         });
         const auto port=unusedPort();if(!port)return 1;source->start("127.0.0.1",port,1);
-        if(partitionJoint){PowerComm::Iec104::DataUpdate u;u.ioa=1;u.typeId=30;u.value=channel%2==0;
+        if(partitionSoe){PowerComm::Iec104::DataUpdate u;u.ioa=1;u.typeId=30;u.value=channel%2==0;
             const auto now=QDateTime::currentDateTimeUtc();u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
             if(!source->requestPointUpdate(u))return 1;}
         partitionPorts.append(port);partitionDevices.push_back(std::move(source));
@@ -684,6 +688,19 @@ int main(int argc, char **argv)
         const auto input = QJsonDocument::fromJson(request.body()).object();
         const QString action = input.value("action").toString();
         if (action != "status") qInfo().noquote() << "fixture:" << action;
+        if(forwardExtended&&action=="forward-extended-setup") {
+            if(forwardPlantC){for(int i=1;i<=5000;++i){device.setPointValue(i,1,i%2==0,0);device.setPointValue(16384+i,2,false,float(i)/10.0f);}}
+            else for(int i=1;i<=10000;++i)device.setPointValue(i,1,i%2==0,0);
+            return QHttpServerResponse(QJsonObject{{"registered",forwardExtendedLegacy||registerPartitionBrowserTrust(connection,password,registration.certificateSha256)}});
+        }
+        if(forwardExtended&&action=="forward-extended-update") {
+            const int ioa=input["ioa"].toInt();
+            if(forwardPlantC){if(ioa<16385||ioa>21384||!input["value"].isDouble())return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+                device.setPointValue(ioa,2,false,float(input["value"].toDouble()),0,true);}
+            else {if(ioa<1||ioa>10000)return QHttpServerResponse(QHttpServerResponder::StatusCode::BadRequest);
+                device.setPointValue(ioa,1,input["value"].toBool(),0,0,true);}
+            return QHttpServerResponse(QJsonObject{{"updated",true}});
+        }
         if(partitionJoint&&action.startsWith("partition-joint-")) {
             if(action=="partition-joint-start"){if(jointTimer.isActive())return QHttpServerResponse(QHttpServerResponder::StatusCode::Conflict);if(!jointStarted.isValid())jointStarted=QDateTime::currentDateTimeUtc();jointTimer.start();}
             else if(action=="partition-joint-pause")jointTimer.stop();
@@ -712,7 +729,7 @@ int main(int argc, char **argv)
             QVector<QPair<int,PowerComm::Iec104::DataUpdate>> updates;
             for(int index=first;index<first+count;++index) {
                 PowerComm::Iec104::DataUpdate u;u.ioa=index/80+1;
-                if(partitionJoint&&index<80){u.typeId=30;u.value=index%2!=0;
+                if(partitionSoe&&index<80){u.typeId=30;u.value=index%2!=0;
                     const auto now=QDateTime::currentDateTimeUtc();u.timestamp.kind=PowerComm::Iec104::TimestampKind::Cp56Time2a;u.timestamp.date=now.date();u.timestamp.time=now.time();
                 } else if(index>=partitionPointCount-80){u.typeId=13;u.value=10.0f+index%80+step;}
                 else {u.typeId=1;u.value=index%2!=0;}

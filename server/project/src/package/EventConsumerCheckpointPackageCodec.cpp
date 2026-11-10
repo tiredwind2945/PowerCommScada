@@ -1,13 +1,14 @@
 #include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 #include "powercommscada/alarm/AlarmEventRecovery.h"
 #include "powercommscada/integration/forward/EventBatch.h"
+#include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
 #include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 namespace powercommscada::project {
 namespace {
-bool retainedHistoryState(const event::EventConsumerCheckpoint &c){if(c.retainedFrom==1||c.consumerId!=u"history-events-v1")return true;const auto d=QJsonDocument::fromJson(c.stateBytes);const auto o=d.object();if(!d.isObject()||o.size()!=2||o["schemaVersion"]!=QJsonValue(1)||!o["points"].isArray()||o["points"].toArray().size()>4096)return false;QSet<QString> points;for(const auto &v:o["points"].toArray()){integration::forward_::ForwardEvent event;if(!v.isObject()||!integration::forward_::EventBatchCodec::decodeEvent(v.toObject(),&event)||!event.pointId||!event.bindingId||!event.value||event.sequence>=c.nextSequence||points.contains(*event.pointId))return false;points.insert(*event.pointId);}return true;}
+bool retainedHistoryState(const event::EventConsumerCheckpoint &c){return c.retainedFrom==1||c.consumerId!=u"history-events-v1"||integration::forward_::validEventHistoryCheckpoint(c.nextSequence,c.stateBytes);}
 bool valid(const event::EventConsumerCheckpoint &c) {
     static const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\z"));
     return id.match(c.stream.projectId).hasMatch() && id.match(c.stream.nodeId).hasMatch()

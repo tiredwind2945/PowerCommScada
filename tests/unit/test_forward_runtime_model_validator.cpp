@@ -21,10 +21,30 @@ private slots:
     void buildsInputOnlyModelAndRejectsSourceConflicts();
     void buildsCounterModelsWithoutAnalogOrPartialTimeCoercion();
     void inputProjectionCacheIsImmutableContentAddressedAndBounded();
+    void projectsMoreThan4096InputBindings();
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     void validatesCanonicalModelWithFramework();
 #endif
 };
+
+void TestForwardRuntimeModelValidator::projectsMoreThan4096InputBindings()
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace powercommscada::integration::forward_;
+    RuntimeModelSource source;RuntimeIec104ChannelSource channel;
+    channel.channelId="channel-1";channel.nodeId="node-1";channel.name="Source";
+    channel.protocolId="iec104";channel.acquisitionRole=true;channel.enabled=true;
+    channel.configured=true;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";source.channels.append(channel);
+    for(int i=1;i<=5000;++i){RuntimePointSource point;point.pointId=QString("point-%1").arg(i);point.name=point.pointId;
+        point.type=RuntimePointType::SinglePoint;point.inputs.append({QString("binding-%1").arg(i),channel.channelId,quint32(i),1,true});source.points.append(point);}
+    const auto built=FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+    const auto nativeBindings=QJsonDocument::fromJson(built.modelJson).object().value("bindings").toArray();
+    QCOMPARE(nativeBindings.size(),5000);QVERIFY(nativeBindings.first().toObject().value("enabled").toBool());
+    QCOMPARE(nativeBindings.first().toObject().value("mode").toInt(-1),0);
+    QHash<QString,PublishedInputBinding> projected;QVERIFY(FrameworkAppRuntimeModelValidator{}.inputBindings(built.modelJson,&projected));
+    QCOMPARE(projected.size(),5000);QCOMPARE(projected["point-5000"].bindingId,QString("binding-5000"));QCOMPARE(projected["point-5000"].ioa,quint32(5000));
+#endif
+}
 
 void TestForwardRuntimeModelValidator::inputProjectionCacheIsImmutableContentAddressedAndBounded()
 {

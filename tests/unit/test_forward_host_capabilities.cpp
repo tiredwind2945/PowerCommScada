@@ -100,11 +100,12 @@ QByteArray takeFrame(QSslSocket *socket, QByteArray *buffer)
     return {};
 }
 
-QByteArray hello(bool declaresAnchor = true)
+QByteArray hello(bool declaresAnchor = true, bool compact = false)
 {
     QJsonArray capabilities{"pointSnapshotCursor", "pointUpdateBatch", "eventBatch",
         "capabilityNegotiationV1", "controlSimulationV1", "iec61850DataV1", "iec61850ResourcesV1"};
     if (declaresAnchor) capabilities.append("alarmRecoveryAnchorV1");
+    if (compact) capabilities.append("pointSnapshotCompactV2");
     return bytes({{"protocolVersion", "1"}, {"schemaVersion", 1},
         {"messageType", "ForwardHello"}, {"nodeId", "node-1"}, {"instanceId", "instance-1"},
         {"machineIdentityId", "machine-1"}, {"mode", "managed"},
@@ -145,10 +146,10 @@ struct SnapshotFrames {
     QByteArray digest;
 };
 
-SnapshotFrames snapshotFrames()
+SnapshotFrames snapshotFrames(bool compact = false)
 {
-    const auto envelope = [](QString type) {
-        return QJsonObject{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", type},
+    const auto envelope = [compact](QString type) {
+        return QJsonObject{{"protocolVersion", "1"}, {"schemaVersion", compact?2:1}, {"messageType", type},
             {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", "instance-1"},
             {"configRevision", "revision-3"}, {"streamId", "point-stream-1"},
             {"snapshotId", "snapshot-1"}};
@@ -175,7 +176,7 @@ SnapshotFrames snapshotFrames()
     const auto digest = hash.result();
     auto cursor = envelope("PointSnapshotCursor");
     cursor.insert("nextSequence", "5");
-    cursor.insert("sourceGenerations", QJsonArray{QJsonObject{
+    cursor.insert("sourceGenerations", compact?QJsonArray{}:QJsonArray{QJsonObject{
         {"bindingId", "binding-1"}, {"generation", "1"}}});
     auto end = envelope("EndPointSnapshot");
     end.insert("pointCount", 1);
@@ -295,6 +296,8 @@ class TestForwardHostCapabilities final : public QObject
     Q_OBJECT
 private slots:
     void initTestCase();
+    void ingressCompactSnapshotWorksWithoutPartitionRuntime_data();
+    void ingressCompactSnapshotWorksWithoutPartitionRuntime();
     void rawTransportWindowsAndGroupCommit_data();
     void rawTransportWindowsAndGroupCommit();
     void rawTransportGlobalBudgetCountsInFlightWork_data();
@@ -969,12 +972,40 @@ void TestForwardHostCapabilities::ingressReplacementKeepsNewConnectionEvidence()
     ingress.stop();
 }
 
+void TestForwardHostCapabilities::ingressCompactSnapshotWorksWithoutPartitionRuntime_data()
+{
+    QTest::addColumn<bool>("enabled");
+    QTest::newRow("negotiated") << true;
+    QTest::newRow("not-negotiated") << false;
+}
+
+void TestForwardHostCapabilities::ingressCompactSnapshotWorksWithoutPartitionRuntime()
+{
+    QFETCH(bool, enabled);
+    app::ForwardIngress ingress;
+    if(enabled)QVERIFY(ingress.setSupportedOptionalCapabilities({"pointSnapshotCompactV2"}));
+    QString error;QVERIFY2(ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,bindingsLoader()),qPrintable(error));
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
+    client.connectToHostEncrypted("127.0.0.1",ingress.listeningPort(),"localhost");QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
+    client.write(frame(hello(false,true)));QByteArray received;QVERIFY(!takeFrame(&client,&received).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(ingress.activeSession(u"node-1"),5000);
+    QCOMPARE(ingress.activeSession(u"node-1")->welcome()->negotiatedCapabilities.contains("pointSnapshotCompactV2"),enabled);
+    const auto snapshot=snapshotFrames(true);
+    for(const auto &payload:snapshot.payloads)client.write(frame(payload));
+    if(enabled){const auto ack=QJsonDocument::fromJson(takeFrame(&client,&received)).object();
+        QCOMPARE(ack["messageType"].toString(),QStringLiteral("DataAck"));QCOMPARE(ack["nextSequence"].toString(),QStringLiteral("5"));
+        QVERIFY(ingress.activeSession(u"node-1"));}
+    else QTRY_COMPARE_WITH_TIMEOUT(client.state(),QAbstractSocket::UnconnectedState,5000);
+    ingress.stop();
+}
+
 void TestForwardHostCapabilities::ingressSupportCanOnlyChangeWhileStopped()
 {
     app::ForwardIngress ingress;
     QVERIFY(!ingress.setSupportedOptionalCapabilities({"unknownOptionalV1"}));
     QVERIFY(!ingress.setSupportedOptionalCapabilities({"runtimeBundleV1"}));
     QVERIFY(!ingress.setSupportedOptionalCapabilities({"partitionedPointStreamV1"}));
+    QVERIFY(ingress.setSupportedOptionalCapabilities({"pointSnapshotCompactV2"}));
     QVERIFY(ingress.setSupportedOptionalCapabilities({"controlSimulationV1"}));
     QVERIFY(ingress.setAlarmAnchorPersister([](const auto &, const auto &) { return true; }));
     QString error;
@@ -1108,7 +1139,8 @@ void TestForwardHostCapabilities::isolatedPartitionTlsAppliesAndResynchronizesIn
         [bindings](QStringView, QStringView, QStringView, QString *)
             -> std::optional<QHash<QString, fw::TrustedSnapshotBinding>> { return bindings; }), qPrintable(error));
     const auto plan = buildRuntimePartitionPlan("project-a", "revision-3", "node-1", 1,
-        {{"point-1", "binding-1", "channel-1"}, {"point-2", "binding-2", "channel-2"}});
+        {{"point-1", "binding-1", "channel-1"}, {"point-2", "binding-2", "channel-2"}},
+        nullptr, nullptr, RuntimePartitionLimits::PointsPerPartition);
     QVERIFY(plan);
     RuntimeBundleManifest manifest;
     manifest.projectId = "project-a"; manifest.nodeId = "node-1"; manifest.revisionId = "revision-3";

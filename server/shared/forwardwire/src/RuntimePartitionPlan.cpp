@@ -37,7 +37,7 @@ QByteArray canonical(const RuntimePartitionPlan &plan)
         partitions.append(QJsonObject{{"partitionId", partition.partitionId},
             {"channelId", partition.channelId}, {"points", points}});
     }
-    return QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"mode", "realtimeOnly"},
+    return QJsonDocument(QJsonObject{{"schemaVersion", plan.schemaVersion}, {"mode", "realtimeOnly"},
         {"projectId", plan.projectId}, {"revisionId", plan.revisionId},
         {"nodeId", plan.nodeId}, {"sourceRowVersion", QString::number(plan.sourceRowVersion)},
         {"partitions", partitions}}).toJson(QJsonDocument::Compact);
@@ -48,6 +48,7 @@ bool validateRuntimePartitionPlan(const RuntimePartitionPlan &plan, QString *err
 {
     if (!id(plan.projectId) || !id(plan.revisionId) || !id(plan.nodeId)
         || plan.nodeId == u"unassigned" || !plan.sourceRowVersion
+        || (plan.schemaVersion != 1 && plan.schemaVersion != 2)
         || plan.partitions.isEmpty() || plan.partitions.size() > RuntimePartitionLimits::Partitions)
         return fail(u"PARTITION_PLAN_INVALID", error);
     QSet<QString> pointIds, bindingIds, channels;
@@ -55,7 +56,7 @@ bool validateRuntimePartitionPlan(const RuntimePartitionPlan &plan, QString *err
     for (const auto &partition : plan.partitions) {
         if (!id(partition.partitionId) || partition.partitionId <= lastPartition
             || !id(partition.channelId)
-            || partition.points.size() > RuntimePartitionLimits::PointsPerPartition)
+            || partition.points.size() > (plan.schemaVersion == 2 ? RuntimePartitionLimits::ExtendedPointsPerPartition : RuntimePartitionLimits::PointsPerPartition))
             return fail(u"PARTITION_DEFINITION_INVALID", error);
         lastPartition = partition.partitionId;
         channels.insert(partition.channelId);
@@ -97,9 +98,10 @@ std::optional<RuntimePartitionPlan> decodeRuntimePartitionPlan(QByteArrayView by
     const auto object = document.object();
     if (!keys(object, {"schemaVersion", "mode", "projectId", "revisionId", "nodeId",
                       "sourceRowVersion", "partitions"})
-        || object["schemaVersion"] != QJsonValue(1) || object["mode"] != QJsonValue("realtimeOnly")
+        || (object["schemaVersion"] != QJsonValue(1) && object["schemaVersion"] != QJsonValue(2)) || object["mode"] != QJsonValue("realtimeOnly")
         || !object["partitions"].isArray()) return invalid();
     RuntimePartitionPlan plan;
+    plan.schemaVersion = object["schemaVersion"].toInt();
     plan.projectId = object["projectId"].toString();
     plan.revisionId = object["revisionId"].toString();
     plan.nodeId = object["nodeId"].toString();
@@ -117,7 +119,7 @@ std::optional<RuntimePartitionPlan> decodeRuntimePartitionPlan(QByteArrayView by
         partition.partitionId = entry["partitionId"].toString();
         partition.channelId = entry["channelId"].toString();
         const auto points = entry["points"].toArray();
-        if (points.size() > RuntimePartitionLimits::PointsPerPartition) return invalid();
+        if (points.size() > (plan.schemaVersion == 2 ? RuntimePartitionLimits::ExtendedPointsPerPartition : RuntimePartitionLimits::PointsPerPartition)) return invalid();
         for (const auto &pointValue : points) {
             const auto point = pointValue.toObject();
             if (!pointValue.isObject() || !keys(point, {"pointId", "bindingId"})) return invalid();
@@ -138,7 +140,8 @@ QByteArray runtimePartitionPlanDigest(const RuntimePartitionPlan &plan)
 
 std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
     QString projectId, QString revisionId, QString nodeId, quint64 sourceRowVersion,
-    QVector<RuntimePartitionInput> inputs, const RuntimePartitionPlan *previous, QString *error)
+    QVector<RuntimePartitionInput> inputs, const RuntimePartitionPlan *previous, QString *error,
+    qsizetype pointsPerPartition)
 {
     const auto invalid = [&](QStringView code) -> std::optional<RuntimePartitionPlan> {
         fail(code, error);
@@ -146,6 +149,8 @@ std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
     };
     if (inputs.isEmpty() || inputs.size() > RuntimePartitionLimits::Points)
         return invalid(u"PARTITION_POINT_LIMIT");
+    if (pointsPerPartition < 1 || pointsPerPartition > RuntimePartitionLimits::ExtendedPointsPerPartition)
+        return invalid(u"PARTITION_CAPACITY_INVALID");
     if (previous && (!validateRuntimePartitionPlan(*previous) || previous->projectId != projectId
         || previous->nodeId != nodeId)) return invalid(u"PARTITION_PREVIOUS_INVALID");
     std::sort(inputs.begin(), inputs.end(), [](const auto &a, const auto &b) { return a.pointId < b.pointId; });
@@ -161,6 +166,7 @@ std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
     }
     if (channels.size() > RuntimePartitionLimits::Channels) return invalid(u"PARTITION_CHANNEL_LIMIT");
     RuntimePartitionPlan plan{std::move(projectId), std::move(revisionId), std::move(nodeId), sourceRowVersion, {}};
+    plan.schemaVersion = pointsPerPartition > RuntimePartitionLimits::PointsPerPartition ? 2 : 1;
     QSet<QString> assigned, partitionIds;
     QHash<QString, QVector<qsizetype>> byChannel;
     if (previous) for (const auto &old : previous->partitions) {
@@ -175,6 +181,8 @@ std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
                 assigned.insert(found->pointId);
             }
         }
+        if (partition.points.size() > pointsPerPartition)
+            return invalid(u"PARTITION_PREVIOUS_CAPACITY");
         byChannel[partition.channelId].append(plan.partitions.size());
         partitionIds.insert(partition.partitionId);
         plan.partitions.append(std::move(partition));
@@ -183,7 +191,7 @@ std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
         if (assigned.contains(point.pointId)) continue;
         qsizetype selected = -1;
         for (const auto index : byChannel.value(point.channelId))
-            if (plan.partitions[index].points.size() < RuntimePartitionLimits::PointsPerPartition) {
+            if (plan.partitions[index].points.size() < pointsPerPartition) {
                 selected = index;
                 break;
             }

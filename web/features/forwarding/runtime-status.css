@@ -1,5 +1,9 @@
 /* Published runtime observations: compact, readable and never a delivery receipt. */
 .pc-data-app .pc-forward-runtime{margin:0 0 18px;color:#24364b}
+.pc-data-app .pc-forward-runtime:empty{display:none}
+.pc-data-app .pc-runtime-detail-action{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.pc-data-app .pc-runtime-detail-action button{font-size:12px;color:#315e8b;border-color:#d7e3ef;background:#fff}
+.pc-data-app .pc-runtime-detail-action span,.pc-data-app .pc-runtime-inline-error{font-size:12px;color:#95621a}
 .pc-data-app .pc-runtime-section-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:10px}
 .pc-data-app .pc-runtime-section-heading h2{margin:0;font-size:13px;font-weight:600;letter-spacing:0;color:#465b73}
 .pc-runtime-section-heading>span{font-size:11px;color:#64748b}
@@ -42,7 +46,7 @@
 .pc-data-app .pc-runtime-footnote details p{font-size:11px;line-height:1.8}
 .pc-runtime-placeholder{display:flex;align-items:center;gap:8px;min-height:132px;border:1px solid #e0e7ef;border-radius:12px;background:#fff;padding:24px;color:#63758a;font-size:13px}
 .pc-runtime-placeholder[data-tone=bad]{color:#a43e3e;border-color:#efd4d4;background:#fff9f8}
-.pc-data-app .pc-runtime-stale{display:flex;align-items:center;gap:7px;margin:0 0 10px;padding:9px 12px;border:1px solid #eddfc4;border-radius:7px;background:#fff8ec;font-size:12px;color:#8a611e}
+.pc-data-app .pc-runtime-stale{display:flex;align-items:center;gap:5px;margin:0;color:#8a611e;font-size:11px;line-height:1.6}
 .pc-data-app .pc-runtime-empty{padding:18px 0;color:#687b90;font-size:12px}
 .pc-runtime-node+.pc-runtime-node{margin-top:14px}
 /* Outrank the legacy host's workspace heading defaults. */

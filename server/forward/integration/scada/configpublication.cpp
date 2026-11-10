@@ -152,7 +152,7 @@ bool ConfigPublicationCodec::decodePrepare(QByteArrayView payload,
         || std::floor(count.toDouble()) != count.toDouble())
         return fail(u"PrepareConfig 模型长度无效", error);
     const QJsonValue encoded = object.value(QStringLiteral("projectModelBase64"));
-    if (!encoded.isString() || encoded.toString().size() > 11184812)
+    if (!encoded.isString() || encoded.toString().size() > ((MaximumModelBytes + 2) / 3) * 4)
         return fail(u"PrepareConfig 模型编码无效", error);
     const QByteArray base64 = encoded.toString().toLatin1();
     const auto decodedBase64 = QByteArray::fromBase64Encoding(

@@ -4,10 +4,15 @@
 #include "powercommscada/project/LogicalPoint.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/CalculationConfiguration.h"
+#include "powercommscada/project/EngineeringSourceOrder.h"
+#include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include <QDeadlineTimer>
 #include <QMap>
+#include <QJsonDocument>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -38,6 +43,11 @@ struct PointAccumulator {
     quint64 revisionNumber = 0;
 };
 struct ChannelRow { QString nodeId; QString name; bool enabled = false; };
+struct SourceOrderFilter {QString name;QString kind;QSet<QString> channelKeys;};
+struct SourceOrderCache { QMutex mutex; QString key; QStringList ids; QHash<QString,int> positions; QHash<QString,SourceOrderFilter> filters; };
+SourceOrderCache sourceOrderCache;
+struct DestinationCache { QMutex mutex; QString key; QSet<QString> points; };
+DestinationCache destinationCache;
 QString rowKey(QStringView revision, QStringView channel)
 { return revision.toString() + QChar{0x1f} + channel.toString(); }
 }
@@ -120,8 +130,150 @@ DbResult<std::optional<project::RuntimeCatalogSnapshot>> MySqlRuntimeCatalogRepo
         return R::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));
     return R::success(page.takeValue());
 }
+DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::sourcePage(QStringView projectId, QStringView after, QStringView text, QStringView pointKind, QStringView channelKey, QStringView destinationId)
+{
+    using Result=DbResult<project::RuntimeCatalogSnapshot>;
+    const auto access=m_impl->owner.verifyAccess(u"runtime-catalog");
+    if(!access) return Result::failure(access.error());
+    QSqlQuery projectQuery(m_impl->db);
+    projectQuery.prepare("SELECT project_id,name,project_status,active_revision_id,row_version FROM projects WHERE project_id=?");
+    projectQuery.addBindValue(projectId.toString());
+    if(!projectQuery.exec()) return Result::failure(sqlFailure(projectQuery.lastError()));
+    if(!projectQuery.next()) return Result::failure(failure(DbErrorCode::NotFound,"RUNTIME_PROJECT_NOT_FOUND"));
+    const auto baseline=projectRow(projectQuery);projectQuery.finish();
+    if(baseline.status!=project::ProjectStatus::Active || baseline.activeRevisionId.isEmpty()) {
+        project::RuntimeCatalogSnapshot empty;empty.project=baseline;return Result::success(std::move(empty));
+    }
+    QSqlQuery bundle(m_impl->db);bundle.prepare("SELECT 1 FROM project_runtime_bundles WHERE revision_id=? LIMIT 1");bundle.addBindValue(baseline.activeRevisionId);
+    if(!bundle.exec())return Result::failure(sqlFailure(bundle.lastError()));
+    const bool partitioned=bundle.next();bundle.finish();
+    const auto key=m_impl->db.hostName()+QChar(31)+QString::number(m_impl->db.port())+QChar(31)+m_impl->db.databaseName()+QChar(31)+baseline.projectId+QChar(31)+baseline.activeRevisionId+QChar(31)+QString::number(baseline.rowVersion)+QChar(31)+QString::number(partitioned);
+    QStringList order;QHash<QString,int> positions;QHash<QString,SourceOrderFilter> filters;
+    {QMutexLocker lock(&sourceOrderCache.mutex);if(sourceOrderCache.key==key){order=sourceOrderCache.ids;positions=sourceOrderCache.positions;filters=sourceOrderCache.filters;}}
+    if(order.isEmpty()) {
+        QSqlQuery setupQuery(m_impl->db);
+        setupQuery.prepare("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?");setupQuery.addBindValue(baseline.activeRevisionId);
+        if(!setupQuery.exec())return Result::failure(sqlFailure(setupQuery.lastError()));
+        QJsonObject setup,origins;
+        if(setupQuery.next()) {
+            QJsonParseError error;const auto doc=QJsonDocument::fromJson(setupQuery.value(0).toByteArray(),&error);
+            if(error.error!=QJsonParseError::NoError||!doc.isObject())return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_SETUP_INVALID"));
+            setup=doc.object();origins=setup.value("generated").toObject().value("origins").toObject();
+        }
+        setupQuery.finish();
+        QSqlQuery baselineQuery(m_impl->db);
+        baselineQuery.prepare("SELECT point_id,origin_json FROM project_engineering_point_baselines WHERE revision_id=? ORDER BY point_id LIMIT 200001");
+        baselineQuery.addBindValue(baseline.activeRevisionId);
+        if(!baselineQuery.exec())return Result::failure(sqlFailure(baselineQuery.lastError()));
+        int count=0;
+        while(baselineQuery.next()) {
+            if(++count>MaximumDistinctPoints)return Result::failure(failure(DbErrorCode::CapacityExceeded,"SOURCE_ORDER_BUDGET_EXCEEDED"));
+            QJsonParseError error;const auto doc=QJsonDocument::fromJson(baselineQuery.value(1).toByteArray(),&error);
+            if(error.error!=QJsonParseError::NoError||!doc.isObject())return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_ORIGIN_INVALID"));
+            origins.insert(baselineQuery.value(0).toString(),doc.object());
+        }
+        baselineQuery.finish();
+        QHash<QString,QString> channelNodes;
+        QSqlQuery channelQuery(m_impl->db);channelQuery.prepare("SELECT channel_id,node_id FROM project_channels WHERE revision_id=?");channelQuery.addBindValue(baseline.activeRevisionId);
+        if(!channelQuery.exec())return Result::failure(sqlFailure(channelQuery.lastError()));
+        while(channelQuery.next())channelNodes.insert(channelQuery.value(0).toString(),channelQuery.value(1).toString());
+        QSqlQuery ids(m_impl->db);
+        ids.prepare("SELECT point_id,point_name,point_type,iec104_inputs FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT 200001");ids.addBindValue(baseline.activeRevisionId);
+        if(!ids.exec())return Result::failure(sqlFailure(ids.lastError()));
+        QStringList pointIds;
+        while(ids.next()){
+            const auto id=ids.value(0).toString();pointIds.append(id);if(pointIds.size()>MaximumDistinctPoints)return Result::failure(failure(DbErrorCode::CapacityExceeded,"SOURCE_ORDER_BUDGET_EXCEEDED"));
+            const auto type=ids.value(2).toString();SourceOrderFilter filter{ids.value(1).toString(),type==u"single_point"||type==u"double_point"?QStringLiteral("signal"):type==u"analog"?QStringLiteral("measurement"):QStringLiteral("other"),{}};
+            QVector<project::Iec104InputBinding> inputs;
+            if(!ids.value(3).isNull()&&!project::decodeIec104InputBindings(ids.value(3).toString().toUtf8(),&inputs))return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_BINDINGS_INVALID"));
+            for(const auto &input:inputs){const auto node=channelNodes.constFind(input.channelId);if(node!=channelNodes.cend())filter.channelKeys.insert(project::runtimeCatalogChannelKey(*node,input.channelId));}
+            filters.insert(id,std::move(filter));
+        }
+        if(!partitioned){
+            QSqlQuery calculation(m_impl->db);calculation.prepare("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=?");calculation.addBindValue(baseline.activeRevisionId);
+            if(!calculation.exec())return Result::failure(sqlFailure(calculation.lastError()));
+            if(calculation.next()){
+                project::CalculationConfiguration config;
+                if(!project::decodeCalculationConfiguration(calculation.value(0).toByteArray(),&config)||config.projectId!=baseline.projectId||config.revisionId!=baseline.activeRevisionId)return Result::failure(failure(DbErrorCode::InvalidData,"RUNTIME_CALCULATION_CONFIG_INVALID"));
+                for(const auto &definition:config.definitions){
+                    const auto id=definition.pointId;if(!filters.contains(id)){pointIds.append(id);filters.insert(id,{id,{}, {}});}
+                    auto &filter=filters[id];filter.channelKeys.clear();if(filter.name.isEmpty())filter.name=id;
+                    filter.kind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("signal"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("other"):QStringLiteral("measurement");
+                    if(pointIds.size()>MaximumDistinctPoints)return Result::failure(failure(DbErrorCode::CapacityExceeded,"SOURCE_ORDER_BUDGET_EXCEEDED"));
+                }
+            }
+        }
+        const auto computed=project::engineeringSourceOrder(setup,origins,pointIds);
+        if(!computed)return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_INPUT_INVALID"));
+        order=*computed;for(int i=0;i<order.size();++i)positions.insert(order[i],i);
+        auto verified=verifyBaseline(baseline);if(!verified)return Result::failure(verified.error());
+        {QMutexLocker lock(&sourceOrderCache.mutex);sourceOrderCache.key=key;sourceOrderCache.ids=order;sourceOrderCache.positions=positions;sourceOrderCache.filters=filters;}
+    }
+    QSet<QString> destinationPoints;
+    if (!destinationId.isEmpty()) {
+        const auto destinationKey=key+QChar(31)+destinationId.toString();
+        bool cached=false;
+        {QMutexLocker lock(&destinationCache.mutex);if(destinationCache.key==destinationKey){destinationPoints=destinationCache.points;cached=true;}}
+        if(!cached) {
+            QSqlQuery size(m_impl->db);size.prepare("SELECT OCTET_LENGTH(configuration_json) FROM project_forwarding_configs WHERE revision_id=?");size.addBindValue(baseline.activeRevisionId);
+            if(!size.exec())return Result::failure(sqlFailure(size.lastError()));
+            if(!size.next())return Result::failure(failure(DbErrorCode::NotFound,"RUNTIME_FORWARDING_NOT_FOUND"));
+            if(size.value(0).toLongLong()>project::MaximumForwardingConfigurationBytes)return Result::failure(failure(DbErrorCode::CapacityExceeded,"RUNTIME_FORWARDING_BUDGET_EXCEEDED"));
+            size.finish();
+            QSqlQuery configQuery(m_impl->db);configQuery.prepare("SELECT configuration_json FROM project_forwarding_configs WHERE revision_id=?");configQuery.addBindValue(baseline.activeRevisionId);
+            if(!configQuery.exec())return Result::failure(sqlFailure(configQuery.lastError()));
+            project::ForwardingConfiguration config;
+            if(!configQuery.next()||!project::decodeForwardingConfiguration(configQuery.value(0).toByteArray(),&config)||config.projectId!=baseline.projectId)
+                return Result::failure(failure(DbErrorCode::InvalidData,"RUNTIME_FORWARDING_CONFIG_INVALID"));
+            configQuery.finish();
+            if(std::none_of(config.destinations.cbegin(),config.destinations.cend(),[&](const auto &d){return d.destinationId==destinationId;}))
+                return Result::failure(failure(DbErrorCode::NotFound,"RUNTIME_FORWARDING_DESTINATION_NOT_FOUND"));
+            for(const auto &mapping:config.mappings)if(mapping.destinationId==destinationId)destinationPoints.insert(mapping.sourcePointId);
+            QVector<project::ForwardingIec104Range> ranges;
+            for(const auto &range:config.iec104Ranges)if(range.destinationId==destinationId)ranges.append(range);
+            if(!ranges.isEmpty()) {
+                QSqlQuery inputs(m_impl->db);inputs.prepare("SELECT point_id,iec104_inputs FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT 200001");inputs.addBindValue(baseline.activeRevisionId);
+                if(!inputs.exec())return Result::failure(sqlFailure(inputs.lastError()));
+                int count=0;
+                while(inputs.next()) {
+                    if(++count>MaximumDistinctPoints)return Result::failure(failure(DbErrorCode::CapacityExceeded,"RUNTIME_FORWARDING_POINT_BUDGET_EXCEEDED"));
+                    QVector<project::Iec104InputBinding> bindings;
+                    if(!inputs.value(1).isNull()&&!project::decodeIec104InputBindings(inputs.value(1).toString().toUtf8(),&bindings))return Result::failure(failure(DbErrorCode::InvalidData,"RUNTIME_FORWARDING_BINDINGS_INVALID"));
+                    bool matched=false;
+                    for(const auto &binding:bindings){for(const auto &range:ranges)if(binding.channelId==range.sourceChannelId&&binding.typeId==range.sourceTypeId&&binding.ioa>=range.firstInputIoa&&binding.ioa<=range.lastInputIoa){matched=true;break;}if(matched)break;}
+                    if(matched)destinationPoints.insert(inputs.value(0).toString());
+                }
+            }
+            auto verified=verifyBaseline(baseline);if(!verified)return Result::failure(verified.error());
+            {QMutexLocker lock(&destinationCache.mutex);destinationCache.key=destinationKey;destinationCache.points=destinationPoints;}
+        }
+    }
+    int start=0;
+    if(!after.isEmpty()){const auto it=positions.constFind(after.toString());if(it==positions.cend())return Result::failure(failure(DbErrorCode::Conflict,"SOURCE_ORDER_CURSOR_INVALID"));start=*it+1;}
+    QStringList selected;selected.reserve(501);
+    for(int i=start;i<order.size();++i){
+        const auto &id=order[i];const auto filter=filters.constFind(id);
+        if(filter==filters.cend())return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_FILTER_INVALID"));
+        if(!text.isEmpty()&&!id.contains(text,Qt::CaseInsensitive)&&!filter->name.contains(text,Qt::CaseInsensitive))continue;
+        if(!pointKind.isEmpty()&&filter->kind!=pointKind)continue;
+        if(!channelKey.isEmpty()&&!filter->channelKeys.contains(channelKey.toString()))continue;
+        if(!destinationId.isEmpty()&&!destinationPoints.contains(id))continue;
+        selected.append(id);if(selected.size()>500)break;
+    }
+    const bool more=selected.size()>500;if(more)selected.removeLast();
+    auto page=readSnapshot(projectId,project::RuntimeCatalogPurpose::Realtime,partitioned,{}, {}, {},partitioned?&selected:nullptr);
+    if(!page)return page;
+    if(page.value().project.activeRevisionId!=baseline.activeRevisionId||page.value().project.rowVersion!=baseline.rowVersion)return Result::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));
+    auto result=page.takeValue();
+    QHash<QString,project::RuntimeCatalogPoint> byId;
+    for(auto &point:result.points){const auto id=point.pointId;byId.insert(id,std::move(point));}
+    result.points.clear();
+    for(const auto &id:selected){auto found=byId.find(id);if(found==byId.end())return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_POINT_MISSING"));result.points.append(std::move(found.value()));}
+    result.nextAfterPointId=more?selected.last():QString{};
+    return Result::success(std::move(result));
+}
 DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSnapshot(
-    QStringView projectId, project::RuntimeCatalogPurpose purpose, bool paged, QStringView after, QStringView text, QStringView exactPointId)
+    QStringView projectId, project::RuntimeCatalogPurpose purpose, bool paged, QStringView after, QStringView text, QStringView exactPointId, const QStringList *pointIds)
 {
     using Result = DbResult<project::RuntimeCatalogSnapshot>;
     const auto access = m_impl->owner.verifyAccess(u"runtime-catalog");
@@ -145,7 +297,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
     // Read once per active revision, not once per point: setup_json may contain
     // MiBs of original point tables. History reads still retain old samples.
     bool historyEnabled=false;
-    bool historyUnsupported=false;
+    bool historyUnsupported=false, centralHistory=false;
     if (!result.project.activeRevisionId.isEmpty()) {
         QSqlQuery setting(m_impl->db);
         setting.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
@@ -153,6 +305,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         if (!setting.exec()) return Result::failure(sqlFailure(setting.lastError()));
         if (setting.next()) {
             const auto scheme=setting.value(1).toString();
+            centralHistory=scheme==u"central";
             if (scheme==u"forward") {
                 // This business is realtime only; it never offers history.
                 historyEnabled=false;
@@ -168,14 +321,15 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
             }
         }
         if (historyEnabled) {
-            // Same temporary limit as capture: over 10000 points reports no
-            // history capability even if the saved switch is still on.
+            // Match the capture gate: central counts only selected policies.
             QSqlQuery size(m_impl->db);
-            size.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
+            size.prepare(centralHistory ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
+                                        : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
             size.addBindValue(result.project.activeRevisionId);
             size.addBindValue(history::MaximumHistoryPoints);
             if (!size.exec()) return Result::failure(sqlFailure(size.lastError()));
             if (size.next()) { historyEnabled=false; historyUnsupported=true; }
+            if (size.lastError().isValid()) return Result::failure(sqlFailure(size.lastError()));
         }
     }
     const QString selection = history ? QString{} : QStringLiteral(" AND r.revision_id=?");
@@ -220,12 +374,14 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         "WHERE r.project_id=? AND r.revision_status='published'") + selection
         + (paged && !exactPointId.isEmpty() ? QStringLiteral(" AND p.point_id=?") : QString{})
         + (paged && !text.isEmpty() ? QStringLiteral(" AND (LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_id))>0 OR LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_name))>0)") : QString{})
-        + (paged ? QStringLiteral(" AND p.point_id>? ORDER BY p.point_id LIMIT 500")
+        + (paged && pointIds ? (pointIds->isEmpty()?QStringLiteral(" AND 1=0"):QStringLiteral(" AND p.point_id IN (")+QStringLiteral("?,").repeated(pointIds->size()).chopped(1)+QStringLiteral(")")) + QStringLiteral(" ORDER BY p.point_id LIMIT 500")
+          : paged ? QStringLiteral(" AND p.point_id>? ORDER BY p.point_id LIMIT 500")
                                             : QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145")));
     bindProject(pointQuery);
     if (paged && !exactPointId.isEmpty()) pointQuery.addBindValue(exactPointId.toString());
     if (paged && !text.isEmpty()) { pointQuery.addBindValue(text.toString()); pointQuery.addBindValue(text.toString()); }
-    if (paged) pointQuery.addBindValue(after.isEmpty() ? QStringLiteral("") : after.toString());
+    if(paged&&pointIds){for(const auto &id:*pointIds)pointQuery.addBindValue(id);}
+    else if (paged) pointQuery.addBindValue(after.isEmpty() ? QStringLiteral("") : after.toString());
     if (!pointQuery.exec()) return Result::failure(sqlFailure(pointQuery.lastError()));
     while (pointQuery.next()) {
         if (!budget()) return Result::failure(budgetError());
@@ -253,7 +409,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                 history::HistoryRecordPolicy policy;
                 if (!project::decodeHistoryRecordPolicy(pointQuery.value(7).toString().toUtf8(), &policy))
                     return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_HISTORY_POLICY_INVALID")));
-                item.point.historyRecording = policy.inputSource == history::HistoryInputSource::Events
+                item.point.historyRecording = !centralHistory && policy.inputSource == history::HistoryInputSource::Events
                     ? QStringLiteral("events") : QStringLiteral("realtime");
             } else if (current && historyUnsupported) {
                 item.point.historyRecording = QStringLiteral("unsupported");

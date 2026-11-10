@@ -19,6 +19,11 @@ QJsonObject operation(const PublicationBatch &b){return {{"batchId",b.batchId},{
 class PublicationBatchPackageTest:public QObject{
  Q_OBJECT
 private slots:
+ void largeLegacyMemberArchiveRoundTrip(){
+  auto n=member(batch(),0);n["inputCount"]="100000";const auto bytes=PublicationBatchPackageCodec::encode(u"node",n);QVERIFY(!bytes.isEmpty());
+  std::optional<QJsonObject> decoded;QVERIFY(PublicationBatchPackageCodec::decode(u"node",bytes,ProjectPackageImportMode::BackupRestore,&decoded));QCOMPARE(*decoded,n);
+  n["inputCount"]="100001";QVERIFY(PublicationBatchPackageCodec::encode(u"node",n).isEmpty());
+ }
  void partitionVectorArchiveKeepsEveryPartition(){
   const auto b=batch();auto n=member(b,0);n["artifactFormat"]="bundle_v1";n["inputCount"]="100000";
   QJsonArray parts;for(int i=0;i<80;++i)parts.append(QJsonArray{QString("partition-%1").arg(i,3,10,QChar('0')),"1","stream","snapshot","1","1250"});

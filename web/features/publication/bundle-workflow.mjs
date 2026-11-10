@@ -40,7 +40,7 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     if(!target.nodes.length||target.nodes.length>16)throw Error('发布节点集合无效。');
     for(const nodeId of target.nodes){
       const v=await metadata(revisionId,nodeId,signal);
-      if(v.bundlePreparationEnabled!==true)throw Error('服务尚未启用分区发布。');
+      if(v.bundlePreparationEnabled!==true)throw Error('当前草稿需要分区发布，但服务尚未启用。草稿已保留，尚未下发；请联系管理员启用分区发布后重新发布。');
       if(v.revisionRowVersion!==target.revisionRowVersion)throw Error('草稿已变化，请重新核验。');
       if(v.artifactCurrent&&v.artifactFormat==='bundle_v1')continue;
       if(v.artifactFormat!=='bundle_v1'&&v.artifactRowVersion!=='0')throw Error('当前修订包含旧格式工件，不能混合发布。');

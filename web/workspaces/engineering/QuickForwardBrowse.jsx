@@ -18,7 +18,7 @@ export function QuickForwardBrowse({context, revisionRowVersion, evidence, sourc
   useEffect(()=>{if(panel.current){if(state.review)renderMappingReview(panel.current,state.review);else panel.current.replaceChildren();}},[state.review]);
   return <section className="quick-forward-browse" aria-label="草稿点表浏览">
     {state.loading&&<p role="status">读取完整映射中…</p>}
-    <p>已保存版本的输入与输出映射，发布后生效。</p>
-    {state.error?<p role="alert">{state.error}</p>:<div ref={panel}/>}
+    {state.review&&<p role="status">{(()=>{const count=state.points.filter(point=>point.type==='analog'&&!point.unit.trim()).length;return count?`资料提示：已保存草稿中 ${count} 个遥测点未填写单位；这是资料提醒，不计入映射异常。可在点位高级设置中补充，不会自动换算数值。`:'资料提示：已保存草稿的遥测点均已填写单位。';})()}</p>}
+    {state.error?<p role="alert">草稿点表核对未完成：{state.error}</p>:<details><summary>查看已保存草稿点表 · {state.points.length} 个点位</summary><p>已保存版本的输入与输出映射，发布后生效。</p><div ref={panel}/></details>}
   </section>;
 }

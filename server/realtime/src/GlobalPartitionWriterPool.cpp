@@ -177,7 +177,8 @@ bool GlobalPartitionWriterPool::removeRoute(const PartitionWriterRoute &route)
 std::optional<quint64> GlobalPartitionWriterPool::submitSnapshot(const PartitionWriterRoute &route, RuntimePartitionCursor cursor,
                                                                  PointPartitionSnapshot snapshot)
 {
-    const bool shape = snapshot.points.size() <= 4096 && snapshot.sourceGenerations.size() <= 4096;
+    const bool shape = snapshot.points.size() <= PointPartitionStore::MaximumPoints
+        && snapshot.sourceGenerations.size() <= PointPartitionStore::MaximumSourceBindings;
     return m_impl->submit(route, std::move(cursor), std::move(snapshot), shape);
 }
 std::optional<quint64> GlobalPartitionWriterPool::submitBatch(const PartitionWriterRoute &route, RuntimePartitionCursor cursor,

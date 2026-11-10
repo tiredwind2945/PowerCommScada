@@ -13,8 +13,8 @@ namespace powercommscada::history {
 /// 应按有界数据分区分别实例化；仅收到新观测时才可能触发周期/最长间隔判定。
 enum class HistoryInputSource { Realtime, Events };
 
-/// Temporary architecture limit: revisions above this published point count
-/// do not capture history, regardless of their saved switch or point policies.
+/// Central applies this limit to configured history points; auxiliary applies
+/// it to all published points. Forward does not capture history.
 inline constexpr qsizetype MaximumHistoryPoints = 10000;
 inline bool historyRecordingSupported(qsizetype publishedPointCount)
 { return publishedPointCount <= MaximumHistoryPoints; }
@@ -65,7 +65,12 @@ class HistoryRecordSelector final
 {
 public:
     static constexpr qsizetype MaximumTrackedPoints = 4096;
+    static constexpr qsizetype MaximumConfiguredTrackedPoints = 10000;
     static constexpr quint64 MaximumIntervalMillis = 30ULL * 24 * 60 * 60 * 1000;
+
+    explicit HistoryRecordSelector(qsizetype maximumTrackedPoints = MaximumTrackedPoints)
+        : m_maximumTrackedPoints(maximumTrackedPoints > 0 && maximumTrackedPoints <= MaximumConfiguredTrackedPoints
+                                     ? maximumTrackedPoints : 0) {}
 
     // 单点状态变更；仅对候选副本调用，不能先于历史事务提交安装到运行状态。
     HistoryRecordDecision observe(
@@ -88,6 +93,7 @@ private:
         realtime::PointState recordedPoint;
     };
     QHash<QString, State> m_states;
+    qsizetype m_maximumTrackedPoints;
 };
 
 }  // namespace powercommscada::history

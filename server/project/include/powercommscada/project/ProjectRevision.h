@@ -8,6 +8,11 @@
 
 namespace powercommscada::project {
 
+// Base64 must fit in the 64 MiB single-frame publication and backup record.
+inline constexpr qsizetype MaximumForwardRuntimeModelBytes = 47 * 1024 * 1024;
+inline constexpr qsizetype MaximumForwardRuntimeModelRecordBytes =
+    ((MaximumForwardRuntimeModelBytes + 2) / 3) * 4 + 64 * 1024;
+
 enum class ProjectRevisionStatus
 {
     Draft,

@@ -15,12 +15,13 @@ namespace PowerCommForwarder::Scada {
 class PointStreamJournal final
 {
 public:
-    static constexpr int MaximumPendingUpdates = 4096;
+    static constexpr int DefaultPendingUpdates = 4096;
+    static constexpr int MaximumPendingUpdates = 131072;
     static constexpr int MaximumBatchUpdates = 1024;
 
     enum class State { Idle, Collecting, SnapshotReady, ResyncRequired };
 
-    explicit PointStreamJournal(int pendingCapacity = MaximumPendingUpdates,
+    explicit PointStreamJournal(int pendingCapacity = DefaultPendingUpdates,
                                 qsizetype pendingByteCapacity = 0);
 
     bool begin(PointSnapshotIdentity identity,
@@ -36,7 +37,8 @@ public:
     // sequences; their own wire sequences remain contiguous.
     bool observeRouted(const ProjectedPointObservation &observation, QString *error = nullptr);
     bool freezeSnapshot(int maxBatchBytes, EncodedPointSnapshot *snapshot,
-                        QString *error = nullptr);
+                        QString *error = nullptr, bool compactCursor = false,
+                        QHash<QString, quint64> *frozenGenerations = nullptr);
     bool previewBatch(int maxBatchBytes, QByteArray *payload,
                       QString *error = nullptr);
     bool confirmBatch(QString *error = nullptr);

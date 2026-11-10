@@ -46,7 +46,8 @@ public:
     bool stageBundleBlock(const ConfigContext &, const PowerComm::ForwardWire::RuntimeBundleManifest &,
         qsizetype index, QByteArrayView, const ForwardWelcome &, QString *error = nullptr);
     // Called only in an explicitly configured managed deployment at startup.
-    // Success means startup began; restored is emitted only after Running.
+    // Success means startup began; restored is emitted after the runtime is ready
+    // or its IEC 104 inputs are disconnected while all other channels run.
     bool restore(QStringView expectedNodeId,
                  std::shared_ptr<PowerComm::App::EndpointFactory> factory = {},
                  QString *error = nullptr);
@@ -118,6 +119,7 @@ private:
     std::optional<PowerComm::ForwardWire::RuntimePartitionPlan> m_activePlan;
     quint64 m_bundleGeneration = 0;
     void finish(ConfigPhase phase, QString errorCode = {});
+    bool runtimeReadyForActivation();
     void advanceActivation();
     void finishActivation();
     void activationFailed();

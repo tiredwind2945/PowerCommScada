@@ -28,7 +28,7 @@ bool connection(const AppConfig::IdentitySettings &settings,
 }
 struct Partition {
     QHash<QString, history::HistoryRecordPolicy> policies;
-    history::HistoryBatchProcessor processor{nullptr};
+    history::HistoryBatchProcessor processor{nullptr, history::HistoryRecordSelector::MaximumConfiguredTrackedPoints};
 };
 struct State {
     QString project, revision, node;
@@ -50,6 +50,8 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
         if (!points) return std::nullopt;
         const auto historyEnabled=points.value()->historyRecordingEnabled(plan.revisionId);
         if (!historyEnabled) return std::nullopt;
+        const auto central=points.value()->centralHistoryRevision(plan.revisionId);
+        if (!central) return std::nullopt;
         auto state=std::make_shared<State>();
         state->project=plan.projectId;state->revision=plan.revisionId;state->node=plan.nodeId;
         struct Ref { QString partition, channel, binding; };
@@ -59,7 +61,7 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
             for (const auto &point:partition.points)
                 refs.insert(point.pointId,{partition.partitionId,partition.channelId,point.bindingId});
         }
-        QString after=QStringLiteral(""); qsizetype count=0,eventPolicies=0;QDeadlineTimer deadline(30000);
+        QString after=QStringLiteral(""); qsizetype count=0;QDeadlineTimer deadline(30000);
         while (true) {
             if (deadline.hasExpired()) return std::nullopt;
             auto page=points.value()->list(plan.revisionId,after,{},100);
@@ -76,9 +78,9 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
                     return std::nullopt;
                 if (historyEnabled.value() && point.historyPolicy) {
                     if (!history::validateHistoryRecordPolicy(*point.historyPolicy))return std::nullopt;
-                    if(point.historyPolicy->inputSource==history::HistoryInputSource::Events) {
-                        if(++eventPolicies>history::HistoryRecordSelector::MaximumTrackedPoints)return std::nullopt;
-                    } else state->partitions.value(ref->partition)->policies.insert(point.pointId,*point.historyPolicy);
+                    auto policy=*point.historyPolicy;
+                    if(central.value())policy.inputSource=history::HistoryInputSource::Realtime;
+                    if(policy.inputSource==history::HistoryInputSource::Realtime)state->partitions.value(ref->partition)->policies.insert(point.pointId,policy);
                 }
                 refs.erase(ref);
             }

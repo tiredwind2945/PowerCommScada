@@ -599,7 +599,9 @@ public:
         page.revisionRowVersion = 2;
         const auto point = findPoint(request.projectId, request.revisionId, u"point-new");
         if (point.value() && request.afterPointId.isEmpty()
-            && (request.channelId.isEmpty() || request.channelId == u"channel-new"))
+            && (request.channelId.isEmpty() || request.channelId == u"channel-new")
+            && (request.searchText.isEmpty() || point.value()->pointId.contains(request.searchText, Qt::CaseInsensitive)
+                || point.value()->name.contains(request.searchText, Qt::CaseInsensitive)))
             page.points.append(*point.value());
         return Result::success(std::move(page));
     }
@@ -2332,11 +2334,18 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     filteredPoints.query = listPoints.query + QStringLiteral("&afterPointId=point-new");
     QCOMPARE(QJsonDocument::fromJson(waitFor(api.draftPointList(filteredPoints)).body)
         .object().value(QStringLiteral("points")).toArray().size(), 0);
+    filteredPoints.query = listPoints.query + QStringLiteral("&text=point-new&channelId=channel-new");
+    QCOMPARE(QJsonDocument::fromJson(waitFor(api.draftPointList(filteredPoints)).body)
+        .object().value(QStringLiteral("points")).toArray().size(), 1);
+    filteredPoints.query = listPoints.query + QStringLiteral("&text=not-found");
+    QCOMPARE(QJsonDocument::fromJson(waitFor(api.draftPointList(filteredPoints)).body)
+        .object().value(QStringLiteral("points")).toArray().size(), 0);
     auto invalidPointList = listPoints;
     for (const auto &suffix : {QStringLiteral("&projectId=project-1"), QStringLiteral("&limit=101"),
             QStringLiteral("&limit=01"), QStringLiteral("&limit=0"), QStringLiteral("&channelId="),
             QStringLiteral("&channelId=channel-new&channelId=channel-new"),
-            QStringLiteral("&afterPointId="), QStringLiteral("&approved=true")}) {
+            QStringLiteral("&afterPointId="), QStringLiteral("&text="), QStringLiteral("&text=%00"),
+            QStringLiteral("&text=a&text=b"), QStringLiteral("&approved=true")}) {
         invalidPointList.query = listPoints.query + suffix;
         QCOMPARE(waitFor(api.draftPointList(invalidPointList)).status, 400);
     }

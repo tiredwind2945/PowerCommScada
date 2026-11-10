@@ -30,7 +30,8 @@ bool parse(QByteArrayView payload, QJsonObject *object, QString *error)
 bool version(const QJsonObject &object, QStringView messageType)
 {
     return object.value(QStringLiteral("protocolVersion")) == QStringLiteral("1")
-        && object.value(QStringLiteral("schemaVersion")) == 1
+        && (object.value(QStringLiteral("schemaVersion")) == QJsonValue(1)
+            || object.value(QStringLiteral("schemaVersion")) == QJsonValue(2))
         && object.value(QStringLiteral("messageType")).toString() == messageType;
 }
 
@@ -61,12 +62,14 @@ bool count(const QJsonValue &value, int max, int *out)
 
 bool boundary(const QJsonObject &object, PointSnapshotBoundary *out)
 {
+    out->schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
+    const bool compact = out->schemaVersion == 2;
     if (!identity(object, &out->identity)
         || !id(object.value(QStringLiteral("snapshotId")), &out->snapshotId)
         || !count(object.value(QStringLiteral("pointCount")),
-                  PointSnapshotTransferCodec::MaximumPoints, &out->pointCount)
+                  compact ? PointSnapshotTransferCodec::MaximumPoints : 4096, &out->pointCount)
         || !count(object.value(QStringLiteral("chunkCount")),
-                  PointSnapshotTransferCodec::MaximumChunks, &out->chunkCount)
+                  compact ? PointSnapshotTransferCodec::MaximumChunks : 256, &out->chunkCount)
         || !unsigned64(object.value(QStringLiteral("nextSequence")), &out->nextSequence))
         return false;
     if (out->pointCount == 0) return out->chunkCount == 0;
@@ -141,6 +144,7 @@ bool PointSnapshotTransferCodec::decodeChunk(QByteArrayView payload,
     QJsonObject object;
     if (!parse(payload, &object, error)) return false;
     PointSnapshotChunk result;
+    result.schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
     if (!exactFields(object, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
                               QStringLiteral("messageType"), QStringLiteral("projectId"),
                               QStringLiteral("nodeId"), QStringLiteral("instanceId"),
@@ -150,7 +154,7 @@ bool PointSnapshotTransferCodec::decodeChunk(QByteArrayView payload,
         || !version(object, u"PointSnapshotChunk")
         || !identity(object, &result.identity)
         || !id(object.value(QStringLiteral("snapshotId")), &result.snapshotId)
-        || !count(object.value(QStringLiteral("chunkIndex")), MaximumChunks - 1,
+        || !count(object.value(QStringLiteral("chunkIndex")), (result.schemaVersion == 2 ? MaximumChunks : 256) - 1,
                   &result.chunkIndex)
         || !object.value(QStringLiteral("points")).isArray())
         return fail(u"快照分块字段无效", error);
@@ -201,6 +205,12 @@ bool PointSnapshotVerifier::reject(QStringView reason, QString *error)
     return fail(reason, error);
 }
 
+const QHash<QString, quint64> &PointSnapshotVerifier::verifiedGenerations() const
+{
+    static const QHash<QString, quint64> empty;
+    return m_state == State::Complete ? m_bindingGenerations : empty;
+}
+
 void PointSnapshotVerifier::clear()
 {
     m_state = State::Idle;
@@ -230,7 +240,8 @@ bool PointSnapshotVerifier::begin(QByteArrayView payload,
         || trustedWelcome.instanceId != decoded.identity.instanceId
         || trustedWelcome.expectedConfigRevisions.value(decoded.identity.projectId)
                != decoded.identity.configRevision
-        || trustedPointIds.size() != decoded.pointCount)
+        || trustedPointIds.size() != decoded.pointCount
+        || (decoded.schemaVersion == 2 && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))))
         return reject(u"快照与可信会话或预期点集合不符", error);
     for (const QString &pointId : trustedPointIds)
         if (!validId(pointId)) return reject(u"可信点 ID 无效", error);
@@ -254,7 +265,7 @@ bool PointSnapshotVerifier::acceptChunk(QByteArrayView payload,
     PointSnapshotChunk decoded;
     if (!PointSnapshotTransferCodec::decodeChunk(payload, &decoded, error))
         return reject(u"快照分块消息无效", error);
-    if (!same(decoded.identity, m_begin.identity)
+    if (decoded.schemaVersion != m_begin.schemaVersion || !same(decoded.identity, m_begin.identity)
         || decoded.snapshotId != m_begin.snapshotId
         || decoded.chunkIndex != m_nextChunkIndex
         || m_nextChunkIndex >= m_begin.chunkCount)
@@ -311,7 +322,9 @@ bool PointSnapshotVerifier::finish(QByteArrayView payload,
     PointSnapshotEnd end;
     if (!PointSnapshotTransferCodec::decodeEnd(payload, &end, error))
         return reject(u"快照结束消息无效", error);
-    if (!same(end.identity, m_begin.identity)
+    if (end.schemaVersion != m_begin.schemaVersion
+        || cursor.generationsFromSnapshot != (m_begin.schemaVersion == 2)
+        || !same(end.identity, m_begin.identity)
         || end.snapshotId != m_begin.snapshotId
         || end.pointCount != m_begin.pointCount
         || end.chunkCount != m_begin.chunkCount
@@ -326,12 +339,16 @@ bool PointSnapshotVerifier::finish(QByteArrayView payload,
         || cursor.nextSequence != m_begin.nextSequence
         || cursor.sourceGenerations.size() > PointBatchSequenceGate::MaximumSourceBindings)
         return reject(u"快照游标边界不符", error);
-    for (auto it = m_bindingGenerations.cbegin(); it != m_bindingGenerations.cend(); ++it)
-        if (!cursor.sourceGenerations.contains(it.key())
-            || cursor.sourceGenerations.value(it.key()) != it.value())
-            return reject(u"快照游标来源代次不符", error);
-    for (auto it = cursor.sourceGenerations.cbegin(); it != cursor.sourceGenerations.cend(); ++it)
-        if (!validId(it.key())) return reject(u"快照游标绑定 ID 无效", error);
+    if (cursor.generationsFromSnapshot) {
+        if (!cursor.sourceGenerations.isEmpty()) return reject(u"紧凑快照游标内容无效", error);
+    } else {
+        for (auto it = m_bindingGenerations.cbegin(); it != m_bindingGenerations.cend(); ++it)
+            if (!cursor.sourceGenerations.contains(it.key())
+                || cursor.sourceGenerations.value(it.key()) != it.value())
+                return reject(u"快照游标来源代次不符", error);
+        for (auto it = cursor.sourceGenerations.cbegin(); it != cursor.sourceGenerations.cend(); ++it)
+            if (!validId(it.key())) return reject(u"快照游标绑定 ID 无效", error);
+    }
     m_state = State::Complete;
     if (error) error->clear();
     return true;

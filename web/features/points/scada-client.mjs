@@ -21,10 +21,15 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
         throw new PointApiError(502,'按原逻辑点 ID 读回的定义不匹配，请继续核对。');
       return pointView(result);
     },
-    async list(revisionId, {afterPointId = '', channelId = ''} = {}, signal) {
+    async list(revisionId, {afterPointId = '', channelId = '', text = ''} = {}, signal) {
       const query = new URLSearchParams({projectId, revisionId, limit: '50'});
       if (afterPointId) query.set('afterPointId', afterPointId);
       if (channelId) query.set('channelId', channelId);
+      if (text) {
+        if (typeof text !== 'string' || !text.trim() || text.length > 128 || /[\x00-\x1f]/.test(text))
+          throw new PointApiError(400, '搜索内容须为 1～128 个字符，且不能包含控制字符。');
+        query.set('text', text.trim());
+      }
       const body = await request(`/api/v1/draft-points/list?${query}`, {signal});
       if (body.schemaVersion !== '1' || body.projectId !== projectId || body.revisionId !== revisionId ||
           !validVersion(body.revisionRowVersion) || !Array.isArray(body.points) || body.points.length > 50 ||

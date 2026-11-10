@@ -45,7 +45,7 @@ QJsonObject point()
 }
 
 bool open(ForwardSessionGuard *guard,
-          QString actualRevision = QStringLiteral("revision-1"))
+          QString actualRevision = QStringLiteral("revision-1"), bool compact = false)
 {
     ForwardHello hello;
     hello.nodeId = QStringLiteral("node-1");
@@ -55,6 +55,7 @@ bool open(ForwardSessionGuard *guard,
     hello.appliedConfigRevision = actualRevision;
     hello.capabilities = {QStringLiteral("pointUpdateBatch"),
                           QStringLiteral("pointSnapshotCursor")};
+    if (compact) hello.capabilities.unite({QStringLiteral("capabilityNegotiationV1"),QStringLiteral("pointSnapshotCompactV2")});
     hello.maxBatchBytes = 4096;
     hello.supportedValueKinds = {QStringLiteral("doublePoint")};
     hello.sourceProtocols = {QStringLiteral("modbusTcp")};
@@ -65,7 +66,8 @@ bool open(ForwardSessionGuard *guard,
                        {QStringLiteral("pointUpdateBatch")},
                        {QStringLiteral("doublePoint")},
                        {QStringLiteral("modbusTcp")},
-                       {{QStringLiteral("project-1"), QStringLiteral("revision-1")}}, 7);
+                       {{QStringLiteral("project-1"), QStringLiteral("revision-1")}}, 7,
+                       compact ? QSet<QString>{QStringLiteral("pointSnapshotCompactV2")} : QSet<QString>{});
 }
 
 QByteArray chunk()
@@ -109,6 +111,10 @@ QByteArray cursor()
                     {QStringLiteral("generation"), QStringLiteral("3")}}});
     return encode(object);
 }
+QByteArray v2(QByteArray payload)
+{
+    auto object=QJsonDocument::fromJson(payload).object();object[QStringLiteral("schemaVersion")]=2;return encode(object);
+}
 
 QByteArray end(const QByteArray &chunkPayload)
 {
@@ -140,7 +146,77 @@ private slots:
     void rejectsForeignOwnershipAndStalesOnDisconnect();
     void retainsStaleViewAcrossReceiverLifetimes();
     void rejectsSnapshotFromDivergentNodeRevision();
+    void compactCursorRequiresNegotiationAndUsesVerifiedChunkGenerations();
+    void compactSnapshotReceivesFiveThousandDistinctBindings();
 };
+
+void TestForwardPointStreamReceiver::compactSnapshotReceivesFiveThousandDistinctBindings()
+{
+    constexpr int count=5000, perChunk=8;
+    QHash<QString, TrustedSnapshotBinding> bindings;
+    for(int i=0;i<count;++i)bindings.insert(QStringLiteral("p-%1").arg(i),
+        {QStringLiteral("b-%1").arg(i),QStringLiteral("channel-1")});
+    ForwardSessionGuard session;QVERIFY(open(&session,QStringLiteral("revision-1"),true));
+    PointStreamReceiver receiver(bindings);
+    auto start=QJsonDocument::fromJson(begin()).object();
+    start[QStringLiteral("pointCount")]=count;start[QStringLiteral("chunkCount")]=count/perChunk;
+    PointSnapshotBoundary legacy;QVERIFY(!PointSnapshotTransferCodec::decodeBegin(encode(start),&legacy));
+    start[QStringLiteral("schemaVersion")]=2;
+    QCOMPARE(receiver.receive(encode(start),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for(int c=0;c<count/perChunk;++c){
+        auto data=QJsonDocument::fromJson(chunk()).object();QJsonArray entries;
+        data[QStringLiteral("schemaVersion")]=2;data[QStringLiteral("chunkIndex")]=c;
+        for(int j=0;j<perChunk;++j){const int i=c*perChunk+j;auto p=point();p[QStringLiteral("pointId")]=QStringLiteral("p-%1").arg(i);p[QStringLiteral("bindingId")]=QStringLiteral("b-%1").arg(i);entries.append(p);}
+        data[QStringLiteral("points")]=entries;const auto bytes=encode(data);
+        QVERIFY(bytes.size()<=4096);const quint64 length=bytes.size();char prefix[8];
+        for(int i=0;i<8;++i)prefix[i]=char((length>>(56-8*i))&0xff);
+        hash.addData(QByteArrayView(prefix,8));hash.addData(QByteArrayView(bytes));
+        QCOMPARE(receiver.receive(bytes,session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    }
+    auto compact=QJsonDocument::fromJson(cursor()).object();compact[QStringLiteral("schemaVersion")]=2;compact[QStringLiteral("sourceGenerations")]=QJsonArray{};
+    QCOMPARE(receiver.receive(encode(compact),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    auto finish=QJsonDocument::fromJson(end(QByteArray{})).object();finish[QStringLiteral("schemaVersion")]=2;finish[QStringLiteral("pointCount")]=count;finish[QStringLiteral("chunkCount")]=count/perChunk;
+    finish[QStringLiteral("chunksSha256")]=QString::fromLatin1(hash.result().toHex());
+    QCOMPARE(receiver.receive(encode(finish),session),PointStreamReceiver::Outcome::SnapshotInstalled);
+    const auto result=receiver.readSnapshot();QVERIFY(result);QCOMPARE(result->points.size(),count);QCOMPARE(result->sourceGenerations.size(),count);
+    QCOMPARE(result->sourceGenerations.value(QStringLiteral("b-4999")),quint64(3));
+}
+
+void TestForwardPointStreamReceiver::compactCursorRequiresNegotiationAndUsesVerifiedChunkGenerations()
+{
+    auto compact=QJsonDocument::fromJson(cursor()).object();
+    compact[QStringLiteral("schemaVersion")]=2;
+    compact[QStringLiteral("sourceGenerations")]=QJsonArray{};
+    const QHash<QString, TrustedSnapshotBinding> bindings{{QStringLiteral("point-1"),
+        {QStringLiteral("binding-1"), QStringLiteral("channel-1")}}};
+    ForwardSessionGuard oldSession;QVERIFY(open(&oldSession));PointStreamReceiver oldReceiver(bindings);
+    QCOMPARE(oldReceiver.receive(v2(begin()),oldSession),PointStreamReceiver::Outcome::Rejected);
+    QCOMPARE(oldReceiver.receive(begin(),oldSession),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(oldReceiver.receive(chunk(),oldSession),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(oldReceiver.receive(encode(compact),oldSession),PointStreamReceiver::Outcome::Rejected);
+    ForwardSessionGuard session;QVERIFY(open(&session,QStringLiteral("revision-1"),true));PointStreamReceiver receiver(bindings);
+    PointStreamReceiver mixed(bindings);
+    QCOMPARE(mixed.receive(v2(begin()),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(mixed.receive(chunk(),session),PointStreamReceiver::Outcome::Rejected);
+    QVERIFY(!mixed.readSnapshot());
+    const QByteArray part=v2(chunk());
+    QCOMPARE(receiver.receive(v2(begin()),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(receiver.receive(part,session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    auto bad=compact;bad[QStringLiteral("sourceGenerations")]=QJsonArray{QJsonObject{{"bindingId","binding-1"},{"generation","3"}}};
+    PointSnapshotCursor decoded;QVERIFY(!PointSnapshotCursorCodec::decode(encode(bad),&decoded));
+    QCOMPARE(receiver.receive(encode(compact),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(receiver.receive(v2(end(part)),session),PointStreamReceiver::Outcome::SnapshotInstalled);
+    QCOMPARE(receiver.readSnapshot()->sourceGenerations.value(QStringLiteral("binding-1")),quint64(3));
+    QCOMPARE(receiver.receive(update(QStringLiteral("42")),session),PointStreamReceiver::Outcome::BatchApplied);
+    PointStreamReceiver corrupt(bindings);
+    QCOMPARE(corrupt.receive(v2(begin()),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(corrupt.receive(part,session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    QCOMPARE(corrupt.receive(encode(compact),session),PointStreamReceiver::Outcome::AwaitingSnapshot);
+    auto invalidEnd=QJsonDocument::fromJson(v2(end(part))).object();invalidEnd[QStringLiteral("chunksSha256")]=QString(64,'0');
+    QCOMPARE(corrupt.receive(encode(invalidEnd),session),PointStreamReceiver::Outcome::Rejected);
+    QVERIFY(!corrupt.readSnapshot());
+}
 
 void TestForwardPointStreamReceiver::rejectsSnapshotFromDivergentNodeRevision()
 {

@@ -161,7 +161,7 @@ bool ManagedConfigSnapshotStore::load(ManagedConfigSnapshot *snapshot,
         || modelBytes.toDouble() > ConfigPublicationCodec::MaximumModelBytes
         || modelBytes.toDouble() != qint64(modelBytes.toDouble())
         || !hash.isString() || !base64.isString()
-        || base64.toString().size() > 11184812)
+        || base64.toString().size() > ((ConfigPublicationCodec::MaximumModelBytes + 2) / 3) * 4)
         return fail(u"已应用配置快照模型元数据无效", error);
     const QByteArray encoded = base64.toString().toLatin1();
     const auto decoded = QByteArray::fromBase64Encoding(

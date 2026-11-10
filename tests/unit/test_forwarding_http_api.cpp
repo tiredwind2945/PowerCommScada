@@ -49,6 +49,7 @@ struct State
     QSemaphore *gate = nullptr;
     QVector<project::LogicalPoint> sourcePoints;
     QVector<project::Channel> sourceChannels;
+    int sourceLimit = 0;
 };
 
 identity::RoleBinding binding(const QStringList &permissions,
@@ -103,9 +104,10 @@ private:
 class ForwardingBackend final : public app::IForwardingHttpBackend
 {
 public:
-    persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &) override
+    persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &page) override
     {
         QMutexLocker lock(&m_state->mutex);
+        m_state->sourceLimit = page.limit;
         if(revision!=m_state->draft.revisionId)return error<project::DraftRuntimeModelSource>(persistence::DbErrorCode::NotFound);
         project::DraftRuntimeModelSource result;result.revision=m_state->draft;
         result.channels=m_state->sourceChannels;result.points=m_state->sourcePoints;
@@ -363,6 +365,7 @@ private slots:
             point.iec104Inputs={{QStringLiteral("input-%1").arg(i),channel.channelId,quint32(100+i),30,true}};h.state->sourcePoints.append(point);}
         auto request=h.request();request.path="/api/v1/forwarding/sources";request.query+="&limit=1&nodeId=node-1";
         auto response=wait(h.api.sources(request));QCOMPARE(response.status,200);
+        QCOMPARE(h.state->sourceLimit,2);
         auto body=json(response);QCOMPARE(body.value("points").toArray().size(),1);QCOMPARE(body.value("nextAfterPointId").toString(),QStringLiteral("point-0"));
         QCOMPARE(body.value("nodes").toArray().first().toObject().value("nodeId").toString(),QStringLiteral("node-1"));
         QVERIFY(!response.body.contains("remoteAddress"));QCOMPARE(h.state->saves.load(),0);
@@ -371,6 +374,10 @@ private slots:
         QCOMPARE(json(response).value("nextAfterPointId").toString(),QString{});
         h.state->revokeOnRead=true;QCOMPARE(wait(h.api.sources(request)).status,403);
         h.state->authorization.bindings={binding(allPermissions())};h.state->revokeOnRead=false;
+        // A full forwarding page (128) is widened by one lookahead row and must
+        // stay within the repository request bound.
+        request=h.request();request.path="/api/v1/forwarding/sources";request.query+="&limit=128&nodeId=node-1";
+        QCOMPARE(wait(h.api.sources(request)).status,200);QCOMPARE(h.state->sourceLimit,129);
         request.query+="&approved=true";QCOMPARE(wait(h.api.sources(request)).status,400);
     }
     void oldEmptyConfigurationAndPublishedReadStaySeparate()

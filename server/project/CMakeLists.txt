@@ -1,4 +1,7 @@
 powercommscada_add_module(powercommscada_project project)
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/HistorySelection.h
+    src/catalog/HistorySelection.cpp)
 target_sources(powercommscada_project PRIVATE include/powercommscada/project/IPackageRecoveryRuntimeGuard.h)
 
 # Embed the same data vocabulary consumed by the Web; no runtime file or JS engine.
@@ -12,8 +15,9 @@ target_sources(powercommscada_project PRIVATE src/engineering/PointNameRecogniti
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/EngineeringSetup.h
+    include/powercommscada/project/EngineeringSourceOrder.h
     include/powercommscada/project/IEngineeringSetupRepository.h
-    src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp
+    src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp src/engineering/EngineeringSourceOrder.cpp
     src/engineering/EngineeringStructureDigest.cpp
     src/engineering/EngineeringPointBaseline.cpp
     src/engineering/EngineeringStaging.cpp

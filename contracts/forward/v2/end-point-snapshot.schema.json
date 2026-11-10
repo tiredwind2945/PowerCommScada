@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/end-point-snapshot.schema.json",
+  "title": "Forward → SCADA EndPointSnapshot v2",
+  "description": "紧凑快照结束：必须核验全部点、分块顺序、摘要和会话。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "streamId",
+    "snapshotId",
+    "pointCount",
+    "chunkCount",
+    "nextSequence",
+    "chunksSha256"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 2
+    },
+    "messageType": {
+      "const": "EndPointSnapshot"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "streamId": {
+      "$ref": "#/$defs/id"
+    },
+    "snapshotId": {
+      "$ref": "#/$defs/id"
+    },
+    "pointCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "chunkCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "nextSequence": {
+      "$ref": "#/$defs/unsigned64"
+    },
+    "chunksSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "unsigned64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    }
+  }
+}

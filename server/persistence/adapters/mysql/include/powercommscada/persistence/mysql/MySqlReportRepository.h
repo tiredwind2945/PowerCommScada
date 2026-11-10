@@ -19,7 +19,7 @@ public:
  qint64 scannedRows() const;
  qint64 scannedBytes() const;
  DbResult<QJsonArray> catalogProjects();
- DbResult<QJsonObject> catalog(QString project,QString after,QString search);
+ DbResult<QJsonObject> catalog(QString project,QString after,QString search,bool selectedOnly=false);
  DbResult<QJsonObject> freeze(const report::Request &);
  using Consumer=std::function<bool(const report::Sample &)>;
  using EventConsumer=std::function<bool(const QJsonObject &)>;

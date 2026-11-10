@@ -263,6 +263,9 @@ QString requestProject(const transport::HttpRequest &request){
 }
 bool requiresOpen(const QString &path){
     if(path=="/api/v1/control/targets"||path=="/api/v1/control/target-operations")return false;
+    // History selection edits a draft, including before its first publication;
+    // it does not read the published runtime security graph.
+    if(path=="/api/v1/history/selection")return false;
     if(path.contains("/scope-")||path.contains("/point-assignments")||path.endsWith("/operations"))return false;
     return path.contains("/realtime/")||path.contains("/history/")||path.contains("/runtime/catalog/")
         ||path.contains("/control/")||(path=="/api/v1/screens/published"||path=="/api/v1/screens/subscribe")||path=="/api/v1/equipment/published";

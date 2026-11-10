@@ -1,4 +1,5 @@
 #include "powercommscada/project/NodeRuntimeArtifactPackageCodec.h"
+#include "powercommscada/project/ProjectRevision.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -47,7 +48,7 @@ bool NodeRuntimeArtifactPackageCodec::decode(
     std::optional<NodeRuntimeArtifact> *artifact, QString *error)
 {
     if (!artifact) return fail(QStringLiteral("节点模型工件解码输出不能为空"), error);
-    if (payload.isEmpty() || payload.size() > 12 * 1024 * 1024)
+    if (payload.isEmpty() || payload.size() > MaximumForwardRuntimeModelRecordBytes)
         return fail(QStringLiteral("节点模型工件记录超限"), error);
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(

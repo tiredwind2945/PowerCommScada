@@ -180,7 +180,7 @@ private:
     QMetaObject::Connection m_observationCursorConnection;
     QMetaObject::Connection m_captureInvalidatedConnection;
     QPointer<ManagedPointSource> m_pointSource;
-    PointStreamJournal m_pointJournal;
+    PointStreamJournal m_pointJournal{PointStreamJournal::MaximumPendingUpdates, 64 * 1024 * 1024};
     PointSnapshotIdentity m_streamIdentity;
     QVector<QByteArray> m_snapshotFrames;
     int m_nextSnapshotFrame = 0;

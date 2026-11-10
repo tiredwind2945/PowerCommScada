@@ -186,7 +186,7 @@ std::optional<PartitionCheckpoint> PartitionedPointStore::checkpoint(QStringView
 }
 std::optional<PartitionedPointRead> PartitionedPointStore::read(const QVector<QString> &ids, qsizetype maximum, bool allowUnknown) const
 {
-    if (!valid() || ids.isEmpty() || maximum < 1 || maximum > 4096 || ids.size() > maximum) return std::nullopt;
+    if (!valid() || ids.isEmpty() || maximum < 1 || maximum > PointPartitionStore::MaximumPoints || ids.size() > maximum) return std::nullopt;
     QReadLocker lock(&m_lock);
     PartitionedPointRead result{m_plan.revisionId, m_digest, {}};
     QSet<QString> seen;

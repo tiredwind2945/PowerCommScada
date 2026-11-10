@@ -84,6 +84,9 @@ bool ForwardPublicationWorkflow::begin(
                 || source.runtimeBundle->bundle.manifest.sourceRowVersion != source.revisionRowVersion
                 || !source.requiredCapabilities.contains(QStringLiteral("runtimeBundleV1"))
                 || !source.requiredCapabilities.contains(QStringLiteral("partitionedPointStreamV1"))
+                || (source.runtimeBundle->bundle.manifest.schemaVersion == 2
+                    && (!source.requiredCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))
+                        || !session.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))))
                 || sourceDigest(source).isEmpty())
             : !m_validator.validate(source.projectModelJson).valid)
         || session.expectedConfigRevisions.value(source.projectId)

@@ -331,7 +331,7 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
 bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash<QString,PublishedInputBinding> *output,QString *error) const
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
-    if (!output || input.isEmpty() || input.size()>8*1024*1024) return false;
+    if (!output || input.isEmpty() || input.size()>ForwardConfigCodec::MaximumModelBytes) return false;
     const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
     if(inputBindingCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
@@ -360,7 +360,7 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
         } else return false;
         result.insert(binding.pointId.value,source);
     }
-    if (result.size()>4096) return false;
+    if (result.size()>100000) return false;
     if (result.isEmpty()) {
         // A source-less model is usable only when a real, nonempty derived
         // route set survives full native/load/configure validation. An empty

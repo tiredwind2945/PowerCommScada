@@ -127,7 +127,8 @@ bool PointSnapshotStaging::finish(QByteArrayView payload,
         clear();
         return false;
     }
-    m_image.sourceGenerations = cursor.sourceGenerations;
+    m_image.sourceGenerations = cursor.generationsFromSnapshot
+        ? m_verifier.verifiedGenerations() : cursor.sourceGenerations;
     m_receiving = false;
     m_complete = true;
     m_trustedBindings.clear();

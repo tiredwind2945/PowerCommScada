@@ -3,29 +3,29 @@ import {Iec104BindingFields} from '@powercomm/binding-ui/v1';
 import {suggestPointUnits, defaultHistoryPolicy, defaultInput, pointTypeLabel, pointTypeOptions, validatePoint} from './model.mjs';
 import './style.css';
 
-export function PointList({points, selectedId, onSelect, emptyText = '暂无逻辑点', columns = [], actions, showBindings = true, showHistory = true, rowKey, bindingsLabel = '输入绑定', emptyBindingsText = '无输入绑定'}) {
+export function PointList({points, selectedId, onSelect, emptyText = '暂无逻辑点', columns = [], actions, showBindings = true, showHistory = true, centralHistory = false, rowKey, bindingsLabel = '输入绑定', emptyBindingsText = '无输入绑定'}) {
   return <div className="pc-point-table-scroll"><table className="pc-point-table"><thead><tr>
     <th scope="col">逻辑点</th><th scope="col">类型</th><th scope="col">单位</th>{showBindings && <th scope="col">{bindingsLabel}</th>}{showHistory && <th scope="col">历史记录</th>}{columns.map(column => <th scope="col" key={column.label}>{column.label}</th>)}<th scope="col">操作</th>
   </tr></thead><tbody>{points.map((point, index) => <tr key={rowKey ? rowKey(point, index) : point.id} className={selectedId === point.id ? 'pc-point-selected' : ''}>
     <td>{onSelect ? <button type="button" className="pc-point-link" onClick={() => onSelect(point.id)}>{point.name || point.id}</button> : point.name || point.id}{point.name && point.name !== point.id && <small>{point.id}</small>}{point.description && <small>{point.description}</small>}</td>
     <td>{point.typeLabel || pointTypeLabel(point.type)}</td><td>{point.unit || '—'}</td>{showBindings && <td>{point.inputs?.length ? <>{point.inputs.length} 项<small>{point.inputs.filter(input => input.enabled).length} 项启用</small></> : emptyBindingsText}</td>}
-    {showHistory && <td>{point.historyPolicy ? (point.historyPolicy.inputSource === 'events' ? '持久事件' : '实时增量') : '未启用'}</td>}{columns.map(column => <td key={column.label}>{column.render(point)}</td>)}<td>{onSelect && <button type="button" className="pc-point-button" onClick={() => onSelect(point.id)}>详情</button>}{actions?.(point)}</td>
+    {showHistory && <td>{point.historyPolicy ? (centralHistory ? '已启用' : point.historyPolicy.inputSource === 'events' ? '持久事件' : '实时增量') : '未启用'}</td>}{columns.map(column => <td key={column.label}>{column.render(point)}</td>)}<td>{onSelect && <button type="button" className="pc-point-button" onClick={() => onSelect(point.id)}>详情</button>}{actions?.(point)}</td>
   </tr>)}</tbody></table>{!points.length && <p className="pc-point-empty">{emptyText}</p>}</div>;
 }
 
-export function PointDetail({point, children, bindingsLabel = '输入绑定'}) {
+export function PointDetail({point, children, centralHistory = false, bindingsLabel = '输入绑定'}) {
   if (!point) return null;
   const policy = point.historyPolicy;
   return <section className="pc-point-detail" aria-label="逻辑点详情"><div className="pc-point-heading"><div><small>POINT DETAIL</small><h3>{point.name || point.id}</h3></div><span className="pc-point-badge">{point.typeLabel || pointTypeLabel(point.type)}</span></div>
     <dl>{[['稳定 ID', point.id], ['单位', point.unit || '—'], [bindingsLabel, point.inputs?.length || 0], ['记录版本', point.rowVersion]].filter(([, value]) => value != null).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>)}</dl>
     {point.description && <p className="pc-point-hint">{point.description}</p>}
     {!!point.inputs?.length && <div className="pc-point-table-scroll"><table className="pc-point-table pc-point-input-table"><thead><tr>{['绑定 ID', '来源通道', 'IOA', 'TypeId', '配置'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{point.inputs.map(input => <tr key={input.bindingId}><td>{input.bindingId}</td><td>{input.channelId}</td><td>{input.ioa}</td><td>{input.typeId}</td><td><span className={`pc-point-badge ${input.enabled ? 'pc-point-enabled' : ''}`}>{input.enabled ? '启用' : '禁用'}</span></td></tr>)}</tbody></table></div>}
-    <p className="pc-point-hint">{policy ? `历史来源：${policy.inputSource === 'events' ? '持久事件' : '实时增量'}；值变化 ${policy.onValueChange ? '启用' : '禁用'}；质量变化 ${policy.onQualityChange ? '启用' : '禁用'}；周期 ${policy.periodicMillis === null ? '未设置' : `${policy.periodicMillis} 毫秒`}；最长间隔 ${policy.maximumGapMillis === null ? '未设置' : `${policy.maximumGapMillis} 毫秒`}；死区 ${policy.floatDeadband}。` : '历史记录未启用。'}</p>
+    <p className="pc-point-hint">{policy ? `${centralHistory ? '实时历史及设备上送的 SOE' : `历史来源：${policy.inputSource === 'events' ? '持久事件' : '实时增量'}`}；值变化 ${policy.onValueChange ? '启用' : '禁用'}；质量变化 ${policy.onQualityChange ? '启用' : '禁用'}；周期 ${policy.periodicMillis === null ? '未设置' : `${policy.periodicMillis} 毫秒`}；最长间隔 ${policy.maximumGapMillis === null ? '未设置' : `${policy.maximumGapMillis} 毫秒`}；死区 ${policy.floatDeadband}。` : '历史记录未启用。'}</p>
     {children}
   </section>;
 }
 
-export function PointEditor({value, onChange, onSave, onCancel, busy = false, editing = false, canSave = true, showHistory = true, allowEmptyInputs = editing, typeOptions = pointTypeOptions, saveLabel = '保存逻辑点草稿', hint = '保存只修改草稿。输入绑定和历史策略发布后才影响运行。', prefix = 'draft-point', inputProtocolOptions}) {
+export function PointEditor({value, onChange, onSave, onCancel, busy = false, editing = false, canSave = true, showHistory = true, centralHistory = false, allowEmptyInputs = editing, typeOptions = pointTypeOptions, saveLabel = '保存逻辑点草稿', hint = '保存只修改草稿。输入绑定和历史策略发布后才影响运行。', prefix = 'draft-point', inputProtocolOptions}) {
   const [error, setError] = useState('');
   const advanced = value.inputProtocol === 'iec61850';
   const [feedback, setFeedback] = useState('');
@@ -69,12 +69,12 @@ export function PointEditor({value, onChange, onSave, onCancel, busy = false, ed
       {value.historyPolicy && <div className="pc-point-fields pc-point-history-fields">
         <label className="pc-point-check" htmlFor={`${prefix}-history-value`}><input id={`${prefix}-history-value`} type="checkbox" checked={value.historyPolicy.onValueChange} disabled={busy} onChange={event => updateHistory('onValueChange', event.target.checked)}/><span>按值变化记录</span></label>
         <label className="pc-point-check" htmlFor={`${prefix}-history-quality`}><input id={`${prefix}-history-quality`} type="checkbox" checked={value.historyPolicy.onQualityChange} disabled={busy} onChange={event => updateHistory('onQualityChange', event.target.checked)}/><span>按质量变化记录</span></label>
-        <label htmlFor={`${prefix}-history-source`}><span>历史来源</span><select id={`${prefix}-history-source`} value={value.historyPolicy.inputSource || 'realtime'} disabled={busy} onChange={event => updateHistory('inputSource', event.target.value)}><option value="realtime">实时增量</option><option value="events" disabled={value.type === 'counter'}>持久事件</option></select></label>
+        {!centralHistory && <label htmlFor={`${prefix}-history-source`}><span>历史来源</span><select id={`${prefix}-history-source`} value={value.historyPolicy.inputSource || 'realtime'} disabled={busy} onChange={event => updateHistory('inputSource', event.target.value)}><option value="realtime">实时增量</option><option value="events" disabled={value.type === 'counter'}>持久事件</option></select></label>}
         <label htmlFor={`${prefix}-history-periodic`}><span>周期（毫秒，可空）</span><input id={`${prefix}-history-periodic`} type="number" min={0} max={2592000000} step={1} value={value.historyPolicy.periodicMillis ?? ''} disabled={busy} onChange={event => updateHistory('periodicMillis', interval(event))}/></label>
         <label htmlFor={`${prefix}-history-gap`}><span>最长间隔（毫秒，可空）</span><input id={`${prefix}-history-gap`} type="number" min={0} max={2592000000} step={1} value={value.historyPolicy.maximumGapMillis ?? ''} disabled={busy} onChange={event => updateHistory('maximumGapMillis', interval(event))}/></label>
         <label htmlFor={`${prefix}-history-deadband`}><span>浮点死区{value.type !== 'analog' ? '（此类型固定为 0）' : ''}</span><input id={`${prefix}-history-deadband`} type="number" min={0} step="any" value={value.historyPolicy.floatDeadband} disabled={busy || value.type !== 'analog'} onChange={event => updateHistory('floatDeadband', numeric(event))}/></label>
       </div>}
-      <p className="pc-point-hint">周期和最长间隔留空或填 0 表示不启用。仅在收到新观测时判定记录条件，不补造离线样本。</p>
+      <p className="pc-point-hint">{centralHistory && '同时保存所选点实际收到的设备 SOE；没有上送的事件不会生成。'}周期和最长间隔留空或填 0 表示不启用。仅在收到新观测时判定记录条件，不补造离线样本。</p>
     </fieldset>}
     <p className="pc-point-hint">{hint}</p>
     {!!error && <p className="pc-point-error" role="alert">{error}</p>}

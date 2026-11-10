@@ -7,6 +7,8 @@
 #include "powercommscada/project/Project.h"
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/project/HistorySelection.h"
+#include "powercommscada/project/IEngineeringSetupRepository.h"
 #include "powercommscada/screens/ScreenScene.h"
 
 #include <QMutex>
@@ -24,6 +26,10 @@ public:
     virtual ~IScreenHttpBackend() = default;
     virtual persistence::DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &, std::function<bool()> = {}) { return persistence::DbResult<screens::ScreenBatchOperation>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
     virtual persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView, QStringView) { return persistence::DbResult<std::optional<screens::ScreenBatchOperation>>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("批次不可用"), QStringLiteral("SCREEN_BATCH_UNAVAILABLE"), false}); }
+    virtual persistence::DbResult<project::HistorySelectionPreview> historySelection(QStringView, QStringView) { return persistence::DbResult<project::HistorySelectionPreview>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("留史选点不可用"), QStringLiteral("HISTORY_SELECTION_UNAVAILABLE"), false}); }
+    virtual persistence::DbResult<project::EngineeringWriteResult> saveHistorySelection(QStringView, QStringView, quint64,
+        const QMap<QString, std::optional<history::HistoryRecordPolicy>> &, const project::EngineeringWriteContext &) {
+        return persistence::DbResult<project::EngineeringWriteResult>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("留史选点不可用"), QStringLiteral("HISTORY_SELECTION_UNAVAILABLE"), false}); }
 
     virtual persistence::DbResult<std::optional<project::Project>> project(QStringView projectId) = 0;
     virtual persistence::DbResult<std::optional<project::ProjectRevision>> revision(QStringView revisionId) = 0;
@@ -62,13 +68,14 @@ public:
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> pointOptions(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> batch(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> historySelection(const transport::HttpRequest &request);
     void resume();
     void stop();
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 
 private:
-    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false);
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false, bool historySelection = false);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ScreenHttpBackendFactory m_backend;

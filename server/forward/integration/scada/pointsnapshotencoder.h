@@ -32,7 +32,7 @@ struct EncodedPointSnapshot
 class PointSnapshotEncoder final
 {
 public:
-    static constexpr int MaximumPoints = 4096;
+    static constexpr int MaximumPoints = 100000;
     static constexpr int MaximumPointsPerChunk = 256;
     static constexpr int MaximumMessageBytes = 1024 * 1024;
 
@@ -40,7 +40,8 @@ public:
                        const QHash<QString, PowerComm::App::PointBinding> &bindings,
                        const QVector<PowerComm::App::PointStoreEvent> &observations,
                        quint64 nextSequence, int maxBatchBytes,
-                       EncodedPointSnapshot *result, QString *error = nullptr);
+                       EncodedPointSnapshot *result, QString *error = nullptr,
+                       bool compactCursor = false);
 };
 
 } // namespace PowerCommForwarder::Scada

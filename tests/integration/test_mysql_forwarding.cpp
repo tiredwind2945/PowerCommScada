@@ -4,10 +4,14 @@
 #include "powercommscada/persistence/mysql/MySqlPublicationTaskRepository.h"
 #include "powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
+#include "powercommscada/project/NodeRuntimeArtifactPackageCodec.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPublicationBatchRepository.h"
+#include "powercommscada/identity/PasswordHasher.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 
@@ -61,9 +65,11 @@ private slots:
     void initTestCase();
     void atomicCasAuditReplayAndUnknownCommit();
     void rangedOutputReferencesAndPagedSources();
+    void sourcePagingCrossesFullPageBoundary();
     void sourceOwnershipAndDraftMutationProtection();
     void publishedIsolationInheritanceAndBoundedPointBatches();
     void corruptConfigurationCannotBypassArtifactAndPublicationGates();
+    void largeLegacyArtifactRetainsAuthoritativeForwarding();
 private:
     bool createBase(QString prefix, int count = 1);
     project::ForwardingConfigurationRecord record(const QJsonObject &json) const;
@@ -91,9 +97,38 @@ void MySqlForwardingTest::initTestCase()
     QVERIFY(migrations.value().size() >= 28);
     MySqlMigrationOptions options; options.connection = m_config;
     options.actor = "forwarding-test"; options.backupConfirmed = true;
+    QByteArray preUpgradeDigest;
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_LEGACY_UPGRADE")==1){
+        QVector<MigrationDefinition> prior;for(const auto &migration:migrations.value())if(migration.logicalVersion<=55)prior.append(migration);
+        const auto initial=MySqlMigrationRunner::apply(options,{},prior);QVERIFY2(initial,initial?"":qPrintable(initial.error().diagnosticCode));QCOMPARE(initial.value().versionAfter,quint64(55));
+        FixtureConnection inspection(m_config);QVERIFY(inspection.db.open());QSqlQuery checks(inspection.db);
+        QVERIFY(checks.exec("SELECT c.CONSTRAINT_NAME,c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS c JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA=c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME=c.CONSTRAINT_NAME WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME='project_publication_batch_nodes' ORDER BY c.CONSTRAINT_NAME"));
+        while(checks.next())qInfo()<<"Legacy batch constraint"<<checks.value(0).toString()<<checks.value(1).toString();checks.finish();
+        QVERIFY2(createBase("pre56",1),qPrintable(m_failure));
+        const integration::forward_::FrameworkAppRuntimeModelBuilder builder;project::DraftRuntimeModelService models(*m_revisions,builder);
+        const auto model=models.buildForNode(m_revision,m_revisionVersion,m_node);QVERIFY2(model,model?"":qPrintable(model.error().diagnosticCode));
+        auto artifacts=MySqlNodeRuntimeArtifactRepository::connect(m_config,{});QVERIFY(artifacts);
+        const auto saved=artifacts.value()->saveFromDraft(model.value(),0);QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));preUpgradeDigest=saved.value().modelSha256;
+        QSqlQuery seed(inspection.db);
+        seed.prepare("INSERT INTO project_publication_batches(batch_id,project_id,revision_id,operation_id,initiated_by,expected_actual_revision,request_sha256,source_row_version,project_row_version,batch_status,row_version,created_at,updated_at) VALUES('pre56-batch',?,?,'pre56-op','engineer','',?, ?,1,'pending_authorization',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        seed.addBindValue(m_project);seed.addBindValue(m_revision);seed.addBindValue(QString(64,'a'));seed.addBindValue(m_revisionVersion);QVERIFY2(seed.exec(),qPrintable(seed.lastError().text()));seed.finish();
+        seed.prepare("INSERT INTO project_publication_tasks(publication_id,project_id,revision_id,node_id,initiated_by,expected_actual_revision,source_row_version,artifact_row_version,model_sha256,activation_required,task_status,row_version,created_at,updated_at,legacy_revision_id,legacy_node_id,artifact_format) VALUES('pre56-batch',?,?,?,'engineer','',?,1,?,1,'pending_authorization',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,'legacy')");
+        seed.addBindValue(m_project);seed.addBindValue(m_revision);seed.addBindValue(m_node);seed.addBindValue(m_revisionVersion);seed.addBindValue(QString::fromLatin1(preUpgradeDigest));seed.addBindValue(m_revision);seed.addBindValue(m_node);QVERIFY2(seed.exec(),qPrintable(seed.lastError().text()));seed.finish();
+        seed.prepare("INSERT INTO project_publication_batch_nodes(batch_id,node_id,publication_id,input_count,derived,partition_input_count,row_version) VALUES('pre56-batch',?,'pre56-batch',1,0,NULL,1)");seed.addBindValue(m_node);QVERIFY2(seed.exec(),qPrintable(seed.lastError().text()));seed.finish();
+    }
     const auto applied = MySqlMigrationRunner::apply(options, {}, migrations.value());
     QVERIFY2(applied, applied ? "" : qPrintable(applied.error().diagnosticCode));
     QVERIFY(MySqlMigrationRunner::apply(options, {}, migrations.value()));
+    if(!preUpgradeDigest.isEmpty()){
+        auto artifacts=MySqlNodeRuntimeArtifactRepository::connect(m_config,{});QVERIFY(artifacts);const auto retained=artifacts.value()->find(m_revision,m_node);
+        QVERIFY(retained&&retained.value());QCOMPARE(retained.value()->modelSha256,preUpgradeDigest);
+        FixtureConnection inspection(m_config);QVERIFY(inspection.db.open());QSqlQuery check(inspection.db);
+        QVERIFY(check.exec("SELECT input_count FROM project_publication_batch_nodes WHERE batch_id='pre56-batch'"));QVERIFY(check.next());QCOMPARE(check.value(0).toInt(),1);check.finish();
+        QVERIFY2(check.exec("UPDATE project_publication_batch_nodes SET input_count=100000 WHERE batch_id='pre56-batch'"),qPrintable(check.lastError().text()));
+        QVERIFY(!check.exec("UPDATE project_publication_batch_nodes SET input_count=100001 WHERE batch_id='pre56-batch'"));
+        QVERIFY(!check.exec("UPDATE project_publication_batch_nodes SET input_count=0 WHERE batch_id='pre56-batch'"));
+        QVERIFY(check.exec("UPDATE project_publication_batch_nodes SET input_count=1 WHERE batch_id='pre56-batch'"));
+    }
 }
 bool MySqlForwardingTest::createBase(QString prefix, int count)
 {
@@ -145,7 +180,8 @@ QJsonObject MySqlForwardingTest::configuration(bool enabled) const
     QJsonArray mappings;
     for (qsizetype i = 0; i < m_points.size(); ++i)
         mappings.append(mapping(QStringLiteral("map-%1").arg(i), m_points[i].pointId, int(i + 1000), enabled));
-    return {{"schemaVersion", 1}, {"projectId", m_project}, {"destinations", QJsonArray{destination(m_node, enabled)}}, {"mappings", mappings}};
+    return {{"schemaVersion", 2}, {"projectId", m_project}, {"destinations", QJsonArray{destination(m_node, enabled)}},
+        {"mappings", mappings}, {"iec104Ranges", QJsonArray{}}};
 }
 void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
 {
@@ -159,6 +195,16 @@ void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
     QCOMPARE(tail.value().points.size(),1);QCOMPARE(tail.value().points[0].pointId,m_points[2].pointId);
     page.search="%";QVERIFY(m_revisions->loadDraftSourcePage(m_revision,page).value().points.isEmpty());
     page.search.clear();page.nodeId="other-node";QVERIFY(m_revisions->loadDraftSourcePage(m_revision,page).value().points.isEmpty());
+    // The forwarding API requests one lookahead row on top of a page of up to
+    // 128 points, so the repository must accept 129 rows and reject only above.
+    page.nodeId=m_node;page.afterPointId={};page.limit=project::MaximumDraftSourcePageRows;
+    auto widest=m_revisions->loadDraftSourcePage(m_revision,page);
+    QVERIFY2(widest,widest?"":qPrintable(widest.error().diagnosticCode));
+    QCOMPARE(widest.value().points.size(),qsizetype(3));
+    page.limit=project::MaximumDraftSourcePageRows+1;
+    auto tooWide=m_revisions->loadDraftSourcePage(m_revision,page);
+    QVERIFY(!tooWide);QCOMPARE(tooWide.error().diagnosticCode,QStringLiteral("MODEL_SOURCE_QUERY_INVALID"));
+    page.limit=project::MaximumDraftSourcePageSize;
     auto json=configuration();json["schemaVersion"]=2;json["mappings"]=QJsonArray{};
     json["iec104Ranges"]=QJsonArray{QJsonObject{{"rangeId","range"},{"destinationId","dispatch"},
         {"sourceChannelId",m_channel.channelId},{"sourceTypeId",1},{"firstInputIoa",100},{"lastInputIoa",102},
@@ -171,6 +217,25 @@ void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
     auto changed=m_points[0];changed.iec104Inputs[0].ioa=200;
     QVERIFY(!m_pointRepository->updateInDraft(changed,m_revisionVersion,changed.rowVersion));
     QCOMPARE(m_revisions->findById(m_revision).value()->rowVersion,m_revisionVersion);
+}
+
+void MySqlForwardingTest::sourcePagingCrossesFullPageBoundary()
+{
+    QVERIFY2(createBase("page-boundary",130),qPrintable(m_failure));
+    project::DraftSourcePageRequest page;page.limit=project::MaximumDraftSourcePageRows;page.nodeId=m_node;
+    const auto first=m_revisions->loadDraftSourcePage(m_revision,page);
+    QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));
+    QCOMPARE(first.value().points.size(),qsizetype(129));
+    QSet<QString> seen;
+    for(int i=0;i<project::MaximumDraftSourcePageSize;++i)seen.insert(first.value().points[i].pointId);
+    QCOMPARE(seen.size(),qsizetype(128));
+    page.afterPointId=first.value().points[project::MaximumDraftSourcePageSize-1].pointId;
+    const auto second=m_revisions->loadDraftSourcePage(m_revision,page);
+    QVERIFY2(second,second?"":qPrintable(second.error().diagnosticCode));
+    QCOMPARE(second.value().points.size(),qsizetype(2));
+    QCOMPARE(second.value().points.first().pointId,first.value().points.last().pointId);
+    for(const auto &point:second.value().points){QVERIFY(!seen.contains(point.pointId));seen.insert(point.pointId);}
+    QCOMPARE(seen.size(),qsizetype(130));
 }
 
 void MySqlForwardingTest::atomicCasAuditReplayAndUnknownCommit()
@@ -316,6 +381,75 @@ void MySqlForwardingTest::publishedIsolationInheritanceAndBoundedPointBatches()
     QCOMPARE(retained.value()->sha256, published.value()->sha256);
     const auto noClonedOperation = m_repository->findOperation(m_project, u"next-unrelated"); QVERIFY(noClonedOperation && !noClonedOperation.value());
 }
+void MySqlForwardingTest::largeLegacyArtifactRetainsAuthoritativeForwarding()
+{
+    QVERIFY2(createBase("large-legacy",0),qPrintable(m_failure));
+    const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_LARGE_FORWARD_POINTS")==10000?10000:5000;
+    for(int first=0;first<count;first+=500){QVector<project::LogicalPoint> batch;
+        for(int i=first;i<first+500;++i){project::LogicalPoint point;point.projectId=m_project;point.revisionId=m_revision;
+            point.pointId=QString("large-point-%1").arg(i,5,10,QChar('0'));point.name=point.pointId;
+            point.iec104Inputs={{QString("large-binding-%1").arg(i,5,10,QChar('0')),m_channel.channelId,quint32(i+100),1,true}};
+            batch.append(point);m_points.append(point);}
+        const auto saved=m_pointRepository->createBatchInDraft(batch,m_revisionVersion);QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value();}
+    const auto saved=m_repository->saveDraft(record(configuration()),0,m_revisionVersion,u"large-save",u"engineer");
+    QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));m_revisionVersion=saved.value().revisionRowVersion;
+    const integration::forward_::FrameworkAppRuntimeModelBuilder builder;project::DraftRuntimeModelService models(*m_revisions,builder);
+    const auto model=models.buildForNode(m_revision,m_revisionVersion,m_node);QVERIFY2(model,model?"":qPrintable(model.error().diagnosticCode));
+    qInfo()<<"Large legacy source count"<<count<<"model bytes"<<model.value().modelJson.size();
+    auto artifacts=MySqlNodeRuntimeArtifactRepository::connect(m_config,{});QVERIFY(artifacts);
+    auto substituted=model.value();auto candidate=QJsonDocument::fromJson(substituted.modelJson).object();auto bindings=candidate["bindings"].toArray();bool changed=false;
+    for(qsizetype i=0;i<bindings.size();++i){auto binding=bindings[i].toObject();if(binding["mode"].toInt(-1)!=0||binding["pointId"].toString()!=m_points.last().pointId)continue;
+        auto address=binding["address"].toObject();address["ioa"]=800000;binding["address"]=address;bindings[i]=binding;changed=true;break;}
+    QVERIFY(changed);candidate["bindings"]=bindings;substituted.modelJson=QJsonDocument(candidate).toJson(QJsonDocument::Compact);
+    substituted.modelSha256=QCryptographicHash::hash(substituted.modelJson,QCryptographicHash::Sha256).toHex();
+    const auto rejected=artifacts.value()->saveFromDraft(substituted,0);QVERIFY(!rejected);
+    QCOMPARE(rejected.error().diagnosticCode,QStringLiteral("FORWARDING_ARTIFACT_SOURCE_MISMATCH"));
+    const auto artifact=artifacts.value()->saveFromDraft(model.value(),0);QVERIFY2(artifact,artifact?"":qPrintable(artifact.error().diagnosticCode));
+    const auto read=artifacts.value()->find(m_revision,m_node);QVERIFY(read&&read.value());QCOMPARE(read.value()->modelSha256,model.value().modelSha256);
+    const auto backup=project::NodeRuntimeArtifactPackageCodec::encode(*read.value());QVERIFY(!backup.isEmpty());
+    std::optional<project::NodeRuntimeArtifact> restored;QString error;
+    QVERIFY2(project::NodeRuntimeArtifactPackageCodec::decode(backup,project::ProjectPackageImportMode::BackupRestore,&restored,&error),qPrintable(error));
+    QVERIFY(restored);QCOMPARE(restored->modelSha256,read.value()->modelSha256);QCOMPARE(restored->modelJson,read.value()->modelJson);
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_LARGE_FORWARD_CAPTURE")==1){
+        auto repository=MySqlPackageSnapshotRepository::connect(m_config,{});QVERIFY(repository);bool found=false;
+        const auto captured=repository.value()->captureInstance([&](QStringView participant,QByteArrayView payload,QString *failure){
+            if(participant!=u"project.nodeRuntimeArtifacts")return true;
+            std::optional<project::NodeRuntimeArtifact> decoded;
+            if(!project::NodeRuntimeArtifactPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,&decoded,failure)||!decoded)return false;
+            if(decoded->revisionId==m_revision){found=decoded->modelSha256==model.value().modelSha256&&decoded->modelJson==model.value().modelJson;return found;}
+            return true;
+        });
+        QVERIFY2(captured,captured?"":qPrintable(captured.error().diagnosticCode));QVERIFY(found);
+    }
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_LEGACY_BATCH")==1){
+        identity::UserAccount user;user.userId="large-engineer";user.username=user.normalizedUsername="largeengineer";user.displayName="Large batch engineer";
+        user.createdAtUtc=user.updatedAtUtc=QDateTime::currentDateTimeUtc();const auto issued=identity::SessionTokenService{}.issue(user,user.createdAtUtc);QVERIFY(issued);
+        FixtureConnection fixture(m_config);QVERIFY(fixture.db.open());QSqlQuery sql(fixture.db);QVERIFY(sql.exec("SET time_zone='+00:00'"));
+        QVERIFY(sql.exec("INSERT INTO iam_users VALUES('large-engineer','largeengineer','largeengineer','Large batch engineer',1,0,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));sql.finish();
+        sql.prepare("INSERT INTO iam_password_credentials VALUES('large-engineer',?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        sql.addBindValue(identity::PasswordHasher::algorithmId());sql.addBindValue(identity::PasswordHasher::formatVersion());sql.addBindValue(600000);sql.addBindValue(QByteArray(16,'s'));sql.addBindValue(QByteArray(32,'h'));sql.addBindValue("identity.password.pepper.v1");QVERIFY(sql.exec());sql.finish();
+        sql.prepare("INSERT INTO iam_project_users VALUES(?,'large-engineer')");sql.addBindValue(m_project);QVERIFY(sql.exec());sql.finish();
+        QVERIFY(sql.exec("INSERT INTO iam_roles VALUES('large-role','Large batch',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));sql.finish();
+        const QSet<QString> permissions{"workspace.engineering.enter","project.publish","project.activate","point.read","project.read"};
+        for(const auto &permission:permissions){sql.prepare("INSERT INTO iam_role_permissions VALUES('large-role',?,UTC_TIMESTAMP(6))");sql.addBindValue(permission);QVERIFY(sql.exec());sql.finish();}
+        sql.prepare("INSERT INTO iam_subject_role_scope_bindings(binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,enabled,row_version,created_at,updated_at,scope_match_policy) VALUES('large-role-binding','human_user','large-engineer','large-role',?,'project',?,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'exact_v1')");sql.addBindValue(m_project);sql.addBindValue(m_project);QVERIFY(sql.exec());sql.finish();
+        sql.prepare("INSERT INTO iam_sessions(session_id,user_id,token_hash,authz_version_at_issue,created_at,last_activity_at,idle_expires_at,absolute_expires_at,row_version) VALUES(?,'large-engineer',?,1,?,?,?,?,1)");
+        sql.addBindValue(issued->record.sessionId);sql.addBindValue(issued->record.tokenHash);sql.addBindValue(issued->record.createdAtUtc);sql.addBindValue(issued->record.lastActivityAtUtc);sql.addBindValue(issued->record.idleExpiresAtUtc);sql.addBindValue(issued->record.absoluteExpiresAtUtc);QVERIFY(sql.exec());sql.finish();
+        identity::CurrentSessionResult current;current.outcome=identity::CurrentSessionOutcome::Success;current.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
+        identity::CurrentSessionSuccess success;success.user=user;success.session=issued->record;success.authorization.authzVersion=1;
+        identity::RoleBinding binding;binding.subjectId=user.userId;binding.roleId="large-role";binding.projectId=m_project;binding.scopeType=identity::ScopeType::Project;binding.scopeId=m_project;binding.permissions=permissions;success.authorization.bindings.append(binding);current.success=success;
+        auto batches=MySqlPublicationBatchRepository::connect(m_config,{});QVERIFY(batches);const auto sources=batches.value()->sources(m_project,m_revision);QVERIFY2(sources,sources?"":qPrintable(sources.error().diagnosticCode));
+        const auto nodes=sources.value()["nodes"].toArray();QCOMPARE(nodes.size(),1);QCOMPARE(nodes[0].toObject()["inputCount"].toString(),QString::number(count));
+        project::PublicationBatchCreate request;request.projectId=m_project;request.revisionId=m_revision;request.batchId="large-batch";request.operationId="large-create";
+        request.expectedProjectRowVersion=sources.value()["projectRowVersion"].toString().toULongLong();request.expectedRevisionRowVersion=m_revisionVersion;
+        request.nodes.append({m_node,nodes[0].toObject()["artifactRowVersion"].toString().toULongLong()});
+        current.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
+        const auto created=batches.value()->create(request,current);QVERIFY2(created,created?"":qPrintable(created.error().diagnosticCode));
+        QCOMPARE(created.value().nodes.size(),1);QCOMPARE(created.value().nodes[0].inputCount,quint64(count));
+        const auto reread=batches.value()->find(m_project,request.batchId);QVERIFY(reread&&reread.value());QCOMPARE(reread.value()->nodes[0].inputCount,quint64(count));
+    }
+}
+
 void MySqlForwardingTest::corruptConfigurationCannotBypassArtifactAndPublicationGates()
 {
     QVERIFY2(createBase("gates"), qPrintable(m_failure));

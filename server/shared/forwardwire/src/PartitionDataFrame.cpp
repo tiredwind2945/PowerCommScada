@@ -13,6 +13,7 @@ QString kindName(PartitionDataKind k) {
     case PartitionDataKind::SnapshotEnd: return "snapshotEnd";
     case PartitionDataKind::Delta: return "delta";
     case PartitionDataKind::SnapshotAck: return "snapshotAck";
+    case PartitionDataKind::SnapshotProgressAck: return "snapshotProgressAck";
     case PartitionDataKind::DeltaAck: return "deltaAck";
     case PartitionDataKind::SyncBarrier: return "syncBarrier";
     case PartitionDataKind::SyncBarrierAck: return "syncBarrierAck";
@@ -25,7 +26,8 @@ std::optional<PartitionDataKind> parseKind(const QString &s) {
     for (const auto k : {PartitionDataKind::SnapshotBegin, PartitionDataKind::SnapshotChunk,
             PartitionDataKind::SnapshotCursor, PartitionDataKind::SnapshotEnd, PartitionDataKind::Delta,
             PartitionDataKind::SnapshotAck, PartitionDataKind::DeltaAck, PartitionDataKind::SyncBarrier,
-            PartitionDataKind::SyncBarrierAck, PartitionDataKind::Resync, PartitionDataKind::ResyncAck})
+            PartitionDataKind::SyncBarrierAck, PartitionDataKind::Resync, PartitionDataKind::ResyncAck,
+            PartitionDataKind::SnapshotProgressAck})
         if (s == kindName(k)) return k;
     return std::nullopt;
 }
@@ -48,7 +50,7 @@ QByteArray encodePartitionDataFrame(const PartitionDataFrame &f) {
     if (!id(i.projectId)||!id(i.revisionId)||!id(i.nodeId)||!id(i.instanceId)||!id(i.partitionId)
         ||!digest(i.planSha256)||!i.sessionEpoch||!i.incarnation||!f.sequence||kindName(f.kind).isEmpty()) return {};
     const bool barrier=f.kind==PartitionDataKind::SyncBarrier||f.kind==PartitionDataKind::SyncBarrierAck;
-    const bool ack=f.kind==PartitionDataKind::SnapshotAck||f.kind==PartitionDataKind::DeltaAck
+    const bool ack=f.kind==PartitionDataKind::SnapshotAck||f.kind==PartitionDataKind::SnapshotProgressAck||f.kind==PartitionDataKind::DeltaAck
         ||f.kind==PartitionDataKind::SyncBarrierAck;
     const bool resync=f.kind==PartitionDataKind::Resync||f.kind==PartitionDataKind::ResyncAck;
     if (resync && f.sequence != 1) return {};

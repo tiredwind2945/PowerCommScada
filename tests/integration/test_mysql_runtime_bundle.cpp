@@ -559,6 +559,16 @@ private slots:
         using Budget=PowerComm::ForwardWire::RuntimeBundleBudget;auto budget=std::make_shared<Budget>(Budget::MaximumBytes);
         auto worker=app::createMySqlDraftArtifactWorker(identity,secrets,budget);QVERIFY(worker->start(&error));
         const auto stop=qScopeGuard([&]{worker->stop();});
+        QSqlQuery setup(db);setup.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");
+        setup.addBindValue(r.revisionId);setup.addBindValue(QByteArrayLiteral("{\"scheme\":\"forward\"}"));QVERIFY(setup.exec());
+        auto bundleChoice=worker->submitVersions(p.projectId,r.revisionId,"node",publisher);QVERIFY(bundleChoice.accepted());bundleChoice.result.waitForFinished();
+        QVERIFY(bundleChoice.result.result());QCOMPARE(bundleChoice.result.result().value().artifactFormat,QString("bundle_v1"));
+        const auto legacyChoice=revisions.value()->runtimeBundleVersions(p.projectId,r.revisionId,u"node");QVERIFY(legacyChoice);QCOMPARE(legacyChoice.value().artifactFormat,QString("legacy"));
+        setup.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+        setup.addBindValue(QByteArrayLiteral("{\"scheme\":\"central\"}"));setup.addBindValue(r.revisionId);QVERIFY(setup.exec());
+        const auto centralChoice=revisions.value()->runtimeBundleVersions(p.projectId,r.revisionId,u"node",true);QVERIFY(centralChoice);QCOMPARE(centralChoice.value().artifactFormat,QString("bundle_v1"));
+        const auto emptyNodeChoice=revisions.value()->runtimeBundleVersions(p.projectId,r.revisionId,u"other-node",true);QVERIFY(emptyNodeChoice);QCOMPARE(emptyNodeChoice.value().artifactFormat,QString("legacy"));
+        setup.prepare("DELETE FROM project_engineering_setups WHERE revision_id=?");setup.addBindValue(r.revisionId);QVERIFY(setup.exec());
         auto prepare=[&]{publisher.evaluatedAtUtc=QDateTime::currentDateTimeUtc();auto submitted=worker->submitBundle(request,publisher);submitted.result.waitForFinished();return submitted.result.result();};
         auto held=budget->tryAcquire(Budget::MaximumBytes);const auto busy=prepare();QVERIFY(!busy);QCOMPARE(busy.error().code,DbErrorCode::CapacityExceeded);held.reset();
         QSqlQuery q(db);QVERIFY(q.exec("DELETE FROM iam_role_permissions WHERE role_id='browser-publisher-role' AND permission_key='project.edit'"));
@@ -571,6 +581,7 @@ private slots:
         const auto stale=prepare();QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);
         const auto metadata=revisions.value()->runtimeBundleVersions(p.projectId,r.revisionId,u"node");QVERIFY(metadata&&metadata.value().artifactCurrent);QCOMPARE(metadata.value().artifactRowVersion,quint64(1));
         const auto bundle=revisions.value()->runtimeBundle(r.revisionId,u"node");QVERIFY(bundle&&bundle.value());
+        QCOMPARE(bundle.value()->bundle.manifest.schemaVersion,2);
         auto metrics=std::make_shared<app::PartitionHistoryMetrics>();
         // History is explicit in a forwarding revision under the current design.
         q.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");

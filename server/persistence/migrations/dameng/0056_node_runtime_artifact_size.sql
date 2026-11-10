@@ -1,0 +1,2 @@
+-- Future DM adapter input; model_json is already a BLOB without a size check.
+-- The application validates the 47 MiB limit. Verify against a real DM database.

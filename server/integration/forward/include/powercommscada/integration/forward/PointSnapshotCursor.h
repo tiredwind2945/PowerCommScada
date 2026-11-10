@@ -15,6 +15,8 @@ struct PointSnapshotCursor
     QString snapshotId;
     quint64 nextSequence = 0;
     QHash<QString, quint64> sourceGenerations;
+    // Schema 2 derives the complete set from authenticated snapshot chunks.
+    bool generationsFromSnapshot = false;
 };
 
 class PointSnapshotCursorCodec

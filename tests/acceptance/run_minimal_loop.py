@@ -434,14 +434,14 @@ def run(args):
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
                            POWERCOMMSCADA_LOOP_LIFETIME_MS=str((mixed_seconds + 1800) * 1000),
                            POWERCOMMSCADA_LOOP_RTDB_EVIDENCE=str(Path(args.auxiliary_mixed_evidence).resolve()))
-            script = Path(__file__).resolve().parents[1] / ("e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
+            script = Path(__file__).resolve().parents[1] / ("e2e/forward_extended.cjs" if getattr(args, "forward_extended", False) else "e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
             browser_command = [args.node, str(script), str(fixture)]
             if mixed_profile:
                 run_mixed_browser(browser_command, env, mixed_seconds + 1800)
                 validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
             else:
                 subprocess.run(browser_command, env=env, check=True,
-                               timeout=2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+                               timeout=2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) or getattr(args, "forward_extended", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -519,6 +519,7 @@ def create_parser():
     parser.add_argument("--forward-80-output", action="store_true", help="Also verify one 60000-point IEC104 output and a loopback receiver; implies --forward-80 and --partition-output")
     parser.add_argument("--partition-output", action="store_true", help="Configure and verify one real IEC104 output for the partition scene")
     parser.add_argument("--partition-browser", action="store_true", help="100000-point production browser publication and runtime queries")
+    parser.add_argument("--forward-extended", action="store_true", help="One-source 10000-point forwarding browser publication")
     parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")
     parser.add_argument("--quick-forward-dangtian", action="store_true", help="Run the isolated real-service Dangtian quick setup walkthrough")

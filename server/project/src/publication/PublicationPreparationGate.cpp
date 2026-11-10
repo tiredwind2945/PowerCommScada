@@ -1,6 +1,7 @@
 #include "powercommscada/project/PublicationPreparationGate.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QCryptographicHash>
 
 #include "powercommscada/identity/Authorization.h"
@@ -178,11 +179,24 @@ PublicationPreparationGate::authorize(
     publication.projectModelJson = source.artifact.modelJson;
     publication.runtimeBundle = source.runtimeBundle;
     publication.requiredCapabilities.insert(capability);
+    if (!source.runtimeBundle && expectedStatus != PublicationTaskStatus::ActualUnknown) {
+        // Every new activation uses the same snapshot protocol, regardless of size.
+        const auto name = QStringLiteral("pointSnapshotCompactV2");
+        if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
+            return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_COMPACT_SNAPSHOT_REQUIRED")));
+        publication.requiredCapabilities.insert(name);
+    }
     if (source.runtimeBundle) {
         for (const auto &name : {QStringLiteral("runtimeBundleV1"),
                                  QStringLiteral("partitionedPointStreamV1")}) {
             if (!admittedSession.negotiatedCapabilities.contains(name)
                 || !admittedCapabilities.contains(name))
+                return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_BUNDLE_CAPABILITY_MISMATCH")));
+            publication.requiredCapabilities.insert(name);
+        }
+        if (source.runtimeBundle->bundle.manifest.schemaVersion == 2) {
+            const auto name = QStringLiteral("pointSnapshotCompactV2");
+            if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
                 return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_BUNDLE_CAPABILITY_MISMATCH")));
             publication.requiredCapabilities.insert(name);
         }

@@ -83,14 +83,13 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         }
         if (m_activating) {qWarning()<<"BUNDLE_ACTIVATION_DEADLINE"<<int(m_transition)<<m_bundleCommitPending;activationFailed();}
     });
-    connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::stateChanged,
-            this, [this](ProjectRuntimeState state, const PowerComm::App::AppError &stateError) {
+    const auto processState = [this](ProjectRuntimeState state, const PowerComm::App::AppError &stateError) {
         if(state==ProjectRuntimeState::Starting)indexPendingOutputs();
         if(m_activating && m_preparedBundle)qInfo()<<"BUNDLE_RUNTIME_STATE"<<int(state)<<int(stateError.code)<<stateError.message;
         if (state == ProjectRuntimeState::Stopped || state == ProjectRuntimeState::Error)
             invalidateCapture();
         if (m_restoring) {
-            if (state == ProjectRuntimeState::Running) {
+            if (runtimeReadyForActivation()) {
                 m_restoring = false;
                 m_activationDeadline.stop();
                 m_actualRevision = std::move(m_restoreRevision);
@@ -119,10 +118,10 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         }
         if (state == ProjectRuntimeState::Stopped) {
             QTimer::singleShot(0, this, &ManagedConfigService::advanceActivation);
-        } else if (state == ProjectRuntimeState::Running) {
+        } else if (runtimeReadyForActivation()) {
             QTimer::singleShot(0, this, [this] {
                 if (!m_activating) return;
-                if (m_host.runtime().state() != ProjectRuntimeState::Running) return;
+                if (!runtimeReadyForActivation()) return;
                 if (m_transition == Transition::StartRollback) {
                     m_actualRevision = m_committed->context.configRevision;
                     m_activeProjectId = m_committed->context.projectId;
@@ -150,7 +149,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                         QMetaObject::invokeMethod(this,[this,committed,generation] {
                             if (!m_bundleCommitPending || !m_activating) return;
                             m_bundleCommitPending=false;
-                            if (!committed || m_host.runtime().state()!=ProjectRuntimeState::Running) {
+                            if (!committed || !runtimeReadyForActivation()) {
                                 // The bundle pointer may already have changed. An
                                 // uncertain durable outcome can never roll back.
                                 m_committed.reset();m_committedBundle.reset();m_committedModel.reset();
@@ -169,7 +168,39 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         } else if (state == ProjectRuntimeState::Error) {
             QTimer::singleShot(0, this, &ManagedConfigService::activationFailed);
         }
-    });
+    };
+    connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::stateChanged, this, processState);
+    connect(m_host.runtime().channelManager(), &PowerComm::App::ChannelManager::channelStateChanged,
+            this, [this, processState](const PowerComm::App::ChannelStateSnapshot &) {
+        // A disconnected input can make the project degraded before an output
+        // finishes starting. Re-evaluate after the runtime has consumed each
+        // channel transition, even if its aggregate state remains degraded.
+        if (!m_activating && !m_restoring) return;
+        QTimer::singleShot(0, this, [this, processState] {
+            if ((m_activating || m_restoring) && m_host.runtime().state()==ProjectRuntimeState::Degraded)
+                processState(ProjectRuntimeState::Degraded, {});
+        });
+    }, Qt::QueuedConnection);
+}
+
+bool ManagedConfigService::runtimeReadyForActivation()
+{
+    using namespace PowerComm::App;
+    auto &runtime=m_host.runtime();
+    if(runtime.state()==ProjectRuntimeState::Running)return true;
+    if(runtime.state()!=ProjectRuntimeState::Degraded)return false;
+    for(const auto &channel:runtime.project().channels){
+        if(!channel.enabled)continue;
+        const auto state=runtime.channelManager()->state(channel.id);
+        if(state==ChannelState::Running)continue;
+        // Only a disconnected IEC 104 acquisition client is an acceptable
+        // offline condition. Outputs and all other failures must still start.
+        const auto *input=std::get_if<Iec104ClientConfig>(&channel.config);
+        if(channel.role==ChannelRole::Client && input && input->autoReconnect
+            && state==ChannelState::Disconnected)continue;
+        return false;
+    }
+    return true;
 }
 
 ManagedConfigService::~ManagedConfigService(){m_bundleIo.waitForDone();m_pointSource.detach();(void)flushObservations();}
@@ -348,7 +379,8 @@ std::optional<QString> ManagedConfigService::bundleStagingPath(const ConfigConte
     if(!m_snapshotStore.enabled()||m_activating||m_restoring||m_actualUnknown
         ||!ConfigPublicationCodec::matchesWelcome(c,welcome)||c.projectId!=manifest.projectId||c.nodeId!=manifest.nodeId
         ||c.configRevision!=manifest.revisionId||c.modelSha256!=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex()
-        ||!welcome.negotiatedCapabilities.contains("runtimeBundleV1")||!welcome.negotiatedCapabilities.contains("partitionedPointStreamV1"))return std::nullopt;
+        ||!welcome.negotiatedCapabilities.contains("runtimeBundleV1")||!welcome.negotiatedCapabilities.contains("partitionedPointStreamV1")
+        ||(manifest.schemaVersion==2&&!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2")))return std::nullopt;
     return m_snapshotStore.bundleDirectory();
 }
 
@@ -383,6 +415,9 @@ bool ManagedConfigService::prepareBundleChecked(PrepareConfig metadata,PowerComm
     for(const auto cap:{"runtimeBundleV1","partitionedPointStreamV1"})
         if(!metadata.requiredCapabilities.contains(cap)||!capabilities.contains(cap)||!welcome.negotiatedCapabilities.contains(cap))
             return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
+    if(m.schemaVersion==2&&(!metadata.requiredCapabilities.contains("pointSnapshotCompactV2")
+        ||!capabilities.contains("pointSnapshotCompactV2")||!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2")))
+        return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
     return prepareRequest(std::move(metadata),std::move(bundle),welcome,result,std::move(factory),capabilities,error,alreadyValidatedAndStaged,std::move(decoded));
 }
 
@@ -424,6 +459,7 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
         const bool optional = capability == QStringLiteral("iec61850ResourcesV1")
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
+            || capability == QStringLiteral("pointSnapshotCompactV2")
             || capability == QStringLiteral("derivedPointInputV1")
             || capability == QStringLiteral("ev8000PointOutputV1")
             || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
@@ -772,7 +808,8 @@ bool ManagedConfigService::configStateResponse(
         && m_committed->context.nodeId == welcome.nodeId
         && id.match(m_committed->context.publicationId).hasMatch()
         && m_actualRevision == m_committed->context.configRevision
-        && m_host.runtime().state() == PowerComm::App::ProjectRuntimeState::Running;
+        && (m_host.runtime().state() == PowerComm::App::ProjectRuntimeState::Running
+            || m_host.runtime().state() == PowerComm::App::ProjectRuntimeState::Degraded);
     const auto runtimeState=m_host.runtime().state();
     const bool empty=welcome.negotiatedCapabilities.contains("configEmptyStateV1")
         && welcome.expectedConfigRevisions.value(projectId).isEmpty() && !m_restoreAttempted

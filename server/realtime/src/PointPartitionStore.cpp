@@ -338,7 +338,9 @@ bool PointPartitionStore::applyUpdates(PointPartitionBatch batch, QString *error
     if (!hasCapacity(m_budget)) return fail(u"实时分区旧视图驻留已达到容量", error);
     auto candidate = std::make_shared<detail::PointPartitionState>(*m_state);
     // Mutable pages belong exclusively to this uncommitted candidate.
-    std::array<std::shared_ptr<detail::PointPage>, MaximumPoints / SlotsPerPage> changed;
+    // Size from the actual directory: the final page can be partially filled
+    // and must remain addressable when the point count is not a multiple of 64.
+    std::vector<std::shared_ptr<detail::PointPage>> changed(candidate->pages.size());
     quint64 copied = 0;
     auto writable = [&](qsizetype slot) -> detail::PointDynamicState * {
         const auto page = size_t(slot / SlotsPerPage);

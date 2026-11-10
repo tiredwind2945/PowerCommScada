@@ -10,17 +10,18 @@ bool fail(QString *error, const char *code) { if (error) *error = QString::fromL
 }
 bool PartitionedJournalBudget::valid() const
 {
-    return partitionUpdates > 0 && partitionUpdates <= 4096 && nodeUpdates >= partitionUpdates
-        && nodeUpdates <= 131072 && partitionBytes >= 1024 && partitionBytes <= 4 * 1024 * 1024
+    return partitionUpdates > 0 && partitionUpdates <= PointStreamJournal::MaximumPendingUpdates && nodeUpdates >= partitionUpdates
+        && nodeUpdates <= 131072 && partitionBytes >= 1024 && partitionBytes <= 128 * 1024 * 1024
         && nodeBytes >= partitionBytes && nodeBytes <= 128 * 1024 * 1024
-        && inFlightBytes >= 4 * 1024 * 1024 && inFlightBytes <= 16 * 1024 * 1024
+        && maxSnapshotBytes >= 4 * 1024 * 1024 && maxSnapshotBytes <= 128 * 1024 * 1024
+        && inFlightBytes >= maxSnapshotBytes && inFlightBytes <= 256 * 1024 * 1024
         && inFlightTransfers >= 1 && inFlightTransfers <= 16;
 }
 void PartitionedPointJournal::clear()
 {
     m_active = false; m_partitions.clear(); m_owners.clear(); m_order.clear(); m_resyncTransitions.clear();
     m_pendingBytes = 0; m_pendingUpdates = 0; m_snapshotRound = 0; m_batchRound = 0; m_lastSequence = 0;
-    m_inFlightBytes = 0; m_inFlightTransfers = 0;
+    m_inFlightBytes = 0; m_inFlightTransfers = 0; m_compactSnapshots = false;
 }
 bool PartitionedPointJournal::initialize(Partition &partition,
     const QHash<QString, PowerComm::App::PointStoreEvent> &latest, QString *error)
@@ -45,14 +46,15 @@ bool PartitionedPointJournal::initialize(Partition &partition,
 bool PartitionedPointJournal::begin(const PowerComm::ForwardWire::RuntimePartitionPlan &plan,
     QString instance, const QHash<QString, PowerComm::App::PointBinding> &bindings,
     quint64 lastSequence, const QHash<QString, PowerComm::App::PointStoreEvent> &latest,
-    PartitionedJournalBudget budget, QString *error)
+    PartitionedJournalBudget budget, QString *error, bool compactSnapshots)
 {
     if (m_active) return fail(error, "PARTITION_JOURNAL_BUSY");
     clear();
-    if (!budget.valid() || !PowerComm::ForwardWire::validateRuntimePartitionPlan(plan, error)
+    if (!budget.valid() || (plan.schemaVersion == 2 && !compactSnapshots)
+        || !PowerComm::ForwardWire::validateRuntimePartitionPlan(plan, error)
         || bindings.size() > PowerComm::ForwardWire::RuntimePartitionLimits::Points
         || latest.size() > bindings.size()) return fail(error, "PARTITION_JOURNAL_INPUT");
-    m_plan = plan; m_instance = std::move(instance); m_budget = budget; m_lastSequence = lastSequence;
+    m_plan = plan; m_instance = std::move(instance); m_budget = budget; m_lastSequence = lastSequence; m_compactSnapshots = compactSnapshots;
     for (const auto &definition : plan.partitions) {
         if (definition.points.isEmpty()) continue;
         auto partition = std::make_shared<Partition>(); partition->id = definition.partitionId;
@@ -115,7 +117,7 @@ std::optional<PartitionJournalSnapshot> PartitionedPointJournal::nextSnapshot(in
 {
     if (!m_active || maxBytes < 1024 || maxBytes > 1024 * 1024
         || m_inFlightTransfers >= m_budget.inFlightTransfers
-        || m_inFlightBytes > m_budget.inFlightBytes - 4 * 1024 * 1024) return std::nullopt;
+        || m_inFlightBytes > m_budget.inFlightBytes - m_budget.maxSnapshotBytes) return std::nullopt;
     for (qsizetype n = 0; n < m_order.size(); ++n) {
         const auto partition = m_partitions.value(m_order[m_snapshotRound]);
         m_snapshotRound = (m_snapshotRound + 1) % m_order.size();
@@ -127,7 +129,7 @@ std::optional<PartitionJournalSnapshot> PartitionedPointJournal::nextSnapshotFor
 {
     if (!m_active || maxBytes < 1024 || maxBytes > 1024 * 1024
         || m_inFlightTransfers >= m_budget.inFlightTransfers
-        || m_inFlightBytes > m_budget.inFlightBytes - 4 * 1024 * 1024) return std::nullopt;
+        || m_inFlightBytes > m_budget.inFlightBytes - m_budget.maxSnapshotBytes) return std::nullopt;
     return takeSnapshot(m_partitions.value(id.toString()), maxBytes, error);
 }
 std::optional<PartitionJournalSnapshot> PartitionedPointJournal::takeSnapshot(
@@ -135,10 +137,10 @@ std::optional<PartitionJournalSnapshot> PartitionedPointJournal::takeSnapshot(
 {
     if (!partition || partition->resync || partition->snapshotSent) return std::nullopt;
     EncodedPointSnapshot snapshot;
-    if (!partition->journal->freezeSnapshot(maxBytes, &snapshot, error)) return std::nullopt;
+    if (!partition->journal->freezeSnapshot(maxBytes, &snapshot, error, m_compactSnapshots && m_plan.schemaVersion == 2)) return std::nullopt;
     qsizetype charge = snapshot.begin.size() + snapshot.cursor.size() + snapshot.end.size();
     for (const auto &chunk : snapshot.chunks) charge += chunk.size();
-    if (charge > 4 * 1024 * 1024) { invalidate(*partition); return std::nullopt; }
+    if (charge > m_budget.maxSnapshotBytes) { invalidate(*partition); return std::nullopt; }
     partition->inFlightBytes = charge; m_inFlightBytes += charge; ++m_inFlightTransfers;
     partition->snapshotSent = true;
     partition->snapshotReceipt = QCryptographicHash::hash(snapshot.end, QCryptographicHash::Sha256).toHex();

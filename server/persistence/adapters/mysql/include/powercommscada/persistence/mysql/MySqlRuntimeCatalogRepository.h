@@ -17,10 +17,11 @@ public:
     DbResult<project::RuntimeCatalogSnapshot> snapshot(QStringView projectId,
         project::RuntimeCatalogPurpose purpose) override;
     DbResult<std::optional<project::RuntimeCatalogSnapshot>> partitionPage(QStringView, QStringView, QStringView text = {}, QStringView exactPointId = {}) override;
+    DbResult<project::RuntimeCatalogSnapshot> sourcePage(QStringView, QStringView, QStringView text = {}, QStringView pointKind = {}, QStringView channelKey = {}, QStringView destinationId = {}) override;
     DbResult<void> verifyBaseline(const project::Project &project) override;
 private:
     DbResult<project::RuntimeCatalogSnapshot> readSnapshot(QStringView, project::RuntimeCatalogPurpose,
-        bool paged, QStringView after = {}, QStringView text = {}, QStringView exactPointId = {});
+        bool paged, QStringView after = {}, QStringView text = {}, QStringView exactPointId = {}, const QStringList *pointIds = nullptr);
     class Impl;
     explicit MySqlRuntimeCatalogRepository(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;

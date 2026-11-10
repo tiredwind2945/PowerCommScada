@@ -37,16 +37,19 @@ export const visibleMappingColumns = mappingColumns.filter((_, index) => index !
 export function visibleMappingRows(review) {return mappingRows(review).map(row=>row.filter((_,index)=>index!==1));}
 export function mappingRows(review) {
   const config = review.configuration, destinations = new Map(config.destinations.map(d => [d.destinationId, d]));
+  const channels = new Map((review.channels || []).map(c => [c.id, c]));
+  const byPoint = new Map();
+  for (const mapping of config.mappings) {const group=byPoint.get(mapping.sourcePointId)||[];group.push(mapping);byPoint.set(mapping.sourcePointId,group);}
   const rows = [];
   for (const point of review.points) {
-    const input = point.sourceKind === 'calculated' ? '计算点' : point.inputs.map(i => (()=>{const channel=review.channels?.find(c=>c.id===i.channelId),c=channel?.settings;return `${c?`${c.remoteAddress}:${c.port} / CA ${c.commonAddress}`:i.channelId} / IOA ${i.ioa} / 类型 ${i.typeId}${i.enabled&&channel?.enabled!==false?'':'（停用）'}`;})()).join('；') || '未绑定';
-    const mappings = config.mappings.filter(m => m.sourcePointId === point.id);
+    const input = point.sourceKind === 'calculated' ? '计算点' : point.inputs.map(i => (()=>{const channel=channels.get(i.channelId),c=channel?.settings;return `${c?`${c.remoteAddress}:${c.port} / CA ${c.commonAddress}`:i.channelId} / IOA ${i.ioa} / 类型 ${i.typeId}${i.enabled&&channel?.enabled!==false?'':'（停用）'}`;})()).join('；') || '未绑定';
+    const mappings = byPoint.get(point.id) || [];
     for (const m of mappings.length ? mappings : [null]) {
       const d = destinations.get(m?.destinationId), p = d?.[d.protocol];
       const address = m?.udpAddress ? `${d?.udpSender?.stationId!==undefined?`站号 ${d.udpSender.stationId} / `:''}${m.udpAddress.monitorIndex ?? m.udpAddress.key}` : m?.iec104Address ? `IOA ${m.iec104Address.ioa} / 类型 ${m.iec104Address.typeId}` : m?.modbusAddress ? `${m.modbusAddress.unitId}/${m.modbusAddress.table}/${m.modbusAddress.offset}` : '—';
       rows.push([point.name, point.id, input, d?.name || '未转发', p ? `${p.remoteAddress ?? p.listenAddress}:${p.remotePort ?? p.port}${d?.iec104Server ? ` / 公共地址 ${p.commonAddress}` : ''}` : '—', address,
         m ? m.operation==='direct'&&m.scale===1&&m.offset===0?'原值转发':`${m.operation} × ${m.scale} + ${m.offset}` : '—', d ? `${sendModeLabels[d.sendPolicy.mode]}${['periodic','changeOrPeriodic'].includes(d.sendPolicy.mode) ? ` / ${d.sendPolicy.intervalMs}ms` : ''}` : '—',
-        !m ? '未配置映射' : !d ? '接收目标缺失' : !m.enabled || !d.enabled ? '停用' : point.sourceStatus !== 'active' ? '来源待核验' : point.sourceKind!=='calculated'&&(!point.inputs.length||point.inputs.some(i=>!i.enabled||!review.channels?.some(c=>c.id===i.channelId&&c.enabled))) ? '采集来源缺失或停用' : '配置启用']);
+        !m ? '未配置映射' : !d ? '接收目标缺失' : !m.enabled || !d.enabled ? '停用' : point.sourceStatus !== 'active' ? '来源待核验' : point.sourceKind!=='calculated'&&(!point.inputs.length||point.inputs.some(i=>!i.enabled||!channels.get(i.channelId)?.enabled)) ? '采集来源缺失或停用' : '配置启用']);
     }
   }
   const known = new Set(review.points.map(p => p.id));
@@ -67,8 +70,9 @@ export function mappingReviewRecords(review) {
   const rows=mappingRows(review),previous=review.published?.configuration;
   const oldMappings=new Map(previous?.mappings.map(m=>[m.mappingId,m])||[]),oldDestinations=new Map(previous?.destinations.map(d=>[d.destinationId,d])||[]);
   const destinations=new Map(review.configuration.destinations.map(d=>[d.destinationId,d]));
-  const ordered=[];
-  for(const point of review.points){const ms=review.configuration.mappings.filter(m=>m.sourcePointId===point.id);ordered.push(...(ms.length?ms:[null]));}
+  const ordered=[],byPoint=new Map();
+  for(const m of review.configuration.mappings){const group=byPoint.get(m.sourcePointId)||[];group.push(m);byPoint.set(m.sourcePointId,group);}
+  for(const point of review.points){const ms=byPoint.get(point.id)||[];ordered.push(...(ms.length?ms:[null]));}
   const ids=new Set(review.points.map(p=>p.id));ordered.push(...review.configuration.mappings.filter(m=>!ids.has(m.sourcePointId)));
   return rows.map((row,index)=>{
     const m=ordered[index],old=m&&oldMappings.get(m.mappingId),flags=[];
@@ -85,24 +89,36 @@ export function filterMappingRecords(records,{query='',filter='all'}={}) {
 export function renderMappingReview(element, review) {
   element.replaceChildren();element.classList.add('pc-mapping-review');
   const records=mappingReviewRecords(review),attention=records.filter(r=>r.flags.length).length;
-  const title=document.createElement('p');title.textContent=`完整映射核对 · ${review.points.length} 点 · ${review.configuration.mappings.length} 条映射 · ${attention} 条需关注 · 草稿版本 ${review.revisionRowVersion}`;
+  const title=document.createElement('p');title.textContent=`完整映射核对 · ${review.points.length} 点 · ${review.configuration.mappings.length} 条映射 · ${attention} 条映射需关注 · 草稿版本 ${review.revisionRowVersion}`;
+  const missingUnits=review.points.filter(point=>point.type==='analog'&&!point.unit?.trim()).length;
+  const units=document.createElement('p');units.className='pc-mapping-note';units.textContent=missingUnits?`资料提示：${missingUnits} 个遥测点未填写单位，不计入映射异常；可在点位高级设置中补充，系统不会自动换算数值。`: '资料提示：已保存的遥测点均已填写单位。';
   const tools=document.createElement('div');tools.className='pc-mapping-tools';
   const searchLabel=document.createElement('label');searchLabel.textContent='查找映射';const search=document.createElement('input');search.type='search';search.placeholder='点名、IOA、接收索引或地址';search.setAttribute('aria-label','搜索完整映射');searchLabel.append(search);
   const filterLabel=document.createElement('label');filterLabel.textContent='状态';const filter=document.createElement('select');filter.setAttribute('aria-label','映射状态筛选');
   for(const [value,label] of mappingFilters){const option=document.createElement('option');option.value=value;option.textContent=label;option.disabled=value==='changed'&&!review.comparisonAvailable;filter.append(option);}filterLabel.append(filter);
   const button=document.createElement('button');button.type='button';button.textContent='导出完整映射 CSV';button.addEventListener('click',()=>downloadMapping(review));tools.append(searchLabel,filterLabel,button);
   const note=document.createElement('p');note.className='pc-mapping-note';
-  const removed=review.published?.configuration.mappings.filter(m=>!review.configuration.mappings.some(n=>n.mappingId===m.mappingId)).length||0;
+  const currentIds=new Set(review.configuration.mappings.map(m=>m.mappingId));
+  const removed=review.published?.configuration.mappings.filter(m=>!currentIds.has(m.mappingId)).length||0;
   note.textContent=review.comparisonAvailable?`异常项优先；转发变化对比${review.published?'当前已发布配置':'首次发布空配置'}，包含接收端参数和映射变化，不包含采集地址变化。${removed?`另有 ${removed} 条原转发映射将被移除，请核对。`:''}`:'异常项优先；已发布配置对比暂不可用，不能判断本次转发变化。';
   const result=document.createElement('p');result.setAttribute('role','status');
   const region=document.createElement('div');region.className='pc-mapping-table';region.tabIndex=0;region.setAttribute('role','region');region.setAttribute('aria-label','完整输入输出映射');
   const table=document.createElement('table');table.className='eg-table forward-mapping-review-table';const head=table.createTHead().insertRow();
-  for(const label of [...visibleMappingColumns,'转发变化']){const th=document.createElement('th');th.textContent=label;head.append(th);}
+  const displayOrder=[0,2,5,3,4,6,7,8];
+  for(const label of [...displayOrder.map(i=>mappingColumns[i]),'转发变化']){const th=document.createElement('th');th.textContent=label;head.append(th);}
   const body=table.createTBody();region.append(table);
-  const render=()=>{const matches=filterMappingRecords(records,{query:search.value,filter:filter.value});body.replaceChildren();result.textContent=`显示 ${matches.length} / ${records.length} 条映射；CSV 始终导出完整内容。`;
-    for(const record of matches){const tr=body.insertRow();tr.dataset.attention=String(!!record.flags.length);for(const value of [...record.row.filter((_,i)=>i!==1),({added:'新增',modified:'已调整',unchanged:'无变化',unknown:'未比较'})[record.change]])tr.insertCell().textContent=value;}
+  const pager=document.createElement('div');pager.className='pc-mapping-pager';
+  const previous=document.createElement('button');previous.type='button';previous.textContent='上一页';
+  const pageInfo=document.createElement('span');
+  const next=document.createElement('button');next.type='button';next.textContent='下一页';pager.append(previous,pageInfo,next);
+  let page=0,matches=[];const pageSize=100;
+  const render=()=>{const pages=Math.max(1,Math.ceil(matches.length/pageSize));page=Math.min(page,pages-1);body.replaceChildren();result.textContent=`匹配 ${matches.length} / ${records.length} 条映射；每页最多 ${pageSize} 条，CSV 始终导出完整内容。`;
+    pageInfo.textContent=`第 ${page+1} / ${pages} 页`;previous.disabled=page===0;next.disabled=page>=pages-1;
+    for(const record of matches.slice(page*pageSize,(page+1)*pageSize)){const tr=body.insertRow();tr.dataset.attention=String(!!record.flags.length);for(const value of [...displayOrder.map(i=>record.row[i]),({added:'新增',modified:'已调整',unchanged:'无变化',unknown:'未比较'})[record.change]])tr.insertCell().textContent=value;}
     if(!matches.length){const td=body.insertRow().insertCell();td.colSpan=9;td.textContent='没有匹配的映射，可清空搜索或切换状态。';}
     region.scrollTop=0;
   };
-  search.addEventListener('input',render);filter.addEventListener('change',render);element.append(title,tools,note,result,region);render();
+  const searchResults=()=>{page=0;matches=filterMappingRecords(records,{query:search.value,filter:filter.value});render();};
+  previous.addEventListener('click',()=>{if(page>0){page--;render();}});next.addEventListener('click',()=>{if((page+1)*pageSize<matches.length){page++;render();}});
+  search.addEventListener('input',searchResults);filter.addEventListener('change',searchResults);element.append(title,units,tools,note,result,region,pager);searchResults();
 }

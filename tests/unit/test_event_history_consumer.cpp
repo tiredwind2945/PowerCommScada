@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/project/LogicalPoint.h"
+#include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
+#include "powercommscada/project/EventConsumerCheckpointPackageCodec.h"
 #include <QJsonDocument>
 #include <QTest>
 #include <QThread>
@@ -117,6 +119,8 @@ private slots:
     void retryAfterTargetCommitDoesNotDuplicateAndRestoresSelectionBaseline();
     void retainsInputOnTargetFailureAndUnknownRevision();
     void realtimeAndEventPoliciesAreMutuallyExclusive();
+    void tenThousandEventsKeepConstantCheckpointAndPreserveDuplicates();
+    void legacyCheckpointAdvancesAndCanBeBackedUp();
     void pollExceptionsDoNotDisableRecoveryOrStopping();
     void workerFactoryOwnsResourcesAcrossPollsAndReleasesThemOnStop();
 };
@@ -128,10 +132,10 @@ void TestEventHistoryConsumer::sameValueNewSourceGenerationIsRecordedAfterConsum
     cp.inputs.append(eventAt(2));cp.inputs.append(newGeneration);cp.inputs.append(repeated);
     app::EventHistoryConsumer restarted(cp,samples,policies());
     const auto result=restarted.process(cp.checkpoint.stream);QVERIFY(result);
-    QCOMPARE(result.value().processed,qsizetype(3));QCOMPARE(result.value().recorded,qsizetype(1));
-    QCOMPARE(samples.saved.size(),2);QCOMPARE(samples.saved.value("event-3"),newGeneration);
-    QVERIFY(!samples.saved.contains("event-2"));QVERIFY(!samples.saved.contains("event-4"));
-    QVERIFY(restarted.process(cp.checkpoint.stream));QCOMPARE(samples.saved.size(),2);
+    QCOMPARE(result.value().processed,qsizetype(3));QCOMPARE(result.value().recorded,qsizetype(3));
+    QCOMPARE(samples.saved.size(),4);QCOMPARE(samples.saved.value("event-3"),newGeneration);
+    QVERIFY(samples.saved.contains("event-2"));QVERIFY(samples.saved.contains("event-4"));
+    QVERIFY(restarted.process(cp.checkpoint.stream));QCOMPARE(samples.saved.size(),4);
 }
 void TestEventHistoryConsumer::loadsOnlyDistinctPagePointsInOriginalRevision() {
     Checkpoints cp;Samples samples;cp.inputs={eventAt(1),eventAt(2)};
@@ -150,19 +154,39 @@ void TestEventHistoryConsumer::retryAfterTargetCommitDoesNotDuplicateAndRestores
     cp.inputs={eventAt(1),eventAt(2)}; cp.failCommit=true;
     app::EventHistoryConsumer consumer(cp,samples,policies());
     QVERIFY(!consumer.process(cp.checkpoint.stream));
-    QCOMPARE(samples.saved.size(),1); QCOMPARE(cp.checkpoint.nextSequence,quint64(1));
+    QCOMPARE(samples.saved.size(),2); QCOMPARE(cp.checkpoint.nextSequence,quint64(1));
     cp.failCommit=false;
     app::EventHistoryConsumer restarted(cp,samples,policies());
     QVERIFY(restarted.process(cp.checkpoint.stream));
-    QCOMPARE(samples.saved.size(),1); QCOMPARE(cp.checkpoint.nextSequence,quint64(3));
+    QCOMPARE(samples.saved.size(),2); QCOMPARE(cp.checkpoint.nextSequence,quint64(3));
     cp.inputs.append(eventAt(3)); cp.inputs.append(eventAt(4,QStringLiteral("on")));
     app::EventHistoryConsumer restartedAgain(cp,samples,policies());
     const auto result=restartedAgain.process(cp.checkpoint.stream);
     QVERIFY(result); QCOMPARE(result.value().processed,qsizetype(2));
-    QCOMPARE(result.value().recorded,qsizetype(1)); QCOMPARE(samples.saved.size(),2);
+    QCOMPARE(result.value().recorded,qsizetype(2)); QCOMPARE(samples.saved.size(),4);
     QCOMPARE(samples.saved.value("event-1"), eventAt(1));
     QCOMPARE(samples.saved.value("event-4"), eventAt(4,QStringLiteral("on")));
-    QVERIFY(!samples.saved.contains("event-3"));
+    QVERIFY(samples.saved.contains("event-3"));
+}
+void TestEventHistoryConsumer::tenThousandEventsKeepConstantCheckpointAndPreserveDuplicates() {
+    Checkpoints cp;Samples samples;
+    for(int i=1;i<=10000;++i){auto event=eventAt(i);event["pointId"]=QStringLiteral("point-%1").arg(i);cp.inputs.append(event);}
+    app::EventHistoryConsumer consumer(cp,samples,app::EventHistoryConsumer::SelectedPolicyLoader{
+        [](QStringView,QStringView,QStringView,const QStringList &ids)->std::optional<QHash<QString,history::HistoryRecordPolicy>>{
+            QHash<QString,history::HistoryRecordPolicy> result;history::HistoryRecordPolicy policy;policy.inputSource=history::HistoryInputSource::Events;for(const auto &id:ids)result.insert(id,policy);return result;}});
+    for(int i=0;i<100;++i){const auto result=consumer.process(cp.checkpoint.stream);QVERIFY(result);QCOMPARE(result.value().recorded,qsizetype(100));}
+    QCOMPARE(samples.saved.size(),10000);QCOMPARE(cp.checkpoint.nextSequence,quint64(10001));
+    QCOMPARE(cp.checkpoint.stateBytes,integration::forward_::eventHistoryCheckpoint());
+    cp.inputs.append(eventAt(10001));const auto duplicate=consumer.process(cp.checkpoint.stream);QVERIFY(duplicate);QCOMPARE(duplicate.value().recorded,qsizetype(1));
+    QCOMPARE(samples.saved.size(),10001);
+}
+void TestEventHistoryConsumer::legacyCheckpointAdvancesAndCanBeBackedUp() {
+    Checkpoints cp;Samples samples;cp.checkpoint.nextSequence=2;cp.checkpoint.rowVersion=1;
+    cp.checkpoint.stateBytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"points",QJsonArray{eventAt(1)}}}).toJson(QJsonDocument::Compact);
+    cp.inputs={eventAt(2)};app::EventHistoryConsumer consumer(cp,samples,policies());QVERIFY(consumer.process(cp.checkpoint.stream));
+    QCOMPARE(samples.saved.size(),1);QCOMPARE(cp.checkpoint.stateBytes,integration::forward_::eventHistoryCheckpoint());
+    cp.checkpoint.retainedFrom=2;const auto encoded=project::EventConsumerCheckpointPackageCodec::encode(cp.checkpoint);QVERIFY(!encoded.isEmpty());
+    std::optional<event::EventConsumerCheckpoint> restored;QVERIFY(project::EventConsumerCheckpointPackageCodec::decode(encoded,project::ProjectPackageImportMode::BackupRestore,&restored));QVERIFY(restored);QCOMPARE(restored->stateBytes,cp.checkpoint.stateBytes);
 }
 void TestEventHistoryConsumer::retainsInputOnTargetFailureAndUnknownRevision() {
     Checkpoints cp; Samples samples; cp.inputs={eventAt(1)}; samples.fail=true;

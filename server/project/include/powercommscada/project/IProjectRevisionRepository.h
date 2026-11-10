@@ -21,7 +21,11 @@ struct DraftRuntimeModelSource
     std::optional<CalculationConfiguration> calculations;
 };
 
-// SQL-filtered source picker page; limit includes one lookahead row (<=101).
+// SQL-filtered source picker page. `limit` includes one lookahead row, so the
+// forwarding API page size (1..128) is requested from the repository as at most
+// MaximumDraftSourcePageRows (129). The HTTP layer must not pass a larger value.
+inline constexpr int MaximumDraftSourcePageSize = 128;
+inline constexpr int MaximumDraftSourcePageRows = MaximumDraftSourcePageSize + 1;
 struct DraftSourcePageRequest
 {
     QString afterPointId, search, nodeId;

@@ -2,6 +2,7 @@
 #include "powercommscada/project/ScreenScenePackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
+#include "powercommscada/project/HistorySelection.h"
 #include "powercommscada/project/ProjectRevisionPackageCodec.h"
 #include "powercommscada/equipment/EquipmentDirectory.h"
 #include <QFile>
@@ -169,6 +170,97 @@ class ScreenSceneTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void historySelectionDeduplicatesAndChecksCapacity() {
+        QVector<project::LogicalPoint> points;
+        points.reserve(60000);
+        for (int i = 0; i < 60000; ++i) {
+            project::LogicalPoint point;
+            point.projectId = "project-1"; point.revisionId = "revision-1";
+            point.pointId = QStringLiteral("p-%1").arg(i, 5, 10, QChar('0'));
+            point.type = i == 0 ? project::LogicalPointType::Analog : project::LogicalPointType::SinglePoint;
+            points.append(std::move(point));
+        }
+        auto input = scene();
+        auto symbol = input["elements"].toArray()[0].toObject();
+        auto ref = binding(); ref["pointId"] = points[0].pointId;
+        symbol["binding"] = ref; input["elements"] = QJsonArray{symbol};
+        QVector<screens::ScreenSceneRecord> scenes{{"project-1", "revision-1", "main", 1, encode(input)}};
+        QMap<QString, history::HistoryRecordPolicy> manual;
+        for (int i = 0; i < 3000; ++i) manual.insert(points[i].pointId, {});
+        manual[points[0].pointId].periodicMillis = 30000;
+        QMap<QString, project::SelectedHistoryPoint> selected;
+        QString error;
+        QVERIFY2(project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected, &error), qPrintable(error));
+        QCOMPARE(selected.size(), 3000);
+        QVERIFY(selected[points[0].pointId].manuallySelected);
+        QCOMPARE(selected[points[0].pointId].screenIds, (QStringList{"main"}));
+        QCOMPARE(selected[points[0].pointId].policy.periodicMillis, std::optional<quint64>(30000));
+        manual.remove(points[0].pointId);
+        QVERIFY(project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
+        QCOMPARE(selected.size(), 2999);
+        QVERIFY(!selected.contains(points[0].pointId));
+        QMap<QString, history::HistoryRecordPolicy> expanded;
+        QVERIFY(project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"main"}, manual, &expanded));
+        QCOMPARE(expanded.size(), 3000);
+        QVERIFY(!expanded[points[0].pointId].onValueChange);
+        QCOMPARE(expanded[points[0].pointId].periodicMillis, std::optional<quint64>(60000));
+        QVERIFY(!project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"missing"}, manual, &expanded));
+        QCOMPARE(expanded.size(), 3000);
+        QVERIFY(project::resolveHistorySelection(u"project-1", u"revision-1", points, {}, expanded, &selected));
+        QCOMPARE(selected.size(), 3000);
+        QVERIFY(selected.contains(points[0].pointId));
+        expanded[points[0].pointId].periodicMillis = 120000;
+        QMap<QString, history::HistoryRecordPolicy> repeated;
+        QVERIFY(project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"main", "main"}, expanded, &repeated));
+        QCOMPARE(repeated[points[0].pointId].periodicMillis, std::optional<quint64>(120000));
+        manual.insert(points[0].pointId, {});
+        for (int i = 3000; i < 10000; ++i) manual.insert(points[i].pointId, {});
+        QVERIFY(project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
+        QCOMPARE(selected.size(), 10000);
+        auto fullWithoutScreen = manual;
+        fullWithoutScreen.remove(points[0].pointId);
+        fullWithoutScreen.insert(points[10000].pointId, {});
+        auto untouched = fullWithoutScreen;
+        QVERIFY(!project::addScreenHistoryPoints(u"project-1", u"revision-1", points, scenes, {"main"}, fullWithoutScreen, &untouched));
+        QCOMPARE(untouched.size(), 10000);
+        QVERIFY(!untouched.contains(points[0].pointId));
+        manual.insert(points[10000].pointId, {});
+        QVERIFY(!project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
+        QCOMPARE(selected.size(), 10000);
+        manual.remove(points[10000].pointId);
+        manual[points[1].pointId].floatDeadband = 1.0;
+        QVERIFY(!project::resolveHistorySelection(u"project-1", u"revision-1", points, scenes, manual, &selected));
+        QCOMPARE(selected.size(), 10000);
+    }
+    void screenPointUsageCollectsAllScreensAtomically() {
+        auto first = scene();
+        auto symbol = element("scWithdrawableBreaker");
+        symbol["binding"] = binding();
+        auto secondary = binding(); secondary["pointId"] = "point-2";
+        symbol["statusBindings"] = QJsonObject{{"alarm", secondary}};
+        first["elements"] = QJsonArray{symbol};
+        auto second = scene(); second["screenId"] = "detail";
+        QVector<screens::ScreenSceneRecord> records{
+            {"project-1", "revision-1", "main", 1, encode(first)},
+            {"project-1", "revision-1", "detail", 1, encode(second)}};
+        QMap<QString, QStringList> usage;
+        QString error;
+        QVERIFY2(screens::screenPointUsage(records, u"project-1", u"revision-1", &usage, &error), qPrintable(error));
+        QCOMPARE(usage.value("point-1"), (QStringList{"detail", "main"}));
+        QCOMPARE(usage.value("point-2"), (QStringList{"main"}));
+        QCOMPARE(usage.size(), 2);
+
+        const auto prior = usage;
+        records[1].revisionId = "revision-2";
+        QVERIFY(!screens::screenPointUsage(records, u"project-1", u"revision-1", &usage));
+        QCOMPARE(usage, prior);
+        records[1] = records[0];
+        QVERIFY(!screens::screenPointUsage(records, u"project-1", u"revision-1", &usage));
+        QCOMPARE(usage, prior);
+        records[1].screenId = "broken"; records[1].sceneJson = "{}";
+        QVERIFY(!screens::screenPointUsage(records, u"project-1", u"revision-1", &usage));
+        QCOMPARE(usage, prior);
+    }
     void collectorSampleAndOperationBackup();
     void supportsAllBuiltInSymbolsAndTypedBindings();
     void additionalElectricalSymbolsRoundTrip_data();

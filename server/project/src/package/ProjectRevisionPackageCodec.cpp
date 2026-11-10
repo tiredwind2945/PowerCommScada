@@ -65,7 +65,7 @@ bool ProjectRevisionPackageCodec::decode(
 {
     if (!revision)
         return fail(QStringLiteral("工程修订解码输出不能为空"), error);
-    if (payload.isEmpty() || payload.size() > 12 * 1024 * 1024)
+    if (payload.isEmpty() || payload.size() > MaximumForwardRuntimeModelRecordBytes)
         return fail(QStringLiteral("工程修订包记录超限"), error);
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(

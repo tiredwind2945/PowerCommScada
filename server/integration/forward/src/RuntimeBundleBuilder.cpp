@@ -60,7 +60,8 @@ FrameworkAppRuntimeModelBuilder::validatedBundlePlan(const PowerComm::ForwardWir
 }
 std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBuilder::buildRealtimeBundle(
     const RuntimeModelSource &source, QStringView revisionId, quint64 sourceRowVersion,
-    QStringView nodeId, const PowerComm::ForwardWire::RuntimePartitionPlan *previous, QString *error) const
+    QStringView nodeId, const PowerComm::ForwardWire::RuntimePartitionPlan *previous, QString *error,
+    qsizetype pointsPerPartition) const
 {
     using namespace PowerComm::ForwardWire;
     const auto fail = [&](const char *code) -> std::optional<RuntimeBundle> {
@@ -103,11 +104,12 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
         inputs.append({point.pointId, point.inputs[0].bindingId, point.inputs[0].channelId});
     }
     const auto plan = buildRuntimePartitionPlan(source.projectId, revisionId.toString(), nodeId.toString(),
-                                               sourceRowVersion, std::move(inputs), previous, error);
+                                               sourceRowVersion, std::move(inputs), previous, error, pointsPerPartition);
     if (!plan) return std::nullopt;
     RuntimeBundle bundle;
     bundle.manifest = {plan->projectId, plan->revisionId, plan->nodeId, plan->sourceRowVersion,
                        runtimePartitionPlanDigest(*plan), {}, {}};
+    bundle.manifest.schemaVersion = plan->schemaVersion;
     for (const auto &partition : plan->partitions) {
         bundle.manifest.partitions.append({partition.partitionId, partition.channelId, partition.points.size()});
         for (qsizetype start = 0; start < partition.points.size(); start += RuntimePartitionLimits::ModelBlockPoints) {

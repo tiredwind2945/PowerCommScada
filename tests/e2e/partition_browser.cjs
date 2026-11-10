@@ -9,7 +9,7 @@ async function exit(p){if(!p||p.exitCode!==null)return;await Promise.race([new P
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const n=s.address().port;await new Promise(r=>s.close(r));return n;}
 (async()=>{
  assert.ok(process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith('powercommscada_loop_'));assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION,'1');
- const directory=path.resolve('.build/partition-browser-20261103/e2e');fs.mkdirSync(directory,{recursive:true});
+ const directory=path.resolve(process.env.POWERCOMMSCADA_PARTITION_BROWSER_EVIDENCE||'.build/partition-browser-20261103/e2e');fs.mkdirSync(directory,{recursive:true});
  let fixture,info,browser,page,receiver,fixtureErrors='';const sockets=new Set(),evidence={complete:false};
  const save=()=>fs.writeFileSync(path.join(directory,'result.json'),JSON.stringify(evidence,null,2));
  const proxy=tls.createServer(s=>{if(!info)return s.destroy();const u=net.connect(info.httpPort,'127.0.0.1');for(const x of [s,u]){sockets.add(x);x.on('error',()=>{s.destroy();u.destroy();});x.on('close',()=>sockets.delete(x));}s.pipe(u).pipe(s);});proxy.on('tlsClientError',()=>{});await new Promise(r=>proxy.listen(0,'127.0.0.1',r));const origin=`https://127.0.0.1:${proxy.address().port}`;
@@ -26,11 +26,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const projectId='default-project',revisionId='partition-browser-draft';
   const seeded=await control('partition-seed');assert.equal(seeded.seeded,true);console.log('PASS seeded 100000-point draft without artifacts');await control('forward-start');await delay(2000);
   await page.goto(origin+'/engineering');
-  await until(async()=>{const button=page.locator('#publication-flow-prepare');await page.locator('#engineering-nav-publication').click().catch(()=>{});return await button.isVisible()&&await button.isEnabled();},'draft publication entry',60000);
+  await until(async()=>{const button=page.locator('#engineering-open-publication');await page.locator('#engineering-nav-publication').click().catch(()=>{});return await button.isVisible()&&await button.isEnabled();},'draft publication entry',60000);
   let dispatches=0,creates=0,prepares=0;
   page.on('request',r=>{if(r.method()!=='POST')return;const u=new URL(r.url());if(u.pathname==='/api/v1/draft-artifacts')prepares++;if(u.pathname==='/api/v1/publication-batches')creates++;});
   await page.route('**/api/v1/publication-batches/dispatch',async route=>{dispatches++;const response=await route.fetch({timeout:120000});evidence.dispatchStatus=response.status();evidence.dispatchResponse=await response.json();save();if(response.status()!==202&&!(response.status()===503&&evidence.dispatchResponse.code==='SCOPE_RESULT_UNKNOWN'))evidence.unexpectedDispatch=true;await route.abort('failed');});
-  const began=Date.now();console.log('PASS publication entry ready');await page.locator('#publication-flow-prepare').click();
+  const began=Date.now();console.log('PASS publication entry ready');await page.locator('#engineering-open-publication').click();
   await until(async()=>{if(dispatches===1)return true;const msg=await page.locator('#partition-publication-message').innerText().catch(()=> '');if(/无权|无法|失败|不能|未启用|无效|未完成/.test(msg))throw Error(msg);return false;},'browser dispatch',180000);
   await until(()=>evidence.dispatchStatus,'dispatch reply observed',120000);assert.ok(!evidence.unexpectedDispatch);
   await page.reload();await until(async()=>{await page.locator('#engineering-nav-publication').click().catch(()=>{});return await page.locator('#partition-publication-status').getAttribute('data-ready').catch(()=>null)==='true';},'all 80 partitions ready',180000);

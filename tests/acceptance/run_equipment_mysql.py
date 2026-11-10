@@ -61,7 +61,7 @@ def run(args):
         if commit_scale:
             env["QTEST_FUNCTION_TIMEOUT"] = "1200000"
         subprocess.run([str(binary), *getattr(args, "test_functions", [])], env=env, check=True,
-                       timeout=1800 if commit_scale else 1800 if target == "reports" and os.environ.get("POWERCOMMSCADA_REPORT_SCALE")=="1" else 900 if target == "runtime_bundle" else 600 if target == "engineering" else 120)
+                       timeout=1800 if commit_scale else 1800 if target == "reports" and (os.environ.get("POWERCOMMSCADA_REPORT_SCALE")=="1" or os.environ.get("POWERCOMMSCADA_SOE_SCALE")=="1") else 900 if target == "runtime_bundle" else 600 if target == "engineering" else 120)
     finally:
         if server is not None and server.poll() is None:
             if client is not None:

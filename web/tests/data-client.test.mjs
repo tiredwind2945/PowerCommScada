@@ -91,6 +91,14 @@ test('precise graphic point lookup does not accept a fuzzy result or cursor', as
   assert.match(requested, /exactPointId=point/);assert.doesNotMatch(requested, /[?&]q=|afterPointId=|channelKey=/);
   await assert.rejects(client.points({projectId: 'project', exactPointId: 'other'}), /精确/);
 });
+test('source ordered point pages accept provenance order and reject repeated cursor', async () => {
+  const body={schemaVersion:1,projectId:'project',purpose:'realtime',activeRevisionId:'revision',points:[{...metadata,pointId:'z'},{...metadata,pointId:'a'}],nextAfterPointId:'a'};
+  const client=createDataClient({projectId:'project',purpose:'realtime'},async()=>response(body));
+  const result=await client.points({projectId:'project',order:'source',limit:2});
+  assert.deepEqual(result.points.map(p=>p.pointId),['z','a']);
+  await assert.rejects(client.points({projectId:'project',limit:2}),/范围/);
+  await assert.rejects(client.points({projectId:'project',order:'source',afterPointId:'z',expectedActiveRevisionId:'revision',limit:2}),/范围/);
+});
 test('history rejects a cursor that does not advance and samples outside the fixed window', async () => {
   const range = {from: {seconds: '0', nanos: 0}, through: {seconds: '2', nanos: 0}};
   const after = {seconds: '1', nanos: 2, nodeId: 'node', instanceId: 'instance', streamId: 'stream', sessionEpoch: '1', sequence: '2'};

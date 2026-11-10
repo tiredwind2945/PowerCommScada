@@ -46,6 +46,8 @@ QJsonObject partitionHistoryInventory(const persistence::mysql::MySqlProbeConfig
             QSqlQuery q(db);
             bool ok=q.exec("SELECT COUNT(*),COUNT(DISTINCT point_id) FROM history_samples")&&q.next();
             if(ok){result["rows"]=q.value(0).toInt();result["points"]=q.value(1).toInt();}q.finish();
+            ok=ok&&q.exec("SELECT COUNT(*),COUNT(DISTINCT point_id) FROM history_event_samples")&&q.next();
+            if(ok){result["eventRows"]=q.value(0).toInt();result["eventPoints"]=q.value(1).toInt();}q.finish();
             ok=ok&&q.exec("SELECT COUNT(*),SUM(history_policy IS NOT NULL) FROM logical_points WHERE revision_id='partition-history-draft'")&&q.next();
             if(ok){result["draftPoints"]=q.value(0).toInt();result["policies"]=q.value(1).toInt();}q.finish();
             if(ok&&verify){
@@ -59,7 +61,7 @@ QJsonObject partitionHistoryInventory(const persistence::mysql::MySqlProbeConfig
                         ||sample.identity.configRevision!="partition-history-draft"||(index>=80&&sample.point.sourceTime)
                         ||sample.point.quality.validity!=realtime::Validity::Good
                         ||sample.point.quality.freshness!=realtime::Freshness::Fresh) {++invalid;continue;}
-                    if(index<(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1?59920:99920)){const auto *value=std::get_if<bool>(&sample.point.value);if(!value||*value!=(index%2!=0))++invalid;}
+                    if(index<((qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_CENTRAL_HISTORY_60")==1)?59920:99920)){const auto *value=std::get_if<bool>(&sample.point.value);if(!value||*value!=(index%2!=0))++invalid;}
                     else {const auto *value=std::get_if<double>(&sample.point.value);if(!value||(*value!=11.0+index%80&&*value!=13.0+index%80))++invalid;}
                 }
                 result["checked"]=checked;result["invalid"]=invalid;

@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {channelTreeObservation} from '../features/data/channel-tree-model.mjs';
+
+const row={channelId:'channel',state:'running',receivedPoints:'123',lastReceiveTime:'2026-11-10T10:00:00Z'};
+const runtime={started:100,result:{nodes:[{nodeId:'node',outputs:[{destinationId:'out',channelId:'output'}],observation:{status:'current',validForMillis:6000,runtimeStatistics:[row,{channelId:'output',state:'running',failedRequests:'0',submittedRequests:'8',lastSubmitTime:null,udp:null}]}}]}};
+const inputs={channels:[{id:'channel',nodeId:'node',enabled:true,settings:{remoteAddress:'192.0.2.1',port:2404,commonAddress:1}}]};
+test('采集节点只使用同节点的有效观测，过期后不再显示运行中',()=>{
+  const current=channelTreeObservation({nodeId:'node',channelId:'channel',runtime,inputs,now:1000});
+  assert.equal(current.label,'运行中');assert.match(current.details.join(' '),/192.0.2.1:2404/);assert.match(current.details.join(' '),/累计接收 123/);
+  const stale=channelTreeObservation({nodeId:'node',channelId:'channel',runtime,inputs,now:7000});
+  assert.equal(stale.label,'待核验');assert.match(stale.details.join(' '),/上次观测/);
+  assert.equal(channelTreeObservation({nodeId:'other',channelId:'channel',runtime,inputs,now:1000}).label,'待核验');
+  const unavailable=structuredClone(runtime);unavailable.result.nodes[0].observation.runtimeStatistics[0].state='unavailable';
+  assert.equal(channelTreeObservation({nodeId:'node',channelId:'channel',runtime:unavailable,inputs,now:1000}).tone,'unknown');
+  assert.equal(channelTreeObservation({nodeId:'node',channelId:'channel',runtime,inputs:{channels:[{...inputs.channels[0],enabled:false}]},now:1000}).label,'已停用');
+});
+test('转发状态与目标对应，失败和提交统计不声称对端接收',()=>{
+  const destination={destinationId:'out',enabled:true,protocol:'iec104Server',iec104Server:{listenAddress:'127.0.0.1',port:2404,commonAddress:1}};
+  const result=channelTreeObservation({nodeId:'node',destination,runtime,now:1000});
+  assert.equal(result.label,'运行中');assert.match(result.details.join(' '),/监听 127.0.0.1:2404/);assert.match(result.details.join(' '),/不代表上级已收到/);
+  const blocked=structuredClone(runtime);blocked.result.nodes[0].observation.runtimeStatistics[1].failedRequests='1';blocked.result.nodes[0].observation.runtimeStatistics[1].submittedRequests='0';
+  assert.equal(channelTreeObservation({nodeId:'node',destination,runtime:blocked,now:1000}).label,'输出受阻');
+});

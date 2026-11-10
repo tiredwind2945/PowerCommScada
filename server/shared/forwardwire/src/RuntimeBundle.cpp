@@ -47,6 +47,7 @@ bool validateRuntimeBundleManifest(const RuntimeBundleManifest &manifest, QStrin
 {
     if (!id(manifest.projectId) || !id(manifest.revisionId) || !id(manifest.nodeId)
         || manifest.nodeId == u"unassigned" || !manifest.sourceRowVersion || !hash(manifest.planSha256)
+        || (manifest.schemaVersion != 1 && manifest.schemaVersion != 2)
         || manifest.partitions.isEmpty() || manifest.partitions.size() > RuntimePartitionLimits::Partitions
         || manifest.blocks.isEmpty() || manifest.blocks.size() > RuntimeBundleLimits::Blocks)
         return fail(u"RUNTIME_BUNDLE_MANIFEST_INVALID", error);
@@ -56,7 +57,7 @@ bool validateRuntimeBundleManifest(const RuntimeBundleManifest &manifest, QStrin
     QString last;
     for (const auto &partition : manifest.partitions) {
         if (!id(partition.partitionId) || partition.partitionId <= last || !id(partition.channelId)
-            || partition.pointCount < 0 || partition.pointCount > RuntimePartitionLimits::PointsPerPartition)
+            || partition.pointCount < 0 || partition.pointCount > (manifest.schemaVersion == 2 ? RuntimePartitionLimits::ExtendedPointsPerPartition : RuntimePartitionLimits::PointsPerPartition))
             return fail(u"RUNTIME_BUNDLE_PARTITION_INVALID", error);
         last = partition.partitionId;
         expected.insert(partition.partitionId, partition.pointCount);
@@ -93,7 +94,7 @@ QByteArray encodeRuntimeBundleManifest(const RuntimeBundleManifest &manifest)
     for (const auto &block : manifest.blocks)
         blocks.append(QJsonObject{{"partitionId", block.partitionId}, {"sha256", QString::fromLatin1(block.sha256)},
                                  {"byteCount", int(block.byteCount)}, {"pointCount", int(block.pointCount)}});
-    auto bytes = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"mode", "realtimeOnly"},
+    auto bytes = QJsonDocument(QJsonObject{{"schemaVersion", manifest.schemaVersion}, {"mode", "realtimeOnly"},
         {"projectId", manifest.projectId}, {"revisionId", manifest.revisionId}, {"nodeId", manifest.nodeId},
         {"sourceRowVersion", QString::number(manifest.sourceRowVersion)},
         {"planSha256", QString::fromLatin1(manifest.planSha256)},
@@ -111,10 +112,11 @@ std::optional<RuntimeBundleManifest> decodeRuntimeBundleManifest(QByteArrayView 
     const auto document = QJsonDocument::fromJson(bytes.toByteArray());
     const auto object = document.object();
     if (!document.isObject() || !keys(object, {"schemaVersion", "mode", "projectId", "revisionId", "nodeId",
-        "sourceRowVersion", "planSha256", "partitions", "blocks"}) || object["schemaVersion"] != QJsonValue(1)
+        "sourceRowVersion", "planSha256", "partitions", "blocks"}) || (object["schemaVersion"] != QJsonValue(1) && object["schemaVersion"] != QJsonValue(2))
         || object["mode"] != QJsonValue("realtimeOnly") || !object["partitions"].isArray() || !object["blocks"].isArray())
         return invalid();
     RuntimeBundleManifest manifest;
+    manifest.schemaVersion = object["schemaVersion"].toInt();
     manifest.projectId = object["projectId"].toString();
     manifest.revisionId = object["revisionId"].toString();
     manifest.nodeId = object["nodeId"].toString();
@@ -127,7 +129,7 @@ std::optional<RuntimeBundleManifest> decodeRuntimeBundleManifest(QByteArrayView 
     for (const auto &value : partitions) {
         const auto p = value.toObject();
         if (!value.isObject() || !keys(p, {"partitionId", "channelId", "pointCount"})
-            || !number(p["pointCount"], RuntimePartitionLimits::PointsPerPartition)) return invalid();
+            || !number(p["pointCount"], manifest.schemaVersion == 2 ? RuntimePartitionLimits::ExtendedPointsPerPartition : RuntimePartitionLimits::PointsPerPartition)) return invalid();
         manifest.partitions.append({p["partitionId"].toString(), p["channelId"].toString(), p["pointCount"].toInt()});
     }
     for (const auto &value : blocks) {

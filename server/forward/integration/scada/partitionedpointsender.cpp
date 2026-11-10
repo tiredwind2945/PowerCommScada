@@ -12,8 +12,9 @@ using namespace PowerComm::ForwardWire;
 namespace {
 bool failWith(QString *error, const char *value) { if (error) *error = QString::fromLatin1(value); return false; }
 QByteArray sha(QByteArrayView data) { return QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(); }
-bool needsAck(PartitionDataKind kind) { return kind == PartitionDataKind::SnapshotEnd || kind == PartitionDataKind::Delta
-    || kind == PartitionDataKind::SyncBarrier || kind == PartitionDataKind::Resync; }
+bool needsAck(PartitionDataKind kind, bool compact) { return kind == PartitionDataKind::SnapshotEnd || kind == PartitionDataKind::Delta
+    || kind == PartitionDataKind::SyncBarrier || kind == PartitionDataKind::Resync
+    || (compact && (kind == PartitionDataKind::SnapshotBegin || kind == PartitionDataKind::SnapshotChunk || kind == PartitionDataKind::SnapshotCursor)); }
 bool sameAck(const PartitionDataFrame &a, const PartitionDataFrame &b) {
     return a.identity == b.identity && a.kind == b.kind && a.sequence == b.sequence
         && a.receiptSha256 == b.receiptSha256 && a.streamId == b.streamId && a.snapshotId == b.snapshotId;
@@ -36,13 +37,13 @@ void PartitionedPointSender::clear()
 bool PartitionedPointSender::begin(const RuntimePartitionPlan &plan, QString instance, quint64 epoch,
     const QHash<QString, PowerComm::App::PointBinding> &bindings, quint64 sequence,
     const QHash<QString, PowerComm::App::PointStoreEvent> &latest, PartitionedJournalBudget journalBudget,
-    PartitionSenderBudget budget, QString *error)
+    PartitionSenderBudget budget, QString *error, bool compactSnapshots)
 {
     if (m_active || !m_entries.isEmpty() || !m_tickets.isEmpty() || !budget.valid() || !epoch)
         return failWith(error, "SENDER_INPUT");
     const auto encoded = encodeRuntimePartitionPlan(plan);
     if (encoded.isEmpty()) return failWith(error, "SENDER_PLAN");
-    if (!m_journal.begin(plan, instance, bindings, sequence, latest, journalBudget, error)) return false;
+    if (!m_journal.begin(plan, instance, bindings, sequence, latest, journalBudget, error, compactSnapshots)) return false;
     m_plan = plan; m_instance = std::move(instance); m_sessionEpoch = epoch; m_budget = budget;
     m_planDigest = sha(encoded);
     // Base64 expansion, identity fields, JSON and the four-byte prefix must all
@@ -165,7 +166,8 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
         if (m_nextTicket == std::numeric_limits<quint64>::max()) { m_active = false; return std::nullopt; }
         e.ticket = m_nextTicket++; e.wireBytes = charge; m_wireBytes += charge; m_tickets.insert(e.ticket,e.id);
         e.sentKind = frame.kind; e.sentSequence = frame.sequence; e.transportDone = false; e.ackDone = false;
-        if (frame.kind == PartitionDataKind::SnapshotEnd || frame.kind == PartitionDataKind::Delta) e.receipt = sha(frame.payload);
+        if (frame.kind == PartitionDataKind::SnapshotEnd || frame.kind == PartitionDataKind::Delta
+            || (m_plan.schemaVersion == 2 && (frame.kind == PartitionDataKind::SnapshotBegin || frame.kind == PartitionDataKind::SnapshotChunk || frame.kind == PartitionDataKind::SnapshotCursor))) e.receipt = sha(frame.payload);
         else if (frame.kind == PartitionDataKind::SyncBarrier) e.receipt = sha(bytes);
         else e.receipt.clear();
         if (e.phase != Phase::SendingSnapshot) e.deadline = now + m_budget.timeoutMs;
@@ -177,7 +179,7 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
 }
 void PartitionedPointSender::finish(Entry &e, qint64 now)
 {
-    if (!e.ticket || !e.transportDone || (needsAck(e.sentKind) && !e.ackDone)) return;
+    if (!e.ticket || !e.transportDone || (needsAck(e.sentKind,m_plan.schemaVersion == 2) && !e.ackDone)) return;
     m_wireBytes -= e.wireBytes; m_tickets.remove(e.ticket); e.ticket = 0; e.wireBytes = 0;
     if (e.phase == Phase::Resync) return;
     if (e.sentKind == PartitionDataKind::SnapshotEnd) {
@@ -192,13 +194,15 @@ void PartitionedPointSender::finish(Entry &e, qint64 now)
         e.phase = Phase::Live; e.deadline = 0;
     } else if (e.phase == Phase::SendingSnapshot) {
         ++e.snapshotIndex;
+        if (m_plan.schemaVersion == 2) e.deadline = now + m_budget.timeoutMs;
     }
     Q_UNUSED(now);
 }
 bool PartitionedPointSender::completed(quint64 ticket, bool sent, qint64 now)
 {
     const auto id = m_tickets.value(ticket); auto it = m_entries.find(id);
-    if (!m_active || now < 0 || it == m_entries.end() || it->ticket != ticket || it->transportDone) return false;
+    if (!m_active || now < 0 || now > std::numeric_limits<qint64>::max() - m_budget.timeoutMs
+        || it == m_entries.end() || it->ticket != ticket || it->transportDone) return false;
     auto &e = *it; e.transportDone = true;
     if (!sent) { m_wireBytes -= e.wireBytes; m_tickets.remove(ticket); e.ticket = 0; e.wireBytes = 0; fail(e); return true; }
     if (e.phase == Phase::Resync && e.sentKind != PartitionDataKind::Resync) {
@@ -209,7 +213,8 @@ bool PartitionedPointSender::completed(quint64 ticket, bool sent, qint64 now)
 bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now,
     const QHash<QString, PowerComm::App::PointStoreEvent> &latest, QString *error)
 {
-    if (!m_active || now < 0 || encodePartitionDataFrame(frame).isEmpty()) return false;
+    if (!m_active || now < 0 || now > std::numeric_limits<qint64>::max() - m_budget.timeoutMs
+        || encodePartitionDataFrame(frame).isEmpty()) return false;
     auto it = m_entries.find(frame.identity.partitionId); if (it == m_entries.end()) return false;
     auto &e = *it; auto expected = identity(e);
     if(frame.kind==PartitionDataKind::SnapshotAck && frame.identity.incarnation>1)
@@ -228,10 +233,10 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
         if (e.ticket) { m_wireBytes -= e.wireBytes; m_tickets.remove(e.ticket); e.ticket = 0; e.wireBytes = 0; }
         if (!m_journal.restartPartition(e.id,e.incarnation,latest,error)) return false;
         ++e.incarnation; e.lastResyncAckIncarnation = e.incarnation;
-        e.lastSnapshotAck.reset(); e.lastDeltaAck.reset(); e.lastBarrierAck.reset();
+        e.lastSnapshotAck.reset(); e.lastProgressAck.reset(); e.lastDeltaAck.reset(); e.lastBarrierAck.reset();
         e.phase = Phase::Snapshot; e.deadline = 0; e.snapshot = {}; return true;
     }
-    if (frame.kind != PartitionDataKind::SnapshotAck && frame.kind != PartitionDataKind::DeltaAck
+    if (frame.kind != PartitionDataKind::SnapshotAck && frame.kind != PartitionDataKind::SnapshotProgressAck && frame.kind != PartitionDataKind::DeltaAck
         && frame.kind != PartitionDataKind::SyncBarrierAck) return false;
     // A delayed receipt from an earlier incarnation is authenticated but may
     // never advance the new stream. It is safe to ignore.
@@ -240,10 +245,13 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
     if (!(frame.identity == expected)) return false;
     if (e.phase == Phase::Resync) return true;
     const auto &previous = frame.kind == PartitionDataKind::SnapshotAck ? e.lastSnapshotAck
+        : frame.kind == PartitionDataKind::SnapshotProgressAck ? e.lastProgressAck
         : frame.kind == PartitionDataKind::DeltaAck ? e.lastDeltaAck : e.lastBarrierAck;
     if (previous && sameAck(*previous,frame)) return true;
     if (frame.kind == PartitionDataKind::DeltaAck && frame.sequence < e.sequence) return true;
     const bool matches = (e.sentKind == PartitionDataKind::SnapshotEnd && frame.kind == PartitionDataKind::SnapshotAck)
+        || (m_plan.schemaVersion == 2 && frame.kind == PartitionDataKind::SnapshotProgressAck
+            && (e.sentKind == PartitionDataKind::SnapshotBegin || e.sentKind == PartitionDataKind::SnapshotChunk || e.sentKind == PartitionDataKind::SnapshotCursor))
         || (e.sentKind == PartitionDataKind::Delta && frame.kind == PartitionDataKind::DeltaAck)
         || (e.sentKind == PartitionDataKind::SyncBarrier && frame.kind == PartitionDataKind::SyncBarrierAck
             && frame.streamId == e.streamId && frame.snapshotId == e.snapshotId);
@@ -251,6 +259,7 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
         fail(e); return true;
     }
     if (frame.kind == PartitionDataKind::SnapshotAck) e.lastSnapshotAck=frame;
+    else if (frame.kind == PartitionDataKind::SnapshotProgressAck) e.lastProgressAck=frame;
     else if (frame.kind == PartitionDataKind::DeltaAck) e.lastDeltaAck=frame;
     else e.lastBarrierAck=frame;
     e.ackDone = true; finish(e, now); return true;

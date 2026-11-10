@@ -8,6 +8,8 @@
 
 共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。点页可选 `pointKind=signal|measurement|other`：按目录元数据分别匹配单点及双点、模拟量、其余类型；缺省为全部。筛选作用于授权范围，且在分页之前执行；更改筛选条件应从首页重新查询。游标基于稳定键，名称不作为身份。
 
+实时点页的 `order=source` 可使用 `destinationId` 筛选同一已发布转发目标的关联点；不得与 `channelKey` 或 `exactPointId` 混用。筛选覆盖逐点映射和 IEC 104 区间映射，包含停用配置，按逻辑点去重后再按来源顺序分页。接口要求同一个工程级角色绑定同时具备 `forwarding.read`、`point.read` 和运行或工程入口权限，并在响应前复验；每个返回点仍单独执行运行目录授权。游标翻页须提供 `expectedActiveRevisionId`。映射只表示配置关系，不能证明点值已发送或远端收到。
+
 设备运行新增仅用于工程目录的 `purpose=equipment`，按当前安全图的实际已发布设备逐一筛选；同条绑定须同时允许 `equipment.read` 和 `workspace.ops.enter`，无需拥有任何点。通道/点目录拒绝该 purpose，设备配置仍走工程级 v1。设备范围与点主归属读取见设备 v2 契约。
 
 工程响应：`{schemaVersion:1,purpose,projects:[{projectId,name,status,activeRevisionId}],nextAfterProjectId}`。只列至少有一个当前授权的目的点位的工程；实时按 `point.read`，历史按 `history.read`，不额外要求编辑权限或工程范围 `project.read`。无可见点的工程不泄漏名称或计数。

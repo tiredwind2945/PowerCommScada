@@ -52,6 +52,7 @@ class TestRealtimePartition : public QObject
     Q_OBJECT
 private slots:
     void pageViewsReadOnlyRequestedPoints();
+    void supportsLargePartitionAndPartialLastPage();
     void sparseBatchesCopyOnlyTouchedPages();
     void crossPageFailureAndSourceGenerationAreAtomic();
     void retainedVersionsHaveCapacityAndCanAlwaysBecomeStale();
@@ -83,6 +84,34 @@ PointPartitionUpdate denseUpdate(const PointPartitionSnapshot &base, int i, quin
     auto p = base.points.value(denseId(i)); p.value = value; return {sequence, p};
 }
 }
+void TestRealtimePartition::supportsLargePartitionAndPartialLastPage() {
+    PointPartitionStore store;
+    auto base = denseSnapshot(100000);
+    base.sourceGenerations.clear();
+    for (auto it=base.points.begin(); it!=base.points.end(); ++it) {
+        it->bindingId=QStringLiteral("binding-")+it.key();
+        base.sourceGenerations.insert(it->bindingId, it->sourceGeneration);
+    }
+    QByteArray checkpoint;QString error;
+    QVERIFY2(PointPartitionCheckpointCodec::encode(base,&checkpoint,&error),qPrintable(error));
+    PointPartitionSnapshot recovered;QVERIFY2(PointPartitionCheckpointCodec::decode(checkpoint,&recovered,&error),qPrintable(error));
+    QCOMPARE(recovered.points.size(),100000);QCOMPARE(recovered.sourceGenerations.size(),100000);
+    QCOMPARE(recovered.availability,PartitionAvailability::Stale);
+    PointPartitionStore restored;QVERIFY2(restored.restoreStale(std::move(recovered),&error),qPrintable(error));
+    QCOMPARE(restored.readView().pointCount(),100000);
+    QVERIFY(store.installSnapshot(base));
+    const auto before = store.readView();
+    QCOMPARE(before.pointCount(), 100000);
+    QCOMPARE(std::get<qint64>(before.point(denseId(99999))->value), qint64(99999));
+    PointPartitionBatch update{base.identity, base.sessionEpoch, {
+        denseUpdate(base, 0, 42, 200000), denseUpdate(base, 99999, 43, 299999)}};
+    QVERIFY(store.applyUpdates(update));
+    QCOMPARE(std::get<qint64>(store.readView().point(denseId(99999))->value), qint64(299999));
+    QCOMPARE(std::get<qint64>(before.point(denseId(99999))->value), qint64(99999));
+    QCOMPARE(store.metrics().lastCopiedPages, quint64(2));
+    auto tooLarge = denseSnapshot(100001);
+    QVERIFY(!store.installSnapshot(std::move(tooLarge)));
+}
 void TestRealtimePartition::pageViewsReadOnlyRequestedPoints() {
     PointPartitionStore store;
     QVERIFY(!store.readView());
@@ -103,7 +132,7 @@ void TestRealtimePartition::pageViewsReadOnlyRequestedPoints() {
     QCOMPARE(std::get<qint64>(points[1].value), qint64(64));
     QVERIFY(!view.readPoints({denseId(0), QStringLiteral("missing")}, &points));
     QCOMPARE(points.size(), 3); // No partial output.
-    QVERIFY(!view.readPoints(QVector<QString>(4097, denseId(0)), &points));
+    QVERIFY(!view.readPoints(QVector<QString>(PointPartitionStore::MaximumPoints+1, denseId(0)), &points));
     QVERIFY(!view.point(QStringLiteral("missing")));
     QCOMPARE(store.metrics().materializations, quint64(0));
     const auto materialized = store.readSnapshot();

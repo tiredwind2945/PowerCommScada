@@ -20,6 +20,7 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     const auto &manifest = bundle.manifest;
     DecodedRuntimeBundle result;
     result.plan = {manifest.projectId, manifest.revisionId, manifest.nodeId, manifest.sourceRowVersion, {}};
+    result.plan.schemaVersion = manifest.schemaVersion;
     QHash<QString, qsizetype> partitions, ruleIndexes;
     for (const auto &partition : manifest.partitions) {
         partitions.insert(partition.partitionId, result.plan.partitions.size());

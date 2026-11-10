@@ -1,0 +1,1 @@
+ALTER TABLE project_revisions MODIFY forward_runtime_model LONGBLOB NULL

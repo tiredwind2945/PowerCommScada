@@ -21,6 +21,7 @@ struct State {
     project::RuntimeCatalogSnapshot snapshot;
     bool revokeDuringRead = false;
     bool partitioned = false;
+    QStringList sourceOrder;
     bool changePartitionPage = false;
     int pageReads = 0;
     bool changed = false;
@@ -82,6 +83,16 @@ public:
         if(m_state->revokeDuringRead)m_state->auth.bindings.clear();
         return R::success(result);
     }
+    persistence::DbResult<project::RuntimeCatalogSnapshot> sourcePage(QStringView,QStringView after,QStringView,QStringView,QStringView,QStringView) override {
+        QMutexLocker lock(&m_state->mutex);auto result=m_state->snapshot;result.points.clear();
+        const auto &ids=m_state->sourceOrder;int start=0;
+        if(!after.isEmpty()){start=ids.indexOf(after.toString())+1;if(!start)return persistence::DbResult<project::RuntimeCatalogSnapshot>::failure({persistence::DbErrorCode::Conflict,{},"SOURCE_ORDER_CURSOR_INVALID",false});}
+        for(int i=start;i<ids.size()&&i<start+2;++i)for(const auto &point:m_state->snapshot.points)if(point.pointId==ids[i])result.points.append(point);
+        if(start+result.points.size()<ids.size())result.nextAfterPointId=result.points.last().pointId;
+        if(m_state->changePartitionPage&&!after.isEmpty())++result.project.rowVersion;
+        if(m_state->revokeDuringRead)m_state->auth.bindings.clear();
+        return okay(result);
+    }
     persistence::DbResult<void> verifyBaseline(const project::Project &) override {
         if(m_state->revokeDependencyDuringVerify){QMutexLocker lock(&m_state->mutex);m_state->auth.bindings={grant("history.read",identity::ScopeType::Point,"point-2")};}
         return m_state->changed ? persistence::DbResult<void>::failure({persistence::DbErrorCode::Conflict, {}, {}, false})
@@ -128,6 +139,7 @@ class RuntimeCatalogHttpTest final : public QObject {
     Q_OBJECT
 private slots:
     void calculatedDirectoryRequiresOneDependencyGrantAndFinalRecheck();
+    void channelWitnessMustRemainAuthorized();
     void ancestorReadFiltersBeforePaginationAndFencesOldResponse();
     void equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory();
     void pointScopeProjectDiscoveryAndNoScopeUnion();
@@ -138,7 +150,53 @@ private slots:
     void changedBaselineAndRevocation();
     void malformedQueriesAndExplicitBudget();
     void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
+    void sourceOrderPaginatesAfterAuthorizationAndFilters();
+    void destinationFilterRequiresCurrentProjectForwardingPermission();
 };
+void RuntimeCatalogHttpTest::channelWitnessMustRemainAuthorized()
+{
+    auto state=initial();state->auth.bindings={grant("history.read",identity::ScopeType::Project,"project-1")};
+    identity::BoundedAuthenticationWorker auth([state](QString *){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const auto input=request(*state,"purpose=history&projectId=project-1");
+    auto answer=api.channels(input);answer.waitForFinished();QCOMPARE(answer.result().status,200);QCOMPARE(json(answer.result())["channels"].toArray().size(),1);
+    state->revokeDependencyDuringVerify=true;answer=api.channels(input);answer.waitForFinished();QCOMPARE(answer.result().status,403);QVERIFY(!answer.result().body.contains("channel:1"));
+    api.stop();auth.stop();
+}
+void RuntimeCatalogHttpTest::destinationFilterRequiresCurrentProjectForwardingPermission()
+{
+    auto state=initial();state->sourceOrder={"point-1","point-2","point-3"};
+    state->auth.bindings={grant("point.read",identity::ScopeType::Project,"project-1")};
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const QString query="purpose=realtime&projectId=project-1&order=source&destinationId=out-1&limit=1";
+    auto denied=api.points(request(*state,query));denied.waitForFinished();QCOMPARE(denied.result().status,403);
+    auto invalid=api.points(request(*state,"purpose=realtime&projectId=project-1&destinationId=out-1"));invalid.waitForFinished();QCOMPARE(invalid.result().status,400);
+    {QMutexLocker lock(&state->mutex);state->auth.bindings[0].permissions.insert("forwarding.read");state->auth.bindings[0].permissions.insert("workspace.ops.enter");}
+    auto allowed=api.points(request(*state,query));allowed.waitForFinished();QCOMPARE(allowed.result().status,200);
+    {QMutexLocker lock(&state->mutex);state->revokeDuringRead=true;}
+    auto revoked=api.points(request(*state,query));revoked.waitForFinished();QCOMPARE(revoked.result().status,403);
+    api.stop();auth.stop();
+}
+void RuntimeCatalogHttpTest::sourceOrderPaginatesAfterAuthorizationAndFilters()
+{
+    auto state=initial();state->sourceOrder={"point-3","point-1","point-2"};
+    state->snapshot.points[0].valueKind="single_point";state->snapshot.points[1].valueKind="analog";state->snapshot.points[2].valueKind="single_point";
+    state->auth.bindings={grant("point.read",identity::ScopeType::Project,"project-1")};
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    auto first=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&pointKind=signal&limit=1"));first.waitForFinished();
+    QCOMPARE(first.result().status,200);QCOMPARE(json(first.result())["points"].toArray()[0].toObject()["pointId"].toString(),QString("point-3"));
+    QCOMPARE(json(first.result())["nextAfterPointId"].toString(),QString("point-3"));
+    auto next=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&pointKind=signal&limit=1&afterPointId=point-3&expectedActiveRevisionId=revision-1"));next.waitForFinished();
+    QCOMPARE(next.result().status,200);QCOMPARE(json(next.result())["points"].toArray()[0].toObject()["pointId"].toString(),QString("point-1"));
+    QVERIFY(json(next.result())["nextAfterPointId"].isNull());
+    auto bad=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&afterPointId=point-3"));bad.waitForFinished();QCOMPARE(bad.result().status,400);
+    {QMutexLocker lock(&state->mutex);state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-2")};}
+    auto restricted=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&limit=1"));restricted.waitForFinished();
+    QCOMPARE(restricted.result().status,200);QCOMPARE(json(restricted.result())["points"].toArray()[0].toObject()["pointId"].toString(),QString("point-2"));
+    api.stop();auth.stop();
+}
 void RuntimeCatalogHttpTest::pointKindFiltersAuthorizedRowsBeforePagination()
 {
     auto state = initial();

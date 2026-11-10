@@ -1,5 +1,6 @@
 #pragma once
 #include "RetentionTaskPrivate.h"
+#include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
 #include "HistoryRetentionStoragePrivate.h"
 #include "powercommscada/alarm/AlarmEventRecovery.h"
 #include "powercommscada/history/HistoryRecordSelector.h"
@@ -48,10 +49,8 @@ inline DbResult<quint64> sourceNext(QSqlDatabase &db,const Target &t){using R=Db
     else {q.prepare("SELECT next_sequence,project_id,node_id FROM recovery_observation_streams WHERE stream_id=? FOR UPDATE");q.addBindValue(t.streamId);}
     if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_SOURCE_UNAVAILABLE"));if(!q.next())return R::failure(error(DbErrorCode::NotFound,"RETENTION_SOURCE_MISSING"));const auto n=q.value(0).toULongLong();if(!n||(t.kind==u"recoveryObservations"&&(q.value(1).toString()!=t.projectId||q.value(2).toString()!=t.nodeId)))return R::failure(error(DbErrorCode::InvalidData,"RETENTION_SOURCE_INVALID"));return R::success(n);
 }
-inline bool historyConsumerState(quint64 next,const QByteArray &bytes){
-    if(bytes.isEmpty())return next==1;QJsonParseError e;const auto d=QJsonDocument::fromJson(bytes,&e);const auto o=d.object();if(e.error!=QJsonParseError::NoError||!d.isObject()||o.size()!=2||o["schemaVersion"]!=QJsonValue(1)||!o["points"].isArray()||o["points"].toArray().size()>history::HistoryRecordSelector::MaximumTrackedPoints)return false;QSet<QString> points;
-    for(const auto &v:o["points"].toArray()){integration::forward_::ForwardEvent r;if(!v.isObject()||!integration::forward_::EventBatchCodec::decodeEvent(v.toObject(),&r)||!r.pointId||!r.bindingId||!r.value||r.sequence>=next||points.contains(*r.pointId))return false;points.insert(*r.pointId);}return true;
-}
+inline bool historyConsumerState(quint64 next,const QByteArray &bytes){return integration::forward_::validEventHistoryCheckpoint(next,bytes);}
+
 inline DbResult<history::RetentionDependencySnapshot> eventDependencies(QSqlDatabase &db,const Target &t,quint64 through){
     using R=DbResult<history::RetentionDependencySnapshot>;history::RetentionDependencySnapshot s;auto h=rawHead(db,t);if(!h)return R::failure(h.error());s.sourceRetainedFrom=h.value().payload["retainedFrom"].toString().toULongLong();auto n=sourceNext(db,t);if(!n)return R::failure(n.error());s.sourceNextSequence=n.value();
     auto baseline=verifiedRawBaseline(db,t);if(!baseline)return R::failure(baseline.error());const event::EventStreamId stream{t.projectId,t.nodeId,t.streamId};QSqlQuery q(db);q.prepare("SELECT consumer_id,next_sequence,row_version,state_bytes FROM event_consumer_checkpoints WHERE project_id=? AND node_id=? AND stream_id=? ORDER BY consumer_id FOR UPDATE");q.addBindValue(t.projectId);q.addBindValue(t.nodeId);q.addBindValue(t.streamId);if(!q.exec())return R::failure(error(DbErrorCode::Unavailable,"RETENTION_CONSUMERS_UNAVAILABLE"));QSet<QString> seen;

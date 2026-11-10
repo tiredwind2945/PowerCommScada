@@ -41,6 +41,19 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void optInExtendedPartitionBundle()
+    {
+        QString error;
+        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;
+        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(count,1),u"revision",1,u"node",nullptr,&error,100000);
+        QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->manifest.schemaVersion,2);
+        QCOMPARE(bundle->manifest.partitions.size(),1);QCOMPARE(bundle->manifest.partitions.first().pointCount,count);
+        QCOMPARE(bundle->blocks.size(),count/500);const auto manifest=encodeRuntimeBundleManifest(bundle->manifest);
+        const auto decodedManifest=decodeRuntimeBundleManifest(manifest);QVERIFY(decodedManifest);QCOMPARE(decodedManifest->schemaVersion,2);
+        const auto plan=FrameworkAppRuntimeModelBuilder{}.validatedBundlePlan(*bundle,&error);
+        QVERIFY2(plan,qPrintable(error));QCOMPARE(plan->schemaVersion,2);QCOMPARE(plan->partitions.first().points.size(),count);
+        auto legacy=bundle->manifest;legacy.schemaVersion=1;QVERIFY(!validateRuntimeBundleManifest(legacy));
+    }
     void fullCapacityTypedLoadWithoutOversizedJson()
     {
         QString error;
@@ -123,7 +136,9 @@ private slots:
     void transferFramesBindIdentityAndFitBudget()
     {
         QString error;
-        const auto bundle = build(source(501, 1), &error); QVERIFY2(bundle, qPrintable(error));
+        const auto bundle = FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(
+            source(501, 1), u"revision", 1, u"node", nullptr, &error,
+            RuntimePartitionLimits::PointsPerPartition); QVERIFY2(bundle, qPrintable(error));
         RuntimeBundleMessage begin;
         begin.identity = {"project", "node", "instance", "publication", "revision", 5,
             QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest), QCryptographicHash::Sha256).toHex()};
@@ -134,6 +149,12 @@ private slots:
         QVERIFY(!bytes.isEmpty()); QVERIFY(bytes.size() + 4 <= RuntimePartitionLimits::FrameBytes);
         const auto decoded = decodeRuntimeBundleMessage(bytes); QVERIFY(decoded);
         QVERIFY(decoded->identity == begin.identity);
+        auto extended = begin;extended.manifest.schemaVersion = 2;
+        extended.identity.manifestSha256 = QCryptographicHash::hash(encodeRuntimeBundleManifest(extended.manifest),QCryptographicHash::Sha256).toHex();
+        QVERIFY(encodeRuntimeBundleMessage(extended).isEmpty());
+        extended.requiredCapabilities.insert("pointSnapshotCompactV2");
+        const auto extendedBytes=encodeRuntimeBundleMessage(extended);QVERIFY(!extendedBytes.isEmpty());
+        QVERIFY(decodeRuntimeBundleMessage(extendedBytes));
         auto tampered = begin; tampered.identity.manifestSha256.fill('a');
         QVERIFY(encodeRuntimeBundleMessage(tampered).isEmpty());
         bytes.append(' '); QVERIFY(!decodeRuntimeBundleMessage(bytes));

@@ -42,6 +42,11 @@ struct State
     project::ProjectRevision published;
     QHash<QString, screens::ScreenSceneRecord> records;
     QList<project::LogicalPoint> points;
+    QMap<QString, project::SelectedHistoryPoint> historySelected;
+    QMap<QString, QStringList> historyReferences;
+    QMap<QString, project::LogicalPointType> historyReferenceTypes;
+    QMap<QString, QString> historySelectedNames;
+    std::atomic<int> historySaves{0};
     std::atomic<int> factories{0};
     std::atomic<int> saves{0};
     std::atomic<int> authentications{0};
@@ -180,6 +185,27 @@ public:
         ++m_state->saves;m_state->operation=screens::ScreenBatchOperation{r.actorUserId,QString(64,'a'),QJsonObject{{"schemaVersion",1},{"projectId",r.projectId},{"revisionId",r.revisionId},{"operationId",r.operationId},{"revisionRowVersion","6"},{"screens",results}}};return okay(*m_state->operation);
     }
     persistence::DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView,QStringView) override {QMutexLocker lock(&m_state->mutex);return okay(m_state->operation);}
+    persistence::DbResult<project::HistorySelectionPreview> historySelection(QStringView projectId, QStringView revisionId) override {
+        QMutexLocker lock(&m_state->mutex);
+        return okay(project::HistorySelectionPreview{projectId.toString(),revisionId.toString(),m_state->draft.rowVersion,
+            m_state->historySelected,m_state->historyReferences,m_state->historyReferenceTypes,m_state->historySelectedNames});
+    }
+    persistence::DbResult<project::EngineeringWriteResult> saveHistorySelection(QStringView projectId, QStringView revisionId, quint64 version,
+        const QMap<QString,std::optional<history::HistoryRecordPolicy>> &changes, const project::EngineeringWriteContext &context) override {
+        if (m_state->revokeDuringBinding) {QMutexLocker lock(&m_state->mutex);m_state->authorization.bindings.clear();}
+        if (!context.authorize()) return persistence::DbResult<project::EngineeringWriteResult>::failure({persistence::DbErrorCode::PermissionDenied,{},{},false});
+        QMutexLocker lock(&m_state->mutex);
+        if (m_state->unknownCommit) return persistence::DbResult<project::EngineeringWriteResult>::failure({persistence::DbErrorCode::CommitResultUnknown,{},{},false});
+        if (version != m_state->draft.rowVersion) return conflict<project::EngineeringWriteResult>();
+        for (auto it=changes.cbegin();it!=changes.cend();++it) {
+            if (it.value()) {m_state->historySelected.insert(it.key(),{*it.value(),m_state->historyReferences.value(it.key()),true});m_state->historySelectedNames.insert(it.key(),it.key());}
+            else {m_state->historySelected.remove(it.key());m_state->historySelectedNames.remove(it.key());}
+        }
+        ++m_state->historySaves; ++m_state->draft.rowVersion;
+        project::EngineeringOperationRecord op{projectId.toString(),revisionId.toString(),context.operationId,context.actorUserId,
+            "historySelect",QByteArray(64,'a'),1,m_state->draft.rowVersion,QDateTime::currentDateTimeUtc()};
+        return okay(project::EngineeringWriteResult{op,false});
+    }
     persistence::DbResult<bool> containsPoint(QStringView, QStringView, const screens::ScreenPointReference &reference) override
     {
         QMutexLocker lock(&m_state->mutex);
@@ -317,6 +343,53 @@ class ScreenHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void historySelectionRequiresProjectWideGrantAndExplicitChanges() {
+        Harness h;
+        h.state->historyReferences.insert("point-1",{"screen-1"});
+        h.state->historyReferenceTypes.insert("point-1",project::LogicalPointType::Analog);
+        auto query=h.request();
+        QCOMPARE(wait(h.api.historySelection(query)).status,403);
+        auto limited=binding("screen.edit",identity::ScopeType::Point,"point-1");
+        limited.permissions.unite({"project.edit","point.edit","point.read"});
+        h.state->authorization.bindings.append(limited);
+        QCOMPARE(wait(h.api.historySelection(query)).status,403);
+        auto grant=binding("screen.edit",identity::ScopeType::Project,"project-1");
+        grant.permissions.unite({"project.edit","point.edit","point.read"});
+        h.state->authorization.bindings.append(grant);
+        const auto snapshot=wait(h.api.historySelection(query)); QCOMPARE(snapshot.status,200);
+        QCOMPARE(json(snapshot)["selected"].toArray().size(),0);
+        QCOMPARE(json(snapshot)["screenReferences"].toArray().size(),1);
+        QCOMPARE(json(snapshot)["screenReferences"].toArray().first().toObject()["type"].toString(),QString("analog"));
+        auto request=h.request(true);
+        const auto policy=QJsonDocument::fromJson(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})).object();
+        QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},
+            {"operationId","history-1"},{"expectedRevisionRowVersion","4"},
+            {"changes",QJsonArray{QJsonObject{{"pointId","point-1"},{"historyPolicy",policy}}}}};
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto noCsrf=request;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.historySelection(noCsrf)).status,403);
+        auto duplicate=body;duplicate["changes"]=QJsonArray{body["changes"].toArray().first(),body["changes"].toArray().first()};
+        auto invalid=request;invalid.body=QJsonDocument(duplicate).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.historySelection(invalid)).status,400);
+        const auto saved=wait(h.api.historySelection(request));QCOMPARE(saved.status,200);
+        QCOMPARE(json(saved)["revisionRowVersion"].toString(),QString("5"));QCOMPARE(h.state->historySaves.load(),1);
+        const auto selected=wait(h.api.historySelection(query));QCOMPARE(selected.status,200);
+        QCOMPARE(json(selected)["selected"].toArray().first().toObject()["pointId"].toString(),QString("point-1"));
+        QCOMPARE(wait(h.api.historySelection(request)).status,409);
+    }
+    void historySelectionRejectsRevokedAuthorizationAndUnknownResult() {
+        Harness h;
+        auto grant=binding("screen.edit",identity::ScopeType::Project,"project-1");
+        grant.permissions.unite({"project.edit","point.edit","point.read"});
+        h.state->authorization.bindings.append(grant);
+        auto request=h.request(true);
+        request.body=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},
+            {"operationId","history-1"},{"expectedRevisionRowVersion","4"},
+            {"changes",QJsonArray{QJsonObject{{"pointId","point-1"},{"historyPolicy",QJsonValue(QJsonValue::Null)}}}}}).toJson(QJsonDocument::Compact);
+        h.state->unknownCommit=true;
+        auto unknown=wait(h.api.historySelection(request));QCOMPARE(unknown.status,503);
+        QCOMPARE(json(unknown)["code"].toString(),QString("HISTORY_SELECTION_RESULT_UNKNOWN"));
+        h.state->unknownCommit=false;h.state->revokeDuringBinding=true;
+        QCOMPARE(wait(h.api.historySelection(request)).status,403);QCOMPARE(h.state->historySaves.load(),0);
+    }
     void atomicBatchApiChecksScopeCsrfAndOriginalOwner() {
         Harness h;auto request=h.request(true);request.method="POST";request.path="/api/v1/screens/batch";
         const QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"operationId","operation-1"},{"expectedRevisionRowVersion","4"},{"screens",QJsonArray{QJsonObject{{"scene",scene("a","point-1")},{"expectedScreenRowVersion","0"}},QJsonObject{{"scene",scene("b","point-2")},{"expectedScreenRowVersion","0"}}}}};

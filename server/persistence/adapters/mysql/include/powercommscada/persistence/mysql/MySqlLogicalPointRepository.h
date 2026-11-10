@@ -2,8 +2,11 @@
 
 #include "powercommscada/persistence/mysql/MySqlConnectionProbe.h"
 #include "powercommscada/project/ILogicalPointRepository.h"
+#include "powercommscada/project/HistorySelection.h"
+#include "powercommscada/project/IEngineeringSetupRepository.h"
 
 #include <memory>
+#include <functional>
 #include <QHash>
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
@@ -31,6 +34,8 @@ public:
         QStringView channelId, int limit) override;
     DbResult<QList<project::LogicalPoint>> search(
         QStringView revisionId, QStringView afterPointId, QStringView text, int limit) override;
+    DbResult<QList<project::LogicalPoint>> searchInChannel(
+        QStringView revisionId, QStringView afterPointId, QStringView channelId, QStringView text, int limit);
     DbResult<project::LogicalPoint> updateInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion,
@@ -47,11 +52,32 @@ public:
     /// 只返回当前已发布、该节点可信输入点的历史策略；缺省点不记录。
     DbResult<QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies(
         QStringView projectId, QStringView revisionId, QStringView nodeId,
-        bool allowHistorical = false, const QStringList &selectedPoints = {});
+        bool allowHistorical = false, const QStringList &selectedPoints = {}, bool eventConsumer = false);
 
     /// Immutable revision setting. Forward/unconfigured revisions default off;
     /// auxiliary/central default on. Read/format errors are not enabled.
     DbResult<bool> historyRecordingEnabled(QStringView revisionId);
+    DbResult<bool> centralHistoryRevision(QStringView revisionId);
+
+    /// Internal read-only preview: screen and point records are read in one
+    /// repeatable-read snapshot. Caller must authorize the complete scope and
+    /// revalidate the revision before acting on this result.
+    DbResult<project::HistorySelectionPreview> previewHistorySelection(
+        QStringView projectId, QStringView revisionId,
+        const QMap<QString, history::HistoryRecordPolicy> &manualPolicies);
+    /// Derive manual selections from the same snapshot's saved point policies.
+    /// This does not itself enable historical recording or bypass authorization.
+    DbResult<project::HistorySelectionPreview> previewStoredHistorySelection(
+        QStringView projectId, QStringView revisionId);
+
+    /// The caller must bind authorize to the current session and complete point
+    /// scope. The operation receipt, audit and changes commit atomically. The
+    /// digest is computed from canonical changes here; context.requestSha256
+    /// is not used by this operation.
+    DbResult<project::EngineeringWriteResult> updateHistoryPoliciesInDraft(
+        QStringView projectId, QStringView revisionId, quint64 expectedRevisionRowVersion,
+        const QMap<QString, std::optional<history::HistoryRecordPolicy>> &changes,
+        const project::EngineeringWriteContext &context);
 
 private:
     class Impl;
@@ -66,6 +92,9 @@ private:
     DbResult<QList<project::LogicalPoint>> listFiltered(
         QStringView revisionId, QStringView afterPointId, QStringView channelId,
         QStringView search, int limit);
+    DbResult<project::HistorySelectionPreview> loadHistorySelection(
+        QStringView projectId, QStringView revisionId,
+        const QMap<QString, history::HistoryRecordPolicy> &manualPolicies, bool fromStoredPolicies);
     std::unique_ptr<Impl> m_impl;
 };
 

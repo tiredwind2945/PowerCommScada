@@ -16,6 +16,9 @@ struct SharedPartitionFrameBudget {
     PartitionFrameBudget staging;
     realtime::GlobalPartitionWriterBudget writers;
     bool valid() const;
+    // Version 2 snapshots can contain the full supported point model in one
+    // partition. Credits remain bounded for every configured node.
+    static SharedPartitionFrameBudget extendedSnapshots(qsizetype maximumNodes = 16);
 };
 struct SharedPartitionFrameResult {
     QString nodeId;

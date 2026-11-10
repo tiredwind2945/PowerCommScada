@@ -2,7 +2,9 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 namespace powercommscada::equipment { struct EquipmentDirectory; }
@@ -63,5 +65,11 @@ bool validateScreenEquipmentReferences(const QJsonObject &scene,
     const equipment::EquipmentDirectory &directory, QString *error = nullptr);
 /// Input must have passed decodeScreenScene. Unique point/node pairs only.
 QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene);
+
+/// Collect every screen that references each point in one project revision.
+/// All records are validated and the result is replaced only on success.
+bool screenPointUsage(const QVector<ScreenSceneRecord> &records,
+                      QStringView projectId, QStringView revisionId,
+                      QMap<QString, QStringList> *usage, QString *error = nullptr);
 
 }  // namespace powercommscada::screens

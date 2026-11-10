@@ -164,7 +164,7 @@ persistence::DbResult<NodeDraftRuntimeModel> DraftRuntimeModelService::buildForN
 persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>
 DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
     quint64 expectedRevisionRowVersion, QStringView nodeId,
-    const PowerComm::ForwardWire::RuntimePartitionPlan *previous)
+    const PowerComm::ForwardWire::RuntimePartitionPlan *previous, qsizetype pointsPerPartition)
 {
     using Result = persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>;
     if (revisionId.isEmpty() || nodeId.isEmpty() || !expectedRevisionRowVersion)
@@ -176,16 +176,14 @@ DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
         || snapshot.revision.status != ProjectRevisionStatus::Draft)
         return Result::failure(failure(persistence::DbErrorCode::Conflict,
             QStringLiteral("草稿修订已变化或不可编辑"), QStringLiteral("REALTIME_BUNDLE_REVISION_CONFLICT")));
-    qsizetype eventPolicies=0;
     for (const auto &point : snapshot.points) if (point.historyPolicy) {
         const auto &policy = *point.historyPolicy;
-        if (!history::validateHistoryRecordPolicy(policy)
-            || (policy.inputSource==history::HistoryInputSource::Events && ++eventPolicies>history::HistoryRecordSelector::MaximumTrackedPoints))
+        if (!history::validateHistoryRecordPolicy(policy))
             return Result::failure(modelFailure(QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
     }
     QString error;
     auto bundle = m_builder.buildRealtimeBundle(toRuntimeSource(snapshot), revisionId,
-        expectedRevisionRowVersion, nodeId, previous, &error);
+        expectedRevisionRowVersion, nodeId, previous, &error, pointsPerPartition);
     if (!bundle) return Result::failure(modelFailure(error));
     return Result::success(std::move(*bundle));
 }

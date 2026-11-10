@@ -8,6 +8,7 @@
 #include <algorithm>
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
+#include "powercommscada/project/EngineeringSourceOrder.h"
 #include <QCryptographicHash>
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
@@ -69,6 +70,16 @@ EngineeringSnapshot runtimeDraft(){
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void sourceOrderPreservesFileRowsAndAppendsUnidentified() {
+        const auto s=snapshot();
+        const auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        const QJsonObject origins{{"p-z",QJsonObject{{"fileId","file-1"},{"row",2}}},
+            {"p-a",QJsonObject{{"fileId","file-1"},{"row",3}}},
+            {"p-missing",QJsonObject{{"fileId","gone"},{"row",1}}}};
+        const auto order=engineeringSourceOrder(input,origins,{"p-a","p-missing","p-z","p-other"});
+        QVERIFY(order);QCOMPARE(*order,QStringList({"p-z","p-a","p-missing","p-other"}));
+        QVERIFY(!engineeringSourceOrder(input,origins,{"p-z","p-z"}));
+    }
     void historySwitchSurvivesSummaryBackupAndDoesNotOverwritePolicies() {
         QCOMPARE(history::MaximumHistoryPoints,qsizetype(10000));
         QVERIFY(history::historyRecordingSupported(0));
@@ -153,7 +164,7 @@ private slots:
         context.assignments[point.pointId]={point.pointId,"station","station-1",1};QVERIFY(hasCode(evaluate({moved},context),"OWNER_SCOPE_REVIEW_REQUIRED"));
         EngineeringStagingTask task;task.projectId="project-1";task.revisionId="draft-1";task.taskId="stage";task.inspectionId="inspect";task.actorUserId="actor";task.inputSha256=QString(64,'a');task.rowVersion=3;task.revisionRowVersion=task.setupRowVersion=1;task.rowCount=1;task.state="completed";task.createdAt=task.updatedAt=now;task.counts={{"added",1},{"modified",0},{"unchanged",0},{"conflict",0},{"source_removed",0}};
         context.assignments.clear();context.references.clear();task.reviewPlan=evaluate({row},context);QVERIFY(!EngineeringStagingPackageCodec::encode(task).isEmpty());auto corrupt=task;corrupt.reviewPlan["taskRowVersion"]="2";QVERIFY(EngineeringStagingPackageCodec::encode(corrupt).isEmpty());corrupt=task;corrupt.reviewPlan["generationEligible"]=true;QVERIFY(EngineeringStagingPackageCodec::encode(corrupt).isEmpty());
-        const auto prepared=prepareEngineeringRow(row,std::nullopt,task.rowVersion);QVERIFY(!prepared.isEmpty());QCOMPARE(prepared["point"].toObject()["historyPolicy"].toObject()["periodicMillis"].toInt(),60000);
+        const auto prepared=prepareEngineeringRow(row,std::nullopt,task.rowVersion);QVERIFY(!prepared.isEmpty());QVERIFY(prepared["point"].toObject()["historyPolicy"].isNull());
         auto preparedRow=row;preparedRow["prepared"]=prepared;QVERIFY(validateEngineeringStagedRow(preparedRow));
         auto altered=prepared;auto alteredPoint=prepared["point"].toObject();alteredPoint["name"]="tampered";altered["point"]=alteredPoint;preparedRow["prepared"]=altered;QVERIFY(!validateEngineeringStagedRow(preparedRow));preparedRow["prepared"]=prepared;
         std::optional<QJsonObject> restoredPrepared;QVERIFY(EngineeringStagingPackageCodec::decodeRow(EngineeringStagingPackageCodec::encodeRow(preparedRow),ProjectPackageImportMode::BackupRestore,&restoredPrepared));QCOMPARE(*restoredPrepared,preparedRow);QVERIFY(EngineeringStagingPackageCodec::decodeRow(EngineeringStagingPackageCodec::encodeRow(preparedRow),ProjectPackageImportMode::Clone,&restoredPrepared));QVERIFY(!restoredPrepared);
@@ -171,7 +182,7 @@ private slots:
         EngineeringPreparedVerificationBuilder missing(frozen,context);QVERIFY(missing.finish(5,now).isEmpty());
         EngineeringPreparedVerificationBuilder wrongOrder(frozen,context);auto outOfOrder=preparedRow;outOfOrder["sequence"]=2;QVERIFY(!wrongOrder.append(outOfOrder,std::nullopt));
         auto wrongHash=frozen;wrongHash.preparation["preparedSha256"]=QString(64,'f');EngineeringPreparedVerificationBuilder aggregate(wrongHash,context);QVERIFY(aggregate.append(preparedRow,std::nullopt));QVERIFY(aggregate.finish(5,now).isEmpty());
-        auto forged=prepared;auto forgedPoint=forged["point"].toObject();forgedPoint["historyPolicy"]=QJsonValue(QJsonValue::Null);forged["point"]=forgedPoint;forged.remove("sha256");forged["sha256"]=QString::fromLatin1(QCryptographicHash::hash(encoded(forged),QCryptographicHash::Sha256).toHex());auto forgedRow=preparedRow;forgedRow["prepared"]=forged;QVERIFY(validateEngineeringStagedRow(forgedRow));EngineeringPreparedVerificationBuilder semantic(frozen,context);QVERIFY(!semantic.append(forgedRow,std::nullopt));
+        auto forged=prepared;auto forgedPoint=forged["point"].toObject();forgedPoint["historyPolicy"]=QJsonDocument::fromJson(encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})).object();forged["point"]=forgedPoint;forged.remove("sha256");forged["sha256"]=QString::fromLatin1(QCryptographicHash::hash(encoded(forged),QCryptographicHash::Sha256).toHex());auto forgedRow=preparedRow;forgedRow["prepared"]=forged;QVERIFY(validateEngineeringStagedRow(forgedRow));EngineeringPreparedVerificationBuilder semantic(frozen,context);QVERIFY(!semantic.append(forgedRow,std::nullopt));
         auto changedOwner=context;changedOwner.assignments[point.pointId]={point.pointId,"station","station-1",1};EngineeringPreparedVerificationBuilder ownerCheck(frozen,changedOwner);QVERIFY(ownerCheck.append(preparedRow,std::nullopt));QVERIFY(ownerCheck.finish(5,now).isEmpty());
         auto differentChannel=duplicate;auto differentCandidate=differentChannel["candidate"].toObject();differentCandidate["remoteAddress"]="192.0.2.99";differentChannel["candidate"]=differentCandidate;QVERIFY(hasCode(evaluate({row,differentChannel},context),"CHANNEL_DEFINITION_CONFLICT"));
         PackageParticipantRegistry registry;QVERIFY(registerProductionPackageParticipants(&registry));
@@ -481,6 +492,24 @@ private slots:
             QVERIFY(previous!=s.points.cend());QVERIFY(point.historyPolicy==previous->historyPolicy);
         }
     }
+    void centralNewPointsRequireManualHistorySelection() {
+        auto s=snapshot();
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        const auto first=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report))));
+        QVERIFY(!first.projection.points.isEmpty());
+        for(const auto &point:first.projection.points) QVERIFY(!point.historyPolicy);
+        s.points=first.projection.points;s.channels=first.projection.channels;s.screens=first.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
+        input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        auto &chosen=s.points.first();history::HistoryRecordPolicy policy;policy.periodicMillis=30000;chosen.historyPolicy=policy;
+        const auto second=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(second.ready,qPrintable(QString::fromUtf8(encoded(second.report))));
+        for(const auto &point:second.projection.points){
+            const auto previous=std::find_if(s.points.cbegin(),s.points.cend(),[&](const auto &p){return p.pointId==point.pointId;});
+            QVERIFY(previous!=s.points.cend());QVERIFY(point.historyPolicy==previous->historyPolicy);
+        }
+    }
     void automaticDangtianRecognizesAndRetainsIdentity() {
         const auto path=qEnvironmentVariable("POWERCOMM_DANGTIAN_SAMPLE_XLSX");if(path.isEmpty())QSKIP("POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided");
         QFile in(path);QVERIFY(in.open(QIODevice::ReadOnly));const auto raw=in.readAll();auto f=upload(raw);f["name"]="dang.xlsx";f["format"]="xlsx";f["autoRecognize"]=true;f["ioaStart"]=1;
@@ -490,12 +519,72 @@ private slots:
         QCOMPARE(plan.projection.points.size(),1252);QCOMPARE(plan.projection.channels.size(),1);
         QSet<quint32> addresses;int single=0,analog=0;for(const auto &point:plan.projection.points){QCOMPARE(point.iec104Inputs.size(),1);addresses.insert(point.iec104Inputs[0].ioa);single+=point.iec104Inputs[0].typeId==1;analog+=point.iec104Inputs[0].typeId==13;}
         QCOMPARE(single,1051);QCOMPARE(analog,201);
-        QCOMPARE(addresses.size(),1252);QVERIFY(addresses.contains(1));QVERIFY(addresses.contains(1252));
+        QCOMPARE(addresses.size(),1252);QVERIFY(addresses.contains(1));QVERIFY(addresses.contains(1051));
+        QVERIFY(addresses.contains(16385));QVERIFY(addresses.contains(16585));
         s.points=plan.projection.points;s.channels=plan.projection.channels;input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
         const auto repeated=planEngineeringSetup(s,{"node-1"});QVERIFY(repeated.ready);QCOMPARE(repeated.projection.points.size(),1252);
         QSet<QString> firstIds,repeatedIds;for(const auto &p:plan.projection.points)firstIds.insert(p.pointId);for(const auto &p:repeated.projection.points)repeatedIds.insert(p.pointId);QCOMPARE(firstIds,repeatedIds);
         f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw+QByteArray(" "),QCryptographicHash::Sha256).toHex());f["contentBase64"]=QString::fromLatin1((raw+QByteArray(" ")).toBase64());replaceFiles(s,{f});
         const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"AUTO_IDENTITY_SOURCE_CHANGED"));
+    }
+    void automaticPlantCWorkbook() {
+        const auto path=qEnvironmentVariable("POWERCOMM_PLANT_C_SAMPLE_XLSX");
+        if(path.isEmpty())QSKIP("POWERCOMM_PLANT_C_SAMPLE_XLSX not provided");
+        QFile in(path);QVERIFY(in.open(QIODevice::ReadOnly));const auto raw=in.readAll();
+        auto f=upload(raw);f["name"]="plant-c.xlsx";f["format"]="xlsx";f["autoRecognize"]=true;f["ioaStart"]=1;
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";
+        s.setup.setupJson=encoded(input);replaceFiles(s,{f});
+        const auto plan=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        QCOMPARE(plan.projection.points.size(),qsizetype(10000));
+        int status=0,analog=0;QSet<quint32> addresses;
+        for(const auto &point:plan.projection.points){
+            QCOMPARE(point.iec104Inputs.size(),qsizetype(1));const auto &binding=point.iec104Inputs.first();
+            const auto ordinal=point.name.right(5).toUInt();
+            if(point.name.startsWith("PLANT_C_DI_")){++status;QCOMPARE(binding.typeId,quint8(1));QCOMPARE(binding.ioa,ordinal);}
+            else if(point.name.startsWith("PLANT_C_AI_")){++analog;QCOMPARE(binding.typeId,quint8(13));QCOMPARE(binding.ioa,quint32(0x4000)+ordinal);}
+            else QFAIL("Unexpected point name");
+            addresses.insert(binding.ioa);
+        }
+        QCOMPARE(status,5000);QCOMPARE(analog,5000);QCOMPARE(addresses.size(),qsizetype(10000));
+        QStringList ids;QHash<QString,QString> names;
+        for(const auto &point:plan.projection.points){ids.append(point.pointId);names.insert(point.pointId,point.name);}
+        const auto ordered=engineeringSourceOrder(QJsonDocument::fromJson(s.setup.setupJson).object(),plan.projection.generated["origins"].toObject(),ids);
+        QVERIFY(ordered);QCOMPARE(ordered->size(),qsizetype(10000));
+        QCOMPARE(names.value(ordered->at(0)),QStringLiteral("PLANT_C_DI_00001"));
+        QCOMPARE(names.value(ordered->at(4999)),QStringLiteral("PLANT_C_DI_05000"));
+        QCOMPARE(names.value(ordered->at(5000)),QStringLiteral("PLANT_C_AI_00001"));
+        s.points=plan.projection.points;s.channels=plan.projection.channels;s.screens=plan.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeated=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(repeated.ready,qPrintable(QString::fromUtf8(encoded(repeated.report))));
+        QCOMPARE(repeated.projection.points.size(),qsizetype(10000));
+        QHash<QString,QPair<quint32,quint8>> first;
+        for(const auto &point:plan.projection.points)first.insert(point.pointId,{point.iec104Inputs.first().ioa,point.iec104Inputs.first().typeId});
+        for(const auto &point:repeated.projection.points){QVERIFY(first.contains(point.pointId));QCOMPARE(point.iec104Inputs.size(),qsizetype(1));QCOMPARE(first.value(point.pointId),qMakePair(point.iec104Inputs.first().ioa,point.iec104Inputs.first().typeId));}
+    }
+    void automaticAddressesUseTypeAndPreserveExplicitIoa() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";s.setup.setupJson=encoded(input);
+        auto f=upload("sourcePointId,name,typeId,ioa\na1,Analog 1,13,\ns1,Status 1,1,\na2,Analog explicit,13,30000\ns2,Status 2,1,\na3,Analog 3,13,\nc1,Counter,15,\n");
+        f["autoRecognize"]=true;f["ioaStart"]=1;replaceFiles(s,{f});
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        const QMap<QString,quint32> expected{{"Analog 1",16385},{"Status 1",1},{"Analog explicit",30000},
+            {"Status 2",2},{"Analog 3",16387},{"Counter",25601}};
+        QCOMPARE(plan.projection.points.size(),expected.size());
+        for(const auto &point:plan.projection.points){QVERIFY(expected.contains(point.name));QCOMPARE(point.iec104Inputs.first().ioa,expected.value(point.name));}
+        f["ioaStart"]=16385;replaceFiles(s,{f});
+        const auto collision=planEngineeringSetup(s,{"node-1"});QVERIFY(!collision.ready);QVERIFY(has(collision,"ADDRESS_DUPLICATE"));
+    }
+    void automaticAddressRuleChangeRequiresReview() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";s.setup.setupJson=encoded(input);
+        auto f=upload("sourcePointId,name,typeId\na,Analog,13\ns,Status,1\n");f["ioaStart"]=1;f["autoRecognize"]=false;replaceFiles(s,{f});
+        const auto initial=planEngineeringSetup(s,{"node-1"});QVERIFY(initial.ready);
+        s.channels=initial.projection.channels;s.points=initial.projection.points;s.screens=initial.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(initial.projection.directory)};
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=initial.projection.generated;s.setup.setupJson=encoded(input);
+        f["autoRecognize"]=true;replaceFiles(s,{f});
+        const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"IOA_SEQUENCE_CHANGED"));
     }
     void monitorIndexesAreOptionalExplicitAndValidated() {
         auto s=snapshot();replaceFiles(s,{upload("sourcePointId,name,typeId,ioa,monitorIndex\na,A,1,1,0\nb,B,13,2,77\n")});
@@ -1120,6 +1209,11 @@ private slots:
         std::optional<EngineeringOperationRecord> archived;const auto opBytes=EngineeringOperationPackageCodec::encode(op);QVERIFY(validateProductionPackagePayload(u"project.engineeringOperations",opBytes));
         QVERIFY(EngineeringOperationPackageCodec::decode(opBytes,ProjectPackageImportMode::BackupRestore,&archived));QVERIFY(archived);QCOMPARE(archived->requestSha256,op.requestSha256);
         QVERIFY(EngineeringOperationPackageCodec::decode(opBytes,ProjectPackageImportMode::Clone,&archived));QVERIFY(!archived);
+        op.action = QStringLiteral("historySelect");
+        const auto historyReceipt = EngineeringOperationPackageCodec::encode(op);
+        QVERIFY(validateProductionPackagePayload(u"project.engineeringOperations",historyReceipt));
+        QVERIFY(EngineeringOperationPackageCodec::decode(historyReceipt,ProjectPackageImportMode::BackupRestore,&archived));
+        QVERIFY(archived); QCOMPARE(archived->action, QStringLiteral("historySelect"));
     }
     void explicitIgnoredColumnAllowsConfirmedDefaultsWithoutChangingRawBytes() {
         auto s=snapshot();auto csv=goodCsv;csv.replace("environment\n","vendor-private-category\n");auto f=upload(csv);f["mapping"]=QJsonObject{{"category",-1}};f["defaults"]=QJsonObject{{"category","fire"}};replaceFiles(s,{f});

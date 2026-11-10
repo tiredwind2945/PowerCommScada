@@ -31,7 +31,7 @@ bool ProjectRevision::hasCurrentForwardRuntimeArtifact() const
 bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
                                          QByteArrayView sha256)
 {
-    if (modelJson.isEmpty() || modelJson.size() > 8 * 1024 * 1024
+    if (modelJson.isEmpty() || modelJson.size() > MaximumForwardRuntimeModelBytes
         || sha256.size() != 64
         || QCryptographicHash::hash(modelJson.toByteArray(),
                                     QCryptographicHash::Sha256).toHex() != sha256)

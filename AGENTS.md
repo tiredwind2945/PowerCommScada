@@ -1,5 +1,7 @@
 # AGENTS.md
 
+2026-11-06 评审机 172.18.87.60 下午重新部署最新版本：上午部署后源码继续演进，一次打包因打包期间工作区仍在变化被拒绝（`Source state changed during packaging`）；待用户提交 `dae11aa7a1b8` 并确认工作区稳定后重新打包，全新部署开发包 `0.1.0-dae11aa7a1b8-20261106T074625Z`（`releaseEligible=false`）替换上午实例（删除前 `mysqldump` 备份、旧树归档 `powercommscada-next.bak2-20261106`）。迁移 `migration-complete`、健康 35 项、`https://172.18.87.60:8443` 200、`admin/admin123` 登录 200、业务 `unconfigured/writable`、24 小时首次业务授权、容器重启恢复及 Forward↔SCADA 9443 ESTAB 通过；浏览器实际选择与 WSS、整机重启、现场采集转发与长稳未验，lan-proxy 等其他部署未改动。见[记录](docs/verification/麒麟评审机全新部署最新版本-2026-11-06.md)。
+
 2026-11-06 采集转发收敛为快捷生成单一路径：采集转发页移除“高级：大批量资料（分批检查与候选提交）”和转发卡“调整映射”入口，所有转发目标保存时补齐全部采集点；快捷生成上限从 1 万行提高到 4 万行，转发配置提高到单目标 4 万条/合计 10 万条/64 MiB，转发源点分页与运行目录点数预算同步扩到 4 万/20 万点，运行时模型与发布载荷上限同步扩到 64 MiB，并兼容转发配置 schemaVersion 2。Web 1451 项、统一 Web 构建、隔离浏览器夹具、工程 4 万行预算、转发配置 4 万条、运行时 4 万点模型与 10 万点 bundle 测试通过；数据库迁移 55 仅编译/脚本审查，未在真实 MySQL/Kingbase/DM 执行，未做真实 4 万点发布/转发、现场、长稳和 Windows 验证，现有部署未改动。
 
 2026-11-06 评审机 172.18.87.60 全新部署最新版本：经用户要求删除该机旧容器部署、`/home/epacs/Downloads/powercommscada-next` 安装树、旧库 `powercommscada` 及账号（删除前已做 `mysqldump` 备份并把旧树归档为 `powercommscada-next.bak-20261106`），沿用该机既有容器 user 模式草案（非仓库受支持路径）部署开发包 `0.1.0-b2568424c3fb-20261106T030700Z`（`releaseEligible=false`）。迁移逻辑版本 53/95 表、健康 35 项、`https://172.18.87.60:8443` 页面与登录页 200、`admin/admin123` 登录 200（带 `schemaVersion=1` 与精确 Origin）、业务 `unconfigured/writable`、24 小时首次业务授权、容器重启恢复及 Forward↔SCADA 9443 ESTAB 通过；旧工程与发布记录确认清零。浏览器实际选择与 WSS、整机重启、现场采集转发与长稳未验，lan-proxy 等其他部署未改动。见[记录](docs/verification/麒麟评审机全新部署最新版本-2026-11-06.md)。

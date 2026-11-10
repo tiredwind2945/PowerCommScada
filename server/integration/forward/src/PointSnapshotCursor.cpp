@@ -51,9 +51,10 @@ bool PointSnapshotCursorCodec::decode(QByteArrayView payload,
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return fail(u"快照游标不是有效 JSON 对象", error);
     const QJsonObject object = document.object();
+    const auto schema = object.value(QStringLiteral("schemaVersion"));
     if (object.size() != 11
         || object.value(QStringLiteral("protocolVersion")) != QStringLiteral("1")
-        || object.value(QStringLiteral("schemaVersion")) != 1
+        || (schema != QJsonValue(1) && schema != QJsonValue(2))
         || object.value(QStringLiteral("messageType"))
                != QStringLiteral("PointSnapshotCursor")
         || !object.value(QStringLiteral("sourceGenerations")).isArray()) {
@@ -73,7 +74,10 @@ bool PointSnapshotCursorCodec::decode(QByteArrayView payload,
     }
     const QJsonArray generations = object.value(
         QStringLiteral("sourceGenerations")).toArray();
-    if (generations.size() > PointBatchSequenceGate::MaximumSourceBindings)
+    result.generationsFromSnapshot = schema == QJsonValue(2);
+    if (result.generationsFromSnapshot && !generations.isEmpty())
+        return fail(u"紧凑快照游标不能包含来源代次", error);
+    if (generations.size() > (result.generationsFromSnapshot ? 0 : 4096))
         return fail(u"快照游标来源数超限", error);
     for (const QJsonValue &entryValue : generations) {
         if (!entryValue.isObject())

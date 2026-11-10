@@ -110,10 +110,16 @@ public:
         if (artifact.value() && artifact.value()->projectId != projectId)
             return Result::failure(unavailable(
                 QStringLiteral("DRAFT_ARTIFACT_PROJECT_MISMATCH")));
-        const auto bundle = m_revisions->runtimeBundleVersions(projectId, revisionId, nodeId);
+        const auto bundle = m_revisions->runtimeBundleVersions(projectId, revisionId, nodeId, bool(m_budget));
         if (!bundle) return Result::failure(bundle.error());
         if (bundle.value().artifactFormat == "bundle_v1") {
-            if (artifact.value()) return Result::failure(unavailable("BUNDLE_MIXED_FORMATS"));
+            if (artifact.value()) {
+                // A draft with an existing legacy artifact retains that
+                // format; a stored bundle alongside it is still invalid.
+                if (bundle.value().artifactRowVersion) return Result::failure(unavailable("BUNDLE_MIXED_FORMATS"));
+                return Result::success({projectId.toString(),revisionId.toString(),nodeId.toString(),revision.value()->rowVersion,
+                    artifact.value()->rowVersion,artifact.value()->currentFor(revision.value()->rowVersion),"legacy",bool(m_budget)});
+            }
             auto result=bundle.value(); result.bundlePreparationEnabled=bool(m_budget);
             return Result::success(std::move(result));
         }
@@ -300,8 +306,8 @@ public:
         if (!revision) return Result::failure(revision.error());
         if (!revision.value()) return Result::failure({persistence::DbErrorCode::NotFound,
             QStringLiteral("草稿修订不存在"), QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
-        const auto points = m_points->list(request.revisionId,
-            request.afterPointId, request.channelId, request.limit + 1);
+        const auto points = m_points->searchInChannel(request.revisionId,
+            request.afterPointId, request.channelId, request.searchText, request.limit + 1);
         if (!points) return Result::failure(points.error());
         const auto after = findDraft(request.projectId, request.revisionId);
         if (!after) return Result::failure(after.error());
@@ -338,7 +344,8 @@ public:
         actor.actorUserId=session.success->user.userId; actor.sessionId=session.success->session.sessionId;
         actor.authzVersion=session.success->user.authzVersion; actor.publicationAllowed=true;
         const auto saved=m_revisions->prepareRuntimeBundle(request.revisionId,request.expectedRevisionRowVersion,
-            request.nodeId,request.expectedArtifactRowVersion,&actor);
+            request.nodeId,request.expectedArtifactRowVersion,&actor,
+            PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition);
         if (!saved) return R::failure(saved.error());
         return R::success({request.projectId,request.revisionId,request.nodeId,request.expectedRevisionRowVersion,
             saved.value().rowVersion,true,"bundle_v1",true});

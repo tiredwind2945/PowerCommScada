@@ -64,6 +64,10 @@ public:
     virtual persistence::DbResult<std::optional<RuntimeCatalogSnapshot>> partitionPage(
         QStringView, QStringView, QStringView = {}, QStringView = {})
     { return persistence::DbResult<std::optional<RuntimeCatalogSnapshot>>::success(std::nullopt); }
+    // Ordered by immutable import provenance. The cursor is the last point ID,
+    // whose position is resolved within the same published revision.
+    virtual persistence::DbResult<RuntimeCatalogSnapshot> sourcePage(QStringView, QStringView, QStringView = {}, QStringView = {}, QStringView = {}, QStringView = {})
+    { return persistence::DbResult<RuntimeCatalogSnapshot>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("来源顺序暂不可用"),QStringLiteral("SOURCE_ORDER_UNAVAILABLE"),false}); }
     virtual persistence::DbResult<void> verifyBaseline(const Project &project) = 0;
 };
 } // namespace powercommscada::project

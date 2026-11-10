@@ -11,11 +11,13 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  assert.ok(process.env.POWERCOMMSCADA_TEST_MYSQL_DATABASE?.startsWith('powercommscada_loop_'));assert.equal(process.env.POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION,'1');
  const directory=path.resolve(process.env.POWERCOMMSCADA_PARTITION_HISTORY_EVIDENCE||'.build/partition-history-20261103/e2e');fs.mkdirSync(directory,{recursive:true});
  const joint=process.env.POWERCOMMSCADA_PARTITION_JOINT==='1';const enduranceSeconds=Number(process.env.POWERCOMMSCADA_PARTITION_SECONDS||0);assert.ok([0,120,7200].includes(enduranceSeconds));
-  const forward80=process.env.POWERCOMMSCADA_FORWARD_80==='1',forward80Output=process.env.POWERCOMMSCADA_FORWARD_80_OUTPUT==='1',pointCount=forward80?60000:100000,rowsPerSource=pointCount/80,scheme=forward80?'forward':'central';
+  const centralSelected=process.env.POWERCOMMSCADA_CENTRAL_HISTORY_60==='1';
+  const centralSoe=process.env.POWERCOMMSCADA_CENTRAL_SOE==='1';assert.ok(!centralSoe||(centralSelected&&!joint));
+  const forward80=process.env.POWERCOMMSCADA_FORWARD_80==='1',forward80Output=process.env.POWERCOMMSCADA_FORWARD_80_OUTPUT==='1',pointCount=forward80||centralSelected?60000:100000,rowsPerSource=pointCount/80,scheme=forward80?'forward':'central';
   // The forwarding business is realtime only; even an explicit saved switch is
   // normalized off. The central 100000-point scene retains its history checks.
   const historyEnabled=!forward80;
-  const expectedLivePoints=joint?99920:pointCount;const outputEnabled=process.env.POWERCOMMSCADA_PARTITION_OUTPUT==='1';assert.ok(!joint||!forward80Output);assert.ok(!forward80Output||outputEnabled,'forward80-output requires the partition output flag');
+  const expectedLivePoints=centralSelected?3000:joint?99920:pointCount;const outputEnabled=process.env.POWERCOMMSCADA_PARTITION_OUTPUT==='1';assert.ok(!centralSelected||!joint);assert.ok(!joint||!forward80Output);assert.ok(!forward80Output||outputEnabled,'forward80-output requires the partition output flag');
   const outputPoints=pointCount,outputSinglePoints=pointCount-80,outputAnalogPoints=80;
   let outputPort,receiverDir;
  const receiverStatus=()=>{try{return JSON.parse(fs.readFileSync(path.join(receiverDir,'status.json'),'utf8'));}catch{return null;}};
@@ -41,7 +43,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   let state=await api('/api/v1/engineering/setup?'+query,null,'GET');
   const sources=setup.ports.map((port,channel)=>{
     let csv='sourcePointId,name,type,ioa,typeId,unit\n';
-     for(let i=0;i<rowsPerSource;i++){const index=i*80+channel,analog=i===rowsPerSource-1;csv+=`source-${i},point-${String(index).padStart(6,'0')},${analog?'analog':'single_point'},${i+1},${analog?13:joint&&i===0?30:1},${analog?'kV':''}\n`;}
+     for(let i=0;i<rowsPerSource;i++){const index=i*80+channel,analog=i===rowsPerSource-1;csv+=`source-${i},point-${String(index).padStart(6,'0')},${analog?'analog':'single_point'},${i+1},${analog?13:(joint||centralSoe)&&i===0?30:1},${analog?'kV':''}\n`;}
     return {channelId:`source-${channel}`,name:`装置${channel}`,vendor:'隔离模拟',protocolId:'iec104',nodeId:'loop-node',remoteAddress:'127.0.0.1',port,commonAddress:1,stationTimeZone:'UTC',equipmentCode:`device-${channel}`,equipmentName:`测控${channel}`,category:'general',stationCode:`station-${channel<40?1:2}`,stationName:`${channel<40?1:2}号站`,files:[{fileId:`file-${channel}`,name:`device-${channel}.csv`,format:'csv',contentBase64:Buffer.from(csv).toString('base64'),sha256:createHash('sha256').update(csv).digest('hex'),sheetName:'',headerRow:1,mapping:{},defaults:{}}]};
   });
    if(forward80)assert.notEqual(state.setup.historyRecordingEnabled,true,'new forward setup defaults to no history');
@@ -63,7 +65,28 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
      await until(async()=>{if(await page.getByText(/原任务已提交工程草稿/).isVisible())return true;const section=page.getByRole('region',{name:'候选暂存与差异',exact:true});if((await section.innerText()).includes('认证服务繁忙')&&await section.getByRole('button',{name:'核查原暂存任务',exact:true}).isEnabled())await section.getByRole('button',{name:'核查原暂存任务',exact:true}).click();return false;},'original commit recovered after refresh',60000);
    }else await page.locator('.ps-preview-bar').waitFor();assert.equal(commits,1);await page.unroute('**/api/v1/engineering/staging/commit?*');
    state=await api('/api/v1/engineering/setup?'+query,null,'GET');assert.equal(state.pointCount,pointCount);assert.equal(state.channelCount,80);evidence.importMs=Date.now()-started;
-   let inventory=await control('partition-history-inventory');assert.equal(inventory.ok,true);assert.equal(inventory.draftPoints,pointCount);assert.equal(inventory.policies,pointCount);assert.equal(inventory.rows,0);evidence.beforePublication=inventory;save();
+   let inventory=await control('partition-history-inventory');assert.equal(inventory.ok,true);assert.equal(inventory.draftPoints,pointCount);assert.equal(inventory.policies,centralSelected?0:pointCount);assert.equal(inventory.rows,0);
+   let selectedIds=[];
+   if(centralSelected){
+     const initial=await api('/api/v1/history/selection?'+query,null,'GET');assert.equal(initial.selected.length,0);
+     if(centralSoe){const list=await api('/api/v1/draft-points/list?'+new URLSearchParams({projectId,revisionId,limit:'100',text:'point-0000'}),null,'GET');
+       const soe=list.points.filter(p=>p.type==='single_point'&&Number(p.name.slice(6))<80);assert.equal(soe.length,80);selectedIds.push(...soe.map(p=>p.pointId));}
+     let after='';while(selectedIds.length<2920){const fields={projectId,revisionId,limit:'100'};if(after)fields.afterPointId=after;const list=await api('/api/v1/draft-points/list?'+new URLSearchParams(fields),null,'GET');
+       for(const p of list.points)if(p.type==='single_point'&&selectedIds.length<2920&&!selectedIds.includes(p.pointId))selectedIds.push(p.pointId);
+       after=list.nextAfterPointId;if(!after&&selectedIds.length<2920)throw Error('not enough draft state points');}
+     const analogPage=await api('/api/v1/draft-points/list?'+new URLSearchParams({projectId,revisionId,limit:'100',text:'point-0599'}),null,'GET');
+     const analogIds=analogPage.points.filter(p=>p.type==='analog').map(p=>p.pointId);assert.equal(analogIds.length,80);selectedIds.push(...analogIds);
+     const policy={schemaVersion:1,onValueChange:true,onQualityChange:true,periodicMillis:null,maximumGapMillis:null,floatDeadband:0,inputSource:'realtime'};
+     const operationId='history-select-3000';const selectionResponse=await context.request.put(origin+'/api/v1/history/selection',{headers,data:{schemaVersion:1,projectId,revisionId,operationId,expectedRevisionRowVersion:state.revisionRowVersion,changes:selectedIds.map(pointId=>({pointId,historyPolicy:analogIds.includes(pointId)?{...policy,onValueChange:false,periodicMillis:60000}:policy}))}});
+     const selectionBody=await selectionResponse.json();
+     if(selectionResponse.ok())evidence.selection=selectionBody;
+     else if(selectionResponse.status()===503&&['SCOPE_RESULT_UNKNOWN','HISTORY_SELECTION_RESULT_UNKNOWN'].includes(selectionBody.code)){
+       evidence.selectionUnknown=selectionBody;evidence.selection=await until(async()=>{const r=await context.request.get(origin+'/api/v1/engineering/operation?'+new URLSearchParams({projectId,operationId}),{headers});const b=await r.json();if([403,404,503].includes(r.status()))return false;assert.ok(r.ok(),JSON.stringify(b));return b;},'original selection operation receipt',60000);
+       assert.equal(evidence.selection.action,'historySelect');assert.equal(evidence.selection.operationId,operationId);
+     }else throw Error(`selection: ${selectionResponse.status()} ${JSON.stringify(selectionBody)}`);
+     state=await api('/api/v1/engineering/setup?'+query,null,'GET');inventory=await control('partition-history-inventory');assert.equal(inventory.policies,3000);save();
+   }
+   evidence.beforePublication=inventory;save();
    console.log('PASS committed points with policies; lost response recovered',pointCount,evidence.importMs);
   if(joint) {
     const catalog=await api('/api/v1/forwarding/sources?'+new URLSearchParams({projectId,revisionId,q:'point-0000',limit:'100'}),null,'GET');
@@ -124,6 +147,35 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.checked,expectedLivePoints);assert.equal(inventory.invalid,0);evidence.verifiedHistory=inventory;save();
     console.log('PASS all realtime history points individually decoded and checked',expectedLivePoints,evidence.historyMs);
     if(outputEnabled) {evidence.outputChanges=await until(()=>{const s=receiverStatus();return s?.capacityProfile?.changed===outputPoints?s:false;},'all output changes',120000);save();}
+    if(centralSelected){
+      if(centralSoe){
+        inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.eventRows===80&&v.eventPoints===80?v:false;},'80 selected device SOE events',60000);
+        evidence.firstSoe=inventory;
+        const repeat=await control('partition-history-update',{first:0,count:80,step:1});assert.equal(repeat.completed,80);
+        inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.eventRows===160&&v.eventPoints===80?v:false;},'80 additional equal-valued device SOE events',60000);
+        assert.equal(inventory.rows,3000);evidence.repeatSoe=inventory;
+        evidence.soeQuery=await api('/api/v1/history/events?'+new URLSearchParams({projectId,pointId:selectedIds[0],fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');
+        assert.equal(evidence.soeQuery.samples.length,2);assert.ok(evidence.soeQuery.samples.every(s=>s.event.sourceTime));save();
+      }
+      const history=await api('/api/v1/history/points?'+new URLSearchParams({projectId,pointId:selectedIds[0],fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');
+      assert.equal(history.samples.length,1);evidence.selectedHistory=history;
+      const notSelected=await catalog('point-0300');const unselectedId=notSelected.points.find(p=>!selectedIds.includes(p.pointId))?.pointId;assert.ok(unselectedId);
+      const unselected=await api('/api/v1/history/points?'+new URLSearchParams({projectId,pointId:unselectedId,fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');
+      assert.equal(unselected.samples.length,0);evidence.unselectedHistory=unselected;save();
+      const periodicStart=Date.now();await control('partition-history-update',{first:pointCount-80,count:80,step:2});await delay(2000);inventory=await control('partition-history-inventory');assert.equal(inventory.rows,3000);
+      await delay(Math.max(0,61000-(Date.now()-periodicStart)));await control('partition-history-update',{first:pointCount-80,count:80,step:3});
+      inventory=await until(async()=>{const v=await control('partition-history-inventory');return v.rows===3080?v:false;},'selected analog 60-second observations',30000);evidence.periodicHistory=inventory;
+      const analogHistory=await api('/api/v1/history/points?'+new URLSearchParams({projectId,pointId:tailId,fromSeconds:String(Math.floor(started/1000)-5),fromNanos:'0',throughSeconds:String(Math.floor(Date.now()/1000)+2),throughNanos:'0',limit:'100'}),null,'GET');assert.deepEqual(analogHistory.samples.map(s=>s.point.value.value),[90,92]);evidence.analogHistory=analogHistory;save();
+      const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      evidence.reports={};for(const kind of ['hourly','statistics','alarms','soe']){
+        const operationId='selected-history-'+kind;
+        await api('/api/v1/reports',{schemaVersion:1,action:'create',projectId,operationId,kind,fromDate:date,throughDate:date,pointIds:[selectedIds[0]],toleranceMinutes:5});
+        const task=await until(async()=>{const t=await api('/api/v1/reports/task?'+new URLSearchParams({projectId,operationId}),null,'GET');if(t.state==='failed')throw Error(JSON.stringify(t));return t.state==='completed'?t:false;},kind+' report',120000);
+        if(centralSoe&&kind==='soe')assert.equal(task.rowCount,2);
+        const file=await context.request.get(origin+'/api/v1/reports/download?'+new URLSearchParams({projectId,operationId}),{headers});assert.equal(file.status(),200);const bytes=await file.body();assert.equal(bytes.subarray(0,2).toString(),'PK');
+        evidence.reports[kind]={rows:task.rowCount,bytes:bytes.length};save();
+      }
+    }else{
     // A fresh equal-valued state and an analog change before 60s do not create rows.
     const baseline=Date.now();await control('partition-history-update',{first:pointCount-80,count:80,step:2});
     evidence.repeatSoeSubmission=await control('partition-history-update',{first:0,count:80,step:1});assert.equal(evidence.repeatSoeSubmission.completed,80);save();await delay(2000);
@@ -135,6 +187,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     assert.equal(history.samples.length,2);assert.deepEqual(history.samples.map(s=>s.point.value.value),[90,92]);assert.ok(history.samples.every(s=>s.point.sourceTime===null));evidence.tailHistory=history;evidence.periodicHistory=inventory;
     evidence.tailRealtime=await api('/api/v1/realtime/points/latest?'+new URLSearchParams({projectId,nodeId:'loop-node',pointId:tailId}),null,'GET');
     assert.equal(evidence.tailRealtime.point.value.value,92);assert.equal(evidence.tailRealtime.point.sourceTime,null);
+    }
   } else {
     // Forwarding is realtime only: 60000 changes must not create any history row.
     inventory=await control('partition-history-inventory');
@@ -198,6 +251,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert.deepEqual(evidence.restartedBatch.nodes.map(n=>n.taskRowVersion),original.nodes.map(n=>n.taskRowVersion));
   if(historyEnabled) {
     inventory=await control('partition-history-inventory',{verify:true});assert.equal(inventory.rows,expectedLivePoints+80);assert.equal(inventory.invalid,0);evidence.restartHistory=inventory;
+    if(centralSoe){assert.equal(inventory.eventRows,160);assert.equal(inventory.eventPoints,80);}
   } else {
     inventory=await control('partition-history-inventory');
     assert.equal(inventory.rows,0,'restart must not manufacture forward history');
@@ -230,6 +284,12 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
         &&x.state.active===((cycles-1+Number(x.rule.ruleId.slice(-6)))%2===0))?r:false;
     },'all 80 final alarm states match source values',30000);save();
   }
+   if(centralSelected){
+     await page.goto(origin+'/ops');await page.locator('#ops-tab-history').click();const directoryView=page.getByRole('region',{name:'历史数据浏览',exact:true});await directoryView.waitFor({timeout:30000});
+     await until(async()=>await directoryView.getByRole('button',{name:'下一页点位',exact:true}).isEnabled(),'history first bounded page',60000);
+     await directoryView.getByRole('button',{name:'下一页点位',exact:true}).click();await until(async()=>await directoryView.getByRole('button',{name:'上一页点位',exact:true}).isEnabled(),'history second bounded page',60000);
+     evidence.historyDirectoryPaging=true;save();
+   }
    if(forward80){
      await page.goto(origin+'/ops');await page.getByRole('region',{name:'实时数据浏览',exact:true}).waitFor({timeout:30000});
      await page.getByRole('button',{name:'下一页点位',exact:true}).click({timeout:30000});

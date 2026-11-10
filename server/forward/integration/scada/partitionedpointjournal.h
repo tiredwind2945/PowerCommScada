@@ -11,6 +11,7 @@ struct PartitionedJournalBudget {
     qsizetype nodeUpdates = 65536;
     int partitionUpdates = 4096;
     qsizetype inFlightBytes = 8 * 1024 * 1024;
+    qsizetype maxSnapshotBytes = 4 * 1024 * 1024;
     int inFlightTransfers = 4;
     bool valid() const;
 };
@@ -34,7 +35,7 @@ public:
     bool begin(const PowerComm::ForwardWire::RuntimePartitionPlan &, QString instanceId,
         const QHash<QString, PowerComm::App::PointBinding> &, quint64 lastStoreSequence,
         const QHash<QString, PowerComm::App::PointStoreEvent> &latest,
-        PartitionedJournalBudget budget = {}, QString *error = nullptr);
+        PartitionedJournalBudget budget = {}, QString *error = nullptr, bool compactSnapshots = false);
     bool observe(const ProjectedPointObservation &, QString *error = nullptr);
     std::optional<PartitionJournalSnapshot> nextSnapshot(int maxBytes, QString *error = nullptr);
     std::optional<PartitionJournalSnapshot> nextSnapshotFor(QStringView partitionId, int maxBytes, QString *error = nullptr);
@@ -82,5 +83,6 @@ private:
     int m_inFlightTransfers = 0;
     quint64 m_lastSequence = 0;
     bool m_active = false;
+    bool m_compactSnapshots = false;
 };
 } // namespace PowerCommForwarder::Scada

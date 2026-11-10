@@ -38,9 +38,43 @@ private slots:
     void appliesFloatDeadbandWithoutRoundingIntegers();
     void recordsOnIncomingPeriodicAndMaximumGapBoundaries();
     void resetsAtNewTrustedStreamAndBoundsTrackedPoints();
+    void acceptsExplicitBoundedCapacity();
     void rejectsInvalidInputsWithoutMovingWatermark();
     void selectsWholeBatchWithoutPartialAdvance();
 };
+
+void TestHistoryRecordSelector::acceptsExplicitBoundedCapacity()
+{
+    history::HistoryRecordSelector selector(10000);
+    auto sample = point();
+    const auto stream = identity();
+    const history::HistoryRecordPolicy policy;
+    for (int i = 0; i < 10000; ++i) {
+        sample.pointId = QStringLiteral("point-%1").arg(i);
+        QCOMPARE(selector.observe(stream, 0, sample, policy), history::HistoryRecordDecision::Record);
+    }
+    QCOMPARE(selector.trackedPoints(), qsizetype(10000));
+    sample.pointId = QStringLiteral("overflow");
+    QCOMPARE(selector.observe(stream, 0, sample, policy), history::HistoryRecordDecision::CapacityExceeded);
+    history::HistoryRecordSelector invalid(10001);
+    QCOMPARE(invalid.observe(stream, 0, sample, policy), history::HistoryRecordDecision::CapacityExceeded);
+
+    history::HistoryRecordSelector expanded(5000);
+    for (int i = 0; i < 4096; ++i) {
+        sample.pointId = QStringLiteral("batch-point-%1").arg(i);
+        QCOMPARE(expanded.observe(stream, 0, sample, policy), history::HistoryRecordDecision::Record);
+    }
+    sample.pointId = QStringLiteral("batch-point-4096");
+    realtime::PointPartitionBatch batch;
+    batch.identity = stream; batch.sessionEpoch = 1; batch.updates = {{1, sample}};
+    QHash<QString, history::HistoryRecordPolicy> policies{{sample.pointId, policy}};
+    history::HistoryRecordSelector prepared;
+    QCOMPARE(expanded.prepareBatch(batch, policies, &prepared).decision, history::HistoryRecordDecision::Record);
+    QCOMPARE(expanded.trackedPoints(), qsizetype(4096));
+    QCOMPARE(prepared.trackedPoints(), qsizetype(4097));
+    sample.pointId = QStringLiteral("batch-point-4097");
+    QCOMPARE(prepared.observe(stream, 0, sample, policy), history::HistoryRecordDecision::Record);
+}
 
 void TestHistoryRecordSelector::recordsValueQualityAndSourceChanges()
 {

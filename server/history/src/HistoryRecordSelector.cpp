@@ -157,7 +157,7 @@ HistoryRecordDecision HistoryRecordSelector::observe(
     const QString key = identity.projectId + QChar{0x1f} + point.pointId;
     auto it = m_states.find(key);
     if (it == m_states.end()) {
-        if (m_states.size() >= MaximumTrackedPoints)
+        if (m_states.size() >= m_maximumTrackedPoints)
             return HistoryRecordDecision::CapacityExceeded;
         m_states.insert(key, State{identity, sequence, point});
         return HistoryRecordDecision::Record;

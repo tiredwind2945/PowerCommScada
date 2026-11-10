@@ -207,10 +207,10 @@ std::optional<project::DraftArtifactSaveRequest> parseDraftArtifactSave(
     }
     if (object.contains("runtimeModelBase64")) {
         const auto input=object.value("runtimeModelBase64");
-        if (!input.isString() || input.toString().size()>11184812) return std::nullopt;
+        if (!input.isString() || input.toString().size()>((project::MaximumForwardRuntimeModelBytes+2)/3)*4) return std::nullopt;
         const auto bytes=input.toString().toLatin1();
         result.runtimeModelJson=QByteArray::fromBase64(bytes,QByteArray::AbortOnBase64DecodingErrors);
-        if (result.runtimeModelJson.isEmpty() || result.runtimeModelJson.size()>8*1024*1024
+        if (result.runtimeModelJson.isEmpty() || result.runtimeModelJson.size()>project::MaximumForwardRuntimeModelBytes
             || result.runtimeModelJson.toBase64()!=bytes) return std::nullopt;
     }
     return result;
@@ -654,7 +654,7 @@ std::optional<QPair<QString, QStringList>> parseDraftPointQuery(
 std::optional<project::DraftPointListRequest> parseDraftPointList(
     const transport::HttpRequest &request)
 {
-    if (!request.body.isEmpty() || request.query.size() > 700) return std::nullopt;
+    if (!request.body.isEmpty() || request.query.size() > 2048) return std::nullopt;
     project::DraftPointListRequest result;
     QSet<QString> seen;
     static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
@@ -667,6 +667,10 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
             result.limit = field.second.toInt(&okay);
             if (!okay || QString::number(result.limit) != field.second
                 || result.limit < 1 || result.limit > 100) return std::nullopt;
+        } else if (field.first == u"text") {
+            for (const auto ch : field.second) if (ch.isNull() || ch.unicode() < 32) return std::nullopt;
+            result.searchText = field.second.trimmed();
+            if (result.searchText.isEmpty() || result.searchText.size() > 128) return std::nullopt;
         } else {
             if (!idPattern.match(field.second).hasMatch()) return std::nullopt;
             if (field.first == u"projectId") result.projectId = field.second;
@@ -1878,6 +1882,10 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftPointList(
                                 referenced = referenced || input.channelId == query.channelId;
                             if (!referenced) return unavailableResponse(context, false);
                         }
+                        if (!query.searchText.isEmpty()
+                            && !point.pointId.contains(query.searchText, Qt::CaseInsensitive)
+                            && !point.name.contains(query.searchText, Qt::CaseInsensitive))
+                            return unavailableResponse(context, false);
                         points.append(draftPointJson(point));
                         previousId = point.pointId;
                     }
@@ -2072,7 +2080,7 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
             QStringLiteral("AUTH_CSRF_REJECTED"),
             QStringLiteral("请求安全校验失败")));
     }
-    const auto parsed = parseDraftArtifactSave(request, 12*1024*1024);
+    const auto parsed = parseDraftArtifactSave(request, project::MaximumForwardRuntimeModelRecordBytes);
     if (!parsed) {
         wipe(session.value);
         return ready(publicError(context, 400,

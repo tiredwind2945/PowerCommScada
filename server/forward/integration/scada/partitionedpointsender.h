@@ -35,7 +35,8 @@ public:
     bool begin(const PowerComm::ForwardWire::RuntimePartitionPlan &, QString instanceId, quint64 sessionEpoch,
         const QHash<QString, PowerComm::App::PointBinding> &, quint64 lastStoreSequence,
         const QHash<QString, PowerComm::App::PointStoreEvent> &latest,
-        PartitionedJournalBudget journalBudget = {}, PartitionSenderBudget = {}, QString *error = nullptr);
+        PartitionedJournalBudget journalBudget = {}, PartitionSenderBudget = {}, QString *error = nullptr,
+        bool compactSnapshots = false);
     bool observe(const ProjectedPointObservation &, QString *error = nullptr);
     std::optional<PartitionSenderOffer> next(qint64 monotonicMs, QString *error = nullptr);
     bool completed(quint64 ticket, bool sent, qint64 monotonicMs);
@@ -54,7 +55,7 @@ private:
         EncodedPointSnapshot snapshot;
         qsizetype snapshotIndex = 0;
         QByteArray receipt;
-        std::optional<PowerComm::ForwardWire::PartitionDataFrame> lastSnapshotAck, lastDeltaAck, lastBarrierAck;
+        std::optional<PowerComm::ForwardWire::PartitionDataFrame> lastSnapshotAck, lastProgressAck, lastDeltaAck, lastBarrierAck;
         quint64 lastResyncAckIncarnation = 0;
         PowerComm::ForwardWire::PartitionDataKind sentKind = PowerComm::ForwardWire::PartitionDataKind::SnapshotBegin;
         quint64 sentSequence = 0, sentNextSequence = 0, ticket = 0;

@@ -7,7 +7,7 @@ export function createReportClient(context,fetcher=globalThis.fetch){const reque
  const post=async body=>validateTask(await request('/api/v1/reports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,...body})}),context.projectId,body.operationId);
  return {
  async projects(kind,signal){const r=await request(`/api/v1/reports/catalog/projects?kind=${kind}`,{signal});if(r.schemaVersion!==1||!Array.isArray(r.projects)||r.projects.length>2)throw new ScadaApiError(502,"工程目录无效");return r;},
- async points(kind,fields,signal){const r=await request(url("/catalog",{kind,after:fields.afterPointId||"",q:fields.q||""}),{signal});if(r.projectId!==context.projectId||!Array.isArray(r.points)||r.points.length>100)throw new ScadaApiError(502,"点位目录无效");return r;},
+ async points(kind,fields,signal){const r=await request(url("/catalog",{kind,after:fields.afterPointId||"",q:fields.q||"",...(fields.selectedOnly?{selected:"1"}:{})}),{signal});if(r.projectId!==context.projectId||!Array.isArray(r.points)||r.points.length>100)throw new ScadaApiError(502,"点位目录无效");return r;},
  create:body=>post({...body,action:'create'}),change:(operationId,action)=>post({operationId,action}),
  async task(operationId,signal){return validateTask(await request(url('/task',{operationId}),{signal}),context.projectId,operationId);},
  async list(after='',signal){const result=await request(url('',{after}),{signal});if(!Array.isArray(result.tasks)||result.tasks.length>20)throw new ScadaApiError(502,'报表列表无效');result.tasks.forEach(t=>validateTask(t,context.projectId));return result;},

@@ -38,6 +38,12 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       }return {uploadId};
     },
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
+    publicationCapability: async (revisionId,nodeId,expectedRevisionRowVersion) => {
+      if(!id(revisionId)||!id(nodeId))throw new ScadaApiError(422,'无法确定采集节点，请先核对采集节点配置。');
+      const r=check(await request('/api/v1/draft-artifacts?'+new URLSearchParams({projectId,revisionId,nodeId})));
+      if(r.revisionId!==revisionId||r.nodeId!==nodeId||!version(r.revisionRowVersion)||r.revisionRowVersion!==expectedRevisionRowVersion||typeof r.bundlePreparationEnabled!=='boolean')throw new ScadaApiError(502,'发布条件未能核验或草稿已变化，请重新读取后重试。');
+      return r.bundlePreparationEnabled;
+    },
     plan: async fields => {const r=check(await request('/api/v1/engineering/plan?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}));
       if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
   };

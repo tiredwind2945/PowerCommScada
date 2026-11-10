@@ -464,7 +464,7 @@ function renderEngineering() {
     onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void publishSimpleConfiguration();}},
     channel: {...commonContext, revisionId: data.channelRevisionId,
       refreshVersion: data.channelRefreshVersion, onChanged: revisionId => changed('channel', revisionId)},
-    point: {...commonContext, revisionId: data.pointRevisionId,
+    point: {...commonContext, business:callbacks.context?.business, revisionId: data.pointRevisionId,
       refreshVersion: data.pointRefreshVersion, onChanged: revisionId => changed('point', revisionId)},
     binding: {...commonContext, revisionId: data.bindingRevisionId,
       refreshVersion: data.bindingRefreshVersion, onChanged: revisionId => changed('binding', revisionId)},
@@ -1550,7 +1550,7 @@ async function prepareSimplePublication() {
       const versions=await client.artifactVersions(revisionId,target.nodes[0]);
       if(data!==state.engineering||flow.generation!==generation)return;
       if(versions.artifactFormat==='bundle_v1'){
-        if(versions.bundlePreparationEnabled!==true)throw Error('服务尚未启用分区发布。');
+        if(versions.bundlePreparationEnabled!==true)throw Error('当前草稿需要分区发布，但服务尚未启用。草稿已保留，尚未下发；请联系管理员启用分区发布后重新发布。');
         flow.phase='idle';flow.message='正在准备分区发布…';
         data.partitionPublication=true;data.partitionPublishRequest=(data.partitionPublishRequest||0)+1;
         renderEngineering();return;
@@ -1565,7 +1565,7 @@ async function prepareSimplePublication() {
     let runtimeModelBase64;
     if (data.runtimeModelFile) {
       const file = data.runtimeModelFile;
-      if (!file.size || file.size > 8 * 1024 * 1024) throw Error("请选择非空且不超过8 MiB的完整运行模型。");
+      if (!file.size || file.size > 47 * 1024 * 1024) throw Error("请选择非空且不超过 47 MiB 的完整运行模型。");
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (file !== data.runtimeModelFile || flow.generation !== generation) return;
       let binary = "";
@@ -1811,7 +1811,7 @@ function renderSimpleEngineering() {
     const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "请选择目标节点"; target.append(placeholder);
   }
   for (const nodeId of flow.nodes) {const option = document.createElement("option"); option.value = nodeId; option.textContent = nodeId; target.append(option);}
-  dom.querySelector('.publication-flow-target').hidden = flow.phase === 'completed' || flow.phase === 'review';
+  dom.querySelector('.publication-flow-target').hidden = flow.phase !== 'choose';
   target.value = flow.nodeId;
   target.disabled = locked || flow.nodes.length < 2;
   const prepare = dom.querySelector("#publication-flow-prepare");

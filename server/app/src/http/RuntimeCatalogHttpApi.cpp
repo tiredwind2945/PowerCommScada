@@ -38,8 +38,10 @@ struct Query {
     QString filterChannel;
     QString pointKind;
     QString exactPointId;
+    QString destinationId;
     QString expected;
     bool expectedSet = false;
+    bool sourceOrder = false;
     int limit = 32;
 };
 std::optional<Query> parse(const transport::HttpRequest &request, int kind)
@@ -81,9 +83,18 @@ std::optional<Query> parse(const transport::HttpRequest &request, int kind)
         } else if (kind == 2 && field.first == u"exactPointId") {
             if (!stableId(field.second)) return std::nullopt;
             result.exactPointId = field.second;
+        } else if (kind == 2 && field.first == u"destinationId") {
+            if (!stableId(field.second)) return std::nullopt;
+            result.destinationId = field.second;
+        } else if (kind == 2 && field.first == u"order") {
+            if (field.second != u"source") return std::nullopt;
+            result.sourceOrder = true;
         } else return std::nullopt;
     }
     if (result.purposeName.isEmpty() || (kind != 0 && result.projectId.isEmpty())) return std::nullopt;
+    if (result.sourceOrder && (result.purpose!=project::RuntimeCatalogPurpose::Realtime || !result.exactPointId.isEmpty())) return std::nullopt;
+    if (!result.destinationId.isEmpty() && (!result.sourceOrder || !result.filterChannel.isEmpty())) return std::nullopt;
+    if (result.sourceOrder && !result.after.isEmpty() && (!result.expectedSet || result.expected.isEmpty())) return std::nullopt;
     if (!result.exactPointId.isEmpty() && (seen.contains(QStringLiteral("q"))
         || seen.contains(QStringLiteral("afterPointId")) || seen.contains(QStringLiteral("channelKey")))) return std::nullopt;
     return result;
@@ -126,6 +137,20 @@ bool candidateProject(const identity::CurrentSessionResult &session, QStringView
         identity::ResourceContext resource;
         resource.projectId = projectId.toString(); resource.scopeIds.insert(binding.scopeType, binding.scopeId);
         if (identity::AuthorizationEvaluator{}.allows(session.success->user.userId, {binding}, action, resource, QDateTime::currentDateTimeUtc())) return true;
+    }
+    return false;
+}
+bool allowsForwarding(const identity::CurrentSessionResult &session, QStringView projectId)
+{
+    if (!validSession(session)) return false;
+    identity::ResourceContext resource; resource.projectId=projectId.toString();
+    const identity::AuthorizationEvaluator evaluator;
+    for (const auto &binding:session.success->authorization.bindings) {
+        const QVector<identity::RoleBinding> one{binding};
+        if (evaluator.allows(session.success->user.userId,one,u"forwarding.read",resource,session.evaluatedAtUtc)
+            && evaluator.allows(session.success->user.userId,one,u"point.read",resource,session.evaluatedAtUtc)
+            && (evaluator.allows(session.success->user.userId,one,u"workspace.ops.enter",resource,session.evaluatedAtUtc)
+                || evaluator.allows(session.success->user.userId,one,u"workspace.engineering.enter",resource,session.evaluatedAtUtc))) return true;
     }
     return false;
 }
@@ -211,6 +236,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             const auto denied = [&]() { return publicError(context, 403, QStringLiteral("RUNTIME_CATALOG_ACCESS_DENIED"), QStringLiteral("无权读取该运行目录")); };
             auto auth = current();
             if (!validSession(auth)) return authError(auth);
+            if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
             const QString action = query.equipment ? QStringLiteral("equipment.read") : permission(query.purpose);
             if (!identity::AuthorizationEvaluator{}.allowsInAnyScope(auth.success->user.userId, auth.success->authorization.bindings, action, auth.evaluatedAtUtc)) return denied();
             if (query.equipment && (!m_scopeAccess.resolver || !m_scopeAccess.equipmentIds)) return denied();
@@ -232,7 +258,9 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                 QSet<QString> witnessedChannels;
                 qsizetype scanned=0; bool havePage=false;
                 do {
-                    auto page=repository->partitionPage(projectId,after,kind==2?query.q:QString{},kind==2?query.exactPointId:QString{});
+                    auto page=query.sourceOrder
+                        ? [&](){auto source=repository->sourcePage(projectId,after,query.q,query.pointKind,query.filterChannel,query.destinationId);using Page=persistence::DbResult<std::optional<project::RuntimeCatalogSnapshot>>;if(!source)return Page::failure(source.error());return Page::success(source.takeValue());}()
+                        : repository->partitionPage(projectId,after,kind==2?query.q:QString{},kind==2?query.exactPointId:QString{});
                     if (!page) return R::failure(page.error());
                     if (!page.value()) {
                         if (havePage) return R::failure({persistence::DbErrorCode::Conflict,"运行版本变化","RUNTIME_CATALOG_CHANGED",false});
@@ -250,11 +278,11 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                     if (!validSession(auth)) return R::failure({persistence::DbErrorCode::PermissionDenied,"会话已变化","RUNTIME_CATALOG_ACCESS_DENIED",false});
                     for (const auto &channel:value.channels) channels.insert(channel.channelKey,channel);
                     if (channels.size()>100) return R::failure({persistence::DbErrorCode::CapacityExceeded,"通道超限","RUNTIME_CATALOG_BUDGET_EXCEEDED",false});
-                    QString previous=after;
+                    QString previous=after;QSet<QString> pageIds;
                     for (const auto &point:value.points) {
-                        if (!stableId(point.pointId) || point.pointId<=previous)
+                        if (!stableId(point.pointId) || (query.sourceOrder ? (point.pointId==after || pageIds.contains(point.pointId)) : point.pointId<=previous))
                             return R::failure({persistence::DbErrorCode::InvalidData,"目录顺序无效","RUNTIME_CATALOG_PAGE_INVALID",false});
-                        previous=point.pointId;
+                        previous=point.pointId;pageIds.insert(point.pointId);
                         if (++scanned>100000 || taskDeadline.hasExpired())
                             return R::failure({persistence::DbErrorCode::CapacityExceeded,"目录扫描预算用尽","RUNTIME_CATALOG_BUDGET_EXCEEDED",true});
                         if (!allowed(m_scopeAccess,auth,projectId,point.pointId,action,point.calculationDependencies)) continue;
@@ -352,31 +380,36 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                 payload.insert(QStringLiteral("activeRevisionId"), nullable(snapshot.project.activeRevisionId));
                 QJsonArray entries;
                 QString lastKey;
-                QSet<QString> visibleChannels;
-                for (const auto &point : snapshot.points)
-                    if (allowed(m_scopeAccess, auth, query.projectId, point.pointId, action,point.calculationDependencies)) visibleChannels.unite(point.channelKeys);
-                if (!validSession(auth)) return unavailableResponse(context, false);
                 if (kind == 1) {
+                    // A channel only needs one authorized point witness. Do not
+                    // repeatedly authorize all points for point-page requests,
+                    // nor retain every point as a proof for the channel list.
+                    QMap<QString,const project::RuntimeCatalogPoint*> witnesses;
+                    for (const auto &point : snapshot.points) {
+                        bool needsWitness=false;for(const auto &key:point.channelKeys)if(!witnesses.contains(key)){needsWitness=true;break;}
+                        if(needsWitness&&allowed(m_scopeAccess,auth,query.projectId,point.pointId,action,point.calculationDependencies))
+                            for(const auto &key:point.channelKeys)if(!witnesses.contains(key))witnesses.insert(key,&point);
+                    }
+                    if (!validSession(auth)) return unavailableResponse(context, false);
                     QString previous;
                     for (const auto &channel : snapshot.channels) {
                         if (!channelKey(channel.channelKey) || channel.channelKey <= previous) return unavailableResponse(context, false);
                         previous = channel.channelKey;
-                        if (channel.channelKey <= query.after || !visibleChannels.contains(channel.channelKey)
+                        if (channel.channelKey <= query.after || !witnesses.contains(channel.channelKey)
                             || !matches(channel.name, channel.channelId, query.q)) continue;
                         entries.append(QJsonObject{{QStringLiteral("channelKey"), channel.channelKey}, {QStringLiteral("nodeId"), channel.nodeId},
                             {QStringLiteral("channelId"), channel.channelId}, {QStringLiteral("name"), channel.name}, {QStringLiteral("archived"), channel.archived}});
                         if (entries.size() > query.limit) break;
                         lastKey = channel.channelKey;
+                        const auto *witness=witnesses.value(channel.channelKey);
+                        remember(query.projectId,*witness);returnedPoints.append({query.projectId,witness->pointId});
                     }
-                    // Every disclosed channel must still have an authorized descendant on return.
-                    for (const auto &point : snapshot.points)
-                        if (allowed(m_scopeAccess, auth, query.projectId, point.pointId, action,point.calculationDependencies)) {remember(query.projectId,point);returnedPoints.append({query.projectId, point.pointId});}
                 } else {
-                    QString previous;
+                    QString previous;QSet<QString> pointIds;
                     for (const auto &point : snapshot.points) {
-                        if (!stableId(point.pointId) || point.pointId <= previous) return unavailableResponse(context, false);
-                        previous = point.pointId;
-                        if (point.pointId <= query.after || !allowed(m_scopeAccess, auth, query.projectId, point.pointId, action,point.calculationDependencies)
+                        if (!stableId(point.pointId) || (query.sourceOrder ? pointIds.contains(point.pointId) : point.pointId <= previous)) return unavailableResponse(context, false);
+                        previous = point.pointId;pointIds.insert(point.pointId);
+                        if ((!query.sourceOrder && point.pointId <= query.after) || !allowed(m_scopeAccess, auth, query.projectId, point.pointId, action,point.calculationDependencies)
                             || (!query.exactPointId.isEmpty() && point.pointId != query.exactPointId)
                             || !matches(point.name, point.pointId, query.q)
                             || (!query.pointKind.isEmpty() && query.pointKind != (point.valueKind == u"single_point" || point.valueKind == u"double_point" ? u"signal" : point.valueKind == u"analog" ? u"measurement" : u"other"))
@@ -412,6 +445,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             }
             auth = current();
             if (!validSession(auth)) return authError(auth);
+            if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
             if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
             for (const auto &point : returnedPoints) if (!allowed(m_scopeAccess, auth, point.first, point.second, action,calculationClosures.value(point.first+QChar(31)+point.second))) return denied();
             for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return denied();
@@ -422,6 +456,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
             // Baseline verification may block on storage; authorization must remain fresh after it.
             auth = current();
             if (!validSession(auth)) return authError(auth);
+            if (!query.destinationId.isEmpty() && !allowsForwarding(auth,query.projectId)) return denied();
             if (kind != 0 && !candidateProject(auth, query.projectId, action)) return denied();
             for (const auto &point : returnedPoints) if (!allowed(m_scopeAccess, auth, point.first, point.second, action,calculationClosures.value(point.first+QChar(31)+point.second))) return denied();
             for (const auto &device : returnedEquipment) if (!allowedEquipment(m_scopeAccess, auth, device.first, device.second)) return denied();

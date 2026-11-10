@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/forward/v2/point-snapshot-cursor.schema.json",
+  "title": "Forward → SCADA PointSnapshotCursor v2",
+  "description": "紧凑快照游标：sourceGenerations 必须为空，完整代次由已验证快照分块重建。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "schemaVersion",
+    "messageType",
+    "projectId",
+    "nodeId",
+    "instanceId",
+    "configRevision",
+    "streamId",
+    "snapshotId",
+    "nextSequence",
+    "sourceGenerations"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": "1"
+    },
+    "schemaVersion": {
+      "const": 2
+    },
+    "messageType": {
+      "const": "PointSnapshotCursor"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "nodeId": {
+      "$ref": "#/$defs/id"
+    },
+    "instanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configRevision": {
+      "$ref": "#/$defs/id"
+    },
+    "streamId": {
+      "$ref": "#/$defs/id"
+    },
+    "snapshotId": {
+      "$ref": "#/$defs/id"
+    },
+    "nextSequence": {
+      "$ref": "#/$defs/unsigned64"
+    },
+    "sourceGenerations": {
+      "type": "array",
+      "maxItems": 0,
+      "description": "绑定代次来自经完整校验的快照分块。"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "unsigned64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    }
+  }
+}

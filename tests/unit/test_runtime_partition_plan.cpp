@@ -32,11 +32,26 @@ QHash<QString, QString> owners(const RuntimePartitionPlan &value)
 class RuntimePartitionPlanTest : public QObject {
     Q_OBJECT
 private slots:
-    void splitsWithoutCreatingChannels()
+    void optInExtendedSinglePartitionRetainsStableOwnership()
+    {
+        const auto values=inputs(100000);
+        const auto extended=buildRuntimePartitionPlan("project","r1","node",1,values,nullptr,nullptr,100000);
+        QVERIFY(extended);QCOMPARE(extended->schemaVersion,2);QCOMPARE(extended->partitions.size(),1);
+        QCOMPARE(extended->partitions.first().points.size(),100000);
+        const auto encoded=encodeRuntimePartitionPlan(*extended);QVERIFY(!encoded.isEmpty());
+        const auto decoded=decodeRuntimePartitionPlan(encoded);QVERIFY(decoded);QCOMPARE(decoded->schemaVersion,2);
+        QCOMPARE(runtimePartitionPlanDigest(*decoded),runtimePartitionPlanDigest(*extended));
+        auto oldFormat=*extended;oldFormat.schemaVersion=1;QVERIFY(!validateRuntimePartitionPlan(oldFormat));
+        QVERIFY(!buildRuntimePartitionPlan("project","r1","node",1,inputs(1),nullptr,nullptr,0));
+        QVERIFY(!buildRuntimePartitionPlan("project","r1","node",1,inputs(1),nullptr,nullptr,100001));
+        QVERIFY(!buildRuntimePartitionPlan("project","r2","node",2,values,&*extended,nullptr,4096));
+        const auto next=buildRuntimePartitionPlan("project","r2","node",2,values,&*extended,nullptr,100000);
+        QVERIFY(next);QCOMPARE(owners(*next),owners(*extended));
+    }
+    void moreThan4096PointsRemainInOnePartition()
     {
         const auto first = plan(inputs(4096)); QVERIFY(first); QCOMPARE(first->partitions.size(), 1);
-        const auto split = plan(inputs(4097)); QVERIFY(split); QCOMPARE(split->partitions.size(), 2);
-        QCOMPARE(split->partitions[0].channelId, split->partitions[1].channelId);
+        const auto split = plan(inputs(4097)); QVERIFY(split); QCOMPARE(split->partitions.size(), 1);
         QCOMPARE(owners(*split).size(), 4097);
     }
     void fullCapacityCanonicalAndOrderIndependent()

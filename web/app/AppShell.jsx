@@ -26,15 +26,15 @@ function EntryGraphic() {
 }
 
 const loginBusinesses = [
-  {id: 'forward', number: '01', name: '采集转发', description: '接入现场设备，管理通道和点表，将数据转发至上级系统。', tags: ['多协议采集', '点表管理', '数据转发']},
+  {id: 'forward', number: '01', name: '采集转发', description: '接入现场设备，管理通道和点表，将数据转发至上级系统。', tags: ['IEC 104 采集', '点表管理', '数据转发']},
   {id: 'auxiliary', number: '02', name: '辅控系统', description: '监视站内辅助设备，查看设备状态、告警与历史趋势。', tags: ['设备总览', '告警管理', '历史趋势']},
   {id: 'central', number: '03', name: '集控系统', description: '配置站点设备与监视画面；多站集中总览仍在规划。', tags: ['站点与设备', '监视画面', '多站总览规划中']},
 ];
 
 function LoginBusinessScene({kind}) {
-  if (kind === 'forward') return <div className="pc-showcase-scene pc-showcase-forward" aria-label="示意场景：多种协议数据进入采集点表，再转发给上级系统">
-    <div className="pc-showcase-scene-head"><span>多协议数据接入</span><small>数据流转示意</small></div>
-    <div className="pc-showcase-flow"><div className="pc-showcase-node pc-showcase-source"><Broadcast/><strong>现场设备</strong><span>IEC 104 · Modbus</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node pc-showcase-core"><Database/><strong>采集与点表</strong><span>值 · 质量 · 时间</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node"><Desktop/><strong>上级系统</strong><span>数据转发</span></div></div>
+  if (kind === 'forward') return <div className="pc-showcase-scene pc-showcase-forward" aria-label="示意场景：IEC 104 数据进入采集点表，再转发给上级系统">
+    <div className="pc-showcase-scene-head"><span>IEC 104 数据接入</span><small>数据流转示意</small></div>
+    <div className="pc-showcase-flow"><div className="pc-showcase-node pc-showcase-source"><Broadcast/><strong>现场设备</strong><span>IEC 104</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node pc-showcase-core"><Database/><strong>采集与点表</strong><span>值 · 质量 · 时间</span></div><div className="pc-showcase-link"><i/><i/><i/></div><div className="pc-showcase-node"><Desktop/><strong>上级系统</strong><span>数据转发</span></div></div>
     <div className="pc-showcase-info"><span><i/>通道配置</span><span><i/>点位映射</span><span><i/>通信维护</span></div>
   </div>;
   if (kind === 'auxiliary') return <div className="pc-showcase-scene pc-showcase-auxiliary" aria-label="示意场景：温湿度、照明设备、空调及告警信息集中展示">

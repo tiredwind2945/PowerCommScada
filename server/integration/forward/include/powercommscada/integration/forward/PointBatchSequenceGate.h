@@ -31,7 +31,7 @@ enum class PointBatchGateOutcome
 class PointBatchSequenceGate final
 {
 public:
-    static constexpr qsizetype MaximumSourceBindings = 4096;
+    static constexpr qsizetype MaximumSourceBindings = 100000;
 
     bool establishFromSnapshot(
         PointStreamIdentity identity, quint64 nextSequence,

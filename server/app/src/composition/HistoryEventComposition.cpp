@@ -96,7 +96,7 @@ std::unique_ptr<EventHistoryRecoveryService> createMySqlEventHistoryRecovery(
                 EventHistoryConsumer consumer(*checkpoints, *samples,
                     [&points](QStringView project, QStringView revision, QStringView node, const QStringList &ids)
                         -> std::optional<QHash<QString, history::HistoryRecordPolicy>> {
-                        auto policies = points->publishedHistoryPolicies(project, revision, node, true, ids);
+                        auto policies = points->publishedHistoryPolicies(project, revision, node, true, ids, true);
                         return policies ? std::optional{policies.takeValue()} : std::nullopt;
                     });
                 for (const auto &stream : streams.value()) {

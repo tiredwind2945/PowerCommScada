@@ -35,8 +35,9 @@ QJsonObject prepareEngineeringRow(const QJsonObject &row,const std::optional<Log
     QJsonObject result{{"schemaVersion",1},{"planTaskRowVersion",QString::number(planVersion)},{"choice",choice},{"point",QJsonValue(QJsonValue::Null)}};
     if(choice!="delete"&&(choice=="use_source"||current)){
         auto point=choice=="use_source"?proposed(row["candidate"].toObject()):row["current"].toObject();
-        std::optional<history::HistoryRecordPolicy> history=current?current->historyPolicy:std::optional<history::HistoryRecordPolicy>{history::HistoryRecordPolicy{}};
-        if(!current&&(point["type"]=="analog"||point["type"]=="counter")){history->onValueChange=false;history->periodicMillis=60000;}
+        // Staged import is used by central and realtime-only forwarding. New
+        // points are not selected for history; preserve existing choices.
+        std::optional<history::HistoryRecordPolicy> history=current?current->historyPolicy:std::nullopt;
         point["historyPolicy"]=history?QJsonValue(QJsonDocument::fromJson(encodeHistoryRecordPolicy(*history)).object()):QJsonValue(QJsonValue::Null);
         point["stateSemantics"]=current&&current->stateSemantics?QJsonValue(QJsonDocument::fromJson(encodeSinglePointStateSemantics(*current->stateSemantics)).object()):QJsonValue(QJsonValue::Null);
         point["sourceRowVersion"]=current?QString::number(current->rowVersion):QStringLiteral("0");result["point"]=point;

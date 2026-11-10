@@ -2,6 +2,7 @@ import {CalculationEditor} from '../../features/calculations/CalculationEditor.j
 import React, {useEffect, useState} from 'react';
 import {ScadaChannels} from '../../features/channels/ScadaChannels.jsx';
 import {ScadaPoints} from '../../features/points/ScadaPoints.jsx';
+import {HistorySelectionPage} from '../../features/points/HistorySelectionPage.jsx';
 import {ScadaBindings} from '../../features/bindings/ScadaBindings.jsx';
 import {AcquisitionPage} from '../../features/common/AcquisitionPage.jsx';
 import {configurationResult} from '../../features/common/configuration-results.mjs';
@@ -13,7 +14,9 @@ export function ScadaAcquisition({context}) {
   const [pointEditing, setPointEditing] = useState(false);
   const [bindingEditing, setBindingEditing] = useState(false);
   const [calculationEditing,setCalculationEditing] = useState(false);
-  const pending = channelEditing || pointEditing || bindingEditing || calculationEditing;
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const [historyPending,setHistoryPending]=useState(false);
+  const pending = channelEditing || pointEditing || bindingEditing || calculationEditing || historyPending;
   const hasEditingVersion = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(context.channel.revisionId || '');
   useEffect(() => {
     context.onPendingChange?.(pending);
@@ -23,8 +26,14 @@ export function ScadaAcquisition({context}) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending, context.onPendingChange]);
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
+  if (historyOpen) return <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={{...context.point,editable:context.point.editable&&!context.inlineLocked}}
+    onBack={()=>setHistoryOpen(false)} onPendingChange={setHistoryPending}/>;
+  const historyAction=context.point.business==='central'&&<button type="button" className="eg-button"
+    disabled={pending||context.inlineLocked||!context.point.editable||!context.point.revisionId}
+    onClick={()=>setHistoryOpen(true)}>留史点选择</button>;
   if (context.singlePage) return <section aria-label="点位维护">
     <p>这里修改当前工程的点位和输入绑定。保存后仍需发布；重新导入点表时会检查与人工修改的差异。</p>
+    {historyAction}
     <ScadaPoints context={{...context.point, editable:context.point.editable && !context.inlineLocked && !bindingEditing}} embedded onEditorChange={setPointEditing}/>
     <details><summary>输入绑定</summary><ScadaBindings context={{...context.binding,editable:context.binding.editable && !context.inlineLocked && !pointEditing}} embedded onEditorChange={setBindingEditing}/></details>
     <button type="button" disabled={pending || context.inlineLocked || !context.point.editable} onClick={context.onPublish}>检查并发布已保存的点位修改</button>
@@ -37,6 +46,7 @@ export function ScadaAcquisition({context}) {
       scopeLocked={pointEditing || bindingEditing || calculationEditing} onSelectChannel={onSelectChannel}
       onEditorChange={setChannelEditing} renderDevicePoints={renderDevicePoints}/>}
     renderPoints={({channelId, channel, totalPoints}) => <>
+      {historyAction}
       {channel?.protocol === 'iec61850' && !totalPoints && <p className="pc-point-hint">此设备的 MMS 输入由高级运行模型配置。以下按通道筛选仅查询 IEC104 引用；MMS 逻辑点请在工程总点表核对。</p>}
       <ScadaPoints key={channelId || 'total'} context={{...context.point, editable: context.point.editable && !channelEditing && !bindingEditing && !calculationEditing}} embedded fixedChannelId={channelId} onEditorChange={setPointEditing}/>
       {totalPoints && <CalculationEditor context={{...context.point, visible:context.point.visible!==false, editable:context.point.editable && !channelEditing && !bindingEditing && !pointEditing, actorUserId:context.point.actorUserId || context.channel.actorUserId, onPendingChange:setCalculationEditing}}/>}

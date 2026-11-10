@@ -1,10 +1,12 @@
-    void MySqlRuntimeBundleTest::formalPartitionPublication_data(){QTest::addColumn<int>("pointCount");QTest::addColumn<bool>("pacedFeed");QTest::newRow("two-partitions")<<4<<false;QTest::newRow("source-reconnect-2500")<<2500<<false;QTest::newRow("source-reconnect-100000")<<100000<<false;QTest::newRow("100000-points-80-partitions")<<100000<<true;QTest::newRow("100000-points-80-simultaneous-gi")<<100000<<false;}
+    void MySqlRuntimeBundleTest::formalPartitionPublication_data(){QTest::addColumn<int>("pointCount");QTest::addColumn<bool>("pacedFeed");QTest::newRow("two-partitions")<<4<<false;QTest::newRow("single-partition-5000")<<5000<<false;QTest::newRow("source-reconnect-2500")<<2500<<false;QTest::newRow("source-reconnect-100000")<<100000<<false;QTest::newRow("100000-points-80-partitions")<<100000<<true;QTest::newRow("100000-points-80-simultaneous-gi")<<100000<<false;}
     void MySqlRuntimeBundleTest::formalPartitionPublication(){
         QFETCH(int,pointCount);QFETCH(bool,pacedFeed);
         const bool sourceReconnect=QString::fromLatin1(QTest::currentDataTag()).startsWith("source-reconnect-");
+        const bool extended=QString::fromLatin1(QTest::currentDataTag())=="single-partition-5000";
+        if(extended&&qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_FORMAL_POINTS")==100000)pointCount=100000;
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_runtime_bundle_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Requires disposable MySQL");
-        const int channelCount=pointCount<=2500?2:80;const QString suffix=QString::number(pointCount)+(pacedFeed?"-paced":"-gi");
+        const int channelCount=extended?1:pointCount<=2500?2:80;const QString suffix=QString::number(pointCount)+(pacedFeed?"-paced":"-gi");
         const QString pid="formal-"+suffix,rid="formal-revision-"+suffix,node="formal-node-"+suffix,uid="formal-publisher-"+suffix;
         MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
         auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="formal-bundle-test";options.backupConfirmed=true;
@@ -23,7 +25,8 @@
         });for(int point=i;point<pointCount;point+=channelCount)device->setPointValue(point/channelCount+1,1,(point%2)==0,0);device->start("127.0.0.1",port,1);QTRY_VERIFY_WITH_TIMEOUT(device->isRunning(),5000);devicePorts.append(port);devices.push_back(std::move(device));}
         for(int i=0;i<channelCount;++i){project::Channel c;c.projectId=pid;c.revisionId=rid;c.channelId=QString("channel-%1").arg(i);c.nodeId=node;c.protocolId="iec104";c.enabled=true;project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";settings.port=devicePorts[i];settings.reconnectIntervalMs=10000;c.iec104Client=settings;QVERIFY(channels.value()->createInDraft(c,version++));}
         for(int base=0;base<pointCount;base+=500){QVector<project::LogicalPoint> rows;for(int i=base;i<std::min(base+500,pointCount);++i){project::LogicalPoint point;point.projectId=pid;point.revisionId=rid;point.pointId=QString("point-%1").arg(i,6,10,QChar('0'));point.name=point.pointId;point.iec104Inputs={{QString("binding-%1").arg(i),QString("channel-%1").arg(i%channelCount),quint32(i/channelCount+1),1,true}};rows.append(point);}const auto saved=points.value()->createBatchInDraft(rows,version);QVERIFY(saved);version=saved.value();}
-        const auto artifact=revisions.value()->prepareRuntimeBundle(rid,version,node,0);QVERIFY2(artifact,qPrintable(artifact?QString{}:artifact.error().diagnosticCode));
+        const auto artifact=revisions.value()->prepareRuntimeBundle(rid,version,node,0,nullptr,extended?100000:4096);QVERIFY2(artifact,qPrintable(artifact?QString{}:artifact.error().diagnosticCode));
+        if(extended){QCOMPARE(artifact.value().bundle.manifest.schemaVersion,2);QCOMPARE(artifact.value().plan.partitions.size(),1);}
         auto db=QSqlDatabase::addDatabase("QMYSQL","formal-authority-"+suffix);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());QString token;auto publisher=installPublisher(db,pid,uid,&token);QVERIFY(publisher.succeeded());
         app::AppConfig::IdentitySettings identitySettings;identitySettings.enabled=true;identitySettings.mysql.host=config.host;identitySettings.mysql.port=config.port;identitySettings.mysql.databaseName=database;identitySettings.mysql.username="root";identitySettings.mysql.allowEmptyPassword=true;
         qputenv("POWERCOMMSCADA_FORMAL_TEST_PEPPER",QByteArray(32,'p'));
@@ -45,15 +48,18 @@
         using Budget=PowerComm::ForwardWire::RuntimeBundleBudget;auto budget=std::make_shared<Budget>(Budget::MaximumBytes);
         auto worker=app::createMySqlPublicationPreparationWorker(identitySettings,secrets,{pid},&error,budget);QVERIFY(worker);QVERIFY2(worker->start(&error),qPrintable(error));
         app::ForwardIngress ingress;QVERIFY(ingress.setNodeTrustGuardFactory([trust](QStringView n){return trust->guard(n);}));
+        integration::forward_::SharedPartitionFrameBudget frameBudget;
+        if(extended)frameBudget=integration::forward_::SharedPartitionFrameBudget::extendedSnapshots();
         if(sourceReconnect)ingress.setPartitionAlarmBoundary([](QStringView,const realtime::PointPartitionSnapshot &){QThread::msleep(250);return true;});
         if(sourceReconnect)QVERIFY(ingress.setPartitionHistoryFactory([](const auto &)->std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer>{
             return integration::forward_::PartitionFrameReceiver::DeltaConsumer{[](QStringView,const realtime::PointPartitionBatch &){QThread::msleep(20);return true;}};
         }));
         const auto factory=app::createMySqlPublicationTaskRepositoryFactory(identitySettings,secrets);
-        QVERIFY(ingress.configurePartitionRuntime([factory]{QString error;return factory(&error);},budget,[scope](QStringView p,QStringView,QStringView r){return scope->guardCommittedRevision(p,r);}));
+        QVERIFY(ingress.configurePartitionRuntime([factory]{QString error;return factory(&error);},budget,[scope](QStringView p,QStringView,QStringView r){return scope->guardCommittedRevision(p,r);},frameBudget));
         connect(&ingress,&app::ForwardIngress::isolatedCommittedPartitionRouteLoaded,this,[](const QString &id,bool installed){qInfo()<<"Committed route loaded"<<id<<installed;});
         connect(scope.get(),&app::ScopeRuntime::refreshed,this,[scope,pid](const QString &,bool ready){qInfo()<<"Scope refreshed"<<ready<<scope->installation(pid);});
-        QVERIFY(ingress.setSupportedOptionalCapabilities({"runtimeBundleV1","partitionedPointStreamV1","configEmptyStateV1"}));
+        QSet<QString> supported{"runtimeBundleV1","partitionedPointStreamV1","configEmptyStateV1"};if(extended)supported.insert("pointSnapshotCompactV2");
+        QVERIFY(ingress.setSupportedOptionalCapabilities(supported));
         QVERIFY2(ingress.start(ingressSettings,{},&error),qPrintable(error));
         app::PublicationDispatchService dispatch(*auth,*worker,ingress);connect(&dispatch,&app::PublicationDispatchService::aboutToActivate,this,[scope](const QString &p){scope->closeProject(p);});
         app::PublicationBatchService service(*auth,dispatch,ingress,scope,app::createMySqlPublicationBatchRepositoryFactory(identitySettings,secrets,budget));
@@ -107,6 +113,13 @@
                 for(int i=0;i<ids.size();++i){const auto &point=read->points[i];if(point.pointId!=ids[i]||!point.value||!std::holds_alternative<bool>(point.value->value)||std::get<bool>(point.value->value)!=((base+i)%2==0)||point.value->sourceTime)return false;}
             }return true;
         };QVERIFY(valuesMatch(store));QVERIFY(inputDeliveryComplete());QCOMPARE(giFailures,0);QCOMPARE(giCompleted,channelCount);QCOMPARE(giPoints,pointCount);
+        if(extended){
+            const auto firstValue=[&](bool expected){const auto value=store->read({QStringLiteral("point-000000")});
+                return value&&value->points.first().value&&std::holds_alternative<bool>(value->points.first().value->value)
+                    &&std::get<bool>(value->points.first().value->value)==expected;};
+            devices[0]->setPointValue(1,1,false,0,0,true);QTRY_VERIFY_WITH_TIMEOUT(firstValue(false),10000);
+            devices[0]->setPointValue(1,1,true,0,0,true);QTRY_VERIFY_WITH_TIMEOUT(firstValue(true),10000);
+        }
         const auto state=projects.value()->findById(pid);QVERIFY(state&&state.value());QCOMPARE(state.value()->activeRevisionId,rid);
         const auto savedTask=current->nodes[0].task;QCOMPARE(savedTask.status,project::PublicationTaskStatus::Completed);
         qInfo()<<"Formal MySQL + Forward process + TLS all partitions ready"<<pointCount<<channelCount<<timer.elapsed();
@@ -161,7 +174,7 @@
         app::PublicationBatchService recovered(*auth,dispatch,ingress,scope,app::createMySqlPublicationBatchRepositoryFactory(identitySettings,secrets,budget));
         auto recovery=recovered.initialize();QTRY_VERIFY_WITH_TIMEOUT(recovery.isFinished(),10000);QVERIFY(recovery.result());
         QVERIFY2(scope->start(&error),qPrintable(error));scope->setPartitionReadiness(pid,rid,{});scope->allowStartup();QVERIFY(!scope->isOpen(pid));
-        QVERIFY(ingress.configurePartitionRuntime([factory]{QString why;return factory(&why);},budget,[scope](QStringView p,QStringView,QStringView r){return scope->guardCommittedRevision(p,r);}));
+        QVERIFY(ingress.configurePartitionRuntime([factory]{QString why;return factory(&why);},budget,[scope](QStringView p,QStringView,QStringView r){return scope->guardCommittedRevision(p,r);},frameBudget));
         QVERIFY(ingress.setPartitionStartupTasks(worker->startupPartitionTasks()));ingressSettings.port=fixedPort;
         QVERIFY2(ingress.start(ingressSettings,worker->startupActiveRevisions(),&error),qPrintable(error));dispatch.resume();
         forward.start(QStringLiteral(FORWARDER_TEST_EXECUTABLE),arguments);QVERIFY(forward.waitForStarted(5000));

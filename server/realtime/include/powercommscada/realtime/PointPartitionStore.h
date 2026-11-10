@@ -111,8 +111,11 @@ struct PointPartitionMetrics
 class PointPartitionStore final
 {
 public:
-    static constexpr qsizetype MaximumPoints = 4096;
-    static constexpr qsizetype MaximumSourceBindings = 4096;
+    // Match the currently supported whole-project point capacity. Transport,
+    // publication and partition planning have separate limits and must be
+    // upgraded independently before a larger stream can be used end to end.
+    static constexpr qsizetype MaximumPoints = 100000;
+    static constexpr qsizetype MaximumSourceBindings = 100000;
     static constexpr qsizetype SlotsPerPage = 64;
     // Retained versions are bounded independently of the current point count.
     // One extra root is reserved for markStale even when readers exhaust roots.

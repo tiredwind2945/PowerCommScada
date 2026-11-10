@@ -5,6 +5,8 @@
 #include "../infrastructure/EquipmentPersistencePrivate.h"
 #include "../infrastructure/CalculationPersistencePrivate.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
+#include "powercommscada/project/EngineeringSetup.h"
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Channel.h"
@@ -14,6 +16,9 @@
 
 #include <QSqlDatabase>
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
+#include <QDataStream>
+#include <QIODevice>
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -181,7 +186,7 @@ MySqlLogicalPointRepository::publishedInputBindings(
     QSqlQuery points(m_impl->database);
     points.prepare(QStringLiteral("SELECT point_id, iec104_inputs FROM logical_points WHERE revision_id=?")
         +(selectedPoints.isEmpty()?QString{}:QStringLiteral(" AND point_id IN (")+placeholders.join(',')+')')
-        +QStringLiteral(" LIMIT 4097"));
+        +QStringLiteral(" LIMIT 100001"));
     points.addBindValue(revisionId.toString());
     for(const auto &id:selectedPoints)points.addBindValue(id);
     if (!points.exec())
@@ -191,7 +196,7 @@ MySqlLogicalPointRepository::publishedInputBindings(
     QSet<QString> bindingIds;
     qsizetype scanned = 0;
     while (points.next()) {
-        if (++scanned > 4096)
+        if (++scanned > 100000)
             return Result::failure(error(DbErrorCode::InvalidData,
                 QStringLiteral("已发布逻辑点超限"),
                 QStringLiteral("PUBLISHED_POINT_LIMIT_EXCEEDED")));
@@ -242,7 +247,7 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
         // contains only projections of successfully decoded exact model bytes.
         // Keep the actual-byte digest check on every source query, while
         // avoiding a second full JSON parse before a projection-cache hit.
-        if (model.isEmpty() || model.size()>8*1024*1024 || digest.size()!=64
+        if (model.isEmpty() || model.size()>project::MaximumForwardRuntimeModelBytes || digest.size()!=64
             || QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex()!=digest)
             return Result::failure(error(DbErrorCode::InvalidData,"已发布节点工件摘要损坏","PUBLISHED_SOURCE_DIGEST_INVALID"));
         QHash<QString,integration::forward_::PublishedInputBinding> bindings;
@@ -271,9 +276,10 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
     if (!query.exec())
         return DbResult<bool>::failure(sqlError(QStringLiteral("无法读取工程历史开关"),
             query.lastError(), QStringLiteral("MYSQL_HISTORY_SWITCH_READ_FAILED")));
-    bool enabled=false;
+    bool enabled=false, central=false;
     if (query.next()) {
         const auto scheme=query.value(1).toString();
+        central=scheme==u"central";
         // The forwarding business is realtime only. A stored switch or point
         // policy cannot enable history for it.
         if (scheme==u"forward") return DbResult<bool>::success(false);
@@ -288,22 +294,328 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
         }
     }
     if (!enabled) return DbResult<bool>::success(false);
-    // The temporary architecture limit applies to the immutable revision's real
-    // point count, so a saved switch cannot re-enable oversized capture.
+    // Central records only explicitly selected points; auxiliary retains its
+    // existing total-point limit. Forward is rejected above.
     QSqlQuery size(m_impl->database);
-    size.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
+    size.prepare(central ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
+                         : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
     size.addBindValue(revisionId.toString());
     size.addBindValue(history::MaximumHistoryPoints);
     if (!size.exec())
         return DbResult<bool>::failure(sqlError(QStringLiteral("无法核对工程历史点数上限"),
             size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
     if (size.next()) return DbResult<bool>::success(false);
+    if (size.lastError().isValid()) return DbResult<bool>::failure(sqlError(QStringLiteral("读取历史点数时连接中断"),
+        size.lastError(), QStringLiteral("MYSQL_HISTORY_POINT_COUNT_FAILED")));
     return DbResult<bool>::success(true);
+}
+
+DbResult<bool> MySqlLogicalPointRepository::centralHistoryRevision(QStringView revisionId)
+{
+    if (!m_impl->owner.isOwnerThread() || revisionId.isEmpty())
+        return DbResult<bool>::failure(error(DbErrorCode::InvalidData,QStringLiteral("工程用途查询无效"),QStringLiteral("HISTORY_SCHEME_INVALID")));
+    QSqlQuery query(m_impl->database);
+    query.prepare(QStringLiteral("SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec()) return DbResult<bool>::failure(sqlError(QStringLiteral("无法读取工程用途"),query.lastError(),QStringLiteral("HISTORY_SCHEME_READ_FAILED")));
+    const bool central=query.next() && query.value(0).toString()==u"central";
+    if (query.lastError().isValid()) return DbResult<bool>::failure(sqlError(QStringLiteral("读取工程用途时连接中断"),query.lastError(),QStringLiteral("HISTORY_SCHEME_READ_FAILED")));
+    return DbResult<bool>::success(central);
+}
+
+DbResult<project::HistorySelectionPreview>
+MySqlLogicalPointRepository::previewHistorySelection(
+    QStringView projectId, QStringView revisionId,
+    const QMap<QString, history::HistoryRecordPolicy> &manualPolicies)
+{
+    return loadHistorySelection(projectId, revisionId, manualPolicies, false);
+}
+
+DbResult<project::HistorySelectionPreview>
+MySqlLogicalPointRepository::previewStoredHistorySelection(QStringView projectId, QStringView revisionId)
+{
+    return loadHistorySelection(projectId, revisionId, {}, true);
+}
+
+DbResult<project::EngineeringWriteResult> MySqlLogicalPointRepository::updateHistoryPoliciesInDraft(
+    QStringView projectId, QStringView revisionId, quint64 expectedRevisionRowVersion,
+    const QMap<QString, std::optional<history::HistoryRecordPolicy>> &changes,
+    const project::EngineeringWriteContext &context)
+{
+    using Result = DbResult<project::EngineeringWriteResult>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!screens::isScreenIdentifier(projectId) || !screens::isScreenIdentifier(revisionId)
+        || !expectedRevisionRowVersion || expectedRevisionRowVersion == std::numeric_limits<quint64>::max()
+        || !screens::isScreenIdentifier(context.operationId) || !screens::isScreenIdentifier(context.actorUserId)
+        || changes.isEmpty() || changes.size() > 2 * history::MaximumHistoryPoints || !context.authorize)
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史选点修改参数无效"),
+                                     QStringLiteral("HISTORY_SELECTION_WRITE_INVALID")));
+    QByteArray canonical;
+    QDataStream stream(&canonical, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream << QStringLiteral("history-selection-v1") << projectId.toString() << revisionId.toString()
+           << expectedRevisionRowVersion << quint32(changes.size());
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        if (!screens::isScreenIdentifier(it.key()) || (it.value() && !history::validateHistoryRecordPolicy(*it.value())))
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史点位或策略无效"),
+                                         QStringLiteral("HISTORY_SELECTION_POLICY_INVALID")));
+        stream << it.key() << bool(it.value()) << (it.value() ? project::encodeHistoryRecordPolicy(*it.value()) : QByteArray{});
+    }
+    const auto digest = QCryptographicHash::hash(canonical, QCryptographicHash::Sha256).toHex();
+    if (!m_impl->database.transaction())
+        return Result::failure(sqlError(QStringLiteral("无法开始历史选点事务"), m_impl->database.lastError(),
+                                        QStringLiteral("HISTORY_SELECTION_BEGIN_FAILED")));
+    struct Rollback { QSqlDatabase &db; bool armed = true; ~Rollback() { if (armed && !db.rollback()) db.close(); } } rollback{m_impl->database};
+    if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
+                                                            QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+    QSqlQuery previous(m_impl->database);
+    previous.prepare(QStringLiteral("SELECT revision_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at "
+                                    "FROM project_engineering_operations WHERE project_id=? AND operation_id=? FOR UPDATE"));
+    previous.addBindValue(projectId.toString()); previous.addBindValue(context.operationId);
+    if (!previous.exec()) return Result::failure(sqlError(QStringLiteral("无法核查历史选点操作"), previous.lastError(),
+                                                           QStringLiteral("HISTORY_SELECTION_RECEIPT_READ_FAILED")));
+    if (previous.next()) {
+        project::EngineeringOperationRecord op{projectId.toString(), previous.value(0).toString(), context.operationId,
+            previous.value(1).toString(), previous.value(2).toString(), previous.value(3).toByteArray(),
+            previous.value(4).toULongLong(), previous.value(5).toULongLong(), utcDateTime(previous.value(6))};
+        if (!project::validateEngineeringOperationRecord(op) || op.revisionId != revisionId
+            || op.actorUserId != context.actorUserId || op.action != u"historySelect" || op.requestSha256 != digest)
+            return Result::failure(error(DbErrorCode::Conflict, QStringLiteral("操作 ID 已用于其他请求"),
+                                         QStringLiteral("HISTORY_SELECTION_OPERATION_CONFLICT")));
+        if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
+                                                                QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+        return Result::success({std::move(op), true});
+    }
+    if (previous.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("无法读取历史选点操作"), previous.lastError(),
+                                                                        QStringLiteral("HISTORY_SELECTION_RECEIPT_READ_FAILED")));
+    previous.finish();
+    project::LogicalPoint identity;
+    identity.projectId = projectId.toString(); identity.revisionId = revisionId.toString();
+    const auto locked = lockDraft(identity, expectedRevisionRowVersion);
+    if (!locked) return Result::failure(locked.error());
+    if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
+                                                    QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+    QSqlQuery setup(m_impl->database);
+    setup.prepare(QStringLiteral("SELECT row_version,setup_json FROM project_engineering_setups WHERE revision_id=?"));
+    setup.addBindValue(revisionId.toString());
+    if (!setup.exec()) return Result::failure(sqlError(QStringLiteral("无法读取工程设置"), setup.lastError(), QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
+    QJsonObject setupJson;
+    if (!setup.next() || !setup.value(0).toULongLong()
+        || !project::decodeEngineeringSetup(setup.value(1).toByteArray(), &setupJson)
+        || setupJson.value("projectId").toString() != projectId || setupJson.value("scheme").toString() != u"central")
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("集控工程设置无效"), QStringLiteral("HISTORY_SELECTION_SETUP_INVALID")));
+    const quint64 setupVersion = setup.value(0).toULongLong(); setup.finish();
+    QDeadlineTimer deadline(30000);
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        if (deadline.hasExpired()) return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点保存超时"),
+                                                                 QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
+        if (!screens::isScreenIdentifier(it.key()))
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史点位身份无效"),
+                                         QStringLiteral("HISTORY_SELECTION_POINT_INVALID")));
+        const auto found = find(revisionId, it.key());
+        if (!found) return Result::failure(found.error());
+        if (!found.value()) return Result::failure(error(DbErrorCode::NotFound, QStringLiteral("历史点位不存在"),
+                                                          QStringLiteral("HISTORY_SELECTION_POINT_NOT_FOUND")));
+        auto point = *found.value();
+        point.historyPolicy = it.value();
+        QString validation;
+        if (!project::validateLogicalPoint(point, &validation) || point.rowVersion == std::numeric_limits<quint64>::max())
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史策略无效：%1").arg(validation),
+                                         QStringLiteral("HISTORY_SELECTION_POLICY_INVALID")));
+        QSqlQuery update(m_impl->database);
+        update.prepare(QStringLiteral("UPDATE logical_points SET history_policy=?,row_version=row_version+1,"
+                                      "updated_at=UTC_TIMESTAMP(6) WHERE revision_id=? AND point_id=? AND row_version=?"));
+        update.addBindValue(point.historyPolicy ? QVariant(QString::fromUtf8(project::encodeHistoryRecordPolicy(*point.historyPolicy))) : QVariant{});
+        update.addBindValue(revisionId.toString()); update.addBindValue(it.key());
+        update.addBindValue(QVariant::fromValue(point.rowVersion));
+        if (!update.exec()) return Result::failure(sqlError(QStringLiteral("无法保存历史策略"), update.lastError(),
+                                                            QStringLiteral("HISTORY_SELECTION_UPDATE_FAILED")));
+        if (update.numRowsAffected() != 1) return Result::failure(error(DbErrorCode::Conflict, QStringLiteral("点位版本已变化"),
+                                                                         QStringLiteral("POINT_ROW_VERSION_CONFLICT")));
+    }
+    QSqlQuery count(m_impl->database);
+    count.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?"));
+    count.addBindValue(revisionId.toString()); count.addBindValue(history::MaximumHistoryPoints);
+    if (!count.exec()) return Result::failure(sqlError(QStringLiteral("无法核对历史点数"), count.lastError(),
+                                                        QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
+    if (count.next()) return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("留史点超过 10000"),
+                                                    QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
+    if (count.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("无法读取历史点数"), count.lastError(),
+                                                                      QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
+    if (deadline.hasExpired()) return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点保存超时"),
+                                                             QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
+    if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
+                                                    QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+    const auto bumped = bumpRevision(revisionId, expectedRevisionRowVersion);
+    if (!bumped) return Result::failure(bumped.error());
+    const auto now = QDateTime::currentDateTimeUtc();
+    project::EngineeringOperationRecord op{projectId.toString(), revisionId.toString(), context.operationId,
+        context.actorUserId, QStringLiteral("historySelect"), digest, setupVersion, expectedRevisionRowVersion + 1, now};
+    QSqlQuery insert(m_impl->database);
+    insert.prepare(QStringLiteral("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,?)"));
+    insert.addBindValue(op.projectId); insert.addBindValue(op.revisionId); insert.addBindValue(op.operationId);
+    insert.addBindValue(op.actorUserId); insert.addBindValue(op.action); insert.addBindValue(QString::fromLatin1(op.requestSha256));
+    insert.addBindValue(QVariant::fromValue(op.setupRowVersion)); insert.addBindValue(QVariant::fromValue(op.revisionRowVersion)); insert.addBindValue(now);
+    if (!insert.exec()) return Result::failure(sqlError(QStringLiteral("无法保存历史选点操作回执"), insert.lastError(),
+                                                          QStringLiteral("HISTORY_SELECTION_RECEIPT_WRITE_FAILED")));
+    identity::audit::AuditEvent event;
+    event.projectId = op.projectId; event.actorId = op.actorUserId; event.action = QStringLiteral("project.engineering.historySelect");
+    event.subjectType = QStringLiteral("project"); event.subjectId = op.projectId; event.outcome = QStringLiteral("success");
+    event.moduleId = QStringLiteral("project"); event.occurredAtUtc = now; event.context = context.auditContext;
+    event.context.taskId = op.operationId; event.context.configRevision = op.revisionId;
+    event.details = {{"revisionId", op.revisionId}, {"operationId", op.operationId},
+                     {"rowVersion", QString::number(op.revisionRowVersion)}, {"changesDigest", QString::fromLatin1(digest)}};
+    const auto audit = appendAuditWithinTransaction(m_impl->database, event);
+    if (!audit) return Result::failure(audit.error());
+    if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
+                                                            QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+    if (!m_impl->database.commit()) {
+        const auto source = m_impl->database.lastError();
+        const int nativeCode = source.nativeErrorCode().toInt();
+        const bool unknown = source.type() == QSqlError::ConnectionError
+            || nativeCode == 2006 || nativeCode == 2013 || nativeCode == 2055;
+        if (unknown) rollback.armed = false;
+        return Result::failure(error(unknown ? DbErrorCode::CommitResultUnknown : DbErrorCode::Internal,
+            unknown ? QStringLiteral("历史选点提交结果未知，请核查原操作") : QStringLiteral("无法提交历史选点事务"),
+            QStringLiteral("HISTORY_SELECTION_COMMIT_FAILED")));
+    }
+    rollback.armed = false;
+    return Result::success({std::move(op), false});
+}
+
+DbResult<project::HistorySelectionPreview>
+MySqlLogicalPointRepository::loadHistorySelection(
+    QStringView projectId, QStringView revisionId,
+    const QMap<QString, history::HistoryRecordPolicy> &manualPolicies, bool fromStoredPolicies)
+{
+    using Result = DbResult<project::HistorySelectionPreview>;
+    const auto access = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!access) return Result::failure(access.error());
+    if (!screens::isScreenIdentifier(projectId) || !screens::isScreenIdentifier(revisionId)
+        || manualPolicies.size() > history::MaximumHistoryPoints)
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("历史选点参数无效"),
+                                     QStringLiteral("HISTORY_SELECTION_INVALID")));
+    QSqlQuery query(m_impl->database);
+    if (!query.exec(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        || !query.exec(QStringLiteral("START TRANSACTION WITH CONSISTENT SNAPSHOT")))
+        return Result::failure(sqlError(QStringLiteral("无法读取历史选点快照"), query.lastError(),
+                                        QStringLiteral("HISTORY_SELECTION_SNAPSHOT_FAILED")));
+    struct Rollback { QSqlDatabase &database; ~Rollback() { database.rollback(); } } rollback{m_impl->database};
+    query.prepare(QStringLiteral("SELECT project_id,row_version FROM project_revisions WHERE revision_id=?"));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取工程修订"), query.lastError(),
+                                                       QStringLiteral("HISTORY_SELECTION_REVISION_READ_FAILED")));
+    if (!query.next() || query.value(0).toString() != projectId)
+        return Result::failure(error(DbErrorCode::NotFound, QStringLiteral("工程修订不存在"),
+                                     QStringLiteral("HISTORY_SELECTION_REVISION_NOT_FOUND")));
+    const auto revisionRowVersion = query.value(1).toULongLong();
+    if (!revisionRowVersion)
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("工程修订版本无效"),
+                                     QStringLiteral("HISTORY_SELECTION_REVISION_INVALID")));
+    query.finish();
+    QDeadlineTimer deadline(30000);
+    QVector<project::LogicalPoint> allPoints;
+    QMap<QString, history::HistoryRecordPolicy> selectedPolicies = manualPolicies;
+    QString after = QStringLiteral("");
+    for (;;) {
+        if (deadline.hasExpired())
+            return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点读取超时"),
+                                         QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
+        const auto page = list(revisionId, after, {}, 100);
+        if (!page) return Result::failure(page.error());
+        for (const auto &point : page.value()) {
+            if (allPoints.size() >= 100000)
+                return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程点数超过选点预算"),
+                                             QStringLiteral("HISTORY_SELECTION_POINT_BUDGET")));
+            allPoints.append(point);
+            if (fromStoredPolicies && point.historyPolicy) {
+                if (selectedPolicies.size() >= history::MaximumHistoryPoints)
+                    return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("已配置历史的点数超过 10000"),
+                                                 QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
+                selectedPolicies.insert(point.pointId, *point.historyPolicy);
+            }
+            after = point.pointId;
+        }
+        if (page.value().size() < 100) break;
+    }
+    query.prepare(QStringLiteral("SELECT screen_id,row_version,CASE WHEN OCTET_LENGTH(scene_json)<=2097152 "
+                                 "THEN scene_json END FROM project_screen_scenes WHERE revision_id=? "
+                                 "ORDER BY screen_id LIMIT 101"));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取画面"), query.lastError(),
+                                                       QStringLiteral("HISTORY_SELECTION_SCREENS_READ_FAILED")));
+    QVector<screens::ScreenSceneRecord> allScreens;
+    while (query.next()) {
+        if (deadline.hasExpired())
+            return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点读取超时"),
+                                         QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
+        if (allScreens.size() >= screens::MaximumRevisionScreens || query.value(2).isNull())
+            return Result::failure(error(DbErrorCode::CapacityExceeded, QStringLiteral("画面超过选点预算"),
+                                         QStringLiteral("HISTORY_SELECTION_SCREEN_BUDGET")));
+        allScreens.append({projectId.toString(), revisionId.toString(), query.value(0).toString(),
+                           query.value(1).toULongLong(), query.value(2).toByteArray()});
+    }
+    if (query.lastError().isValid())
+        return Result::failure(sqlError(QStringLiteral("读取画面时连接中断"), query.lastError(),
+                                        QStringLiteral("HISTORY_SELECTION_SCREENS_READ_FAILED")));
+    query.finish();
+    QMap<QString, QStringList> screenReferences;
+    QString message;
+    if (!screens::screenPointUsage(allScreens, projectId, revisionId, &screenReferences, &message))
+        return Result::failure(error(DbErrorCode::InvalidData, message, QStringLiteral("HISTORY_SELECTION_INVALID")));
+    // A scene may have been saved against a different node. Never offer that
+    // reference as a shortcut without rechecking its current draft binding.
+    QHash<QString, QString> channelNodes;
+    query.prepare(QStringLiteral("SELECT channel_id,node_id FROM project_channels WHERE revision_id=? ORDER BY channel_id LIMIT 257"));
+    query.addBindValue(revisionId.toString());
+    if (!query.exec()) return Result::failure(sqlError(QStringLiteral("无法读取画面来源通道"), query.lastError(),
+                                                        QStringLiteral("HISTORY_SELECTION_CHANNELS_READ_FAILED")));
+    while (query.next()) {
+        const auto channelId=query.value(0).toString(), nodeId=query.value(1).toString();
+        if (channelNodes.size() >= 256 || !screens::isScreenIdentifier(channelId) || !screens::isScreenIdentifier(nodeId)
+            || channelNodes.contains(channelId))
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("画面来源通道无效"), QStringLiteral("HISTORY_SELECTION_CHANNEL_INVALID")));
+        channelNodes.insert(channelId,nodeId);
+    }
+    if (query.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("读取画面来源通道中断"), query.lastError(),
+                                                                      QStringLiteral("HISTORY_SELECTION_CHANNELS_READ_FAILED")));
+    query.finish();
+    QHash<QString,QSet<QString>> pointNodes;
+    for (const auto &point:allPoints) {
+        if (!screenReferences.contains(point.pointId)) continue;
+        QSet<QString> nodes;
+        for (const auto &input:point.iec104Inputs) if (channelNodes.contains(input.channelId)) nodes.insert(channelNodes.value(input.channelId));
+        if (!nodes.isEmpty()) pointNodes.insert(point.pointId,std::move(nodes));
+    }
+    for (const auto &screen:allScreens) {
+        QJsonObject scene;
+        if (!screens::decodeScreenScene(screen.sceneJson,&scene))
+            return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("画面内容无效"), QStringLiteral("HISTORY_SELECTION_SCREEN_INVALID")));
+        for (const auto &reference:screens::screenPointReferences(scene))
+            if (!pointNodes.value(reference.pointId).contains(reference.nodeId))
+                return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("画面绑定的节点与点位来源不一致"), QStringLiteral("HISTORY_SELECTION_BINDING_INVALID")));
+    }
+    QMap<QString, project::SelectedHistoryPoint> selection;
+    if (!project::resolveHistorySelection(projectId, revisionId, allPoints, allScreens,
+                                          selectedPolicies, &selection, &message))
+        return Result::failure(error(DbErrorCode::InvalidData, message, QStringLiteral("HISTORY_SELECTION_INVALID")));
+    QMap<QString, project::LogicalPointType> pointTypes;
+    QMap<QString, QString> selectedPointNames;
+    for (const auto &point : allPoints) {
+        if (screenReferences.contains(point.pointId) || selection.contains(point.pointId)) pointTypes.insert(point.pointId, point.type);
+        if (selection.contains(point.pointId)) selectedPointNames.insert(point.pointId, point.name);
+    }
+    if (deadline.hasExpired())
+        return Result::failure(error(DbErrorCode::Timeout, QStringLiteral("历史选点读取超时"),
+                                     QStringLiteral("HISTORY_SELECTION_TIMEOUT")));
+    return Result::success({projectId.toString(), revisionId.toString(), revisionRowVersion,
+                            std::move(selection), std::move(screenReferences), std::move(pointTypes), std::move(selectedPointNames)});
 }
 
 DbResult<QHash<QString, history::HistoryRecordPolicy>>
 MySqlLogicalPointRepository::publishedHistoryPolicies(
-    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints)
+    QStringView projectId, QStringView revisionId, QStringView nodeId, bool allowHistorical, const QStringList &selectedPoints, bool eventConsumer)
 {
     using Result = DbResult<QHash<QString, history::HistoryRecordPolicy>>;
     const auto bindings = publishedForwardInputBindings(projectId, revisionId, nodeId, allowHistorical, selectedPoints);
@@ -311,6 +623,7 @@ MySqlLogicalPointRepository::publishedHistoryPolicies(
     const auto enabled = historyRecordingEnabled(revisionId);
     if (!enabled) return Result::failure(enabled.error());
     if (!enabled.value()) return Result::success({});
+    const auto central=centralHistoryRevision(revisionId);if(!central)return Result::failure(central.error());
     QStringList placeholders;for(const auto &id:selectedPoints){Q_UNUSED(id);placeholders.append("?");}
     QSqlQuery query(m_impl->database);
     if (!query.prepare(QStringLiteral(
@@ -332,6 +645,7 @@ MySqlLogicalPointRepository::publishedHistoryPolicies(
             return Result::failure(error(DbErrorCode::InvalidData,
                 QStringLiteral("已发布历史策略内容损坏"),
                 QStringLiteral("PUBLISHED_HISTORY_POLICY_INVALID")));
+        if (central.value()) policy.inputSource=eventConsumer?history::HistoryInputSource::Events:history::HistoryInputSource::Realtime;
         const QString pointId = query.value(0).toString();
         if (bindings.value().contains(pointId))
             result.insert(pointId, policy);
@@ -657,6 +971,13 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::search(
     return listFiltered(revisionId, afterPointId, {}, normalized, limit);
 }
 
+DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::searchInChannel(
+    QStringView revisionId, QStringView afterPointId, QStringView channelId, QStringView text, int limit)
+{
+    const QString normalized = text.toString().trimmed();
+    return listFiltered(revisionId, afterPointId, channelId, normalized, limit);
+}
+
 DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered(
     QStringView revisionId, QStringView afterPointId, QStringView channelId,
     QStringView search, int limit)
@@ -714,6 +1035,8 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
         if (!point) return Result::failure(point.error());
         points.append(point.value());
     }
+    if (query.lastError().isValid()) return Result::failure(sqlError(
+        QStringLiteral("读取逻辑点列表时连接中断"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_FAILED")));
     return Result::success(std::move(points));
 }
 

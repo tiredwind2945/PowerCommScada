@@ -67,7 +67,7 @@ bool PointSnapshotEncoder::encode(
     const QHash<QString, PowerComm::App::PointBinding> &bindings,
     const QVector<PowerComm::App::PointStoreEvent> &observations,
     quint64 nextSequence, int maxBatchBytes,
-    EncodedPointSnapshot *result, QString *error)
+    EncodedPointSnapshot *result, QString *error, bool compactCursor)
 {
     if (!result || !nextSequence || maxBatchBytes <= 0
         || maxBatchBytes > MaximumMessageBytes
@@ -75,7 +75,8 @@ bool PointSnapshotEncoder::encode(
         || !validId(identity.instanceId) || !validId(identity.configRevision)
         || !validId(identity.streamId) || !validId(identity.snapshotId))
         return fail(error, QStringLiteral("SNAPSHOT_CONTEXT_INVALID"));
-    if (bindings.size() > MaximumPoints || observations.size() != bindings.size())
+    if (bindings.size() > MaximumPoints || (!compactCursor && bindings.size() > 4096)
+        || observations.size() != bindings.size())
         return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
 
     QHash<QString, QJsonObject> projected;
@@ -107,6 +108,7 @@ bool PointSnapshotEncoder::encode(
     QJsonArray points;
     auto emptyChunk = [&]() {
         QJsonObject chunk = commonFields(identity, QStringLiteral("PointSnapshotChunk"));
+        if (compactCursor) chunk.insert(QStringLiteral("schemaVersion"), 2);
         chunk.insert(QStringLiteral("chunkIndex"), encoded.chunks.size());
         chunk.insert(QStringLiteral("points"), QJsonArray{});
         return chunk;
@@ -142,30 +144,35 @@ bool PointSnapshotEncoder::encode(
     }
     if (!flushChunk())
         return fail(error, QStringLiteral("SNAPSHOT_CHUNK_TOO_LARGE"));
-    if (encoded.chunks.size() > 256)
+    if (encoded.chunks.size() > (compactCursor ? MaximumPoints : 256))
         return fail(error, QStringLiteral("SNAPSHOT_TOO_MANY_CHUNKS"));
 
     const QString sequence = QString::number(nextSequence);
     QJsonObject begin = commonFields(identity, QStringLiteral("BeginPointSnapshot"));
+    if (compactCursor) begin.insert(QStringLiteral("schemaVersion"), 2);
     begin.insert(QStringLiteral("pointCount"), projected.size());
     begin.insert(QStringLiteral("chunkCount"), encoded.chunks.size());
     begin.insert(QStringLiteral("nextSequence"), sequence);
     encoded.begin = bytes(begin);
 
-    QStringList bindingIds = generations.keys();
-    std::sort(bindingIds.begin(), bindingIds.end());
     QJsonArray sourceGenerations;
-    for (const QString &bindingId : bindingIds) {
-        sourceGenerations.append(QJsonObject{
-            {QStringLiteral("bindingId"), bindingId},
-            {QStringLiteral("generation"), QString::number(generations.value(bindingId))}});
+    if (!compactCursor) {
+        QStringList bindingIds = generations.keys();
+        std::sort(bindingIds.begin(), bindingIds.end());
+        for (const QString &bindingId : bindingIds) {
+            sourceGenerations.append(QJsonObject{
+                {QStringLiteral("bindingId"), bindingId},
+                {QStringLiteral("generation"), QString::number(generations.value(bindingId))}});
+        }
     }
     QJsonObject cursor = commonFields(identity, QStringLiteral("PointSnapshotCursor"));
+    if (compactCursor) cursor.insert(QStringLiteral("schemaVersion"), 2);
     cursor.insert(QStringLiteral("nextSequence"), sequence);
     cursor.insert(QStringLiteral("sourceGenerations"), sourceGenerations);
     encoded.cursor = bytes(cursor);
 
     QJsonObject end = commonFields(identity, QStringLiteral("EndPointSnapshot"));
+    if (compactCursor) end.insert(QStringLiteral("schemaVersion"), 2);
     end.insert(QStringLiteral("pointCount"), projected.size());
     end.insert(QStringLiteral("chunkCount"), encoded.chunks.size());
     end.insert(QStringLiteral("nextSequence"), sequence);

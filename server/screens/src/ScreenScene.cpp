@@ -570,4 +570,40 @@ QVector<ScreenPointReference> screenPointReferences(const QJsonObject &scene)
     }
     return references;
 }
+
+bool screenPointUsage(const QVector<ScreenSceneRecord> &records,
+                      QStringView projectId, QStringView revisionId,
+                      QMap<QString, QStringList> *usage, QString *error)
+{
+    if (!usage || !isScreenIdentifier(projectId) || !isScreenIdentifier(revisionId)
+        || records.size() > MaximumRevisionScreens)
+        return fail(u"画面点位使用范围无效或超过画面数量上限", error);
+
+    QMap<QString, QSet<QString>> collected;
+    QSet<QString> screenIds;
+    qsizetype bytes = 0;
+    for (const auto &record : records) {
+        if (record.projectId != projectId || record.revisionId != revisionId
+            || screenIds.contains(record.screenId)
+            || record.sceneJson.size() > MaximumScreenListBytes - bytes)
+            return fail(u"画面点位使用范围不一致或超过容量上限", error);
+        bytes += record.sceneJson.size();
+        if (!validateScreenSceneRecord(record, error)) return false;
+        screenIds.insert(record.screenId);
+        QJsonObject scene;
+        if (!decodeScreenScene(record.sceneJson, &scene, error)) return false;
+        for (const auto &reference : screenPointReferences(scene))
+            collected[reference.pointId].insert(record.screenId);
+    }
+
+    QMap<QString, QStringList> result;
+    for (auto it = collected.cbegin(); it != collected.cend(); ++it) {
+        auto screens = it.value().values();
+        screens.sort();
+        result.insert(it.key(), std::move(screens));
+    }
+    *usage = std::move(result);
+    if (error) error->clear();
+    return true;
+}
 }  // namespace powercommscada::screens

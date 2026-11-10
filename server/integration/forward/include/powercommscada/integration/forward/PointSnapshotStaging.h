@@ -30,7 +30,7 @@ struct PointSnapshotImage
 
 /// 单个已认证会话、单个点值流分区的一次性内存暂存器。
 /// 每条输入均需当前会话的 Welcome；断线、撤销接管或配置切换须 clear()。
-/// 最多 4096 个点和 4096 个来源绑定；失败即丢弃全部暂存数据。
+/// 点位和来源绑定按工程容量限制；失败即丢弃全部暂存数据。
 class PointSnapshotStaging final
 {
 public:

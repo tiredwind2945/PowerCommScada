@@ -49,9 +49,10 @@ public:
     // Builds only from the frozen draft; callers cannot supply model bytes.
     DbResult<project::RuntimeBundleArtifact> prepareRuntimeBundle(
         QStringView revision, quint64 expectedDraftVersion, QStringView node,
-        quint64 expectedArtifactVersion, const equipment::ScopeAuthorization *actor = nullptr);
+        quint64 expectedArtifactVersion, const equipment::ScopeAuthorization *actor = nullptr,
+        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition);
     DbResult<project::DraftArtifactVersions> runtimeBundleVersions(
-        QStringView project, QStringView revision, QStringView node);
+        QStringView project, QStringView revision, QStringView node, bool bundleAvailable = false);
     DbResult<std::optional<project::RuntimeBundleArtifact>> runtimeBundle(
         QStringView revision, QStringView node);
 

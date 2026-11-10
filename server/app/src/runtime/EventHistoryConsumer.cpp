@@ -1,6 +1,7 @@
 #include "powercommscada/app/EventHistoryConsumer.h"
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "powercommscada/integration/forward/EventHistorySampleCodec.h"
+#include "powercommscada/integration/forward/EventHistoryCheckpoint.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
@@ -14,19 +15,6 @@ Result invalid()
     return Result::failure({persistence::DbErrorCode::InvalidData,
         QStringLiteral("事件历史输入、策略或恢复基线无效"),
         QStringLiteral("EVENT_HISTORY_RECOVERY_INVALID"), false});
-}
-realtime::PointState pointOf(const integration::forward_::ForwardEvent &event)
-{
-    realtime::PointState point;
-    point.pointId = *event.pointId;
-    point.bindingId = *event.bindingId;
-    point.channelId = event.channelId;
-    point.sourceGeneration = event.sourceGeneration;
-    point.value = *event.value;
-    point.quality = event.quality;
-    point.sourceTime = event.sourceTime;
-    point.receivedTime = event.receivedTime;
-    return point;
 }
 }
 EventHistoryConsumer::EventHistoryConsumer(event::IEventConsumerRepository &checkpoints,
@@ -49,26 +37,8 @@ Result EventHistoryConsumer::process(const event::EventStreamId &stream)
         || page.events.size() > 100 || !m_policies) return invalid();
     if (page.events.isEmpty()) return Result::success({});
 
-    QMap<QString, QJsonObject> baseline;
-    if (!checkpoint.stateBytes.isEmpty()) {
-        if (checkpoint.stateBytes.size() > 8 * 1024 * 1024) return invalid();
-        QJsonParseError parseError;
-        const auto state = QJsonDocument::fromJson(checkpoint.stateBytes, &parseError).object();
-        if (parseError.error != QJsonParseError::NoError || state.size() != 2
-            || state.value("schemaVersion") != 1 || !state.value("points").isArray())
-            return invalid();
-        const auto points = state.value("points").toArray();
-        if (points.size() > history::HistoryRecordSelector::MaximumTrackedPoints) return invalid();
-        for (const auto &value : points) {
-            integration::forward_::ForwardEvent event;
-            if (!value.isObject()
-                || !integration::forward_::EventBatchCodec::decodeEvent(value.toObject(), &event)
-                || !event.pointId || !event.bindingId || !event.value
-                || event.sequence == 0 || event.sequence >= checkpoint.nextSequence
-                || baseline.contains(*event.pointId)) return invalid();
-            baseline.insert(*event.pointId, value.toObject());
-        }
-    } else if (checkpoint.nextSequence != 1) return invalid();
+    if (checkpoint.stateBytes.size() > 8 * 1024 * 1024
+        || !integration::forward_::validEventHistoryCheckpoint(checkpoint.nextSequence, checkpoint.stateBytes)) return invalid();
 
     QHash<QString, QStringList> selectedPoints;
     for (const auto &value : page.events) {
@@ -96,33 +66,15 @@ Result EventHistoryConsumer::process(const event::EventStreamId &stream)
         }
         const auto &policies = revisions.constFind(event.effectiveConfigRevision).value();
         const auto policy = policies.constFind(*event.pointId);
-        if (policy == policies.cend() || policy->inputSource != history::HistoryInputSource::Events) {
-            baseline.remove(*event.pointId);
-            continue;
-        }
+        if (policy == policies.cend() || policy->inputSource != history::HistoryInputSource::Events) continue;
         if (!history::validateHistoryRecordPolicy(*policy)) return invalid();
-        bool record = !baseline.contains(*event.pointId);
-        if (!record) {
-            integration::forward_::ForwardEvent previous;
-            if (!integration::forward_::EventBatchCodec::decodeEvent(baseline.value(*event.pointId), &previous))
-                return invalid();
-            record = previous.effectiveConfigRevision != event.effectiveConfigRevision
-                || previous.bindingId != event.bindingId || previous.channelId != event.channelId
-                || history::historyRecordRequired(pointOf(previous), pointOf(event), *policy);
-        }
-        if (record) {
-            baseline.insert(*event.pointId, value.toObject());
-            selected.push_back({stream, value.toObject()});
-        }
-        if (baseline.size() > history::HistoryRecordSelector::MaximumTrackedPoints) return invalid();
+        // Distinct durable source events remain distinct SOE records, even if
+        // their values match. Sequence and the target's stable keys make retry idempotent.
+        selected.push_back({stream, value.toObject()});
     }
-    QJsonArray points;
-    for (auto it = baseline.cbegin(); it != baseline.cend(); ++it) points.append(it.value());
-    const auto state = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"points", points}})
-        .toJson(QJsonDocument::Compact);
-    if (state.size() > 8 * 1024 * 1024) return invalid();
+    const auto state = integration::forward_::eventHistoryCheckpoint();
     // A crash after target commit repeats the exact stable event keys. The
-    // persisted selection baseline advances only after that target confirms.
+    // persisted stream position advances only after that target confirms.
     const auto appended = m_history.appendBatch(selected);
     if (!appended) return Result::failure(appended.error());
     const auto committed = m_checkpoints.commit(checkpoint, next, state);

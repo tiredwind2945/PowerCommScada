@@ -448,7 +448,9 @@ bool Application::start(QString *error)
             });
             if(!m_scopeRuntime||!m_forwardIngress->configurePartitionRuntime(
                 [factory]{QString error;return factory(&error);},m_partitionBudget,
-                [scope=m_scopeRuntime](QStringView project,QStringView,QStringView revision){return scope->guardCommittedRevision(project,revision);})){
+                [scope=m_scopeRuntime](QStringView project,QStringView,QStringView revision){return scope->guardCommittedRevision(project,revision);},
+                integration::forward_::SharedPartitionFrameBudget::extendedSnapshots(
+                    qBound(qsizetype(1),m_config.forwardIngress.registrations.size(),qsizetype(16))))){
                 if(error)*error=QStringLiteral("分区发布运行装配失败");stop();return false;
             }
         }
@@ -569,7 +571,7 @@ bool Application::start(QString *error)
                         + batch.identity.nodeId;
                     auto &processor = state->processors[key];
                     if (!processor)
-                        processor = std::make_shared<history::HistoryBatchProcessor>(nullptr);
+                        processor = std::make_shared<history::HistoryBatchProcessor>(nullptr, history::HistoryRecordSelector::MaximumConfiguredTrackedPoints);
                     auto result = processor->process(batch, policies, worker.history.get());
                     reset.success = bool(result);
                     return result;
@@ -723,7 +725,7 @@ bool Application::start(QString *error)
             if (error) *error = QStringLiteral("恢复观测边界持久化装配失败");
             return false;
         }
-        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1")};
+        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -1576,6 +1578,9 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->published(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->pointOptions(request); });
+        for (const auto &method : {QStringLiteral("GET"), QStringLiteral("PUT")})
+            m_transport->addAsyncRoute(method, QStringLiteral("/api/v1/history/selection"),
+                [this](const transport::HttpRequest &request) { return m_screenHttpApi->historySelection(request); });
         m_health.addCheck(QStringLiteral("screen-tasks"), [this] {
             return HealthCheckResult{m_screenHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};

@@ -3,6 +3,7 @@
 #include <QSignalSpy>
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/PartitionFrameReceiver.h"
+#include "powercommscada/integration/forward/SharedPartitionFrameWorkerGroup.h"
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include "integration/scada/managedpointsource.h"
 #include "integration/scada/partitionedpointjournal.h"
@@ -67,6 +68,76 @@ auto build(const RuntimeModelSource &value, QString *error)
 class PartitionedJournalTest : public QObject {
     Q_OBJECT
 private slots:
+    void extendedPartitionTransfersCompactSnapshot()
+    {
+        using namespace powercommscada::realtime;
+        using namespace PowerComm::App;
+        QString error;
+        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;
+        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(count,1),u"revision",1,u"node",nullptr,&error,100000);
+        QVERIFY2(bundle,qPrintable(error));const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->plan.partitions.size(),1);
+        QHash<QString,PointBinding> bindings;QHash<QString,PointStoreEvent> latest;QHash<QString,TrustedSnapshotBinding> trusted;
+        quint64 sequence=0;
+        for(const auto &binding:decoded->model.bindings){
+            bindings.insert(binding.pointId.value,binding);
+            PointStoreEvent event;event.sequence=++sequence;event.current.pointId=binding.pointId;event.current.value=true;
+            event.current.quality.validity=PowerComm::App::Validity::Good;event.current.quality.protocolRawCode=QByteArray(1,char(0));
+            event.current.receiveTimestamp.absoluteUtc=QDateTime::currentDateTimeUtc();event.propagation.originBindingId=binding.id;
+            event.propagation.originChannelId=binding.channelId;event.propagation.originGeneration=1;latest.insert(binding.pointId.value,event);
+            trusted.insert(binding.pointId.value,{binding.id.value,binding.channelId.value,"iec104","singlePoint",1});
+        }
+        PartitionedJournalBudget journalBudget;
+        journalBudget.maxSnapshotBytes=(count==100000?128:32)*1024*1024;journalBudget.inFlightBytes=(count==100000?256:64)*1024*1024;
+        journalBudget.partitionUpdates=100000;journalBudget.nodeUpdates=100000;
+        journalBudget.partitionBytes=64*1024*1024;journalBudget.nodeBytes=128*1024*1024;QVERIFY(journalBudget.valid());
+        PartitionedPointSender rejected;QVERIFY(!rejected.begin(decoded->plan,"instance",7,bindings,sequence,latest,journalBudget,{},&error));
+        PartitionedPointSender sender;QVERIFY2(sender.begin(decoded->plan,"instance",7,bindings,sequence,latest,journalBudget,{},&error,true),qPrintable(error));
+        auto store=std::make_shared<PartitionedPointStore>(decoded->plan);QVERIFY(store->openSession("instance",7));
+        GlobalPartitionWriterBudget writerBudget;
+        if(count==100000){writerBudget.perNode.partitionBytes=128*1024*1024;writerBudget.perNode.nodeBytes=256*1024*1024;writerBudget.globalBytes=512*1024*1024;}
+        GlobalPartitionWriterPool pool(writerBudget);PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
+        PartitionFrameBudget receiverBudget;receiverBudget.partitionBytes=(count==100000?256:32)*1024*1024;receiverBudget.nodeBytes=(count==100000?512:64)*1024*1024;
+        PartitionFrameReceiver receiver(decoded->plan,trusted,route,store,pool,receiverBudget);QVERIFY(receiver.valid());
+        std::unique_ptr<SharedPartitionFrameWorkerGroup> shared;
+        if(qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_SHARED_ROUTE")) {
+            SharedPartitionFrameBudget budget=SharedPartitionFrameBudget::extendedSnapshots();
+            QVERIFY(budget.valid());QCOMPARE(budget.maximumNodes,qsizetype(16));
+            shared=std::make_unique<SharedPartitionFrameWorkerGroup>(budget);QVERIFY(shared->valid());
+            QVERIFY(shared->registerRoute(decoded->plan,trusted,route,store));
+        }
+        powercommscada::integration::forward_::ForwardHello hello;hello.nodeId="node";hello.instanceId="instance";hello.machineIdentityId="machine";
+        hello.mode=powercommscada::integration::forward_::ForwardMode::Managed;
+        hello.appliedConfigRevision="revision";hello.maxBatchBytes=1024*1024;
+        hello.capabilities={"pointUpdateBatch","pointSnapshotCursor","capabilityNegotiationV1","partitionedPointStreamV1","pointSnapshotCompactV2"};
+        hello.supportedValueKinds={"singlePoint"};hello.sourceProtocols={"iec104"};
+        RegisteredForwardNode node{"node","machine",true,true,{"project"}};ForwardSessionGuard guard;
+        QVERIFY(guard.open(hello,u"machine",node,{"pointUpdateBatch"},{"singlePoint"},{"iec104"},{{"project","revision"}},7,{"partitionedPointStreamV1","pointSnapshotCompactV2"}));
+        const PartitionFrameSessionSnapshot session(guard);int barriers=0;bool compactSeen=false;
+        for(int i=0;i<count/64+100&&barriers==0;++i){
+            const qint64 now=qint64(i)*1000+1;
+            const auto offer=sender.next(now,&error);QVERIFY2(offer,qPrintable(error));const auto frame=decodePartitionDataFrame(offer->encoded);QVERIFY(frame);
+            if(frame->kind==PartitionDataKind::SnapshotCursor)compactSeen=QJsonDocument::fromJson(frame->payload).object()["schemaVersion"]==QJsonValue(2);
+            PartitionFrameResult result;
+            if(shared){
+                const auto submission=shared->submit(session,offer->encoded);QCOMPARE(submission.status,PartitionFrameSubmitStatus::Accepted);
+                QVector<SharedPartitionFrameResult> rows;
+                for(int wait=0;wait<2000&&rows.isEmpty();++wait){rows=shared->takeResults();if(rows.isEmpty())QTest::qWait(10);}
+                QCOMPARE(rows.size(),1);QVERIFY(!rows.first().value.nodeProtocolError);QCOMPARE(rows.first().value.ticket,submission.ticket);
+                result=rows.first().value.result;
+            }else result=receiver.receive(*frame,session,now);
+            if(i==0){QVERIFY(result.ack);QCOMPARE(result.ack->kind,PartitionDataKind::SnapshotProgressAck);
+                QVERIFY(!sender.next(now,&error));QVERIFY(sender.receive(*result.ack,now,latest));}
+            QVERIFY(sender.completed(offer->ticket,true,now));
+            if(!shared&&result.outcome==PartitionFrameResult::Outcome::Pending){QVector<GlobalPartitionWriteResult> rows;
+                for(int wait=0;wait<1000&&rows.isEmpty();++wait){rows=pool.takeResults();if(rows.isEmpty())QTest::qWait(10);}
+                QCOMPARE(rows.size(),1);result=receiver.completed(rows.first(),session);QVERIFY(result.ack);}
+            if(result.ack){if(result.ack->kind==PartitionDataKind::SyncBarrierAck)++barriers;QVERIFY(sender.receive(*result.ack,now,latest));}
+            QVERIFY(result.outcome==PartitionFrameResult::Outcome::Accepted||result.outcome==PartitionFrameResult::Outcome::Duplicate);
+        }
+        QVERIFY(compactSeen);QCOMPARE(barriers,1);QVERIFY(store->captureReadiness().allReady());
+        const auto read=store->read({QStringLiteral("p-%1").arg(count-1,6,10,QChar('0'))});QVERIFY(read);QVERIFY(read->points.first().value.has_value());
+    }
     void senderAndReceiverApplyBeforeAcknowledgement()
     {
         using namespace powercommscada::realtime;
@@ -349,6 +420,28 @@ private slots:
         QVERIFY(newSession->ticket != oldTicket);
         QVERIFY(!sender.completed(oldTicket,true,2008));
     }
+    void extendedBundleRequiresCompactCapability()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());QString error;
+        auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(5000,1),u"revision",1,u"node",nullptr,&error,100000);
+        QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->manifest.schemaVersion,2);
+        PrepareConfig request;request.context={"project","node","instance",1,"publication","revision",
+            QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex()};
+        request.initiatedBy="tester";request.requiredCapabilities={"runtimeBundleV1","partitionedPointStreamV1"};
+        PowerCommForwarder::Scada::ForwardWelcome welcome;welcome.nodeId="node";welcome.instanceId="instance";welcome.sessionEpoch=1;
+        welcome.expectedConfigRevisions.insert("project",QString{});welcome.negotiatedCapabilities=request.requiredCapabilities;
+        ManagedConfigService service(5000,directory.filePath("managed.json"));QByteArray result;auto factory=std::make_shared<BundleFactory>();
+        QVERIFY(!service.stageBundleBlock(request.context,bundle->manifest,0,bundle->blocks[0],welcome));
+        QVERIFY(service.prepareBundle(request,*bundle,welcome,&result,factory,request.requiredCapabilities));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("rejected"));
+        welcome.negotiatedCapabilities.insert("pointSnapshotCompactV2");
+        QVERIFY(service.stageBundleBlock(request.context,bundle->manifest,0,bundle->blocks[0],welcome));
+        QVERIFY(service.prepareBundle(request,*bundle,welcome,&result,factory,welcome.negotiatedCapabilities));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("rejected"));
+        request.requiredCapabilities.insert("pointSnapshotCompactV2");
+        QVERIFY2(service.prepareBundle(request,*bundle,welcome,&result,factory,request.requiredCapabilities,&error),qPrintable(error));
+        QCOMPARE(QJsonDocument::fromJson(result).object()["phase"].toString(),QString("prepared"));
+    }
     void managedBundleActivationAndCommittedRestore()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());const auto path=directory.filePath("managed.json");
@@ -477,6 +570,31 @@ private slots:
         RuntimeBundleStore fullStore(diskDirectory.path());
         QVERIFY(!fullStore.stageBlock(u"task", bundle->manifest, 0, bundle->blocks[0], &error));
         QCOMPARE(error, QString("RUNTIME_BUNDLE_STORE_BUDGET"));
+    }
+    void extendedPartitionRetainsChangesDuringSnapshot()
+    {
+        QString error;auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(1,1),u"revision",1,u"node",nullptr,&error,100000);
+        QVERIFY2(bundle,qPrintable(error));auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);QVERIFY(decoded);
+        PowerComm::App::ProjectRuntime runtime;QVERIFY(runtime.load(decoded->model,{}));ManagedPointSource pointSource;QVERIFY(pointSource.attach(&runtime,&decoded->plan));
+        PartitionedJournalBudget budget;budget.partitionUpdates=5000;budget.nodeUpdates=5000;
+        budget.partitionBytes=8*1024*1024;budget.nodeBytes=8*1024*1024;QVERIFY(budget.valid());
+        PartitionedPointJournal journal;QVERIFY(journal.begin(decoded->plan,"instance",pointSource.bindings(),0,{},budget,&error,true));
+        connect(&pointSource,&ManagedPointSource::projectedObserved,&pointSource,[&](const auto &event){QVERIFY2(journal.observe(event,&error),qPrintable(error));});
+        const auto binding=pointSource.bindings().cbegin().value();
+        auto update=[&](bool value){PowerComm::App::PointValue current;current.pointId=binding.pointId;current.value=value;
+            current.quality.validity=PowerComm::App::Validity::Good;current.quality.protocolRawCode=QByteArray(1,char(0));
+            current.receiveTimestamp.absoluteUtc=QDateTime::currentDateTimeUtc();PowerComm::App::PropagationContext origin;
+            origin.originBindingId=binding.id;origin.originChannelId=binding.channelId;origin.originGeneration=1;
+            return bool(runtime.pointStore()->update(current,origin));};
+        QVERIFY(update(false));QTRY_COMPARE(pointSource.lastStoreSequence(),quint64(1));
+        const auto snapshot=journal.nextSnapshot(1024*1024,&error);QVERIFY2(snapshot,qPrintable(error));
+        for(int i=0;i<5000;++i){QVERIFY(update(i%2==0));if(i%100==99)QTRY_COMPARE(journal.pendingUpdates(),qsizetype(i+1));}
+        QCOMPARE(journal.pendingUpdates(),qsizetype(5000));QVERIFY(journal.resyncPartitions().isEmpty());
+        QVERIFY(journal.acknowledgeSnapshot(snapshot->partitionId,snapshot->incarnation,snapshot->receiptDigest));
+        int delivered=0;while(journal.pendingUpdates()) {const auto batch=journal.nextBatch(1024*1024,&error);QVERIFY2(batch,qPrintable(error));
+            delivered+=QJsonDocument::fromJson(batch->payload).object()["updates"].toArray().size();
+            QVERIFY(journal.acknowledgeBatch(batch->partitionId,batch->incarnation,batch->receiptDigest));}
+        QCOMPARE(delivered,5000);QVERIFY(journal.resyncPartitions().isEmpty());
     }
     void routingReceiptsAndPartitionOverflow()
     {

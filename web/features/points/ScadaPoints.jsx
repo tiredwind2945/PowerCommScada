@@ -3,6 +3,7 @@ import {PointList, PointDetail, PointEditor} from '@powercomm/point-ui/v1';
 import {defaultPoint, pointTypeLabel} from '@powercomm/point-ui/model';
 import {createScadaPointClient} from './scada-client.mjs';
 import {savePointUnits} from './bulk-units.mjs';
+import {savePointHistory} from './bulk-history.mjs';
 import {UnboundPointEditor} from './UnboundPointEditor.jsx';
 import {CalculationEditor} from '../calculations/CalculationEditor.jsx';
 import {Badge, Dialog, Icon} from '../../shared/ui/engineering-ui.jsx';
@@ -16,8 +17,10 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [editor, setEditor] = useState(null);
   const [editing, setEditing] = useState(false);
   const [unitSelection,setUnitSelection]=useState([]),[bulkUnit,setBulkUnit]=useState(''),[bulkOpen,setBulkOpen]=useState(false);
+  const [bulkHistoryOpen,setBulkHistoryOpen]=useState(false),[bulkHistoryEnabled,setBulkHistoryEnabled]=useState(true);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [verificationOpen, setVerificationOpen] = useState(false);
   const [unknownPoint,setUnknownPoint]=useState(null),[readback,setReadback]=useState(null);
   const focusAfterSave = useRef('');
@@ -37,7 +40,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   editorChange.current = onEditorChange;
   function cancel() {sequence.current++; controller.current?.abort(); setBusy(false);}
   useEffect(() => () => {sequence.current++; controller.current?.abort(); editorChange.current?.(false);}, []);
-  useEffect(() => {editorChange.current?.(!!editor || bulkOpen);}, [!!editor, bulkOpen]);
+  useEffect(() => {editorChange.current?.(!!editor || bulkOpen || bulkHistoryOpen);}, [!!editor, bulkOpen, bulkHistoryOpen]);
   useEffect(() => {
     const next = {projectId: context.projectId, csrfToken: context.csrfToken, epoch: context.epoch,
       revisionId: context.revisionId || '', embedded, fixedChannelId};
@@ -47,12 +50,12 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     cancel(); setPage(null);
     if (scopeChanged) {
       lastCursor.current = ''; setRevisionId(next.revisionId); setChannelId('');
-      setEditor(null); setEditing(false); setSelected(''); setSearch(''); setVerificationOpen(false);
-      setUnknownPoint(null);setReadback(null);setUnitSelection([]);setBulkOpen(false);
+      setEditor(null); setEditing(false); setSelected(''); setSearch(''); setAppliedSearch(''); setVerificationOpen(false);
+      setUnknownPoint(null);setReadback(null);setUnitSelection([]);setBulkOpen(false);setBulkHistoryOpen(false);
     }
     if (embedded && idPattern.test(next.revisionId)) {
       // A refresh keeps the current batch and unsaved editor for conflict review.
-      void load(false, scopeChanged, true, next.revisionId, fixedChannelId ?? '');
+      void load(false, scopeChanged, true, next.revisionId, fixedChannelId ?? '', scopeChanged ? '' : appliedSearch);
     }
     return () => {sequence.current++; controller.current?.abort();};
   }, [context.projectId, context.csrfToken, context.epoch, context.revisionId,
@@ -64,7 +67,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     setMessage(reason.status === 409 ? '草稿或点位已被修改，编辑内容已保留。请重新读取并核对后再保存。' : reason.message || '结果未知，请重新读取点表核验。');
   }
   async function load(more = false, first = false, automatic = false,
-    requestedRevisionId = effectiveRevisionId, requestedChannelId = effectiveChannelId) {
+    requestedRevisionId = effectiveRevisionId, requestedChannelId = effectiveChannelId, requestedText = appliedSearch) {
     if (!context.editable || (!automatic && busy)) return;
     if (!idPattern.test(requestedRevisionId) || (requestedChannelId && !idPattern.test(requestedChannelId))) {
       setFailure(true); setMessage('请填写有效的草稿修订 ID 和可选通道 ID。'); return;
@@ -73,7 +76,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     const serial = begin();
     try {
       const afterPointId = first ? '' : more ? page.nextAfterPointId : page?.afterPointId || lastCursor.current;
-      const result = await client.list(requestedRevisionId, {afterPointId, channelId: requestedChannelId}, controller.current.signal);
+      const result = await client.list(requestedRevisionId, {afterPointId, channelId: requestedChannelId, text: requestedText}, controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
       if (more && result.revisionRowVersion !== page.revisionRowVersion) {
         lastCursor.current = ''; setPage(null); throw new Error('草稿版本已变化，请重新读取第一页。');
@@ -91,7 +94,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     try {
       const stored = await client.save(effectiveRevisionId, page.revisionRowVersion, point, editing, controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
-      committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null);setUnknownPoint(null);setReadback(null); setSelected(stored.id); setSearch(''); setPage(null); context.onChanged(effectiveRevisionId);
+      committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null);setUnknownPoint(null);setReadback(null); setSelected(stored.id); setSearch(''); setAppliedSearch(''); setPage(null); context.onChanged(effectiveRevisionId);
       const result = await client.list(effectiveRevisionId, {afterPointId, channelId: effectiveChannelId}, controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
       lastCursor.current = afterPointId; setPage({...result, afterPointId});setUnitSelection([]);
@@ -132,10 +135,18 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const changeScope = change => {cancel(); lastCursor.current = ''; setPage(null); change();};
   const inputsFor = value => effectiveChannelId ? value.inputs.filter(input => input.channelId === effectiveChannelId) : value.inputs;
   const visiblePoints = useMemo(() => {
+    if (context.business === 'central') return page?.points || [];
     const query = search.trim().toLocaleLowerCase();
     return (page?.points || []).filter(value => !query || [value.name, value.id, value.unit,
       ...inputsFor(value).flatMap(input => [input.channelId, input.ioa])].join(' ').toLocaleLowerCase().includes(query));
-  }, [page, search, effectiveChannelId]);
+  }, [page, search, effectiveChannelId, context.business]);
+  function searchAllPoints() {
+    if (!context.editable || busy || editor || bulkOpen || bulkHistoryOpen) return;
+    const text = search.trim();
+    if (text.length > 128 || /[\x00-\x1f]/.test(text)) {setFailure(true);setMessage('搜索内容不能超过 128 个字符或包含控制字符。');return;}
+    lastCursor.current = ''; setAppliedSearch(text); setPage(null); setUnitSelection([]); setSelected('');
+    void load(false, true, false, effectiveRevisionId, effectiveChannelId, text);
+  }
   async function saveUnits() {
     if (!canEdit || editor || !unitSelection.length) return;
     const requestScope=scope,serial=begin();
@@ -145,6 +156,20 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       setMessage(`已手动设置 ${result.saved} 个点位的单位，发布后生效；数值未换算。`);setBulkOpen(false);setUnitSelection([]);setPage(null);context.onChanged(effectiveRevisionId);
     } catch(reason) {if(serial===sequence.current&&requestScope===activeScope.current){setFailure(true);setMessage(reason.message);setPage(null);if(reason.status===401)context.onSessionExpired?.();}}
     finally{if(serial===sequence.current&&requestScope===activeScope.current)setBusy(false);}
+  }
+  async function saveHistory() {
+    if (!canEdit || editor || !unitSelection.length || !bulkHistoryOpen) return;
+    const requestScope=scope,serial=begin();
+    try {
+      const result=await savePointHistory({client,revisionId:effectiveRevisionId,revisionRowVersion:page.revisionRowVersion,
+        points:page.points.filter(p=>unitSelection.includes(p.id)),enabled:bulkHistoryEnabled,signal:controller.current.signal});
+      if(serial!==sequence.current||requestScope!==activeScope.current)return;
+      setMessage(`已设置 ${result.saved} 个点位的历史策略，${result.unchanged} 个点位保持原状；发布后按工程历史能力生效。`);
+      setBulkHistoryOpen(false);setUnitSelection([]);setPage(null);context.onChanged(effectiveRevisionId);
+    } catch(reason) {
+      if(serial===sequence.current&&requestScope===activeScope.current){setFailure(true);setMessage(reason.message);setPage(null);
+        context.onChanged(effectiveRevisionId);if(reason.status===401)context.onSessionExpired?.();}
+    } finally {if(serial===sequence.current&&requestScope===activeScope.current)setBusy(false);}
   }
   function addPoint() {
     if (!canEdit || editor) return;
@@ -169,41 +194,43 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   }, [embedded, !!editor, failure, newerPointVersion]);
   const editorForm = editor && (!editing&&editor.sourceKind==='unbound'
     ? <UnboundPointEditor value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} canSave={canEdit&&!unknownPoint}/>
-    : <PointEditor value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} editing={editing} allowEmptyInputs={editing || editor.inputProtocol === 'iec61850'} typeOptions={editor.inputProtocol === 'iec61850' ? [{value:'single_point',label:'单点状态'},{value:'analog',label:'模拟量'}] : undefined} inputProtocolOptions={[{value:'iec104',label:'IEC104'},{value:'iec61850',label:'IEC61850 MMS（高级模型）'}]} canSave={canEdit&&!unknownPoint && (!editing || (latest?.rowVersion === editor.rowVersion && latest?.type === editor.type))} saveLabel={embedded ? '保存' : undefined} hint={embedded ? '保存的配置，发布后生效。' : undefined}/>);
-  const unknownView=unknownPoint&&<section className="pc-point-hint" aria-label="未绑定点保存结果核查"><p>原逻辑点 ID：{unknownPoint.pointId}。保存结果未知，已停止再次保存；请按原 ID 读取当前定义核对。</p><button className="pc-point-button" type="button" disabled={busy||!context.editable} onClick={checkUnknownPoint}>按原逻辑点 ID 核对</button>{readback&&<><PointDetail point={readback}/><button className="pc-point-button" type="button" disabled={busy} onClick={()=>{setEditor(clone(readback));setEditing(true);setUnknownPoint(null);setReadback(null);setPage(null);setMessage('已采用读回定义，请重新读取点表核验当前草稿与点位版本后编辑。');}}>采用读回定义，转入编辑</button></>}</section>;
+    : <PointEditor centralHistory={context.business==='central'} value={editor} onChange={setEditor} onSave={save} onCancel={closeEditor} busy={busy} editing={editing} allowEmptyInputs={editing || editor.inputProtocol === 'iec61850'} typeOptions={editor.inputProtocol === 'iec61850' ? [{value:'single_point',label:'单点状态'},{value:'analog',label:'模拟量'}] : undefined} inputProtocolOptions={[{value:'iec104',label:'IEC104'},{value:'iec61850',label:'IEC61850 MMS（高级模型）'}]} canSave={canEdit&&!unknownPoint && (!editing || (latest?.rowVersion === editor.rowVersion && latest?.type === editor.type))} saveLabel={embedded ? '保存' : undefined} hint={embedded ? '保存的配置，发布后生效。' : undefined}/>);
+  const unknownView=unknownPoint&&<section className="pc-point-hint" aria-label="未绑定点保存结果核查"><p>原逻辑点 ID：{unknownPoint.pointId}。保存结果未知，已停止再次保存；请按原 ID 读取当前定义核对。</p><button className="pc-point-button" type="button" disabled={busy||!context.editable} onClick={checkUnknownPoint}>按原逻辑点 ID 核对</button>{readback&&<><PointDetail centralHistory={context.business==='central'} point={readback}/><button className="pc-point-button" type="button" disabled={busy} onClick={()=>{setEditor(clone(readback));setEditing(true);setUnknownPoint(null);setReadback(null);setPage(null);setMessage('已采用读回定义，请重新读取点表核验当前草稿与点位版本后编辑。');}}>采用读回定义，转入编辑</button></>}</section>;
   const rebase = editor && editing && latest && latest.rowVersion !== editor.rowVersion && <p className={embedded ? 'eg-inline-alert' : 'pc-point-hint'}>点位版本已变化，请核对最新输入与历史策略。<button className={embedded ? 'eg-button' : 'pc-point-button'} id="draft-point-rebase" type="button" disabled={busy || latest.type !== editor.type} onClick={()=>{setSelected(editor.id);setEditor({...editor,rowVersion:latest.rowVersion});}}>以新版本继续编辑</button></p>;
   if (embedded) return <div className="eg-device-points eg-config-data">
     <section className="eg-list-pane">
       <input id="draft-point-version" type="hidden" readOnly value={page?.revisionRowVersion || ''}/>
       <div className="eg-pane-heading">
-        <div><h2>{effectiveChannelId ? '本设备点表' : '工程总点表'} <button className="eg-icon-button" id="draft-point-check" ref={refreshButton} type="button" title="重新读取本页点表" aria-label="重新读取点表" disabled={!context.editable || busy} onClick={()=>load()}><Icon name="refresh" size={16}/></button></h2><p>{effectiveChannelId || '全部设备'} · {page ? `本页 ${page.points.length} 个逻辑点` : busy ? '正在读取' : '待读取'}</p></div>
+        <div><h2>{effectiveChannelId ? '本设备点表' : '工程总点表'} <button className="eg-icon-button" id="draft-point-check" ref={refreshButton} type="button" title="重新读取本页点表" aria-label="重新读取点表" disabled={!context.editable || busy || bulkHistoryOpen} onClick={()=>load()}><Icon name="refresh" size={16}/></button></h2><p>{effectiveChannelId || '全部设备'} · {page ? `本页 ${page.points.length} 个逻辑点` : busy ? '正在读取' : '待读取'}</p></div>
         <div className="eg-toolbar eg-point-toolbar eg-data-toolbar">
-          <label className="eg-search"><Icon name="search"/><input type="search" value={search} onChange={event=>setSearch(event.target.value)} aria-label={effectiveChannelId ? '搜索本设备当前页点表' : '搜索工程当前页点表'} placeholder="搜索名称、地址或单位"/></label>
-          <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor || bulkOpen} onClick={addPoint}><Icon name="plus"/>添加点</button>
-          {!effectiveChannelId&&<button className="eg-button" id="draft-point-new-unbound" type="button" disabled={!canEdit||!!editor} onClick={addUnboundPoint}>新建未绑定点</button>}
+          <label className="eg-search"><Icon name="search"/><input type="search" value={search} onChange={event=>setSearch(event.target.value)} onKeyDown={event=>{if(context.business==='central'&&event.key==='Enter'){event.preventDefault();searchAllPoints();}}} aria-label={context.business==='central'?'搜索完整点表':effectiveChannelId ? '搜索本设备当前页点表' : '搜索工程当前页点表'} placeholder={context.business==='central'?'搜索名称或点位 ID':'搜索名称、地址或单位'}/></label>
+          {context.business==='central'&&<button className="eg-button" type="button" disabled={!context.editable||busy||!!editor||bulkOpen||bulkHistoryOpen} onClick={searchAllPoints}>搜索</button>}
+          <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen} onClick={addPoint}><Icon name="plus"/>添加点</button>
+          {!effectiveChannelId&&<button className="eg-button" id="draft-point-new-unbound" type="button" disabled={!canEdit||!!editor||bulkHistoryOpen} onClick={addUnboundPoint}>新建未绑定点</button>}
         </div>
       </div>
-      <div className="eg-toolbar"><button type="button" className="eg-button" disabled={!canEdit||!!editor||!unitSelection.length} onClick={()=>setBulkOpen(true)}>批量设置单位（{unitSelection.length}）</button><span>仅修改勾选点位；保存草稿后需发布，不换算数值。</span></div>
+      <div className="eg-toolbar"><button type="button" className="eg-button" disabled={!canEdit||!!editor||bulkHistoryOpen||!unitSelection.length} onClick={()=>setBulkOpen(true)}>批量设置单位（{unitSelection.length}）</button>{context.business==='central'&&<button type="button" className="eg-button" disabled={!canEdit||!!editor||bulkOpen||!unitSelection.length} onClick={()=>setBulkHistoryOpen(true)}>批量设置历史（{unitSelection.length}）</button>}<span>仅修改本页勾选点位；保存草稿后需发布。{context.business==='central'&&appliedSearch&&` 当前搜索：${appliedSearch}`}</span></div>
       {bulkOpen&&<section className="pc-point-hint" aria-label="批量设置单位"><label>单位（留空表示清除）<input aria-label="批量单位" value={bulkUnit} maxLength={32} disabled={busy} onChange={e=>setBulkUnit(e.target.value)}/></label><p>将为勾选的 {unitSelection.length} 个点位设置人工单位。逐点保存，遇到冲突或未知结果立即停止。</p><button type="button" disabled={!canEdit||!unitSelection.length} onClick={()=>void saveUnits()}>保存选中点位单位</button><button type="button" disabled={busy} onClick={()=>setBulkOpen(false)}>取消</button></section>}
+      {bulkHistoryOpen&&<section className="pc-point-hint" aria-label="批量设置历史"><label>历史记录<select aria-label="批量历史记录状态" value={bulkHistoryEnabled?'enabled':'disabled'} disabled={busy} onChange={e=>setBulkHistoryEnabled(e.target.value==='enabled')}><option value="enabled">启用</option><option value="disabled">关闭</option></select></label><p>仅处理当前页勾选的 {unitSelection.length} 个点，其他点保持原状；已有点的历史策略会保留。启用时保留已有策略；新启用的状态量按值和质量变化记录，遥测及累计量按质量变化及 60 秒新观测记录。关闭不删除已有历史。</p><p>集控最多选择 10000 个留史点；可使用“留史点选择”跨页选点或添加画面上的点。请以已发布配置和历史查询为准。</p><p>逐点保存，遇到冲突或结果未知立即停止；请重新读取核对。</p><button type="button" disabled={!canEdit||!unitSelection.length} onClick={()=>void saveHistory()}>保存选中点位历史</button><button type="button" disabled={busy} onClick={()=>setBulkHistoryOpen(false)}>取消</button></section>}
       {visiblePoints.length ? <div className="eg-table-wrap"><table className="eg-data-table">
-        <thead><tr><th scope="col"><input type="checkbox" aria-label="选择本页筛选点位" checked={visiblePoints.length>0&&visiblePoints.every(p=>unitSelection.includes(p.id))} disabled={!canEdit||!!editor||bulkOpen} onChange={e=>setUnitSelection(e.target.checked?visiblePoints.map(p=>p.id):[])}/></th><th scope="col">点名称</th><th scope="col">类型</th><th scope="col">采集地址</th><th scope="col">单位</th><th scope="col">输入配置</th><th scope="col">操作</th></tr></thead>
+        <thead><tr><th scope="col"><input type="checkbox" aria-label="选择本页筛选点位" checked={visiblePoints.length>0&&visiblePoints.every(p=>unitSelection.includes(p.id))} disabled={!canEdit||!!editor||bulkOpen||bulkHistoryOpen} onChange={e=>setUnitSelection(e.target.checked?visiblePoints.map(p=>p.id):[])}/></th><th scope="col">点名称</th><th scope="col">类型</th><th scope="col">采集地址</th><th scope="col">单位</th>{context.business==='central'&&<th scope="col">草稿历史策略</th>}<th scope="col">输入配置</th><th scope="col">操作</th></tr></thead>
         <tbody>{visiblePoints.map(value => {
           const inputs = inputsFor(value);
           const enabledInputs = inputs.filter(input => input.enabled).length;
           const addresses = inputs.map(input => `${input.channelId} / IOA ${input.ioa} / TI ${input.typeId} / ${input.enabled ? '配置启用' : '配置停用'}`).join('\n');
           const defaultEdit = value.id === tableSelectedId;
           return <tr key={value.id} className={selected === value.id ? 'selected' : ''}>
-            <td><input type="checkbox" aria-label={`选择单位修改 ${value.name}`} checked={unitSelection.includes(value.id)} disabled={!canEdit||!!editor||bulkOpen} onChange={e=>setUnitSelection(ids=>e.target.checked?[...ids,value.id]:ids.filter(id=>id!==value.id))}/></td><td><button className="eg-row-link" type="button" disabled={!canEdit || !!editor || bulkOpen} onClick={()=>editPoint(value)} title={`逻辑点 ID：${value.id}`}>{value.name || value.id}</button></td>
+            <td><input type="checkbox" aria-label={`选择点位 ${value.name}`} checked={unitSelection.includes(value.id)} disabled={!canEdit||!!editor||bulkOpen||bulkHistoryOpen} onChange={e=>setUnitSelection(ids=>e.target.checked?[...ids,value.id]:ids.filter(id=>id!==value.id))}/></td><td><button className="eg-row-link" type="button" disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen} onClick={()=>editPoint(value)} title={`逻辑点 ID：${value.id}`}>{value.name || value.id}</button></td>
             <td>{pointTypeLabel(value.type)}</td><td className="eg-mono" title={addresses}>{inputs.length === 1 ? <>{effectiveChannelId ? inputs[0].ioa : `${inputs[0].channelId} / ${inputs[0].ioa}`}<small>TI {inputs[0].typeId}</small></> : inputs.length ? <>{inputs.length} 项输入<small>{inputs.slice(0, 2).map(input => effectiveChannelId ? input.ioa : `${input.channelId} / ${input.ioa}`).join('、')}{inputs.length > 2 ? '…' : ''}</small></> : '无 IEC104 输入'}</td>
-            <td>{value.unit || '—'}</td><td>{inputs.length ? <Badge tone={enabledInputs ? 'blue' : 'neutral'}>{inputs.length === 1 ? enabledInputs ? '配置启用' : '配置停用' : `${enabledInputs}/${inputs.length} 项启用`}</Badge> : '—'}</td>
-            <td><button className="eg-button" id={defaultEdit ? 'draft-point-edit' : undefined} type="button" aria-label={`编辑${value.name || value.id}`} disabled={!canEdit || !!editor || bulkOpen} onClick={()=>editPoint(value)}><Icon name="gear" size={16}/>编辑</button></td>
+            <td>{value.unit || '—'}</td>{context.business==='central'&&<td>{value.historyPolicy?'已配置':'未配置'}</td>}<td>{inputs.length ? <Badge tone={enabledInputs ? 'blue' : 'neutral'}>{inputs.length === 1 ? enabledInputs ? '配置启用' : '配置停用' : `${enabledInputs}/${inputs.length} 项启用`}</Badge> : '—'}</td>
+            <td><button className="eg-button" id={defaultEdit ? 'draft-point-edit' : undefined} type="button" aria-label={`编辑${value.name || value.id}`} disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen} onClick={()=>editPoint(value)}><Icon name="gear" size={16}/>编辑</button></td>
           </tr>;
         })}</tbody>
       </table></div> : <div className="eg-empty"><strong>{busy ? '正在读取点表' : page?.points.length ? '当前页没有匹配的点' : page ? '此范围本页没有点' : '点表尚未读取'}</strong><p>{page?.points.length ? '调整名称、地址或单位的搜索条件。' : page ? '点击“添加点”录入逻辑点；MMS 逻辑点可在工程总点表核对。' : '读取当前草稿后维护点表。'}</p></div>}
       <div className="eg-pane-footnote">
         <span>保存的配置，发布后生效。</span>
-        {page?.afterPointId && <button className="eg-button" type="button" disabled={busy || !!editor} onClick={()=>load(false,true)}>返回第一页</button>}
-        {page?.nextAfterPointId && <button className="eg-button" type="button" disabled={busy || !!editor} onClick={()=>load(true)}>下一页点位</button>}
+        {page?.afterPointId && <button className="eg-button" type="button" disabled={busy || !!editor || bulkHistoryOpen} onClick={()=>load(false,true)}>返回第一页</button>}
+        {page?.nextAfterPointId && <button className="eg-button" type="button" disabled={busy || !!editor || bulkHistoryOpen} onClick={()=>load(true)}>下一页点位</button>}
         <p id="draft-point-message" hidden={!failure && !busy && !!page && (message === '本页点表已刷新。' || message.startsWith('已读取'))} className={failure ? 'eg-inline-alert' : 'eg-note'} role={failure ? 'alert' : 'status'} aria-live="polite">{failure ? message : busy ? '正在读取或保存…' : page ? message : ''}</p>
         <details><summary>输入绑定与高级协议说明</summary><p>按通道筛选包含禁用的 IEC104 输入引用；{effectiveChannelId ? '表格地址与启用摘要只显示当前通道。' : '工程总点表显示各点的全部 IEC104 输入。'}编辑保留逻辑点的全部输入和完整历史策略。MMS 绑定见高级运行模型。移除输入保留逻辑点与历史策略，保存不代表节点实际生效。</p></details>
       </div>
@@ -217,7 +244,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
           <summary><Icon name="gear"/>高级版本核验<Icon name="down"/></summary>
           <div className="eg-advanced-body">
             <div className="eg-toolbar"><button className="eg-button" id="draft-point-dialog-check" type="button" disabled={!context.editable || busy} onClick={()=>load()}>读取最新点表</button><span className="eg-note">读取后核对最新定义，再继续保存。</span></div>
-            {editing && latest && <details className="eg-advanced" open={newerPointVersion}><summary>查看最新点定义、全部输入与历史策略</summary><PointDetail point={latest}/></details>}
+            {editing && latest && <details className="eg-advanced" open={newerPointVersion}><summary>查看最新点定义、全部输入与历史策略</summary><PointDetail centralHistory={context.business==='central'} point={latest}/></details>}
             {rebase}
           </div>
         </details>
@@ -236,8 +263,8 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     <div className="pc-point-actions"><button className="pc-point-button" id="draft-point-check" disabled={!context.editable || busy} onClick={()=>load()}>读取点表</button><button className="pc-point-button pc-point-primary" id="draft-point-new" disabled={!canEdit || !!editor || bulkOpen} onClick={addPoint}>新增逻辑点</button>{!effectiveChannelId&&<button className="pc-point-button" id="draft-point-new-unbound" disabled={!canEdit||!!editor} onClick={addUnboundPoint}>新建未绑定点</button>}</div>
     </div>
     <p id="draft-point-message" className={failure?'pc-point-error':'pc-point-hint'} role={failure?'alert':'status'} aria-live="polite">{message}</p>
-    {page && <><PointList bindingsLabel="IEC104 输入" emptyBindingsText="无 IEC104 输入" points={page.points} selectedId={selected} onSelect={id=>{if(!busy)setSelected(id);}} emptyText={effectiveChannelId?'该通道没有 IEC104 逻辑点引用（含禁用绑定）；MMS 绑定见运行模型。':'当前草稿没有逻辑点，可新增 IEC104 或 IEC61850 输入点。'}/>{page.afterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(false,true)}>返回第一页</button>}{page.nextAfterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(true)}>下一页点位</button>}</>}
-    {point && <PointDetail point={point} bindingsLabel="IEC104 输入"><button className="pc-point-button" id="draft-point-edit" disabled={!canEdit || !!editor || bulkOpen} onClick={()=>{setEditing(true);setEditor(clone(point));}}>编辑点位草稿</button></PointDetail>}
+    {page && <><PointList centralHistory={context.business==='central'} bindingsLabel="IEC104 输入" emptyBindingsText="无 IEC104 输入" points={page.points} selectedId={selected} onSelect={id=>{if(!busy)setSelected(id);}} emptyText={effectiveChannelId?'该通道没有 IEC104 逻辑点引用（含禁用绑定）；MMS 绑定见运行模型。':'当前草稿没有逻辑点，可新增 IEC104 或 IEC61850 输入点。'}/>{page.afterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(false,true)}>返回第一页</button>}{page.nextAfterPointId && <button className="pc-point-button" disabled={busy || !!editor} onClick={()=>load(true)}>下一页点位</button>}</>}
+    {point && <PointDetail centralHistory={context.business==='central'} point={point} bindingsLabel="IEC104 输入"><button className="pc-point-button" id="draft-point-edit" disabled={!canEdit || !!editor || bulkOpen} onClick={()=>{setEditing(true);setEditor(clone(point));}}>编辑点位草稿</button></PointDetail>}
     {rebase}
     {unknownView}
     {editorForm}

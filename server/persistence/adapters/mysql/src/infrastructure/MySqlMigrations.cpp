@@ -508,6 +508,17 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{55,QStringLiteral("0055-quick-generation-capacity"),MigrationPhase::Expand,
         capacityStatements,QStringLiteral("采集快捷生成扩至四万行、转发配置扩至六十四MiB；不修改既有数据，首次大容量保存前需确认数据库与网络预算"),true});
+    QStringList legacyArtifactStatements;
+    for(const auto &file:{"0056_01_node_runtime_artifact_blob.sql","0056_02_node_runtime_artifact_size.sql","0056_03_revision_runtime_blob.sql","0056_04_batch_legacy_input_count.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());legacyArtifactStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{56,QStringLiteral("0056-runtime-artifact-capacity"),MigrationPhase::Expand,
+        legacyArtifactStatements,QStringLiteral("扩展运行工件存储容量；不修改既有工件或自动发布"),true});
+    const auto historySelectionStatement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0057_history_selection_operation.sql"));
+    if(!historySelectionStatement)return DbResult<QVector<MigrationDefinition>>::failure(historySelectionStatement.error());
+    migrations.push_back(MigrationDefinition{57,QStringLiteral("0057-history-selection-operation"),MigrationPhase::Expand,
+        {historySelectionStatement.value()},QStringLiteral("为历史选点操作回执增加独立操作类型，不修改已有历史或发布状态"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

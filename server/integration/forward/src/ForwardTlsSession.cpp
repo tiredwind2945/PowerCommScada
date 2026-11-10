@@ -86,7 +86,9 @@ bool ForwardTlsSession::sendIsolatedPartitionReply(const PowerComm::ForwardWire:
     if(QThread::currentThread()!=thread() || !w || m_stage==Stage::Closed || !m_isolatedPartitionReceiver
         || !w->negotiatedCapabilities.contains("partitionedPointStreamV1")
         || (frame.kind!=PartitionDataKind::SnapshotAck && frame.kind!=PartitionDataKind::DeltaAck
-            && frame.kind!=PartitionDataKind::SyncBarrierAck && frame.kind!=PartitionDataKind::ResyncAck)
+            && frame.kind!=PartitionDataKind::SyncBarrierAck && frame.kind!=PartitionDataKind::ResyncAck
+            && frame.kind!=PartitionDataKind::SnapshotProgressAck)
+        || (frame.kind==PartitionDataKind::SnapshotProgressAck && !w->negotiatedCapabilities.contains("pointSnapshotCompactV2"))
         || id.sessionEpoch!=w->sessionEpoch || id.instanceId!=w->instanceId
         || m_hello.appliedConfigRevision!=id.revisionId
         || !m_guard.allowsPointStream({id.projectId,id.nodeId,id.instanceId,id.revisionId,"partition-context"})) return false;

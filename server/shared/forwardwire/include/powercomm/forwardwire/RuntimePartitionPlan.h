@@ -13,6 +13,7 @@ struct RuntimePartitionLimits {
     static constexpr qsizetype Channels = 100;
     static constexpr qsizetype Partitions = 128;
     static constexpr qsizetype PointsPerPartition = 4096;
+    static constexpr qsizetype ExtendedPointsPerPartition = Points;
     static constexpr qsizetype ModelBlockPoints = 500;
     static constexpr qsizetype FrameBytes = 1024 * 1024;
     static constexpr qsizetype PlanBytes = 32 * 1024 * 1024;
@@ -36,6 +37,9 @@ struct RuntimePartitionPlan {
     QString nodeId;
     quint64 sourceRowVersion = 0;
     QVector<RuntimePartition> partitions;
+    // Version 2 permits an extended single partition; callers must opt in
+    // only after the matching snapshot transport has been negotiated.
+    int schemaVersion = 1;
 };
 
 // Pure values shared by the center and Forward. No authorization is inferred
@@ -52,6 +56,7 @@ QByteArray runtimePartitionPlanDigest(const RuntimePartitionPlan &);
 std::optional<RuntimePartitionPlan> buildRuntimePartitionPlan(
     QString projectId, QString revisionId, QString nodeId, quint64 sourceRowVersion,
     QVector<RuntimePartitionInput> inputs,
-    const RuntimePartitionPlan *previous = nullptr, QString *error = nullptr);
+    const RuntimePartitionPlan *previous = nullptr, QString *error = nullptr,
+    qsizetype pointsPerPartition = RuntimePartitionLimits::ExtendedPointsPerPartition);
 
 } // namespace PowerComm::ForwardWire

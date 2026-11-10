@@ -14,9 +14,11 @@ GET `/api/v1/reports/task?projectId&operationId` 查原任务；`/rows?projectId
 
 `GET /api/v1/reports/catalog/projects?kind=...` 返回当前可读的唯一已发布工程候选（最多2个用于识别多工程异常），不提供工程切换控件。`GET /api/v1/reports/catalog?projectId=...&kind=...&after=...&q=...` 返回最多100个已授权点位与 `nextAfterPointId`；数据库每批最多500行，稀疏授权可以返回空页和后续游标。检索使用受限参数绑定，计算定义的依赖范围同步检查。报表选点不使用先装载全部历史目录的旧快照接口。
 
+目录可选 `selected=1`，在数据库分页前仅筛出已发布修订中配置了历史策略的逻辑点；响应每个点的 `historySelected` 表示是否配置策略，并非当前历史写入健康状态。定时报数和统计页面默认使用此筛选，用户可关闭以查看曾留史的其他点；告警与 SOE 明细不默认套用筛选。报表冻结时另按工程开关和留史容量判断缺数状态，既有样本仍可读取。
+
 计算点冻结当前定义依赖，执行时继续合并实际历史证据中的依赖；同一角色绑定必须覆盖根点、依赖、读取和（需要时）导出动作。只读查询支持现有可信继承策略；导出仍是精确范围，不借继承扩权。
 
-告警包含既有运行记录和已经持久化的恢复记录/恢复缺口，分别标识 `runtime`、`replay`，不触发重建。SOE 保留原始 `origin`。网页、Excel和打印保留质量、来源和原修订；统计证据页展开各日小时取值，极值证据独立保留。
+告警包含既有运行记录和已经持久化的恢复记录/恢复缺口，分别标识 `runtime`、`replay`，不触发重建。集控留史点的设备实际上送 SOE 独立记录并供 SOE 明细使用，保留原始 `origin`；一般实时变化不会凭空生成 SOE。网页、Excel和打印保留质量、来源和原修订；统计证据页展开各日小时取值，极值证据独立保留。
 
 完成结果包含 `scannedRows`、`readBytes`、`elapsedMillis`，便于诊断预算；均为十进制文本。额外结果内存限128MiB，单工作表XML限128MiB，Excel单元格文本不超过32767 UTF-16单元；超限失败不截断。典型错误为 `REPORT_TIME_BUDGET`、`REPORT_SCAN_ROWS_LIMIT`、`REPORT_SCAN_BYTES_LIMIT`、`REPORT_RESULT_BUDGET`、`REPORT_FILE_BUDGET`、`REPORT_PERMISSION_CHANGED`、`REPORT_REVISION_CHANGED`。
 

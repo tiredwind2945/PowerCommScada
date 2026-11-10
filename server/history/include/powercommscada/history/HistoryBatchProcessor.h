@@ -10,8 +10,9 @@ namespace powercommscada::history {
 class HistoryBatchProcessor final
 {
 public:
-    explicit HistoryBatchProcessor(IHistorySampleRepository *repository)
-        : m_repository(repository) {}
+    explicit HistoryBatchProcessor(IHistorySampleRepository *repository,
+                                   qsizetype maximumTrackedPoints = HistoryRecordSelector::MaximumTrackedPoints)
+        : m_repository(repository), m_selector(maximumTrackedPoints) {}
     persistence::DbResult<qsizetype> process(
         const realtime::PointPartitionBatch &batch,
         const QHash<QString, HistoryRecordPolicy> &policies);

@@ -15,6 +15,14 @@ test('list preserves type, disabled bindings, all history fields and large versi
   assert.equal(result.revisionRowVersion,page.revisionRowVersion);assert.equal(result.points[0].rowVersion,point.rowVersion);
   assert.deepEqual(result.points[0].historyPolicy,policy);assert.deepEqual(result.points[0].inputs,[input]);
 });
+test('list sends a literal full-catalog search with the channel and cursor',async()=>{
+  let url;const client=createScadaPointClient({projectId:'project-1'},async(value)=>{url=value;return json(page)});
+  await client.list('draft-1',{channelId:'channel-a',text:' 开关%_ '});
+  const query=new URL(url,'http://localhost').searchParams;
+  assert.equal(query.get('text'),'开关%_');assert.equal(query.get('channelId'),'channel-a');
+  await assert.rejects(client.list('draft-1',{text:'\u0000'}),{status:400});
+  await assert.rejects(client.list('draft-1',{text:'a'.repeat(129)}),{status:400});
+});
 test('update can detach inputs without losing identity, type or historical policy',async()=>{
   let call;
   const client=createScadaPointClient({projectId:'project-1',csrfToken:'csrf'},async(url,options)=>{call={url,options};return json({...point,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',iec104Inputs:[]})});

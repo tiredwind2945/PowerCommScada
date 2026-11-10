@@ -44,12 +44,46 @@ struct ScreenRequest
     QString afterPointId;
     QString search;
     int limit = 50;
+    QMap<QString, std::optional<history::HistoryRecordPolicy>> historyChanges;
 };
 
 std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
-                                         bool published, bool save, bool pointList, bool batch = false)
+                                         bool published, bool save, bool pointList, bool batch = false, bool historySelection = false)
 {
     ScreenRequest result;
+    if (historySelection && save) {
+        if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty()
+            || request.body.size() > 4 * 1024 * 1024) return std::nullopt;
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(request.body, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !document.isObject()) return std::nullopt;
+        const auto object = document.object();
+        const QSet<QString> keys{"schemaVersion","projectId","revisionId","operationId","expectedRevisionRowVersion","changes"};
+        if (object.size() != keys.size() || object.value("schemaVersion") != QJsonValue(1)) return std::nullopt;
+        for (auto it = object.begin(); it != object.end(); ++it) if (!keys.contains(it.key())) return std::nullopt;
+        result.projectId = object.value("projectId").toString(); result.revisionId = object.value("revisionId").toString();
+        result.operationId = object.value("operationId").toString();
+        const auto version = object.value("expectedRevisionRowVersion").toString(); bool ok = false;
+        result.expectedRevision = version.toULongLong(&ok);
+        if (!ok || !result.expectedRevision || result.expectedRevision == std::numeric_limits<quint64>::max()
+            || version != QString::number(result.expectedRevision) || !validId(result.projectId)
+            || !validId(result.revisionId) || !validId(result.operationId) || !object.value("changes").isArray()) return std::nullopt;
+        const auto changes = object.value("changes").toArray();
+        if (changes.isEmpty() || changes.size() > 2 * history::MaximumHistoryPoints) return std::nullopt;
+        for (const auto &value : changes) {
+            if (!value.isObject()) return std::nullopt;
+            const auto entry = value.toObject(); const auto pointId = entry.value("pointId").toString();
+            if (entry.size() != 2 || !entry.contains("historyPolicy") || !validId(pointId) || result.historyChanges.contains(pointId)) return std::nullopt;
+            if (entry.value("historyPolicy").isNull()) result.historyChanges.insert(pointId, std::nullopt);
+            else {
+                if (!entry.value("historyPolicy").isObject()) return std::nullopt;
+                history::HistoryRecordPolicy policy;
+                if (!project::decodeHistoryRecordPolicy(QJsonDocument(entry.value("historyPolicy").toObject()).toJson(QJsonDocument::Compact), &policy)) return std::nullopt;
+                result.historyChanges.insert(pointId, policy);
+            }
+        }
+        return result;
+    }
     if (batch) {
         if (save) {
             if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.size()>8*1024*1024 || request.body.isEmpty()) return std::nullopt;
@@ -144,7 +178,8 @@ std::optional<ScreenRequest> parseRequest(const transport::HttpRequest &request,
         }
     }
     if (!validId(result.projectId) || (!published && !validId(result.revisionId))
-        || (!result.screenId.isEmpty() && !validId(result.screenId))) return std::nullopt;
+        || (!result.screenId.isEmpty() && !validId(result.screenId))
+        || (historySelection && !result.screenId.isEmpty())) return std::nullopt;
     return result;
 }
 
@@ -214,6 +249,24 @@ bool allowed(const identity::CurrentSessionResult &session, const ScreenRequest 
     return true;
 }
 
+// The snapshot spans the whole project. Require one project-wide grant for all
+// actions, so point-scoped roles cannot learn or alter points outside scope.
+bool allowedHistory(const identity::CurrentSessionResult &session, const ScreenRequest &query)
+{
+    if (!validSession(session)) return false;
+    const auto &success = *session.success;
+    identity::ResourceContext resource; resource.projectId = query.projectId;
+    identity::AuthorizationEvaluator evaluator;
+    for (const auto &binding : success.authorization.bindings) {
+        const QVector<identity::RoleBinding> single{binding};
+        if (evaluator.allows(success.user.userId, single, u"project.edit", resource, session.evaluatedAtUtc)
+            && evaluator.allows(success.user.userId, single, u"point.edit", resource, session.evaluatedAtUtc)
+            && evaluator.allows(success.user.userId, single, u"point.read", resource, session.evaluatedAtUtc)
+            && evaluator.allows(success.user.userId, single, u"screen.edit", resource, session.evaluatedAtUtc)) return true;
+    }
+    return false;
+}
+
 transport::HttpResponse detailResponse(const ScreenRequest &query,
     const screens::ScreenSceneRecord &record, quint64 revisionRowVersion, bool published)
 {
@@ -235,7 +288,7 @@ public:
     std::unique_ptr<project::IProjectRepository> projects;
     std::unique_ptr<project::IProjectRevisionRepository> revisions;
     std::unique_ptr<screens::IScreenSceneRepository> screens;
-    std::unique_ptr<project::ILogicalPointRepository> points;
+    std::unique_ptr<persistence::mysql::MySqlLogicalPointRepository> points;
     std::unique_ptr<project::IChannelRepository> channels;
     DbResult<std::optional<project::Project>> project(QStringView id) override { return projects->findById(id); }
     DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override { return revisions->findById(id); }
@@ -244,6 +297,10 @@ public:
     DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &record, quint64 expectedScreen, quint64 expectedRevision, std::function<bool()> authorize = {}) override { return screens->saveDraft(record, expectedScreen, expectedRevision,std::move(authorize)); }
     DbResult<screens::ScreenBatchOperation> saveBatch(const screens::ScreenBatchRequest &r, std::function<bool()> authorize) override { return screens->saveBatch(r,std::move(authorize)); }
     DbResult<std::optional<screens::ScreenBatchOperation>> batchOperation(QStringView p, QStringView id) override { return screens->batchOperation(p,id); }
+    DbResult<project::HistorySelectionPreview> historySelection(QStringView p, QStringView r) override { return points->previewStoredHistorySelection(p,r); }
+    DbResult<project::EngineeringWriteResult> saveHistorySelection(QStringView p, QStringView r, quint64 v,
+        const QMap<QString,std::optional<history::HistoryRecordPolicy>> &changes, const project::EngineeringWriteContext &context) override
+    { return points->updateHistoryPoliciesInDraft(p,r,v,changes,context); }
     DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) override
     {
         auto point = points->find(revisionId, reference.pointId);
@@ -339,8 +396,9 @@ QFuture<transport::HttpResponse> ScreenHttpApi::saveDraft(const transport::HttpR
 QFuture<transport::HttpResponse> ScreenHttpApi::pointOptions(const transport::HttpRequest &request) { return handle(request, false, false, true); }
 
 QFuture<transport::HttpResponse> ScreenHttpApi::batch(const transport::HttpRequest &request) { return handle(request, false, request.method=="POST", false, true); }
+QFuture<transport::HttpResponse> ScreenHttpApi::historySelection(const transport::HttpRequest &request) { return handle(request, false, request.method=="PUT", false, false, true); }
 
-QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequest &request, bool published, bool save, bool pointList, bool batch)
+QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequest &request, bool published, bool save, bool pointList, bool batch, bool historySelection)
 {
     const auto context = responseContext(request);
     if (save && !originAllowed(request, m_policy))
@@ -362,7 +420,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             return ready(screenError(context, 403, QStringLiteral("AUTH_CSRF_REJECTED"), QStringLiteral("请求安全校验失败")));
         }
     }
-    auto parsed = parseRequest(request, published, save, pointList, batch);
+    auto parsed = parseRequest(request, published, save, pointList, batch, historySelection);
     if (!parsed) {
         wipe(session.value);
         return ready(screenError(context, 400, QStringLiteral("SCREEN_INVALID"), QStringLiteral("画面参数无效")));
@@ -380,7 +438,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
     }
     QString token = QString::fromLatin1(session.value);
     wipe(session.value);
-    m_pool.start(QRunnable::create([this, promise, context, query = *parsed, published, save, pointList, batch, token = std::move(token)]() mutable {
+    m_pool.start(QRunnable::create([this, promise, context, query = *parsed, published, save, pointList, batch, historySelection, token = std::move(token)]() mutable {
         struct TaskEnd {
             ScreenHttpApi *self;
             QString &token;
@@ -407,7 +465,16 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             };
             auto authorization = current();
             if (!validSession(authorization)) return authError(authorization);
-            if (!allowed(authorization, query, published, save && !batch ? &query.scene : nullptr)) return forbidden(context);
+            if (historySelection ? !allowedHistory(authorization, query)
+                : !allowed(authorization, query, published, save && !batch ? &query.scene : nullptr)) return forbidden(context);
+            const auto historyActor = historySelection ? authorization.success->user.userId : QString{};
+            const auto historySession = historySelection ? authorization.success->session.sessionId : QString{};
+            const auto historyAuthzVersion = historySelection ? authorization.success->user.authzVersion : 0;
+            const auto historyStillAuthorized = [&] {
+                return allowedHistory(authorization,query) && authorization.success->user.userId == historyActor
+                    && authorization.success->session.sessionId == historySession
+                    && authorization.success->user.authzVersion == historyAuthzVersion;
+            };
             auto backend = m_backend ? m_backend() : nullptr;
             if (!backend) return unavailableResponse(context, false);
             auto project = backend->project(query.projectId);
@@ -450,6 +517,78 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                     return screenError(context, 409, QStringLiteral("SCREEN_VERSION_CONFLICT"), QStringLiteral("工程或草稿版本已变化，请重新加载"));
                 return std::nullopt;
             };
+            if (historySelection) {
+                if (save) {
+                    const auto actor = historyActor;
+                    project::EngineeringWriteContext write;
+                    write.operationId = query.operationId; write.actorUserId = actor;
+                    write.auditContext.requestId = context.requestId;
+                    write.auditContext.sessionId = authorization.success->session.sessionId;
+                    write.auditContext.authzVersion = authorization.success->user.authzVersion;
+                    write.authorize = [&] {
+                        authorization = current();
+                        return historyStillAuthorized();
+                    };
+                    const auto stored = backend->saveHistorySelection(query.projectId, query.revisionId,
+                        query.expectedRevision, query.historyChanges, write);
+                    if (!stored) {
+                        if (stored.error().code == persistence::DbErrorCode::CommitResultUnknown)
+                            return screenError(context, 503, QStringLiteral("HISTORY_SELECTION_RESULT_UNKNOWN"), QStringLiteral("保存结果未知，请按原操作号核查，不要重复提交"));
+                        if (stored.error().code == persistence::DbErrorCode::CapacityExceeded)
+                            return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("留史点数超过 10000，请调整选择"));
+                        return storageError(context, stored.error());
+                    }
+                    const auto &receipt = stored.value().operation;
+                    if (!project::validateEngineeringOperationRecord(receipt) || receipt.projectId != query.projectId
+                        || receipt.revisionId != query.revisionId || receipt.operationId != query.operationId
+                        || receipt.actorUserId != actor || receipt.action != u"historySelect"
+                        || receipt.revisionRowVersion != query.expectedRevision + 1)
+                        return unavailableResponse(context, false);
+                    auto response = transport::HttpResponse::json({{"schemaVersion",1},{"projectId",receipt.projectId},
+                        {"revisionId",receipt.revisionId},{"operationId",receipt.operationId},
+                        {"revisionRowVersion",QString::number(receipt.revisionRowVersion)},
+                        {"requestSha256",QString::fromLatin1(receipt.requestSha256)},{"replayed",stored.value().replayed}});
+                    disableCaching(&response); return response;
+                }
+                const auto preview = backend->historySelection(query.projectId, query.revisionId);
+                if (!preview) {
+                    if (preview.error().diagnosticCode == u"HISTORY_SELECTION_POINT_LIMIT")
+                        return screenError(context, 422, QStringLiteral("HISTORY_SELECTION_POINT_LIMIT"), QStringLiteral("草稿中已有的留史点超过 10000，请先在点位维护中减少选择"));
+                    return storageError(context, preview.error());
+                }
+                if (preview.value().projectId != query.projectId || preview.value().revisionId != query.revisionId
+                    || preview.value().revisionRowVersion != revision.value()->rowVersion
+                    || preview.value().points.size() > history::MaximumHistoryPoints) return unavailableResponse(context, false);
+                authorization = current();
+                if (!historyStillAuthorized()) return forbidden(context);
+                if (auto changed = verifyReadBaseline()) return *changed;
+                authorization = current();
+                if (!historyStillAuthorized()) return forbidden(context);
+                QJsonArray selected;
+                for (auto it = preview.value().points.cbegin(); it != preview.value().points.cend(); ++it) {
+                    const auto encoded = project::encodeHistoryRecordPolicy(it.value().policy);
+                    const auto policy = QJsonDocument::fromJson(encoded);
+                    if (!validId(it.key()) || !it.value().manuallySelected || !policy.isObject()
+                        || !preview.value().pointTypes.contains(it.key()) || !preview.value().selectedPointNames.contains(it.key())) return unavailableResponse(context, false);
+                    const auto type = project::logicalPointTypeName(preview.value().pointTypes.value(it.key()));
+                    const auto name = preview.value().selectedPointNames.value(it.key());
+                    if (type.isEmpty() || name.trimmed().isEmpty() || name.size() > 200) return unavailableResponse(context, false);
+                    QJsonArray screenIds; for (const auto &id : it.value().screenIds) { if (!validId(id)) return unavailableResponse(context, false); screenIds.append(id); }
+                    selected.append(QJsonObject{{"pointId",it.key()},{"name",name},{"type",type},{"historyPolicy",policy.object()},{"screenIds",screenIds}});
+                }
+                QJsonArray references;
+                for (auto it = preview.value().screenReferences.cbegin(); it != preview.value().screenReferences.cend(); ++it) {
+                    if (!validId(it.key()) || !preview.value().pointTypes.contains(it.key())) return unavailableResponse(context, false);
+                    const auto type = project::logicalPointTypeName(preview.value().pointTypes.value(it.key()));
+                    if (type.isEmpty()) return unavailableResponse(context, false);
+                    QJsonArray screenIds; for (const auto &id : it.value()) { if (!validId(id)) return unavailableResponse(context, false); screenIds.append(id); }
+                    references.append(QJsonObject{{"pointId",it.key()},{"type",type},{"screenIds",screenIds}});
+                }
+                auto response = transport::HttpResponse::json({{"schemaVersion",1},{"projectId",query.projectId},
+                    {"revisionId",query.revisionId},{"revisionRowVersion",QString::number(preview.value().revisionRowVersion)},
+                    {"selected",selected},{"screenReferences",references}});
+                disableCaching(&response); return response;
+            }
             const auto checkBindings = [&](const QJsonObject &scene) -> std::optional<transport::HttpResponse> {
                 if (!allowed(authorization, query, published, &scene)) return forbidden(context);
                 for (const auto &reference : screens::screenPointReferences(scene)) {

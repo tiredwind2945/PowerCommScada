@@ -109,9 +109,9 @@ const QString kSelectRevision = QStringLiteral(
     "FROM project_revisions ");
 
 constexpr qsizetype maximumModelChannels = 256;
-constexpr qsizetype maximumModelPoints = 4096;
+constexpr qsizetype maximumModelPoints = 40000;
 // Forwarding source pages read the full quick-generate draft (40,000 points);
-// legacy full-model generation keeps its own tighter budget.
+// legacy full-model generation is bounded by the same point count.
 constexpr qsizetype maximumSourcePagePoints = 40000;
 
 }  // namespace
@@ -700,7 +700,8 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
     if (!thread) return Result::failure(thread.error());
     if (revisionId.isEmpty() || revisionId.size() > 64
         || (page && (page->afterPointId.size()>64 || page->search.size()>128
-            || page->nodeId.size()>64 || page->limit<1 || page->limit>101)))
+            || page->nodeId.size()>64 || page->limit<1
+            || page->limit>project::MaximumDraftSourcePageRows)))
         return Result::failure(simpleError(DbErrorCode::InvalidData,
             QStringLiteral("草稿修订查询参数无效"),
             QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
@@ -718,7 +719,6 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         return Result::failure(std::move(error));
     };
     project::DraftRuntimeModelSource source;
-    qsizetype eventPolicies=0;
     {
         QSqlQuery revision(m_impl->database);
         revision.prepare(kSelectRevision + QStringLiteral("WHERE revision_id=? LIMIT 1"));
@@ -735,6 +735,23 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         if (source.revision.status != project::ProjectRevisionStatus::Draft)
             return fail(simpleError(DbErrorCode::Conflict,
                 QStringLiteral("修订不是草稿"), QStringLiteral("MODEL_SOURCE_NOT_DRAFT")));
+    }
+    if (!page) {
+        QSqlQuery setting(m_impl->database);
+        setting.prepare(QStringLiteral("SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
+        setting.addBindValue(revisionId.toString());
+        if (!setting.exec()) return fail(sqlError(QStringLiteral("无法读取工程用途"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
+        const bool central=setting.next() && setting.value(0).toString()==u"central";
+        if (setting.lastError().isValid()) return fail(sqlError(QStringLiteral("读取工程用途时连接中断"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
+        setting.finish();
+        if (central) {
+            QSqlQuery count(m_impl->database);
+            count.prepare(QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?"));
+            count.addBindValue(revisionId.toString()); count.addBindValue(history::MaximumHistoryPoints);
+            if (!count.exec()) return fail(sqlError(QStringLiteral("无法核对留史点数量"),count.lastError(),QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
+            if (count.next()) return fail(simpleError(DbErrorCode::CapacityExceeded,QStringLiteral("留史点超过 10000，请减少选择后再发布"),QStringLiteral("HISTORY_SELECTION_POINT_LIMIT")));
+            if (count.lastError().isValid()) return fail(sqlError(QStringLiteral("读取留史点数量时连接中断"),count.lastError(),QStringLiteral("HISTORY_SELECTION_COUNT_FAILED")));
+        }
     }
     {
         QSqlQuery channels(m_impl->database);
@@ -867,11 +884,6 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                     return fail(simpleError(DbErrorCode::InvalidData,
                         QStringLiteral("草稿逻辑点记录无效"),
                         QStringLiteral("MODEL_SOURCE_POINT_INVALID")));
-                if (realtimeOnly && point.historyPolicy
-                    && point.historyPolicy->inputSource == history::HistoryInputSource::Events
-                    && ++eventPolicies > history::HistoryRecordSelector::MaximumTrackedPoints)
-                    return fail(simpleError(DbErrorCode::InvalidData,
-                        QStringLiteral("分块模式事件历史点数超过消费者基线上限"), QStringLiteral("REALTIME_BUNDLE_HISTORY_UNSUPPORTED")));
                 afterPoint = point.pointId; ++pageCount;
                 source.points.append(std::move(point));
             }
@@ -992,26 +1004,31 @@ MySqlProjectRevisionRepository::runtimeBundle(QStringView revision,QStringView n
 }
 
 DbResult<project::DraftArtifactVersions> MySqlProjectRevisionRepository::runtimeBundleVersions(
-    QStringView project, QStringView revision, QStringView node)
+    QStringView project, QStringView revision, QStringView node, bool bundleAvailable)
 {
     using R = DbResult<project::DraftArtifactVersions>;
     const auto thread = m_impl->verifyThread(); if (!thread) return R::failure(thread.error());
     QSqlQuery q(m_impl->database);
-    q.prepare("SELECT r.row_version,b.row_version,b.source_row_version, (SELECT COUNT(*) FROM logical_points p WHERE p.revision_id=r.revision_id) FROM project_revisions r "
-              "LEFT JOIN project_runtime_bundles b ON b.revision_id=r.revision_id AND b.node_id=? "
-              "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft'");
-    q.addBindValue(node.toString()); q.addBindValue(project.toString()); q.addBindValue(revision.toString());
+    q.prepare(QStringLiteral("SELECT r.row_version,b.row_version,b.source_row_version, "
+        "IF(?, EXISTS(SELECT 1 FROM logical_points p JOIN project_channels c ON c.revision_id=p.revision_id "
+        "WHERE p.revision_id=r.revision_id AND c.node_id=? AND c.enabled=1 AND c.protocol_id='iec104' "
+        "AND c.channel_role IN ('acquisition','bidirectional') AND "
+        "JSON_CONTAINS(p.iec104_inputs,JSON_OBJECT('channelId',c.channel_id,'enabled',CAST('true' AS JSON)))),0) "
+        "FROM project_revisions r LEFT JOIN project_runtime_bundles b ON b.revision_id=r.revision_id AND b.node_id=? "
+        "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft'"));
+    q.addBindValue(bundleAvailable); q.addBindValue(node.toString()); q.addBindValue(node.toString());
+    q.addBindValue(project.toString()); q.addBindValue(revision.toString());
     if (!q.exec()) return R::failure(sqlError("工件版本读取失败",q.lastError(),"BUNDLE_VERSION_READ"));
     if (!q.next()) return R::failure(simpleError(DbErrorCode::NotFound,"草稿不存在","BUNDLE_DRAFT_NOT_FOUND"));
     project::DraftArtifactVersions v{project.toString(),revision.toString(),node.toString(),
         q.value(0).toULongLong(),q.value(1).toULongLong(),
         !q.value(1).isNull() && q.value(0).toULongLong()==q.value(2).toULongLong()};
-    v.artifactFormat=(!q.value(1).isNull() || q.value(3).toULongLong()>4096) ? "bundle_v1" : "legacy"; return R::success(v);
+    v.artifactFormat=(!q.value(1).isNull() || q.value(3).toBool()) ? "bundle_v1" : "legacy"; return R::success(v);
 }
 
 DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepareRuntimeBundle(
     QStringView revision,quint64 expectedDraftVersion,QStringView node,quint64 expectedArtifactVersion,
-    const equipment::ScopeAuthorization *actor)
+    const equipment::ScopeAuthorization *actor, qsizetype pointsPerPartition)
 {
     using R=DbResult<project::RuntimeBundleArtifact>;
     using namespace PowerComm::ForwardWire;
@@ -1033,7 +1050,7 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     if(existing.value())previous=existing.value()->plan;
     integration::forward_::FrameworkAppRuntimeModelBuilder builder;
     project::DraftRuntimeModelService service(*this,builder);
-    const auto built=service.buildRealtimeBundleForNode(revision,expectedDraftVersion,node,previous?&*previous:nullptr);
+    const auto built=service.buildRealtimeBundleForNode(revision,expectedDraftVersion,node,previous?&*previous:nullptr,pointsPerPartition);
     if(!built)return R::failure(built.error());
     const auto plan=builder.validatedBundlePlan(built.value());
     if(!plan)return R::failure(simpleError(DbErrorCode::InvalidData,"工件模型无效","BUNDLE_MODEL"));

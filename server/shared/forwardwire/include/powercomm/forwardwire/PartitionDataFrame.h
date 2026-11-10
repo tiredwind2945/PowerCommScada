@@ -18,7 +18,7 @@ struct PartitionDataIdentity {
 };
 enum class PartitionDataKind {
     SnapshotBegin, SnapshotChunk, SnapshotCursor, SnapshotEnd, Delta,
-    SnapshotAck, DeltaAck, SyncBarrier, SyncBarrierAck, Resync, ResyncAck
+    SnapshotAck, DeltaAck, SyncBarrier, SyncBarrierAck, Resync, ResyncAck, SnapshotProgressAck
 };
 struct PartitionDataFrame {
     PartitionDataIdentity identity;

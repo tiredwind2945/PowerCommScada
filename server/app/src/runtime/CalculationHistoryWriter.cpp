@@ -122,7 +122,7 @@ persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWri
     using R=persistence::DbResult<WritePlan>;WritePlan plan;plan.records=records;plan.previous=m_previous;
     auto points=persistence::mysql::MySqlLogicalPointRepository::connect(config,password);
     if(!points)return R::failure(points.error());
-    QHash<QString,bool> historyEnabled;
+    QHash<QString,bool> historyEnabled,centralHistory;
     for(const auto &record:records){
         const auto value=record["payload"].toObject()["sample"].toObject();history::HistorySample sample;
         if(!history::HistorySampleCodec::fromCalculated(value,&sample))return R::failure({persistence::DbErrorCode::InvalidData,{},"RETENTION_PRODUCER_SAMPLE_INVALID",false});
@@ -131,6 +131,7 @@ persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWri
             const auto enabled=points.value()->historyRecordingEnabled(sample.identity.configRevision);
             if(!enabled)return R::failure(enabled.error());
             historyEnabled.insert(sample.identity.configRevision,enabled.value());
+            if(enabled.value()){const auto central=points.value()->centralHistoryRevision(sample.identity.configRevision);if(!central)return R::failure(central.error());centralHistory.insert(sample.identity.configRevision,central.value());}
         }
         if(!historyEnabled.value(sample.identity.configRevision)){
             plan.previous.remove(key);plan.retirements.append({inputId,"filtered",{}});continue;
@@ -140,7 +141,7 @@ persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWri
             if(retryable(metadata.error()))return R::failure(metadata.error());
             plan.retirements.append({inputId,"rejected",metadata.error().diagnosticCode});plan.rejected.append({value,metadata.error().diagnosticCode});continue;
         }
-        if(!metadata.value()||!metadata.value()->historyPolicy||metadata.value()->historyPolicy->inputSource!=history::HistoryInputSource::Realtime){
+        if(!metadata.value()||!metadata.value()->historyPolicy||(!centralHistory.value(sample.identity.configRevision)&&metadata.value()->historyPolicy->inputSource!=history::HistoryInputSource::Realtime)){
             plan.previous.remove(key);plan.retirements.append({inputId,"filtered",{}});continue;
         }
         const auto policy=*metadata.value()->historyPolicy;const auto previous=plan.previous.constFind(key);

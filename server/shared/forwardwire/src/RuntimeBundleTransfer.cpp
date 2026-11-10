@@ -24,7 +24,8 @@ QByteArray encodeRuntimeBundleMessage(const RuntimeBundleMessage &m) {
             ||QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()!=c.manifestSha256
             ||!id.match(m.initiatedBy).hasMatch()||(!m.expectedActualRevision.isEmpty()&&!id.match(m.expectedActualRevision).hasMatch())
             ||m.requiredCapabilities.size()>32||!m.requiredCapabilities.contains("runtimeBundleV1")
-            ||!m.requiredCapabilities.contains("partitionedPointStreamV1"))return {};
+            ||!m.requiredCapabilities.contains("partitionedPointStreamV1")
+            ||(m.manifest.schemaVersion==2&&!m.requiredCapabilities.contains("pointSnapshotCompactV2")))return {};
         auto caps=m.requiredCapabilities.values();std::sort(caps.begin(),caps.end());QJsonArray required;
         for(const auto &cap:caps){if(!id.match(cap).hasMatch())return {};required.append(cap);}
         o["messageType"]="PrepareRuntimeBundle";o["manifest"]=QJsonDocument::fromJson(bytes).object();

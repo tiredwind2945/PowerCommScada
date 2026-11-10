@@ -23,7 +23,18 @@ bool SharedPartitionFrameBudget::valid() const {
     const auto global=globalRawBytes+maximumNodes*staging.nodeBytes+writers.globalBytes
         +maximumNodes*DecodeAndControlHeadroom;
     return nodeTotalBytes>=node && nodeTotalBytes<=qsizetype(1024)*1024*1024
-        && globalTotalBytes>=global && globalTotalBytes<=qsizetype(4096)*1024*1024;
+        && globalTotalBytes>=global && globalTotalBytes<=qsizetype(6144)*1024*1024;
+}
+SharedPartitionFrameBudget SharedPartitionFrameBudget::extendedSnapshots(qsizetype maximumNodes) {
+    SharedPartitionFrameBudget result;
+    result.maximumNodes=maximumNodes;
+    result.staging.partitionBytes=256*1024*1024;result.staging.nodeBytes=256*1024*1024;
+    result.writers.perNode.partitionBytes=128*1024*1024;result.writers.perNode.nodeBytes=256*1024*1024;
+    result.writers.globalBytes=512*1024*1024;result.nodeTotalBytes=640*1024*1024;
+    if(maximumNodes<1||maximumNodes>16){result.globalTotalBytes=0;return result;}
+    result.globalTotalBytes=result.globalRawBytes+result.maximumNodes*result.staging.nodeBytes
+        +result.writers.globalBytes+result.maximumNodes*DecodeAndControlHeadroom;
+    return result;
 }
 struct SharedPartitionFrameWorkerGroup::Impl {
     struct Usage {qsizetype items=0,bytes=0;};

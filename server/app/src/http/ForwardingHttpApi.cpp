@@ -74,7 +74,7 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool save, boo
             if (fields.contains(field.first)) return {};
             fields.insert(field.first);
             if(sources&&field.first=="q") {if(field.second.size()>128)return {};query.search=field.second.trimmed().toCaseFolded();continue;}
-            if(sources&&field.first=="limit") {quint64 limit=0;if(!version(QJsonValue(field.second),&limit)||!limit||limit>128)return {};query.limit=int(limit);continue;}
+            if(sources&&field.first=="limit") {quint64 limit=0;if(!version(QJsonValue(field.second),&limit)||!limit||limit>quint64(project::MaximumDraftSourcePageSize))return {};query.limit=int(limit);continue;}
             if(sources&&(field.first=="afterPointId"||field.first=="nodeId")) {
                 if(!field.second.isEmpty()&&!project::isForwardingIdentifier(field.second))return {};
                 if(field.first=="afterPointId")query.afterPointId=field.second;else query.nodeId=field.second;

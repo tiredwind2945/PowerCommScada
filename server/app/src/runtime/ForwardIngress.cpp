@@ -121,10 +121,10 @@ bool ForwardIngress::setPartitionHistoryFactory(PartitionHistoryFactory factory)
     m_partitionHistoryFactory=std::move(factory);return true;
 }
 
-bool ForwardIngress::enablePartitionTransport()
+bool ForwardIngress::enablePartitionTransport(integration::forward_::SharedPartitionFrameBudget budget)
 {
     if(QThread::currentThread()!=thread()||m_server.serverPort()!=0||m_isolatedPartitionWorkers)return false;
-    auto workers=std::make_shared<integration::forward_::SharedPartitionFrameWorkerGroup>();
+    auto workers=std::make_shared<integration::forward_::SharedPartitionFrameWorkerGroup>(budget);
     if(!workers->valid())return false;m_isolatedPartitionWorkers=std::move(workers);return true;
 }
 
@@ -192,11 +192,12 @@ bool ForwardIngress::setPartitionStartupTasks(QVector<project::PublicationTask> 
     m_partitionStartup=std::move(tasks);return true;
 }
 bool ForwardIngress::configurePartitionRuntime(CommittedBundleRepositoryFactory factory,
-    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget,PartitionAuthorityGuardFactory authority)
+    std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget> budget,PartitionAuthorityGuardFactory authority,
+    integration::forward_::SharedPartitionFrameBudget frameBudget)
 {
     if(!m_nodeTrustGuardFactory||!authority||!factory||!budget||!budget->valid()
         ||QThread::currentThread()!=thread()||m_server.serverPort()!=0||m_partitionRuntime)return false;
-    if(!enablePartitionTransport())return false;
+    if(!enablePartitionTransport(frameBudget))return false;
     m_isolatedPartitionAuthority=std::move(authority);m_isolatedCommittedBundleFactory=std::move(factory);
     m_isolatedCommittedBundleBudget=std::move(budget);m_partitionRuntime=true;
     m_partitionAssemblyTimer.setInterval(250);

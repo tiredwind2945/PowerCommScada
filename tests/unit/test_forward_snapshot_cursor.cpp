@@ -128,7 +128,7 @@ void TestForwardSnapshotCursor::boundsPayloadAndUnsignedValues()
     object = cursorObject();
     QJsonArray generations;
     for (qsizetype index = 0;
-         index <= PointBatchSequenceGate::MaximumSourceBindings; ++index) {
+         index <= 4096; ++index) {
         generations.append(QJsonObject{
             {QStringLiteral("bindingId"), QStringLiteral("binding-%1").arg(index)},
             {QStringLiteral("generation"), QStringLiteral("1")}});

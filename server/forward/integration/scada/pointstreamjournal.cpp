@@ -195,7 +195,8 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
 
 bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
                                         EncodedPointSnapshot *snapshot,
-                                        QString *error)
+                                        QString *error, bool compactCursor,
+                                        QHash<QString, quint64> *frozenGenerations)
 {
     if (m_state != State::Collecting || !snapshot)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
@@ -207,8 +208,9 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
         observations.push_back(it.value());
     if (!PointSnapshotEncoder::encode(m_identity, m_bindings, observations,
                                       m_nextStreamSequence, maxBatchBytes,
-                                      snapshot, error))
+                                      snapshot, error, compactCursor))
         return false;
+    if (frozenGenerations) *frozenGenerations = m_generations;
     m_state = State::SnapshotReady;
     if (error) error->clear();
     return true;

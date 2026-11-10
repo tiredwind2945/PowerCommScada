@@ -411,6 +411,9 @@ bool ManagedScadaTlsClient::receiveBundle(QByteArrayView payload)
     if (message->kind == RuntimeBundleMessageKind::Begin) {
         if (message->expectedActualRevision != m_configService->actualRevision()
             || message->expectedActualRevision != m_welcome->expectedConfigRevisions.value(id.projectId)) return false;
+        if (message->manifest.schemaVersion == 2
+            && (!message->requiredCapabilities.contains("pointSnapshotCompactV2")
+                || !m_welcome->negotiatedCapabilities.contains("pointSnapshotCompactV2"))) return false;
         for (const auto &cap : message->requiredCapabilities)
             if (!m_hello.capabilities.contains(cap)) return false;
         if (m_bundleMetadata) {
@@ -667,7 +670,8 @@ void ManagedScadaTlsClient::startPointStream()
         if (!plan || plan->projectId != projectId || plan->revisionId != revision
             || plan->nodeId != m_welcome->nodeId
             || source->thread() != thread() || m_configService->thread() != thread()
-            || !caps.contains("runtimeBundleV1") || !caps.contains("partitionedPointStreamV1")) {
+            || !caps.contains("runtimeBundleV1") || !caps.contains("partitionedPointStreamV1")
+            || (plan->schemaVersion == 2 && !caps.contains("pointSnapshotCompactV2"))) {
             failPointStream(QStringLiteral("PARTITIONED_STREAM_CONTEXT")); return;
         }
         auto sender = std::make_unique<PartitionedPointSender>();
@@ -675,9 +679,16 @@ void ManagedScadaTlsClient::startPointStream()
         budget.maxFrameBytes = qMin(m_welcome->maxBatchBytes,
             int(PowerComm::ForwardWire::PartitionDataFrameLimits::CompleteFrameBytes));
         budget.timeoutMs = qBound(1000, m_pointAckTimeoutMs, 300000);
+        PartitionedJournalBudget journalBudget;
+        if (plan->schemaVersion == 2) {
+            journalBudget.partitionUpdates = 100000; journalBudget.nodeUpdates = 100000;
+            journalBudget.partitionBytes = 64 * 1024 * 1024; journalBudget.nodeBytes = 128 * 1024 * 1024;
+            journalBudget.maxSnapshotBytes = 128 * 1024 * 1024; journalBudget.inFlightBytes = 256 * 1024 * 1024;
+        }
         QString error;
         if (!sender->begin(*plan, m_welcome->instanceId, m_welcome->sessionEpoch,
-                source->bindings(), source->lastStoreSequence(), source->latest(), {}, budget, &error)) {
+                source->bindings(), source->lastStoreSequence(), source->latest(), journalBudget, budget, &error,
+                plan->schemaVersion == 2)) {
             failPointStream(error); return;
         }
         m_partitionSender = std::move(sender); m_partitionClock.start(); m_pointSource = source;
@@ -812,7 +823,12 @@ void ManagedScadaTlsClient::pumpPointStream()
         if (m_observationSender) m_observationSender->pauseTransport(true);
         EncodedPointSnapshot snapshot;
         QString error;
-        if (!m_pointJournal.freezeSnapshot(limit, &snapshot, &error)) {
+        QHash<QString, quint64> frozenGenerations;
+        const bool compactSnapshot = m_welcome->negotiatedCapabilities.contains(
+            QStringLiteral("pointSnapshotCompactV2"));
+        if (!m_pointJournal.freezeSnapshot(limit, &snapshot, &error, compactSnapshot,
+                m_welcome->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+                    ? &frozenGenerations : nullptr)) {
             // A peer's smaller message budget does not invalidate the source.
             // Keep its subscription and provenance available for the next session.
             failPointStream(error);
@@ -832,13 +848,7 @@ void ManagedScadaTlsClient::pumpPointStream()
             m_recoveryFence.captureId = m_configService->captureId();
             m_recoveryFence.captureFailureGeneration = m_configService->captureFailureGeneration();
             m_recoveryFence.storeSequence = m_pointSource->lastStoreSequence();
-            m_recoveryFence.sourceGenerations.clear();
-            const auto cursor = QJsonDocument::fromJson(m_snapshotFrames.at(m_snapshotFrames.size() - 2)).object();
-            for (const auto &value : cursor.value(QStringLiteral("sourceGenerations")).toArray()) {
-                const auto item = value.toObject();
-                m_recoveryFence.sourceGenerations.insert(item.value(QStringLiteral("bindingId")).toString(),
-                    item.value(QStringLiteral("generation")).toString().toULongLong());
-            }
+            m_recoveryFence.sourceGenerations = std::move(frozenGenerations);
             m_recoveryFence.snapshotChunksSha256 = QJsonDocument::fromJson(m_snapshotFrames.last()).object()
                 .value(QStringLiteral("chunksSha256")).toString();
             if(m_welcome->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")){

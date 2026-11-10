@@ -51,7 +51,7 @@ bool PartitionWriterBudget::valid() const
 {
     return workers >= 1 && workers <= 16 && partitionTasks >= 1 && partitionTasks <= 64
         && nodeTasks >= partitionTasks && nodeTasks <= 4096
-        && partitionBytes >= 1024 && partitionBytes <= 16 * 1024 * 1024
+        && partitionBytes >= 1024 && partitionBytes <= 128 * 1024 * 1024
         && nodeBytes >= partitionBytes && nodeBytes <= 256 * 1024 * 1024;
 }
 struct PartitionWriterPool::Impl {
@@ -136,7 +136,8 @@ PartitionWriterPool::~PartitionWriterPool() { stop(); }
 bool PartitionWriterPool::valid() const { std::lock_guard<std::mutex> lock(m_impl->mutex); return m_impl->running; }
 std::optional<quint64> PartitionWriterPool::submitSnapshot(RuntimePartitionCursor cursor, PointPartitionSnapshot snapshot)
 {
-    if (snapshot.points.size() > 4096 || snapshot.sourceGenerations.size() > 4096) {
+    if (snapshot.points.size() > PointPartitionStore::MaximumPoints
+        || snapshot.sourceGenerations.size() > PointPartitionStore::MaximumSourceBindings) {
         if (m_impl->store) m_impl->store->resynchronize(cursor);
         return std::nullopt;
     }

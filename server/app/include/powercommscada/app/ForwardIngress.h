@@ -91,7 +91,8 @@ public:
     using CommittedBundleRepositoryFactory = std::function<std::unique_ptr<project::IPublicationTaskRepository>()>;
     bool setPartitionStartupTasks(QVector<project::PublicationTask>);
     bool configurePartitionRuntime(CommittedBundleRepositoryFactory,
-        std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>,PartitionAuthorityGuardFactory);
+        std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>,PartitionAuthorityGuardFactory,
+        integration::forward_::SharedPartitionFrameBudget = {});
     bool setIsolatedCommittedBundleRepositoryForTests(CommittedBundleRepositoryFactory,
         std::shared_ptr<PowerComm::ForwardWire::RuntimeBundleBudget>);
     bool loadIsolatedCommittedPartitionRouteForTests(QString publicationId, QString projectId,
@@ -171,7 +172,7 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
-    bool enablePartitionTransport();
+    bool enablePartitionTransport(integration::forward_::SharedPartitionFrameBudget = {});
     bool loadCommittedPartitionRoute(QString publicationId,QString projectId,QString nodeId,QString revisionId,quint64 routeVersion);
     void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,
         const PowerComm::ForwardWire::Recovery::ValidatedBatch &,qsizetype wireBytes);

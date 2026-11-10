@@ -243,7 +243,7 @@ public:
             auto baseline=point;baseline.remove("stateSemantics");baseline.remove("sourceRowVersion");
             for(const auto *key:{"type","name","unit"})baseline[key]=candidate[key];
             baseline["inputs"]=QJsonArray{QJsonObject{{"bindingId",candidate["bindingId"]},{"channelId",candidate["channelId"]},{"ioa",candidate["ioa"]},{"typeId",candidate["typeId"]},{"enabled",true}}};baselinePoints[id]=baseline;
-            const auto device=deviceById.value(owner);origins[id]=QJsonObject{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",device["stationId"]},{"stationCode",candidate["stationCode"]}};
+            const auto device=deviceById.value(owner);origins[id]=QJsonObject{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"sourceSheet",candidate["sheetName"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",device["stationId"]},{"stationCode",candidate["stationCode"]}};
         }
         QJsonObject baselineDevices;
         for(const auto &value:origins){const auto owner=value.toObject()["equipmentId"].toString();auto device=deviceById.value(owner);if(device.isEmpty())reject(DbErrorCode::InvalidData,"来源设备身份缺失","ENGINEERING_COMMIT_BASELINE");device["areaId"]=QString{};device["slots"]=QJsonArray{};device["pointBindings"]=QJsonArray{};device.remove("auxiliaryMonitoring");device.remove("cardTemplate");device.remove("projectTemplate");baselineDevices[owner]=device;}
@@ -350,7 +350,7 @@ public:
                     const auto candidate=row["candidate"].toObject();if(candidate.isEmpty())continue;
                     auto source=point;source.remove("stateSemantics");source.remove("sourceRowVersion");for(const auto *key:{"type","name","unit"})source[key]=candidate[key];
                     source["inputs"]=QJsonArray{QJsonObject{{"bindingId",candidate["bindingId"]},{"channelId",candidate["channelId"]},{"ioa",candidate["ioa"]},{"typeId",candidate["typeId"]},{"enabled",true}}};
-                    QJsonObject origin{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",devices[owner]["stationId"]},{"stationCode",candidate["stationCode"]}};
+                    QJsonObject origin{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"sourceSheet",candidate["sheetName"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",devices[owner]["stationId"]},{"stationCode",candidate["stationCode"]}};
                     baselines.append({task.projectId,task.revisionId,id,1,source,origin});
                 }
                 if(!deleteMarks.isEmpty())for(const auto *table:{"project_point_assignments","logical_points","project_engineering_point_baselines"})query(QString("DELETE FROM ")+table+" WHERE revision_id=? AND point_id IN ("+deleteMarks.join(',')+")",deleteParams);

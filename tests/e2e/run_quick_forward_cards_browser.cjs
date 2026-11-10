@@ -23,7 +23,7 @@ function App(){const [pending,setPending]=useState(false),[committed,setCommitte
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome'});
   const page=await browser.newPage(),errors=[];
-  let forwardingConfig=null,putCount=0,revisionRowVersion='1',setupRowVersion='1',generated=false;
+  let forwardingConfig=null,putCount=0,revisionRowVersion='1',setupRowVersion='1',generated=false,largePlan=false,capabilityChecks=0;
   const setup={schemaVersion:1,projectId:'fixture-project',scheme:'forward',sources:[{channelId:'channel-1',name:'装置一',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'192.0.2.10',port:2404,commonAddress:1,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[{fileId:'file-1',name:'points.csv',format:'csv',sha256:'a'.repeat(64),headerRow:1,mapping:{},defaults:{},ioaStart:1,autoRecognize:true}]}],drawings:[],resolutions:{}};
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
@@ -31,9 +31,11 @@ function App(){const [pending,setPending]=useState(false),[committed,setCommitte
     const common={schemaVersion:'1',projectId:'fixture-project'},forwardCommon={schemaVersion:1,projectId:'fixture-project'};
     if(url.pathname==='/api/v1/engineering/setup'&&request.method()==='GET')return route.fulfill({json:{...common,revisionId:'draft-1',projectName:'测试工程',projectRowVersion:'1',revisionRowVersion:setupRowVersion,setupRowVersion,pointCount:generated?2:0,nodeIds:['node1'],setup,generationCurrent:generated,generationInputCurrent:generated}});
     if(url.pathname==='/api/v1/engineering/setup'&&request.method()==='POST'){revisionRowVersion='2';setupRowVersion='2';return route.fulfill({json:{...common,revisionId:'draft-1',operationId:request.postDataJSON().operationId,action:'save',setupRowVersion:'2',revisionRowVersion:'2'}});}
-    if(url.pathname==='/api/v1/engineering/plan')return route.fulfill({json:{...common,revisionId:'draft-1',revisionRowVersion:'2',setupRowVersion:'2',ready:true,issueCount:0,issues:[],warnings:[],files:[{fileId:'file-1',channelId:'channel-1',sampleRows:[{row:2,plannedIoa:1,resultIoa:1},{row:3,plannedIoa:2,resultIoa:2}]}],candidates:[{pointId:'p1',name:'状态',type:'single_point'},{pointId:'p2',name:'温度',type:'analog'}],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)}});
+    if(url.pathname==='/api/v1/engineering/plan')return route.fulfill({json:{...common,revisionId:'draft-1',revisionRowVersion:'2',setupRowVersion:'2',ready:true,issueCount:0,issues:[],warnings:[],files:[{fileId:'file-1',channelId:'channel-1',sampleRows:[{row:2,plannedIoa:1,resultIoa:1},{row:3,plannedIoa:2,resultIoa:2}]}],candidates:largePlan?Array.from({length:4097},(_,i)=>({pointId:`p${i}`,name:`点${i}`,type:'single_point'})):[{pointId:'p1',name:'状态',type:'single_point'},{pointId:'p2',name:'温度',type:'analog'}],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)}});
+    if(url.pathname==='/api/v1/draft-artifacts'){capabilityChecks++;return route.fulfill({json:{...common,revisionId:'draft-1',nodeId:'node1',revisionRowVersion:'2',bundlePreparationEnabled:false}});}
     if(url.pathname==='/api/v1/engineering/generate'){generated=true;revisionRowVersion='2';setupRowVersion='2';return route.fulfill({json:{...common,revisionId:'draft-1',operationId:request.postDataJSON().operationId,action:'generate',setupRowVersion:'2',revisionRowVersion:'2'}});}
-    if(url.pathname==='/api/v1/draft-channels/list')return route.fulfill({json:{...common,revisionId:'draft-1',revisionRowVersion:'2',channels:[{channelId:'channel-1',nodeId:'node1',role:'acquisition',protocolId:'iec104',enabled:true}],nextAfterChannelId:null}});
+    if(url.pathname==='/api/v1/draft-channels/list')return route.fulfill({json:{...common,revisionId:'draft-1',revisionRowVersion:'2',channels:[{channelId:'channel-1',nodeId:'node1',rowVersion:'1',role:'acquisition',protocolId:'iec104',enabled:true,iec104Client:{remoteAddress:'192.0.2.10',port:2404,commonAddress:1}}],nextAfterChannelId:null}});
+    if(url.pathname==='/api/v1/forwarding/published')return route.fulfill({status:404,json:{message:'尚未发布'}});
     if(url.pathname==='/api/v1/forwarding/draft'&&request.method()==='GET')return route.fulfill({json:{...forwardCommon,revisionId:'draft-1',revisionRowVersion:'2',configurationRowVersion:'0',contentSha256:'b'.repeat(64),configuration:{schemaVersion:2,projectId:'fixture-project',destinations:[],mappings:[],iec104Ranges:[]}}});
     if(url.pathname==='/api/v1/forwarding/sources')return route.fulfill({json:{...forwardCommon,revisionId:'draft-1',revisionRowVersion:'2',nodes:[{nodeId:'node1'}],points:[{pointId:'p1',name:'状态',type:'single_point',unit:'',sourceStatus:'active',sources:[{bindingId:'in1',channelId:'channel-1',nodeId:'node1',enabled:true,ioa:1,typeId:1}]},{pointId:'p2',name:'温度',type:'analog',unit:'',sourceStatus:'active',sources:[{bindingId:'in2',channelId:'channel-1',nodeId:'node1',enabled:true,ioa:2,typeId:13}]}],nextAfterPointId:''}});
     if(url.pathname==='/api/v1/forwarding/draft'&&request.method()==='PUT'){putCount++;forwardingConfig=request.postDataJSON().configuration;return route.fulfill({json:{...forwardCommon,revisionId:'draft-1',operationId:request.postDataJSON().operationId,configurationRowVersion:'1',revisionRowVersion:'3',contentSha256:'c'.repeat(64),replayed:false}});}
@@ -79,6 +81,17 @@ function App(){const [pending,setPending]=useState(false),[committed,setCommitte
   await page.getByText(/本次未配置转发目标/).waitFor();
   assert.equal(putCount,0,'blank forwarding card does not write a forwarding target');
   assert.equal(forwardingConfig,null);
+  assert.deepEqual(errors,[]);
+  await page.reload();
+  await page.getByText(/已保存草稿中 1 个遥测点未填写单位/).waitFor();
+  await page.getByText('查看已保存草稿点表 · 2 个点位').click();
+  await page.getByText(/1 个遥测点未填写单位，不计入映射异常/).waitFor();
+  largePlan=true;generated=false;revisionRowVersion='1';setupRowVersion='1';await page.reload();
+  await page.getByRole('region',{name:'采集区域'}).waitFor();
+  await page.getByRole('button',{name:'发布',exact:true}).first().click();
+  await page.getByText(/本次未配置转发目标/).waitFor();
+  assert.equal(generated,true,'large point lists generate without a partition-publication preflight');
+  assert.equal(capabilityChecks,0,'point count does not select publication mode in the form');
   assert.deepEqual(errors,[]);
   console.log('PASS: two card regions, add/remove cards, multiple forwarding targets, blank card acquisition-only, no batch import');
  }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}

@@ -100,7 +100,8 @@ public:
         const RuntimeModelSource &source, QStringView revisionId, quint64 sourceRowVersion,
         QStringView targetNodeId,
         const PowerComm::ForwardWire::RuntimePartitionPlan *previous = nullptr,
-        QString *error = nullptr) const;
+        QString *error = nullptr,
+        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition) const;
 };
 
 } // namespace powercommscada::integration::forward_

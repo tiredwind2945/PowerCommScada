@@ -27,8 +27,8 @@ QByteArray sha(QByteArrayView value)
 
 bool PartitionFrameBudget::valid() const
 {
-    return partitionBytes >= 1024 * 1024 && partitionBytes <= 32 * 1024 * 1024
-        && nodeBytes >= partitionBytes && nodeBytes <= 256 * 1024 * 1024
+    return partitionBytes >= 1024 * 1024 && partitionBytes <= 256 * 1024 * 1024
+        && nodeBytes >= partitionBytes && nodeBytes <= qsizetype(1024) * 1024 * 1024
         && snapshotTimeoutMs >= 1000 && snapshotTimeoutMs <= 300000;
 }
 
@@ -192,6 +192,13 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
             <<"kind"<<int(frame.kind)<<"pending"<<e.pending<<"receiving"<<e.receiving<<"ready"<<e.ready;
         return s.invalidate(frame.identity, cursor, e);
     };
+    const auto snapshotProgress = [&]() -> PartitionFrameResult {
+        if (s.plan.schemaVersion != 2) return {PartitionFrameResult::Outcome::Accepted, {}};
+        if (!welcome->negotiatedCapabilities.contains("pointSnapshotCompactV2")) return failure();
+        PartitionDataFrame ack;ack.identity=frame.identity;ack.kind=PartitionDataKind::SnapshotProgressAck;
+        ack.sequence=frame.sequence;ack.receiptSha256=sha(frame.payload);
+        return {PartitionFrameResult::Outcome::Accepted, ack};
+    };
     if (encodedFrame.size() + 4 > welcome->maxBatchBytes) return failure();
     if (e.pending) {
         const auto pending = s.pending.constFind(e.pending);
@@ -216,13 +223,14 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
             return failure();
         PointSnapshotBoundary begin;
         if (!PointSnapshotTransferCodec::decodeBegin(frame.payload, &begin)
+            || begin.schemaVersion != s.plan.schemaVersion
             || begin.nextSequence != frame.sequence || !session.allowsPointStream(begin.identity)
             || !s.charge(e, frame.payload.size()) || !e.staging.begin(frame.payload, *welcome, e.bindings))
             return failure();
         e.receiving = true; e.snapshotSequence = frame.sequence; e.stagingCursor = cursor;
         e.stagingIdentity = frame.identity;
         e.deadline = now + s.budget.snapshotTimeoutMs;
-        return {PartitionFrameResult::Outcome::Accepted, {}};
+        return snapshotProgress();
     }
     if (frame.kind == PartitionDataKind::SnapshotChunk || frame.kind == PartitionDataKind::SnapshotCursor
         || frame.kind == PartitionDataKind::SnapshotEnd) {
@@ -230,14 +238,22 @@ PartitionFrameResult PartitionFrameReceiver::receive(const PartitionDataFrame &f
             || !s.charge(e, frame.payload.size())) return failure();
         if (frame.kind == PartitionDataKind::SnapshotChunk) {
             if (e.hasCursor || !e.staging.acceptChunk(frame.payload, *welcome)) return failure();
-            return {PartitionFrameResult::Outcome::Accepted, {}};
+            if (s.plan.schemaVersion == 2) {
+                if (now > std::numeric_limits<qint64>::max() - s.budget.snapshotTimeoutMs) return failure();
+                e.deadline = now + s.budget.snapshotTimeoutMs;
+            }
+            return snapshotProgress();
         }
         if (frame.kind == PartitionDataKind::SnapshotCursor) {
             if (e.hasCursor || !PointSnapshotCursorCodec::decode(frame.payload, &e.cursor)
                 || !session.allowsSnapshotCursor(e.cursor) || e.cursor.nextSequence != frame.sequence)
                 return failure();
             e.hasCursor = true;
-            return {PartitionFrameResult::Outcome::Accepted, {}};
+            if (s.plan.schemaVersion == 2) {
+                if (now > std::numeric_limits<qint64>::max() - s.budget.snapshotTimeoutMs) return failure();
+                e.deadline = now + s.budget.snapshotTimeoutMs;
+            }
+            return snapshotProgress();
         }
         if (!e.hasCursor || !e.staging.finish(frame.payload, e.cursor, *welcome)) return failure();
         PointSnapshotImage image;

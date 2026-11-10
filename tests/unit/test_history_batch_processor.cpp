@@ -54,7 +54,45 @@ class TestHistoryBatchProcessor : public QObject
 private slots:
     void advancesOnlyAfterRepositoryCommit();
     void skipsUnchangedInputAndRejectsInvalidBatch();
+    void configuredCapacityPreservesAtomicRetry();
 };
+
+void TestHistoryBatchProcessor::configuredCapacityPreservesAtomicRetry()
+{
+    FakeRepository repository;
+    history::HistoryBatchProcessor processor(&repository, 5000);
+    QHash<QString, history::HistoryRecordPolicy> policies;
+    quint64 sequence = 0;
+    for (int start = 0; start < 5000; start += 500) {
+        auto current = batch(1, 10);
+        current.updates.clear();
+        for (int i = start; i < start + 500; ++i) {
+            auto sample = batch(1, 10).updates.first().point;
+            sample.pointId = QStringLiteral("point-%1").arg(i);
+            policies.insert(sample.pointId, {});
+            current.updates.append({++sequence, sample});
+        }
+        if (start == 4000) {
+            repository.failNext = true;
+            QVERIFY(!processor.process(current, policies));
+            QCOMPARE(processor.trackedPoints(), qsizetype(4000));
+            QCOMPARE(repository.stored.size(), qsizetype(4000));
+        }
+        const auto result = processor.process(current, policies);
+        QVERIFY(result);
+        QCOMPARE(result.value(), qsizetype(500));
+    }
+    QCOMPARE(processor.trackedPoints(), qsizetype(5000));
+    QCOMPARE(repository.stored.size(), qsizetype(5000));
+    auto extra = batch(++sequence, 10);
+    extra.updates.first().point.pointId = QStringLiteral("point-overflow");
+    policies.insert(QStringLiteral("point-overflow"), {});
+    const auto overflow = processor.process(extra, policies);
+    QVERIFY(!overflow);
+    QCOMPARE(overflow.error().code, persistence::DbErrorCode::CapacityExceeded);
+    QCOMPARE(processor.trackedPoints(), qsizetype(5000));
+    QCOMPARE(repository.stored.size(), qsizetype(5000));
+}
 
 void TestHistoryBatchProcessor::advancesOnlyAfterRepositoryCommit()
 {

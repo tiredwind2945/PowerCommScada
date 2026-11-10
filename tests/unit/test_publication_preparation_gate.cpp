@@ -5,6 +5,7 @@
 #include <QTest>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 
 using namespace powercommscada;
 
@@ -164,13 +165,14 @@ integration::forward_::ForwardWelcome nodeSession()
     result.nodeId = QStringLiteral("node-1");
     result.instanceId = QStringLiteral("instance-1");
     result.sessionEpoch = 3;
+    result.negotiatedCapabilities.insert(QStringLiteral("pointSnapshotCompactV2"));
     result.maxBatchBytes = 4096;
     result.expectedConfigRevisions.insert(QStringLiteral("project-1"),
                                            QString{});
     return result;
 }
 
-const QSet<QString> capabilities{QStringLiteral("configFirstApply")};
+const QSet<QString> capabilities{QStringLiteral("configFirstApply"), QStringLiteral("pointSnapshotCompactV2")};
 
 class AcceptModel final : public integration::forward_::IRuntimeModelValidator
 {
@@ -193,7 +195,55 @@ private slots:
     void rejectsChangedSessionAndPermissions();
     void rejectsNodeAndSourceChanges();
     void bundleRequiresExactSourceAndNegotiatedCapabilities();
+    void extendedBundleRequiresCompactCapability();
+    void legacyRequiresNegotiatedCompactSnapshotAtAnySize();
 };
+
+void TestPublicationPreparationGate::legacyRequiresNegotiatedCompactSnapshotAtAnySize()
+{
+    for (const int count : {1, 4097}) {
+        FakeTasks tasks;QJsonArray bindings;
+        for(int i=0;i<count;++i)bindings.append(QJsonObject{{"enabled",true},{"mode",0}});
+        tasks.current.artifact.modelJson=QJsonDocument(QJsonObject{{"schemaVersion",6},{"bindings",bindings}}).toJson(QJsonDocument::Compact);
+        tasks.current.artifact.modelSha256=QCryptographicHash::hash(tasks.current.artifact.modelJson,QCryptographicHash::Sha256).toHex();
+        tasks.current.task.modelSha256=tasks.current.artifact.modelSha256;
+        project::PublicationPreparationGate gate(tasks);auto node=nodeSession();auto declared=capabilities;
+        declared.remove("pointSnapshotCompactV2");node.negotiatedCapabilities.remove("pointSnapshotCompactV2");
+        auto result=gate.authorize(u"publication-1",session(),node,declared,now);QVERIFY(!result);
+        QCOMPARE(result.error().diagnosticCode,QStringLiteral("PUBLICATION_NODE_COMPACT_SNAPSHOT_REQUIRED"));
+        declared.insert("pointSnapshotCompactV2");QVERIFY(!gate.authorize(u"publication-1",session(),node,declared,now));
+        node.negotiatedCapabilities.insert("pointSnapshotCompactV2");result=gate.authorize(u"publication-1",session(),node,declared,now);
+        QVERIFY(result);QVERIFY(result.value().publication.requiredCapabilities.contains("pointSnapshotCompactV2"));
+    }
+}
+
+void TestPublicationPreparationGate::extendedBundleRequiresCompactCapability()
+{
+    using namespace integration::forward_;
+    using namespace PowerComm::ForwardWire;
+    RuntimeModelSource model;model.projectId="project-1";
+    RuntimeIec104ChannelSource channel;channel.channelId="channel-1";channel.name=channel.channelId;
+    channel.nodeId="node-1";channel.protocolId="iec104";channel.enabled=channel.configured=channel.acquisitionRole=true;
+    channel.remoteAddress="127.0.0.1";channel.port=2404;channel.commonAddress=1;channel.stationTimeZone="UTC";model.channels.append(channel);
+    RuntimePointSource point;point.pointId="point-1";point.name=point.pointId;point.type=RuntimePointType::SinglePoint;
+    point.inputs.append({"binding-1",channel.channelId,1,1,true});model.points.append(point);
+    FrameworkAppRuntimeModelBuilder builder;QString why;
+    auto bundle=builder.buildRealtimeBundle(model,u"revision-1",4,u"node-1",nullptr,&why,100000);QVERIFY2(bundle,qPrintable(why));
+    auto plan=builder.validatedBundlePlan(*bundle,&why);QVERIFY2(plan,qPrintable(why));QCOMPARE(bundle->manifest.schemaVersion,2);
+    FakeTasks tasks;tasks.current.artifact={};tasks.current.runtimeBundle=project::RuntimeBundleArtifact{*bundle,*plan,2};
+    tasks.current.task.modelSha256=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
+    RuntimeBundleBudget budget(RuntimeBundleBudget::MaximumBytes);project::PublicationPreparationGate gate(tasks,true,&budget);
+    auto declared=capabilities;declared.remove("pointSnapshotCompactV2");declared.unite({"runtimeBundleV1","partitionedPointStreamV1"});auto node=nodeSession();node.negotiatedCapabilities=declared;
+    QVERIFY(!gate.authorize(u"publication-1",session(),node,declared,now));
+    declared.insert("pointSnapshotCompactV2");QVERIFY(!gate.authorize(u"publication-1",session(),node,declared,now));
+    node.negotiatedCapabilities=declared;
+    auto approved=gate.authorize(u"publication-1",session(),node,declared,now);QVERIFY(approved);
+    QVERIFY(approved.value().publication.requiredCapabilities.contains("pointSnapshotCompactV2"));
+    AcceptModel validator;project::ForwardPublicationWorkflow workflow(validator);integration::forward_::PrepareForwardConfig prepare;
+    auto missing=approved.value().publication;missing.requiredCapabilities.remove("pointSnapshotCompactV2");
+    QVERIFY(!workflow.begin(missing,node,approved.value().authorization,&prepare));
+    QVERIFY(workflow.begin(approved.value().publication,node,approved.value().authorization,&prepare));
+}
 
 void TestPublicationPreparationGate::bundleRequiresExactSourceAndNegotiatedCapabilities()
 {
@@ -371,7 +421,7 @@ void TestPublicationPreparationGate::requiresReplacementCapabilityAtEveryPhase()
     current.success->authorization.bindings[0].permissions.remove(
         QStringLiteral("project.activate"));
     project::PublicationPreparationGate gate(tasks);
-    const QSet<QString> replacement{QStringLiteral("configReplace")};
+    const QSet<QString> replacement{QStringLiteral("configReplace"), QStringLiteral("pointSnapshotCompactV2")};
     for (const auto phase : {project::PublicationTaskStatus::PendingAuthorization,
                             project::PublicationTaskStatus::Preparing,
                             project::PublicationTaskStatus::Prepared,

@@ -9,6 +9,7 @@ namespace powercommscada::integration::forward_ {
 
 struct PointSnapshotBoundary
 {
+    int schemaVersion = 1;
     PointStreamIdentity identity;
     QString snapshotId;
     int pointCount = 0;
@@ -30,6 +31,7 @@ struct PointSnapshotValue
 
 struct PointSnapshotChunk
 {
+    int schemaVersion = 1;
     PointStreamIdentity identity;
     QString snapshotId;
     int chunkIndex = 0;
@@ -45,8 +47,9 @@ class PointSnapshotTransferCodec
 {
 public:
     static constexpr qsizetype MaximumPayloadBytes = 1024 * 1024;
-    static constexpr int MaximumPoints = 4096;
-    static constexpr int MaximumChunks = 256;
+    static constexpr int MaximumPoints = 100000;
+    // A small negotiated frame can hold as little as one point.
+    static constexpr int MaximumChunks = MaximumPoints;
     static constexpr int MaximumPointsPerChunk = 256;
 
     static bool decodeBegin(QByteArrayView payload, PointSnapshotBoundary *begin,
@@ -70,6 +73,7 @@ public:
                 QString *error = nullptr);
     void clear();
     bool isComplete() const { return m_state == State::Complete; }
+    const QHash<QString, quint64> &verifiedGenerations() const;
 
 private:
     enum class State { Idle, Receiving, Complete, Failed };
