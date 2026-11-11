@@ -362,7 +362,7 @@ int main(int argc, char **argv)
         startup.insert("patrolUdpSimulation", simulation);
     }
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
-    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation","forward");
+    if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation",qEnvironmentVariableIntValue("POWERCOMMSCADA_IMPORT_UNIFIED_CENTRAL")==1?"central":"forward");
     if(partitionBrowser||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)

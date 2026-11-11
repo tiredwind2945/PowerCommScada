@@ -5,6 +5,7 @@
 #include "powercommscada/identity/Session.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QFile>
 #include <QMutexLocker>
 #include <QTest>
 #include <QThread>
@@ -152,6 +153,38 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void auxiliaryPointFileCheckUsesStructureParserWithoutWriting() {
+        Harness h({}, {}, "auxiliary");auto request=h.request("check-point-file",true);
+        QFile input(QFINDTESTDATA("../fixtures/pointtables/automatic-two-sheets.xlsx"));QVERIFY(input.open(QIODevice::ReadOnly));const auto raw=input.readAll();
+        auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first().toObject();
+        file["name"]="multi.xlsx";file["format"]="xlsx";file["contentBase64"]=QString::fromLatin1(raw.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());file["sheetName"]="";file["autoRecognize"]=true;
+        auto send=[&]{request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);return wait(h.api.checkPointFile(request));};
+        auto response=send();QCOMPARE(response.status,200);QVERIFY2(json(response)["valid"].toBool(),qPrintable(QString::fromUtf8(response.body)));QCOMPARE(json(response)["files"].toArray().size(),2);QVERIFY(json(response)["warnings"].isArray());QCOMPARE(json(response)["warnings"].toArray().first().toObject()["code"],"SHEET_SKIPPED");QCOMPARE(json(response)["generationEligible"],false);
+        file["autoRecognize"]=false;response=send();QCOMPARE(response.status,200);QVERIFY(!json(response)["valid"].toBool());QCOMPARE(json(response)["issues"].toArray().first().toObject()["code"],"SHEET_REQUIRED");
+        QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);
+    }
+    void centralCanCheckPointFileWithoutWritingTheDraft() {
+        Harness h({}, {}, "central");auto r=h.request("check-point-file",true);
+        const auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first();
+        r.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);
+        const auto response=wait(h.api.checkPointFile(r));QCOMPARE(response.status,200);QVERIFY(json(response)["valid"].toBool());
+        QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);
+    }
+    void centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() {
+        Harness h({}, {}, "central");auto request=h.request("check-point-file",true);
+        auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first().toObject();
+        file["name"]="multi.xlsx";file["format"]="xlsx";file["sheetName"]="";file["autoRecognize"]=true;file["ioaStart"]=1;
+        for(const int count:{10000,10001}) {
+            QFile input(QFINDTESTDATA(count==10000?"../fixtures/pointtables/automatic-multisheet-10000.xlsx":"../fixtures/pointtables/automatic-multisheet-10001.xlsx"));
+            QVERIFY(input.open(QIODevice::ReadOnly));const auto raw=input.readAll();
+            file["contentBase64"]=QString::fromLatin1(raw.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+            request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);
+            const auto response=wait(h.api.checkPointFile(request));QCOMPARE(response.status,200);
+            const auto result=json(response);QVERIFY2(result["valid"].toBool()==(count==10000),qPrintable(QString::fromUtf8(response.body)));
+            if(count==10001){bool rowLimit=false;for(const auto &v:result["issues"].toArray())rowLimit|=v.toObject()["code"]=="ROW_LIMIT_EXCEEDED";QVERIFY(rowLimit);}
+        }
+        QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);QCOMPARE(h.s->inputReads.load(),0);
+    }
     void pointFileCheckUsesFullParserWithoutSavingOrReadingTheDraft() {
         Harness h;auto r=h.request("check-point-file",true);
         auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first().toObject();
@@ -386,6 +419,22 @@ private slots:
         {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding({"project.read","project.edit"}),binding(permissions(),identity::ScopeType::Point)};}
         QCOMPARE(wait(h.api.convertCad(r)).status,403);QCOMPARE(calls,1);
         Harness absent;auto other=absent.request("cad-convert",true);body["sourceSha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());other.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(absent.api.convertCad(other)).status,503);
+    }
+    void centralRejectsNewCadButPreservesExistingDrawing() {
+        int calls=0;Harness h([&](QByteArrayView,const std::function<bool()> &){++calls;return integration::cad::DwgConversionResult{};},{},"central");
+        auto stored=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();stored["scheme"]="central";
+        h.s->snapshot.setup.setupJson=QJsonDocument(stored).toJson(QJsonDocument::Compact);
+        QCOMPARE(json(wait(h.api.setup(h.request())))["cadConversionEnabled"],QJsonValue(false));
+        auto conversion=h.request("cad-convert",true);conversion.body="{}";QCOMPARE(wait(h.api.convertCad(conversion)).status,409);QCOMPARE(calls,0);
+        auto unauthorized=conversion;unauthorized.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.convertCad(unauthorized)).status,403);
+        QByteArray raw("AC1032");raw.append(QByteArray(128,'\0'));
+        QJsonObject drawing{{"fileId","cad-1"},{"name","plan.dwg"},{"format","dwg"},{"contentBase64",QString::fromLatin1(raw.toBase64())},{"sha256",QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};
+        auto input=engineeringEditableSetup(stored);input["drawings"]=QJsonArray{drawing};
+        auto r=h.request("setup",true);auto body=h.base();body["operationId"]="cad-new";body["setup"]=input;r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto result=wait(h.api.save(r));QCOMPARE(result.status,409);QCOMPARE(json(result)["code"].toString(),QString("ENGINEERING_CAD_UNSUPPORTED"));QCOMPARE(h.s->writes.load(),0);
+        stored["drawings"]=QJsonArray{drawing};h.s->snapshot.setup.setupJson=QJsonDocument(stored).toJson(QJsonDocument::Compact);
+        body["operationId"]="cad-existing";r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.save(r)).status,200);QCOMPARE(h.s->writes.load(),1);
     }
     void conversionResultIsSuppressedAfterRevocation() {
         std::shared_ptr<State> state;Harness h([&](QByteArrayView,const std::function<bool()> &){QMutexLocker lock(&state->mutex);state->authorization.bindings.clear();return integration::cad::DwgConversionResult{"private drawing geometry",{},200};});state=h.s;

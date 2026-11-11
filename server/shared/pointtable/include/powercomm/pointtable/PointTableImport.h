@@ -77,11 +77,11 @@ public:
     using Reader = std::function<ReadError(const std::function<bool(const Record &)> &)>;
     // Bounded format reader shared by the two hosts. No runtime model is built.
     static ReadError readRecords(const QByteArray &, QChar,
-        const std::function<bool(const Record &)> &, const Callbacks & = {});
+        const std::function<bool(const Record &)> &, const Callbacks & = {}, int maximumRecords = MaximumRows + 1);
     // TXT is a UTF-8 delimited table, not an arbitrary text or protocol file.
     // Only an unambiguous comma/tab in the declared logical header record is accepted.
     static ReadError readTextRecords(const QByteArray &, int headerRow,
-        const std::function<bool(const Record &)> &, const Callbacks & = {});
+        const std::function<bool(const Record &)> &, const Callbacks & = {}, int maximumRecords = MaximumRows + 1);
     // Reader supplies the header first and preserves the source's record coordinates.
     static Result buildRecords(const Request &request, const Reader &reader,
                                const Callbacks &callbacks = {});

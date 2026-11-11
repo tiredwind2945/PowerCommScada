@@ -35,7 +35,7 @@ export function createWorkspaceReminder({read,onChange,onSound=()=>{},onExpired=
  return {
   start(){if(disposed||enabled)return;invalidate();enabled=true;emit({count:null,status:suspended?'paused':'loading'});void poll();},
   stop(){invalidate();enabled=false;if(!disposed)emit({count:null,status:'off'});},
-  suspend(value){if(disposed||suspended===value)return;invalidate();suspended=value;emit({count:null,status:enabled?(value?'paused':'loading'):'off'});if(enabled&&!value)void poll();},
+  suspend(value){if(disposed||suspended===value)return;invalidate();suspended=value;emit({count:null,status:enabled?(value?'paused':'loading'):(view.status==='denied'?'denied':'off')});if(enabled&&!value)void poll();},
   snapshot:()=>({...view}),
   dispose(){invalidate();enabled=false;disposed=true;},
  };

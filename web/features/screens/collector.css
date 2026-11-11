@@ -3,3 +3,33 @@
 .collector-viewport .sc-scene{margin:0 auto;box-shadow:none}.collector-runtime{font-family:system-ui,sans-serif}.collector-reading>span{font-size:20px;font-weight:600}
 
 .collector-nav-group{display:flex;align-items:center;flex-wrap:wrap;gap:5px;flex-basis:100%}.collector-nav-group>span{font-size:12px;font-weight:600;min-width:120px;color:#4a6174}
+.collector-image-import{border:1px solid #d4dee7;border-radius:8px;padding:12px;margin:12px 0;background:#f8fafc}.collector-image-import p{margin:8px 0;color:#465a6e;font-size:13px}.collector-image-import img{display:block;width:min(100%,1024px);height:auto;margin:8px 0;border:1px solid #cbd5e1}.collector-image-import input[type=number]{width:70px}
+.collector-code-pending{color:#9a4d16;font-size:12px}
+
+/* Quick path from the screen editor into the existing collector workflow. */
+.sc-collector-entry{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border:1px solid #dbe5ee;border-radius:8px;background:#f7fafc}
+.sc-collector-entry>div:first-child{display:flex;flex:1 1 300px;flex-direction:column;gap:3px}
+.sc-collector-entry strong{font-size:14px;color:#263d52}
+.sc-collector-entry div>span{font-size:12px;color:#66798a}
+.sc-collector-entry>button:first-of-type,.collector-upload{background:#1769a3;color:#fff;border:1px solid #1769a3;border-radius:5px;padding:8px 14px;font-size:13px;cursor:pointer}
+.sc-collector-entry>button:disabled{opacity:.5;cursor:not-allowed}
+.collector-dialog header h2{margin:0;font-size:21px}
+.collector-dialog header p,.collector-section-heading p,.collector-match p{margin:5px 0 0;color:#637587;font-size:13px}
+.collector-section-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.collector-section-heading h3,.collector-match h3{margin:0;font-size:15px;color:#263d52}
+.collector-dialog .collector-upload{position:relative;display:inline-flex;justify-content:center;white-space:nowrap}
+.collector-upload input[type=file]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;border:0}
+.collector-upload:focus-within{outline:2px solid #1769a3;outline-offset:3px}
+.collector-upload:has(input:disabled){opacity:.5;cursor:not-allowed}
+.collector-review-heading{margin-top:20px}
+.collector-review-heading input[type=number]{width:70px}
+.collector-advanced{margin:0 0 12px;color:#526b80;font-size:13px}
+.collector-advanced summary,.collector-dialog details summary{cursor:pointer}
+.collector-match{margin-top:18px;padding:14px 0;border-top:1px solid #e4ebf1}
+.collector-match>button{margin-top:10px}
+.collector-dialog footer button:last-child{background:#1769a3;border-color:#1769a3;color:#fff}
+.collector-dialog button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:640px){.collector-dialog{padding:16px}.collector-dialog header{align-items:flex-start}.collector-dialog footer{align-items:stretch;flex-direction:column}.collector-section-heading{align-items:flex-start}.sc-collector-entry>button:first-of-type{width:100%}}
+.collector-config-table table{min-width:520px}
+.collector-dialog footer{position:sticky;bottom:-24px;z-index:2;background:#fff;border-top:1px solid #e4ebf1;padding:12px 0 0}
+@media(max-width:640px){.collector-dialog footer{bottom:-16px}}

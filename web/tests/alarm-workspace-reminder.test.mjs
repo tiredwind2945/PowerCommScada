@@ -21,7 +21,7 @@ test('hidden document resets observation baseline and resumes without immediate 
  h.monitor.suspend(false);await flush();assert.equal(h.sounds,1);await h.advance(5000);assert.equal(h.sounds,2);h.monitor.dispose();
 });
 test('permission loss stops reads, clears counts and only 401 expires the session',async()=>{
- for(const status of [401,403]){let denied=false;const h=harness(async()=>{if(denied)throw {status};return {states:[record()]};});h.monitor.start();await flush();denied=true;await h.advance(5000);assert.equal(h.monitor.snapshot().status,'denied');assert.equal(h.monitor.snapshot().enabled,false);assert.equal(h.monitor.snapshot().count,null);assert.equal(h.expired,status===401?1:0);assert.equal(h.timers.size,0);}
+ for(const status of [401,403]){let denied=false;const h=harness(async()=>{if(denied)throw {status};return {states:[record()]};});h.monitor.start();await flush();denied=true;await h.advance(5000);assert.equal(h.monitor.snapshot().status,'denied');assert.equal(h.monitor.snapshot().enabled,false);assert.equal(h.monitor.snapshot().count,null);assert.equal(h.expired,status===401?1:0);assert.equal(h.timers.size,0);h.monitor.suspend(true);h.monitor.suspend(false);assert.equal(h.monitor.snapshot().status,'denied');h.monitor.stop();assert.equal(h.monitor.snapshot().status,'off');}
 });
 test('timeout bounds hung requests and clears count rather than showing zero',async()=>{
  let reads=0;const h=harness(async()=>{if(++reads===2)return new Promise(()=>{});return {states:[record()]};});h.monitor.start();await flush();await h.advance(5000);await h.advance(10000);assert.equal(h.monitor.snapshot().status,'unavailable');assert.equal(h.monitor.snapshot().count,null);

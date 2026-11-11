@@ -48,7 +48,7 @@ bool transform(EngineeringSetupRecord &record,ProjectPackageImportMode mode,cons
         const auto oldScenes=g.value("screens").toObject();for(auto i=oldScenes.begin();i!=oldScenes.end();++i){screens::ScreenSceneRecord scene{sourceProject,sourceRevision,i.key(),1,bytes(i.value().toObject())},targetScene;
             if(!ScreenScenePackageCodec::decode(ScreenScenePackageCodec::encode(scene),mode,r,&targetScene))return false;scenes[targetScene.screenId]=QJsonDocument::fromJson(targetScene.sceneJson).object();}
         const auto oldOrigins=g.value("origins").toObject();for(auto i=oldOrigins.begin();i!=oldOrigins.end();++i){const auto key=clone?r.rewrite(u"logicalPoint",i.key()):i.key();if(key.isEmpty())return false;auto o=i.value().toObject();
-            if(clone&&(!rewriteValue(o,"channelId",u"channel",r)||!rewriteValue(o,"equipmentId",u"equipment",r)||!rewriteValue(o,"stationId",u"station",r)))return false;origins[key]=o;}
+            if(clone&&(!rewriteValue(o,"channelId",u"channel",r)||(!o.value("unassigned").toBool()&&!rewriteValue(o,"equipmentId",u"equipment",r))||!rewriteValue(o,"stationId",u"station",r)))return false;origins[key]=o;}
         const auto oldKeys=g.value("screenKeys").toObject();for(auto i=oldKeys.begin();i!=oldKeys.end();++i){const auto key=clone?r.rewrite(u"screen",i.value().toString()):i.value().toString();if(key.isEmpty())return false;screenKeys[i.key()]=key;}
         g["channels"]=channels;g["points"]=points;g["equipment"]=devices;g["screens"]=scenes;g["origins"]=origins;g["screenKeys"]=screenKeys;g["inputSha256"]=QString(64,QChar('0'));setup["generated"]=g;
         if(g.contains("structureInputSha256")){g["structureInputSha256"]=QString::fromLatin1(engineeringStructureDigest(setup));setup["generated"]=g;}

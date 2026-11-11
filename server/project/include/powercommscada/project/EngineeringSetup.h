@@ -16,10 +16,13 @@ inline constexpr qsizetype MaximumEngineeringSetupBytes = 192 * 1024 * 1024 - 40
 inline constexpr qsizetype MaximumEngineeringFileBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringRawBytes = 8 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringPdfBytes = 128 * 1024 * 1024;
-// Quick generate is the only path exposed for acquisition/forwarding. The
-// budget covers four 10,000-row point tables in one project; larger material
-// must be split into projects.
+// Central quick generation supports up to ten 10,000-row point tables.
 inline constexpr qsizetype MaximumEngineeringRows = 40000;
+inline constexpr qsizetype MaximumCentralEngineeringRows = 100000;
+inline constexpr qsizetype MaximumEngineeringFileRows = 10000;
+inline qsizetype engineeringQuickRowLimit(QStringView scheme) {
+    return scheme == u"central" ? MaximumCentralEngineeringRows : MaximumEngineeringRows;
+}
 inline constexpr auto EngineeringTemplateVersion = "auxiliary-monitor.v1";
 
 struct EngineeringSetupRecord {

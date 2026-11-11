@@ -7,8 +7,10 @@ const {chromium}=require('playwright');
   const root=path.resolve(__dirname,'../..');
   const source=`import React from 'react';import {createRoot} from 'react-dom/client';
 import {HistorySelectionPage} from './features/points/HistorySelectionPage.jsx';
+import {ScadaAcquisition} from './workspaces/engineering/ScadaAcquisition.jsx';
 const context={projectId:'project',revisionId:'draft',actorUserId:'actor',csrfToken:'csrf',editable:true,onChanged(){}};
-createRoot(document.getElementById('root')).render(<HistorySelectionPage context={context} onBack={()=>{}} onPendingChange={()=>{}}/>);`;
+const direct=${process.env.HISTORY_STANDALONE==='1'};
+createRoot(document.getElementById('root')).render(direct?<ScadaAcquisition context={{point:{...context,business:'central'},channel:context,binding:context,historyVisible:true,onPendingChange(){}}}/>:<HistorySelectionPage context={context} onBack={()=>{}} onPendingChange={()=>{}}/>);`;
   const bundled=await build({stdin:{contents:source,resolveDir:path.join(root,'web'),sourcefile:'fixture.jsx',loader:'jsx'},bundle:true,platform:'browser',format:'iife',write:false,logLevel:'silent',loader:{'.css':'empty','.svg':'dataurl','.png':'dataurl'},define:{'process.env.NODE_ENV':'"production"'}});
   const policy={schemaVersion:1,onValueChange:true,onQualityChange:true,periodicMillis:120000,maximumGapMillis:null,floatDeadband:0,inputSource:'realtime'};
   const points=[{pointId:'a',name:'电压',type:'analog',unit:'V',rowVersion:'1',iec104Inputs:[],historyPolicy:null},
@@ -43,6 +45,11 @@ createRoot(document.getElementById('root')).render(<HistorySelectionPage context
       return route.fulfill({status:404,json:{message:'unexpected fixture request'}});
     });
     await page.goto('http://localhost/');
+    if(process.env.HISTORY_STANDALONE==='1'){
+      await page.getByRole('heading',{name:'历史数据'}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'返回点表'}).count(),0);
+      assert.equal(await page.getByText('点位维护',{exact:false}).count(),0);
+    }
     await page.getByText('已选择 1 / 10000 个点',{exact:false}).waitFor();
     assert.equal(await page.getByLabel('留史 电压').isChecked(),false);
     await page.getByLabel('画面或接线图').selectOption('main');

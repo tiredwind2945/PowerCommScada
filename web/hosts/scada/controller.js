@@ -1,5 +1,6 @@
 import {hasBundlePublication} from '../../features/publication/bundle-workflow.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
+import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
 import {publicationDeniedMessage, publicationRestoreDenied, publicationEditingLocked, publicationDispatchRejected, pendingPublicationState, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
 import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
 import {publicationPresentation,singlePageView} from '../../features/project/publication-presentation.mjs';
@@ -7,6 +8,7 @@ import {renderMappingReview} from '../../features/forwarding/forward-mapping-rev
 import {canSwitchConfigurationSection, configurationSectionLabels} from '../../features/common/configuration-navigation.mjs';
 import {firstForwardSetupIncomplete} from '../../workspaces/engineering/first-forward-setup.mjs';
 import {runtimeEntry} from '../../features/project/runtime-entry.mjs';
+import {centralRuntimeCapabilities, centralRuntimeDefault} from '../../features/project/central-runtime-navigation.mjs';
 /** Native SCADA business controller hosted by the shared React AppShell.
  * Authentication, account forms, workspace selection and browser history are not owned here.
  */
@@ -14,6 +16,13 @@ export function mountScadaController({container, views: ui, ...initial}) {
   // Move the existing navigation, not copies of its controls: the same event
   // handlers, pending-edit gates and capability state remain authoritative.
   const engineeringSidebar = container.querySelector('.engineering-sidebar');
+  const opsTabs = container.querySelector('.ops-tabs');
+  const opsPanel = container.querySelector('#ops-panel');
+  const centralRuntimeSlot = container.closest?.('.pc-workspace-layout')?.querySelector('#central-runtime-navigation');
+  if (initial.context?.business === 'central' && opsTabs && centralRuntimeSlot) {
+    centralRuntimeSlot.append(opsTabs);
+    opsTabs.setAttribute('aria-orientation', 'vertical');
+  }
   const engineeringLayout = container.querySelector('#engineering-layout');
   const forwardingNavigation = engineeringSidebar?.querySelector('#engineering-nav-forwarding');
   const engineeringNavigation = engineeringSidebar?.querySelector('.engineering-navigation');
@@ -27,8 +36,12 @@ export function mountScadaController({container, views: ui, ...initial}) {
     navigationSlot.append(engineeringSidebar);
     container.dataset.engineeringNavigation = 'embedded';
   }
-  const dom = {querySelector: selector => container.querySelector(selector) || engineeringSidebar?.querySelector(selector)};
+  const dom = {querySelector: selector => container.querySelector(selector) || engineeringSidebar?.querySelector(selector) || opsTabs?.matches(selector) && opsTabs || opsTabs?.querySelector(selector)};
   function restoreEngineeringSidebar() {
+    if (centralRuntimeSlot && opsTabs?.parentNode === centralRuntimeSlot && opsPanel) {
+      opsPanel.insertBefore(opsTabs, opsPanel.querySelector('#ops-reports-pane'));
+      opsTabs.removeAttribute('aria-orientation');
+    }
     if (forwardingNavigation && engineeringNavigation && forwardingNavigation.parentNode !== engineeringNavigation)
       engineeringNavigation.insertBefore(forwardingNavigation, engineeringNavigation.querySelector('#engineering-nav-alarms'));
     if (navigationSlot && engineeringSidebar?.parentNode === navigationSlot && engineeringLayout) {
@@ -42,6 +55,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   let currentPath = "/" + (initial.workspace || "ops");
   let callbacks = initial;
   let sessionIdentity;
+  let sessionBusiness;
   let activeModules = new Set();
   let forwardingLeaveHandler = null;
   const rawViews = ui;
@@ -119,7 +133,7 @@ const publicationStatusNames = Object.freeze({
 });
 
 const state = { session: null, csrfToken: "", engineering: emptyEngineering(), epoch: 0,
-  opsView: initial.context?.business === "forward" ? "realtime" : "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, diagnosticsOpenPoint: null, opsReturnReference: null,
+  opsView: (initial.context?.business === 'central' ? centralRuntimeDefault(new Set(initial.context?.modules || [])) : runtimeEntry(initial.context?.business, new Set(Array.isArray(initial.context?.modules) ? initial.context.modules : []))?.view) || "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, diagnosticsOpenPoint: null, opsReturnReference: null,
   ops: { active: false, generation: 0, key: null, socket: null, retryTimer: null,
     retries: 0, last: null, confirmed: false,
     historyLoading: false, historySamples: [], historyMessage: "",
@@ -146,7 +160,7 @@ function workspaces() {
 }
 function canPromptForwardingLeave() {
   const data = state.engineering;
-  return callbacks.context?.business === 'forward' && currentPath === '/engineering' && data.view === 'forwarding'
+  return ['forward','central'].includes(callbacks.context?.business) && currentPath === '/engineering' && data.view === 'forwarding'
     && !!data.pendingSources.forwarding && typeof forwardingLeaveHandler === 'function' && forwardingLeaveHandler.canPrompt?.() === true
     && !Object.entries(data.pendingSources).some(([owner,pending]) => owner !== 'forwarding' && pending)
     && !data.creatingDraft && !data.discoveringDrafts && !legacyPublicationBusy(data) && !simpleFlowLocked(data);
@@ -178,10 +192,10 @@ function firstSetupLocked() {
   const generated=data.setupGeneration?.projectId===project?.projectId && data.setupGeneration?.revisionId===data.channelRevisionId && data.setupGeneration.generated;
   return firstForwardSetupIncomplete({business:callbacks.context?.business,project,generated});
 }
-function navigate(path) {
-  if (disposed || !canNavigate(path)) return false;
+function navigate(path, afterNavigate) {
+  if (disposed || !canNavigate(path, () => navigate(path, afterNavigate))) return false;
   if (path === "/password") { callbacks.onPassword?.(); return true; }
-  callbacks.onNavigate?.(path); return true;
+  callbacks.onNavigate?.(path, afterNavigate); return true;
 }
 function availableRuntimeEntry() {
   return workspaces().some(workspace=>workspace.entryPath==='/ops')
@@ -200,6 +214,8 @@ const engineeringCapabilities = {overview:'configuration', setup:'configuration'
   screens:'screens', placement:'equipment', publication:'configuration', users:'identity'};
 function canSelectEngineeringView(next) {
   const data = state.engineering;
+  if (callbacks.context?.business === 'central' && next === 'placement') return false;
+  if (callbacks.context?.business === 'central' && next === 'acquisition' && (data.browsingPublished || !data.pointRevisionId)) return false;
   if (callbacks.context?.business === 'forward' && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
   if (firstSetupLocked() && next !== 'setup' && !(next === 'publication' && data.flow.phase === 'unknown' && data.flow.task)) return false;
   if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next) && !(callbacks.context?.business==='forward' && next==='forwarding')) return false;
@@ -282,8 +298,14 @@ function renderEngineeringView() {
     if (!activeModules.has(capability)) nav.hidden = true;
     nav.disabled = !canSelectEngineeringView(id);
   }
+  dom.querySelector('#engineering-nav-placement').hidden=callbacks.context?.business==='central'||!activeModules.has('equipment');
+  if(callbacks.context?.business==='central')dom.querySelector('#engineering-nav-acquisition').hidden=!activeModules.has('acquisition');
   for (const id of ['acquisition', 'forwarding'])
-    dom.querySelector(`#engineering-nav-${id}`).querySelector('span').textContent = configurationSectionLabels[id];
+    dom.querySelector(`#engineering-nav-${id}`).querySelector('span').textContent = callbacks.context?.business === 'central' && id === 'acquisition' ? '历史数据' : configurationSectionLabels[id];
+  const pointSummary=dom.querySelector('#engineering-point-details').querySelector('summary');
+  pointSummary.textContent=callbacks.context?.business==='central'?'历史数据':'点位维护与输入绑定';
+  pointSummary.hidden=callbacks.context?.business==='central';
+  if(callbacks.context?.business==='central') dom.querySelector('#engineering-nav-setup span').textContent='采集配置';
   if (singlePageEngineering()) {
     for (const id of ['overview','acquisition','forwarding','publication']) dom.querySelector(`#engineering-nav-${id}`).hidden=true;
     if(callbacks.context?.business==='forward') for(const id of ['control','alarms','equipment','screens','placement']) dom.querySelector(`#engineering-nav-${id}`).hidden=true;
@@ -317,11 +339,13 @@ function renderEngineeringView() {
   } else {
     if(singlePageEngineering()&&engineeringSidebar)engineeringSidebar.hidden=false;
     for (const id of ['engineering-point-details','engineering-forward-details']) {const element=dom.querySelector(`#${id}`);element.hidden=false;element.open=true;}
+    if(callbacks.context?.business==='central')dom.querySelector('#engineering-point-details').hidden=view!=='acquisition';
   }
 }
 function engineeringPendingChanged(pending, source = "acquisition") {
   const data = state.engineering;
   data.pendingSources[source] = pending;
+  data.pendingSources.equipmentOperation=findPendingEquipmentOperations({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId}).length>0;
   const anyPending = Object.values(data.pendingSources).some(Boolean);
   // A restored equipment operation can mount while the simple setup view is
   // visible. Show its existing verification controls before pending edits lock
@@ -350,9 +374,17 @@ function renderEngineering() {
   if (disposed) return;
   const data = state.engineering;
   const screenOperations=findScreenBatches({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.screenRevisionId});
+  const equipmentOperations=findPendingEquipmentOperations({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId});
   data.pendingSources.screenBatch=screenOperations.length>0;
+  data.pendingSources.equipmentOperation=equipmentOperations.length>0;
   data.pendingEdits=Object.values(data.pendingSources).some(Boolean);
   if(screenOperations.length){data.screenRevisionId=screenOperations[0].revisionId;data.view='screens';data.browsingPublished=false;}
+  else if(equipmentOperations.length){
+    const revision=equipmentOperations[0].revisionId;
+    if(data.view==='screens')data.screenRevisionId=revision;
+    else {data.equipmentRevisionId=revision;data.view='equipment';}
+    data.browsingPublished=false;
+  }
   if (singlePageEngineering() && singlePageSections.has(data.view)) data.view = singlePageView(data.view,callbacks.context?.business);
   const select = dom.querySelector("#project-select");
   select.replaceChildren();
@@ -488,6 +520,7 @@ function renderEngineering() {
     }}});
   ui?.updateAcquisition({
     singlePage:singlePageEngineering(),
+    historyVisible:callbacks.context?.business==='central'&&data.view==='acquisition'&&!data.browsingPublished&&currentPath==='/engineering',
     inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
     onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void publishSimpleConfiguration();}},
     channel: {...commonContext, revisionId: data.channelRevisionId,
@@ -516,11 +549,11 @@ function renderEngineering() {
   ui?.updateIdentity?.({projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
     visible: currentPath === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
     onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
-  ui?.updateEquipmentPlacement?.({...commonContext,project:selectedProject,revisionId:data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
-    pending:!!data.pendingSources.placement,openReference:data.openReference,visible:data.view==='placement'&&currentPath==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
+  ui?.updateEquipmentPlacement?.({...commonContext,project:selectedProject,revisionId:callbacks.context?.business==='central'?'':data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
+    pending:!!data.pendingSources.placement,openReference:data.openReference,visible:callbacks.context?.business!=='central'&&data.view==='placement'&&currentPath==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
     onStartEditing:()=>{data.targetView='placement';void startSimpleEditing();},onReturn:()=>{if(!data.pendingEdits&&!simpleFlowLocked())returnToAuxiliaryDevice(data.openReference);},
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'placement');},onSaved:()=>{if(current()){draftChanged('screen',data.screenRevisionId);renderEngineering();}}});
-  ui?.updateScreens?.({...commonContext, actorUserId:state.session?.user?.userId, revisionId: data.screenRevisionId,
+  ui?.updateScreens?.({...commonContext, business:callbacks.context?.business, actorUserId:state.session?.user?.userId, revisionId: data.screenRevisionId,
     refreshVersion: data.screenRefreshVersion, visible: data.view === "screens",
     onPendingChange: pending => engineeringPendingChanged(pending, "screens"), onChanged: (revisionId, options) => changed("screen", revisionId, options)});
   dom.querySelector("#draft-prepare-check").disabled =
@@ -1389,7 +1422,7 @@ async function selectEngineeringDraft(draft) {
     if (verified.basedOnRevisionId !== (project?.activeRevisionId ?? null)) throw Error("此编辑版本的发布基线已变化，请重新选择。");
     adoptEngineeringDraft(verified);
     data.browsingPublished = false;data.editingRequested = true;
-    data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');
+    data.view = data.targetView||(['forward','auxiliary','central'].includes(callbacks.context?.business)?'setup':'acquisition');
   } catch (error) {if (data === state.engineering) flowFailure(error, "编辑版本核验失败。");}
   finally {if (data === state.engineering) {data.creatingDraft = false; renderEngineering();}}
 }
@@ -1398,11 +1431,11 @@ async function startSimpleEditing() {
   const data = state.engineering;
   if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts || simpleFlowLocked(data)) return;
   data.browsingPublished = false; data.editingRequested = true;
-  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');renderEngineering();return;}
+  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary','central'].includes(callbacks.context?.business)?'setup':'acquisition');renderEngineering();return;}
   data.view = 'acquisition';
   await discoverEngineeringDrafts();
   if (data !== state.engineering) return;
-  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition'); renderEngineering(); return;}
+  if (data.channelRevisionId) {data.view = data.targetView||(['forward','auxiliary','central'].includes(callbacks.context?.business)?'setup':'acquisition'); renderEngineering(); return;}
   if (!data.draftsLoaded) return;
   if (data.draftCandidates.length || data.draftNext) {renderEngineering(); return;}
   const client = simpleClient(); if (!client) return;
@@ -1411,7 +1444,7 @@ async function startSimpleEditing() {
   try {
     const draft = await client.createDraft(project);
     adoptEngineeringDraft(draft);
-    data.view = data.targetView||(['forward','auxiliary'].includes(callbacks.context?.business)?'setup':'acquisition');
+    data.view = data.targetView||(['forward','auxiliary','central'].includes(callbacks.context?.business)?'setup':'acquisition');
     data.draftsLoaded = false;
     void loadProjects(false);
   } catch (error) {
@@ -2557,7 +2590,7 @@ function renderOpsViews() {
   if (disposed) return;
   const visible = currentPath === "/ops" && !!state.session;
   for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
-    dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(state.opsView === view));
+    dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(visible && state.opsView === view));
   const screen = dom.querySelector("#ops-screen-pane");
   const equipment = dom.querySelector("#ops-equipment-pane");
   const data = dom.querySelector("#ops-data-pane");
@@ -2635,6 +2668,7 @@ function renderRoute() {
   renderOpsViews();
   ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
+    central:callbacks.context?.business==='central', settingsTarget:dom.querySelector('#ops-alarm-reminder-settings'), badgeTarget:dom.querySelector('#ops-alarm-reminder-status'),
     onOpenAlarms:()=>{state.opsView='alarms';renderRoute();}});
   ui?.updateControlRuntime?.({epoch:state.epoch,visible:currentPath==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
     actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
@@ -2666,25 +2700,31 @@ dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
 });
 for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"]) {
   dom.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
-    state.opsView = view;
-    state.opsOpenPoint = null;
-    renderRoute();
+    const select = () => { state.opsView = view; state.opsOpenPoint = null; renderRoute(); };
+    if (currentPath === '/ops') select(); else navigate('/ops', select);
   });
   dom.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
     const views = ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"].filter(id => !dom.querySelector(`#ops-tab-${id}`).hidden);
     let next;
-    if (event.key === "ArrowRight") next = views[(views.indexOf(view) + 1) % views.length];
-    if (event.key === "ArrowLeft") next = views[(views.indexOf(view) + views.length - 1) % views.length];
+    if (event.key === "ArrowRight" || (centralRuntimeSlot && event.key === "ArrowDown")) next = views[(views.indexOf(view) + 1) % views.length];
+    if (event.key === "ArrowLeft" || (centralRuntimeSlot && event.key === "ArrowUp")) next = views[(views.indexOf(view) + views.length - 1) % views.length];
     if (event.key === "Home") next = views[0];
     if (event.key === "End") next = views[views.length - 1];
     if (!next) return;
     event.preventDefault();
-    state.opsView = next;
-    state.opsOpenPoint = null;
-    renderRoute();
-    dom.querySelector(`#ops-tab-${next}`)?.focus();
+    const target = dom.querySelector(`#ops-tab-${next}`);
+    target?.click();
+    target?.focus();
   });
 }
+function openCentralRuntimeOverview() {
+  if (disposed || callbacks.context?.business !== 'central') return;
+  const view = centralRuntimeDefault(activeModules);
+  if (!view) return;
+  state.opsView = view; state.opsOpenPoint = null; state.opsAutoSelectScreen = view === 'screen';
+  renderRoute();
+}
+globalThis.addEventListener('powercomm:central-runtime-overview', openCentralRuntimeOverview);
 dom.querySelector("#ops-point-tools")?.addEventListener("toggle", () => {
   if (!dom.querySelector("#ops-point-tools")?.open && state.ops.active) stopOpsMonitor();
 });
@@ -2893,10 +2933,12 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     const nextModules = new Set(Array.isArray(next.context?.modules) ? next.context.modules : []);
     const changedModules = [...nextModules].sort().join(',') !== [...activeModules].sort().join(',');
     activeModules = nextModules;
-    if (sessionIdentity !== identity) {
+    if (sessionIdentity !== identity || sessionBusiness !== next.context?.business) {
       forwardingLeaveHandler = null;
       stopSimplePolling(); stopOpsMonitor(); ui.reset();
-      state.engineering = emptyEngineering(); state.opsView = "screen";
+      state.engineering = emptyEngineering();
+      state.opsView = (next.context?.business === 'central' ? centralRuntimeDefault(nextModules) : runtimeEntry(next.context?.business, nextModules)?.view) || "screen";
+      state.opsAutoSelectScreen = next.context?.business === 'central' && state.opsView === 'screen'; state.opsOpenPoint = null;
       // The business entry opens setup, including when the chosen project
       // already has an active revision. ProjectSetup still requires an
       // explicit draft before editing an active project.
@@ -2907,6 +2949,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
       }
       state.opsProjectId = ""; state.opsReturnReference = null; ++state.epoch;
       sessionIdentity = identity;
+      sessionBusiness = next.context?.business;
     } else if (changedWorkspace || changedModules) {
       stopSimplePolling(); stopOpsMonitor(); ui.reset();
       ++state.epoch;
@@ -2925,12 +2968,13 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
       state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
     }
-    const opsCapabilities = {...(callbacks.context?.business==='central'?{reports:'monitoring'}:{}),screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
+    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
     if (!activeModules.has(opsCapabilities[state.opsView]))
-      state.opsView = Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
+      state.opsView = (callbacks.context?.business === 'central' ? centralRuntimeDefault(activeModules) : runtimeEntry(callbacks.context?.business, activeModules)?.view)
+        || Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
     for (const [view, capability] of Object.entries(opsCapabilities))
       dom.querySelector(`#ops-tab-${view}`).hidden = !activeModules.has(capability);
-    dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < 2;
+    dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < (callbacks.context?.business === 'central' ? 1 : 2);
     renderRoute();
     const runtimeData=state.engineering;
     if(currentPath==='/engineering'&&activeModules.has('configuration')&&runtimeData.runtimeNavigationPending){
@@ -2950,6 +2994,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     ++state.epoch; stopSimplePolling(); stopOpsMonitor();
     for (const request of requests) request.abort(); requests.clear();
     state.session = null;
+    globalThis.removeEventListener('powercomm:central-runtime-overview', openCentralRuntimeOverview);
     callbacks.context?.setWorkspaceNavigationLock?.(false);
     restoreEngineeringSidebar();
   }
@@ -2959,6 +3004,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     disposed = true; ++state.epoch; stopSimplePolling(); stopOpsMonitor();
     for (const request of requests) request.abort(); requests.clear();
     state.session = null;
+    globalThis.removeEventListener('powercomm:central-runtime-overview', openCentralRuntimeOverview);
     restoreEngineeringSidebar();
     ui.dispose();
   }

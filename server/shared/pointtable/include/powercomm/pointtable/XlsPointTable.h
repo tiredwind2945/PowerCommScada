@@ -5,8 +5,8 @@ namespace powercomm::pointtable {
 class XlsPointTable final {
 public:
     using Inspection = XlsxPointTable::Inspection;
-    static Inspection inspect(const QByteArray &, const QString & = {}, int = 1, const PointTableImport::Cancel & = {});
+    static Inspection inspect(const QByteArray &, const QString & = {}, int = 1, const PointTableImport::Cancel & = {}, int maximumRecords = PointTableImport::MaximumRows + 1);
     static PointTableImport::ReadError readRecords(const QByteArray &, const QString &, int,
-        const std::function<bool(const PointTableImport::Record &)> &, const PointTableImport::Callbacks & = {});
+        const std::function<bool(const PointTableImport::Record &)> &, const PointTableImport::Callbacks & = {}, int maximumRecords = PointTableImport::MaximumRows + 1);
 };
 }

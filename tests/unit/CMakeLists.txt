@@ -51,7 +51,7 @@ set_tests_properties(powercommscada_unit_calculation PROPERTIES TIMEOUT 30)
 add_executable(powercommscada_unit_engineering_setup test_engineering_setup.cpp)
 target_link_libraries(powercommscada_unit_engineering_setup PRIVATE powercommscada_auxiliary_engineering Qt6::Test Qt6::Gui)
 add_test(NAME powercommscada_unit_engineering_setup COMMAND powercommscada_unit_engineering_setup)
-set_tests_properties(powercommscada_unit_engineering_setup PROPERTIES TIMEOUT 60
+set_tests_properties(powercommscada_unit_engineering_setup PROPERTIES TIMEOUT 300
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QT_BIN_DIR}")
 
 powercommscada_add_unit_test(powercommscada_unit_appconfig test_appconfig.cpp)

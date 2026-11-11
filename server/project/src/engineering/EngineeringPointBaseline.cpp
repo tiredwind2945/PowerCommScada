@@ -51,6 +51,7 @@ bool EngineeringPointBaselinePackageCodec::decode(QByteArrayView raw,ProjectPack
             r.projectId=rewrites.rewrite(u"project",r.projectId);r.revisionId=rewrites.rewrite(u"projectRevision",r.revisionId);
             r.pointId=rewrites.rewrite(u"logicalPoint",r.pointId);
             for(const auto &pair:{qMakePair("channelId",u"channel"),qMakePair("equipmentId",u"equipment"),qMakePair("stationId",u"station")}) {
+                if(pair.first==QStringLiteral("equipmentId")&&r.origin.value("unassigned").toBool())continue;
                 const auto value=rewrites.rewrite(pair.second,r.origin[pair.first].toString());if(value.isEmpty())return fail();r.origin[pair.first]=value;
             }
         }

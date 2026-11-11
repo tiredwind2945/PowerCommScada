@@ -197,6 +197,37 @@ class EngineeringContracts(unittest.TestCase):
         bad=deepcopy(value);bad['origins']={'p':{}};self.assertFalse(v.is_valid(bad))
         bad=deepcopy(value);bad['pointStorage']['mode']='unsafe';self.assertFalse(v.is_valid(bad))
 
+    def test_inline_generated_limits_and_unassigned_origins(self):
+        v=validator('engineering-input','persisted');value=setup();value['scheme']='central'
+        point=dict(type='counter',name='Energy',unit='',inputs=[dict(channelId='channel-1')],historyPolicy=None)
+        origin=dict(channelId='channel-1',fileId='file-1',equipmentId='',equipmentCode='',stationId='station-1',stationCode='site',sourcePointKey='source-1',row=2,unassigned=True)
+        value['generated']=dict(templateVersion='auxiliary-monitor.v1',channels={},points={'p':point},equipment={},screens={},origins={'p':origin},screenKeys={},inputSha256='a'*64,revisionRowVersion='1')
+        v.validate(value)
+        for change in (dict(unassigned=False),dict(equipmentId='device-1'),dict(equipmentCode='device-1')):
+            bad=deepcopy(value);bad['generated']['origins']['p'].update(change);self.assertFalse(v.is_valid(bad))
+        bad=deepcopy(value);del bad['generated']['origins']['p']['unassigned'];self.assertFalse(v.is_valid(bad))
+        assigned={**origin,'equipmentId':'device-1','equipmentCode':'device-1'};del assigned['unassigned']
+        value['generated']['origins']['p']=assigned;v.validate(value)
+        # Exercise the actual persisted contract on both sides of each scheme's limit.
+        # Check the maps separately: the schema bounds each map independently;
+        # key equality and referential integrity are enforced by the server.
+        for field,entry in (('points',point),('origins',origin)):
+            value['generated']['points']={};value['generated']['origins']={}
+            rows={f'p{i}':entry for i in range(100000)}
+            value['generated'][field]=rows;value['scheme']='central';v.validate(value)
+            rows['overflow']=entry;self.assertFalse(v.is_valid(value));del rows['overflow']
+            for scheme in ('forward','auxiliary'):
+                value['scheme']=scheme;value['generated'][field]=dict(list(rows.items())[:40000]);v.validate(value)
+                value['generated'][field]['overflow']=entry;self.assertFalse(v.is_valid(value))
+
+    def test_plan_response_accepts_large_candidate_and_file_reports(self):
+        v=validator('engineering-api','planResponse')
+        file=dict(fileId='file-1',channelId='channel-1',sheets=[],headers=[],mapping={},sampleRows=[],rowCount=10000)
+        body=dict(schemaVersion='1',projectId='p',revisionId='r',revisionRowVersion='1',setupRowVersion='1',planSha256='a'*64,templateVersion='auxiliary-monitor.v1',ready=True,issueCount=0,issuesTruncated=False,issues=[],warnings=[],files=[file],candidates=[{}]*100000,channels=[],channelCount=0,pointCount=100000,equipmentCount=0,screenCount=0,drawingCount=0,activeRevisionChanged=False,siteConnected=False,planCreatedAtUtc='2026-11-11T00:00:00.000Z',planToken='b'*64)
+        v.validate(body)
+        body['candidates'].append({});self.assertFalse(v.is_valid(body))
+        body['candidates']=[];body['files'][0]['rowCount']=11001;self.assertFalse(v.is_valid(body))
+
     def test_raw_files_and_generated_baselines_are_strict(self):
         v=validator('engineering-input','persisted');value=setup();v.validate(value)
         for key in ['approved','activeRevisionId']:

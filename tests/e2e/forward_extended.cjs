@@ -11,7 +11,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const directory=path.resolve(process.env.POWERCOMMSCADA_FORWARD_EXTENDED_EVIDENCE||'.build/forward-extended/e2e');fs.mkdirSync(directory,{recursive:true});
  const legacy=process.env.POWERCOMMSCADA_FORWARD_EXTENDED_LEGACY==='1',output=process.env.POWERCOMMSCADA_FORWARD_EXTENDED_OUTPUT==='1',offline=process.env.POWERCOMMSCADA_FORWARD_OFFLINE==='1';
  if(offline)assert.ok(legacy&&output,'offline test requires the single-node IEC104 output path');
- const workbook=process.env.POWERCOMMSCADA_FORWARD_PLANT_C_WORKBOOK,plantC=!!workbook;
+ const workbook=process.env.POWERCOMMSCADA_FORWARD_PLANT_C_WORKBOOK,plantC=!!workbook,central=process.env.POWERCOMMSCADA_IMPORT_UNIFIED_CENTRAL==='1';
+ if(central)assert.ok(!output,'central test does not configure forwarding on the acquisition page');
  let fixture,info,browser,page,receiver,receiverDir,sourceProxy,errors='';const sockets=new Set(),evidence={complete:false};
  const save=()=>fs.writeFileSync(path.join(directory,'result.json'),JSON.stringify(evidence,null,2));
  const proxy=tls.createServer(s=>{if(!info)return s.destroy();const u=net.connect(info.httpPort,'127.0.0.1');for(const x of [s,u]){sockets.add(x);x.on('error',()=>{s.destroy();u.destroy();});x.on('close',()=>sockets.delete(x));}s.pipe(u).pipe(s);});proxy.on('tlsClientError',()=>{});await new Promise(r=>proxy.listen(0,'127.0.0.1',r));const origin=`https://127.0.0.1:${proxy.address().port}`;
@@ -21,11 +22,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   info=await new Promise((resolve,reject)=>{let out='';const t=setTimeout(()=>reject(Error('fixture startup timeout')),180000);fixture.once('exit',c=>{clearTimeout(t);reject(Error(`fixture exit ${c}: ${errors}`));});fixture.stdout.on('data',x=>{out+=x;const i=out.indexOf('\n');if(i>=0){clearTimeout(t);resolve(JSON.parse(out.slice(0,i)));}});});
   await until(async()=>{try{return (await fetch(`http://127.0.0.1:${info.httpPort}/api/v1/health`,{signal:AbortSignal.timeout(1000)})).ok;}catch{return false;}},'health');proxy.setSecureContext({key:fs.readFileSync(info.key),cert:fs.readFileSync(info.certificate)});
   browser=await chromium.launch({headless:true,executablePath:process.env.POWERCOMMSCADA_TEST_BROWSER||'/usr/bin/google-chrome'});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1440,height:1000}});page=await context.newPage();page.setDefaultTimeout(15000);const pageErrors=[];page.on('pageerror',e=>pageErrors.push(e.message));
-  await page.goto(origin+'/login');if(await page.getByRole('radio',{name:'采集转发'}).isVisible())await page.getByRole('radio',{name:'采集转发'}).check();await page.locator('#password').fill('admin123');const logging=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/login')&&r.request().method()==='POST');await page.locator('#login-button').click();const logged=await logging;assert.equal(logged.status(),200);const login=await logged.json();
+  await page.goto(origin+'/login');const business=page.getByRole('radio',{name:central?'集控系统':'采集转发'});if(await business.isVisible())await business.check();await page.locator('#password').fill('admin123');const logging=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/login')&&r.request().method()==='POST');await page.locator('#login-button').click();const logged=await logging;assert.equal(logged.status(),200);const login=await logged.json();
   assert.equal((await control('forward-extended-setup')).registered,true);await control('forward-start');
   await page.getByRole('region',{name:'采集区域'}).waitFor({timeout:60000});const region=page.getByRole('region',{name:'采集区域'});
   const sourcePort=offline?await port():info.devicePort;
-  await region.getByLabel(/装置 IP 地址/).fill('127.0.0.1');await region.getByText('连接高级设置').click();await region.getByLabel(/端口/).fill(String(sourcePort));await region.getByLabel(/公共地址/).fill('1');
+  await region.getByRole('textbox',{name:'采集通道装置 IP 地址'}).fill('127.0.0.1');await region.getByText('连接高级设置').click();await region.getByRole('spinbutton',{name:'采集通道端口'}).fill(String(sourcePort));await region.getByRole('spinbutton',{name:'采集通道公共地址'}).fill('1');
   let csv='sourcePointId,name,type,ioa,typeId,unit\n';for(let i=1;i<=10000;i++)csv+=`source-${i},point-${String(i).padStart(5,'0')},single_point,${i},1,\n`;
   await region.getByLabel('装置 1 的点表').setInputFiles(plantC?workbook:{name:'points.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
   let outputPort;
@@ -36,7 +37,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const responses=[];page.on('response',async r=>{if(!/draft-artifacts|publication-batches|publication-tasks|activation-tasks|engineering\/generate/.test(r.url()))return;try{responses.push({url:r.url(),status:r.status(),body:await r.json()});}catch{}});
   const began=Date.now();await page.getByRole('button',{name:'发布',exact:true}).first().click();
   await until(async()=>{if(legacy?responses.some(r=>r.status===200&&r.body?.status==='completed'&&/publication-tasks/.test(r.url)):responses.some(r=>r.body?.status==='ready'&&r.body?.runtimeReady===true&&/publication-batches/.test(r.url)))return true;const msg=await page.locator('[role=alert]').allTextContents();if(msg.some(x=>/未启用|失败|无效|超过快捷生成|需要核对/.test(x)))throw Error(msg.join('\n'));return false;},'one-source publication ready',300000);
-  await page.waitForURL('**/ops',{timeout:30000});
+  if(central)await page.getByRole('button',{name:'查看实时数据'}).click();else await page.waitForURL('**/ops',{timeout:30000});
   evidence.readyMs=Date.now()-began;
   const headers={'Origin':origin,'X-CSRF-Token':login.csrfToken};async function get(route){
     for(let attempt=0;attempt<120;++attempt){const r=await context.request.get(origin+route,{headers});const body=await r.json();
@@ -61,13 +62,14 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     await new Promise(r=>sourceProxy.listen(sourcePort,'127.0.0.1',r));
   }
   const catalog=await get('/api/v1/runtime/catalog/points?'+new URLSearchParams({projectId:'default-project',purpose:'realtime',q:plantC?'PLANT_C_AI_05000':'point-10000',limit:'100'}));assert.equal(catalog.points.length,1);const pointId=catalog.points[0].pointId;
+  if(plantC){const status=await get('/api/v1/runtime/catalog/points?'+new URLSearchParams({projectId:'default-project',purpose:'realtime',q:'PLANT_C_DI_05000',limit:'100'}));assert.equal(status.points.length,1);const route='/api/v1/realtime/points/latest?'+new URLSearchParams({projectId:'default-project',nodeId:'loop-node',pointId:status.points[0].pointId});evidence.statusInitial=await until(async()=>{const result=await get(route);return result.point?.value?.value===true?result:false;},'status tail initial value',120000);}
   const initialValue=plantC?500:true,changedValue=plantC?501.25:false,changedIoa=plantC?21384:10000;
   const latest='/api/v1/realtime/points/latest?'+new URLSearchParams({projectId:'default-project',nodeId:'loop-node',pointId});evidence.initial=await until(async()=>{const r=await get(latest);return r.point?.value?.value===initialValue?r:false;},'tail initial value',120000);
   if(!output){
     const channels=await get('/api/v1/runtime/catalog/channels?'+new URLSearchParams({projectId:'default-project',purpose:'realtime',limit:'100'}));
     assert.equal(channels.channels.length,1);const channel=channels.channels[0];
     evidence.acquisitionObservation=await until(async()=>{const result=await get('/api/v1/forwarding/runtime?'+new URLSearchParams({projectId:'default-project'}));evidence.lastRuntimeObservation=result;const node=result.nodes.find(n=>n.nodeId===channel.nodeId);const row=node?.observation?.runtimeStatistics?.find(r=>r.channelId===channel.channelId);return node?.observation?.status==='current'&&row?.state==='running'?{nodeId:node.nodeId,status:node.observation.status,state:row.state}:false;},'acquisition runtime without forwarding',30000);
-    await page.getByRole('button',{name:/采集通道.*运行中/}).waitFor({timeout:30000});
+    if(!central)await page.getByRole('button',{name:/采集通道.*运行中/}).waitFor({timeout:30000});
   }
   const receiverStatus=()=>{try{return JSON.parse(fs.readFileSync(path.join(receiverDir,'status.json'),'utf8'));}catch{return null;}};
   if(output){receiverDir=path.join(directory,'receiver');fs.mkdirSync(receiverDir,{recursive:true});
@@ -87,7 +89,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     evidence.restartedValue=await until(async()=>{const r=await get(latest);return r.point?.value?.value===changedValue?r:false;},'tail value after both service restarts',180000);
     if(output)evidence.outputRestart=await until(()=>{const s=receiverStatus();return s?.connected&&Number(s.connections)>=2&&s.capacityProfile.lastGiUnique===10000&&s.capacityProfile.changed===1?s:false;},'IEC104 output full GI after restart',180000);
   }
-  evidence.responses=responses;evidence.pageErrors=pageErrors;evidence.mode=legacy?'legacy':'partitioned';evidence.workbook=plantC?'PLANT_C':'synthetic';assert.deepEqual(pageErrors,[]);evidence.complete=true;save();await page.screenshot({path:path.join(directory,'publication.png'),fullPage:true});console.log('PASS one-click publication, single 10000-point source and live tail update',evidence.mode,evidence.workbook,evidence.readyMs);
+  evidence.responses=responses;evidence.pageErrors=pageErrors;evidence.mode=legacy?'legacy':'partitioned';evidence.business=central?'central':'forward';evidence.workbook=plantC?'PLANT_C':'synthetic';assert.deepEqual(pageErrors,[]);evidence.complete=true;save();await page.screenshot({path:path.join(directory,'publication.png'),fullPage:true});console.log('PASS one-click publication, single 10000-point source and live tail update',evidence.business,evidence.mode,evidence.workbook,evidence.readyMs);
  }catch(e){evidence.failure=String(e.stack);if(page)evidence.pageText=await page.locator('body').innerText().catch(()=> '');save();if(page)await page.screenshot({path:path.join(directory,'failure.png'),fullPage:true}).catch(()=>{});console.error(errors);throw e;}
  finally{if(info)for(const k of ['scadaLog','forwardLog'])if(info[k]&&fs.existsSync(info[k]))fs.copyFileSync(info[k],path.join(directory,k+'.log'));if(receiver&&receiver.exitCode===null){receiver.kill('SIGTERM');await Promise.race([new Promise(r=>receiver.once('exit',r)),delay(5000)]);}await browser?.close();if(info)await control('quit').catch(()=>{});if(fixture&&fixture.exitCode===null&&fixture.signalCode===null){await Promise.race([new Promise(r=>fixture.once('exit',r)),delay(30000)]);if(fixture.exitCode===null&&fixture.signalCode===null)fixture.kill('SIGTERM');}for(const s of sockets)s.destroy();if(sourceProxy)await new Promise(r=>sourceProxy.close(r));await new Promise(r=>proxy.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

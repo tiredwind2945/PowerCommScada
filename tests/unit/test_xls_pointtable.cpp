@@ -35,6 +35,13 @@ class XlsPointTableTest:public QObject {
  Q_OBJECT
 private slots:
  void continuationAndRows(){auto b=fixture();auto i=XlsPointTable::inspect(b);QVERIFY2(i.valid,qPrintable(i.message));QCOMPARE(i.sheets.size(),1);QVector<PointTableImport::Record> rows;auto e=XlsPointTable::readRecords(b,"Sheet",1,[&](const auto &r){rows.append(r);return true;});QVERIFY2(e.code.isEmpty(),qPrintable(e.message));QCOMPARE(rows.size(),2);QCOMPARE(rows[0].cells[0],QString("Name"));QCOMPARE(rows[1].cells[0],QString("ABCDE"));auto v=XlsPointTable::inspect(b,"Sheet",2);QVERIFY(v.valid);QCOMPARE(v.headers[0].toObject()["name"].toString(),QString("ABCDE"));}
+ void optionalRecordScanBudgetIsEnforced(){const auto b=fixture();auto consume=[](const auto &){return true;};
+  QVERIFY(!XlsPointTable::readRecords(b,"Sheet",1,consume,{},1).code.isEmpty());
+  QVERIFY(XlsPointTable::readRecords(b,"Sheet",1,consume,{},2).code.isEmpty());
+  QVERIFY(!XlsPointTable::inspect(b,"Sheet",1,{},1).valid);
+  QVERIFY(XlsPointTable::inspect(b,"Sheet",1,{},2).valid);
+  QVERIFY(!XlsPointTable::readRecords(b,"Sheet",1,consume,{},11001).code.isEmpty());
+ }
  void rejectBroken(){auto b=fixture();b.chop(1);QVERIFY(!XlsPointTable::inspect(b).valid);b=fixture();put32(b,512*10+4,1);QVERIFY(!XlsPointTable::inspect(b).valid);b=fixture();put32(b,512*10+4,99);QVERIFY(!XlsPointTable::inspect(b).valid);QVERIFY(!XlsPointTable::inspect(fixture(4)).valid);QVERIFY(!XlsPointTable::inspect(QByteArray(2*1024*1024+1,'a')).valid);}
  void cellsAreChecked(){for(int v:{1,3,5}){auto e=XlsPointTable::readRecords(fixture(v),"Sheet",1,[](const auto&){return true;});QVERIFY2(!e.code.isEmpty(),qPrintable(QString::number(v)));}bool formula=false;auto e=XlsPointTable::readRecords(fixture(2),"Sheet",1,[&](const auto&r){if(r.row==3)formula=!r.errors.isEmpty();return true;});QVERIFY(e.code.isEmpty());QVERIFY(formula);}
  void outsideHeaderWhitespaceIsEmpty(){for(int variant:{6,7}){bool columnError=false;const auto e=XlsPointTable::readRecords(fixture(variant),"Sheet",1,[&](const auto&r){for(const auto &v:r.errors)if(v.toObject()["code"]=="ROW_COLUMN_COUNT")columnError=true;return true;});QVERIFY2(e.code.isEmpty(),qPrintable(e.message));QCOMPARE(columnError,variant==7);}}

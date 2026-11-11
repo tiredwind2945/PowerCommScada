@@ -44,7 +44,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       if(r.channelId!==channelId||r.fileId!==file.fileId||r.sha256!==file.sha256||typeof r.valid!=='boolean'||r.generationEligible!==false
         ||!Number.isSafeInteger(r.issueCount)||r.issueCount<0||!Array.isArray(r.issues)||r.issues.length>20||r.issues.length>r.issueCount
         ||r.valid!==(r.issueCount===0)||(r.issueCount>0&&!r.issues.length)||!Array.isArray(r.files)||r.files.some(item=>!item||item.fileId!==file.fileId||item.channelId!==channelId)
-        ||r.issues.some(issue=>!issue||typeof issue.message!=='string'||typeof issue.code!=='string'||!Number.isInteger(issue.row)||issue.row<0))throw new ScadaApiError(502,'点表检查结果无法核验，请重新选择文件。');
+        ||(r.warnings!==undefined&&(!Array.isArray(r.warnings)||r.warnings.some(warning=>!warning||typeof warning.code!=='string'||typeof warning.message!=='string')))||r.issues.some(issue=>!issue||typeof issue.message!=='string'||typeof issue.code!=='string'||!Number.isInteger(issue.row)||issue.row<0))throw new ScadaApiError(502,'点表检查结果无法核验，请重新选择文件。');
       return r;
     },
     publicationCapability: async (revisionId,nodeId,expectedRevisionRowVersion) => {

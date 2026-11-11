@@ -48,7 +48,7 @@ const sourceRange = (values, layers) => {
 };
 
 /** Generates a new, unsaved SCADA scene. CAD is only a local layout reference. */
-export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
+export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose, allowCad = true}) {
   const [layout, setLayout] = useState(() => createDefaultLayout25d('environment'));
   const [preset, setPreset] = useState('environment'), [source, setSource] = useState('preset');
   const [screenId, setScreenId] = useState(() => `layout-25d-${Date.now().toString(36)}`);
@@ -135,6 +135,7 @@ export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
     const type = file.name.toLowerCase();
     const dwg=type.endsWith('.dwg');
     const json = type.endsWith('.json');
+    if (!allowCad && !json) {setReadError('请选择布局 JSON 文件。');return;}
     if (!json && !dwg && !type.endsWith('.dxf')) {setReadError('请选择 ASCII DXF、DWG 或布局 JSON 文件。');return;}
     if(dwg&&file.size>2*1024*1024){setReadError('DWG 原件不能超过 2 MiB，请先裁剪图纸。');return;}
     if (file.size > (json ? MAX_JSON_BYTES : MAX_DXF_BYTES)) {
@@ -260,7 +261,7 @@ export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
     Math.abs(drag.start[0]-drag.end[0]),Math.abs(drag.start[1]-drag.end[1])).map(mapping.toSvg).map(point => point.join(',')).join(' ') : '';
 
   return <div className="sc-layout25d-modal"><EditorDialog title="生成 2.5D 区域监控图"
-    description="选择内置布局，或用 CAD 平面标注房间；生成后继续编辑和绑定逻辑点。"
+    description={allowCad?'选择内置布局，或用 CAD 平面标注房间；生成后继续编辑和绑定逻辑点。':'选择内置布局或导入布局文件；生成后继续编辑和绑定逻辑点。'}
     onClose={close} onSubmit={generate} action="生成可编辑画面" disabled={busy || !preview.scene || source === 'cad' && !planReady}>
     <div className="sc-layout25d-identity">
       <label>新画面 ID<input aria-label="2.5D 新画面 ID" required maxLength={64} value={screenId} onChange={event => setScreenId(event.target.value)} /></label>
@@ -270,10 +271,10 @@ export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
     </div>
     <div className="sc-layout25d-sources">{presets.map(item => <button type="button" key={item.id} aria-pressed={source === 'preset' && preset === item.id}
       onClick={() => choosePreset(item.id)}><strong>{item.label}</strong><span>{item.detail}</span></button>)}
-      <label className="sc-layout25d-file">导入 CAD / 布局<input aria-label="导入 ASCII DXF、DWG 或布局 JSON" type="file" accept=".dxf,.dwg,.json" onChange={importFile} />
-        <span>DXF ≤ 80 MiB · DWG ≤ 2 MiB · JSON ≤ 256 KiB</span></label>
+      <label className="sc-layout25d-file">{allowCad?'导入 CAD / 布局':'导入布局'}<input aria-label={allowCad?'导入 ASCII DXF、DWG 或布局 JSON':'导入布局 JSON'} type="file" accept={allowCad?'.dxf,.dwg,.json':'.json'} onChange={importFile} />
+        <span>{allowCad?'DXF ≤ 80 MiB · DWG ≤ 2 MiB · JSON ≤ 256 KiB':'JSON ≤ 256 KiB'}</span></label>
     </div>
-    <p className="sc-layout25d-note">支持 DXF 文本、DWG 和布局 JSON。DWG 会发送至当前 SCADA 服务器转换，需要工程导入权限和已启用的转换器；DXF / JSON 在本机处理。CAD 线条与文字供布局参考；房间、设备和名称需核对，墙高为示意。</p>
+    <p className="sc-layout25d-note">{allowCad?'支持 DXF 文本、DWG 和布局 JSON。DWG 会发送至当前 SCADA 服务器转换，需要工程导入权限和已启用的转换器；DXF / JSON 在本机处理。CAD 线条与文字供布局参考；房间、设备和名称需核对，墙高为示意。':'布局 JSON 在本机处理；房间、设备和名称需核对，墙高为示意。'}</p>
     {busy && <div className="sc-layout25d-reading" role="status"><span>正在本机读取布局文件…</span><button type="button" onClick={() => {generation.current++;stopWorker();setBusy(false);setReadError('读取已取消，可重新选择文件。');}}>停止读取</button></div>}
     {readError && <p className="sc-error" role="alert">{readError}</p>}
     <div className="sc-layout25d-workbench">
@@ -297,7 +298,7 @@ export function Layout25dDialog({projectId, csrfToken, onGenerate, onClose}) {
         <div className="sc-layout25d-section-title"><h3>房间 <span>{layout.rooms.length} / 24</span></h3>
           <button type="button" disabled={busy || layout.rooms.length >= 24 || source === 'cad' && !planReady} onClick={addRoom}>添加房间</button></div>
         <p className="sc-field-hint">填写平面左下角 X / Y、宽度和深度。选中房间后新增设备会放在该房间内。</p>
-        {!layout.rooms.length && <p className="sc-layout25d-empty">在 CAD 底图上拖出房间矩形，或点击“添加房间”后填写坐标，至少标注一个房间。</p>}
+        {!layout.rooms.length && <p className="sc-layout25d-empty">{allowCad?'在 CAD 底图上拖出房间矩形，或点击“添加房间”后填写坐标，至少标注一个房间。':'点击“添加房间”后填写坐标，至少标注一个房间。'}</p>}
         <div className="sc-layout25d-room-list">{layout.rooms.map(room => {
           const box = roomRect(room);
           return <section key={room.id} className={`sc-layout25d-room ${selectedRoom === room.id ? 'is-selected' : ''}`}>

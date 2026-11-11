@@ -4,7 +4,7 @@ import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,activeForwa
 export function draftFromAuxiliarySetup(summary,projectName=''){
  const draft=newAuxiliaryProject();draft.name=projectName;draft.stationName=summary?.auxiliaryDraft?.stationName||'';draft.acquisitionMode=summary?.auxiliaryDraft?.acquisitionMode||'collect';
  if(!summary?.auxiliaryDraft)return draft;
- const metadata=f=>({id:f.fileId,name:f.name,format:f.format,size:f.size,needsReselect:false,sheetName:f.sheetName||'',headerRow:f.headerRow||1,mapping:{...(f.mapping||{})}});
+ const metadata=f=>({id:f.fileId,name:f.name,format:f.format,size:f.size,needsReselect:false,sheetName:f.sheetName||'',headerRow:f.headerRow||1,autoRecognize:f.autoRecognize??true,mapping:{...(f.mapping||{})}});
  draft.sources=summary.sources.map((s,i)=>{const source=newAcquisitionSource(i+1),c=source.connections[s.protocolId];source.id=s.channelId;source.name=s.name;source.protocolId=s.protocolId;source.nodeId=s.nodeId;Object.assign(source,{matchKey:s.importHints?.matchKey||'',addressingNote:s.importHints?.addressingNote||'',encodingNote:s.importHints?.encodingNote||''});
   if(c){Object.assign(c,{host:s.remoteAddress,port:s.port?String(s.port):c.port});if(s.protocolId==='iec104')Object.assign(c,{commonAddress:s.commonAddress?String(s.commonAddress):'',timeZone:s.stationTimeZone});
    if(s.protocolId==='modbus-tcp')Object.assign(c,{unitId:s.protocolOptions?.unitId||'',byteOrder:s.protocolOptions?.byteOrder||''});
@@ -25,9 +25,9 @@ export async function prepareAuxiliaryInput({projectId,draft,rawFiles,summary,id
   if(drawing&&meta.format==='pdf')pdfBytes+=meta.size;else otherBytes+=meta.size;
   if(pdfBytes>128*1024*1024||otherBytes>8*1024*1024)throw Error('全部 PDF 合计限 128 MiB，其他原件合计限 8 MiB。');
   const raw=rawFiles.get(meta.id);
-  if(raw){const parsed=await readFile(raw,drawing,meta.id);const saved=existing.get(meta.id);const base=saved?.sha256===parsed.sha256?{...saved}:{...parsed,fileId:meta.id};return drawing?base:{...base,sheetName:meta.sheetName||'',headerRow:meta.headerRow||1,mapping:{...(meta.mapping||{})}};}
+  if(raw){const parsed=await readFile(raw,drawing,meta.id);const saved=existing.get(meta.id);const base=saved?.sha256===parsed.sha256?{...saved}:{...parsed,fileId:meta.id};return drawing?base:{...base,sheetName:meta.sheetName||'',headerRow:meta.headerRow||1,autoRecognize:meta.autoRecognize??true,mapping:{...(meta.mapping||{})}};}
   const saved=existing.get(meta.id);if(!saved||saved.name!==meta.name||saved.format!==meta.format||saved.size!==meta.size||meta.needsReselect)throw Error(`请重新选择 ${meta.name}。`);
-  return drawing?{...saved}:{...saved,sheetName:meta.sheetName||'',headerRow:meta.headerRow||1,mapping:{...(meta.mapping||{})}};
+  return drawing?{...saved}:{...saved,sheetName:meta.sheetName||'',headerRow:meta.headerRow||1,autoRecognize:meta.autoRecognize??true,mapping:{...(meta.mapping||{})}};
  }
  for(const source of draft.sources){
   if(!source.protocolId)throw Error('请先明确每个来源的采集协议。');

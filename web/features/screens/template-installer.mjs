@@ -19,7 +19,7 @@ export class ScreenTemplateInstallError extends Error {
   }
 }
 
-function preflight(pack, page, client) {
+export function preflightScreenTemplatePack(pack, page, client) {
   if (!page || page.schemaVersion !== 1 || !validId(page.projectId) || !validId(page.revisionId)
     || !validVersion(page.revisionRowVersion) || !Array.isArray(page.screens)
     || page.screens.some(screen => !validId(screen?.screenId) || !validVersion(screen.rowVersion)))
@@ -69,7 +69,7 @@ function abortIfRequested(signal) {
 export async function installScreenTemplatePack({pack, page, client, signal, onProgress, onSaved, saveAtomic}) {
   let input, currentPage;
   try {
-    preflight(pack, page, client);
+    preflightScreenTemplatePack(pack, page, client);
     input = clone(pack);
     currentPage = clone(page);
   } catch (cause) {

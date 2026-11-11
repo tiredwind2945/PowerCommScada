@@ -40,3 +40,13 @@ test('旧非104来源和隐藏的转发目标阻止快捷写入，原数据保�
   const original=structuredClone(summary);await assert.rejects(prepareAuxiliaryInput({...base,summary}),/非 IEC104 采集或转发配置/);assert.deepEqual(summary,original);
  }
 });
+
+test('辅控新点表自动识别多工作表并随草稿往返，显式设置保持',async()=>{
+ const d=draft(),source=d.sources[0];source.files=[{id:'f',name:'points.xlsx',format:'xlsx',size:10,needsReselect:false}];
+ const saved={fileId:'f',name:'points.xlsx',format:'xlsx',size:10,sha256:'a'.repeat(64),sheetName:'',headerRow:1,mapping:{},defaults:{}};
+ const input=await prepareAuxiliaryInput({projectId:'p',draft:d,rawFiles:new Map(),summary:{sources:[{files:[saved]}],drawings:[]},identitySeed:'seed'});
+ assert.equal(input.sources[0].files[0].autoRecognize,true);
+ const restored=draftFromAuxiliarySetup({...input,auxiliaryDraft:{...input.auxiliaryDraft,forwardingTargets:[]}});assert.equal(restored.sources[0].files[0].autoRecognize,true);
+ restored.sources[0].files[0].autoRecognize=false;restored.sources[0].files[0].sheetName='遥信';
+ const explicit=await prepareAuxiliaryInput({projectId:'p',draft:restored,rawFiles:new Map(),summary:input,identitySeed:'seed'});assert.equal(explicit.sources[0].files[0].autoRecognize,false);assert.equal(explicit.sources[0].files[0].sheetName,'遥信');
+});

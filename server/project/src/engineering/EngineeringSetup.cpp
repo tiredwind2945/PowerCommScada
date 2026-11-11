@@ -177,7 +177,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
             ||generated.value("templateVersion").toString()!=QLatin1String(EngineeringTemplateVersion))
             return fail(QStringLiteral("生成来源或模板版本无效"),error);
         for (const auto &key:{"channels","points","equipment","screens","origins","screenKeys"})
-            if(!generated.value(key).isObject()||generated.value(key).toObject().size()>MaximumEngineeringRows)
+            if(!generated.value(key).isObject()||generated.value(key).toObject().size()>engineeringQuickRowLimit(o.value("scheme").toString()))
                 return fail(QStringLiteral("生成来源对象无效或超出预算"),error);
         if(generated.contains("pointStorage")) {
             const auto storage=generated["pointStorage"].toObject();

@@ -6,7 +6,7 @@
             <button id="ops-tab-screen" type="button" role="tab" aria-selected="false" aria-controls="ops-screen-pane">监控画面</button>
             <button id="ops-tab-realtime" type="button" role="tab" aria-selected="true" aria-controls="ops-data-pane">实时数据</button>
             <button id="ops-tab-history" type="button" role="tab" aria-selected="false" aria-controls="ops-data-pane">历史查询</button>
-            <button id="ops-tab-alarms" type="button" role="tab" aria-selected="false" aria-controls="ops-alarm-tools">告警</button>
+            <button id="ops-tab-alarms" type="button" role="tab" aria-selected="false" aria-controls="ops-alarm-tools">告警<span id="ops-alarm-reminder-status"></span></button>
             <button id="ops-tab-control" type="button" role="tab" aria-selected="false" aria-controls="ops-control-pane">控制与操作</button>
             <button id="ops-tab-equipment" type="button" role="tab" aria-selected="false" aria-controls="ops-equipment-pane">设备</button>
             <button id="ops-tab-reports" type="button" role="tab" aria-selected="false" aria-controls="ops-reports-pane" hidden>报表</button>
@@ -16,7 +16,7 @@
           <div id="ops-control-pane" role="tabpanel" aria-labelledby="ops-tab-control" hidden><div id="control-runtime-root"></div></div>
           <div id="ops-equipment-pane" role="tabpanel" aria-labelledby="ops-tab-equipment" hidden><div id="equipment-runtime-root"></div></div>
           <div id="ops-data-pane" role="tabpanel" aria-labelledby="ops-tab-realtime"><div id="data-browser-root"></div></div>
-          <details id="ops-alarm-tools" class="sc-ops-tools" hidden><summary>告警列表与确认</summary><div id="alarm-runtime-root"></div></details>
+          <details id="ops-alarm-tools" class="sc-ops-tools" hidden><summary>告警列表与确认</summary><div id="ops-alarm-reminder-settings"></div><div id="alarm-runtime-root"></div></details>
           <details id="ops-point-tools" class="sc-ops-tools"><summary>高级单点核对（按 ID）</summary>
           <p>按工程、节点和逻辑点 ID 监视一个点。状态由服务端逐次授权；断线或发布切换后，旧值会标记为待同步。</p>
           <form id="ops-point-form" class="ops-controls">

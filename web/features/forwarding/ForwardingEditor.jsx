@@ -17,6 +17,9 @@ import {SimpleForwarding} from './SimpleForwarding.jsx';
 import {ForwardPointSelection} from './ForwardPointSelection.jsx';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 export function ForwardingEditor({context}) {
+  const sharedForwarding = context.business === 'forward' || context.business === 'central';
+  const [detailed, setDetailed] = useState(false);
+  const simpleMode = sharedForwarding && !detailed;
   const [page, setPage] = useState(null), [configuration, setConfiguration] = useState(null), [baseline, setBaseline] = useState('');
   const [selectedId, setSelectedId] = useState(''), [step, setStep] = useState(0), [newProtocol, setNewProtocol] = useState('iec104Server'), [selectionView, setSelectionView] = useState(false);
   const sourceAttempt = useRef(''), newDestinationIds = useRef(new Set());
@@ -42,7 +45,7 @@ export function ForwardingEditor({context}) {
   latestFailure.current = failure;
 
   useEffect(() => {
-    if (context.business !== 'forward') return;
+    if (!sharedForwarding) return;
     const request = proceed => {
       if (!leaveState.current.canPrompt) return false;
       setLeaveAction(current => current || {proceed});
@@ -103,7 +106,7 @@ export function ForwardingEditor({context}) {
   }, [dirty, unknown, rcdPending, accessBlocked]);
 
   useEffect(() => {
-    if (context.business !== 'forward' || !context.visible || !page || busy || sourceReady || conflict || unknown || rcdPending || accessBlocked) return;
+    if (!sharedForwarding || !context.visible || !page || busy || sourceReady || conflict || unknown || rcdPending || accessBlocked) return;
     const key = `${page.revisionId}:${page.revisionRowVersion}`;
     if (sourceAttempt.current === key) return;
     sourceAttempt.current = key;
@@ -133,7 +136,7 @@ export function ForwardingEditor({context}) {
     if(accessBlocked){setMessage('当前无法核验编辑授权，暂存内容不能恢复；可明确放弃后重新读取。');return;}
     if(rcdPending){setMessage('请先加入或放弃尚未完成的 RCD 选择。');return;}
     const n = begin();
-    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage(context.business === 'forward' ? '' : '工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
+    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage(sharedForwarding ? '' : '工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
     catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -145,21 +148,21 @@ export function ForwardingEditor({context}) {
   function patchAddress(mapping, key, values) { patchMapping(mapping.mappingId, {[key]: {...mapping[key], ...values}}); }
   function addDestination() {
     if (!editable || !configuration || rcdPending) return;
-    const destination = createDestination(newProtocol, context.business === 'forward' ? (nodes.length === 1 ? nodes[0] : '') : (nodes[0] || ''));
-    if (context.business==='forward' && destination.nodeId) destination.enabled = true;
-    if (context.business==='forward' && newProtocol==='udpSender') {
+    const destination = createDestination(newProtocol, simpleMode ? (nodes.length === 1 ? nodes[0] : '') : (nodes[0] || ''));
+    if (simpleMode && destination.nodeId) destination.enabled = true;
+    if (simpleMode && newProtocol==='udpSender') {
       Object.assign(destination.udpSender,{remotePort:9300,localAddress:'0.0.0.0',payloadProfileId:'ev8000.point.v1',stationId:0,timestampZone:'Asia/Shanghai',missingSourceTime:'sendTime',ackMode:'none'});
       destination.qualityLossPolicy='allowWithDiagnostic';
       destination.sendPolicy.mode='everyUpdate';
     }
-    if (context.business === 'forward' && !destination.nodeId) newDestinationIds.current.add(destination.destinationId);
+    if (simpleMode && !destination.nodeId) newDestinationIds.current.add(destination.destinationId);
     update(next => ({...next, destinations: [...next.destinations, destination]})); setSelectedId(destination.destinationId); setStep(0); setMappingPage(0);
-    setMessage(context.business==='forward' ? '' : '新目标默认停用并使用回环地址。确认执行节点、现场网络及输出地址后再启用草稿目标。');
+    setMessage(simpleMode ? '' : '新目标默认停用并使用回环地址。确认执行节点、现场网络及输出地址后再启用草稿目标。');
   }
   function addPoint(point) {
     if (!selected || !sourceReady || !sourceEligibility(point, selected.nodeId).eligible || !selected.nodeId) return;
     if (mappings.some(item => item.sourcePointId === point.id)) { setMessage('这个源点已映射到当前目标。'); return; }
-    if (context.business === 'forward') {
+    if (simpleMode) {
       try { const next = addSelectedPoints(configuration, selectedId, [point]); setConfiguration(next); setMappingPage(Math.floor(mappings.length / 32)); setMessage('已加入此采集点；请核对输出地址。'); }
       catch (error) { setMessage(error.message); }
       return;
@@ -222,7 +225,7 @@ export function ForwardingEditor({context}) {
     if (direction === 'first') setSourceIndexSeed(null);
     const n = begin();
     try {
-      const body = await client.sources({...search, afterPointId, ...(context.business === 'forward' ? {limit:SOURCE_PAGE_SIZE} : {})}, controller.current.signal);
+      const body = await client.sources({...search, afterPointId, ...(sharedForwarding ? {limit:SOURCE_PAGE_SIZE} : {})}, controller.current.signal);
       if (n !== serial.current) return;
       if (body.revisionRowVersion !== page.revisionRowVersion || direction !== 'first' && sourceVersion !== page.revisionRowVersion) {
         setPoints([]); setKnownPoints([]); setSourceNodes([]); setSourceVersion(''); setConflict(true); setMessage('采集草稿已变化。本地转发输入已保留，请读取最新完整配置后重新编辑。'); return;
@@ -232,8 +235,8 @@ export function ForwardingEditor({context}) {
       setKnownPoints(previous => [...new Map([...previous.filter(point => referenced.has(point.id)), ...body.points].map(point => [point.id, point])).values()]);
       setSourceTrail(previous => direction === 'first' ? [] : direction === 'next' ? [...previous, sourceAfter] : direction === 'jump' ? sourceIndex.cursors.slice(0, jumpPage - 1) : previous.slice(0, -1)); setSourceAfter(afterPointId);
       setSourceNodes(body.nodes); setSourceQuery(search); setSourceVersion(page.revisionRowVersion);
-      if (direction === 'first' && context.business === 'forward') setSourceIndexSeed({firstPage:body, query:search, revisionRowVersion:page.revisionRowVersion});
-      setMessage(context.business === 'forward' ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
+      if (direction === 'first' && sharedForwarding) setSourceIndexSeed({firstPage:body, query:search, revisionRowVersion:page.revisionRowVersion});
+      setMessage(sharedForwarding ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
     } catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -289,7 +292,7 @@ export function ForwardingEditor({context}) {
   const pageChannels = [...new Set(points.flatMap(point=>(point.inputs||[]).filter(input=>input.enabled).map(input=>input.channelId)))];
   const filteredPoints = points.filter(point=>(!pointTypeFilter||point.type===pointTypeFilter)&&(!sourceChannelFilter||point.inputs?.some(input=>input.enabled&&input.channelId===sourceChannelFilter)));
   const pointNames = new Map(knownPoints.map(point=>[point.id, point.name]));
-  const conflictDetails = context.business==='forward' && configuration ? describeIoaConflicts(configuration,pointNames) : [];
+  const conflictDetails = sharedForwarding && configuration ? describeIoaConflicts(configuration,pointNames) : [];
   const filteredMappings = mappings.filter(mapping=>{
     const search=mappingSearch.trim().toLocaleLowerCase();
     return !search || [mapping.sourcePointId, pointNames.get(mapping.sourcePointId), mapping.iec104Address?.ioa, mapping.udpAddress?.monitorIndex, mapping.udpAddress?.key].some(value=>String(value??'').toLocaleLowerCase().includes(search));
@@ -297,7 +300,7 @@ export function ForwardingEditor({context}) {
   const runtimeTarget=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:configuration?.destinations||[]}):null;
   const leaveDialog = leaveAction && <Dialog title="有未保存的修改" busy={busy} onClose={() => setLeaveAction(null)} footer={<><button type="button" className="eg-button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={discardAndLeave}>不保存，离开</button><button type="button" className="eg-button eg-button-primary" disabled={!editable || !!errors.length || rcdPending || accessBlocked} onClick={() => void saveAndLeave()}>保存并离开</button></>}><p>离开前是否保存当前转发配置？</p>{errors.length > 0 && <p>请先修正页面上的配置错误，再保存。</p>}</Dialog>;
 
-  if (context.business === 'forward' && selectionView && selected && configuration) return <section className="sf-page sf-selection-page" aria-label="选择转发点">
+  if (sharedForwarding && !detailed && selectionView && selected && configuration) return <section className="sf-page sf-selection-page" aria-label="选择转发点">
     {leaveDialog}
     {message && !['采集点已读取，可以配置转发目标。', '请填写目标地址并选择需要转发的点。'].includes(message) && <p role="status" className={conflict || unknown ? 'sf-message sf-error' : 'sf-message'}>{message}</p>}
     {errors.length > 0 && <ul className="sf-error" aria-label="转发配置检查问题">{errors.map((error, i) => <li key={`${i}:${error}`}>{error}</li>)}</ul>}
@@ -314,11 +317,11 @@ export function ForwardingEditor({context}) {
       onDone={() => setSelectionView(false)}/>
   </section>;
 
-  if (context.business === 'forward') return <>{leaveDialog}<SimpleForwarding
+  if (sharedForwarding && !detailed) return <>{leaveDialog}<SimpleForwarding
     context={context} page={page} configuration={configuration} selected={selected} selectedId={selectedId}
     mappings={mappings} nodes={nodes} sourceReady={sourceReady} newProtocol={newProtocol} editable={editable}
     busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
-    dirty={dirty} errors={[...errors, ...conflictDetails]} message={message} runtimeTarget={runtimeTarget}
+    dirty={dirty} errors={[...errors, ...conflictDetails]} message={message} runtimeTarget={runtimeTarget} onAdvanced={context.business === 'central' ? () => setDetailed(true) : undefined}
     onProtocol={setNewProtocol} onAdd={addDestination} onSelect={id => {setSelectedId(id);setMappingPage(0);}}
     onPatch={values => {const firstNode = !!values.nodeId && !selected?.nodeId && newDestinationIds.current.has(selectedId); if (firstNode) newDestinationIds.current.delete(selectedId); patchDestination(firstNode ? {...values, enabled: true} : values);}} onSettings={patchSettings} onAll={() => void addAllCurrentPoints()}
     onRemove={() => {update(next => withIec104Ranges({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)}, (next.iec104Ranges || []).filter(item => item.destinationId !== selectedId))); newDestinationIds.current.delete(selectedId);setSelectedId(configuration.destinations.find(item => item.destinationId !== selectedId)?.destinationId || '');}}
@@ -330,7 +333,8 @@ export function ForwardingEditor({context}) {
   /></>;
 
   return <section className="pc-forwarding-panel" aria-label="中心转发草稿">
-    <header><div><h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2><p>{context.business==='forward'?'选择采集点和输出方式；发布会应用完整工程配置，采集连接可能短暂重连。':'由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。'}</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>
+    {leaveDialog}
+    <header><div>{context.business==='central'&&<button type="button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={() => setDetailed(false)}>返回转发配置</button>}<h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2><p>{context.business==='forward'?'选择采集点和输出方式；发布会应用完整工程配置，采集连接可能短暂重连。':'由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。'}</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>
     <p role="status" className={conflict || unknown ? 'pc-forwarding-error' : ''}>{message}</p>
     {context.business==='forward'&&<p>采集连接与实时数据请在运行监控核验。 <button type="button" disabled={busy||dirty||!!unknown||rcdPending} onClick={context.onReturnRuntime}>查看采集状态</button></p>}
     {context.business==='forward'&&selected&&!selected.enabled&&<p className="pc-forwarding-warning">当前目标处于停用状态；发布后不会发送。完成连接和选点后，请在“目标连接”中启用。</p>}

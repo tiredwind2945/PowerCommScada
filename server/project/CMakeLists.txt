@@ -25,7 +25,7 @@ target_sources(powercommscada_project PRIVATE
     src/engineering/EngineeringPreparation.cpp
     src/engineering/EngineeringVerification.cpp
     src/engineering/EngineeringInspection.cpp
-    src/engineering/EngineeringPointFields.cpp
+    src/engineering/EngineeringPointFields.cpp src/engineering/EngineeringAutomaticPointTable.cpp
     src/engineering/EngineeringInspectionSemantics.cpp
     src/package/EngineeringSetupPackageCodec.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network PowerComm::AppModel)

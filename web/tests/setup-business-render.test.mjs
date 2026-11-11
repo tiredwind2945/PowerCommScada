@@ -52,9 +52,16 @@ test('publication permission denial leaves configuration editing available and o
 });
 test('central setup explains the shared draft workflow without a second business selection',()=>{
  const html=render(ProjectSetup,{context:{business:'central',visible:true,project:{projectId:'p',name:'集控工程',status:'pending_activation'}}});
- assert.match(html,/配置采集、转发和一次接线图/);
- assert.match(html,/各部分使用当前工程的同一草稿/);
- assert.match(html,/画面和转发修改需要先保存/);
+ assert.doesNotMatch(html,/配置采集、转发和一次接线图|配置工程资料/);
+ assert.match(html,/aria-label="采集来源 1"/);
+ assert.match(html,/采集通道采集协议/);
+ assert.match(html,/＋ 添加采集通道/);
+ assert.doesNotMatch(html,/大批量点表检查与候选提交|ps-central-batch|分批检查/);
+ assert.doesNotMatch(html,/CAD|DXF|DWG|ps-cad|ps-central-drawings/);
+ assert.match(html,/站点、设备与点表映射（可选）/);
+ assert.doesNotMatch(html,/通道参数与点表映射|<label>通道名称<input|<label>采集协议<select><option/);
+ assert.match(html,/保存草稿/);
+ assert.match(html,/>发布<\/button>/);
  assert.doesNotMatch(html,/选择业务类型|更换业务类型/);
 });
 test('legacy unspecified business retains selection while forward published overview excludes auxiliary modules',()=>{

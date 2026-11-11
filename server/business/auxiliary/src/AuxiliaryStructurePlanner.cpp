@@ -1,5 +1,6 @@
 #include "EngineeringPrivate.h"
 #include "powercommscada/project/PointNameRecognition.h"
+#include "powercommscada/project/EngineeringAutomaticPointTable.h"
 #include "powercomm/pointtable/PointTableImport.h"
 #include "powercomm/pointtable/XlsxPointTable.h"
 #include "powercomm/pointtable/XlsPointTable.h"
@@ -51,12 +52,23 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
   for(const auto &fileValue:source.value("files").toArray()){
    const auto file=fileValue.toObject();const auto fileId=file.value("fileId").toString();const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());QStringList sheets{file.value("sheetName").toString()};QJsonArray sheetNames;
    if(file.value("format")=="xlsx"||file.value("format")=="xls"){
-    const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);if(!inspected.valid){issue(inspected.code,inspected.message,fileId);continue;}sheetNames=inspected.sheets;if(sheets.first().isEmpty()){if(sheetNames.size()==1)sheets[0]=sheetNames.first().toObject().value("name").toString();else {files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheetName",""},{"rowCount",0},{"headers",QJsonArray{}},{"sheets",sheetNames},{"mapping",file.value("mapping")},{"sampleRows",QJsonArray{}}});issue("SHEET_REQUIRED",QStringLiteral("请选择工作表"),fileId);continue;}}
+    const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);if(!inspected.valid){issue(inspected.code,inspected.message,fileId);continue;}sheetNames=inspected.sheets;if(sheets.first().isEmpty()){
+     if(file.value("autoRecognize").toBool()){sheets=engineeringAutomaticSheets(sheetNames,{});}
+     if(sheets.isEmpty()&&sheetNames.size()==1)sheets.append(sheetNames.first().toObject().value("name").toString());
+     else if(sheets.size()==1&&sheets.first().isEmpty()&&sheetNames.size()==1)sheets[0]=sheetNames.first().toObject().value("name").toString();
+     if(sheets.isEmpty()||(sheets.size()==1&&sheets.first().isEmpty())){files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheetName",""},{"rowCount",0},{"headers",QJsonArray{}},{"sheets",sheetNames},{"mapping",file.value("mapping")},{"sampleRows",QJsonArray{}}});issue("SHEET_REQUIRED",QStringLiteral("请选择工作表"),fileId);continue;}
+    }
+    if(file.value("autoRecognize").toBool())for(const auto &v:sheetNames){const auto name=v.toObject().value("name").toString().trimmed();if(name==QStringLiteral("遥控表")||name==QStringLiteral("遥控")||name==QStringLiteral("遥调表")||name==QStringLiteral("遥调"))warnings.append(QJsonObject{{"code","CONTROL_SHEET_SKIPPED"},{"message",QStringLiteral("%1 未自动生成控制点；控制配置需另行核对。").arg(name)}});else if(!sheets.contains(name)&&(name==QStringLiteral("电度表")||name==QStringLiteral("电度")||name==QStringLiteral("累计量表")||name==QStringLiteral("累计量")))warnings.append(QJsonObject{{"code","COUNTER_SHEET_SKIPPED"},{"message",QStringLiteral("%1 未自动生成；电度类型需明确核对。").arg(name)}});else if(file.value("sheetName").toString().isEmpty()&&!sheets.contains(name))warnings.append(QJsonObject{{"code","SHEET_SKIPPED"},{"message",QStringLiteral("工作表 %1 未自动导入，请核对是否需要单独处理。").arg(name)}});}
    }
    for(const auto &sheet:sheets){
-    QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1;bool seenHeader=false;int count=0;
+    int headerRow=file.value("headerRow").toInt();const bool automatic=file.value("autoRecognize").toBool();
+    if(automatic&&file.value("sheetName").toString().isEmpty()&&(file.value("format")=="xlsx"||file.value("format")=="xls")&&engineeringAutomaticSheetType(sheet)){
+     headerRow=engineeringAutomaticHeaderRow(raw,file.value("format").toString(),sheet);
+     if(!headerRow){issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),fileId);continue;}
+    }
+    QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1,ordinalColumn=-1;bool seenHeader=false;int count=0;
     auto consume=[&](const Import::Record &record){
-     if(record.row<file.value("headerRow").toInt())return true;
+     if(record.row<headerRow)return true;
      if(!seenHeader){seenHeader=true;headers=record.cells;
       const auto mapping=file.value("mapping").toObject();if(mapping.contains("name"))nameColumn=mapping.value("name").toInt();
       else {
@@ -67,10 +79,13 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
        if(matches.size()>1){issue("NAME_COLUMN_AMBIGUOUS",QStringLiteral("点名列不唯一"),fileId,record.row);return false;}
        if(matches.size()==1)nameColumn=matches.first();
       }
+      if(automatic)for(int i=0;i<headers.size();++i)if(headers[i].trimmed()==QStringLiteral("序号")){if(ordinalColumn>=0){issue("HEADER_AMBIGUOUS",QStringLiteral("序号列不唯一，请明确核对点表"),fileId,record.row);return false;}ordinalColumn=i;}
       for(int i=0;i<headers.size();++i)if(QSet<QString>{"间隔","回路","间隔名称","回路名称"}.contains(headers[i].trimmed()))contextColumn=i;
       for(int i=0;i<headers.size();++i)if(QRegularExpression("RTU|序号|编号|源点编码",QRegularExpression::CaseInsensitiveOption).match(headers[i]).hasMatch()){numberColumn=i;break;}
       if(nameColumn<0||nameColumn>=headers.size()){issue("NAME_COLUMN_REQUIRED",QStringLiteral("无法识别点名列"),fileId,record.row);return false;}return true;}
-     if(record.cells.join("").trimmed().isEmpty())return true;
+     if(record.cells.join("").trimmed().isEmpty()&&record.errors.isEmpty())return true;
+     if(file.contains("dataEndRow")&&record.row>file.value("dataEndRow").toInt())return true;
+     if(automatic&&ordinalColumn>=0){const auto ordinal=record.cells.value(ordinalColumn).trimmed();if(record.errors.isEmpty()&&(ordinal==QStringLiteral("编制")||ordinal==QStringLiteral("审核")))return true;bool ok=false;const auto n=ordinal.toUInt(&ok);if(!ok||!n||n>1000000||!QRegularExpression("^[0-9]+$").match(ordinal).hasMatch()){issue("AUTO_ORDINAL_INVALID",QStringLiteral("数据行的序号不明确，请核对点表范围"),fileId,record.row);return true;}}
      if(++rowCount>MaximumEngineeringRows){issue("ROW_LIMIT",QStringLiteral("点表总行数超过%1").arg(MaximumEngineeringRows),fileId,record.row);return false;}++count;
      if(!record.errors.isEmpty()){issue("ROW_INVALID",QStringLiteral("点表含无法读取的单元格"),fileId,record.row);return true;}
      if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
@@ -98,8 +113,9 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
      pointSlots.append(QJsonObject{{"slotId",slotId},{"name",name.left(128)},{"allowedPointTypes",semantics(sheet,recognition)},{"unit",unit},{"required",true}});device["slots"]=pointSlots;groups[equipmentId]=device;modules.insert(module);++inputSlotCount;
      row["equipmentId"]=equipmentId;row["slotId"]=slotId;row["module"]=module;row["groupingRule"]=structure["ruleId"];records.append(row);return true;
     };
-    const auto error=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,file.value("headerRow").toInt(),consume):file.value("format")=="xlsx"?powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,file.value("headerRow").toInt(),consume):file.value("format")=="txt"?Import::readTextRecords(raw,file.value("headerRow").toInt(),consume):Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume);
+    const auto error=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,headerRow,consume):file.value("format")=="xlsx"?powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume):file.value("format")=="txt"?Import::readTextRecords(raw,headerRow,consume):Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume);
     if(!error.code.isEmpty())issue(error.code,error.message,fileId,error.row);
+    if(!seenHeader&&error.code.isEmpty())issue("HEADER_MISSING",QStringLiteral("未找到指定表头行"),fileId);
     QJsonArray headerEvidence;for(int i=0;i<headers.size();++i)headerEvidence.append(QJsonObject{{"index",i},{"name",headers[i]}});
     files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheetName",sheet},{"rowCount",count},{"headers",headerEvidence},{"sheets",sheetNames},{"mapping",nameColumn>=0?QJsonObject{{"name",nameColumn}}:QJsonObject{}},{"sampleRows",samples}});
    }

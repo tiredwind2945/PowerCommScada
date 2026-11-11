@@ -246,7 +246,7 @@ public:
             const auto device=deviceById.value(owner);origins[id]=QJsonObject{{"channelId",candidate["channelId"]},{"sourcePointKey",candidate["sourceKey"]},{"fileId",candidate["fileId"]},{"row",candidate["sourceRow"]},{"sourceSheet",candidate["sheetName"]},{"equipmentId",owner},{"equipmentCode",candidate["equipmentCode"]},{"stationId",device["stationId"]},{"stationCode",candidate["stationCode"]}};
         }
         QJsonObject baselineDevices;
-        for(const auto &value:origins){const auto owner=value.toObject()["equipmentId"].toString();auto device=deviceById.value(owner);if(device.isEmpty())reject(DbErrorCode::InvalidData,"来源设备身份缺失","ENGINEERING_COMMIT_BASELINE");device["areaId"]=QString{};device["slots"]=QJsonArray{};device["pointBindings"]=QJsonArray{};device.remove("auxiliaryMonitoring");device.remove("cardTemplate");device.remove("projectTemplate");baselineDevices[owner]=device;}
+        for(const auto &value:origins){const auto origin=value.toObject();if(origin["unassigned"].toBool())reject(DbErrorCode::Conflict,"存在未分配设备的来源点，请先在候选审阅中核对全部相关点的设备归属后再提交","ENGINEERING_COMMIT_UNASSIGNED_SOURCE");const auto owner=origin["equipmentId"].toString();auto device=deviceById.value(owner);if(device.isEmpty())reject(DbErrorCode::InvalidData,"来源设备身份缺失","ENGINEERING_COMMIT_BASELINE");device["areaId"]=QString{};device["slots"]=QJsonArray{};device["pointBindings"]=QJsonArray{};device.remove("auxiliaryMonitoring");device.remove("cardTemplate");device.remove("projectTemplate");baselineDevices[owner]=device;}
         generated["channels"]=baselineChannels;generated["points"]=baselinePoints;generated["origins"]=origins;generated["equipment"]=baselineDevices;
         generated["inputSha256"]=QString::fromLatin1(engineeringDigest(engineeringEditableSetup(setup)));generated["revisionRowVersion"]=QString::number(task.revisionRowVersion+1);setup["generated"]=generated;
         const auto data=QJsonDocument(setup).toJson(QJsonDocument::Compact);QJsonObject checked;equipment::EquipmentDirectory checkedDirectory;
@@ -314,6 +314,9 @@ public:
     void commitPreparedLarge(const EngineeringStagingTask &task,const QHash<QString,QString> &owners,const QJsonObject &structure,const EngineeringWriteContext &c) {
         // Structure, version and provenance metadata share this transaction with
         // all point batches. No partially written draft can become visible.
+        const auto input=QJsonDocument::fromJson(setupRecord(task.projectId,task.revisionId).setupJson).object();
+        for(const auto &value:input["generated"].toObject()["origins"].toObject())if(value.toObject()["unassigned"].toBool())
+            reject(DbErrorCode::Conflict,"当前草稿包含未分配设备的来源点，大批提交暂不支持此类草稿","ENGINEERING_COMMIT_UNASSIGNED_SOURCE");
         commitPrepared(task,{}, {},structure,c);
         auto setup=QJsonDocument::fromJson(setupRecord(task.projectId,task.revisionId).setupJson).object();
         auto generated=setup["generated"].toObject();
@@ -444,9 +447,10 @@ DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringV
         if(QJsonDocument::fromJson(s.setup.setupJson).object()["generated"].toObject().contains("pointStorage"))
             reject(DbErrorCode::Conflict,"逐点来源基线须使用候选审阅流程","ENGINEERING_EXTERNAL_BASELINE_REQUIRES_STAGING");
         s.channels=m_impl->channels(projectId,revisionId);
-        auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT %1").arg(MaximumEngineeringRows + 1),{revisionId.toString()});
+        const auto quickRowLimit=engineeringQuickRowLimit(QJsonDocument::fromJson(s.setup.setupJson).object()["scheme"].toString());
+        auto points=m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics) FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT %1").arg(quickRowLimit + 1),{revisionId.toString()});
         while(points.next())s.points.append(m_impl->point(points,projectId,revisionId));
-        if(s.channels.size()>256||s.points.size()>MaximumEngineeringRows)reject(DbErrorCode::InvalidData,QStringLiteral("当前工程超过自动组态预算，请继续使用详细配置"),QStringLiteral("ENGINEERING_SNAPSHOT_BUDGET"));
+        if(s.channels.size()>256||s.points.size()>quickRowLimit)reject(DbErrorCode::InvalidData,QStringLiteral("当前工程超过自动组态预算，请继续使用详细配置"),QStringLiteral("ENGINEERING_SNAPSHOT_BUDGET"));
         s.directory=m_impl->directory(projectId,revisionId);
         auto scenes=m_impl->query(QStringLiteral("SELECT screen_id,row_version,scene_json FROM project_screen_scenes WHERE revision_id=? ORDER BY screen_id LIMIT 101"),{revisionId.toString()});qsizetype totalSceneBytes=0;
         while(scenes.next()){screens::ScreenSceneRecord r{projectId.toString(),revisionId.toString(),scenes.value(0).toString(),scenes.value(1).toULongLong(),scenes.value(2).toByteArray()};totalSceneBytes+=r.sceneJson.size();

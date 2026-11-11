@@ -179,6 +179,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     clearTimeout(id) {timers.delete(id);}
   };
   const context = vm.createContext({window, URL, URLSearchParams, AbortController, AbortSignal, structuredClone,Event,
+    addEventListener() {}, removeEventListener() {},
     crypto: window.crypto, fetch: fetchImpl, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
     document: {querySelector: element, createElement: tag => new Element(tag), createTextNode: text => String(text)}});
   const session = {csrfToken:"test-csrf", user:{displayName:"工程师", ...(restoredTask?{userId:"engineer-1"}:{})}, availableWorkspaces:[{id:"engineering",name:"工程配置",entryPath:"/engineering"}]};

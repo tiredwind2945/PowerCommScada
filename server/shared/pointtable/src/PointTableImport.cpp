@@ -8,7 +8,7 @@
 
 namespace powercomm::pointtable {
 PointTableImport::ReadError PointTableImport::readTextRecords(const QByteArray &bytes, int headerRow,
-    const std::function<bool(const Record &)> &consume, const Callbacks &callbacks)
+    const std::function<bool(const Record &)> &consume, const Callbacks &callbacks, int maximumRecords)
 {
     if (bytes.isEmpty() || bytes.size() > MaximumBytes || headerRow < 1 || headerRow > 1000)
         return {QStringLiteral("FILE_SIZE_INVALID"), QStringLiteral("点表须为非空文件且不超过 2 MiB，表头行须在 1～1000 范围内")};
@@ -40,7 +40,7 @@ PointTableImport::ReadError PointTableImport::readTextRecords(const QByteArray &
     }
     if (quoted || comma==tab)
         return {QStringLiteral("TEXT_DELIMITER_AMBIGUOUS"), QStringLiteral("TXT 表头须使用明确的逗号或制表符分列；请保存为 CSV/TSV 后重试"), headerRow};
-    return readRecords(bytes, tab ? QChar('\t') : QChar(','), consume, callbacks);
+    return readRecords(bytes, tab ? QChar('\t') : QChar(','), consume, callbacks, maximumRecords);
 }
 namespace {
 using Import = PointTableImport;
@@ -408,17 +408,18 @@ PointTableImport::Result PointTableImport::buildRecords(const Request &request, 
 
 PointTableImport::ReadError PointTableImport::readRecords(const QByteArray &bytes,
     QChar delimiter, const std::function<bool(const Record &)> &consume,
-    const Callbacks &callbacks)
+    const Callbacks &callbacks, int maximumRecords)
 {
     ReadError error;
+    if (maximumRecords < 1 || maximumRecords > 11000) return {QStringLiteral("FILE_ROW_LIMIT"), QStringLiteral("点表扫描预算无效")};
     if (!sourceValid(bytes, delimiter, callbacks.cancelled, &error)) return error;
     bool exceeded = false;
     error = scan(bytes, delimiter, callbacks, [&](const Record &record) {
-        if (record.row > MaximumRows + 1) { exceeded = true; return false; }
+        if (record.row > maximumRecords) { exceeded = true; return false; }
         return consume(record);
     });
     if (exceeded) return {QStringLiteral("ROW_LIMIT_EXCEEDED"),
-        QStringLiteral("点表超过 10000 行"), MaximumRows + 2, -1, false};
+        maximumRecords == MaximumRows + 1 ? QStringLiteral("点表超过 10000 行") : QStringLiteral("点表超过 11000 记录扫描预算"), maximumRecords + 1, -1, false};
     return error;
 }
 } // namespace powercomm::pointtable

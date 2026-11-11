@@ -50,6 +50,32 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void centralQuickGeneration100kPersistsAndReloads() {
+        if(qEnvironmentVariableIntValue("POWERCOMMSCADA_ENGINEERING_COMMIT_SCALE")!=1)QSKIP("Set POWERCOMMSCADA_ENGINEERING_COMMIT_SCALE=1 for the 100k capacity test");
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="engineering-test";options.backupConfirmed=true;
+        auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="central-quick-100k";p.name="Central quick capacity";QVERIFY(projects.value()->create(p));
+        auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+        QVERIFY(repository->initialize(p.projectId,u"central-quick-draft",1,p.name,u"central",context("central-quick-init")));
+        auto snapshot=repository->snapshot(p.projectId,u"central-quick-draft");QVERIFY(snapshot);
+        auto input=test::centralEngineeringInput(p.projectId);
+        auto sources=input["sources"].toArray();
+        for(qsizetype i=0;i<sources.size();++i){auto source=sources[i].toObject();source["equipmentCode"]="";source["equipmentName"]="";auto files=source["files"].toArray();auto file=files[0].toObject();file["autoRecognize"]=true;files[0]=file;source["files"]=files;sources[i]=source;}
+        input["sources"]=sources;
+        const auto saved=repository->save(snapshot.value(),snapshot.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("central-quick-save"));QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+        snapshot=repository->snapshot(p.projectId,u"central-quick-draft");QVERIFY(snapshot);
+        QElapsedTimer timer;timer.start();auto plan=planEngineeringSetup(snapshot.value(),{"node-1"});qInfo()<<"central quick 100k plan ms"<<timer.elapsed();
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report.value("issues").toArray()).toJson(QJsonDocument::Compact)).left(4000)));QCOMPARE(plan.projection.points.size(),100000);
+        timer.restart();const auto generated=repository->generate(snapshot.value(),plan,context("central-quick-generate"));qInfo()<<"central quick 100k generate ms"<<timer.elapsed();
+        QVERIFY2(generated,generated?"":qPrintable(generated.error().diagnosticCode));
+        timer.restart();const auto readback=repository->snapshot(p.projectId,u"central-quick-draft");qInfo()<<"central quick 100k reload ms"<<timer.elapsed();
+        QVERIFY2(readback,readback?"":qPrintable(readback.error().diagnosticCode));QCOMPARE(readback.value().points.size(),100000);QVERIFY(readback.value().project.activeRevisionId.isEmpty());
+        timer.restart();const auto again=planEngineeringSetup(readback.value(),{"node-1"});qInfo()<<"central quick 100k replan ms"<<timer.elapsed();
+        QVERIFY2(again.ready,qPrintable(QString::fromUtf8(QJsonDocument(again.report.value("issues").toArray()).toJson(QJsonDocument::Compact)).left(4000)));QCOMPARE(again.projection.points.size(),100000);
+    }
     void initializationImportGenerationAreAtomicVersionedAndQueryable() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");

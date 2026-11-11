@@ -83,7 +83,7 @@ export function reviewFileMetadata(file,drawing=false){
  const format=String(file.name).split('.').pop().toLowerCase(),limit=drawing?128*1024*1024:2*1024*1024;
  if(!validText(file.name,256)||!file.name.trim()||!(drawing?['pdf','dwg','dxf']:['csv','tsv','xls','xlsx','txt']).includes(format))throw Error(drawing?'图纸请选择 PDF、DWG 或 DXF。':'点表请选择 CSV、TSV、XLS、XLSX 或分隔文本 TXT。');
  if(!Number.isSafeInteger(file.size)||file.size<1||file.size>limit)throw Error(drawing?'评审图纸单份限 128 MiB。':'点表须为 1 字节至 2 MiB。');
- return {id:id('file'),name:file.name,format,size:file.size,needsReselect:false,...(!drawing?{sheetName:'',headerRow:1,mapping:{}}:{})};
+ return {id:id('file'),name:file.name,format,size:file.size,needsReselect:false,...(!drawing?{sheetName:'',headerRow:1,autoRecognize:true,mapping:{}}:{})};
 }
 export function mergeReviewFiles(previous,incoming){
  const result=previous.map(file=>({...file}));
@@ -100,7 +100,7 @@ export function restoreNewProject(raw){
   if(typeof raw!=='string'||raw.length>256*1024)return null;
   const d=JSON.parse(raw);
   if(d.reviewSchemaVersion!==1||d.businessType!=='auxiliary'||!validText(d.name)||!validText(d.stationName)||!['','collect','collect_and_forward'].includes(d.acquisitionMode)||!Array.isArray(d.sources)||!d.sources.length||d.sources.length>16||!Array.isArray(d.targets)||d.targets.length>8||!Array.isArray(d.drawings)||d.drawings.length>8)return null;
-  const fileValid=(f,drawing=false)=>f&&validId(f.id)&&validText(f.name,256)&&f.name.trim()&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=(drawing?128*1024*1024:2*1024*1024)&&(drawing?['pdf','dwg','dxf']:['csv','tsv','xls','xlsx','txt']).includes(f.format)&&(drawing||((f.sheetName===undefined||validText(f.sheetName,128))&&(f.headerRow===undefined||Number.isInteger(f.headerRow)&&f.headerRow>=1&&f.headerRow<=1000)&&(f.mapping===undefined||f.mapping&&typeof f.mapping==='object'&&!Array.isArray(f.mapping)&&Object.keys(f.mapping).every(k=>['sourcePointId','name','type','ioa','typeId','unit','equipmentCode','equipmentName','category','propertyCode','stationCode','stationName','remoteAddress','port','commonAddress','nodeId'].includes(k)&&Number.isInteger(f.mapping[k])&&f.mapping[k]>=-1&&f.mapping[k]<1024))));
+  const fileValid=(f,drawing=false)=>f&&validId(f.id)&&validText(f.name,256)&&f.name.trim()&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=(drawing?128*1024*1024:2*1024*1024)&&(drawing?['pdf','dwg','dxf']:['csv','tsv','xls','xlsx','txt']).includes(f.format)&&(drawing||((f.sheetName===undefined||validText(f.sheetName,128))&&(f.headerRow===undefined||Number.isInteger(f.headerRow)&&f.headerRow>=1&&f.headerRow<=1000)&&(f.autoRecognize===undefined||typeof f.autoRecognize==='boolean')&&(f.mapping===undefined||f.mapping&&typeof f.mapping==='object'&&!Array.isArray(f.mapping)&&Object.keys(f.mapping).every(k=>['sourcePointId','name','type','ioa','typeId','unit','equipmentCode','equipmentName','category','propertyCode','stationCode','stationName','remoteAddress','port','commonAddress','nodeId'].includes(k)&&Number.isInteger(f.mapping[k])&&f.mapping[k]>=-1&&f.mapping[k]<1024))));
   const connectionsValid=(value,defaults)=>value&&Object.keys(defaults).every(k=>typeof value[k]==='string'&&value[k].length<=2048)&&Object.keys(value).every(k=>Object.hasOwn(defaults,k));
   if(new Set(d.sources.map(s=>s.id)).size!==d.sources.length||new Set(d.targets.map(t=>t.id)).size!==d.targets.length)return null;
   for(const s of d.sources){

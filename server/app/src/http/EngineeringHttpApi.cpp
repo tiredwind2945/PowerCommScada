@@ -1,5 +1,4 @@
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
-#include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h"
@@ -218,7 +217,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return transport::HttpResponse::json(result.body);
             }
             if(mode==Mode::CheckPointFile){
-                if(!fixedBusiness.isEmpty()&&fixedBusiness!="forward")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持此点表检查"));
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="forward"&&fixedBusiness!="central"&&fixedBusiness!="auxiliary")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持此点表检查"));
                 const auto parsed=QJsonDocument::fromJson(bodyBytes);const auto value=parsed.object();
                 if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","channelId","file"})
                     ||value["schemaVersion"]!="1"||value["projectId"]!=projectId
@@ -229,21 +228,24 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 QJsonObject source{{"channelId",value["channelId"]},{"name",QStringLiteral("点表检查")},{"vendor",""},{"protocolId","iec104"},
                     {"nodeId","point-file-check"},{"remoteAddress","192.0.2.1"},{"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},
                     {"equipmentCode",""},{"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName",""},{"files",QJsonArray{file}}};
-                auto input=emptyEngineeringSetup(projectId,u"forward");input["sources"]=QJsonArray{source};
+                const bool auxiliary=fixedBusiness=="auxiliary";
+                auto input=emptyEngineeringSetup(projectId,auxiliary?u"auxiliary":u"forward");input["sources"]=QJsonArray{source};
+                if(auxiliary)input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","point-file-check"},{"stationName",QStringLiteral("点表检查")},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
                 EngineeringSnapshot snapshot;snapshot.project.projectId=projectId;snapshot.project.name=QStringLiteral("点表检查");
                 snapshot.revision.projectId=projectId;snapshot.revision.revisionId="point-file-check";snapshot.revision.rowVersion=1;
                 snapshot.setup={projectId,snapshot.revision.revisionId,1,QJsonDocument(input).toJson(QJsonDocument::Compact)};
                 QString validation;if(!validateEngineeringSetupRecord(snapshot.setup,&validation))
                     return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
-                const auto plan=planEngineeringSetup(snapshot,{"point-file-check"});
+                const auto plan=auxiliary?business::auxiliary::planAuxiliaryStructure(snapshot,{}, {"point-file-check"}):planEngineeringSetup(snapshot,{"point-file-check"});
                 QJsonArray issues;for(const auto &entry:plan.report["issues"].toArray()){
                     if(issues.size()==20)break;auto issue=entry.toObject();issue["message"]=issue["message"].toString().left(512);issues.append(issue);
                 }
                 return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"channelId",value["channelId"]},
                     {"fileId",file["fileId"]},{"sha256",file["sha256"]},{"valid",plan.ready},{"generationEligible",false},
-                    {"issueCount",plan.report["issueCount"].toInt(issues.size())},{"issues",issues},{"files",plan.report["files"].toArray()}});
+                    {"issueCount",plan.report["issueCount"].toInt(issues.size())},{"issues",issues},{"files",plan.report["files"].toArray()},{"warnings",plan.report["warnings"].toArray()}});
             }
             if(mode==Mode::ConvertCad){
+                if(fixedBusiness=="central")return publicError(context,409,"ENGINEERING_CAD_UNSUPPORTED",QStringLiteral("集控业务不支持 CAD 导入"));
                 if(bodyBytes.size()>integration::cad::MaximumDwgBytes*4/3+4096)return publicError(context,422,"CAD_INPUT_INVALID",QStringLiteral("DWG 原件不能超过 2 MiB"));
                 const auto parsed=QJsonDocument::fromJson(bodyBytes);const auto value=parsed.object();
                 if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","sourceSha256","contentBase64"})
@@ -436,7 +438,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channelCount},{"pointCount",snapshot.pointCount},{"screenCount",snapshot.screenCount},
                 {"generationCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup))&&g.value("revisionRowVersion").toString()==QString::number(snapshot.revision.rowVersion);}()},
                 {"generationInputCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup));}()},
-                {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",bool(m_dwgConverter)},{"auxiliaryStructureEnabled",true},{"pdfImportEnabled",bool(m_pdfReader)},{"supportedPointFormats",QJsonArray{"csv","tsv","txt","xlsx","xls"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
+                {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",fixedBusiness!="central"&&bool(m_dwgConverter)},{"auxiliaryStructureEnabled",true},{"pdfImportEnabled",bool(m_pdfReader)},{"supportedPointFormats",QJsonArray{"csv","tsv","txt","xlsx","xls"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
             QJsonObject data;if(snapshot.setup.rowVersion&&!decodeEngineeringSetup(snapshot.setup.setupJson,&data))return unavailableResponse(context,false);
             if(mode==Mode::File){const auto selected=findFile(data,query.value("fileId"));if(selected.isEmpty())return publicError(context,404,"ENGINEERING_FILE_NOT_FOUND",QStringLiteral("附件不存在"));
                 transport::HttpResponse response;response.contentType="application/octet-stream";response.body=QByteArray::fromBase64(selected.value("contentBase64").toString().toLatin1());
@@ -449,6 +451,15 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 qCDebug(engineeringLog)<<"materialized input ms="<<timer.elapsed();
                 const auto serialized=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;QString error;if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
                 if(!fixedBusiness.isEmpty()&&checked.value("scheme").toString()!=fixedBusiness)return businessConflict();
+                if(checked.value("scheme")=="central")for(const auto &entry:checked.value("drawings").toArray()){
+                    const auto file=entry.toObject();const auto format=file.value("format").toString();
+                    if(format!="dxf"&&format!="dwg")continue;
+                    bool existing=false;for(const auto &old:data.value("drawings").toArray()){
+                        const auto prior=old.toObject();
+                        if(prior.value("fileId")==file.value("fileId")&&prior.value("format")==file.value("format")&&prior.value("sha256")==file.value("sha256")){existing=true;break;}
+                    }
+                    if(!existing)return publicError(context,409,"ENGINEERING_CAD_UNSUPPORTED",QStringLiteral("集控业务不支持 CAD 导入"));
+                }
                 qCDebug(engineeringLog)<<"validated input bytes="<<serialized.size()<<" ms="<<timer.elapsed();
                 auto result=backend->save(snapshot,expectedSetup,serialized,writeContext);
                 qCDebug(engineeringLog)<<"repository completed ms="<<timer.elapsed();

@@ -48,17 +48,19 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
         if(o.contains("sourceSheet")){originFields.insert("sourceSheet");if(!o.value("sourceSheet").isString()||o.value("sourceSheet").toString().size()>128)return invalid();}
         if(o.contains("ioaSequenceUsed")){originFields.insert("ioaSequenceUsed");if(!o.value("ioaSequenceUsed").isBool())return invalid();}
         if(o.contains("autoSourceSha256")){originFields.insert("autoSourceSha256");const auto hash=o.value("autoSourceSha256").toString().toLatin1();if(!o.value("autoSourceSha256").isString()||hash.size()!=64||QByteArray::fromHex(hash).toHex()!=hash)return invalid();}
+        if(o.contains("unassigned")){originFields.insert("unassigned");if(o.value("unassigned")!=true)return invalid();}
+        const bool unassigned=o.value("unassigned").toBool();
         if(!fields(o,originFields)||!id(o.value("channelId"))||!channels.contains(o.value("channelId").toString())
-            ||!id(o.value("fileId"))||!id(o.value("equipmentId"))||!id(o.value("stationId"))||!o.value("sourcePointKey").isString()||o.value("sourcePointKey").toString().isEmpty()||o.value("sourcePointKey").toString().size()>4096
-            ||!o.value("equipmentCode").isString()||o.value("equipmentCode").toString().isEmpty()||o.value("equipmentCode").toString().size()>128
+            ||!id(o.value("fileId"))||(unassigned?o.value("equipmentId")!=QString{}:!id(o.value("equipmentId")))||!id(o.value("stationId"))||!o.value("sourcePointKey").isString()||o.value("sourcePointKey").toString().isEmpty()||o.value("sourcePointKey").toString().size()>4096
+            ||!o.value("equipmentCode").isString()||(unassigned?!o.value("equipmentCode").toString().isEmpty():o.value("equipmentCode").toString().isEmpty())||o.value("equipmentCode").toString().size()>128
             ||!o.value("stationCode").isString()||o.value("stationCode").toString().isEmpty()||o.value("stationCode").toString().size()>128
             ||!o.value("row").isDouble()||o.value("row").toDouble()!=double(o.value("row").toInt())||o.value("row").toInt()<1||o.value("row").toInt()>11000)return invalid();
         const auto key=QString::fromLatin1(engineeringDigest({{"channel",o.value("channelId")},{"point",o.value("sourcePointKey")}}));if(sourceKeys.contains(key))return invalid();sourceKeys.insert(key);
         if(points.value(i.key()).toObject().value("inputs").toArray().first().toObject().value("channelId")!=o.value("channelId"))return invalid();
         const auto deviceKey=QString::fromLatin1(engineeringDigest({{"channel",o.value("channelId")},{"station",o.value("stationCode")},{"equipment",o.value("equipmentCode")}}));
-        if(equipmentKeys.contains(deviceKey)&&equipmentKeys.value(deviceKey)!=o.value("equipmentId").toString())return invalid();equipmentKeys.insert(deviceKey,o.value("equipmentId").toString());
+        if(!unassigned){if(equipmentKeys.contains(deviceKey)&&equipmentKeys.value(deviceKey)!=o.value("equipmentId").toString())return invalid();equipmentKeys.insert(deviceKey,o.value("equipmentId").toString());}
         const auto stationCode=o.value("stationCode").toString();if(stationKeys.contains(stationCode)&&stationKeys.value(stationCode)!=o.value("stationId").toString())return invalid();stationKeys.insert(stationCode,o.value("stationId").toString());
-        if(scheme!=u"forward"&&(!devices.contains(o.value("equipmentId").toString())||devices.value(o.value("equipmentId").toString()).toObject().value("stationId")!=o.value("stationId")))return invalid();
+        if(scheme!=u"forward"&&!o.value("unassigned").toBool()&&(!devices.contains(o.value("equipmentId").toString())||devices.value(o.value("equipmentId").toString()).toObject().value("stationId")!=o.value("stationId")))return invalid();
     }
     return true;
 }

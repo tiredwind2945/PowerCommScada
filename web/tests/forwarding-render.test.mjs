@@ -37,6 +37,12 @@ test('editor declares center engineering ownership and has no direct Forward man
   assert.match(markup, /中心转发配置/); assert.match(markup, /保存转发草稿/); assert.match(markup, /Forward 节点执行已发布的运行子集/);
   assert.doesNotMatch(markup, /iframe|http:\/\/|API 密钥|立即连接|连接成功|直接发布节点/);
 });
+test('central uses the shared forwarding editor and retains the detailed configuration entry', () => {
+  const markup = render(ForwardingEditor, {context: {business:'central', visible:true, editable:true, projectId:'project-1', revisionId:'draft-1'}});
+  assert.match(markup, /aria-label="转发配置"/);
+  assert.match(markup, /详细转发配置/);
+  assert.doesNotMatch(markup, /中心转发配置/);
+});
 test('unknown write exposes original lookup without generating a new write', () => {
   const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});
   assert.match(markup, /operation-original/); assert.match(markup, /查询原转发保存操作/);

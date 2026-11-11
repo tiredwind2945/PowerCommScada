@@ -26,6 +26,9 @@ export function ScadaAcquisition({context}) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending, context.onPendingChange]);
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
+  if (context.point.business==='central') return context.historyVisible && context.point.revisionId
+    ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
+    : null;
   if (historyOpen) return <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={{...context.point,editable:context.point.editable&&!context.inlineLocked}}
     onBack={()=>setHistoryOpen(false)} onPendingChange={setHistoryPending}/>;
   const historyAction=context.point.business==='central'&&<button type="button" className="eg-button"
