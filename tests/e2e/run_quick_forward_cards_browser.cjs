@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Isolated React component browser fixture for the two card regions.
+// Isolated React component browser fixture for acquisition-first setup.
 // No live services, devices or database.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -43,56 +43,17 @@ function App(){const [pending,setPending]=useState(false),[committed,setCommitte
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.getByRole('region',{name:'采集区域'}).waitFor();
-  await page.getByRole('region',{name:'转发区域'}).waitFor();
+  assert.equal(await page.getByRole('region',{name:'转发区域'}).count(),0,'acquisition setup has no forwarding form');
   assert.equal(await page.getByRole('region',{name:/采集来源/}).count(),1,'one acquisition card by default');
-  assert.equal(await page.getByRole('region',{name:/转发目标/}).count(),1,'one forwarding card by default');
-  const firstForwarding = page.getByRole('region',{name:'转发目标 1'});
-  const firstForwardingText = await firstForwarding.innerText();
-  assert.ok(firstForwardingText.indexOf('转发映射') >= 0 && firstForwardingText.indexOf('转发映射') < firstForwardingText.indexOf('转发目标'), 'mapping summary is above the target connection');
-  await firstForwarding.getByText('尚未生成采集点').waitFor();
-  assert.equal(await page.locator('.ps-advanced-batch').count(),0,'advanced batch section is removed from acquisition/forwarding');
-  assert.equal(await page.getByRole('button',{name:/调整映射/}).count(),0,'detailed mapping editor entry is removed');
-  assert.equal(await page.getByText(/批量采集|批量导入/).count(),0,'batch import entry is removed');
   await page.getByRole('button',{name:'＋ 添加采集通道'}).click();
-  assert.equal(await page.getByRole('region',{name:/采集来源/}).count(),2,'plus adds an acquisition card');
+  assert.equal(await page.getByRole('region',{name:/采集来源/}).count(),2);
   await page.getByRole('region',{name:'采集来源 2'}).getByRole('button',{name:'移除采集通道'}).click();
-  assert.equal(await page.getByRole('region',{name:/采集来源/}).count(),1,'removing returns to one acquisition card');
-  await page.getByRole('button',{name:'＋ 添加转发目标'}).click();
-  assert.equal(await page.getByRole('region',{name:/转发目标/}).count(),2,'plus adds a forwarding card');
-  await page.getByRole('region',{name:'转发目标 1'}).getByLabel('转发目标 1 接收端 IP 地址').fill('192.0.2.20');
-  await page.getByRole('region',{name:'转发目标 2'}).getByLabel('转发目标 2 接收端 IP 地址').fill('192.0.2.21');
   await page.getByRole('button',{name:'发布',exact:true}).first().click();
-  await page.getByText(/已保存 4 条转发映射（2 个目标）/).waitFor();
-  await page.getByRole('region',{name:'转发目标 1'}).getByText(/已保存/).waitFor();
-  await page.getByText('已映射 2 条').first().waitFor();
-  assert.equal(await page.getByText('已映射 2 条').count(),2,'each target shows its own mapping count');
-  assert.equal(forwardingConfig.destinations.length,2);
-  assert.deepEqual(forwardingConfig.destinations.map(d=>d.udpSender.remoteAddress),['192.0.2.20','192.0.2.21']);
-  assert.equal(forwardingConfig.mappings.length,4);
-  assert.equal(forwardingConfig.schemaVersion,2);
-  assert.deepEqual(errors,[]);
-  // A blank default forwarding card means acquisition only; it must not create
-  // or overwrite any forwarding target.
-  forwardingConfig=null;putCount=0;revisionRowVersion='1';setupRowVersion='1';generated=false;
-  await page.reload();
-  await page.getByRole('region',{name:'转发区域'}).waitFor();
-  assert.equal(await page.getByRole('region',{name:/转发目标/}).count(),1,'blank forwarding card is present by default');
-  await page.getByRole('button',{name:'发布',exact:true}).first().click();
-  await page.getByText(/本次未配置转发目标/).waitFor();
-  assert.equal(putCount,0,'blank forwarding card does not write a forwarding target');
+  await page.getByText(/已保存采集草稿/).waitFor();
+  assert.equal(generated,true,'acquisition draft generated');
+  assert.equal(putCount,0,'acquisition setup does not write forwarding configuration');
   assert.equal(forwardingConfig,null);
   assert.deepEqual(errors,[]);
-  await page.reload();
-  await page.getByText(/已保存草稿中 1 个遥测点未填写单位/).waitFor();
-  await page.getByText('查看已保存草稿点表 · 2 个点位').click();
-  await page.getByText(/1 个遥测点未填写单位，不计入映射异常/).waitFor();
-  largePlan=true;generated=false;revisionRowVersion='1';setupRowVersion='1';await page.reload();
-  await page.getByRole('region',{name:'采集区域'}).waitFor();
-  await page.getByRole('button',{name:'发布',exact:true}).first().click();
-  await page.getByText(/本次未配置转发目标/).waitFor();
-  assert.equal(generated,true,'large point lists generate without a partition-publication preflight');
-  assert.equal(capabilityChecks,0,'point count does not select publication mode in the form');
-  assert.deepEqual(errors,[]);
-  console.log('PASS: two card regions, add/remove cards, multiple forwarding targets, blank card acquisition-only, no batch import');
+  console.log('PASS: acquisition-first setup, add/remove acquisition card, no forwarding write');
  }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

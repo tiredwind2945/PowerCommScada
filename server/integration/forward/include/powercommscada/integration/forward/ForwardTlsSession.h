@@ -35,6 +35,8 @@ struct TrustedForwardPeer
     QSet<QString> supportedOptionalCapabilities;
     QHash<QString, QString> trustedConfigRevisions;
     QHash<QString, QHash<QString, TrustedSnapshotBinding>> publishedPointBindings;
+    // Derived from the validated committed partition plan, not a node message.
+    QHash<QString, QSet<QString>> publishedChannelBindings;
     QHash<QString, QHash<QString, history::HistoryRecordPolicy>> publishedHistoryPolicies;
     QHash<QString, std::shared_ptr<realtime::PointPartitionStore>> pointPartitions;
 };

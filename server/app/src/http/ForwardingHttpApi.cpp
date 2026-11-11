@@ -4,6 +4,7 @@
 #include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
 #include <QJsonDocument>
@@ -150,6 +151,7 @@ public:
     std::unique_ptr<project::IProjectRepository> projects;
     std::unique_ptr<persistence::mysql::MySqlProjectRevisionRepository> revisions;
     std::unique_ptr<project::IForwardingRepository> forwardingRepository;
+    std::unique_ptr<project::IChannelRepository> channelRepository;
     DbResult<std::optional<project::Project>> project(QStringView id) override { return projects->findById(id); }
     DbResult<std::optional<project::ProjectRevision>> revision(QStringView id) override { return revisions->findById(id); }
     DbResult<std::optional<project::ForwardingConfigurationRecord>> find(QStringView p, QStringView r) override { return forwardingRepository->find(p,r); }
@@ -159,6 +161,20 @@ public:
     }
     DbResult<std::optional<project::ForwardingOperationRecord>> operation(QStringView p, QStringView o) override { return forwardingRepository->findOperation(p,o); }
     DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &page) override {return revisions->loadDraftSourcePage(revision,page);}
+    DbResult<QList<project::Channel>> channels(QStringView revision) override {
+        QList<project::Channel> all;
+        QString after;
+        for (;;) {
+            auto page=channelRepository->list(revision,after,101);
+            if(!page)return DbResult<QList<project::Channel>>::failure(page.error());
+            const auto rows=page.takeValue();
+            all.append(rows);
+            if(all.size()>256)return DbResult<QList<project::Channel>>::failure({persistence::DbErrorCode::CapacityExceeded,QStringLiteral("通道数量超过运行查询上限"),{},false});
+            if(rows.size()<101)break;
+            after=rows.last().channelId;
+        }
+        return DbResult<QList<project::Channel>>::success(std::move(all));
+    }
 };
 } // namespace
 
@@ -184,9 +200,11 @@ ForwardingHttpBackendFactory createMySqlForwardingHttpBackendFactory(AppConfig::
         if (!revisions) return {};
         auto forwarding=persistence::mysql::MySqlForwardingRepository::connect(config,password);
         if (!forwarding) return {};
+        auto channels=persistence::mysql::MySqlChannelRepository::connect(config,password);
+        if (!channels) return {};
         auto result=std::make_unique<MySqlBackend>();
         result->projects=projects.takeValue(); result->revisions=revisions.takeValue();
-        result->forwardingRepository=forwarding.takeValue(); return result;
+        result->forwardingRepository=forwarding.takeValue(); result->channelRepository=channels.takeValue(); return result;
     };
 }
 ForwardingHttpApi::ForwardingHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
@@ -338,8 +356,16 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
             if(runtime) {
                 QSet<QString> nodes;
                 for(const auto &destination:configuration.destinations) nodes.insert(destination.nodeId);
+                const auto channels=backend->channels(query.revisionId);
+                if(!channels)return storageError(context,channels.error());
+                for(const auto &channel:channels.value())
+                    if(channel.projectId==query.projectId&&channel.revisionId==query.revisionId
+                        &&channel.role!=project::ChannelRole::Forward&&project::isForwardingIdentifier(channel.nodeId)
+                        &&channel.nodeId!=u"unassigned")nodes.insert(channel.nodeId);
                 nodes.remove(QString{});
-                for(const auto &node:nodes) {
+                if(nodes.size()>128)return unavailableResponse(context,true);
+                auto orderedNodes=nodes.values();std::sort(orderedNodes.begin(),orderedNodes.end());
+                for(const auto &node:orderedNodes) {
                     auto observation=m_runtime?m_runtime(node,query.projectId,query.revisionId):QJsonObject{{"status","unknown"},{"validForMillis",0},{"runtimeStatistics",QJsonArray{}}};
                     QJsonArray outputs;
                     for(const auto &destination:configuration.destinations) if(destination.nodeId==node) {

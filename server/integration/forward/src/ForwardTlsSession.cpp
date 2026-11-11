@@ -545,16 +545,17 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
             return;
         }
         auto optional=peer?peer->supportedOptionalCapabilities:QSet<QString>{};
+        QHash<QString,QSet<QString>> trustedChannels=peer?peer->publishedChannelBindings:QHash<QString,QSet<QString>>{};
         if(peer&&optional.contains("channelStateV1")){
-            qsizetype total=0;
             for(auto project=peer->publishedPointBindings.cbegin();project!=peer->publishedPointBindings.cend();++project){
-                QSet<QString> channels;
+                auto &channels=trustedChannels[project.key()];
                 for(const auto &binding:project.value()){
                     if(binding.sourceProtocol=="iec104"||binding.sourceProtocol=="iec61850")channels.insert(binding.channelId);
-                    if(channels.size()+total>PowerComm::ForwardWire::MaximumChannelStates)break;
+                    if(channels.size()>PowerComm::ForwardWire::MaximumChannelStates)break;
                 }
-                total+=channels.size();if(total>PowerComm::ForwardWire::MaximumChannelStates){optional.remove("channelStateV1");break;}
             }
+            qsizetype total=0;
+            for(const auto &channels:trustedChannels){total+=channels.size();if(total>PowerComm::ForwardWire::MaximumChannelStates){optional.remove("channelStateV1");break;}}
         }
         if(peer&&peer->supportedOptionalCapabilities.contains("recoveryObservationsV1")
             &&!hello.capabilities.contains("recoveryObservationTransportV2")){
@@ -577,12 +578,8 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         m_hello = std::move(hello);
         m_controlBindings=peer->publishedPointBindings;
         if(m_guard.welcome()->negotiatedCapabilities.contains("channelStateV1"))
-            for(auto project=peer->publishedPointBindings.cbegin();project!=peer->publishedPointBindings.cend();++project){
-                QSet<QString> channels;
-                for(const auto &binding:project.value())
-                    if(binding.sourceProtocol=="iec104"||binding.sourceProtocol=="iec61850")channels.insert(binding.channelId);
-                if(channels.size()>PowerComm::ForwardWire::MaximumChannelStates){closeWithReason(ForwardSessionCloseReason::ProtocolRejected);return;}
-                if(!channels.isEmpty())m_channelBindings.insert(project.key(),std::move(channels));
+            for(auto project=trustedChannels.cbegin();project!=trustedChannels.cend();++project){
+                if(!project.value().isEmpty())m_channelBindings.insert(project.key(),project.value());
             }
         for (auto it = peer->publishedPointBindings.cbegin();
              it != peer->publishedPointBindings.cend(); ++it) {

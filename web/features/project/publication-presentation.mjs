@@ -1,5 +1,5 @@
 export function singlePageView(view, business) {
-  return business === 'forward' && view === 'publication' ? 'publication' : 'setup';
+  return business === 'forward' && ['publication', 'forwarding'].includes(view) ? view : 'setup';
 }
 
 export function publicationPresentation(flow, {view, showOriginal, showCompleted} = {}) {

@@ -4,6 +4,7 @@
 #include <powercomm/forwardwire/RuntimePartitionPlan.h>
 #include <QMutex>
 #include <QReadWriteLock>
+#include <QSet>
 #include <memory>
 
 namespace powercommscada::realtime {
@@ -111,6 +112,14 @@ public:
     QString projectId() const { return m_plan.projectId; }
     QString nodeId() const { return m_plan.nodeId; }
     QString revisionId() const { return m_plan.revisionId; }
+    // The immutable, validated published plan is the authority for partitioned
+    // input channels. Empty retained partitions do not have active bindings.
+    QSet<QString> inputChannelIds() const {
+        QSet<QString> result;
+        for (const auto &partition : m_plan.partitions)
+            if (!partition.points.isEmpty()) result.insert(partition.channelId);
+        return result;
+    }
 private:
     bool validateReadiness(const PartitionReadinessProof &, bool allowResynchronized) const;
     struct Entry {

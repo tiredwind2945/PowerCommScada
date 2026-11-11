@@ -7,7 +7,7 @@ const version=v=>typeof v==='string'&&/^(0|[1-9][0-9]*)$/.test(v)&&BigInt(v)<184
 export function readBundlePublication(c,storage=globalThis.sessionStorage){
   const raw=storage?.getItem(key(c));if(!raw)return null;
   let v;try{v=JSON.parse(raw);}catch{throw Error('原分区发布记录损坏，请保留记录并核查服务端原批次。');}
-  if(raw.length>65536||v.schemaVersion!==1||v.actorUserId!==c.actorUserId||v.projectId!==c.projectId||!validBatchId(v.revisionId)||!validBatchId(v.batchId)||!['preparing','create','dispatch','reconcile','observing'].includes(v.stage)||v.intent&&!validPublicationBatchIntent(v.intent,c)||v.batch&&!validateBatch(v.batch,c.projectId,v.batchId))throw Error('原分区发布记录无法核验，请查原批次。');
+  if(raw.length>65536||v.schemaVersion!==1||v.actorUserId!==c.actorUserId||v.projectId!==c.projectId||!validBatchId(v.revisionId)||!validBatchId(v.batchId)||!['preparing','create','dispatch','reconcile','observing'].includes(v.stage)||v.autoRuntime!==undefined&&typeof v.autoRuntime!=='boolean'||v.intent&&!validPublicationBatchIntent(v.intent,c)||v.batch&&!validateBatch(v.batch,c.projectId,v.batchId))throw Error('原分区发布记录无法核验，请查原批次。');
   return v;
 }
 export function hasBundlePublication(c,storage=globalThis.sessionStorage){try{return !!storage?.getItem(key(c));}catch{return true;}}
@@ -33,9 +33,9 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     }
     retain({...journal,stage:'observing',intent:null,batch:value});return value;
   }
-  async function publish(revisionId,signal){
+  async function publish(revisionId,signal,{autoRuntime=false}={}){
     if(journal)throw Error('请先核查原批次，不能创建新的发布。');
-    retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null});
+    retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null,autoRuntime:autoRuntime===true});
     const target=await engineering.targets(revisionId);
     if(!target.nodes.length||target.nodes.length>16)throw Error('发布节点集合无效。');
     for(const nodeId of target.nodes){

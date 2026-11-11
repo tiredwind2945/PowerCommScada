@@ -3,7 +3,7 @@ import {runtimeFocus} from '../../features/forwarding/runtime-focus.mjs';
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {canReviewSavedForwardSetup} from '../../features/project/publication-presentation.mjs';
 import {createPortal} from 'react-dom';
-import {DesktopTower, FileText, HardDrives, PencilSimple} from '@phosphor-icons/react';
+import {DesktopTower, FileText, PencilSimple} from '@phosphor-icons/react';
 import {createSetupClient,emptySetup,newSource,readSetupFile,setupInputLimits,validateSetupFiles} from './../../features/project/setup-client.mjs';
 import {createScreenClient} from '../../features/screens/client.mjs';
 import {SceneSvg} from '../../features/screens/SceneSvg.jsx';
@@ -15,9 +15,6 @@ import {AuxiliaryRuntime} from './../../features/auxiliary/engineering/Auxiliary
 import {QuickForwardSetup} from './QuickForwardSetup.jsx';
 import {QuickForwardBrowse} from './QuickForwardBrowse.jsx';
 import {completeAddressSamples} from './quick-forward-address-review.mjs';
-import {generateQuickForwarding, generateSimulationForwarding, unsupportedQuickCandidates, quickForwardingDestinations, clearQuickForwarding} from './quick-forward-generation.mjs';
-import {createForwardingClient} from '../../features/forwarding/client.mjs';
-import {literalIp} from '../../features/forwarding/model.mjs';
 import {hostValid} from '../../shared/validation/host.mjs';
 import {PublishedSummary} from './PublishedSummary.jsx';
 import {SemanticReview} from './../../features/point-recognition/SemanticReview.jsx';
@@ -42,18 +39,6 @@ const issueAdvice={
 };
 function editable(summary){if(!summary)return null;const {generatedTemplateVersion,...data}=summary;return data;}
 function newQuickSource(){return {...newSource(),port:2404,commonAddress:1};}
-function newReceiverDraft(protocol='udpSender'){
-  return {key:`local-${crypto.randomUUID()}`,destinationId:'',newCard:true,name:'',protocol,remoteAddress:'',remotePort:9300,stationId:0,listenAddress:'127.0.0.1',port:2404,commonAddress:1,enabled:true,mappingCount:0};
-}
-function receiverFromDestination(destination){
-  const udp=destination.udpSender||{},iec=destination.iec104Server||{};
-  return {key:destination.destinationId,destinationId:destination.destinationId,newCard:false,name:destination.name||'',protocol:destination.protocol,mappingCount:0,
-    remoteAddress:udp.remoteAddress||'',remotePort:udp.remotePort??9300,stationId:udp.stationId??0,
-    listenAddress:iec.listenAddress||'127.0.0.1',port:iec.port??2404,commonAddress:iec.commonAddress??1,enabled:destination.enabled!==false};
-}
-function blankReceiver(receiver){
-  return !receiver.destinationId&&receiver.protocol==='udpSender'&&!receiver.remoteAddress.trim();
-}
 function clearSequentialResolutions(data){let removed=0;for(const key of Object.keys(data.resolutions||{}))if(key.startsWith('ioa.')){delete data.resolutions[key];removed++;}return removed;}
 function groupPlanIssues(issues) {
   const groups=[],byKey=new Map();
@@ -82,36 +67,16 @@ function PointTableSample({evidence}) {
 export function ProjectSetup({context}) {
   const business = modes.some(([id])=>id===context.business) ? context.business : '';
   const forwardOnly = business === 'forward';
-  const simulation = context.patrolUdpSimulation?.projectId === context.project?.projectId ? context.patrolUdpSimulation : null;
   const [inspectionBusy,setInspectionBusy]=useState(false);
   const [loaded,setLoaded]=useState(null),[input,setInput]=useState(null),[scheme,setScheme]=useState(business),[name,setName]=useState(context.project?.name||'');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
   const [plan,setPlan]=useState(null),[details,setDetails]=useState(false),[preview,setPreview]=useState(false),[scenes,setScenes]=useState([]),[scene,setScene]=useState(null);
   const [cadOpen,setCadOpen]=useState(false),[cadPending,setCadPending]=useState(false),[runtimePending,setRuntimePending]=useState(false);
   const [placementReference,setPlacementReference]=useState(null);
-  const [quickWarnings,setQuickWarnings]=useState([]),[quickForwardPending,setQuickForwardPending]=useState(false);
+  const [quickWarnings,setQuickWarnings]=useState([]);
+  const quickForwardPending=false,receiverPending=false;
   const [previewEvidence,setPreviewEvidence]=useState(null);
   const [statePage,setStatePage]=useState(false),[statePageDirty,setStatePageDirty]=useState(false),[stateSaveUnknown,setStateSaveUnknown]=useState(null),[stateApplyPending,setStateApplyPending]=useState(false),[stateExternalPending,setStateExternalPending]=useState(false),[stateStorageVersion,setStateStorageVersion]=useState(0);
-  const [receiverDrafts,setReceiverDrafts]=useState(()=>[newReceiverDraft(simulation?'simulation':'udpSender')]),[receiverPending,setReceiverPending]=useState(false),[forwardingUnsupported,setForwardingUnsupported]=useState(''),[forwardingUnread,setForwardingUnread]=useState(false),[forwardingReadFailed,setForwardingReadFailed]=useState(false);
-  const simulationActive=!!simulation&&receiverDrafts.some(receiver=>receiver.protocol==='simulation');
-  const editReceiver=(index,patch)=>{if(patch.protocol==='simulation'&&receiverDrafts.some((receiver,position)=>position!==index&&receiver.protocol==='simulation')){setFailure(true);setMessage('本机模拟只能配置一个转发目标。');return;}setReceiverDrafts(previous=>previous.map((receiver,position)=>position===index?{...receiver,...patch}:receiver));setReceiverPending(true);setPlan(null);};
-  const addReceiver=()=>{if(receiverDrafts.length>=100){setFailure(true);setMessage('最多配置 100 个转发目标。');return;}setReceiverDrafts(previous=>[...previous,newReceiverDraft()]);setReceiverPending(true);setPlan(null);setFailure(false);setMessage('');};
-  const removeReceiver=index=>{const receiver=receiverDrafts[index];if(!receiver)return;if(receiver.destinationId&&typeof globalThis.confirm==='function'&&!globalThis.confirm(`保存后将删除转发目标“${receiver.name||index+1}”及其映射，是否继续？`))return;setReceiverDrafts(previous=>previous.length>1?previous.filter((_,position)=>position!==index):[newReceiverDraft(simulation?'simulation':'udpSender')]);setReceiverPending(true);setPlan(null);setFailure(false);setMessage('已修改转发目标；保存草稿后生效。');};
-  const resolveReceiver=()=>{setReceiverPending(false);};
-  async function clearUnsupportedForwarding(){
-    if(!client||!forwardOnly||busyRef.current||!loaded?.revisionId)return;
-    if(typeof globalThis.confirm==='function'&&!globalThis.confirm('将删除现有全部转发目标和映射，之后可按快捷方式重新配置。是否继续？'))return;
-    busyRef.current=true;setBusy(true);setQuickForwardPending(true);setFailure(false);setMessage('正在清除现有转发配置…');
-    try{
-      const scope={projectId:context.project.projectId,revisionId:loaded.revisionId,actorUserId:context.actorUserId,csrfToken:context.csrfToken,epoch:context.epoch,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch};
-      const result=await clearQuickForwarding(scope);
-      if(!current.current)return;
-      if(result.receipt)setLoaded(previous=>previous?{...previous,revisionRowVersion:result.receipt.revisionRowVersion,forwardingSaved:false}:previous);
-      setReceiverDrafts([newReceiverDraft(simulation?'simulation':'udpSender')]);
-      setForwardingUnsupported('');setForwardingUnread(false);setForwardingReadFailed(false);setReceiverPending(false);
-      setMessage('已清除现有转发配置；可重新添加快捷转发目标，或直接发布只采集。');
-    }catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);setQuickForwardPending(false);}}
-  }
   const pendingQuickSource=useRef(null);if(!pendingQuickSource.current)pendingQuickSource.current=newQuickSource();
   const sourceRefs=useRef(new Map());
   const callbacks=useRef(context),current=useRef(true),serial=useRef(0),revision=useRef(''),snapshot=useRef(null),inputRef=useRef(null),busyRef=useRef(false);
@@ -125,20 +90,6 @@ export function ProjectSetup({context}) {
     if(!client||!id||busyRef.current)return;
     busyRef.current=true;setBusy(true);const token=++serial.current;
     try {const result=await client.read(id);if(!current.current||token!==serial.current)return;
-      if(forwardOnly){
-        // Forwarding is a separate task: a missing permission must not hide the
-        // acquisition draft. Complex targets stay in the detailed editor.
-        try{const forwarding=await createForwardingClient({projectId:context.project.projectId,revisionId:id,csrfToken:context.csrfToken}).draft();
-          if(!current.current||token!==serial.current)return;
-          result.forwardingSaved=forwarding.configuration.destinations.length>0||forwarding.configuration.mappings.length>0;
-          try{const destinations=quickForwardingDestinations(forwarding.configuration);
-            const counts=new Map();for(const mapping of forwarding.configuration.mappings||[])counts.set(mapping.destinationId,(counts.get(mapping.destinationId)||0)+1);
-            setReceiverDrafts(destinations.length?destinations.map(destination=>({...receiverFromDestination(destination),mappingCount:counts.get(destination.destinationId)||0})):[newReceiverDraft(simulation?'simulation':'udpSender')]);
-            setForwardingUnsupported('');setForwardingUnread(false);setForwardingReadFailed(false);
-          }catch(error){setReceiverDrafts([newReceiverDraft(simulation?'simulation':'udpSender')]);setForwardingUnsupported(error.message||'现有转发配置需要详细核对。');setForwardingUnread(true);setForwardingReadFailed(false);}
-          setReceiverPending(false);
-        }catch(error){if(!current.current||token!==serial.current)return;if(error.status===401)throw error;result.forwardingSaved=false;setReceiverDrafts([newReceiverDraft(simulation?'simulation':'udpSender')]);setForwardingUnsupported(error.status===403?'无权读取转发配置，本次仅核对采集配置。':'无法读取转发配置，本次仅核对采集配置。');setForwardingUnread(true);setForwardingReadFailed(true);setReceiverPending(false);}
-      }
       revision.current=id;setLoaded(result);setName(result.projectName);setScheme(result.setup?.scheme||business);setInput(editable(result.setup));setPlan(null);setDirty(false);setUncertain(false);setPreview(result.generationInputCurrent??result.generationCurrent);callbacks.current.onSetupRead?.({revisionId:id,generated:result.generationInputCurrent??result.generationCurrent});setFailure(false);setMessage('');if(!forwardOnly&&(result.generationInputCurrent??result.generationCurrent))await loadScenes(id);
     }catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);}}
   }
@@ -212,72 +163,16 @@ export function ProjectSetup({context}) {
     if(!forwardOnly)await loadScenes(info.revisionId);
     return info;
   }
-  async function configureSimulation(id){
-    const scope={projectId:context.project.projectId,revisionId:id,actorUserId:context.actorUserId,csrfToken:context.csrfToken,epoch:context.epoch};
-    const result=await generateSimulationForwarding(scope,simulation);
-    if(!current.current)return;
-    if(result.status==='existing') {setMessage('采集草稿已生成；已有转发配置，模拟配置未覆盖。');return;}
-    setLoaded(previous=>previous?{...previous,revisionRowVersion:result.receipt.revisionRowVersion}:previous);
-    const saved=result.destinations?.[0];
-    if(saved)setReceiverDrafts(previous=>previous.map(receiver=>receiver.protocol==='simulation'?{...receiver,destinationId:saved.destinationId,key:saved.destinationId,name:saved.name||receiver.name,mappingCount:saved.mappingCount??result.count,newCard:false}:receiver));
-    resolveReceiver();
-    callbacks.current.onCommitted?.({revisionId:id,projectName:callbacks.current.project?.name,revisionRowVersion:result.receipt.revisionRowVersion,generated:true,forwardingSaved:true});
-    setMessage(`已生成采集草稿及 ${result.count} 个模拟转发映射。候选索引仅供本机测试，发布后才会发送。`);
-  }
-  async function completeQuickPlan(fields,result,publish,receivers,hadSavedForwarding=false){
-    const scope={projectId:context.project.projectId,revisionId:fields.revisionId,actorUserId:context.actorUserId,csrfToken:context.csrfToken,epoch:context.epoch,
-      isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch};
-    if(!scope.isCurrent())return '';
+  async function completeQuickPlan(fields,result,publish){
     const generated=await generate(fields,result);if(!current.current)return '';
-    if(simulationActive){
-      try{await configureSimulation(fields.revisionId);}
-      catch(error){if(current.current){setFailure(true);setMessage(`采集草稿已生成，但模拟转发未完成：${error.message}。请重新读取工程核对后再试。`);if(error.status===401)callbacks.current.onSessionExpired?.();}}
-      return '';
-    }
-    if(!receivers.length){
-      setPreviewEvidence(null);
-      let revisionRowVersion=generated.revisionRowVersion,cleared=false;
-      if(hadSavedForwarding&&!forwardingUnread){
-        try{
-          const removed=await clearQuickForwarding(scope);
-          if(!current.current)return '';
-          if(removed.receipt){revisionRowVersion=removed.receipt.revisionRowVersion;cleared=true;setLoaded(previous=>previous?{...previous,revisionRowVersion,forwardingSaved:false}:previous);}
-        }catch(error){error.message=`采集草稿已生成，但删除全部转发目标未完成：${error.message}`;throw error;}
-      }
-      callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion,generated:true,forwardingSaved:false,reviewNotes:[...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
-      resolveReceiver();
-      setMessage(cleared?`已删除全部转发目标并保存到草稿${publish?'；正在检查并发布采集配置。':'；发布后只采集不转发。'}`
-        :forwardingUnread?'已保存采集草稿；现有转发配置未能在本页核对，本次未修改。'
-        :`已保存采集草稿${publish?'；本次未配置转发目标，正在检查并发布采集配置。':'；本次未配置转发目标，发布后只连接装置采集。'}`);
-      return publish?fields.revisionId:'';
-    }
-    setMessage('正在生成转发目标的映射…');
-    let forwarding;
-    try{forwarding=await generateQuickForwarding(scope,receivers,result.candidates);}
-    catch(error){error.message=`采集草稿已生成，但转发配置未完成：${error.message}`;throw error;}
-    if(!current.current)return '';
-    if(forwarding.status==='existing'){setFailure(true);setMessage('采集草稿已生成；已有转发配置包含本页不支持的内容，请删除该目标后重新配置。');return '';}
-    setLoaded(previous=>previous?{...previous,revisionRowVersion:forwarding.receipt.revisionRowVersion,forwardingSaved:true}:previous);
-    setReceiverDrafts(previous=>{let cursor=0;return previous.map(receiver=>{if(blankReceiver(receiver))return receiver;const destination=forwarding.destinations?.[cursor++];return destination?{...receiver,destinationId:destination.destinationId,key:destination.destinationId,name:destination.name||receiver.name,mappingCount:destination.mappingCount??receiver.mappingCount,newCard:false}:receiver;});});
-    setPreviewEvidence({revisionId:fields.revisionId,revisionRowVersion:forwarding.receipt.revisionRowVersion,candidates:result.candidates,monitorIndexes:forwarding.monitorIndexes,files:inputRef.current?.sources.flatMap(source=>source.files.map(file=>({fileId:file.fileId,name:file.name})))||[]});
-    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:forwarding.receipt.revisionRowVersion,generated:true,forwardingSaved:true,reviewNotes:[...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
-    resolveReceiver();
-    setMessage(`已保存 ${forwarding.count} 条转发映射（${receivers.length} 个目标）${publish?'；正在检查并发布。':'到草稿，尚未运行。'}`);
+    setPreviewEvidence(null);
+    callbacks.current.onCommitted?.({revisionId:fields.revisionId,projectName:callbacks.current.project?.name,revisionRowVersion:generated.revisionRowVersion,generated:true,reviewNotes:[...(result.warnings||[]).map(item=>item.message),...(result.files||[]).filter(file=>file.excludedRows>0).map(file=>`${file.sheetName||'点表'}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对。`)]});
+    setMessage(`已保存采集草稿${publish?'；正在检查并发布配置。':'；发布后生效。'}转发配置请在转发页核对。`);
     return publish?fields.revisionId:'';
   }
   async function saveQuickAndContinue({publish=true}={}){
     if(!client||!forwardOnly||busyRef.current||uncertain||(publish&&callbacks.current.publicationDenied))return;
-    const activeReceivers=receiverDrafts.filter(receiver=>!blankReceiver(receiver));
-    // `generate()` replaces the loaded setup without the forwarding flag; keep
-    // the fact that this revision already had targets before the reload.
-    const hadSavedForwarding=snapshot.current?.forwardingSaved===true;
-    if(publish&&forwardingUnread&&!activeReceivers.length){
-      const proceed=typeof globalThis.confirm==='function'&&globalThis.confirm('现有转发配置未能读取或不受本页支持；发布可能包含未在本页核对的目标和映射。是否继续发布？');
-      if(!proceed){setFailure(true);setMessage('已取消发布；请重新读取工程核对现有转发配置。');return;}
-    }
-    // Removing every saved target is an explicit delete: never take the
-    // "publish the saved revision as-is" shortcut in that case.
-    if(publish&&!simulationActive&&!(snapshot.current?.forwardingSaved===true&&!activeReceivers.length)&&canReviewSavedForwardSetup({loaded:snapshot.current,revisionId:context.revisionId,dirty,receiverPending,uncertain,pending:cadPending||runtimePending||quickForwardPending||statePageDirty||stateSaveUnknown||stateApplyPending||stateExternalPending,forwardingRequired:activeReceivers.length>0})){
+    if(publish&&canReviewSavedForwardSetup({loaded:snapshot.current,revisionId:context.revisionId,dirty,receiverPending,uncertain,pending:cadPending||runtimePending||quickForwardPending||statePageDirty||stateSaveUnknown||stateApplyPending||stateExternalPending,forwardingRequired:false})){
       callbacks.current.onGenerateAndRun?.(context.revisionId);return;
     }
     const sources=inputRef.current?.sources||[];
@@ -286,16 +181,7 @@ export function ProjectSetup({context}) {
     if(sources.some(source=>source.files.some(file=>file.ioaStart!==undefined&&(!Number.isInteger(file.ioaStart)||file.ioaStart<1||file.ioaStart>16777215)))){setFailure(true);setMessage('信息体起始地址须为 1 到 16777215 的整数。');return;}
     if(sources.some(source=>source.files.some(file=>file.dataEndRow!==undefined&&(!Number.isInteger(file.dataEndRow)||file.dataEndRow<=file.headerRow||file.dataEndRow>11000)))){setFailure(true);setMessage('数据结束行须在表头行之后，且不超过 11000。');return;}
     if(sources.some(source=>{const address=source.remoteAddress.trim();return !hostValid(address)||(!address.includes(':')&&!/^\d+(?:\.\d+){3}$/.test(address));})){setFailure(true);setMessage('请填写有效的装置 IP 地址。');return;}
-    if(forwardingUnsupported&&activeReceivers.length){setFailure(true);setMessage(`${forwardingUnsupported} 请删除现有目标后重新配置，或只采集。`);return;}
-    if(simulationActive&&(activeReceivers.length!==1||activeReceivers[0].protocol!=='simulation')){setFailure(true);setMessage('本机模拟只能配置一个转发目标，且不能与其他目标同时使用。');return;}
-    for(const receiver of activeReceivers){
-      if(receiver.protocol==='iec104Server'){
-        if(!literalIp(receiver.listenAddress.trim())||!Number.isInteger(receiver.port)||receiver.port<1||receiver.port>65535||!Number.isInteger(receiver.commonAddress)||receiver.commonAddress<1||receiver.commonAddress>65535){setFailure(true);setMessage('请填写有效的 IEC 104 本机监听 IP、端口和公共地址。');return;}
-      }else if(receiver.protocol==='udpSender'){
-        if(!literalIp(receiver.remoteAddress.trim())||!Number.isInteger(receiver.remotePort)||receiver.remotePort<1||receiver.remotePort>65535||!Number.isInteger(receiver.stationId)||receiver.stationId<0||receiver.stationId>65535){setFailure(true);setMessage('请填写有效的接收端 IP 地址、端口和站号。');return;}
-      }
-    }
-    busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存点表、装置地址和转发目标…');
+    busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存点表和装置地址…');
     let runRevision='';
     try{const fields=await initializeAndSave({quickDefaults:true});const result=await client.plan(fields);if(!current.current)return;setPlan(result);
       const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
@@ -306,11 +192,8 @@ export function ProjectSetup({context}) {
       });
       setQuickWarnings([...(result.warnings||[]),...excludedWarnings]);
       if(!result.ready){setDetails(true);setFailure(true);setMessage((result.issues||[]).some(issue=>issue.code==='ROW_LIMIT')?'采集资料已保存；全部点表超过快捷生成 40000 行，请减少点表或拆分工程后重新发布。':`点表和地址已保存，但有 ${result.issueCount} 项需要核对，尚未生成采集点。`);return;}
-      const unsupported=activeReceivers.length?unsupportedQuickCandidates(result.candidates):[];
-      if(unsupported.length){setFailure(true);setMessage(`有 ${unsupported.length} 个点的类型不支持快捷转发（例如 ${unsupported.slice(0,3).map(item=>`${item?.name||'未命名'} 第 ${item?.row||'?'} 行`).join('、')}）。尚未生成草稿，请修正点表或只采集。`);return;}
-      const receivers=activeReceivers.map(receiver=>({...receiver,remoteAddress:receiver.remoteAddress.trim(),listenAddress:receiver.listenAddress.trim()}));
       if(!completeAddressSamples(result,inputRef.current))throw Error('未取得完整的地址样例，请重新检查点表；尚未生成或发布。');
-      runRevision=await completeQuickPlan(fields,result,publish,receivers,hadSavedForwarding);
+      runRevision=await completeQuickPlan(fields,result,publish);
     }
     catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);if(runRevision){callbacks.current.onPendingChange?.(false);callbacks.current.onGenerateAndRun?.(runRevision);}}}
   }
@@ -386,26 +269,7 @@ export function ProjectSetup({context}) {
 
           {forwardOnly&&<button type="button" className="quick-add-card" disabled={disabled||data.sources.length>=setupInputLimits(scheme).sources} onClick={addSource}>＋ 添加采集通道</button>}
           </section>
-          {forwardOnly&&<section className="quick-region quick-forwarding-region" aria-label="转发区域">
-            <div className="quick-region-heading"><div><h2>转发区域</h2><p>填写上级系统或接收端地址；可添加多个目标，也可保留空白只采集不转发。</p><small>“全部采集点”按当前草稿点位数统计；每个目标都会映射全部采集点{(dirty||receiverPending)?'（统计基于上次保存）':''}。</small></div><span>{receiverDrafts.length} 个转发目标</span></div>
-            {forwardingUnsupported&&<div className="ps-message ps-error" role="alert"><span>{forwardingUnsupported} {forwardingReadFailed?'请重新读取工程核对现有转发配置。':'请清除现有配置后按快捷方式重新配置，或只采集。'}</span>{!forwardingReadFailed&&<button type="button" disabled={disabled||quickForwardPending} onClick={()=>void clearUnsupportedForwarding()}>{quickForwardPending?'清除中…':'清除现有转发配置'}</button>}</div>}
-            {receiverDrafts.map((receiver,index)=>{
-              const totalPoints=loaded?.pointCount||0;
-              const mapped=receiver.mappingCount||0;
-              return <section className="ps-source quick-forward-card" key={receiver.key} aria-label={`转发目标 ${index+1}`}>
-              <div className="ps-source-title"><InlineName value={receiver.name} prefix={`目标 ${index+1}`} label={`转发目标 ${index+1}`} disabled={disabled} onCommit={value=>editReceiver(index,{name:value})}/><span>{receiver.destinationId?'已保存':'新目标'} · {receiver.protocol==='iec104Server'?'IEC 104':receiver.protocol==='simulation'?'本机模拟':'UDP'}</span>{(receiverDrafts.length>1||!!receiver.destinationId)&&<button type="button" disabled={disabled} onClick={()=>removeReceiver(index)}>移除目标</button>}</div>
-              <div className="quick-setup-row"><div className="quick-setup-row-title"><span className="quick-setup-icon quick-setup-icon-file"><FileText size={25}/></span><div><h3>转发映射</h3><p>本目标转发的采集点与输出映射。</p></div></div><div className="quick-setup-row-content">
-                <div className="quick-forward-mapping-summary">
-                  {totalPoints?<><span>全部采集点 {totalPoints} 个</span>{receiver.destinationId?<span className="quick-forward-mapping-count">已映射 {mapped} 条</span>:<span className="quick-forward-mapping-muted">保存草稿后生成全部映射</span>}{receiver.destinationId&&mapped>totalPoints&&<span className="quick-forward-mapping-warn" title="映射多于当前采集点，可能包含已移除的点">映射多于当前点数，请核对</span>}{receiver.destinationId&&mapped<totalPoints&&<span className="quick-forward-mapping-muted">保存后补齐到 {totalPoints} 条</span>}</>:<span className="quick-forward-mapping-muted">尚未生成采集点</span>}
-                </div>
-              </div></div>
-              <div className="quick-setup-row"><div className="quick-setup-row-title"><span className="quick-setup-icon"><HardDrives size={25}/></span><div><h3>转发目标</h3><p>选择协议并配置连接。</p></div></div><div className="quick-setup-row-content">
-                <div className="quick-forward-fields quick-acquisition-fields"><label>转发协议<select aria-label={`转发目标 ${index+1} 协议`} title={receiver.protocol==='iec104Server'?'IEC 60870-5-104 服务端：监听本机地址，由上级系统连接':receiver.protocol==='udpSender'?'UDP 点值转发：向接收端地址发送数据':'本机 UDP 模拟：向本机模拟接收器发送数据'} value={receiver.protocol} disabled={disabled||!!receiver.destinationId} onChange={e=>editReceiver(index,{protocol:e.target.value})}><option value="udpSender" title="UDP 点值转发：向接收端地址发送数据">UDP</option><option value="iec104Server" title="IEC 60870-5-104 服务端：监听本机地址，由上级系统连接">104</option>{simulation&&<option value="simulation" title="本机 UDP 模拟：向本机模拟接收器发送数据">本机模拟</option>}</select></label>{receiver.protocol==='iec104Server'&&<label>本机监听 IP<input aria-label={`转发目标 ${index+1} 本机监听 IP`} value={receiver.listenAddress} maxLength={128} disabled={disabled} onChange={e=>editReceiver(index,{listenAddress:e.target.value})}/></label>}{receiver.protocol==='udpSender'&&<label>接收端 IP 地址<input aria-label={`转发目标 ${index+1} 接收端 IP 地址`} value={receiver.remoteAddress} maxLength={128} placeholder="例如 192.168.1.20" disabled={disabled} onChange={e=>editReceiver(index,{remoteAddress:e.target.value})}/></label>}</div>
-                {receiver.protocol==='udpSender'?<><small>UDP 端口 {receiver.remotePort} · 站号 {receiver.stationId}{blankReceiver(receiver)?' · 未填写接收端地址时本次只采集不转发':''}</small><details className="ps-quick-sheet"><summary>连接高级设置</summary><div className="quick-forward-fields"><label>UDP 接收端口<input aria-label={`转发目标 ${index+1} UDP 接收端口`} type="number" min="1" max="65535" value={receiver.remotePort} disabled={disabled} onChange={e=>editReceiver(index,{remotePort:e.target.value===''?'':Number(e.target.value)})}/></label><label>报文站号<input aria-label={`转发目标 ${index+1} 报文站号`} type="number" min="0" max="65535" value={receiver.stationId} disabled={disabled} onChange={e=>editReceiver(index,{stationId:e.target.value===''?'':Number(e.target.value)})}/></label></div><small>点号优先取自点表；未提供时自动分配，后续修改保留已有索引。</small></details></>:receiver.protocol==='iec104Server'?<><small>端口 {receiver.port} · 公共地址 {receiver.commonAddress}。上级连接本机监听地址，127.0.0.1 仅供本机测试。</small><details className="ps-quick-sheet"><summary>连接高级设置</summary><div className="quick-forward-fields"><label>监听端口<input aria-label={`转发目标 ${index+1} 监听端口`} type="number" min="1" max="65535" value={receiver.port} disabled={disabled} onChange={e=>editReceiver(index,{port:e.target.value===''?'':Number(e.target.value)})}/></label><label>转发公共地址<input aria-label={`转发目标 ${index+1} 转发公共地址`} type="number" min="1" max="65535" value={receiver.commonAddress} disabled={disabled} onChange={e=>editReceiver(index,{commonAddress:e.target.value===''?'':Number(e.target.value)})}/></label></div><small>新映射沿用采集 IOA，发布前请核对完整映射。仅支持单点和实数遥测，遥控关闭。</small></details></>:<small>本机模拟将使用 127.0.0.1:{simulation?.remotePort}，索引仅供测试。</small>}
-              </div></div>
-            </section>;})}
-            <button type="button" className="quick-add-card" disabled={disabled||receiverDrafts.length>=100} onClick={addReceiver}>＋ 添加转发目标</button>
-          </section>}</>;
+</>;
   const stateSaveKey=()=>`state-defaults-save:${context.actorUserId||''}:${context.project?.projectId}:${revision.current}`;
   function rememberStateSave(pending){rememberPendingWrite(stateSaveKey(),pending);setStateSaveUnknown(pending);}
   async function finishStateSave(pending) {
@@ -462,8 +326,8 @@ export function ProjectSetup({context}) {
   return <>
     {inlineState&&stateDetails&&createPortal(stateDetails,advancedActionTarget)}
     <div className="project-setup" inert={statePage&&inlineState?true:undefined}>
-    <header className="ps-heading" hidden={context.singlePage&&needsDraft}><div>{!context.singlePage&&<div className="ps-eyebrow">工程配置</div>}<div className="ps-title-row"><h1>{forwardOnly?'工程配置':preview?'工程预览':scheme?'配置工程资料':'开始配置当前工程'}</h1></div><p>{forwardOnly?'填写点表与采集地址，按需在下方配置转发目标，点击发布即可自动检查并运行。':preview?'以下画面来自已保存的工程草稿，数值在发布并完成同步后显示。':'先提供点表，系统自动检查并生成基础配置。需要补充的信息会在检查后展开。'}</p></div>
-      {project&&<div className="ps-heading-meta"><div className="ps-heading-chips"><span className="ps-project-name" title={project.projectId}>{project.name||project.projectId}</span><span className="ps-tag">{project.activeRevisionId?'已有运行配置':'尚未发布'}</span></div>{forwardOnly&&ready&&!context.loading&&<div className="ps-heading-actions"><button type="button" disabled={quickActionBlocked} onClick={()=>void saveQuickAndContinue({publish:false})}>保存草稿</button><button type="button" className="ps-primary" disabled={quickActionBlocked||context.publicationDenied} onClick={()=>void saveQuickAndContinue()}>{busy?'处理中…':simulationActive?'生成并浏览':'发布'}</button></div>}</div>}</header>
+    <header className="ps-heading" hidden={context.singlePage&&needsDraft}><div>{!context.singlePage&&<div className="ps-eyebrow">工程配置</div>}<div className="ps-title-row"><h1>{forwardOnly?'采集配置':preview?'工程预览':scheme?'配置工程资料':'开始配置当前工程'}</h1></div><p>{forwardOnly?'填写点表和采集地址，发布后即可在运行监控查看实时数据。转发可在采集运行后单独配置。':preview?'以下画面来自已保存的工程草稿，数值在发布并完成同步后显示。':'先提供点表，系统自动检查并生成基础配置。需要补充的信息会在检查后展开。'}</p></div>
+      {project&&<div className="ps-heading-meta"><div className="ps-heading-chips"><span className="ps-project-name" title={project.projectId}>{project.name||project.projectId}</span><span className="ps-tag">{project.activeRevisionId?'已有运行配置':'尚未发布'}</span></div>{forwardOnly&&ready&&!context.loading&&<div className="ps-heading-actions"><button type="button" disabled={quickActionBlocked} onClick={()=>void saveQuickAndContinue({publish:false})}>保存草稿</button><button type="button" className="ps-primary" disabled={quickActionBlocked||context.publicationDenied} onClick={()=>void saveQuickAndContinue()}>{busy?'处理中…':'发布'}</button></div>}</div>}</header>
     {forwardOnly&&message&&<p className={failure?'ps-message ps-error':'ps-message'} role={failure?'alert':'status'}>{message}</p>}
     {context.runtimeReference&&<div className="ps-runtime-context" role="status"><strong>来自运行排障：{context.runtimeReference.name||'所选通道'}</strong><p>{runtimeTarget?.status==='found'?'已定位对应采集装置。草稿参数可能与运行版本不同；保存后仍需发布。':context.runtimeReference.destinationId?'已定位转发配置；请在下方展开区核对原目标。':loaded?runtimeTarget?.message:'正在读取对应草稿。'}</p><button type="button" disabled={disabled||dirty} onClick={context.onReturnRuntime}>返回运行排障</button></div>}
     {stateExternalPending&&!statePage&&<p className="ps-message" role="status">本工程有待核查的状态含义写入；请先完成当前编辑，再进入状态含义预设核查。</p>}
@@ -488,7 +352,7 @@ export function ProjectSetup({context}) {
           {!forwardOnly&&<div className="ps-field"><label htmlFor="ps-name">工程名称</label><input id="ps-name" maxLength={128} value={name} required disabled={disabled||!initial} onChange={e=>{setName(e.target.value);setDirty(true);}} placeholder={scheme==='central'?'例如：110kV 城南站集控工程':'例如：110kV 城南站辅控系统'}/><small>{modes.find(m=>m[0]===scheme)?.[1]} · 一个当前工程，按来源添加采集通道。</small></div>}
           {forwardOnly&&plan&&<div className="ps-card" role="status"><strong>点表检查结果{dirty?'（上次检查）':''}</strong><p>已识别：遥信 {plan.candidates.filter(point=>point.type==='single_point'||point.type==='double_point').length}，遥测 {plan.candidates.filter(point=>point.type==='analog').length}，其他 {plan.candidates.filter(point=>!['single_point','double_point','analog'].includes(point.type)).length}。{plan.issueCount?`另有 ${plan.issueCount} 条检查记录需要处理，部分行尚未识别。`:''}</p>{plan.candidates.some(point=>point.unitRecognition==='name_explicit')&&<p>已从点名明确标注自动识别 {plan.candidates.filter(point=>point.unitRecognition==='name_explicit').length} 个单位；请核对，人工修改优先保留。</p>}{plan.candidates.some(point=>point.type==='analog'&&!point.unit)&&<p>其中 {plan.candidates.filter(point=>point.type==='analog'&&!point.unit).length} 个遥测点未填写单位；可在本页点位高级设置中手动或批量设置，不会自动换算数值。</p>}</div>}
           {scheme==='central'&&<p role="note">集控资料可暂存最多 {setupInputLimits(scheme).sources} 台装置、{setupInputLimits(scheme).files} 份点表，原件合计 8 MiB。当前自动组态每次最多 40000 行；较大点表可分批检查和准备；核验后可提交最多10万点草稿；提交后请进入发布，按检查结果确认当前配置是否可用。</p>}
-          {forwardOnly?<QuickForwardSetup>{simulationActive&&<p>本机模拟试用：生成时会配置 127.0.0.1:{simulation.remotePort}，索引仅供测试。</p>}{sourceFields}</QuickForwardSetup>:sourceFields}
+          {forwardOnly?<QuickForwardSetup>{sourceFields}</QuickForwardSetup>:sourceFields}
           {!forwardOnly&&<div className="ps-field"><label htmlFor="ps-cad">CAD 文件 <span>可选</span></label><input id="ps-cad" type="file" multiple accept=".dxf,.dwg" disabled={disabled} onChange={e=>{void addFiles([...e.target.files],undefined,true);e.target.value='';}}/><small>DXF / DWG · 单份 2 MiB，原始文件合计 8 MiB。DWG 由服务器转换，保留原件；生成后配置图层、底图与设备位置。</small>{data.drawings.map((f,j)=><div className="ps-drawing" key={f.fileId}><span>{f.name}{!f.contentBase64&&<a href={'/api/v1/engineering/file?'+new URLSearchParams({projectId:project.projectId,revisionId:revision.current,fileId:f.fileId})}> 下载原图</a>}</span><label className="ps-file-action">替换原图<input type="file" accept=".dxf,.dwg" disabled={disabled} aria-label={`替换原图 ${f.name}`} onChange={e=>{void replaceFile(e.target.files[0],undefined,j,true);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>{const next=structuredClone(data);next.drawings.splice(j,1);edit(next);}}>移除</button></div>)}</div>}
         </div>
         {forwardOnly&&plan&&<SemanticReview candidates={plan.candidates} stale={dirty}/>}

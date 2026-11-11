@@ -4,6 +4,7 @@
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/project/IForwardingRepository.h"
+#include "powercommscada/project/Channel.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include "powercommscada/project/Project.h"
 #include "powercommscada/project/ProjectRevision.h"
@@ -27,6 +28,7 @@ public:
         QStringView, std::function<bool()>) = 0;
     virtual persistence::DbResult<std::optional<project::ForwardingOperationRecord>> operation(QStringView, QStringView) = 0;
     virtual persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView, const project::DraftSourcePageRequest &) = 0;
+    virtual persistence::DbResult<QList<project::Channel>> channels(QStringView) = 0;
 };
 using ForwardingHttpBackendFactory = std::function<std::unique_ptr<IForwardingHttpBackend>()>;
 ForwardingHttpBackendFactory createMySqlForwardingHttpBackendFactory(

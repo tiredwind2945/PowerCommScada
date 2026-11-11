@@ -27,10 +27,10 @@ test('one click prepares, creates and dispatches a complete 100k bundle; lost ar
   assert.equal(w.journal.batch.status,'applying');assert.ok(readBundlePublication(c,f.storage));
 });
 test('lost dispatch and refresh retain original batch and do not repeat any write',async()=>{
-  const f=fixture({lostDispatch:true}),w=createBundlePublicationWorkflow(c,f);await w.publish('draft');
+  const f=fixture({lostDispatch:true}),w=createBundlePublicationWorkflow(c,f);await w.publish('draft',undefined,{autoRuntime:true});
   const old=w.journal;assert.equal(old.stage,'dispatch');assert.ok(old.intent);
   const writes=f.calls.filter(x=>x.write).length;const restored=createBundlePublicationWorkflow(c,f);await restored.check();
-  assert.equal(restored.journal.batchId,old.batchId);assert.equal(f.calls.filter(x=>x.write).length,writes);await assert.rejects(restored.publish('draft'));
+  assert.equal(restored.journal.batchId,old.batchId);assert.equal(restored.journal.autoRuntime,true);assert.equal(f.calls.filter(x=>x.write).length,writes);await assert.rejects(restored.publish('draft'));
 });
 test('disabled deployment and event history policies stop before batch creation without stripping configuration',async()=>{
   for(const options of [{disabled:true},{eventHistory:true}]){const f=fixture(options),w=createBundlePublicationWorkflow(c,f);await assert.rejects(w.publish('draft'));assert.equal(f.calls.filter(x=>x.write&&x.path.startsWith('/api/v1/publication-batches')).length,0);assert.equal(w.journal.stage,'preparing');w.finish();assert.equal(readBundlePublication(c,f.storage),null);}

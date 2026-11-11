@@ -1195,6 +1195,12 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             if (it == m_trustedPeers.cend()) return std::nullopt;
             auto peer=it.value();
             if(m_partitionRuntime&&m_partitionPending.contains(peer.registration.nodeId))return std::nullopt;
+            const auto partitionStores=m_partitionedStores.value(peer.registration.nodeId);
+            for(auto store=partitionStores.cbegin();store!=partitionStores.cend();++store)
+                if(store.value()&&store.value()->valid()&&peer.registration.projectIds.contains(store.key())
+                    &&store.value()->projectId()==store.key()&&store.value()->nodeId()==peer.registration.nodeId
+                    &&store.value()->revisionId()==peer.trustedConfigRevisions.value(store.key()))
+                    peer.publishedChannelBindings.insert(store.key(),store.value()->inputChannelIds());
             if (m_nodeTrustGuardFactory) {
                 peer.nodeTrustGuard=m_nodeTrustGuardFactory(peer.registration.nodeId);
                 if (!peer.nodeTrustGuard) return std::nullopt;

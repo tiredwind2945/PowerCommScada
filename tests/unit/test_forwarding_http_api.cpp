@@ -104,6 +104,12 @@ private:
 class ForwardingBackend final : public app::IForwardingHttpBackend
 {
 public:
+    persistence::DbResult<QList<project::Channel>> channels(QStringView revision) override
+    {
+        QMutexLocker lock(&m_state->mutex);
+        if(revision!=m_state->published.revisionId)return error<QList<project::Channel>>(persistence::DbErrorCode::NotFound);
+        return okay(QList<project::Channel>(m_state->sourceChannels.cbegin(),m_state->sourceChannels.cend()));
+    }
     persistence::DbResult<project::DraftRuntimeModelSource> sources(QStringView revision, const project::DraftSourcePageRequest &page) override
     {
         QMutexLocker lock(&m_state->mutex);
@@ -306,6 +312,35 @@ private slots:
         QCOMPARE(wait(h.api.runtime(request)).status,200);
         h.state->revokeOnRead=true;
         QCOMPARE(wait(h.api.runtime(request)).status,403);
+    }
+    void runtimeIncludesPublishedAcquisitionNodesWithoutForwardingDestinations() {
+        Harness h;
+        project::Channel source;source.projectId="project-1";source.revisionId="revision-live";
+        source.channelId="input-1";source.nodeId="node-input";source.role=project::ChannelRole::Acquisition;
+        h.state->sourceChannels.append(source);
+        auto request=h.request(false,true);request.path="/api/v1/forwarding/runtime";
+        app::ForwardingHttpApi observed{h.auth,h.policy,[state=h.state]{return std::make_unique<ForwardingBackend>(state);},
+            [](QStringView node,QStringView project,QStringView revision){
+                if(node!=u"node-input"||project!=u"project-1"||revision!=u"revision-live")return QJsonObject{{"status","unknown"},{"validForMillis",0},{"runtimeStatistics",QJsonArray{}}};
+                return QJsonObject{{"status","current"},{"validForMillis",5000},
+                    {"runtimeStatistics",QJsonArray{QJsonObject{{"channelId","input-1"},{"state","running"}}}}};
+            }};
+        auto response=wait(observed.runtime(request));QCOMPARE(response.status,200);
+        auto nodes=json(response)["nodes"].toArray();QCOMPARE(nodes.size(),1);
+        QCOMPARE(nodes[0].toObject()["nodeId"],QJsonValue("node-input"));
+        QVERIFY(nodes[0].toObject()["outputs"].toArray().isEmpty());
+        const auto observation=nodes[0].toObject()["observation"].toObject();
+        QCOMPARE(observation["status"],QJsonValue("current"));
+        QCOMPARE(observation["runtimeStatistics"].toArray()[0].toObject()["state"],QJsonValue("running"));
+        auto config=configuration();config.destinations[0].nodeId="node-output";
+        h.addConfiguration("revision-live",config);
+        response=wait(h.api.runtime(request));QCOMPARE(response.status,200);
+        nodes=json(response)["nodes"].toArray();QCOMPARE(nodes.size(),2);
+        QCOMPARE(nodes[0].toObject()["nodeId"],QJsonValue("node-input"));
+        QCOMPARE(nodes[1].toObject()["nodeId"],QJsonValue("node-output"));
+        QCOMPARE(nodes[1].toObject()["outputs"].toArray().size(),1);
+        source.projectId="other-project";source.nodeId="other-node";h.state->sourceChannels.append(source);
+        response=wait(h.api.runtime(request));QCOMPARE(json(response)["nodes"].toArray().size(),2);
     }
     void requiresSessionOriginAndCsrfBeforeStorage()
     {

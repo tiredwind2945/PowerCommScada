@@ -15,13 +15,13 @@ try{for(const f of output.outputFiles)await writeFile(join(dir,basename(f.path).
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
- assert.match(html,/<h1>工程配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
- assert.match(html,/转发协议/);assert.match(html,/UDP 点值转发：向接收端地址发送数据/);assert.match(html,/IEC 60870-5-104 服务端/);
+ assert.match(html,/<h1>采集配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
+ assert.doesNotMatch(html,/转发协议|接收端 IP 地址|本机监听 IP/);
  assert.match(html,/采集通道采集协议/);assert.match(html,/>104<\/option>/);assert.match(html,/IEC 60870-5-104 客户端：连接采集装置获取数据/);assert.match(html,/61850（暂不支持）/);
- assert.match(html,/采集区域/);assert.match(html,/转发区域/);
- assert.match(html,/＋ 添加采集通道/);assert.match(html,/＋ 添加转发目标/);
- assert.match(html,/aria-label="采集来源 1"/);assert.match(html,/aria-label="转发目标 1"/);
- assert.match(html,/aria-label="重命名装置 1"/);assert.match(html,/aria-label="重命名转发目标 1"/);
+ assert.match(html,/采集区域/);assert.doesNotMatch(html,/转发区域/);
+ assert.match(html,/＋ 添加采集通道/);assert.doesNotMatch(html,/＋ 添加转发目标/);
+ assert.match(html,/aria-label="采集来源 1"/);assert.doesNotMatch(html,/aria-label="转发目标 1"/);
+ assert.match(html,/aria-label="重命名装置 1"/);assert.doesNotMatch(html,/aria-label="重命名转发目标 1"/);
  assert.doesNotMatch(html,/为此装置追加点表/);assert.match(html,/一个采集装置只能使用一份点表/);
  assert.doesNotMatch(html,/批量采集|批量导入|当前采集装置/);
  assert.doesNotMatch(html,/更多采集装置|管理采集装置/);

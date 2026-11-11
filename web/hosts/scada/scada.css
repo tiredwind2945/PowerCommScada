@@ -498,6 +498,8 @@
 .pc-single-engineering .eg-review-notice,
 .pc-single-engineering #engineering-work-status,
 .pc-single-engineering #engineering-draft-options {display:none;}
+.pc-single-engineering[data-forwarding-view="true"] #engineering-work-status,
+.pc-single-engineering[data-forwarding-view="true"] #engineering-draft-options:not([hidden]) {display:block;}
 .pc-single-engineering #engineering-setup-root .project-setup {padding:0;max-width:none;}
 .pc-single-engineering .engineering-advanced-details {margin:16px 0;border:1px solid #dce4ee;border-radius:10px;background:white;padding:16px 20px;}
 .pc-single-engineering .engineering-advanced-details > summary {cursor:pointer;font-weight:600;color:#405770;}

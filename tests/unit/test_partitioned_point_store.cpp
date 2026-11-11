@@ -46,6 +46,11 @@ bool installReady(PartitionedPointStore &store, const RuntimePartitionCursor &cu
 class PartitionedPointStoreTest : public QObject {
     Q_OBJECT
 private slots:
+    void inputChannelsComeFromPublishedPlan()
+    {
+        const auto definition=plan(8,2);PartitionedPointStore store(definition);
+        QVERIFY(store.valid());QCOMPARE(store.inputChannelIds(),(QSet<QString>{"c-0","c-1"}));
+    }
     void extendedSnapshotPassesWriterWithVersionedPlan()
     {
         const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;

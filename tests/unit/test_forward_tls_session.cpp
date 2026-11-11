@@ -426,6 +426,7 @@ class TestForwardTlsSession : public QObject
 {
     Q_OBJECT
 private slots:
+    void partitionedChannelObservationsRequireExactPublishedChannels();
     void nodeTrustFencesTls_data();
     void nodeTrustFencesTls();
     void initTestCase();
@@ -719,6 +720,44 @@ void TestForwardTlsSession::knownOldRetryRetainsTokenAfterAuthenticatedRead()
     // dispatching, changing SQL state, or making up a known-old receipt.
     service.stop();dispatch.stop();
     QVERIFY(authentication.stop());
+}
+
+void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedChannels()
+{
+    const auto clientCert=cert(m_directory.path(),QStringLiteral("client"));
+    const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),"localhost",{clientCert})));
+    QPointer<ForwardTlsSession> session;int received=0;
+    QObject::connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *connection){
+        session=new ForwardTlsSession(connection,[fingerprint](QByteArrayView actual)->std::optional<TrustedForwardPeer>{
+            if(actual!=fingerprint)return std::nullopt;
+            auto peer=trustedPeer();peer.trustedConfigRevisions["project-a"]="revision-3";
+            peer.supportedOptionalCapabilities={"channelStateV1","forwardingStateV1"};
+            peer.publishedChannelBindings.insert("project-a",{"channel-1"});return peer;
+        },7,&server);
+        QObject::connect(session,&ForwardTlsSession::channelStatesReceived,&server,[&](const QJsonObject &,quint32){++received;});
+    });
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
+    client.connectToHostEncrypted("127.0.0.1",server.serverPort(),"localhost");QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
+    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();
+    caps.append("capabilityNegotiationV1");caps.append("channelStateV1");caps.append("forwardingStateV1");h["capabilities"]=caps;
+    QVERIFY(client.write(frame(QJsonDocument(h).toJson(QJsonDocument::Compact)))>0);
+    QByteArray buffer;QVERIFY(!takeFrame(&client,&buffer).isEmpty());QTRY_VERIFY(session&&session->welcome());
+    auto request=QJsonDocument::fromJson(takeFrame(&client,&buffer)).object();
+    QCOMPARE(request["messageType"],QJsonValue("ChannelStateRequest"));
+    const auto reply=[&](QJsonObject value,const QString &channel,int sequence){
+        value["messageType"]="ChannelStateBatch";value["sequence"]=QString::number(sequence);
+        value["sampledTime"]=PowerComm::ForwardWire::instant(QDateTime::currentDateTimeUtc());
+        value["channels"]=QJsonArray{QJsonObject{{"channelId",channel},{"generation","1"},{"state","running"}}};
+        return client.write(frame(QJsonDocument(value).toJson(QJsonDocument::Compact)))>0;
+    };
+    QVERIFY(reply(request,"channel-1",1));QTRY_COMPARE_WITH_TIMEOUT(received,1,3000);
+    request=QJsonDocument::fromJson(takeFrame(&client,&buffer)).object();
+    QCOMPARE(request["messageType"],QJsonValue("ChannelStateRequest"));
+    QVERIFY(reply(request,"untrusted-channel",2));
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(),QAbstractSocket::UnconnectedState,3000);
+    QCOMPARE(received,1);
 }
 
 void TestForwardTlsSession::monoAnchorWaitsForExactDurablePrefix_data()
@@ -1820,14 +1859,14 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
         connection=accepted;session=new ForwardTlsSession(accepted,[fingerprint,&trusted](QByteArrayView id)->std::optional<TrustedForwardPeer>{
             if(id!=fingerprint)return std::nullopt;auto peer=trustedPeer();
             peer.nodeTrustGuard=[&trusted](const std::function<void()> &next){if(!trusted)return false;next();return true;};
-            peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1"};return peer;
+            peer.supportedOptionalCapabilities={"runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2"};return peer;
         },7,&server);
     });
     QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),QStringLiteral("client"),{cert(m_directory.path(),QStringLiteral("localhost"))}));
     client.connectToHostEncrypted(QStringLiteral("127.0.0.1"),server.serverPort(),QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
     auto helloObject=QJsonDocument::fromJson(hello(false,true)).object();
-    helloObject["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointUpdateBatch","runtimeBundleV1"};
+    helloObject["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointSnapshotCompactV2","pointUpdateBatch","runtimeBundleV1"};
     helloObject["maxBatchBytes"]=1024*1024;
     client.write(frame(QJsonDocument(helloObject).toJson(QJsonDocument::Compact)));
     QTRY_VERIFY_WITH_TIMEOUT(session&&session->welcome()&&connection,5000);
@@ -1843,7 +1882,7 @@ void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames()
     QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->blocks.size(),qsizetype(1));
     const auto digest=QCryptographicHash::hash(encodeRuntimeBundleManifest(bundle->manifest),QCryptographicHash::Sha256).toHex();
     PrepareForwardConfig prepare;prepare.context={"project-a","node-1","instance-1",7,"publication-1","revision-4",digest};
-    prepare.initiatedBy="user-1";prepare.requiredCapabilities={"configFirstApply","runtimeBundleV1","partitionedPointStreamV1"};
+    prepare.initiatedBy="user-1";prepare.requiredCapabilities={"configFirstApply","runtimeBundleV1","partitionedPointStreamV1","pointSnapshotCompactV2"};
     const QByteArray control(powercommscada::transport::QtTlsFrameConnection::MaximumFrameBytes,'x');
     QVERIFY(connection->send(control));
     QCOMPARE(connection->trySend(QByteArrayView("x",1)),powercommscada::transport::QtTlsFrameConnection::SendResult::Backpressure);
@@ -1896,7 +1935,8 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
                 -> std::optional<TrustedForwardPeer> {
                 if (candidate != fingerprint) return std::nullopt;
                 auto peer=trustedPeer();
-                if(bundleMode)peer.supportedOptionalCapabilities={QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1")};
+                peer.supportedOptionalCapabilities={QStringLiteral("pointSnapshotCompactV2")};
+                if(bundleMode)peer.supportedOptionalCapabilities.unite({QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1")});
                 return peer;
             }, 7, &server);
     });
@@ -1908,10 +1948,12 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
                                   server.serverPort(), QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
     auto helloBytes=hello(false,true);
-    if(bundleMode){
+    {
         auto message=QJsonDocument::fromJson(helloBytes).object();
-        message["capabilities"]=QJsonArray{"capabilityNegotiationV1","configFirstApply","partitionedPointStreamV1","pointSnapshotCursor","pointUpdateBatch","runtimeBundleV1"};
-        message["maxBatchBytes"]=1024*1024;
+        auto capabilities=message["capabilities"].toArray();
+        capabilities.append("capabilityNegotiationV1");capabilities.append("pointSnapshotCompactV2");
+        if(bundleMode){capabilities.append("partitionedPointStreamV1");capabilities.append("runtimeBundleV1");message["maxBatchBytes"]=1024*1024;}
+        message["capabilities"]=capabilities;
         helloBytes=QJsonDocument(message).toJson(QJsonDocument::Compact);
     }
     client.write(frame(helloBytes));

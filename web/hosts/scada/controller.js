@@ -184,8 +184,9 @@ const engineeringCapabilities = {overview:'configuration', setup:'configuration'
   screens:'screens', placement:'equipment', publication:'configuration', users:'identity'};
 function canSelectEngineeringView(next) {
   const data = state.engineering;
+  if (callbacks.context?.business === 'forward' && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
   if (firstSetupLocked() && next !== 'setup' && !(next === 'publication' && data.flow.phase === 'unknown' && data.flow.task)) return false;
-  if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next)) return false;
+  if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next) && !(callbacks.context?.business==='forward' && next==='forwarding')) return false;
   const pendingSections = Object.entries(data.pendingSources).filter(([, pending]) => pending).map(([source]) => source === 'identity' ? 'users' : source);
   return activeModules.has(engineeringCapabilities[next]) && canSwitchConfigurationSection({
     current: data.view, next, pending: data.pendingEdits,
@@ -198,10 +199,7 @@ const singlePageEngineering = () => ["forward", "auxiliary"].includes(callbacks.
 const singlePageSections = new Set(["overview", "setup", "acquisition", "forwarding", "publication"]);
 function openInlineSection(view) {
   if (view === "forwarding" && callbacks.context?.business === "forward") {
-    // Acquisition/forwarding business only exposes the quick cards. Runtime
-    // troubleshooting still needs to land on the forwarding region, but there
-    // is no detailed editor to open.
-    dom.querySelector('[aria-label="转发区域"]')?.scrollIntoView({block:"start",behavior:"smooth"});
+    dom.querySelector('#engineering-forwarding-view')?.scrollIntoView({block:"start",behavior:"smooth"});
     return;
   }
   const id = view === "acquisition" ? "engineering-point-details" : view === "forwarding" ? "engineering-forward-details" : "engineering-publication-view";
@@ -216,6 +214,12 @@ function renderEngineeringView() {
   const view = state.engineering.view;
   const single = singlePageEngineering() && singlePageSections.has(view);
   const setupRoot = dom.querySelector("#engineering-setup-root");
+  const separateForwarding = callbacks.context?.business === 'forward' && view === 'forwarding';
+  dom.querySelector('#engineering-panel').dataset.forwardingView=String(separateForwarding);
+  const forwardingView = dom.querySelector('#engineering-forwarding-view');
+  const forwardingParent = dom.querySelector('#engineering-forward-details');
+  if (separateForwarding && forwardingView.parentNode !== dom.querySelector('#engineering-main')) dom.querySelector('#engineering-main').append(forwardingView);
+  if (!separateForwarding && forwardingView.parentNode !== forwardingParent) forwardingParent.append(forwardingView);
   if (single && setupRoot.parentNode !== dom.querySelector("#engineering-main"))
     dom.querySelector("#engineering-main").insertBefore(setupRoot, dom.querySelector("#engineering-advanced-details"));
   const advanced = dom.querySelector('#engineering-advanced-details');
@@ -266,24 +270,27 @@ function renderEngineeringView() {
     dom.querySelector(`#engineering-nav-${id}`).querySelector('span').textContent = configurationSectionLabels[id];
   if (singlePageEngineering()) {
     for (const id of ['overview','acquisition','forwarding','publication']) dom.querySelector(`#engineering-nav-${id}`).hidden=true;
+    if(callbacks.context?.business==='forward') for(const id of ['control','alarms','equipment','screens','placement']) dom.querySelector(`#engineering-nav-${id}`).hidden=true;
     dom.querySelector('#engineering-nav-setup').hidden=false;
-    dom.querySelector('#engineering-nav-setup').textContent='工程配置';
+    dom.querySelector('#engineering-nav-setup span').textContent=callbacks.context?.business==='forward'?'采集配置':'工程配置';
+    if(callbacks.context?.business==='forward'&&activeModules.has('forwarding')) dom.querySelector('#engineering-nav-forwarding').hidden=false;
   }
   if (single) {
     setupRoot.hidden = false;
     dom.querySelector('#engineering-layout').hidden = false;
-    if (engineeringSidebar) engineeringSidebar.hidden = true;
+    if (engineeringSidebar) engineeringSidebar.hidden = callbacks.context?.business!=='forward';
     for (const id of engineeringViews) dom.querySelector(`#engineering-${id}-view`).hidden = true;
     const forwardQuickOnly=callbacks.context?.business==='forward';
     dom.querySelector('#engineering-acquisition-view').hidden = !state.engineering.channelRevisionId || forwardQuickOnly;
     dom.querySelector('#engineering-forwarding-view').hidden = true;
     dom.querySelector('#engineering-point-details').hidden = !state.engineering.channelRevisionId || forwardQuickOnly;
     dom.querySelector('#engineering-forward-details').hidden = true;
+    if(separateForwarding){setupRoot.hidden=true;forwardingView.hidden=false;}
     const presentation=publicationPresentation(state.engineering.flow,{view:state.engineering.view,showOriginal:state.engineering.showOriginalPublication,showCompleted:state.engineering.showCompletedPublication});
     const showPublication=presentation.visible;
     const focusPublication=callbacks.context?.business==='forward'&&presentation.focused;
-    setupRoot.hidden=focusPublication;
-    dom.querySelector('#engineering-advanced-details').hidden=focusPublication||!state.engineering.channelRevisionId;
+    setupRoot.hidden=focusPublication||separateForwarding;
+    dom.querySelector('#engineering-advanced-details').hidden=focusPublication||separateForwarding||!state.engineering.channelRevisionId;
     if(callbacks.context?.business==='forward'){
       dom.querySelector('#publication-flow-title').textContent=presentation.title;
       dom.querySelector('#publication-flow-description').textContent=presentation.description;
@@ -365,7 +372,7 @@ function renderEngineering() {
   dom.querySelector("#engineering-node-status").textContent = "待核验";
   dom.querySelector("#engineering-project-stage").textContent = data.channelRevisionId ? "工程草稿" : "未选草稿";
   if (ui?.icons) {
-    for (const [id, name] of [["acquisition", "devices"], ["forwarding", "forward"], ["publication", "check"], ["settings", "gear"], ["back", "back"], ["notice", "info"], ["draft-close", "close"]]) {
+    for (const [id, name] of [["setup", "devices"], ["acquisition", "devices"], ["forwarding", "forward"], ["publication", "check"], ["settings", "gear"], ["back", "back"], ["notice", "info"], ["draft-close", "close"]]) {
       dom.querySelector(`#engineering-icon-${id}`).src = ui.icons[name];
     }
   }
@@ -449,7 +456,7 @@ function renderEngineering() {
   const batchRoot=dom.querySelector('#publication-batch-root'),advancedPublication=dom.querySelector('#publication-advanced');
   if(partitioned){advancedPublication.before(batchRoot);dom.querySelector('#publication-flow-panel').hidden=true;}
   else if(batchRoot.parentNode!==advancedPublication)advancedPublication.prepend(batchRoot);
-  ui?.updatePublicationBatch?.({...commonContext,revisionId:data.channelRevisionId,
+  ui?.updatePublicationBatch?.({...commonContext,business:callbacks.context?.business,revisionId:data.channelRevisionId,
     partitioned,publishRequest:data.partitionPublishRequest||0,
     visible:partitioned&&currentPath==='/engineering'||data.view==='publication'&&currentPath==='/engineering',
     hidden:partitioned&&data.view!=='publication',
@@ -457,7 +464,12 @@ function renderEngineering() {
     onRuntime:()=>openProjectRuntime(projectId),
     locked:Object.entries(data.pendingSources).some(([source,pending])=>source!=='publication'&&pending)||data.creatingDraft||data.discoveringDrafts,
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
-    onCommitted:value=>{if(current()&&value.status==='ready'&&value.runtimeReady){data.sealedRevisionId=value.revisionId;retirePublishedDraft();void loadProjects(false);}}});
+    onCommitted:(value,{autoEnter=false}={})=>{if(current()&&value.status==='ready'&&value.runtimeReady){
+      data.sealedRevisionId=value.revisionId;retirePublishedDraft();data.partitionPublishRequest=0;
+      void loadProjects(false,false).then(()=>{
+        if(autoEnter&&!disposed&&current()&&currentPath==='/engineering'&&data.projects.some(project=>project.projectId===value.projectId&&project.activeRevisionId===value.revisionId))openProjectRuntime(value.projectId);
+      });
+    }}});
   ui?.updateAcquisition({
     singlePage:singlePageEngineering(),
     inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
@@ -473,8 +485,9 @@ function renderEngineering() {
   ui?.updateAlarms?.({...commonContext, revisionId: data.alarmRevisionId,
     refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
     onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
-  ui?.updateForwarding?.({...commonContext, runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
-    refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding" || (singlePageEngineering() && data.view === "setup" && !!data.forwardingRevisionId),
+  ui?.updateForwarding?.({...commonContext, business:callbacks.context?.business, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
+    refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding" || (callbacks.context?.business!=='forward' && singlePageEngineering() && data.view === "setup" && !!data.forwardingRevisionId),
+    onPublish: revisionId=>{if(current())window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);},
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
   ui?.updateControl?.({...commonContext, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
@@ -1699,7 +1712,7 @@ function applySimpleTask(task) {
     if (task.revisionId === data.channelRevisionId) {data.sealedRevisionId = task.revisionId; retirePublishedDraft();}
     data.editingMessage = flow.message;
     const enterRuntime = !!flow.enterRuntimeOnComplete; flow.enterRuntimeOnComplete = false;
-    void loadProjects(false).then(()=>{
+    void loadProjects(false,false).then(()=>{
       if (enterRuntime && !disposed && data===state.engineering && flow.phase==='completed'
           && data.projects.some(project=>project.projectId===task.projectId && project.activeRevisionId===task.revisionId)) openProjectRuntime(task.projectId);
     });
@@ -2581,7 +2594,7 @@ function renderRoute() {
   const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
     : currentPath === '/ops' ? ['monitoring','equipment','screens','alarms','history','control'].some(name=>activeModules.has(name))
       : currentPath === '/diagnostics' && ['identity','pointDiagnostics'].some(name=>activeModules.has(name));
-  if (navigationSlot && engineeringSidebar) engineeringSidebar.hidden = currentPath !== '/engineering' || !workspaceAllowed || (singlePageEngineering() && singlePageSections.has(state.engineering.view));
+  if (navigationSlot && engineeringSidebar) engineeringSidebar.hidden = currentPath !== '/engineering' || !workspaceAllowed || (callbacks.context?.business!=='forward' && singlePageEngineering() && singlePageSections.has(state.engineering.view));
   dom.querySelector('#scada-capability-unavailable').hidden = workspaceAllowed;
   dom.querySelector('#workspace-panel').hidden = !workspaceAllowed;
   if (!workspaceAllowed) return;
@@ -2688,12 +2701,18 @@ dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
 
 dom.querySelector('#engineering-nav-setup').addEventListener('click',()=>{
   if(!canSelectEngineeringView('setup'))return;
+  state.engineering.targetView='';
   state.engineering.view='setup';renderEngineering();
 });
 dom.querySelector('#engineering-other-settings summary').addEventListener('click',event=>{if(firstSetupLocked())event.preventDefault();});
 for (const id of engineeringViews) {
   dom.querySelector(`#engineering-nav-${id}`).addEventListener("click", () => {
     if (!canSelectEngineeringView(id)) return;
+    if (id==='forwarding' && callbacks.context?.business==='forward' && !state.engineering.forwardingRevisionId) {
+      state.engineering.targetView='forwarding';
+      void startSimpleEditing();
+      return;
+    }
     if (state.engineering.view === id) {renderEngineeringView(); return;}
     if (id === 'overview') {
       if (state.engineering.pendingEdits || simpleFlowLocked()) return;
