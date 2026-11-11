@@ -7,3 +7,5 @@ assert.deepEqual(sortPointDirectory(points,{key:'ordinal',direction:'descending'
 assert.equal(sortPointDirectory(points,{key:'unit',direction:'descending'}).at(-1).pointId,'b');
 assert.equal(points[0].displayOrdinal,undefined);
 assert.deepEqual(sortPointDirectory(Array.from({length:1252},(_,i)=>({name:`点${1252-i}`})),{key:'name'})[0].displayOrdinal,1252);
+assert.deepEqual(sortPointDirectory(points,{key:'ordinal'},100).map(p=>p.displayOrdinal),[101,102,103]);
+assert.deepEqual(sortPointDirectory(points,{key:'name'},100).map(p=>p.displayOrdinal),[102,103,101]);

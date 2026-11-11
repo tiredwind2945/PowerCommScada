@@ -32,5 +32,9 @@ export function channelTreeObservation({nodeId,channelId,destination, runtime, i
     }
   } else details.push('暂无通道运行观测');
   if(destination)details.push('运行状态不代表上级已收到数据');
-  return {label,tone,details};
+  const udp=destination?.protocol==='udpSender';
+  const recentLabel=destination?(udp?'最近发送':'最近提交'):'最近接收';
+  const recentTime=destination?(udp?row?.udp?.lastSendTime:row?.lastSubmitTime):row?.lastReceiveTime;
+  const recentValue=!fresh||!row?'待核验':recentTime?time(recentTime):'暂无记录';
+  return {label,tone,details,summary:{address,recentLabel,recentValue}};
 }

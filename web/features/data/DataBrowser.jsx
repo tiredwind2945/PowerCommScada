@@ -1,6 +1,4 @@
 import {runtimeSelectedPoints} from '../forwarding/runtime-selection.mjs';
-import {useProjectInspection} from './useProjectInspection.jsx';
-import {inspectionFilters,inspectionIds} from './inspection.mjs';
 import {RuntimeStatus} from '../forwarding/RuntimeStatus.jsx';
 import {PointForwarding} from './PointForwarding.jsx';
 import {ForwardChannelTree} from './ForwardChannelTree.jsx';
@@ -17,7 +15,10 @@ import {RetentionTaskPanel} from './RetentionTaskPanel.jsx';
 import {HistoryRetentionPanel} from './HistoryRetentionPanel.jsx';
 import {compactValueLabel, pageReferences, referenceKey, uniqueSource, readingStatus, qualityTone, valueLabel, kindLabel, qualityLabel, formatBeijingPointTime, exactPointTime, inputDate, historyRange, plotSamples} from './model.mjs';
 import {sortPointDirectory} from './sort.mjs';
+import {scanPointPages} from './page-index.mjs';
+import {getCachedIndex,saveCachedIndex} from './index-cache.mjs';
 import {channelDisplayName} from './directory-labels.mjs';
+import {channelTreeObservation} from './channel-tree-model.mjs';
 import './data.css';
 
 export function SimulationDataNotice({simulation, projectId, selectedProjectId, purpose, visible}) {
@@ -160,6 +161,14 @@ function PointDetailsFrame({children, pointId, onClose}) {
   return <aside className="pc-data-detail-drawer" ref={frame} role="dialog" aria-label="点位详情侧栏">{children}</aside>;
 }
 
+function ChannelSummary({target, runtime, inputs, configuration}) {
+  const [now,setNow]=useState(()=>performance.now());
+  useEffect(()=>{const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[]);
+  const destination=target.destinationId ? configuration?.destinations?.find(item=>item.destinationId===target.destinationId) || {destinationId:target.destinationId} : undefined;
+  const {summary}=channelTreeObservation({nodeId:target.nodeId,channelId:target.channelId,destination,runtime,inputs,now});
+  return <div className="pc-data-channel-meta" aria-label="通道信息"><span>{summary.address}</span><span>{summary.recentLabel} {summary.recentValue}</span></div>;
+}
+
 export function DataBrowser({context}) {
   const typeTabsId = useId();
   const pointTypes = [['', '全部'], ['signal', '遥信'], ['measurement', '遥测'], ['other', '其他']];
@@ -168,8 +177,8 @@ export function DataBrowser({context}) {
   const pagedRealtime = ['central','forward'].includes(context.business) && purpose === 'realtime';
   const pagedCatalog = pagedRealtime || (context.business === 'central' && purpose === 'history');
   const rowHeight = forwardRealtime ? 60 : ROW_HEIGHT;
-  const [exceptionFilter,setExceptionFilter]=useState('all'),[targetFilter,setTargetFilter]=useState(null);
-  const [inspectionOpen,setInspectionOpen]=useState(false),inspectionPanelId=useId();
+  const [targetFilter,setTargetFilter]=useState(null);
+  const [pageIndex,setPageIndex]=useState(null),[pageInput,setPageInput]=useState(''),[indexRetry,setIndexRetry]=useState(0),[indexEvidence,setIndexEvidence]=useState(null);
   const [publishedForwarding,setPublishedForwarding]=useState(null);
   const [runtimeSnapshot,setRuntimeSnapshot]=useState(null),[inputConfiguration,setInputConfiguration]=useState(null);
   const [runtimeDetailRequest,setRuntimeDetailRequest]=useState(null);
@@ -183,7 +192,7 @@ export function DataBrowser({context}) {
   const [selected, setSelected] = useState([]), [details, setDetails] = useState(null), [history, setHistory] = useState(null), [menu, setMenu] = useState(null), [refresh, setRefresh] = useState(0), [note, setNote] = useState(''), [failure, setFailure] = useState(false), [busy, setBusy] = useState(false), [projectBusy, setProjectBusy] = useState(false), [channelBusy, setChannelBusy] = useState(false);
   const restoredSelection = useRef('');
   const [pageCursor,setPageCursor]=useState(null);
-  const pageKey=JSON.stringify([projectId,purpose,channelKey,targetFilter?.destinationId,query,pointKind,exactPointId,refresh]);
+  const pageKey=JSON.stringify([projectId,purpose,channelKey,targetFilter?.destinationId,query,pointKind,exactPointId,refresh,context.actorUserId,context.epoch]);
   const pagePosition=pageCursor?.key===pageKey?pageCursor:{key:pageKey,after:'',trail:[],revision:null};
   const pointAfter=pagedCatalog?pagePosition.after:'';
   const pageRevision=pagedCatalog?pagePosition.revision:null;
@@ -207,7 +216,9 @@ export function DataBrowser({context}) {
       frame = requestAnimationFrame(() => {
         const top = viewport.getBoundingClientRect().top + window.scrollY;
         const toolsHeight = tools && !tools.hidden ? tools.getBoundingClientRect().height + 20 : 0;
-        const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - toolsHeight - 42)));
+        const workspace = viewport.closest('.pc-workspace-main');
+        const bottomSpace = forwardRealtime && workspace ? (parseFloat(getComputedStyle(workspace).paddingBottom) || 0) + 14 : 42;
+        const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - toolsHeight - bottomSpace)));
         setViewportHeight(height);
         viewport.style.height = `${height}px`;
       });
@@ -216,7 +227,7 @@ export function DataBrowser({context}) {
     for (const element of [app, footer, tools, app?.parentElement]) if (element) observer.observe(element);
     window.addEventListener('resize', measure);measure();
     return () => {observer.disconnect();window.removeEventListener('resize',measure);cancelAnimationFrame(frame);viewport.style.height='';};
-  }, [context.visible, purpose, inspectionOpen, forwardOverview]);
+  }, [context.visible, purpose, forwardOverview]);
   const callbacks = useRef(context), projectRef = useRef(projectId), pointRef = useRef(pointPage), historyReturn = useRef(null), menuRef = useRef(null), openNonce = useRef(null), pendingOpen = useRef(null);
   callbacks.current = context;projectRef.current = projectId;pointRef.current = pointPage;
   const visible = context.visible && foreground;
@@ -278,26 +289,51 @@ export function DataBrowser({context}) {
     return () => {stopped = true;controller.abort();};
   }, [client, projectId, purpose, channelAfter, forwardRealtime, context.activeRevisionId, forwardRealtime?null:pointRevisionId, refresh, visible]);
   const usablePage = visible && pointPage?.projectId === projectId && pointPage.purpose === purpose && pointPage.__pageKey===pointPageKey && !forwardOverview ? pointPage : null;
-  const inspection=useProjectInspection({projectId,revisionId:activeRevisionId,visible:visible&&forwardRealtime&&!forwardOverview&&!!usablePage,onAccessLost:accessLost,refresh,pageFields:pagedRealtime?(exactPointId?{exactPointId}:{channelKey,q:query,pointKind,afterPointId:pointAfter,...(targetFilter?.destinationId?{destinationId:targetFilter.destinationId}:{}),...(forwardRealtime?{order:'source'}:{})}):undefined});
+  const cacheKey=JSON.stringify([projectId,purpose,channelKey,targetFilter?.destinationId||'',query,pointKind,activeRevisionId]);
+  const evidenceKey=JSON.stringify([cacheKey,context.actorUserId,context.epoch]);
+  const fingerprint=usablePage?.indexFingerprint || (indexEvidence?.key===evidenceKey ? indexEvidence.fingerprint : '');
+  useEffect(()=>{if(usablePage?.indexFingerprint)setIndexEvidence({key:evidenceKey,fingerprint:usablePage.indexFingerprint});},[evidenceKey,usablePage?.indexFingerprint]);
+  const indexKey=JSON.stringify([pageKey,activeRevisionId]);
+  const usableIndex=pageIndex?.key===indexKey && pageIndex.fingerprint===fingerprint ? pageIndex : null;
+  useEffect(()=>{
+    setPageIndex(null);setPageInput('');
+    if(!forwardRealtime||!visible||forwardOverview||!projectId||!activeRevisionId||exactPointId||!fingerprint)return;
+    let storage;try {storage=globalThis.sessionStorage;} catch {}
+    const cached=getCachedIndex(storage,context.actorUserId,cacheKey,fingerprint);
+    if(cached){setPageIndex({key:indexKey,...cached});return;}
+    const controller=new AbortController();let stopped=false;
+    const fields={projectId,channelKey,q:query,pointKind,order:'source',...(targetFilter?.destinationId?{destinationId:targetFilter.destinationId}:{})};
+    setPageIndex({key:indexKey,cursors:[''],count:0,complete:false,fingerprint});
+    void scanPointPages({client,fields,revision:activeRevisionId,fingerprint,signal:controller.signal,onProgress:result=>{
+      if(!stopped){if(result.complete)saveCachedIndex(storage,context.actorUserId,cacheKey,result);setPageIndex({key:indexKey,...result});}
+    }}).catch(reason=>{
+      if(!stopped&&reason.name!=='AbortError'){setPageIndex({key:indexKey,cursors:[''],count:0,complete:false,fingerprint,error:reason.message||'分页统计失败'});if([401,403].includes(reason.status))accessLost(reason);}
+    });
+    return ()=>{stopped=true;controller.abort();};
+  },[client,indexKey,cacheKey,fingerprint,forwardRealtime,visible,forwardOverview,projectId,activeRevisionId,exactPointId,indexRetry,context.actorUserId]);
   const filteredDirectory=useMemo(()=>{
-    let points=usablePage?.points||[];
-    points=targetFilter?.destinationId ? (targetFilter.revisionId===activeRevisionId?points:[]) : runtimeSelectedPoints(points,targetFilter,activeRevisionId);
-    if(exceptionFilter!=='all'){if(!inspection.fresh)return [];const ids=inspectionIds(inspection.result,exceptionFilter);points=points.filter(p=>ids.has(p.pointId));}
-    return points;
-  },[usablePage,targetFilter,activeRevisionId,exceptionFilter,inspection.result,inspection.fresh]);
-  const sortedPoints = useMemo(() => sortPointDirectory(filteredDirectory, sort), [filteredDirectory, sort]);
+    const points=usablePage?.points||[];
+    return targetFilter?.destinationId ? (targetFilter.revisionId===activeRevisionId?points:[]) : runtimeSelectedPoints(points,targetFilter,activeRevisionId);
+  },[usablePage,targetFilter,activeRevisionId]);
+  const pageNumber=pagePosition.trail.length+1;
+  const sortedPoints = useMemo(() => sortPointDirectory(filteredDirectory, sort, pagedCatalog ? (pageNumber-1)*100 : 0), [filteredDirectory, sort, pagedCatalog, pageNumber]);
   const windowRange = virtualWindow(filteredDirectory.length, scrollTop, viewportHeight, rowHeight);
-  useEffect(()=>{setScrollTop(0);if(tableViewport.current)tableViewport.current.scrollTop=0;},[exceptionFilter,targetFilter]);
-  useEffect(()=>{setExceptionFilter('all');setTargetFilter(null);},[projectId]);
-  function selectExceptions(filter){setExceptionFilter(filter);if(!pagedRealtime){setTargetFilter(null);setChannelKey('');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');}}
+  useEffect(()=>{setScrollTop(0);if(tableViewport.current)tableViewport.current.scrollTop=0;},[targetFilter]);
+  useEffect(()=>{setTargetFilter(null);},[projectId]);
+  function jumpPage(event){
+    event.preventDefault();const page=Number(pageInput);
+    if(!Number.isInteger(page)||page<1||!usableIndex||page>usableIndex.cursors.length)return;
+    setPageCursor({...pagePosition,after:usableIndex.cursors[page-1],trail:usableIndex.cursors.slice(0,page-1),revision:activeRevisionId});
+    setPageInput('');
+  }
   function showRuntimePoints(target){
     const key=target.destinationId?'':target.channelKey||channels?.channels.find(c=>c.nodeId===target.nodeId&&c.channelId===target.channelId)?.channelKey;
     if(!target.destinationId&&!key){setFailure(true);setNote('无法核验采集通道，请重新同步目录。');return;}
     const next={...target,revisionId:target.revisionId||activeRevisionId,channelKey:key||''};
     try {globalThis.sessionStorage?.setItem(`forward-runtime:${projectId}:${next.revisionId}`,JSON.stringify({channelKey:next.channelKey,destinationId:next.destinationId||''}));} catch {}
-    setExceptionFilter('all');setTargetFilter(next);setDirectoryOpen(false);setDetails(null);setChannelKey(key||'');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');
+    setTargetFilter(next);setDirectoryOpen(false);setDetails(null);setChannelKey(key||'');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');
   }
-  function showOverview(){try {globalThis.sessionStorage?.removeItem(`forward-runtime:${projectId}:${context.activeRevisionId}`);} catch {}setTargetFilter(null);setExceptionFilter('all');setChannelKey('');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');setDetails(null);}
+  function showOverview(){try {globalThis.sessionStorage?.removeItem(`forward-runtime:${projectId}:${context.activeRevisionId}`);} catch {}setTargetFilter(null);setChannelKey('');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');setDetails(null);}
   useEffect(()=>{if(!forwardRealtime||!visible)return;const overview=()=>showOverview();globalThis.addEventListener('powercomm:forward-runtime-overview',overview);return()=>globalThis.removeEventListener('powercomm:forward-runtime-overview',overview);},[forwardRealtime,visible,projectId,context.activeRevisionId]);
   useEffect(()=>{
     if(!forwardRealtime||!visible||!projectId||!activeRevisionId||!channels)return;
@@ -345,7 +381,7 @@ export function DataBrowser({context}) {
     setRefresh(value => value + 1);
   }, [context.openPoint, visible, purpose]);
   function chooseProject(project) {if (projectRef.current === project.projectId) setRefresh(value => value + 1);setProjectId(project.projectId);setProjectName(project.name);setHistory(null);setDetails(null);setReadings({});setPointPage(null);callbacks.current.onProjectChanged?.(project.projectId);}
-  function selectChannel(key) {setTargetFilter(null);setExceptionFilter('all');setRefresh(value => value + 1);setChannelKey(key);setQuery('');setExactPointId('');setQueryInput('');setReadings({});setPointPage(null);}
+  function selectChannel(key) {setTargetFilter(null);setRefresh(value => value + 1);setChannelKey(key);setQuery('');setExactPointId('');setQueryInput('');setReadings({});setPointPage(null);}
   function showHistory(points, target) {historyReturn.current = target || globalThis.document.activeElement;setHistory(points);setMenu(null);}
   function closeHistory() {setHistory(null);historyReturn.current?.focus();}
   function toggle(point) {if (!point.canReadHistory || !point.historySources.includes('realtime')) return;setSelected(current => current.some(item => item.pointId === point.pointId) ? current.filter(item => item.pointId !== point.pointId) : current.length < 4 ? [...current, point] : current);}
@@ -366,16 +402,8 @@ export function DataBrowser({context}) {
     {projects && !projects.projects.length && <p className="pc-data-note">{projectSearch ? '没有匹配的授权工程。' : `当前账号没有可浏览${purpose === 'history' ? '历史' : '实时'}点位的工程。`}</p>}
     {forwardOverview && <ForwardRuntimeOverview channels={activeRevisionId?channels.channels:null} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} loading={channelBusy} error={channelError} partial={!!channels?.nextAfterChannelKey} onSelect={showRuntimePoints}/>}
     {!forwardOverview && <>
-    {forwardRealtime && <section className="pc-inspection" aria-label="工程异常巡检">
-      <div className="pc-inspection-heading"><button className="pc-inspection-toggle" type="button" aria-expanded={inspectionOpen} aria-controls={inspectionPanelId} onClick={()=>setInspectionOpen(value=>!value)}><Icon name="chevron" size={14}/><strong>本页异常巡检</strong><small>{inspectionOpen?'收起':'展开'}</small></button><span>{inspection.result ? `当前页授权点位 ${inspection.result.total} 点 · ${new Date(inspection.result.completedAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})} 完成` : '读取当前页授权点位'}{inspection.busy&&` · 巡检中 ${inspection.progress||0}/${inspection.total||'…'}`}{exceptionFilter!=='all'&&` · 筛选：${inspectionFilters.find(([key])=>key===exceptionFilter)?.[1]||'异常'}`}</span>{inspectionOpen&&<button type="button" disabled={inspection.busy||!activeRevisionId} onClick={inspection.retry}>重新巡检</button>}</div>
-      {inspection.error?<p role="alert">{inspection.error} 未显示部分统计。</p>:!inspection.fresh&&inspection.result?<p role="status">上次巡检已过期，请重新巡检；异常筛选暂不显示旧结果。</p>:null}
-      <div id={inspectionPanelId} hidden={!inspectionOpen}>
-      <div className="pc-inspection-filters" role="group" aria-label="异常类别"><button type="button" aria-pressed={exceptionFilter==='all'} onClick={()=>selectExceptions('all')}>全部点位</button>{inspectionFilters.map(([key,label])=><button key={key} type="button" disabled={!inspection.fresh} aria-pressed={exceptionFilter===key} data-attention={inspection.fresh&&inspection.result.counts[key]>0} onClick={()=>selectExceptions(key)}>{label}<b>{inspection.fresh?inspection.result.counts[key]:'—'}</b></button>)}</div>
-      <details><summary>巡检口径</summary><p>每轮按批次读取当前页最多100个授权点位，异常筛选仅作用于本页，翻页后重新核验。完成后30秒再巡检，结果60秒后失效。各类别可能重叠，不是全工程统计或同一瞬间快照。连接异常来自有效通道观测；转发拒绝按累计拒绝非零的目标关联点筛选，不表示每个点都被拒绝。无采集值、停用、未绑定或无法核验的点单列“待核验”。{inspection.result?.uncheckedNodes?` ${inspection.result.uncheckedNodes} 个节点的通道状态未核验。`:''}</p></details>
-      </div>
-    </section>}
-    {targetFilter && <p className="pc-data-target-filter">{targetFilter.destinationId?'转发通道':'采集通道'}：{targetFilter.name} · 仅显示有权限的关联点位{targetFilter.destinationId?' · 包含停用映射；值来自采集侧，不代表远端已接收':''}{targetFilter.revisionId!==activeRevisionId?' · 发布版本已变化，请重新选择通道':''}<button type="button" onClick={showOverview}>返回运行总览</button></p>}
-    <div className="pc-data-summary">{forwardRealtime && <h2>{targetFilter?.destinationId?'转发映射点表':targetFilter?'通道采集点表':'采集实时点表'}</h2>}{!forwardRealtime&&<button type="button" aria-expanded={showDirectory} onClick={() => setDirectoryOpen(!showDirectory)}>通道目录</button>}<span>{targetFilter ? targetFilter.name : channelKey ? channelDisplayName(channels?.channels.find(item => item.channelKey === channelKey) || {}) : '全部点位'}</span>{purpose === 'realtime' && <><span>{pagedRealtime?'本页':'共'} <b>{pointRows.length}</b> 点 · 当前加载 {windowPoints.length} 点{current < windowPoints.length && <> · <b>{windowPoints.length - current}</b> 点待同步或异常</>}</span>{!forwardRealtime && <small>北京时间 UTC+8</small>}</>}<button className="pc-data-resync" type="button" disabled={!visible || busy} onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" size={16}/>重新同步</button></div>
+    {targetFilter && context.activeRevisionId && targetFilter.revisionId!==context.activeRevisionId && <p className="pc-data-note pc-data-error" role="alert">发布版本已变化，请重新选择通道。</p>}
+    <div className="pc-data-summary">{forwardRealtime && <h2>{targetFilter?.destinationId?'转发映射点表':targetFilter?'通道采集点表':'采集实时点表'}</h2>}{forwardRealtime&&targetFilter&&<ChannelSummary target={targetFilter} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null}/>} {!forwardRealtime&&<button type="button" aria-expanded={showDirectory} onClick={() => setDirectoryOpen(!showDirectory)}>通道目录</button>}<span>{targetFilter ? targetFilter.name : channelKey ? channelDisplayName(channels?.channels.find(item => item.channelKey === channelKey) || {}) : '全部点位'}</span>{purpose === 'realtime' && !forwardRealtime && <><span>{pagedRealtime?'本页':'共'} <b>{pointRows.length}</b> 点{current < windowPoints.length && <> · <b>{windowPoints.length - current}</b> 点待同步或异常</>}</span><small>北京时间 UTC+8</small></>}<button className="pc-data-resync" type="button" disabled={!visible || busy} onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" size={16}/>重新同步</button></div>
     <div className={`pc-data-body${showDirectory ? "" : " pc-data-body--compact"}`}>{showDirectory && <ChannelDirectory channels={channels?.channels} channelKey={channelKey} selectChannel={selectChannel} projectId={projectId} channelBusy={channelBusy}><div className="pc-data-tree-pages"><button type="button" disabled={!channelTrail.length || channelBusy} onClick={() => {setChannelAfter(channelTrail.at(-1));setChannelTrail(values => values.slice(0, -1));}}>上一页通道</button><button type="button" disabled={!channels?.nextAfterChannelKey || channelBusy} onClick={() => {setChannelTrail(values => [...values, channelAfter]);setChannelAfter(channels.nextAfterChannelKey);}}>下一页通道</button></div></ChannelDirectory>}
       <main className="pc-data-main"><div className="pc-data-type-bar"><div className="pc-data-type-tabs" role="tablist" aria-label="点位类型">{pointTypes.map(([kind, label], index) => <button key={kind} id={`${typeTabsId}-${kind || 'all'}`} type="button" role="tab" aria-selected={pointKind === kind} aria-controls={`${typeTabsId}-panel`} tabIndex={pointKind === kind ? 0 : -1} onClick={() => {setPointKind(kind);setExactPointId('');}} onKeyDown={event => {
           const next = event.key === 'ArrowRight' ? (index + 1) % pointTypes.length : event.key === 'ArrowLeft' ? (index + pointTypes.length - 1) % pointTypes.length : event.key === 'Home' ? 0 : event.key === 'End' ? pointTypes.length - 1 : null;
@@ -384,8 +412,8 @@ export function DataBrowser({context}) {
         {(failure || !visible) && <p className={`pc-data-note${failure ? ' pc-data-error' : ''}`} role={failure ? 'alert' : 'status'}>{!visible ? '数据已暂停，返回页面后重新授权并同步。' : !projectId ? '按工程名称选择工程，浏览点位。' : note}</p>}
         <div ref={tableViewport} tabIndex="0" aria-label="连续点位列表" onScroll={event => setScrollTop(event.currentTarget.scrollTop)} className={`pc-data-table pc-data-virtual${purpose === 'history' ? ' pc-data-history-directory' : ''}`}><table aria-rowcount={pointRows.length + 1}>{forwardRealtime && <colgroup>{compareMode&&<col style={{width:46}}/>}<col style={{width:48}}/><col/><col style={{width:164}}/><col style={{width:48}}/><col style={{width:72}}/><col style={{width:112}}/><col style={{width:98}}/><col style={{width:68}}/></colgroup>}<thead><tr>{compareMode && <th className="pc-data-check">对比</th>}<SortHeader label="序号" field="ordinal" sort={sort} onSort={changeSort} className="pc-data-ordinal"/><SortHeader label="点位名称" field="name" sort={sort} onSort={changeSort} className="pc-data-name-heading"/><th>{purpose === 'history' ? '点位类型' : '实时值 / 类型'}</th><th>单位</th>{purpose === 'realtime' ? <><th>质量</th><th>接收时间</th></> : <th>已有历史来源</th>}<th>{purpose === 'history' ? '目录状态' : '采集状态'}</th><th>操作</th></tr></thead><tbody>{windowRange.start > 0 && <tr className="pc-data-spacer" aria-hidden="true"><td colSpan={(purpose === 'realtime' ? 8 : 7) + (compareMode ? 1 : 0)} style={{height: windowRange.start * rowHeight}}/></tr>}{filteredRows.map((point, rowIndex) => {const item = reading(point), state = purpose === 'realtime' ? item?.state : null, status = purpose === 'realtime' ? readingStatus(point, item) : ({active: '当前点位', archived: '历史点', disabled: '已停用', unbound: '未绑定', ambiguous: '来源冲突', calculated: '中心计算'})[point.sourceStatus];return <tr key={point.pointId} aria-rowindex={windowRange.start + rowIndex + 2} tabIndex="0" aria-label={`${point.name}，${status}`} onContextMenu={event => contextMenu(event, point)} onKeyDown={event => {if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') contextMenu(event, point);else if (event.key === 'Enter' && event.target === event.currentTarget) {event.preventDefault();setDetails(point);}}}>
           {compareMode && <td className="pc-data-check"><input type="checkbox" aria-label={`对比 ${point.name}`} title={point.historySources.includes('realtime') ? '加入实时增量历史对比' : '此点没有可对比的实时增量历史，请使用单点历史'} checked={selected.some(item => item.pointId === point.pointId)} disabled={!point.canReadHistory || !point.historySources.includes('realtime') || selected.length >= 4 && !selected.some(item => item.pointId === point.pointId)} onChange={() => toggle(point)}/></td>}<td className="pc-data-ordinal">{point.displayOrdinal}</td><td className="pc-data-name-cell"><button className="pc-data-point-name" title={point.name || point.pointId} type="button" onClick={() => setDetails(point)}>{point.name || point.pointId}</button>{point.metadataUnavailable && <small>名称资料缺失</small>}</td><td className="pc-data-value" data-current={status === '当前有效'}>{purpose === 'history' ? kindLabel(point.valueKind) : state ? <ValueDisplay value={state.point.value} compact stateSemantics={point.stateSemantics} current={status === '当前有效' && !!point.metadataRevisionId && !point.metadataUnavailable}/> : '—'}{purpose === 'realtime' && !pointKind && <small>{kindLabel(point.valueKind)}</small>}</td><td>{point.unit || '—'}</td>{purpose === 'realtime' ? <><td>{state ? <span className="pc-data-quality" data-tone={qualityTone(state.point.quality)}>{qualityLabel(state.point.quality)}</span> : '—'}</td><td title={state ? exactPointTime(state.point.receivedTime) : ''}>{state ? <PointTime time={state.point.receivedTime}/> : '—'}</td></> : <td>{point.historySources.length ? point.historySources.map(source => source === 'events' ? '持久事件' : '实时增量').join(' / ') : '当前无已存记录'}</td>}<td><span className="pc-data-state" data-current={status === '当前有效'}>{status}</span></td><td>{forwardRealtime ? <button type="button" aria-label={`查看 ${point.name || point.pointId} 详情`} onClick={() => setDetails(point)}>详情</button> : <button type="button" disabled={!point.canReadHistory} title={point.canReadHistory ? '查看点位历史' : '当前账号没有历史权限'} onClick={event => showHistory([point], event.currentTarget)}><Icon name="history" size={15}/>历史</button>}</td>
-        </tr>;})}{windowRange.end < pointRows.length && <tr className="pc-data-spacer" aria-hidden="true"><td colSpan={(purpose === 'realtime' ? 8 : 7) + (compareMode ? 1 : 0)} style={{height: (pointRows.length - windowRange.end) * rowHeight}}/></tr>}</tbody></table>{!filteredRows.length && <div className="pc-data-empty"><Icon name={purpose === 'history' ? 'history' : 'point'} size={34}/><strong>{busy ? '正在读取点位' : projectId ? exceptionFilter!=='all' ? inspection.fresh?'本次巡检没有匹配点位':'等待完整巡检结果' : '暂无点位' : '选择工程开始浏览'}</strong><span>{projectId ? exceptionFilter!=='all' ? '异常分类基于上次完整巡检；可重新巡检或切换全部点位。' : '可切换通道，或按名称搜索全部授权点位。' : '无需输入工程、节点或逻辑点 ID。'}</span></div>}</div>
-        <footer className="pc-data-table-foot"><div>{forwardRealtime ? <span>本业务不记录历史数据；已有历史可按权限在点位详情中查询。</span> : <><button type="button" aria-pressed={compareMode} onClick={() => {setCompareMode(value => !value);setSelected([]);}}>{compareMode ? "退出对比" : "历史对比"}</button>{compareMode && <button type="button" className="pc-data-primary" disabled={!selected.length} onClick={event => showHistory(selected, event.currentTarget)}><Icon name="history" size={16}/>查看对比 {selected.length ? `(${selected.length}/4)` : ''}</button>}{selected.length > 0 && <button type="button" onClick={() => setSelected([])}>清除选择</button>}</>}</div><div><span>{busy ? "正在加载点表…" : pagedCatalog ? `本页 ${pointRows.length} 个点位 · 排序仅作用于本页` : `共 ${pointRows.length} 个点位 · 滚动连续查看`}</span>{pagedCatalog&&<><button type="button" disabled={busy||!pagePosition.trail.length} onClick={()=>{const trail=pagePosition.trail.slice();const after=trail.pop();setPageCursor({...pagePosition,after,trail});}}>上一页点位</button><button type="button" disabled={busy||!pointPage?.nextAfterPointId} onClick={()=>setPageCursor({...pagePosition,after:pointPage.nextAfterPointId,trail:[...pagePosition.trail,pagePosition.after],revision:pointPage.activeRevisionId})}>下一页点位</button></>}</div></footer>
+        </tr>;})}{windowRange.end < pointRows.length && <tr className="pc-data-spacer" aria-hidden="true"><td colSpan={(purpose === 'realtime' ? 8 : 7) + (compareMode ? 1 : 0)} style={{height: (pointRows.length - windowRange.end) * rowHeight}}/></tr>}</tbody></table>{!filteredRows.length && <div className="pc-data-empty"><Icon name={purpose === 'history' ? 'history' : 'point'} size={34}/><strong>{busy ? '正在读取点位' : projectId ? '暂无点位' : '选择工程开始浏览'}</strong><span>{projectId ? '可切换通道，或按名称搜索全部授权点位。' : '无需输入工程、节点或逻辑点 ID。'}</span></div>}</div>
+        <footer className="pc-data-table-foot"><div>{forwardRealtime ? <span>本业务不记录历史数据；已有历史可按权限在点位详情中查询。</span> : <><button type="button" aria-pressed={compareMode} onClick={() => {setCompareMode(value => !value);setSelected([]);}}>{compareMode ? "退出对比" : "历史对比"}</button>{compareMode && <button type="button" className="pc-data-primary" disabled={!selected.length} onClick={event => showHistory(selected, event.currentTarget)}><Icon name="history" size={16}/>查看对比 {selected.length ? `(${selected.length}/4)` : ''}</button>}{selected.length > 0 && <button type="button" onClick={() => setSelected([])}>清除选择</button>}</>}</div><div>{forwardRealtime && !exactPointId ? <><span aria-live="polite">第 {pageNumber} 页 / {usableIndex?.complete ? `共 ${Math.max(1,usableIndex.cursors.length)} 页 · ${usableIndex.count} 点` : usableIndex?.error ? '页数统计失败' : `正在统计总页数${usableIndex?.count ? `（已统计 ${usableIndex.count} 点）` : '…'}`}</span>{usableIndex?.error && <button type="button" onClick={()=>setIndexRetry(n=>n+1)}>重新统计</button>}<form className="pc-data-page-jump" onSubmit={jumpPage}><label>跳至 <input type="number" aria-label="跳转页码" min="1" max={usableIndex?.cursors.length||1} value={pageInput} onChange={event=>setPageInput(event.target.value)} /></label><button type="submit" disabled={busy||!pageInput||!usableIndex||Number(pageInput)<1||Number(pageInput)>usableIndex.cursors.length}>跳转</button></form></> : <span>{busy ? "正在加载点表…" : pagedCatalog ? `第 ${pageNumber} 页 · 本页 ${pointRows.length} 个点位` : `共 ${pointRows.length} 个点位 · 滚动连续查看`}</span>}{pagedCatalog&&<><button type="button" disabled={busy||!pagePosition.trail.length} onClick={()=>{const trail=pagePosition.trail.slice();const after=trail.pop();setPageCursor({...pagePosition,after,trail});}}>上一页点位</button><button type="button" disabled={busy||!pointPage?.nextAfterPointId} onClick={()=>setPageCursor({...pagePosition,after:pointPage.nextAfterPointId,trail:[...pagePosition.trail,pagePosition.after],revision:pointPage.activeRevisionId})}>下一页点位</button></>}</div></footer>
         {details && !history && <PointDetailsFrame pointId={details.pointId} onClose={() => setDetails(null)}><section className="pc-data-details" aria-label="点位详情"><header><h3>{details.name} · 点位详情</h3><button type="button" aria-label="关闭点位详情" onClick={() => setDetails(null)}><Icon name="close" size={16}/></button></header>{purpose === 'realtime' && <dl className="pc-data-detail-values"><dt>原始值</dt><dd><ValueDisplay value={reading(details)?.state?.point.value} raw/> {details.unit || ''}</dd><dt>采集状态</dt><dd>{readingStatus(details, reading(details))}</dd><dt>数据质量</dt><dd>{reading(details)?.state ? qualityLabel(reading(details).state.point.quality) : '待同步'}</dd><dt title="采集装置随数据提供的时间戳；未携带时标时不以接收时间替代。">源时间（北京时间）</dt><dd>{reading(details)?.state?.point.sourceTime ? formatBeijingPointTime(reading(details).state.point.sourceTime) : reading(details)?.state ? '未携带时标' : '待同步'}</dd><dt>接收时间（北京时间）</dt><dd>{formatBeijingPointTime(reading(details)?.state?.point.receivedTime)}</dd></dl>}{details.sourceStatus==='calculated' && details.canReadRealtime && <CalculatedValue projectId={projectId} pointId={details.pointId} visible={context.visible} onSessionExpired={context.onSessionExpired}/>}<p>{details.sourceStatus === 'archived' ? '此点已从当前点表移除，历史记录仍可按权限查询。' : '当前已发布目录中的逻辑点。实时有效性以采集状态和质量为准。'}</p>{forwardRealtime && <PointForwarding projectId={projectId} revisionId={activeRevisionId} point={details} published={publishedForwarding} onSessionExpired={context.onSessionExpired}/>}<button type="button" disabled={!details.canReadHistory} onClick={event => showHistory([details], event.currentTarget)}><Icon name="history" size={16}/>{forwardRealtime ? '查询已有历史' : '查看历史'}</button><details><summary>高级信息与稳定 ID</summary><dl><dt>工程 ID</dt><dd>{projectId}</dd><dt>逻辑点 ID</dt><dd>{details.pointId}<button type="button" onClick={() => {void globalThis.navigator.clipboard?.writeText(details.pointId).catch(() => {});}}>复制</button></dd><dt>元数据修订</dt><dd>{details.metadataRevisionId || '缺失'}</dd><dt>来源</dt><dd>{details.sources.length ? details.sources.map(source => <div key={JSON.stringify([source.nodeId, source.bindingId])}>{source.nodeId} / {source.channelId} / {source.bindingId} · {source.enabled ? '启用' : '停用'}</div>) : '无当前来源'}</dd></dl></details></section></PointDetailsFrame>}
       </div></main></div>
     {menu && <div className="pc-data-menu" ref={menuRef} role="menu" aria-label="点位操作" style={{left: menu.x, top: menu.y}}>{!forwardRealtime && <button type="button" role="menuitem" disabled={!menu.point.canReadHistory} onClick={() => showHistory([menu.point], menu.target)}><Icon name="history" size={16}/>查看历史</button>}<button type="button" role="menuitem" onClick={() => {setDetails(menu.point);setMenu(null);menu.target?.focus();}}><Icon name="info" size={16}/>点位详情</button></div>}

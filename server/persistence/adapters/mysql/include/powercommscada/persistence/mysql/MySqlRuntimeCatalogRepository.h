@@ -18,8 +18,10 @@ public:
         project::RuntimeCatalogPurpose purpose) override;
     DbResult<std::optional<project::RuntimeCatalogSnapshot>> partitionPage(QStringView, QStringView, QStringView text = {}, QStringView exactPointId = {}) override;
     DbResult<project::RuntimeCatalogSnapshot> sourcePage(QStringView, QStringView, QStringView text = {}, QStringView pointKind = {}, QStringView channelKey = {}, QStringView destinationId = {}) override;
+    DbResult<project::RuntimeCatalogSnapshot> sourceIndexPage(QStringView, QStringView, QStringView text = {}, QStringView pointKind = {}, QStringView channelKey = {}, QStringView destinationId = {}) override;
     DbResult<void> verifyBaseline(const project::Project &project) override;
 private:
+    DbResult<project::RuntimeCatalogSnapshot> readSourcePage(QStringView, QStringView, QStringView, QStringView, QStringView, QStringView, bool indexOnly);
     DbResult<project::RuntimeCatalogSnapshot> readSnapshot(QStringView, project::RuntimeCatalogPurpose,
         bool paged, QStringView after = {}, QStringView text = {}, QStringView exactPointId = {}, const QStringList *pointIds = nullptr);
     class Impl;

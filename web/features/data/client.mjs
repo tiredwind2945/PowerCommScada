@@ -67,7 +67,14 @@ export function createDataClient(context = {}, fetcher = globalThis.fetch) {
       checkCatalog(body, fields, 'points');
       if (fields.exactPointId && (body.points.length > 1 || body.points.some(point => point.pointId !== fields.exactPointId) || body.nextAfterPointId !== null)) fail('精确点位目录返回范围不匹配。');
         if (body.points.some(item => !validId(item.pointId) || !text(item.name, 200) || !text(item.unit, 32) || !text(item.valueKind, 32) || item.stateSemantics !== undefined && (!validStateSemantics(item.stateSemantics) || item.stateSemantics !== null && item.valueKind !== 'single_point') || !revision(item.metadataRevisionId) || typeof item.metadataUnavailable !== 'boolean' || !['active', 'disabled', 'unbound', 'ambiguous', 'archived', 'calculated'].includes(item.sourceStatus) || item.historyRecording !== undefined && !['unknown','disabled','realtime','events','unsupported'].includes(item.historyRecording) || typeof item.canReadRealtime !== 'boolean' || typeof item.canReadHistory !== 'boolean' || !Array.isArray(item.sources) || item.sources.length > 64 || item.sources.some(source => !validId(source.nodeId) || !validId(source.channelId) || !validId(source.bindingId) || typeof source.enabled !== 'boolean') || !Array.isArray(item.historySources) || item.historySources.length > 2 || new Set(item.historySources).size !== item.historySources.length || item.historySources.some(source => !['realtime', 'events'].includes(source))) || new Set(body.points.map(item => item.pointId)).size !== body.points.length || !cursor(body.nextAfterPointId, fields.afterPointId, body.points, 'pointId')) fail('点位目录或游标无效。');
+      if (fields.order === 'source' && body.indexFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(body.indexFingerprint)) fail('点位目录授权版本无效。');
       if ((fields.order === 'source' ? body.points.some(point => point.pointId === fields.afterPointId) : !ordered(body.points, 'pointId', fields.afterPointId)) || context.purpose !== 'history' && fields.channelKey && body.points.some(point => !point.sources.some(source => channelKeyFor(source) === fields.channelKey))) fail('点位目录通道或分页范围无效。');
+      return body;
+    },
+    async pointIndex(fields, signal) {
+      const body = await request(`/api/v1/runtime/catalog/points?${catalogQuery({...fields,indexOnly:1})}`, {signal});
+      checkCatalog(body, fields, 'points');
+      if (fields.order !== 'source' || !fields.expectedActiveRevisionId || fields.limit !== 400 || !/^[a-f0-9]{64}$/.test(body.indexFingerprint || '') || body.points.some(item => !validId(item.pointId) || Object.keys(item).length !== 1 || item.pointId === fields.afterPointId) || new Set(body.points.map(item => item.pointId)).size !== body.points.length || !cursor(body.nextAfterPointId, fields.afterPointId, body.points, 'pointId')) fail('点位分页索引无效。');
       return body;
     },
     async pointSet(references, activeRevisionId, points, signal) {

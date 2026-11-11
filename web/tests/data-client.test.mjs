@@ -205,3 +205,12 @@ test('运行点表只接受单点完整状态映射，空或旧服务无字段�
  await assert.rejects(get({...single,stateSemantics:{...mapping,trueText:''}}),{status:502});
  await assert.rejects(get({...single,valueKind:'analog'}),{status:502});
 });
+test('分页索引只接受当前修订的授权点 ID 和正确游标', async () => {
+  const body={schemaVersion:1,purpose:'realtime',projectId:'project',activeRevisionId:'revision',indexFingerprint:'a'.repeat(64),points:[{pointId:'p-1'},{pointId:'p-2'}],nextAfterPointId:'p-2'};
+  let requested;
+  const client=createDataClient({projectId:'project',purpose:'realtime'},async url=>{requested=url;return response(body);});
+  const fields={projectId:'project',order:'source',limit:400,expectedActiveRevisionId:'revision'};
+  await client.pointIndex(fields);assert.match(requested,/indexOnly=1/);assert.match(requested,/limit=400/);
+  body.points[0].name='unexpected';await assert.rejects(client.pointIndex(fields),/索引/);
+  delete body.points[0].name;body.points[1].pointId='p-1';await assert.rejects(client.pointIndex(fields),/索引/);
+});

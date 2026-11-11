@@ -37,6 +37,10 @@ void MySqlRuntimeCatalogTest::readOnlySourceOrderExistingProject()
     const auto first=repository->sourcePage(projectId,u"");QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));QVERIFY(!first.value().points.isEmpty());
     const auto expected=qEnvironmentVariable("POWERCOMM_READONLY_FIRST_POINT_NAME");if(!expected.isEmpty())QCOMPARE(first.value().points.first().name,expected);
     QSet<QString> seen;for(const auto &point:first.value().points){QVERIFY(!seen.contains(point.pointId));seen.insert(point.pointId);}
+    const auto index=repository->sourceIndexPage(projectId,u"");QVERIFY2(index,index?"":qPrintable(index.error().diagnosticCode));
+    QCOMPARE(index.value().points.size(),first.value().points.size());QCOMPARE(index.value().nextAfterPointId,first.value().nextAfterPointId);
+    for(qsizetype i=0;i<first.value().points.size();++i){const auto &a=first.value().points[i];const auto &b=index.value().points[i];QCOMPARE(b.pointId,a.pointId);QCOMPARE(b.name,a.name);QCOMPARE(b.channelKeys,a.channelKeys);QCOMPARE(b.calculationDependencies,a.calculationDependencies);}
+
     if(!first.value().nextAfterPointId.isEmpty()){
         const auto next=repository->sourcePage(projectId,first.value().nextAfterPointId);QVERIFY2(next,next?"":qPrintable(next.error().diagnosticCode));QVERIFY(!next.value().points.isEmpty());
         for(const auto &point:next.value().points){QVERIFY(!seen.contains(point.pointId));seen.insert(point.pointId);}
@@ -81,6 +85,8 @@ void MySqlRuntimeCatalogTest::sourceOrderAcrossPagesForLegacyAndPartitioned()
         for(int partitioned=0;partitioned<2;++partitioned){
             if(partitioned)QVERIFY(q.exec("INSERT INTO project_runtime_bundles(revision_id,node_id,project_id,source_row_version,row_version,plan_bytes,plan_sha256,manifest_bytes,manifest_sha256,updated_at) VALUES('source-revision','node-1','source-project',1,1,'x',REPEAT('0',64),'x',REPEAT('0',64),UTC_TIMESTAMP(6))"));
             const auto first=repository->sourcePage(u"source-project",u"");QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));QCOMPARE(first.value().points.size(),500);QCOMPARE(first.value().points.first().pointId,QString("p-0505"));QCOMPARE(first.value().points.last().pointId,QString("p-0006"));QCOMPARE(first.value().nextAfterPointId,QString("p-0006"));
+            const auto index=repository->sourceIndexPage(u"source-project",u"");QVERIFY(index);QCOMPARE(index.value().points.size(),first.value().points.size());QCOMPARE(index.value().nextAfterPointId,first.value().nextAfterPointId);
+            for(qsizetype i=0;i<first.value().points.size();++i){QCOMPARE(index.value().points[i].pointId,first.value().points[i].pointId);QCOMPARE(index.value().points[i].channelKeys,first.value().points[i].channelKeys);}
             const auto next=repository->sourcePage(u"source-project",first.value().nextAfterPointId);QVERIFY2(next,next?"":qPrintable(next.error().diagnosticCode));QCOMPARE(next.value().points.size(),5);QCOMPARE(next.value().points.first().pointId,QString("p-0005"));QCOMPARE(next.value().points.last().pointId,QString("p-0001"));QVERIFY(next.value().nextAfterPointId.isEmpty());
             const auto filtered=repository->sourcePage(u"source-project",u"",u"p-0003",u"measurement");QVERIFY(filtered);QCOMPARE(filtered.value().points.size(),1);QCOMPARE(filtered.value().points.first().pointId,QString("p-0003"));
             const auto absent=repository->sourcePage(u"source-project",u"",u"",u"signal");QVERIFY(absent);QVERIFY(absent.value().points.isEmpty());

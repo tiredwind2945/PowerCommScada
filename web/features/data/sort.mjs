@@ -1,7 +1,7 @@
 import {kindLabel} from './model.mjs';
 const collator = new Intl.Collator('zh-CN', {numeric:true, sensitivity:'base'});
-export function sortPointDirectory(points, {key = 'ordinal', direction = 'ascending'} = {}) {
-  const rows = points.map((point, index) => ({...point, displayOrdinal:index + 1}));
+export function sortPointDirectory(points, {key = 'ordinal', direction = 'ascending'} = {}, offset = 0) {
+  const rows = points.map((point, index) => ({...point, displayOrdinal:offset + index + 1}));
   const sign = direction === 'descending' ? -1 : 1;
   return rows.sort((a,b) => {
     if (key === 'ordinal') return sign * (a.displayOrdinal-b.displayOrdinal);

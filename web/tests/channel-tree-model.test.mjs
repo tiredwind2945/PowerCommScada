@@ -22,3 +22,19 @@ test('转发状态与目标对应，失败和提交统计不声称对端接收',
   const blocked=structuredClone(runtime);blocked.result.nodes[0].observation.runtimeStatistics[1].failedRequests='1';blocked.result.nodes[0].observation.runtimeStatistics[1].submittedRequests='0';
   assert.equal(channelTreeObservation({nodeId:'node',destination,runtime:blocked,now:1000}).label,'输出受阻');
 });
+test('通道摘要使用配置地址和同通道有效观测的最近接收时间',()=>{
+  const result=channelTreeObservation({nodeId:'node',channelId:'channel',runtime,inputs,now:1000});
+  assert.equal(result.summary.address,'采集地址 192.0.2.1:2404');
+  assert.equal(result.summary.recentLabel,'最近接收');assert.match(result.summary.recentValue,/18:00:00/);
+  const stale=channelTreeObservation({nodeId:'node',channelId:'channel',runtime,inputs,now:7000});
+  assert.equal(stale.summary.recentValue,'待核验');
+  const other=channelTreeObservation({nodeId:'other',channelId:'channel',runtime,inputs,now:1000});
+  assert.equal(other.summary.address,'地址待核验');assert.equal(other.summary.recentValue,'待核验');
+  const noTime=structuredClone(runtime);noTime.result.nodes[0].observation.runtimeStatistics[0].lastReceiveTime=null;
+  assert.equal(channelTreeObservation({nodeId:'node',channelId:'channel',runtime:noTime,inputs,now:1000}).summary.recentValue,'暂无记录');
+});
+test('转发摘要显示目标地址与提交或发送时间，不显示接收',()=>{
+  const target={destinationId:'out',protocol:'iec104Server',iec104Server:{listenAddress:'127.0.0.1',port:2404}};
+  const result=channelTreeObservation({nodeId:'node',destination:target,runtime,now:1000});
+  assert.equal(result.summary.address,'监听 127.0.0.1:2404');assert.equal(result.summary.recentLabel,'最近提交');assert.equal(result.summary.recentValue,'暂无记录');
+});

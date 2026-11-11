@@ -131,6 +131,10 @@ DbResult<std::optional<project::RuntimeCatalogSnapshot>> MySqlRuntimeCatalogRepo
     return R::success(page.takeValue());
 }
 DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::sourcePage(QStringView projectId, QStringView after, QStringView text, QStringView pointKind, QStringView channelKey, QStringView destinationId)
+{ return readSourcePage(projectId,after,text,pointKind,channelKey,destinationId,false); }
+DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::sourceIndexPage(QStringView projectId, QStringView after, QStringView text, QStringView pointKind, QStringView channelKey, QStringView destinationId)
+{ return readSourcePage(projectId,after,text,pointKind,channelKey,destinationId,true); }
+DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSourcePage(QStringView projectId, QStringView after, QStringView text, QStringView pointKind, QStringView channelKey, QStringView destinationId, bool indexOnly)
 {
     using Result=DbResult<project::RuntimeCatalogSnapshot>;
     const auto access=m_impl->owner.verifyAccess(u"runtime-catalog");
@@ -261,6 +265,28 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::sourceP
         selected.append(id);if(selected.size()>500)break;
     }
     const bool more=selected.size()>500;if(more)selected.removeLast();
+    // Calculated points require their full dependency closure for authorization.
+    // Use the lightweight projection only when no calculation artifact exists;
+    // otherwise preserve the normal, dependency-aware snapshot path.
+    if(indexOnly && partitioned) {
+        QSqlQuery calculation(m_impl->db);
+        calculation.prepare("SELECT 1 FROM project_calculation_configs WHERE revision_id=? LIMIT 1");
+        calculation.addBindValue(baseline.activeRevisionId);
+        if(!calculation.exec())return Result::failure(sqlFailure(calculation.lastError()));
+        if(!calculation.next()) {
+            project::RuntimeCatalogSnapshot result;result.project=baseline;
+            for(const auto &id:selected) {
+                const auto it=filters.constFind(id);
+                if(it==filters.cend())return Result::failure(failure(DbErrorCode::InvalidData,"SOURCE_ORDER_FILTER_INVALID"));
+                project::RuntimeCatalogPoint point;point.pointId=id;point.name=it->name;point.channelKeys=it->channelKeys;
+                point.valueKind=it->kind==u"signal"?QStringLiteral("single_point"):it->kind==u"measurement"?QStringLiteral("analog"):QStringLiteral("unknown");
+                result.points.append(std::move(point));
+            }
+            result.nextAfterPointId=more?selected.last():QString{};
+            auto verified=verifyBaseline(baseline);if(!verified)return Result::failure(verified.error());
+            return Result::success(std::move(result));
+        }
+    }
     auto page=readSnapshot(projectId,project::RuntimeCatalogPurpose::Realtime,partitioned,{}, {}, {},partitioned?&selected:nullptr);
     if(!page)return page;
     if(page.value().project.activeRevisionId!=baseline.activeRevisionId||page.value().project.rowVersion!=baseline.rowVersion)return Result::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));

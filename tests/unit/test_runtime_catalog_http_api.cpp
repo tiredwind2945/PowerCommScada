@@ -151,6 +151,9 @@ private slots:
     void malformedQueriesAndExplicitBudget();
     void canonicalFrameworkMetadataPreservesDoublePointAndDisabledSource();
     void sourceOrderPaginatesAfterAuthorizationAndFilters();
+    void indexOnlyReturnsAuthorizedIdsAndRequiresRevision();
+    void indexFingerprintChangesWithAuthorityAndFilters();
+    void indexFingerprintChangesWithTrustedGraph();
     void destinationFilterRequiresCurrentProjectForwardingPermission();
 };
 void RuntimeCatalogHttpTest::channelWitnessMustRemainAuthorized()
@@ -195,6 +198,56 @@ void RuntimeCatalogHttpTest::sourceOrderPaginatesAfterAuthorizationAndFilters()
     {QMutexLocker lock(&state->mutex);state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-2")};}
     auto restricted=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&limit=1"));restricted.waitForFinished();
     QCOMPARE(restricted.result().status,200);QCOMPARE(json(restricted.result())["points"].toArray()[0].toObject()["pointId"].toString(),QString("point-2"));
+    api.stop();auth.stop();
+}
+void RuntimeCatalogHttpTest::indexOnlyReturnsAuthorizedIdsAndRequiresRevision()
+{
+    auto state=initial();state->sourceOrder={"point-3","point-1","point-2"};
+    state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-2")};
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const QString query="purpose=realtime&projectId=project-1&order=source&indexOnly=1&limit=400&expectedActiveRevisionId=revision-1";
+    auto result=api.points(request(*state,query));result.waitForFinished();QCOMPARE(result.result().status,200);
+    const auto rows=json(result.result())["points"].toArray();QCOMPARE(rows.size(),1);QCOMPARE(rows[0].toObject().size(),1);QCOMPARE(rows[0].toObject()["pointId"].toString(),QString("point-2"));
+    for (const QString &invalid : {QString("purpose=realtime&projectId=project-1&order=source&indexOnly=1&limit=400"),QString("purpose=realtime&projectId=project-1&order=source&limit=400"),QString("purpose=realtime&projectId=project-1&indexOnly=1&limit=400&expectedActiveRevisionId=revision-1"),QString("purpose=realtime&projectId=project-1&order=source&indexOnly=1&limit=401&expectedActiveRevisionId=revision-1")}) {
+        auto bad=api.points(request(*state,invalid));bad.waitForFinished();QCOMPARE(bad.result().status,400);
+    }
+    auto old=api.points(request(*state,"purpose=realtime&projectId=project-1&order=source&indexOnly=1&limit=400&expectedActiveRevisionId=old"));old.waitForFinished();QCOMPARE(old.result().status,409);
+    {QMutexLocker lock(&state->mutex);state->revokeDuringRead=true;}
+    auto revoked=api.points(request(*state,query));revoked.waitForFinished();QVERIFY(revoked.result().status!=200);QVERIFY(!revoked.result().body.contains("point-2"));
+    api.stop();auth.stop();
+}
+void RuntimeCatalogHttpTest::indexFingerprintChangesWithAuthorityAndFilters()
+{
+    auto state=initial();state->sourceOrder={"point-1","point-2","point-3"};
+    state->auth.bindings={grant("point.read",identity::ScopeType::Project,"project-1")};
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const QString base="purpose=realtime&projectId=project-1&order=source&expectedActiveRevisionId=revision-1";
+    auto first=api.points(request(*state,base+"&limit=1"));first.waitForFinished();QCOMPARE(first.result().status,200);
+    const auto fingerprint=json(first.result())["indexFingerprint"].toString();QCOMPARE(fingerprint.size(),64);
+    auto next=api.points(request(*state,base+"&indexOnly=1&limit=400&afterPointId=point-1"));next.waitForFinished();QCOMPARE(next.result().status,200);QCOMPARE(json(next.result())["indexFingerprint"].toString(),fingerprint);
+    auto filtered=api.points(request(*state,base+"&pointKind=measurement"));filtered.waitForFinished();QVERIFY(json(filtered.result())["indexFingerprint"].toString()!=fingerprint);
+    {QMutexLocker lock(&state->mutex);state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-2")};}
+    auto restricted=api.points(request(*state,base));restricted.waitForFinished();QCOMPARE(restricted.result().status,200);QVERIFY(json(restricted.result())["indexFingerprint"].toString()!=fingerprint);
+    {QMutexLocker lock(&state->mutex);state->auth.bindings[0].validUntil=QDateTime::currentDateTimeUtc().addSecs(-1);}
+    auto expired=api.points(request(*state,base));expired.waitForFinished();QCOMPARE(expired.result().status,403);
+    api.stop();auth.stop();
+}
+void RuntimeCatalogHttpTest::indexFingerprintChangesWithTrustedGraph()
+{
+    auto state=initial();state->sourceOrder={"point-1","point-2","point-3"};
+    state->auth.bindings={scope_read_test::descendant(grant("point.read",identity::ScopeType::Area,"area-parent"))};
+    auto resolver=std::make_shared<scope_read_test::Resolver>();
+    identity::BoundedAuthenticationWorker auth([state](QString*){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});api.setScopeReadAccess(resolver->access());
+    const QString query="purpose=realtime&projectId=project-1&order=source&expectedActiveRevisionId=revision-1";
+    auto first=api.points(request(*state,query));first.waitForFinished();QCOMPARE(first.result().status,200);
+    const auto fingerprint=json(first.result())["indexFingerprint"].toString();QCOMPARE(fingerprint.size(),64);
+    resolver->movePoint(u"point-2",QStringLiteral("equipment-2"));
+    auto changed=api.points(request(*state,query));changed.waitForFinished();QCOMPARE(changed.result().status,200);
+    QVERIFY(json(changed.result())["indexFingerprint"].toString()!=fingerprint);
+    QCOMPARE(json(changed.result())["points"].toArray().size(),2);
     api.stop();auth.stop();
 }
 void RuntimeCatalogHttpTest::pointKindFiltersAuthorizedRowsBeforePagination()

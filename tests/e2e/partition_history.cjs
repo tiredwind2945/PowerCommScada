@@ -122,9 +122,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   }
   await control('forward-start');await delay(2000);
    await page.goto(origin+'/engineering');
+   let completedBatch=null;if(forward80)page.on('response',async response=>{if(!response.url().includes('/api/v1/publication-batches'))return;try{const body=await response.json();if(body.status==='ready'&&body.runtimeReady===true)completedBatch=body;}catch{}});
    const began=Date.now();if(forward80)await page.locator('.ps-footer').getByRole('button',{name:'发布',exact:true}).click();else {await page.locator('#engineering-nav-publication').click();await page.locator('#publication-flow-prepare').click();}
-  await until(async()=>{const status=page.locator('#partition-publication-status');const ready=await status.getAttribute('data-ready').catch(()=>null);if(ready==='true')return true;const message=await page.locator('body').innerText();if(/闭锁待核查|不接受|未启用/.test(message))throw Error(message);return false;},'default-history 80 partition publication',600000);
-  evidence.readyMs=Date.now()-began;evidence.batchId=await page.locator('#partition-publication-id').innerText();
+  await until(async()=>{const ready=forward80?!!completedBatch:await page.locator('#partition-publication-status').getAttribute('data-ready').catch(()=>null)==='true';if(ready)return true;const message=await page.locator('body').innerText();if(/闭锁待核查|不接受|未启用/.test(message))throw Error(message);return false;},'default-history 80 partition publication',600000);
+  if(forward80)await page.waitForURL('**/ops',{timeout:30000});
+  evidence.readyMs=Date.now()-began;evidence.batchId=forward80?completedBatch.batchId:await page.locator('#partition-publication-id').innerText();
    evidence.gi=await control('partition-status');assert.deepEqual(evidence.gi,{gi:80,points:pointCount,failures:0});
   await page.screenshot({path:path.join(directory,'publication.png'),fullPage:true});
   inventory=await control('partition-history-inventory');assert.equal(inventory.rows,0,'GI snapshot must not manufacture historical events');evidence.afterSnapshot=inventory;

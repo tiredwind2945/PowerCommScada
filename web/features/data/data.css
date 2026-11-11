@@ -291,7 +291,6 @@
 .pc-inspection-toggle small{font-size:11px;color:#708297;font-weight:400}.pc-inspection-toggle:focus-visible{outline:2px solid #2468c5;outline-offset:3px;border-radius:3px}
 .pc-inspection-filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.pc-data-app .pc-inspection-filters button{font-size:11px;padding:5px 8px;border-color:#e8edf3}.pc-inspection-filters b{font-weight:600;font-variant-numeric:tabular-nums;padding:0 4px;background:#f1f4f8;border-radius:3px}.pc-data-app .pc-inspection-filters button[aria-pressed=true]{background:#edf4ff;color:#2264b0;border-color:#a9c9ec}.pc-inspection-filters button[data-attention=true] b{background:#fff0e2;color:#98551a}
 .pc-data-app .pc-inspection>p{font-size:12px;color:#9a6426;margin-top:8px}.pc-inspection details{margin-top:8px}.pc-data-app .pc-inspection summary{font-size:11px}.pc-inspection details p{color:#64768a;font-size:11px;line-height:1.8;margin-top:8px}
-.pc-data-app .pc-data-target-filter{display:flex;align-items:center;gap:12px;padding:8px 12px;margin-bottom:10px;background:#edf4ff;color:#32618d;font-size:12px;border-radius:7px}
 
 /* Runtime overview summarizes channels; point tables stay scoped to a channel. */
 .pc-data-app .pc-forward-overview{color:#243b53}
@@ -309,3 +308,14 @@
 .pc-forward-overview-list{margin-top:10px;max-height:420px;overflow:auto}.pc-data-app .pc-forward-overview-list button{display:flex;align-items:center;gap:16px;width:100%;border:0;border-radius:6px;border-bottom:1px solid #edf1f5;background:transparent;padding:10px 8px;text-align:left;color:#435c76}.pc-data-app .pc-forward-overview-list button:hover{background:#f3f7fc}.pc-forward-overview-list button>span:first-child{display:flex;align-items:center;gap:12px;flex:1;min-width:0}.pc-forward-overview-list strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.pc-forward-overview-list small{font-size:11px;color:#8392a1;white-space:nowrap}
 .pc-data-app .pc-forward-overview-notice{padding:10px 12px;margin:0 0 12px;border-radius:6px;background:#fff7e9;color:#95621a;font-size:12px}.pc-forward-overview-footnote{margin:12px 2px;line-height:1.6}
 @media(max-width:700px){.pc-forward-overview-grid{grid-template-columns:1fr}.pc-forward-overview>header{flex-direction:column;gap:2px}.pc-forward-overview>header>span{padding-top:0}.pc-forward-overview-attention-heading{align-items:flex-start;flex-direction:column;gap:4px}}
+.pc-data-table-foot .pc-data-page-jump{display:flex;align-items:center;gap:6px}
+.pc-data-table-foot .pc-data-page-jump label{display:flex;align-items:center;gap:4px;white-space:nowrap;color:var(--data-muted);font-size:12px}
+.pc-data-table-foot .pc-data-page-jump input{width:54px;min-width:0;height:30px;padding:0 8px;border:1px solid var(--data-border);border-radius:5px;background:#fff;color:#34455c;font-size:11px;line-height:28px;text-align:center;appearance:textfield}
+.pc-data-table-foot .pc-data-page-jump input::-webkit-inner-spin-button,.pc-data-table-foot .pc-data-page-jump input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+
+.pc-data-app--forward .pc-data-channel-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;color:#65788e;font-size:11px;line-height:1.5}
+.pc-data-app--forward .pc-data-channel-meta span{white-space:nowrap}
+
+/* Compact the outer margin only while the forward point table is visible. */
+.pc-workspace-main:has(#ops-panel:not([hidden]) #ops-data-pane:not([hidden]) .pc-data-app--forward > .pc-data-summary){padding:20px 24px}
+@media(max-width:620px){.pc-workspace-main:has(#ops-panel:not([hidden]) #ops-data-pane:not([hidden]) .pc-data-app--forward > .pc-data-summary){padding:12px 14px}}

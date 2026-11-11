@@ -68,6 +68,10 @@ public:
     // whose position is resolved within the same published revision.
     virtual persistence::DbResult<RuntimeCatalogSnapshot> sourcePage(QStringView, QStringView, QStringView = {}, QStringView = {}, QStringView = {}, QStringView = {})
     { return persistence::DbResult<RuntimeCatalogSnapshot>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("来源顺序暂不可用"),QStringLiteral("SOURCE_ORDER_UNAVAILABLE"),false}); }
+    // Index projection may omit display metadata but must preserve IDs, filter
+    // fields and authorization dependencies. Backends may use full pages.
+    virtual persistence::DbResult<RuntimeCatalogSnapshot> sourceIndexPage(QStringView project, QStringView after, QStringView text = {}, QStringView kind = {}, QStringView channel = {}, QStringView destination = {})
+    { return sourcePage(project, after, text, kind, channel, destination); }
     virtual persistence::DbResult<void> verifyBaseline(const Project &project) = 0;
 };
 } // namespace powercommscada::project

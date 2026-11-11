@@ -35,7 +35,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   console.log('PASS signed in and supplied one 10000-point source');
   const responses=[];page.on('response',async r=>{if(!/draft-artifacts|publication-batches|publication-tasks|activation-tasks|engineering\/generate/.test(r.url()))return;try{responses.push({url:r.url(),status:r.status(),body:await r.json()});}catch{}});
   const began=Date.now();await page.getByRole('button',{name:'发布',exact:true}).first().click();
-  await until(async()=>{if(legacy?responses.some(r=>r.status===200&&r.body?.status==='completed'&&/publication-tasks/.test(r.url)):await page.locator('#partition-publication-status').getAttribute('data-ready').catch(()=>null)==='true')return true;const msg=await page.locator('[role=alert]').allTextContents();if(msg.some(x=>/未启用|失败|无效|超过快捷生成|需要核对/.test(x)))throw Error(msg.join('\n'));return false;},'one-source publication ready',300000);
+  await until(async()=>{if(legacy?responses.some(r=>r.status===200&&r.body?.status==='completed'&&/publication-tasks/.test(r.url)):responses.some(r=>r.body?.status==='ready'&&r.body?.runtimeReady===true&&/publication-batches/.test(r.url)))return true;const msg=await page.locator('[role=alert]').allTextContents();if(msg.some(x=>/未启用|失败|无效|超过快捷生成|需要核对/.test(x)))throw Error(msg.join('\n'));return false;},'one-source publication ready',300000);
+  await page.waitForURL('**/ops',{timeout:30000});
   evidence.readyMs=Date.now()-began;
   const headers={'Origin':origin,'X-CSRF-Token':login.csrfToken};async function get(route){
     for(let attempt=0;attempt<120;++attempt){const r=await context.request.get(origin+route,{headers});const body=await r.json();
@@ -44,7 +45,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     throw Error('Read did not recover after publication: '+route);
   }
   if(legacy){evidence.task=responses.findLast(r=>r.status===200&&r.body?.status==='completed'&&/publication-tasks/.test(r.url)).body;}
-  else {evidence.batchId=await page.locator('#partition-publication-id').innerText();evidence.batch=await get('/api/v1/publication-batches?'+new URLSearchParams({projectId:'default-project',batchId:evidence.batchId}));assert.equal(evidence.batch.runtimeReady,true);assert.equal(evidence.batch.nodes[0].readyProof.inputCount,'10000');assert.equal(evidence.batch.nodes[0].readyProof.partitions.length,1);assert.equal(evidence.batch.nodes[0].readyProof.partitions[0][5],'10000');}
+  else {evidence.batchId=responses.findLast(r=>r.body?.status==='ready'&&r.body?.runtimeReady===true&&/publication-batches/.test(r.url)).body.batchId;evidence.batch=await get('/api/v1/publication-batches?'+new URLSearchParams({projectId:'default-project',batchId:evidence.batchId}));assert.equal(evidence.batch.runtimeReady,true);assert.equal(evidence.batch.nodes[0].readyProof.inputCount,'10000');assert.equal(evidence.batch.nodes[0].readyProof.partitions.length,1);assert.equal(evidence.batch.nodes[0].readyProof.partitions[0][5],'10000');}
   if(offline){
     // Publish while the input port has no listener, then prove the output is
     // listening before bringing the simulated source online on that same port.
@@ -62,6 +63,12 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const catalog=await get('/api/v1/runtime/catalog/points?'+new URLSearchParams({projectId:'default-project',purpose:'realtime',q:plantC?'PLANT_C_AI_05000':'point-10000',limit:'100'}));assert.equal(catalog.points.length,1);const pointId=catalog.points[0].pointId;
   const initialValue=plantC?500:true,changedValue=plantC?501.25:false,changedIoa=plantC?21384:10000;
   const latest='/api/v1/realtime/points/latest?'+new URLSearchParams({projectId:'default-project',nodeId:'loop-node',pointId});evidence.initial=await until(async()=>{const r=await get(latest);return r.point?.value?.value===initialValue?r:false;},'tail initial value',120000);
+  if(!output){
+    const channels=await get('/api/v1/runtime/catalog/channels?'+new URLSearchParams({projectId:'default-project',purpose:'realtime',limit:'100'}));
+    assert.equal(channels.channels.length,1);const channel=channels.channels[0];
+    evidence.acquisitionObservation=await until(async()=>{const result=await get('/api/v1/forwarding/runtime?'+new URLSearchParams({projectId:'default-project'}));evidence.lastRuntimeObservation=result;const node=result.nodes.find(n=>n.nodeId===channel.nodeId);const row=node?.observation?.runtimeStatistics?.find(r=>r.channelId===channel.channelId);return node?.observation?.status==='current'&&row?.state==='running'?{nodeId:node.nodeId,status:node.observation.status,state:row.state}:false;},'acquisition runtime without forwarding',30000);
+    await page.getByRole('button',{name:/采集通道.*运行中/}).waitFor({timeout:30000});
+  }
   const receiverStatus=()=>{try{return JSON.parse(fs.readFileSync(path.join(receiverDir,'status.json'),'utf8'));}catch{return null;}};
   if(output){receiverDir=path.join(directory,'receiver');fs.mkdirSync(receiverDir,{recursive:true});
     receiver=spawn(path.resolve(path.dirname(process.argv[2]),'../simulators/powercomm-104-receiver'),['--port',String(outputPort),'--state-dir',receiverDir,...(plantC?['--verify-plant-c']:['--verify-single-source','10000'])],{stdio:['ignore','ignore','pipe']});receiver.stderr.on('data',()=>{});
