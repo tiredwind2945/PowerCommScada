@@ -43,3 +43,4 @@
 .state-defaults-page .state-defaults-candidates tr>:nth-child(5){width:27%}
 .state-defaults-page .ps-semantic-pagination{gap:10px;margin-top:16px}
 @media(max-width:600px){.state-defaults-page>.ps-card{padding:16px}.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:9px 10px}.state-defaults-page .ps-semantic-pagination{align-items:stretch}.state-defaults-page .ps-semantic-pagination span{flex-basis:100%}}
+.ps-import-issues{max-height:45vh;overflow:auto;padding-left:22px;line-height:1.7;overflow-wrap:anywhere}.ps-import-issues li+li{margin-top:10px}.ps-import-issues small{display:block;color:#60748c}

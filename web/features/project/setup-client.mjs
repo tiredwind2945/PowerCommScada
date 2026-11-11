@@ -38,6 +38,15 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       }return {uploadId};
     },
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
+    checkPointFile: async ({channelId,file}) => {
+      if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
+      const r=check(await request('/api/v1/engineering/check-point-file?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
+      if(r.channelId!==channelId||r.fileId!==file.fileId||r.sha256!==file.sha256||typeof r.valid!=='boolean'||r.generationEligible!==false
+        ||!Number.isSafeInteger(r.issueCount)||r.issueCount<0||!Array.isArray(r.issues)||r.issues.length>20||r.issues.length>r.issueCount
+        ||r.valid!==(r.issueCount===0)||(r.issueCount>0&&!r.issues.length)||!Array.isArray(r.files)||r.files.some(item=>!item||item.fileId!==file.fileId||item.channelId!==channelId)
+        ||r.issues.some(issue=>!issue||typeof issue.message!=='string'||typeof issue.code!=='string'||!Number.isInteger(issue.row)||issue.row<0))throw new ScadaApiError(502,'点表检查结果无法核验，请重新选择文件。');
+      return r;
+    },
     publicationCapability: async (revisionId,nodeId,expectedRevisionRowVersion) => {
       if(!id(revisionId)||!id(nodeId))throw new ScadaApiError(422,'无法确定采集节点，请先核对采集节点配置。');
       const r=check(await request('/api/v1/draft-artifacts?'+new URLSearchParams({projectId,revisionId,nodeId})));

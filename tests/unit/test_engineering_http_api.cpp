@@ -26,7 +26,7 @@ struct State {
     QMap<QString,EngineeringInspectionTask> inspections;
     QMap<QString,EngineeringStagingTask> stagingTasks;
     EngineeringSnapshot snapshot;QMap<QString,EngineeringOperationRecord> operations;
-    std::atomic<int> factories{0},writes{0},snapshotReads{0},inputReads{0},pageReads{0};bool revokeOnRead=false,revokeBeforeCommit=false,wrongThread=false,generationBlocked=false;
+    std::atomic<int> factories{0},writes{0},snapshotReads{0},inputReads{0},pageReads{0},authReads{0};bool revokeOnRead=false,revokeBeforeCommit=false,revokeOnSecondAuthorization=false,wrongThread=false,generationBlocked=false;
     QThread *mainThread=QThread::currentThread();
 };
 std::shared_ptr<State> initial() {
@@ -48,6 +48,7 @@ public:
     identity::LogoutResult logout(identity::LogoutRequest)override{return {};}
     identity::CurrentSessionResult currentSession(identity::CurrentSessionRequest request)override{
         QMutexLocker lock(&s->mutex);if(request.rawToken!=s->session.rawToken)return {identity::CurrentSessionOutcome::InvalidSession,identity::CurrentSessionDiagnostic::SessionNotFound,std::nullopt};
+        if(++s->authReads==2&&s->revokeOnSecondAuthorization)s->authorization.bindings.clear();
         identity::CurrentSessionSuccess success;success.user=s->user;success.session=s->session.record;success.authorization=s->authorization;
         return {identity::CurrentSessionOutcome::Success,identity::CurrentSessionDiagnostic::None,std::move(success),request.nowUtc};}
 };
@@ -151,6 +152,37 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void pointFileCheckUsesFullParserWithoutSavingOrReadingTheDraft() {
+        Harness h;auto r=h.request("check-point-file",true);
+        auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first().toObject();
+        file["ioaStart"]=1;file["autoRecognize"]=true;
+        auto send=[&]{r.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);return wait(h.api.checkPointFile(r));};
+        auto response=send();QCOMPARE(response.status,200);QVERIFY(json(response)["valid"].toBool());
+        QCOMPARE(json(response)["generationEligible"],false);QCOMPARE(json(response)["sha256"],file["sha256"]);
+        QVERIFY(!json(response).contains("planToken"));QVERIFY(!json(response).contains("candidates"));
+        QByteArray late="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,category\n";
+        for(int i=1;i<=30;++i)late+=QString("p%1,Point%1,%2,%1,13,degC,env,environment\n").arg(i).arg(i<25?"analog":"invalid").toUtf8();
+        file["contentBase64"]=QString::fromLatin1(late.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(late,QCryptographicHash::Sha256).toHex());
+        response=send();QCOMPARE(response.status,200);QVERIFY(!json(response)["valid"].toBool());
+        QVERIFY(json(response)["issueCount"].toInt()>0);bool tail=false;for(const auto &v:json(response)["issues"].toArray())tail|=v.toObject()["row"].toInt()>=26;QVERIFY(tail);
+        const auto invalid=QByteArray("not an XLSX workbook");file["format"]="xlsx";file["name"]="broken.xlsx";file["contentBase64"]=QString::fromLatin1(invalid.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(invalid,QCryptographicHash::Sha256).toHex());
+        response=send();QCOMPARE(response.status,200);QVERIFY(!json(response)["valid"].toBool());
+        QByteArray large="sourcePointId,name,type,ioa,typeId\n";for(int i=1;i<=10001;++i)large+=QString("p%1,Point%1,single_point,%1,1\n").arg(i).toUtf8();
+        file["format"]="csv";file["name"]="large.csv";file["contentBase64"]=QString::fromLatin1(large.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(large,QCryptographicHash::Sha256).toHex());
+        response=send();QCOMPARE(response.status,200);QVERIFY(!json(response)["valid"].toBool());bool rowLimit=false;for(const auto &v:json(response)["issues"].toArray())rowLimit|=v.toObject()["code"]=="ROW_LIMIT_EXCEEDED";QVERIFY(rowLimit);
+        file["sha256"]=QString(64,'0');QCOMPARE(send().status,422);
+        QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);QCOMPARE(h.s->inputReads.load(),0);
+    }
+    void pointFileCheckRequiresSameGrantCsrfAndFinalAuthorization() {
+        Harness h;auto r=h.request("check-point-file",true);
+        const auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first();
+        r.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);
+        auto noCsrf=r;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.checkPointFile(noCsrf)).status,403);
+        h.s->authorization.bindings={binding({"project.read","project.edit"}),binding({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit"})};
+        QCOMPARE(wait(h.api.checkPointFile(r)).status,403);
+        h.s->authorization.bindings={binding(permissions())};h.s->authReads=0;h.s->revokeOnSecondAuthorization=true;
+        const auto response=wait(h.api.checkPointFile(r));QCOMPARE(response.status,403);QVERIFY(!json(response).contains("fileId"));QCOMPARE(h.s->writes.load(),0);
+    }
     void stagingRoutesEnforceOwnerCasPagingAndFinalAuthorization() {
         Harness h;auto request=h.request("staging/start",true);request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"inspectionId","inspect-1"},{"taskId","stage-1"}}).toJson(QJsonDocument::Compact);
         QCOMPARE(wait(h.api.startStaging(request)).status,200);

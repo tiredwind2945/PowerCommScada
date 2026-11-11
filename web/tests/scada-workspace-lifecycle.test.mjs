@@ -37,6 +37,15 @@ test('StrictMode setup-cleanup-setup before queued mount leaves the second surfa
   cleanupSecond();app.flush();assert.equal(app.mounted[0].disposed,true);assert.equal(app.host.children.length,0);assert.equal(app.guards.size,0);
 });
 
+test('workspace navigation forwards the original resume action to the controller',()=>{
+  const app=harness(),cleanup=app.setup();app.flush();
+  const retry=()=>{};let received;
+  app.mounted[0].canNavigate=(...args)=>{received=args;return false;};
+  assert.equal([...app.guards][0]('/diagnostics',retry),false);
+  assert.deepEqual(received,['/diagnostics',retry]);
+  cleanup();app.flush();
+});
+
 test('deferred cleanup of an already mounted effect cannot clear the newer effect surface',()=>{
   const app=harness(),cleanupFirst=app.setup();app.flush();
   const first=app.mounted[0];assert.equal(first.active,true);

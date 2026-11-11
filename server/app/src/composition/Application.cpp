@@ -1443,6 +1443,7 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/plan",[this](const auto &r){return m_engineeringHttpApi->plan(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/check-point-file",[this](const auto &r){return m_engineeringHttpApi->checkPointFile(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/generate",[this](const auto &r){return m_engineeringHttpApi->generate(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/operation",[this](const auto &r){return m_engineeringHttpApi->operation(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/staging",[this](const auto &r){return m_engineeringHttpApi->staging(r);});

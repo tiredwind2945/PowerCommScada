@@ -12,10 +12,11 @@ function controllerSource() {
   if (start < 0 || end < start) throw Error('SCADA controller factory contract changed');
   // Flatten only the factory boundary for its existing white-box VM assertions;
   // production still has a scoped mount with no exported application state.
-  const navigation = fs.readFileSync(path.join(__dirname, '../../web/features/common/configuration-navigation.mjs'), 'utf8').replace(/^export /gm, '');
-  const setupGuard = fs.readFileSync(path.join(__dirname, "../../web/workspaces/engineering/first-forward-setup.mjs"), "utf8").replace(/^export /gm, "");
-  const runtimeEntry = fs.readFileSync(path.join(__dirname, "../../web/features/project/runtime-entry.mjs"), "utf8").replace(/^export /gm, "");
-  return navigation + setupGuard + runtimeEntry + `\nconst initial = controllerInitial; const container = initial.container;
+  const imports = source.slice(0, start).match(/^import .*;$/gm).join('\n');
+  const names = [...imports.matchAll(/import\s*\{([^}]+)\}/g)].flatMap(match => match[1].split(',').map(name=>name.trim()));
+  const {buildSync} = require(require.resolve('esbuild', {paths:[path.join(__dirname,'../../web')]}));
+  const dependencies = buildSync({stdin:{contents:imports+`\nexport {${names.join(',')}};`,resolveDir:path.join(__dirname,'../../web/hosts/scada')},bundle:true,write:false,format:'iife',globalName:'controllerDependencies',platform:'browser',logLevel:'silent'}).outputFiles[0].text;
+  return dependencies + `\nconst {${names.join(',')}} = controllerDependencies;\nconst initial = controllerInitial; const container = initial.container;
 let ui = Object.assign({reset(){}, dispose(){}}, initial.views);
 ` + source.slice(start + opening.length, end);
 }

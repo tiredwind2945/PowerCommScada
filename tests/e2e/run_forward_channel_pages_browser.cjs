@@ -45,6 +45,8 @@ createRoot(document.getElementById('root')).render(<><WorkspaceNavigation items=
     await overview.getByRole('button',{name:/通道 b/}).click();
   } catch(error) {console.error('页面:',await page.locator('body').innerText(),'请求:',requests,'页面异常:',errors);throw error;}
   await page.getByRole('button',{name:'b点0',exact:true}).waitFor();
+  assert.equal(await page.getByRole('columnheader',{name:'单位',exact:true}).count(),0);
+  assert.equal(await page.getByRole('row',{name:/b点0/}).locator('td').count(),7);
   assert.match(await page.getByLabel('通道信息').innerText(),/最近接收/);
   assert.equal(await page.getByText(/当前加载/).count(),0);
   assert.equal(await page.getByRole('button',{name:/本页异常巡检/}).count(),0);

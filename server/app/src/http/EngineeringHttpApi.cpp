@@ -132,6 +132,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::publishedPage(const transpo
 QFuture<transport::HttpResponse> EngineeringHttpApi::initialize(const transport::HttpRequest &r){return handle(r,Mode::Initialize);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::save(const transport::HttpRequest &r){return handle(r,Mode::Save);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::plan(const transport::HttpRequest &r){return handle(r,Mode::Plan);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::checkPointFile(const transport::HttpRequest &r){return handle(r,Mode::CheckPointFile);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::generate(const transport::HttpRequest &r){return handle(r,Mode::Generate);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::operation(const transport::HttpRequest &r){return handle(r,Mode::Operation);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpRequest &r){return handle(r,Mode::File);}
@@ -158,7 +159,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::cancelInspection(const tran
 QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
     const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
     const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
-    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf;
+    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf;
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
@@ -186,7 +187,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     for(const auto &key:requiredQuery)validQuery&=query.contains(key);
     if((mode==Mode::StagingPage||mode==Mode::StagingOwners)&&!query.contains("expectedTaskRowVersion"))validQuery=false;
     if(paged&&query.contains("afterPointId")&&!query.contains("expectedRevisionRowVersion"))validQuery=false;
-    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
+    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
@@ -215,6 +216,32 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(!allowed(current(),projectId,true,false))return denied(context);
                 if(result.status!=200)return publicError(context,result.status,result.code,QStringLiteral("PDF分块上传未完成，内容、顺序、容量或当前授权无法核验"));
                 return transport::HttpResponse::json(result.body);
+            }
+            if(mode==Mode::CheckPointFile){
+                if(!fixedBusiness.isEmpty()&&fixedBusiness!="forward")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("当前业务不支持此点表检查"));
+                const auto parsed=QJsonDocument::fromJson(bodyBytes);const auto value=parsed.object();
+                if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","channelId","file"})
+                    ||value["schemaVersion"]!="1"||value["projectId"]!=projectId
+                    ||!equipment::isEquipmentIdentifier(value["channelId"].toString())||!value["file"].isObject())return invalid();
+                // Stateless file-only validation: use the exact generation parser,
+                // with neutral connection parameters and no persisted model/baseline.
+                const auto file=value["file"].toObject();
+                QJsonObject source{{"channelId",value["channelId"]},{"name",QStringLiteral("点表检查")},{"vendor",""},{"protocolId","iec104"},
+                    {"nodeId","point-file-check"},{"remoteAddress","192.0.2.1"},{"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},
+                    {"equipmentCode",""},{"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName",""},{"files",QJsonArray{file}}};
+                auto input=emptyEngineeringSetup(projectId,u"forward");input["sources"]=QJsonArray{source};
+                EngineeringSnapshot snapshot;snapshot.project.projectId=projectId;snapshot.project.name=QStringLiteral("点表检查");
+                snapshot.revision.projectId=projectId;snapshot.revision.revisionId="point-file-check";snapshot.revision.rowVersion=1;
+                snapshot.setup={projectId,snapshot.revision.revisionId,1,QJsonDocument(input).toJson(QJsonDocument::Compact)};
+                QString validation;if(!validateEngineeringSetupRecord(snapshot.setup,&validation))
+                    return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
+                const auto plan=planEngineeringSetup(snapshot,{"point-file-check"});
+                QJsonArray issues;for(const auto &entry:plan.report["issues"].toArray()){
+                    if(issues.size()==20)break;auto issue=entry.toObject();issue["message"]=issue["message"].toString().left(512);issues.append(issue);
+                }
+                return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"channelId",value["channelId"]},
+                    {"fileId",file["fileId"]},{"sha256",file["sha256"]},{"valid",plan.ready},{"generationEligible",false},
+                    {"issueCount",plan.report["issueCount"].toInt(issues.size())},{"issues",issues},{"files",plan.report["files"].toArray()}});
             }
             if(mode==Mode::ConvertCad){
                 if(bodyBytes.size()>integration::cad::MaximumDwgBytes*4/3+4096)return publicError(context,422,"CAD_INPUT_INVALID",QStringLiteral("DWG 原件不能超过 2 MiB"));

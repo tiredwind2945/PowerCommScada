@@ -14,8 +14,8 @@ const dir=await mkdtemp(join(tmpdir(),'setup-business-'));let ProjectSetup,Publi
 try{for(const f of output.outputFiles)await writeFile(join(dir,basename(f.path).replace(/\.js$/,'.mjs')),f.text);({ProjectSetup}=await import(pathToFileURL(join(dir,'ProjectSetup.mjs'))));({PublishedConfigurationContent}=await import(pathToFileURL(join(dir,'PublishedConfiguration.mjs'))));}finally{await rm(dir,{recursive:true,force:true});}
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
- const html=render(ProjectSetup,{context:{business:'forward',visible:true,project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
- assert.match(html,/<h1>采集配置<\/h1>/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
+ const html=render(ProjectSetup,{context:{business:'forward',visible:true,revisionId:'draft',onRuntime:()=>{},project:{projectId:'p',name:'采集工程',status:'active',activeRevisionId:'published'}}});
+ assert.doesNotMatch(html,/<h1>采集配置<\/h1>|填写点表和采集地址|转发可在采集运行后单独配置/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
  assert.doesNotMatch(html,/转发协议|接收端 IP 地址|本机监听 IP/);
  assert.match(html,/采集通道采集协议/);assert.match(html,/>104<\/option>/);assert.match(html,/IEC 60870-5-104 客户端：连接采集装置获取数据/);assert.match(html,/61850（暂不支持）/);
  assert.match(html,/采集区域/);assert.doesNotMatch(html,/转发区域/);
@@ -30,6 +30,10 @@ test('forward setup starts in the selected business without choices, CAD or othe
   assert.doesNotMatch(html,/本业务只提供实时数据/);
   assert.doesNotMatch(html,/历史库及相关功能不启用/);
   assert.doesNotMatch(html,/ps-footer/);
+  assert.doesNotMatch(html,/重新读取已保存资料|查看实时数据|ps-main-toolbar/);
+  const published=render(ProjectSetup,{context:{business:'forward',visible:true,singlePage:true,onRuntime:()=>{},project:{projectId:'p',name:'采集工程',status:'active',activeRevisionId:'published'}}});
+  assert.doesNotMatch(published,/查看实时数据/);
+  assert.match(published,/修改工程配置/);
 });
 test('an unresolved publication explains why setup is locked and offers task review',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,locked:true,publicationRecovery:{publicationId:'previous-task',phase:'unknown',message:'节点实际配置尚未确认，修改和发布暂时不可用。',status:'实际状态未知'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});

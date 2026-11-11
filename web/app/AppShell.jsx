@@ -178,7 +178,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [workspaceNavigationLocked,setWorkspaceNavigationLock]=useState(false);
   const revalidator = useRef(null);
   const guards = useRef(new Set()), router = useRef(null);
-  const canNavigate = useCallback(to => [...guards.current].every(guard => guard(to) !== false), []);
+  const canNavigate = useCallback((to, retry) => [...guards.current].every(guard => guard(to, retry) !== false), []);
   const registerNavigationGuard = useCallback(guard => {guards.current.add(guard); return () => guards.current.delete(guard);}, []);
   useEffect(() => {
     const instance = createNativeRouter({browser, canNavigate, onChange: setPath}); router.current = instance;
@@ -274,11 +274,13 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     browser.document.body.dataset.view = route.page === 'workspace' ? route.workspace : route.page;
   }, [state.phase, state.session, state.context, route.path, route.page, route.workspace, path, browser, registry, selectedBusiness, canNavigate]);
 
-  const navigate = useCallback(to => {
-    if (!registry.documentRoutes.includes(to) || !canNavigate(to)) return false;
+  const navigate = useCallback(function go(to, afterNavigate) {
+    if (!registry.documentRoutes.includes(to) || !canNavigate(to, () => go(to, afterNavigate))) return false;
     const target = workspaceForPath(stateRef.current.context, registry, to);
     setSelectedWorkspaceId(target?.id || null);
-    return router.current?.navigate(to, {force: true});
+    const accepted = router.current?.navigate(to, {force: true});
+    if (accepted) afterNavigate?.();
+    return accepted;
   }, [registry, canNavigate]);
   const login = async ({username, secret, business}) => {
     const generation = scope.advance(); setState(current => ({...current, busy: true, message: ''}));
@@ -309,7 +311,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     }
   };
   const logout = async () => {
-    if (!canNavigate('/login')) return;
+    if (!canNavigate('/login', () => logout())) return;
     const session = stateRef.current.session;
     // Clear local credentials immediately, including when the logout request fails.
     expire('');
@@ -389,7 +391,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{if(to===path || navigate(to)!==false) setMaintenanceTab(key === 'engineering' ? 'point' : key);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

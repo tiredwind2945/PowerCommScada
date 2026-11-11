@@ -43,6 +43,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   let callbacks = initial;
   let sessionIdentity;
   let activeModules = new Set();
+  let forwardingLeaveHandler = null;
   const rawViews = ui;
   const viewModules = {updatePublicationBatch:'configuration', updateEquipmentPlacement:'equipment', updatePublishedConfiguration:'configuration',
     updateProjectSetup:'configuration', updateIdentity:'identity',
@@ -143,7 +144,21 @@ function expireSession() {
 function workspaces() {
   return Array.isArray(callbacks.context?.workspaces) ? callbacks.context.workspaces : [];
 }
-function canNavigate(toPath) {
+function canPromptForwardingLeave() {
+  const data = state.engineering;
+  return callbacks.context?.business === 'forward' && currentPath === '/engineering' && data.view === 'forwarding'
+    && !!data.pendingSources.forwarding && typeof forwardingLeaveHandler === 'function' && forwardingLeaveHandler.canPrompt?.() === true
+    && !Object.entries(data.pendingSources).some(([owner,pending]) => owner !== 'forwarding' && pending)
+    && !data.creatingDraft && !data.discoveringDrafts && !legacyPublicationBusy(data) && !simpleFlowLocked(data);
+}
+function promptForwardingLeave(proceed) {
+  if (!canPromptForwardingLeave()) return false;
+  const data = state.engineering, epoch = state.epoch;
+  return forwardingLeaveHandler(() => {
+    if (!disposed && data === state.engineering && epoch === state.epoch) proceed();
+  }) === true;
+}
+function canNavigate(toPath, retry) {
   if (disposed || toPath === currentPath || currentPath !== "/engineering") return true;
   const data = state.engineering;
   if (firstSetupLocked() && ['/ops','/diagnostics','/workspaces'].includes(toPath)) {
@@ -151,6 +166,7 @@ function canNavigate(toPath) {
     renderEngineering(); return false;
   }
   if (!data.pendingEdits && !data.creatingDraft && !data.discoveringDrafts && !legacyPublicationBusy(data) && !simpleFlowLocked(data)) return true;
+  if (promptForwardingLeave(retry || (() => navigate(toPath)))) return false;
   data.editingMessage = "请先保存、取消或核验当前编辑，再离开工程配置。";
   if (data.pendingSources.identity) data.view = "users";
   if (data.pendingSources.placement) data.view = "placement";
@@ -189,7 +205,7 @@ function canSelectEngineeringView(next) {
   if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next) && !(callbacks.context?.business==='forward' && next==='forwarding')) return false;
   const pendingSections = Object.entries(data.pendingSources).filter(([, pending]) => pending).map(([source]) => source === 'identity' ? 'users' : source);
   return activeModules.has(engineeringCapabilities[next]) && canSwitchConfigurationSection({
-    current: data.view, next, pending: data.pendingEdits,
+    current: data.view, next, pending: data.pendingEdits && !canPromptForwardingLeave(),
     pendingOwner: pendingSections.length === 1 ? pendingSections[0] : undefined,
     busy: simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts || legacyPublicationBusy(data),
     recoverySection: ['review', 'publishing', 'waiting', 'unknown'].includes(data.flow.phase) ? 'publication' : undefined,
@@ -255,7 +271,7 @@ function renderEngineeringView() {
   dom.querySelector('#engineering-nav-publication').querySelector('span').textContent = published ? '发布状态核查' : '检查与发布';
   dom.querySelector('#publication-flow-panel').hidden = !!state.engineering.partitionPublication || hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:state.engineering.selectedProjectId}) || published && !state.engineering.flow.task;
   dom.querySelector('#publication-flow-title').textContent = published && !state.engineering.flow.task ? '发布状态核查' : '发布配置';
-  dom.querySelector('#engineering-nav-setup').hidden = published;dom.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits||simpleFlowLocked();
+  dom.querySelector('#engineering-nav-setup').hidden = published;dom.querySelector('#engineering-nav-setup').disabled=state.engineering.pendingEdits&&!canPromptForwardingLeave()||simpleFlowLocked();
   if (published && ['overview', 'acquisition', 'equipment'].includes(view)) {
     dom.querySelector('#engineering-overview-view').hidden = false;
     dom.querySelector('#engineering-acquisition-view').hidden = true;
@@ -377,7 +393,7 @@ function renderEngineering() {
     }
   }
   renderEngineeringView();
-  dom.querySelector("#engineering-back-button").disabled = data.pendingEdits;
+  dom.querySelector("#engineering-back-button").disabled = data.pendingEdits && !canPromptForwardingLeave();
   if (data.draftPanelRevision !== data.channelRevisionId) {
     dom.querySelector("#engineering-draft-selector").open = false;
     data.draftPanelRevision = data.channelRevisionId;
@@ -486,6 +502,7 @@ function renderEngineering() {
     refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
     onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
   ui?.updateForwarding?.({...commonContext, business:callbacks.context?.business, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
+    registerLeaveHandler: handler => {if(current())forwardingLeaveHandler=handler;},
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding" || (callbacks.context?.business!=='forward' && singlePageEngineering() && data.view === "setup" && !!data.forwardingRevisionId),
     onPublish: revisionId=>{if(current())window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);},
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
@@ -1788,7 +1805,8 @@ function renderSimpleEngineering() {
         : ["waiting", "unknown"].includes(flow.phase) ? "待核验"
           : ["error", "review_error"].includes(flow.phase) ? flow.task ? "发布未完成" : "检查未通过"
             : data.channelRevisionId ? "待发布" : project?.activeRevisionId ? "已发布" : "待配置";
-  dom.querySelector("#engineering-work-status").textContent = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
+  const workStatus = dom.querySelector("#engineering-work-status");
+  workStatus.textContent = data.pendingEdits ? "正在编辑，请保存或取消当前修改。"
     : !data.channelRevisionId && (data.draftCandidates.length || data.draftNext) && ["completed", "idle"].includes(flow.phase)
       ? "已有保存的编辑版本，请选择后继续编辑。"
     : flow.phase !== "idle" && flow.message ? flow.message : data.editingMessage
@@ -1797,6 +1815,18 @@ function renderSimpleEngineering() {
     dom.querySelector('#engineering-project-stage').textContent = '只读浏览';
     dom.querySelector('#engineering-work-status').textContent = '正在查看中心已发布配置；修改配置请点击开始编辑。';
   }
+  const routineStatus = [
+    '正在编辑，请保存或取消当前修改。',
+    '编辑版本已载入，保存修改后可发布。',
+    '修改已保存，发布后生效。',
+    '已核对当前草稿，请重新检查后发布。',
+    '已有保存的编辑版本，请选择后继续编辑。',
+    '请选择要继续的编辑版本。',
+    '当前使用已发布配置，点击开始编辑修改。',
+    '点击开始编辑，系统会准备编辑版本。',
+    '正在查看中心已发布配置；修改配置请点击开始编辑。',
+  ].includes(workStatus.textContent);
+  workStatus.hidden = callbacks.context?.business === 'forward' && data.view === 'forwarding' && routineStatus;
   const choices = dom.querySelector("#engineering-draft-options");
   choices.hidden = data.browsingPublished || !!data.channelRevisionId || (!data.draftCandidates.length && !data.draftNext);
   choices.replaceChildren();
@@ -2699,15 +2729,17 @@ dom.querySelector("#ops-trend-form").addEventListener("submit", event => {
   void loadOpsTrend();
 });
 
-dom.querySelector('#engineering-nav-setup').addEventListener('click',()=>{
+function openSetupView() {
   if(!canSelectEngineeringView('setup'))return;
+  if(promptForwardingLeave(openSetupView))return;
   state.engineering.targetView='';
   state.engineering.view='setup';renderEngineering();
-});
+}
+dom.querySelector('#engineering-nav-setup').addEventListener('click',openSetupView);
 dom.querySelector('#engineering-other-settings summary').addEventListener('click',event=>{if(firstSetupLocked())event.preventDefault();});
-for (const id of engineeringViews) {
-  dom.querySelector(`#engineering-nav-${id}`).addEventListener("click", () => {
+function selectEngineeringView(id) {
     if (!canSelectEngineeringView(id)) return;
+    if (state.engineering.view !== id && promptForwardingLeave(() => selectEngineeringView(id))) return;
     if (id==='forwarding' && callbacks.context?.business==='forward' && !state.engineering.forwardingRevisionId) {
       state.engineering.targetView='forwarding';
       void startSimpleEditing();
@@ -2723,7 +2755,9 @@ for (const id of engineeringViews) {
     if(state.engineering.openReference?.target&&id!==state.engineering.openReference.target){if(['equipment','placement'].includes(id)){state.engineering.targetView=id;state.engineering.openReference={...state.engineering.openReference,target:id};}else{state.engineering.targetView='';state.engineering.openReference=null;}}
     state.engineering.view = id;
     renderEngineering();
-  });
+}
+for (const id of engineeringViews) {
+  dom.querySelector(`#engineering-nav-${id}`).addEventListener("click", () => selectEngineeringView(id));
 }
 dom.querySelector("#engineering-open-publication").addEventListener("click", () => {
   const data = state.engineering;
@@ -2860,6 +2894,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     const changedModules = [...nextModules].sort().join(',') !== [...activeModules].sort().join(',');
     activeModules = nextModules;
     if (sessionIdentity !== identity) {
+      forwardingLeaveHandler = null;
       stopSimplePolling(); stopOpsMonitor(); ui.reset();
       state.engineering = emptyEngineering(); state.opsView = "screen";
       // The business entry opens setup, including when the chosen project
@@ -2911,6 +2946,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
   function deactivate() {
     if (disposed) return;
     disposed = true;
+    forwardingLeaveHandler = null;
     ++state.epoch; stopSimplePolling(); stopOpsMonitor();
     for (const request of requests) request.abort(); requests.clear();
     state.session = null;

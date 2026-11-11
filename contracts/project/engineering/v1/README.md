@@ -110,3 +110,6 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 新增 POST `staging/verify` 和任务可选 `verification`，有界重读并核对点策略、摘要、主归属和引用。回执明确未提交，不改变生成或发布权限；见[核验契约](verification.md)。
 
 - [代表装置候选整套提交](commit.md)：2000候选行预算、原任务核查与原子草稿写入。
+
+
+`POST /api/v1/engineering/check-point-file?projectId=…` 按 `point-file-check.schema.json` 对刚选择的单份原始点表做无状态检查。使用与快捷生成相同的 CSV/TSV/TXT/XLS/XLSX 解析、自动识别和逐行规则；连接参数使用检查专用值，不要求先填写装置地址，也不读取或写入草稿、不生成正式点位、不发布。请求携带当前会话、精确 Origin 和 CSRF，同一绑定需具备工程导入/编辑权限，结果返回前再次授权；正文最多约 2.8 MiB，原件仍限 2 MiB，沿用工程单任务入场。响应绑定通道、文件 ID 和 SHA-256，最多返回 20 条问题及受限样例，`generationEligible=false`，不提供 planToken。此检查不代替保存/发布时对全部通道、累计点数及现有工程引用的核验。

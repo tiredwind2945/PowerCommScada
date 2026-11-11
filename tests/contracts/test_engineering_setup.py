@@ -35,6 +35,18 @@ def setup():
     return dict(schemaVersion=1,projectId='project-1',scheme='auxiliary',sources=[source],drawings=[],resolutions={},generated={})
 
 class EngineeringContracts(unittest.TestCase):
+    def test_point_file_check_is_stateless_bounded_and_never_a_generation_token(self):
+        file=setup()['sources'][0]['files'][0]
+        request=dict(schemaVersion='1',projectId='project-1',channelId='channel-1',file=file)
+        v=validator('point-file-check','request');v.validate(request)
+        self.assertFalse(v.is_valid({**request,'operationId':'save-1'}))
+        bad=deepcopy(request);bad['file']['format']='dxf';self.assertFalse(v.is_valid(bad))
+        bad=deepcopy(request);del bad['file']['contentBase64'];self.assertFalse(v.is_valid(bad))
+        response=dict(schemaVersion='1',projectId='project-1',channelId='channel-1',fileId=file['fileId'],sha256=file['sha256'],valid=True,generationEligible=False,issueCount=0,issues=[],files=[])
+        v=validator('point-file-check','response');v.validate(response)
+        self.assertFalse(v.is_valid({**response,'generationEligible':True}))
+        self.assertFalse(v.is_valid({**response,'planToken':'a'*64}))
+        self.assertFalse(v.is_valid({**response,'valid':False}))
     def test_history_switch_is_optional_boolean_in_all_input_forms(self):
         for definition in ('persisted', 'editable', 'summary'):
             value=setup()

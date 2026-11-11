@@ -14,7 +14,7 @@ export function mountOwnedScadaSurface({host, template, getProps, createViews, m
     const props = getProps();
     const views = createViews(surface);
     mounted = mountController({container: surface, views, ...props});
-    unregister = props.context?.registerNavigationGuard?.(path => mounted.canNavigate(path));
+    unregister = props.context?.registerNavigationGuard?.((path, retry) => mounted.canNavigate(path, retry));
     onMounted(mounted);
   });
   return () => {

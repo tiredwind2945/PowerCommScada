@@ -2,6 +2,7 @@ import {Iec104Ranges} from './Iec104Ranges.jsx';
 import {withIec104Ranges} from './iec104-ranges.mjs';
 import {runtimeFocus} from './runtime-focus.mjs';
 import {addSelectedPoints, describeIoaConflicts, readAllSelectedSources} from './select-points.mjs';
+import {readSourcePageIndex, SOURCE_PAGE_SIZE} from './source-pages.mjs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {importForwardingCsv} from './csv-import.mjs';
@@ -12,12 +13,20 @@ import './forwarding.css';
 
 import {ForwardingWorkflow} from '../common/ForwardingWorkflow.jsx';
 import {RcdImport} from './RcdImport.jsx';
+import {SimpleForwarding} from './SimpleForwarding.jsx';
+import {ForwardPointSelection} from './ForwardPointSelection.jsx';
+import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 export function ForwardingEditor({context}) {
   const [page, setPage] = useState(null), [configuration, setConfiguration] = useState(null), [baseline, setBaseline] = useState('');
-  const [selectedId, setSelectedId] = useState(''), [step, setStep] = useState(0), [newProtocol, setNewProtocol] = useState('iec104Server');
+  const [selectedId, setSelectedId] = useState(''), [step, setStep] = useState(0), [newProtocol, setNewProtocol] = useState('iec104Server'), [selectionView, setSelectionView] = useState(false);
+  const sourceAttempt = useRef(''), newDestinationIds = useRef(new Set());
   const [points, setPoints] = useState([]), [knownPoints, setKnownPoints] = useState([]), [sourceNodes, setSourceNodes] = useState([]), [pointCursor, setPointCursor] = useState('');
   const [sourceVersion, setSourceVersion] = useState(''), [pointSearch, setPointSearch] = useState(''), [sourceQuery, setSourceQuery] = useState({nodeId: '', q: ''}), [sourceTrail, setSourceTrail] = useState([]), [sourceAfter, setSourceAfter] = useState(''), [mappingPage, setMappingPage] = useState(0), [mappingSearch,setMappingSearch]=useState('');
   const [pointTypeFilter,setPointTypeFilter]=useState(''), [sourceChannelFilter,setSourceChannelFilter]=useState('');
+  const [sourceIndexSeed, setSourceIndexSeed] = useState(null), [sourceIndex, setSourceIndex] = useState(null);
+  const [leaveAction, setLeaveAction] = useState(null);
+  const leaveState = useRef(null), leaveAfterResolution = useRef(null);
+  const latestFailure = useRef(null);
   const [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false), [unknown, setUnknown] = useState(() => readPendingForwardingOperation(context)), [rcdPending,setRcdPending] = useState(false), [accessBlocked,setAccessBlocked] = useState(false);
   const [published, setPublished] = useState(null), [message, setMessage] = useState('选择工程草稿后配置转发目标。');
   const callbacks = useRef(context), serial = useRef(0), controller = useRef(null), suspended = useRef(null), publishAfterSave = useRef(''); callbacks.current = context;
@@ -29,8 +38,51 @@ export function ForwardingEditor({context}) {
   const nodes = sourceNodes.map(item => item.nodeId);
   const sourceReady = !!page && sourceVersion === page.revisionRowVersion;
   const errors = configuration ? [...validateConfiguration(configuration), ...configurationRuntimeIssues(configuration)] : [];
+  leaveState.current = {canPrompt:dirty && !!configuration && !busy && !unknown && !rcdPending && !accessBlocked};
+  latestFailure.current = failure;
+
+  useEffect(() => {
+    if (context.business !== 'forward') return;
+    const request = proceed => {
+      if (!leaveState.current.canPrompt) return false;
+      setLeaveAction(current => current || {proceed});
+      return true;
+    };
+    request.canPrompt = () => leaveState.current.canPrompt;
+    context.registerLeaveHandler?.(request);
+    return () => {context.registerLeaveHandler?.(null); leaveAfterResolution.current=null;};
+  }, [context.business, context.actorUserId, context.epoch, context.projectId, context.revisionId]);
+
+  useEffect(() => {
+    setSourceIndex(null);
+    if (!selectionView || !context.visible || !sourceIndexSeed || sourceIndexSeed.query.nodeId !== selected?.nodeId || conflict || unknown || accessBlocked) return;
+    const scan = new AbortController();
+    setSourceIndex({status:'counting', count:0});
+    void readSourcePageIndex(client, {...sourceIndexSeed, signal:scan.signal,
+      onProgress:count => { if (!scan.signal.aborted) setSourceIndex({status:'counting', count}); }
+    }).then(index => {
+      if (!scan.signal.aborted) setSourceIndex({...index, status:'complete'});
+    }).catch(error => {
+      if (scan.signal.aborted) return;
+      setSourceIndex({status:'error', message:error.message});
+      if ([401,403,409].includes(error.status)) {
+        serial.current++;
+        controller.current?.abort();
+        setBusy(false);
+        latestFailure.current(error);
+      }
+    });
+    return () => scan.abort();
+  }, [client, selectionView, context.visible, context.actorUserId, context.epoch, sourceIndexSeed, selected?.nodeId, conflict, unknown, accessBlocked]);
 
   useEffect(() => { callbacks.current.onPendingChange?.(dirty || !!unknown || rcdPending || accessBlocked); }, [dirty, unknown, rcdPending, accessBlocked]);
+  useEffect(() => {
+    const action = leaveAfterResolution.current;
+    if (!action || dirty || busy || unknown || rcdPending || accessBlocked || !configuration) return;
+    leaveAfterResolution.current = null;
+    callbacks.current.onPendingChange?.(false);
+    action();
+  }, [leaveAction, dirty, busy, unknown, rcdPending, accessBlocked, configuration]);
   useEffect(() => {
     if (!publishAfterSave.current || dirty || unknown || busy || conflict || rcdPending || accessBlocked) return;
     const revisionId = publishAfterSave.current;
@@ -50,6 +102,14 @@ export function ForwardingEditor({context}) {
     window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, unknown, rcdPending, accessBlocked]);
 
+  useEffect(() => {
+    if (context.business !== 'forward' || !context.visible || !page || busy || sourceReady || conflict || unknown || rcdPending || accessBlocked) return;
+    const key = `${page.revisionId}:${page.revisionRowVersion}`;
+    if (sourceAttempt.current === key) return;
+    sourceAttempt.current = key;
+    void loadSources(false, {nodeId: '', q: ''});
+  }, [context.business, context.visible, page, busy, sourceReady, conflict, unknown, rcdPending, accessBlocked]);
+
   function begin() { controller.current?.abort(); controller.current = new AbortController(); setBusy(true); return ++serial.current; }
   function failure(error) {
     if (error.status === 401) callbacks.current.onSessionExpired?.();
@@ -61,16 +121,19 @@ export function ForwardingEditor({context}) {
     setMessage(error.status===403 && suspended.current ? '当前权限不足，未保存配置已从页面隐藏并暂留在当前页面内存中。当前无法核验编辑授权，不能恢复或保存；刷新、退出或切换会清除该副本。' : error.message || '读取转发配置失败，请重试。');
   }
   function install(body) {
+    sourceAttempt.current = '';
+    newDestinationIds.current.clear();
     setPage(body); setConfiguration(body.configuration); setBaseline(JSON.stringify(body.configuration)); setConflict(false);
     const focus=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:body.configuration.destinations}):null;
     setSelectedId(current=>focus?focus.status==='found'?focus.item.destinationId:'':body.configuration.destinations.some(item=>item.destinationId===current)?current:body.configuration.destinations[0]?.destinationId||'');
     setPoints([]); setKnownPoints([]); setSourceNodes([]); setPointCursor(''); setSourceVersion(''); setSourceTrail([]); setSourceAfter(''); setSourceQuery({nodeId: '', q: ''}); setMappingPage(0);
+    setSourceIndexSeed(null);
   }
   async function load() {
     if(accessBlocked){setMessage('当前无法核验编辑授权，暂存内容不能恢复；可明确放弃后重新读取。');return;}
     if(rcdPending){setMessage('请先加入或放弃尚未完成的 RCD 选择。');return;}
     const n = begin();
-    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage('工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
+    try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage(context.business === 'forward' ? '' : '工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
     catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -82,14 +145,16 @@ export function ForwardingEditor({context}) {
   function patchAddress(mapping, key, values) { patchMapping(mapping.mappingId, {[key]: {...mapping[key], ...values}}); }
   function addDestination() {
     if (!editable || !configuration || rcdPending) return;
-    const destination = createDestination(newProtocol, nodes[0] || '');
+    const destination = createDestination(newProtocol, context.business === 'forward' ? (nodes.length === 1 ? nodes[0] : '') : (nodes[0] || ''));
+    if (context.business==='forward' && destination.nodeId) destination.enabled = true;
     if (context.business==='forward' && newProtocol==='udpSender') {
       Object.assign(destination.udpSender,{remotePort:9300,localAddress:'0.0.0.0',payloadProfileId:'ev8000.point.v1',stationId:0,timestampZone:'Asia/Shanghai',missingSourceTime:'sendTime',ackMode:'none'});
       destination.qualityLossPolicy='allowWithDiagnostic';
       destination.sendPolicy.mode='everyUpdate';
     }
+    if (context.business === 'forward' && !destination.nodeId) newDestinationIds.current.add(destination.destinationId);
     update(next => ({...next, destinations: [...next.destinations, destination]})); setSelectedId(destination.destinationId); setStep(0); setMappingPage(0);
-    setMessage('新目标默认停用并使用回环地址。确认执行节点、现场网络及输出地址后再启用草稿目标。');
+    setMessage(context.business==='forward' ? '' : '新目标默认停用并使用回环地址。确认执行节点、现场网络及输出地址后再启用草稿目标。');
   }
   function addPoint(point) {
     if (!selected || !sourceReady || !sourceEligibility(point, selected.nodeId).eligible || !selected.nodeId) return;
@@ -102,6 +167,22 @@ export function ForwardingEditor({context}) {
     const mapping = createMapping(selected, point, mappings.length);
     update(next => ({...next, mappings: [...next.mappings, mapping]})); setMappingPage(Math.floor(mappings.length / 32));
     setMessage(mapping.enabled ? '输出地址已分配默认值，请按上级系统点表核对。源点身份与采集不变。' : '已建立停用候选映射。当前 IEC 104 执行器尚不能完整发送双点/整数 CP56 类型，请改用 UDP 或 Modbus。');
+  }
+  function addPagePoints() {
+    if (!editable || !sourceReady || !selected?.nodeId || rcdPending) return;
+    const eligible = points.filter(point => point.sourceKind !== 'calculated' && sourceEligibility(point, selected.nodeId).eligible);
+    try {
+      const next = addSelectedPoints(configuration, selectedId, eligible);
+      const added = next.mappings.length - configuration.mappings.length;
+      setConfiguration(next);
+      setMessage(`已选入本页 ${added} 个点。`);
+    } catch (error) { setMessage(error.message); }
+  }
+  function removePagePoints() {
+    if (!editable || !sourceReady || rcdPending) return;
+    const ids = new Set(points.map(point => point.id));
+    update(next => ({...next, mappings:next.mappings.filter(mapping => mapping.destinationId !== selectedId || !ids.has(mapping.sourcePointId))}));
+    setMessage('已取消本页采集点的选择。');
   }
   async function addAllCurrentPoints() {
     if (!editable || !page || !selected?.nodeId || rcdPending) return;
@@ -132,14 +213,16 @@ export function ForwardingEditor({context}) {
     } catch (error) { if (n === serial.current) setMessage(error.message || '点表无效，未导入任何映射。'); }
     finally { if (n === serial.current) setBusy(false); }
   }
-  async function loadSources(more = false, query = {nodeId: selected?.nodeId || '', q: pointSearch.trim()}) {
+  async function loadSources(more = false, query = {nodeId: selected?.nodeId || '', q: pointSearch.trim()}, jumpPage = 0) {
     if (busy || !page || unknown || conflict || rcdPending) return;
-    const direction = more === true ? 'next' : more === 'previous' ? 'previous' : 'first';
+    const direction = more === true ? 'next' : more === 'previous' ? 'previous' : more === 'jump' ? 'jump' : 'first';
+    if (direction === 'jump' && (sourceIndex?.status !== 'complete' || !Number.isInteger(jumpPage) || jumpPage < 1 || jumpPage > sourceIndex.cursors.length)) return;
     const search = direction === 'first' ? query : sourceQuery;
-    const afterPointId = direction === 'next' ? pointCursor : direction === 'previous' ? sourceTrail.at(-1) || '' : '';
+    const afterPointId = direction === 'next' ? pointCursor : direction === 'previous' ? sourceTrail.at(-1) || '' : direction === 'jump' ? sourceIndex.cursors[jumpPage - 1] : '';
+    if (direction === 'first') setSourceIndexSeed(null);
     const n = begin();
     try {
-      const body = await client.sources({...search, afterPointId}, controller.current.signal);
+      const body = await client.sources({...search, afterPointId, ...(context.business === 'forward' ? {limit:SOURCE_PAGE_SIZE} : {})}, controller.current.signal);
       if (n !== serial.current) return;
       if (body.revisionRowVersion !== page.revisionRowVersion || direction !== 'first' && sourceVersion !== page.revisionRowVersion) {
         setPoints([]); setKnownPoints([]); setSourceNodes([]); setSourceVersion(''); setConflict(true); setMessage('采集草稿已变化。本地转发输入已保留，请读取最新完整配置后重新编辑。'); return;
@@ -147,9 +230,10 @@ export function ForwardingEditor({context}) {
       setPoints(body.points); setPointCursor(body.nextAfterPointId); setSourceChannelFilter('');
       const referenced = new Set(configuration.mappings.map(mapping => mapping.sourcePointId));
       setKnownPoints(previous => [...new Map([...previous.filter(point => referenced.has(point.id)), ...body.points].map(point => [point.id, point])).values()]);
-      setSourceTrail(previous => direction === 'first' ? [] : direction === 'next' ? [...previous, sourceAfter] : previous.slice(0, -1)); setSourceAfter(afterPointId);
+      setSourceTrail(previous => direction === 'first' ? [] : direction === 'next' ? [...previous, sourceAfter] : direction === 'jump' ? sourceIndex.cursors.slice(0, jumpPage - 1) : previous.slice(0, -1)); setSourceAfter(afterPointId);
       setSourceNodes(body.nodes); setSourceQuery(search); setSourceVersion(page.revisionRowVersion);
-      setMessage('已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
+      if (direction === 'first' && context.business === 'forward') setSourceIndexSeed({firstPage:body, query:search, revisionRowVersion:page.revisionRowVersion});
+      setMessage(context.business === 'forward' ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
     } catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -161,18 +245,31 @@ export function ForwardingEditor({context}) {
     catch (error) { if (n === serial.current) { setConflict(true); setMessage('保存凭证已确认；重新读取配置失败，请读取最新配置后继续编辑。'); if (error.status === 401) callbacks.current.onSessionExpired?.(); } return false; }
   }
   async function save(publish = false) {
-    if (!editable || !page || rcdPending) return;
-    if (!dirty) { if (publish && !errors.length) callbacks.current.onPublish?.(context.revisionId); return; }
-    if (errors.length) { setStep(3); setMessage(errors.join(' ')); return; }
+    if (!editable || !page || rcdPending) return false;
+    if (!dirty) { if (publish && !errors.length) callbacks.current.onPublish?.(context.revisionId); return !errors.length; }
+    if (errors.length) { setStep(3); setMessage(errors.join(' ')); return false; }
     const value = structuredClone(configuration), operationId = newStableId('operation');
-    if (!persistPendingForwardingOperation(context, operationId)) { setUnknown(readPendingForwardingOperation(context)); setMessage('无法保存待查证操作引用，请检查浏览器会话存储后重试。'); return; }
+    if (!persistPendingForwardingOperation(context, operationId)) { setUnknown(readPendingForwardingOperation(context)); setMessage('无法保存待查证操作引用，请检查浏览器会话存储后重试。'); return false; }
     const n = begin(); setUnknown({projectId: context.projectId, revisionId: context.revisionId, actorUserId: context.actorUserId, operationId}); setMessage('正在保存中心转发草稿；保留本次操作 ID。');
-    try { const receipt = await client.save(value, page.configurationRowVersion, page.revisionRowVersion, operationId, controller.current.signal); if (n === serial.current && await finish(receipt, n) && publish) publishAfterSave.current=receipt.revisionId; }
+    try { const receipt = await client.save(value, page.configurationRowVersion, page.revisionRowVersion, operationId, controller.current.signal); const saved = n === serial.current && await finish(receipt, n); if (saved && publish) publishAfterSave.current=receipt.revisionId; return saved; }
     catch (error) {
       const uncertain = error.status === 0 || error.status === 502 || error.status >= 500;
       if (!uncertain) { clearPendingForwardingOperation(context, operationId); setUnknown(null); if (n === serial.current || [401, 403, 409].includes(error.status)) failure(error); }
       else if (n === serial.current) setMessage('保存结果未知。请查询原操作，核验前不能再次保存。');
+      return false;
     } finally { if (n === serial.current) setBusy(false); }
+  }
+  function discardAndLeave() {
+    if (!leaveAction || !leaveState.current.canPrompt) return;
+    leaveAfterResolution.current = leaveAction.proceed;
+    setConfiguration(JSON.parse(baseline));
+    setLeaveAction(null);
+  }
+  async function saveAndLeave() {
+    const action = leaveAction;
+    if (!action || !leaveState.current.canPrompt) return;
+    if (await save()) leaveAfterResolution.current = action.proceed;
+    setLeaveAction(null);
   }
   async function verify() {
     if (busy || !unknown) return;
@@ -198,6 +295,39 @@ export function ForwardingEditor({context}) {
     return !search || [mapping.sourcePointId, pointNames.get(mapping.sourcePointId), mapping.iec104Address?.ioa, mapping.udpAddress?.monitorIndex, mapping.udpAddress?.key].some(value=>String(value??'').toLocaleLowerCase().includes(search));
   });
   const runtimeTarget=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:configuration?.destinations||[]}):null;
+  const leaveDialog = leaveAction && <Dialog title="有未保存的修改" busy={busy} onClose={() => setLeaveAction(null)} footer={<><button type="button" className="eg-button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={discardAndLeave}>不保存，离开</button><button type="button" className="eg-button eg-button-primary" disabled={!editable || !!errors.length || rcdPending || accessBlocked} onClick={() => void saveAndLeave()}>保存并离开</button></>}><p>离开前是否保存当前转发配置？</p>{errors.length > 0 && <p>请先修正页面上的配置错误，再保存。</p>}</Dialog>;
+
+  if (context.business === 'forward' && selectionView && selected && configuration) return <section className="sf-page sf-selection-page" aria-label="选择转发点">
+    {leaveDialog}
+    {message && !['采集点已读取，可以配置转发目标。', '请填写目标地址并选择需要转发的点。'].includes(message) && <p role="status" className={conflict || unknown ? 'sf-message sf-error' : 'sf-message'}>{message}</p>}
+    {errors.length > 0 && <ul className="sf-error" aria-label="转发配置检查问题">{errors.map((error, i) => <li key={`${i}:${error}`}>{error}</li>)}</ul>}
+    {conflictDetails.length > 0 && <ul className="sf-error" aria-label="输出地址冲突">{conflictDetails.map((error, i) => <li key={`${i}:${error}`}>{error}</li>)}</ul>}
+    <ForwardPointSelection key={selectedId} selected={selected} mappings={mappings} points={points} knownPoints={knownPoints}
+      editable={editable} busy={busy} sourceReady={sourceReady} rcdPending={rcdPending}
+      pointCursor={pointCursor} sourceTrail={sourceTrail} pointSearch={pointSearch} onPointSearch={setPointSearch}
+      sourceIndex={sourceIndex} onSourceJump={number => void loadSources('jump', sourceQuery, number)} onRetryIndex={() => setSourceIndexSeed(seed => seed && {...seed})}
+      onSearch={() => void loadSources()} onPrevious={() => void loadSources('previous')} onNext={() => void loadSources(true)}
+      onAdd={addPoint} onAll={() => void addAllCurrentPoints()} onAddPage={addPagePoints} onRemovePage={removePagePoints}
+      onRemove={mapping => update(next => ({...next, mappings:next.mappings.filter(item => item.mappingId !== mapping.mappingId)}))}
+      canEnableMapping={mapping => mappingCanRun(mapping, selected)} onToggleMapping={(mapping, enabled) => patchMapping(mapping.mappingId, {enabled:enabled && mappingCanRun(mapping, selected)})}
+      renderAddress={(mapping, point) => <ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={(key, values)=>patchAddress(mapping, key, values)}/>}
+      onDone={() => setSelectionView(false)}/>
+  </section>;
+
+  if (context.business === 'forward') return <>{leaveDialog}<SimpleForwarding
+    context={context} page={page} configuration={configuration} selected={selected} selectedId={selectedId}
+    mappings={mappings} nodes={nodes} sourceReady={sourceReady} newProtocol={newProtocol} editable={editable}
+    busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
+    dirty={dirty} errors={[...errors, ...conflictDetails]} message={message} runtimeTarget={runtimeTarget}
+    onProtocol={setNewProtocol} onAdd={addDestination} onSelect={id => {setSelectedId(id);setMappingPage(0);}}
+    onPatch={values => {const firstNode = !!values.nodeId && !selected?.nodeId && newDestinationIds.current.has(selectedId); if (firstNode) newDestinationIds.current.delete(selectedId); patchDestination(firstNode ? {...values, enabled: true} : values);}} onSettings={patchSettings} onAll={() => void addAllCurrentPoints()}
+    onRemove={() => {update(next => withIec104Ranges({...next, destinations: next.destinations.filter(item => item.destinationId !== selectedId), mappings: next.mappings.filter(item => item.destinationId !== selectedId)}, (next.iec104Ranges || []).filter(item => item.destinationId !== selectedId))); newDestinationIds.current.delete(selectedId);setSelectedId(configuration.destinations.find(item => item.destinationId !== selectedId)?.destinationId || '');}}
+    onLoad={() => void load()} onSources={() => void loadSources(false, {nodeId: '', q: ''})}
+    onSave={() => void save()} onPublish={() => void save(true)} onSelectPoints={() => {setSelectionView(true);setPointSearch('');void loadSources(false, {nodeId:selected?.nodeId || '',q:''});}}
+    onRemoveRange={rangeId => update(next => withIec104Ranges(next, (next.iec104Ranges || []).filter(range => range.rangeId !== rangeId)))}
+    onVerify={() => void verify()} onCopy={() => {const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
+    onDiscardBlocked={() => {suspended.current=null;setAccessBlocked(false);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
+  /></>;
 
   return <section className="pc-forwarding-panel" aria-label="中心转发草稿">
     <header><div><h2>{context.business==='forward'?'转发配置':'中心转发配置'}</h2><p>{context.business==='forward'?'选择采集点和输出方式；发布会应用完整工程配置，采集连接可能短暂重连。':'由本工程统一配置采集后的输出，Forward 节点执行已发布的运行子集。'}</p></div><div className="pc-forwarding-actions"><button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={() => void load()}>刷新转发配置</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={() => void save()}>保存转发草稿</button>{context.business==='forward'&&<button type="button" className="pc-forwarding-primary" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={() => void save(true)}>发布转发</button>}</div></header>

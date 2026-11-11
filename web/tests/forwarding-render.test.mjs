@@ -9,15 +9,29 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
+const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-forwarding-render-'));
-let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave;
+let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding;
 try {
   for (const output of compiled.outputFiles.filter(file => file.path.endsWith('.js'))) await writeFile(join(temporary, basename(output.path).replace(/\.js$/, '.mjs')), output.text);
   ({ForwardingEditor, ForwardingAddressFields} = await import(pathToFileURL(join(temporary, 'ForwardingEditor.mjs')).href));
   ({ForwardingUnknownSave} = await import(pathToFileURL(join(temporary, 'ForwardingUI.mjs')).href));
+  ({SimpleForwarding} = await import(pathToFileURL(join(temporary, 'SimpleForwarding.mjs')).href));
 } finally { await rm(temporary, {recursive: true, force: true}); }
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+const simpleProps = {context: {revisionId: 'draft-1'}, page: {}, configuration: {destinations: [], iec104Ranges: []}, mappings: [], nodes: [], sourceReady: true, newProtocol: 'iec104Server', editable: true, errors: []};
+test('simple forwarding hides routine status and duplicate metadata but retains actionable notices', () => {
+  const clean = render(SimpleForwarding, {...simpleProps, message: ''});
+  assert.doesNotMatch(clean, /<h1>/);
+  assert.match(clean, /aria-label="转发配置"/);
+  assert.doesNotMatch(clean, /转发草稿|采集点已读取，可以配置转发目标。|>0 个目标<|role="status"/);
+  assert.match(clean, /0 个转发目标/);
+  const changed = render(SimpleForwarding, {...simpleProps, dirty: true, conflict: true, accessBlocked: true, message: '采集点读取失败，请重试。', errors: ['输出地址冲突']});
+  assert.doesNotMatch(changed, /有未保存改动|填写转发目标，选择要发送的采集点。/);
+  assert.match(changed, /采集点读取失败，请重试。/);
+  assert.match(changed, /输出地址冲突/);
+  assert.match(changed, /放弃受限的本地未保存配置/);
+});
 test('editor declares center engineering ownership and has no direct Forward management connection', () => {
   const markup = render(ForwardingEditor, {context: {visible: true, editable: true, projectId: 'project-1', revisionId: 'draft-1'}});
   assert.match(markup, /中心转发配置/); assert.match(markup, /保存转发草稿/); assert.match(markup, /Forward 节点执行已发布的运行子集/);

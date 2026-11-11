@@ -17,7 +17,7 @@ const deferred = () => {let resolve; const promise = new Promise(done => {resolv
 class Element {
   constructor(tag = "div") {
     this.tagName = tag.toUpperCase(); this.children = []; this.attributes = new Map(); this.listeners = new Map();
-    this.hidden = false; this.disabled = false; this.checked = false; this.open = false; this.value = ""; this._text = "";
+    this.hidden = false; this.disabled = false; this.checked = false; this.open = false; this.value = ""; this._text = ""; this.dataset = {};
     this.classList = {toggle() {}, add() {}, remove() {}};
   }
   set textContent(value) {this._text = String(value); this.children = [];}
@@ -27,6 +27,8 @@ class Element {
   getAttribute(name) {return this.attributes.get(name) ?? null;}
   removeAttribute(name) {this.attributes.delete(name);}
   append(...children) {this.children.push(...children); for (const child of children) if (typeof child === "object") child.parentNode=this;}
+  prepend(...children) {this.children.unshift(...children); for (const child of children) if (typeof child === "object") child.parentNode=this;}
+  before(child) {if(this.parentNode)this.parentNode.insertBefore(child,this);}
   insertBefore(child, before) {const index=this.children.indexOf(before); if(index<0)this.append(child);else{this.children.splice(index,0,child);child.parentNode=this;}}
   replaceChildren(...children) {this._text = ""; this.children = [...children];}
   querySelector(tag) {let child = this.children.find(node => node.tagName === tag.toUpperCase()); if (!child) {child = new Element(tag); this.append(child);} return child;}
@@ -194,7 +196,8 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
   };
 }
 
-(async () => {
+module.exports = {harness, savedDraft, flush};
+if (require.main === module) (async () => {
   const {createEngineeringWorkflow} = await import(pathToFileURL(path.join(__dirname, "../../web/features/project/workflow.mjs")));
   const moduleGuard = await harness(createEngineeringWorkflow, {drafts: [savedDraft('navigation-draft')]});
   await moduleGuard.click('#engineering-nav-forwarding');

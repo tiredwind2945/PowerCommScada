@@ -13,6 +13,15 @@ test('partition publication capability is read only and bound to the current dra
   body={...body,revisionRowVersion:'3',bundlePreparationEnabled:'true'};await assert.rejects(client.publicationCapability('r','n','3'),/未能核验/);
 });
 const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
+test('file checks bind content and channel without a save receipt or publication',async()=>{
+  const file={fileId:'file-1',sha256:'a'.repeat(64)};let result={schemaVersion:'1',projectId:'p',channelId:'c',fileId:file.fileId,sha256:file.sha256,valid:false,generationEligible:false,issueCount:1,issues:[{code:'ROW_WIDTH',message:'数据列数与表头不一致',row:12}],files:[]};
+  const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async(url,options)=>{calls.push({url,body:JSON.parse(options.body),headers:options.headers});return reply(result);}});
+  assert.equal((await client.checkPointFile({channelId:'c',file})).issues[0].row,12);
+  assert.match(calls[0].url,/check-point-file/);assert.equal(calls[0].body.operationId,undefined);assert.equal(calls[0].headers['X-CSRF-Token'],'csrf');
+  result={...result,sha256:'b'.repeat(64)};await assert.rejects(client.checkPointFile({channelId:'c',file}),/无法核验/);
+  result={...result,sha256:file.sha256,valid:true};await assert.rejects(client.checkPointFile({channelId:'c',file}),/无法核验/);
+  const stale=createSetupClient({projectId:'p',csrfToken:'csrf',isCurrent:()=>false,fetchImpl:()=>assert.fail('must not send')});await assert.rejects(stale.checkPointFile({channelId:'c',file}),/切换/);
+});
 const receipt={schemaVersion:'1',projectId:'p',revisionId:'r',operationId:'op-1',action:'save',setupRowVersion:'2',revisionRowVersion:'3'};
 test('history switch is saved through the versioned engineering API without changing point policies',async()=>{
   const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',makeId:()=> 'op-1',fetchImpl:async(url,options)=>{calls.push(JSON.parse(options.body));return reply(receipt);}});
