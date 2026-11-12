@@ -60,6 +60,8 @@ public:
     std::optional<IssuedSession> issue(const UserAccount &user,
                                        const QDateTime &nowUtc) const;
     static std::optional<QByteArray> hashToken(QStringView rawToken);
+    // Compatibility marker for the temporary pre-release no-timeout policy.
+    static QDateTime noTimeoutMarker();
     SessionState evaluate(const SessionRecord &session, const UserAccount &user,
                           const QDateTime &nowUtc) const;
     QDateTime nextIdleExpiry(const SessionRecord &session,

@@ -250,7 +250,7 @@ persistence::DbResult<PackageOperationAuthorizationReceipt> PackageOperationAuth
         const auto now=m_clock();const auto &state=current.value();const auto &subject=state.subject;
         if(!now.isValid()||state.instanceId!=request.instanceId||subject.kind!=PackageSubjectKind::HumanUser
             ||!authenticatedHuman(subject,request.actor)
-            ||!subject.sessionExpiresAtUtc.isValid()||now>=subject.sessionExpiresAtUtc
+            ||!subject.sessionExpiresAtUtc.isValid()||(subject.sessionExpiresAtUtc != identity::SessionTokenService::noTimeoutMarker() && now>=subject.sessionExpiresAtUtc)
             ||state.grants.size()>InstanceGrantConfigurationCodec::MaximumGrants)
             return denied(QStringLiteral("INSTANCE_PACKAGE_CURRENT_SUBJECT_INVALID"));
         QSet<QString> grantIds;

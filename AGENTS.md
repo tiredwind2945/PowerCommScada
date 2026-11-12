@@ -311,6 +311,7 @@
 
 ## 4. 编码与提交约定
 
+- 新增或修改 Web 界面时遵循[统一 Web 界面设计规范](docs/architecture/统一Web界面设计规范.md)，优先复用共享组件；明确的当前用户要求优先，保留业务安全、授权和状态语义。
 - 新增跨进程字段或消息时：先改 `contracts`，再改 `server/` 与 `web/`，并同步 `docs/interfaces`。
 - 载荷携带版本信息（`schemaVersion` / `protocolVersion`）；兼容性变更走新增字段，破坏性变更升版本。
 - **业务代码不得直接拼接 SQL。** SCADA 经所属领域的 Repository 接口与事务边界；方言、DDL、分页、UPSERT、批量差异收敛在 `SqlDialect` / `DbAdapter` / `DbCapabilities`，并由仓储层返回领域对象，不向 Web 或规则引擎泄漏 `QSqlQuery`、数据库句柄或厂商游标。Forward 管理 SQL/连接/事务经 `server/forward/infrastructure/repositories`，ManagementService 和自动维护层只持领域返回值；专用 SQLite 队列保留 infrastructure 的自身持久化边界，不改接 SCADA 业务库，不扩散 SQL 到 Web、协议回调或其他业务模块。

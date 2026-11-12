@@ -51,6 +51,11 @@ SessionTokenService::SessionTokenService(SessionPolicy policy)
 {
 }
 
+QDateTime SessionTokenService::noTimeoutMarker()
+{
+    return QDateTime(QDate(9999, 12, 31), QTime(0, 0), Qt::UTC);
+}
+
 std::optional<IssuedSession> SessionTokenService::issue(
     const UserAccount &user, const QDateTime &nowUtc) const
 {
@@ -76,9 +81,10 @@ std::optional<IssuedSession> SessionTokenService::issue(
     result.record.authzVersionAtIssue = user.authzVersion;
     result.record.createdAtUtc = nowUtc;
     result.record.lastActivityAtUtc = nowUtc;
-    result.record.absoluteExpiresAtUtc = nowUtc.addSecs(policy_.absoluteTimeoutSeconds);
-    result.record.idleExpiresAtUtc = std::min(
-        nowUtc.addSecs(policy_.idleTimeoutSeconds), result.record.absoluteExpiresAtUtc);
+    // Temporary pre-release policy: no login timeout. The existing non-null
+    // database/API timestamps use a distant compatibility marker.
+    result.record.absoluteExpiresAtUtc = noTimeoutMarker();
+    result.record.idleExpiresAtUtc = result.record.absoluteExpiresAtUtc;
     return result;
 }
 
@@ -118,9 +124,9 @@ SessionState SessionTokenService::evaluate(const SessionRecord &session,
         return SessionState::Revoked;
     if (!user.enabled)
         return SessionState::UserDisabled;
-    if (nowUtc >= session.absoluteExpiresAtUtc)
+    if (session.absoluteExpiresAtUtc != noTimeoutMarker() && nowUtc >= session.absoluteExpiresAtUtc)
         return SessionState::AbsoluteExpired;
-    if (nowUtc >= session.idleExpiresAtUtc)
+    if (session.idleExpiresAtUtc != noTimeoutMarker() && nowUtc >= session.idleExpiresAtUtc)
         return SessionState::IdleExpired;
     if (session.authzVersionAtIssue != user.authzVersion)
         return SessionState::AuthzChanged;
@@ -132,11 +138,15 @@ QDateTime SessionTokenService::nextIdleExpiry(const SessionRecord &session,
 {
     if (!policyIsValid() || !utc(activityUtc)
         || activityUtc < session.lastActivityAtUtc
-        || activityUtc >= session.absoluteExpiresAtUtc) {
+        || (session.absoluteExpiresAtUtc != noTimeoutMarker()
+            && activityUtc >= session.absoluteExpiresAtUtc)) {
         return {};
     }
-    return std::min(activityUtc.addSecs(policy_.idleTimeoutSeconds),
-                    session.absoluteExpiresAtUtc);
+    // Promote only a still-valid older session. Expired and revoked tokens are
+    // never revived when installing the temporary pre-release policy.
+    if (session.idleExpiresAtUtc != noTimeoutMarker() && activityUtc >= session.idleExpiresAtUtc)
+        return {};
+    return noTimeoutMarker();
 }
 
 bool SessionTokenService::policyIsValid() const

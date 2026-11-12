@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createIdentityClient} from '../features/identity/client.mjs';
-import {validVersion, validScopeId, validatePassword, canAction, readActions, validatePage, validateMutation, freshEntity, entityPayload, auditCsv, auditQuery, fromUtc, toUtc} from '../features/identity/model.mjs';
+import {validVersion, validScopeId, validatePassword, canAction, isUnlimitedSessionExpiry, readActions, validatePage, validateMutation, freshEntity, entityPayload, auditCsv, auditQuery, fromUtc, toUtc} from '../features/identity/model.mjs';
 import {groupedPermissions, permissionLabel, auditActionLabel} from '../features/identity/labels.mjs';
 
 const projectId = 'project-1', timestamp = '2026-10-13T01:02:03.000Z';
@@ -13,6 +13,11 @@ const system = () => ({...metadata, systemId: 'system-1', projectId, displayName
 const audit = () => ({auditId: '901', projectId, actorId: 'user-1', action: 'iam.user.update', subjectType: 'human_user', subjectId: 'user-2', outcome: 'success', occurredAt: timestamp, details: {enabled: false}});
 const page = (section, rows, fields = {}) => ({schemaVersion: 1, projectId, [section]: rows, nextAfter: '', throughAuditId: section === 'audit' ? '999' : '', ...fields});
 const response = (body, status = 200) => new Response(JSON.stringify(body), {status});
+
+test('only the exact no-expiry session instant is unlimited', () => {
+  for (const value of ['9999-12-31T00:00:00.000Z', '9999-12-31T00:00:00Z']) assert.equal(isUnlimitedSessionExpiry(value), true);
+  for (const value of ['9999-12-31T00:00:00.001Z', '9999-12-31T01:00:00.000Z', timestamp, '', null]) assert.equal(isUnlimitedSessionExpiry(value), false);
+});
 
 test('permission groups retain each action and support names, keys and module search', () => {
   assert.equal(permissionLabel('equipment.read'), '查看设备'); assert.equal(permissionLabel('equipment.edit'), '编辑设备'); assert.equal(permissionLabel('project.structure.edit'), '编辑工程结构');
@@ -283,14 +288,20 @@ const {renderToStaticMarkup} = await import('react-dom/server');
 const require = createRequire(import.meta.url);
 const compiled = await build({entryPoints: ['UserOperations', 'PermissionsEditor', 'Selectors'].map(name => new URL(`../features/identity/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-identity-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty'}, plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-identity-render-'));
-let UserOperations, PermissionsEditor, NamePicker, ScopePicker;
+let UserOperations, sessionExpiry, PermissionsEditor, NamePicker, ScopePicker;
 try {
   for (const output of compiled.outputFiles.filter(file => file.path.endsWith('.js'))) await writeFile(join(temporary, basename(output.path).replace(/\.js$/, '.mjs')), output.text);
-  ({UserOperations} = await import(pathToFileURL(join(temporary, 'UserOperations.mjs')).href));
+  ({UserOperations, sessionExpiry} = await import(pathToFileURL(join(temporary, 'UserOperations.mjs')).href));
   ({PermissionsEditor} = await import(pathToFileURL(join(temporary, 'PermissionsEditor.mjs')).href));
   ({NamePicker, ScopePicker} = await import(pathToFileURL(join(temporary, 'Selectors.mjs')).href));
 } finally {await rm(temporary, {recursive: true, force: true});}
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+
+test('session expiry display preserves ordinary UTC dates', () => {
+  assert.equal(sessionExpiry('9999-12-31T00:00:00.000Z'), '不限');
+  assert.equal(sessionExpiry('9999-12-31T00:00:00.001Z'), '9999-12-31 00:00:00.001 UTC');
+  assert.equal(sessionExpiry(timestamp), '2026-10-13 01:02:03 UTC');
+});
 
 test('account read-only view offers preview and sessions without account or grant mutation buttons', () => {
   const markup = render(UserOperations, {user: user(), actorId: 'admin-1', actions: ['viewAccess', 'listSessions', 'listAudit']});

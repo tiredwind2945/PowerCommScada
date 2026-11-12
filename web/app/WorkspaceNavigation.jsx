@@ -1,27 +1,32 @@
 import React, {useEffect,useState} from 'react';
-import {ArrowsLeftRight, ChartLine, DesktopTower, FileText, GearSix, House, ListChecks, Monitor, Wrench} from '@phosphor-icons/react';
+import {ArrowsLeftRight, ChartLine, ClipboardText, DesktopTower, FileText, GearSix, House, ListChecks, Monitor, Wrench} from '@phosphor-icons/react';
 const groupNames = {configuration: '工程配置', runtime: '运行监控', maintenance: '调试维护', workspaces: '工作区'};
 const businessNames = {forward: '采集转发', auxiliary: '辅控系统', central: '集控系统'};
-const navigationIcons = {home: House, acquisition: DesktopTower, points: ListChecks, forwarding: ArrowsLeftRight, status: Wrench, logs: FileText, settings: GearSix, ops: Monitor, engineering: GearSix, diagnostics: Wrench};
+const navigationIcons = {home: House, acquisition: DesktopTower, points: ListChecks, forwarding: ArrowsLeftRight, status: Wrench, logs: FileText, settings: GearSix, ops: Monitor, engineering: GearSix, diagnostics: Wrench, centralDiagnostics: ClipboardText};
 function NavigationClock(){
   const [now,setNow]=useState(()=>new Date());
   useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(timer);},[]);
   return <footer className="pc-navigation-clock" aria-label="当前时间与时区"><span>北京时间 · UTC+8</span><time dateTime={now.toISOString()}>{now.toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'})}<strong>{now.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</strong></time></footer>;
 }
-export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false}) {
-  const visible = items.filter(item => !item.module || modules.includes(item.module));
-  const groups = Object.keys(groupNames).filter(group => visible.some(item => (item.group || 'workspaces') === group));
-  return <nav id={id} className={`pc-app-navigation${business==='forward'?' pc-app-navigation--forward':''}`} aria-label="工作导航">
-    {businessNames[business] && <div className="pc-navigation-business"><span>当前业务</span><strong>{businessNames[business]}</strong></div>}
-    {onBack && <button id="back-to-workspaces" className="pc-workspace-back" onClick={onBack}>← 返回工作区</button>}
-    {groups.map(group => <section className="pc-navigation-group" key={group} aria-label={groupNames[group]}>
-      <h2>{groupNames[group]}</h2>{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
+export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false, mobileOpen = false, onMobileNavigate, centralCanOpenUsers = false}) {
+  const visible = items.filter(item => !item.module || modules.includes(item.module))
+    .map(item => business === 'central' && id !== 'workspace-list' && item.path === '/ops' ? {...item, group:'runtime'} : item);
+  const central = business === 'central' && id !== 'workspace-list';
+  const groupOrder = central ? ['runtime', 'configuration', 'maintenance', 'workspaces'] : Object.keys(groupNames);
+  const groups = groupOrder.filter(group => visible.some(item => (item.group || 'workspaces') === group) || (central && group === 'maintenance' && centralCanOpenUsers));
+  const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={central && group === 'runtime' ? '运行中心' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}>
+      <h2>{central && group === 'runtime' ? '运行中心' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{central && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
         const Icon = navigationIcons[item.id] || ChartLine;
         const disabled = locked && item.path !== path;
-        return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={path === item.path ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined);}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;
+        if (business === 'central' && id !== 'workspace-list' && item.path === '/ops')
+          return <div key={item.id} id="central-runtime-navigation" inert={disabled || undefined}/>;
+        return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={(item.active ?? path === item.path) ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, item.afterNavigate || (business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined));}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;
       })}
-    </section>)}
-    {children}
+    </section>;
+  return <nav id={id} className={`pc-app-navigation${business==='forward'?' pc-app-navigation--forward':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
+    {businessNames[business] && <div className={`pc-navigation-business${central?' pc-navigation-business--central':''}`}><span>当前业务</span><strong>{businessNames[business]}</strong></div>}
+    {onBack && <button id="back-to-workspaces" className="pc-workspace-back" onClick={onBack}>← 返回工作区</button>}
+    {central ? <>{groups.filter(group => group !== 'maintenance').map(renderGroup)}{children}{groups.filter(group => group === 'maintenance').map(renderGroup)}<div id="central-extra-navigation" inert={locked || undefined}/></> : <>{groups.map(renderGroup)}{children}</>}
     {business==='forward'&&<NavigationClock/>}
   </nav>;
 }

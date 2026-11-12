@@ -2,6 +2,7 @@
 
 - [需求基线](PowerCommSCADA_需求设计_完整合订版_v1.0.md)：产品范围与验收要求。
 - [architecture](architecture/README.md)：当前架构与 ADR，回答职责和设计决定。
+- [统一 Web 界面设计规范](architecture/统一Web界面设计规范.md)：页面布局、组件和交互的一致性要求。
 - [plans](plans/README.md)：实施顺序、范围冻结和验收追溯。
 - [verification](verification/README.md)：每轮实施、评审、测试证据和明确待验边界。
 - `interfaces`：接口语义与交互时序，与根 `contracts` 对齐。

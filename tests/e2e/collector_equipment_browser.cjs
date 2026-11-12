@@ -36,10 +36,13 @@ async function scenario(browser,loseResponse){
  await page.getByRole('button',{name:'导入图片生成',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'从图片生成接线图'});
  async function fill(){
+  await dialog.getByRole('button',{name:'下一步：核对装置'}).click();
   await dialog.getByLabel('站名',{exact:true}).fill('测试站');
   await dialog.getByLabel('装置数量').fill('2');
   await dialog.getByLabel('device-1 code').fill('B11');
   await dialog.locator('tbody tr').nth(1).locator('input').first().fill('B16');
+  await dialog.getByRole('button',{name:'下一步：关联采集点'}).click();
+  await dialog.getByRole('button',{name:'下一步：预览与检查'}).click();
  }
  await fill();
  await dialog.getByRole('button',{name:'保存整套草稿'}).click();

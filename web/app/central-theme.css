@@ -1,0 +1,98 @@
+/* 集控工作台：中性底色、浅蓝交互色，作用域不覆盖其他业务。 */
+.central-publication-heading {display:none}
+@media screen {
+  .pc-app-shell[data-business='central'] {--pc-accent:#1769b1;--pc-ink:#253140;--pc-muted:#667085;--pc-border:#e3e7ed;--pc-canvas:#f7f8fa}
+  .pc-app-shell[data-business='central'] .pc-workspace-main {padding:12px 16px;background:#f7f8fa}
+  .pc-app-shell[data-business='central'] .pc-app-navigation {background:#fff;border-color:#e8ebef}
+  .pc-app-shell[data-business='central'] .pc-navigation-group h2 {color:#667085}
+  .pc-app-shell[data-business='central'] .pc-app-navigation a {color:#475467;border-radius:6px}
+  .pc-app-shell[data-business='central'] .pc-app-navigation a:hover {background:#f4f7fa}
+  .pc-app-shell[data-business='central'] .pc-app-navigation a[aria-current='page'] {color:#1764a8;background:#e8f2fd}
+  .pc-app-shell[data-business='central'] .pc-app-navigation a[aria-current='page']::before {display:none}
+
+  .pc-app-shell[data-business='central'] .scada-workspace {--bg:#f7f8fa;--line:#e3e7ed;--text:#253140;--muted:#667085;--accent:#1769b1;--accent-deep:#125a99}
+  .pc-app-shell[data-business='central'] .scada-workspace #workspace-panel:has(> #ops-panel:not([hidden])) {padding:0;border:0;background:transparent;box-shadow:none}
+  .pc-app-shell[data-business='central'] #ops-panel {min-width:0}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.sc-runtime-stage,.sc-runtime-sidebar,.sc-runtime-empty) {border-color:#e3e7ed;border-radius:8px;box-shadow:none}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) {color:#253140}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app {--data-border:#e3e7ed;--data-muted:#667085;--data-accent:#1769b1}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-summary {padding:12px 16px;gap:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-type-bar {gap:12px}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) :is(button,input:not([type='checkbox']):not([type='radio']),select,textarea) {border-radius:6px}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) :is(input:not([type='checkbox']):not([type='radio']),select,textarea) {border-color:#d7dde5;color:#344054}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) :is(button,input,select,textarea,summary):focus-visible {outline:2px solid #4c95d1;outline-offset:2px}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) th {background:#f8f9fb;color:#526071;border-color:#e8ebef}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-app,.pc-alarm-panel,.pc-reports) td {border-color:#eceff3}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app .pc-data-virtual {border-color:#e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app .pc-data-search {background:#fff;border-color:#d7dde5;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app .pc-data-table-foot {background:#fff}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app .pc-data-primary {background:#1769b1;border-color:#1769b1;color:#fff}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-app .pc-data-primary:disabled {background:#f1f5f9;border-color:#e1e8f0;color:#78879a}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-data-table tbody tr:hover {background:#f7f9fc}
+  /* 页面名仍供辅助技术读取，避免重复侧栏文案。 */
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-heading h2,.sc-runtime-heading h2,.pc-alarm-heading h2) {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .pc-app-shell[data-business='central'] #ops-panel :is(.pc-data-eyebrow,.sc-runtime-breadcrumb) {display:none}
+  .pc-app-shell[data-business='central'] #ops-panel .sc-runtime-heading {margin:0 0 12px}
+  .pc-app-shell[data-business='central'] #ops-panel .sc-runtime-toolbar {border-color:#e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .sc-ops-tools {border-color:#e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-alarm-panel {margin:0;padding:12px 16px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-alarm-heading p {margin-top:0}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-alarm-table {border:1px solid #e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-reports {max-width:none;padding:0;border:0;background:transparent;box-shadow:none}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-reports>header p {margin-top:0;color:#667085}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-reports :is(button,input:not([type='checkbox']),select) {min-height:32px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-reports button[type='submit'] {background:#1769b1;border-color:#1769b1;color:#fff}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-reports fieldset {border-color:#e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #ops-panel .pc-report-results {border:1px solid #e3e7ed;border-radius:8px}
+  .pc-app-shell[data-business='central'] #engineering-publication-view>.eg-page-heading {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .pc-app-shell[data-business='central'] #engineering-publication-view .publication-flow-panel {padding:16px;border:1px solid #e5e7eb;border-radius:8px;background:#fff;box-shadow:none}
+  .pc-app-shell[data-business='central'] #engineering-publication-view .central-publication-heading {display:block;margin:0 0 12px;color:#253140;font-size:16px;font-weight:600}
+  .pc-app-shell[data-business='central'] #engineering-publication-view .publication-flow-target {margin:16px 0}
+  .pc-app-shell[data-business='central'] #engineering-publication-view .publication-flow-actions {position:static;padding:0;border:0}
+  @media(max-width:850px) {
+    .pc-app-shell[data-business='central'] .pc-workspace-main {padding:12px}
+    .pc-app-shell[data-business='central'] #ops-panel .pc-alarm-panel {padding:12px}
+  }
+}
+
+/* 用户管理、点位诊断与审计沿用集控工作台尺度；授权提示和审计内容保留。 */
+.pc-app-shell[data-business='central'] :is(#engineering-users-view, #diagnostics-panel) {min-width:0}
+.pc-app-shell[data-business='central'] #diagnostics-panel {padding:0}
+.pc-app-shell[data-business='central'] :is(.pc-iam-panel, .pc-maintenance) {max-width:none;min-width:0;color:#253140;font-size:14px;line-height:20px}
+.pc-app-shell[data-business='central'] .pc-iam-heading {align-items:center;gap:8px;margin:0 0 12px}
+.pc-app-shell[data-business='central'] .pc-iam-heading :is(h2,h3),
+.pc-app-shell[data-business='central'] .pc-maintenance h2 {margin:0;font-size:16px;line-height:24px;font-weight:600}
+.pc-app-shell[data-business='central'] .pc-iam-heading p {margin:4px 0 0;line-height:20px}
+.pc-app-shell[data-business='central'] .pc-iam-tabs {gap:8px;padding-bottom:8px;margin-bottom:12px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-panel, .pc-maintenance) button {min-height:32px;padding:5px 12px;border-radius:6px;font-size:13px;line-height:20px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-panel, .pc-maintenance) :is(input:not([type='checkbox']):not([type='radio']), select) {height:32px;min-height:32px;padding:4px 8px;border-radius:6px;font-size:13px;line-height:20px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-panel, .pc-maintenance) label {gap:4px}
+.pc-app-shell[data-business='central'] .scada-workspace :is(.pc-iam-panel, .pc-maintenance) form label {margin:0}
+.pc-app-shell[data-business='central'] :is(.pc-iam-panel, .pc-maintenance) :is(input[type='checkbox'], input[type='radio']) {width:16px;height:16px;min-height:0;padding:0;flex:none}
+.pc-app-shell[data-business='central'] :is(.pc-iam-filter, .pc-iam-fields, .pc-iam-permissions) {gap:8px 12px}
+.pc-app-shell[data-business='central'] .pc-iam-filter {align-items:end;padding:0;margin:0 0 12px;border:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-iam-filter > button {align-self:end;justify-self:start}
+.pc-app-shell[data-business='central'] :is(.pc-iam-message, .pc-iam-note) {margin:8px 0 12px;line-height:20px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-editor, .pc-iam-enrollment, .pc-iam-user-details, .pc-iam-access-card) {padding:12px 16px;margin:12px 0;border-radius:8px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-permissions, .pc-iam-permission-group, .pc-iam-scope-picker, .pc-iam-add-member) {padding:12px;border-radius:8px}
+.pc-app-shell[data-business='central'] .pc-iam-table-wrap {max-width:100%;min-width:0;padding:0;margin-top:12px;overflow-x:auto;border-radius:8px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-table-wrap, .pc-diag-sources) table {min-width:760px}
+.pc-app-shell[data-business='central'] :is(.pc-iam-table-wrap, .pc-diag-sources) :is(th,td) {padding:8px 12px;line-height:20px}
+.pc-app-shell[data-business='central'] .pc-maintenance-tabs {gap:8px;margin-bottom:12px;padding:0}
+.pc-app-shell[data-business='central'] .pc-maintenance-tabs button {padding:6px 12px}
+.pc-app-shell[data-business='central'] .pc-maintenance :is(.pc-diag-panel, .pc-iam-audit-workspace) {min-width:0;padding:0;border:0;border-radius:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-maintenance .pc-iam-panel {margin:0}
+.pc-app-shell[data-business='central'] .pc-diag-picker {gap:8px 12px}
+.pc-app-shell[data-business='central'] .pc-maintenance .pc-diag-form {gap:8px;padding:8px 0 0}
+.pc-app-shell[data-business='central'] .pc-diag-manual summary {padding:6px 0}
+.pc-app-shell[data-business='central'] .pc-diag-manual .pc-diag-picker {gap:8px 12px;padding:8px 8px 8px 0}
+.pc-app-shell[data-business='central'] .pc-maintenance .pc-diag-grid {gap:12px}
+.pc-app-shell[data-business='central'] .pc-maintenance .pc-diag-card {padding:12px 16px;border-radius:8px;background:#fff}
+.pc-app-shell[data-business='central'] .pc-diag-card h3 {margin:0 0 8px}
+.pc-app-shell[data-business='central'] .pc-diag-card dl > div {gap:8px;padding:4px 0;line-height:20px}
+.pc-app-shell[data-business='central'] .pc-diag-sources {max-width:100%;min-width:0;overflow-x:auto;border-radius:8px}
+@media(max-width:700px) {
+  .pc-app-shell[data-business='central'] :is(.pc-iam-filter, .pc-iam-fields, .pc-iam-permissions, .pc-diag-picker) {grid-template-columns:minmax(0,1fr)}
+  .pc-app-shell[data-business='central'] .pc-diag-manual .pc-diag-picker {grid-template-columns:minmax(0,1fr)}
+  .pc-app-shell[data-business='central'] :is(.pc-iam-editor, .pc-iam-enrollment, .pc-iam-user-details, .pc-iam-access-card, .pc-maintenance .pc-diag-card) {padding:12px}
+}

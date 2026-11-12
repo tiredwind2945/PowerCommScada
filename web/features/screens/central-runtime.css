@@ -1,0 +1,40 @@
+.central-diagram-runtime,.central-diagram-page {min-width:0;color:#253140}
+.central-diagram-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
+.central-diagram-head>div:first-child {display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.central-diagram-head strong {font-size:16px}
+.central-diagram-head span {color:#667085;font-size:12px}
+.central-diagram-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.central-diagram-actions label {display:flex;align-items:center;gap:8px;color:#667085;font-size:13px}
+.central-diagram-actions select,.central-diagram-actions button,.central-diagram-empty button,.central-diagram-tools button,.central-diagram-details button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:32px;padding:4px 12px;border:1px solid #d6dde6;border-radius:6px;background:#fff;color:#344054;font:inherit;font-size:13px;cursor:pointer}
+.central-diagram-actions select {min-width:148px}
+.central-diagram-card {background:#fff;border:1px solid #e3e7ed;border-radius:8px}
+.central-diagram-empty {padding:12px 0;color:#253140}
+.central-diagram-empty h2 {margin:0 0 8px;font-size:16px}
+.central-diagram-empty p {margin:0 0 12px;color:#667085;line-height:1.5}
+.central-diagram-empty [role=alert] {color:#a33b35}
+.central-diagram-card {display:grid;grid-template-columns:minmax(0,1fr) 250px;overflow:hidden}
+.central-diagram-stage {min-width:0;padding:12px}
+.central-diagram-canvas {min-height:380px;height:min(62vh,680px);overflow:auto;border:1px solid #e5e7eb;border-radius:6px}
+.central-diagram-tools {display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-top:12px;font-size:12px;color:#667085}
+.central-diagram-tools>span:first-child {margin-right:auto}
+.central-diagram-details {padding:12px;border-left:1px solid #e9ebef;font-size:13px;color:#667085}
+.central-diagram-details h2 {margin:0;font-size:13px;font-weight:500;color:#667085}
+.central-diagram-details h3 {margin:8px 0 12px;color:#253140;font-size:16px;overflow-wrap:anywhere}
+.central-diagram-details p {line-height:1.6;overflow-wrap:anywhere}
+.central-diagram-value {padding:12px 0;border-top:1px solid #eceef1;color:#253140;font-size:18px;font-weight:600}
+.central-diagram-expanded .central-diagram-card {grid-template-columns:minmax(0,1fr)}
+.central-diagram-expanded .central-diagram-details {border-left:0;border-top:1px solid #e9ebef}
+.central-diagram-runtime :is(button,select):focus-visible,.central-diagram-empty button:focus-visible {outline:2px solid #4389c9;outline-offset:2px}
+@media(max-width:850px){.central-diagram-head {align-items:flex-start;flex-wrap:wrap}.central-diagram-actions {width:100%}.central-diagram-actions label {flex:1 1 180px}.central-diagram-actions select {min-width:0;flex:1}.central-diagram-card {grid-template-columns:minmax(0,1fr)}.central-diagram-details {border-left:0;border-top:1px solid #e9ebef}.central-diagram-canvas {height:48vh;min-height:240px}}
+.collector-runtime--central {height:auto;min-height:480px;background:transparent;color:#253140}
+.collector-runtime--central header {padding:0 0 12px;border:0;gap:8px}
+.collector-runtime--central header h2 {font-size:16px}
+.collector-runtime--central header label {display:flex;align-items:center;gap:8px;color:#667085;font-size:13px}
+.collector-runtime--central header select,.collector-runtime--central button {min-height:32px;border:1px solid #d6dde6;border-radius:6px;background:#fff;color:#344054;font-size:13px}
+.collector-runtime--central .collector-runtime-main {min-height:380px;background:#fff;border:1px solid #e3e7ed;border-radius:8px;overflow:hidden}
+.collector-runtime--central .collector-viewport {min-height:380px;padding:12px;background:#fff}
+.collector-runtime--central .collector-device-detail {padding:12px;border-left-color:#e9ebef}
+.collector-runtime--central .collector-device-nav {margin-top:8px;background:#fff;border:1px solid #e3e7ed;border-radius:8px}
+.collector-runtime--central .collector-device-nav button[aria-current=true] {background:#eaf4fd;color:#1769b1;border-color:#81b6df}
+.collector-runtime--central .collector-notice {margin:0 0 12px;padding:0;background:transparent;color:#667085;font-size:12px}
+@media(max-width:850px){.collector-runtime--central .collector-runtime-main {flex-direction:column}.collector-runtime--central .collector-device-detail {flex:auto;border-left:0;border-top:1px solid #e9ebef}.collector-runtime--central .collector-viewport {min-height:260px}}

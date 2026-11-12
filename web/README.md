@@ -1,5 +1,7 @@
 # 统一 Web
 
+新增或修改页面遵循[统一 Web 界面设计规范](../docs/architecture/统一Web界面设计规范.md)，优先复用现有共享组件；规范为后续实现的基准，现有页面尚需逐步收敛。
+
 2026-11-02：正式实现统一为 app/hosts/workspaces/features/shared；已移除 web/src。原型、评审和预览集中到 web/dev；features/shared 禁止反向依赖 app/hosts/workspaces，构建及测试持续检查。详情见[目录收敛记录](../docs/verification/项目目录职责收敛-2026-11-02.md)。
 
 2026-10-29 入口调整：采集转发和辅控在工程工作区与配置能力可用时，进入业务直接打开快捷配置，其他情况按授权显示可用入口；切换保留未保存保护。见[记录](../docs/verification/业务固定与快捷配置-2026-10-29.md)。

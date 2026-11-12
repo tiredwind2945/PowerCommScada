@@ -19,16 +19,17 @@
 
 /* State presets are a subpage of the single-page engineering workspace. */
 .state-defaults-page{min-width:0}
-.state-defaults-page>.ps-card+.ps-card{margin-top:16px}
+.state-defaults-page>.ps-card{padding:12px 16px}
+.state-defaults-page>.ps-card+.ps-card{margin-top:12px}
 .ps-central-guide{margin-bottom:16px;background:#f6f9fe;border-color:#d6e3f5}
 .ps-central-guide h2{margin-bottom:8px}
 .ps-central-guide p,.ps-central-preview-note{margin:6px 0;color:#526984;font-size:13px;line-height:1.7}
 .ps-preview-bar>div{flex-wrap:wrap}
-.state-defaults-page>.ps-card>p{color:#60748c;font-size:13px;line-height:1.7}
+.state-defaults-page>.ps-card>p{margin:0 0 8px;color:#60748c;font-size:13px;line-height:1.5}
 .state-defaults-page .ps-card h2{margin-bottom:10px}
-.state-defaults-page .ps-map-table{max-width:100%;min-width:0;border:1px solid #e1e8f1;border-radius:8px;overflow-x:auto}
+.state-defaults-page .ps-map-table{max-width:100%;min-width:0;margin-top:8px;border:1px solid #e1e8f1;border-radius:8px;overflow-x:auto}
 .state-defaults-page .ps-map-table table{min-width:560px;table-layout:fixed}
-.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:10px 12px;vertical-align:middle;overflow-wrap:anywhere}
+.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:6px 10px;vertical-align:middle;overflow-wrap:anywhere}
 .state-defaults-page .ps-map-table thead th{background:#f6f8fc;color:#60748c;font-weight:600}
 .state-defaults-page .ps-map-table tbody tr:last-child>*{border-bottom:0}
 .state-defaults-page .ps-map-table input[type=checkbox]{width:16px;height:16px;min-width:16px;max-width:16px;padding:0;margin:0;accent-color:#2468c5}
@@ -41,6 +42,6 @@
 .state-defaults-page .state-defaults-candidates tr>:nth-child(3){width:14%}
 .state-defaults-page .state-defaults-candidates tr>:nth-child(4){width:19%}
 .state-defaults-page .state-defaults-candidates tr>:nth-child(5){width:27%}
-.state-defaults-page .ps-semantic-pagination{gap:10px;margin-top:16px}
-@media(max-width:600px){.state-defaults-page>.ps-card{padding:16px}.state-defaults-page .ps-map-table th,.state-defaults-page .ps-map-table td{padding:9px 10px}.state-defaults-page .ps-semantic-pagination{align-items:stretch}.state-defaults-page .ps-semantic-pagination span{flex-basis:100%}}
+.state-defaults-page .ps-semantic-pagination{gap:8px;margin-top:12px}
+@media(max-width:600px){.state-defaults-page>.ps-card{padding:12px}.state-defaults-page .ps-semantic-pagination{align-items:stretch}.state-defaults-page .ps-semantic-pagination span{flex-basis:100%}}
 .ps-import-issues{max-height:45vh;overflow:auto;padding-left:22px;line-height:1.7;overflow-wrap:anywhere}.ps-import-issues li+li{margin-top:10px}.ps-import-issues small{display:block;color:#60748c}

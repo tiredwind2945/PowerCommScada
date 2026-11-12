@@ -9,6 +9,8 @@ export const validVersion = value => typeof value === 'string' && /^[1-9]\d{0,19
 export const validUnsigned = value => value === '0' || validVersion(value);
 export const validText = (value, max = 256) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 export const validTimestamp = value => typeof value === 'string' && /Z$/.test(value) && Number.isFinite(Date.parse(value));
+// The service uses this exact UTC instant as the pre-release no-expiry marker.
+export const isUnlimitedSessionExpiry = value => typeof value === 'string' && /^9999-12-31T00:00:00(?:\.0+)?Z$/.test(value);
 const optionalTime = value => value === '' || value === null || validTimestamp(value);
 export const auditContextKeys = Object.freeze(['requestId', 'sessionId', 'sourceId', 'reasonCode', 'taskId', 'commandId', 'configRevision', 'authzVersion']);
 function validAuditContext(value) { return value === undefined || value && typeof value === 'object' && !Array.isArray(value) && !forbidden(value) && Object.keys(value).every(key => auditContextKeys.includes(key)) && Object.entries(value).every(([key, text]) => key === 'authzVersion' ? text === '' || validUnsigned(text) : validText(text, 128)); }

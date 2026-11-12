@@ -11,3 +11,64 @@
 .pc-alarm-composite-evidence{white-space:normal;min-width:240px;max-width:620px}.pc-alarm-composite-evidence li{margin:10px 0}.pc-alarm-composite-evidence summary{cursor:pointer}
 
 .pc-alarm-composite-row .pc-alarm-composite-evidence{max-width:min(1100px,calc(100vw - 110px));min-width:0}.pc-alarm-composite-row ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;padding-left:20px}.pc-alarm-composite-row li{overflow-wrap:anywhere}
+
+/* 集控运行中心：优先展示当前状态，历史核对和批量维护按需展开。 */
+.pc-app-shell[data-business='central'] .pc-alarm-panel {padding:0!important;border:0!important;background:transparent;box-shadow:none!important}
+.pc-app-shell[data-business='central'] .pc-alarm-overview {padding:18px 20px;margin:0 0 16px;border:1px solid #e3e7ed;border-radius:12px;background:#fff}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-head {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-head h3,.pc-app-shell[data-business='central'] .pc-alarm-list-heading h3 {margin:0;font-size:16px;font-weight:600;color:#263547}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-head h3 button {margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-head>span,.pc-app-shell[data-business='central'] .pc-alarm-list-heading>span {font-size:12px;color:#8792a1}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-cards:not([hidden]) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-cards>div {display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border:1px solid #e8edf3;border-radius:10px;background:#f8fafc}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-cards span {font-size:13px;color:#697789}
+.pc-app-shell[data-business='central'] .pc-alarm-overview-cards strong {font-size:24px;line-height:1.1;color:#293b50}
+.pc-app-shell[data-business='central'] .pc-alarm-list-heading {display:flex;align-items:baseline;gap:12px;margin:4px 0 12px}
+.pc-app-shell[data-business='central'] #engineering-alarms-view .pc-alarm-editor {padding-top:12px}
+.pc-app-shell[data-business='central'] #engineering-alarms-view .pc-alarm-fields {gap:12px}
+.pc-app-shell[data-business='central'] #engineering-alarms-view .pc-alarm-editor label {margin:0}
+.pc-app-shell[data-business='central'] .pc-alarm-query {padding:0;border:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-alarm-table {background:#fff}
+.pc-app-shell[data-business='central'] .pc-alarm-empty {margin:0;padding:32px;text-align:center;color:#788597}
+.pc-app-shell[data-business='central'] .pc-alarm-advanced {margin:8px 0;padding:8px 0;border:0;border-bottom:1px solid #e3e7ed;background:transparent}
+.pc-app-shell[data-business='central'] .pc-alarm-advanced>summary {cursor:pointer;color:#46576a;font-weight:600;font-size:14px}
+.pc-app-shell[data-business='central'] .pc-alarm-advanced .pc-alarm-events {margin-top:12px}
+@media(max-width:850px){.pc-app-shell[data-business='central'] .pc-alarm-overview-cards:not([hidden]) {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Keep the central alarm page focused until a real project has been selected. */
+.pc-app-shell[data-business='central'] #ops-panel #ops-alarm-tools.sc-ops-tools {margin:0;padding:0;border:0;background:transparent}
+.pc-app-shell[data-business='central'] #ops-panel #ops-alarm-tools > summary {display:none}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting {margin:0;padding:24px!important;border:1px solid #e3e7ed!important;border-radius:10px;background:#fff;box-shadow:none}
+.pc-app-shell[data-business='central'] .pc-alarm-start h2 {margin:0;font-size:16px;line-height:24px;font-weight:600;color:#263547}
+.pc-app-shell[data-business='central'] .pc-alarm-start p {margin:8px 0 14px;font-size:14px;color:#697789}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting > .pc-alarm-advanced {margin:0;padding:0;border:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting > .pc-alarm-advanced > summary {display:inline-flex;align-items:center;min-height:34px;padding:0 14px;border:1px solid #bfd0e4;border-radius:6px;color:#1764a8;background:#fff;list-style:none}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting > .pc-alarm-advanced > summary::-webkit-details-marker {display:none}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting .pc-alarm-query {margin-top:14px}
+/* Six-column summary follows the reviewed alarm prototype; values come from the authorized response. */
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-overview {padding:0;margin:0 0 16px;border:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-overview-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-overview-heading>div {display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-overview-heading>div>span {color:#7a8593;font-size:12px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary:not([hidden]) {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:0;overflow:hidden;border:1px solid #e3e7ed;border-radius:10px;background:#fff}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary>div {display:grid;min-width:0;gap:4px;padding:10px 12px;border-right:1px solid #eceff3}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary>div:last-child {border-right:0}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary span {color:#758399;font-size:13px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary strong {color:#253140;font-size:18px;line-height:1.2;font-variant-numeric:tabular-nums}
+@media (min-width:651px) and (max-width:1050px){.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:650px){.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}.pc-app-shell[data-business='central'] .pc-alarm-panel .alarm-summary>div{padding:14px 16px}}
+#ops-panel .pc-alarm-panel .pc-alarm-start h2{margin:0;font-size:16px;font-weight:600;line-height:24px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel #alarm-current-filters {display:flex;align-items:end;gap:8px;padding:0;border:0;background:transparent}
+.pc-app-shell[data-business='central'] .pc-alarm-panel #alarm-current-filters label {gap:6px;color:#667085;font-size:12px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel #alarm-current-filters select {height:32px;padding:0 28px 0 10px;border:1px solid #d6dde6;border-radius:6px;background:#fff;color:#344054;font-size:13px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel #alarm-current-filters .alarm-filter-search {display:flex;flex-direction:row;align-items:center;gap:7px;height:32px;box-sizing:border-box;padding-left:11px;border:1px solid #d6dde6;border-radius:6px;background:#fff;color:#8794a4}
+.pc-app-shell[data-business='central'] .pc-alarm-panel #alarm-current-filters .alarm-filter-search input {width:200px;height:28px;padding:0;border:0;outline:0;font-size:13px}
+
+/* Keep the stacked, on-demand tools compact within the central workspace. */
+.pc-app-shell[data-business='central'] .pc-alarm-panel {margin:0}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting {padding:16px!important}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .pc-alarm-table {margin:8px 0 12px}
+.pc-app-shell[data-business='central'] .pc-alarm-panel .pc-alarm-advanced {margin:0;padding:6px 0}
+.pc-app-shell[data-business='central'] .pc-alarm-panel--awaiting > .pc-alarm-advanced {padding:0}
+.pc-app-shell[data-business='central'] .pc-alarm-panel form.pc-alarm-query label {display:flex;flex-direction:column;gap:6px;margin:0;color:#475467}
+.pc-app-shell[data-business='central'] .pc-alarm-panel form:not(.pc-alarm-query)>label {display:flex;flex-direction:column;gap:6px;margin:8px 0}

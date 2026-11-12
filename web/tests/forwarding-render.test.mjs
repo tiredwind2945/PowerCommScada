@@ -43,6 +43,17 @@ test('central uses the shared forwarding editor and retains the detailed configu
   assert.match(markup, /详细转发配置/);
   assert.doesNotMatch(markup, /中心转发配置/);
 });
+test('central compact view retains forwarding errors and publication warning', () => {
+  const markup = render(SimpleForwarding, {...simpleProps, context: {business: 'central', revisionId: 'draft-1'}, message: '采集点读取失败', errors: ['输出地址冲突']});
+  assert.match(markup, /sf-page--central/);
+  assert.match(markup, /采集点读取失败/);
+  assert.match(markup, /输出地址冲突/);
+  assert.match(markup, /发布会应用完整工程配置/);
+  assert.doesNotMatch(markup, /每个目标单独设置连接和转发点/);
+  const forward = render(SimpleForwarding, {...simpleProps, context: {business:'forward', revisionId:'draft-1'}});
+  assert.doesNotMatch(forward, /sf-page--central/);
+  assert.match(forward, /每个目标单独设置连接和转发点/);
+});
 test('unknown write exposes original lookup without generating a new write', () => {
   const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});
   assert.match(markup, /operation-original/); assert.match(markup, /查询原转发保存操作/);
@@ -66,4 +77,17 @@ test('dual point output exposes explicit IEC semantic CP56 type and no control A
 test('real Modbus output displays address base, word and byte order without float32 narrowing', () => {
   const markup = render(ForwardingAddressFields, {mapping: {expectedPointType: 'analog', modbusAddress: {unitId: 1, table: 'inputRegister', offset: 4, valueEncoding: 'float64', registerCount: 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}}, protocol: 'modbusTcpServer', editable: true, onPatch() {}});
   assert.match(markup, /从 0 开始/); assert.match(markup, /64 位浮点/); assert.match(markup, /字节序/); assert.match(markup, /字序/); assert.doesNotMatch(markup, /float32/);
+});
+test('central forwarding lists real targets and their selected point counts', () => {
+  const destination = {destinationId:'target-1', name:'上送中心', protocol:'iec104Server', enabled:true, nodeId:'node-1', iec104Server:{listenAddress:'0.0.0.0',port:2404,commonAddress:1}};
+  const configuration = {destinations:[destination], mappings:[{destinationId:'target-1',enabled:true},{destinationId:'target-1',enabled:false},{destinationId:'another',enabled:true}], iec104Ranges:[]};
+  const markup = render(SimpleForwarding, {...simpleProps, context:{business:'central',revisionId:'draft-1'}, configuration, selected:destination, selectedId:'target-1', mappings:configuration.mappings.slice(0,2), nodes:['node-1']});
+  assert.match(markup, /sf-target-table/);
+  assert.match(markup, /0\.0\.0\.0:2404/);
+  assert.match(markup, /2 点/);
+  assert.match(markup, /已启用/);
+  assert.match(markup, /aria-expanded="true"/);
+  assert.match(markup, /选择点位/);
+  const forward = render(SimpleForwarding, {...simpleProps, context:{business:'forward',revisionId:'draft-1'}, configuration, selected:destination, selectedId:'target-1', mappings:configuration.mappings.slice(0,2), nodes:['node-1']});
+  assert.doesNotMatch(forward, /sf-target-table/);
 });

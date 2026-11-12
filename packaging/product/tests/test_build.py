@@ -1,5 +1,7 @@
 import importlib.util
 import hashlib
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -23,6 +25,12 @@ class BuildOriginTests(unittest.TestCase):
     def cache(self, *lines):
         (self.build / "CMakeCache.txt").write_text(
             f"CMAKE_HOME_DIRECTORY:INTERNAL={self.root}\n" + "\n".join(lines) + "\n")
+
+    def test_formal_release_is_blocked_until_login_policy_is_reviewed(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            builder.main(["--build-dir", str(self.build), "--release"])
+        self.assertIn("pre-release non-expiring login policy", stderr.getvalue())
 
     def test_installer_checksum_and_sidecar_do_not_overwrite(self):
         installer = self.root / 'installer.pyz'

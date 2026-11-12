@@ -302,18 +302,18 @@ DbResult<identity::SessionRecord> MySqlSessionRepository::recordActivity(
     QSqlQuery update(m_impl->database);
     update.prepare(QStringLiteral(
         "UPDATE iam_sessions SET last_activity_at=?, idle_expires_at=?, "
+        "absolute_expires_at=GREATEST(absolute_expires_at, ?), "
         "row_version=row_version+1 WHERE session_id=? AND row_version=? "
         "AND revoked_at IS NULL AND last_activity_at<=? "
-        "AND idle_expires_at>? AND absolute_expires_at>? "
-        "AND ?<=absolute_expires_at"));
+        "AND idle_expires_at>? AND absolute_expires_at>?"));
     update.addBindValue(activityUtc);
+    update.addBindValue(idleExpiresAtUtc);
     update.addBindValue(idleExpiresAtUtc);
     update.addBindValue(sessionId.toString());
     update.addBindValue(QVariant::fromValue(expectedRowVersion));
     update.addBindValue(activityUtc);
     update.addBindValue(activityUtc);
     update.addBindValue(activityUtc);
-    update.addBindValue(idleExpiresAtUtc);
     if (!update.exec()) {
         return DbResult<identity::SessionRecord>::failure(sqlError(
             QStringLiteral("无法更新会话活动时间"), update.lastError(),

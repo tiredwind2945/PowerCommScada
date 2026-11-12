@@ -1954,6 +1954,34 @@ int main(int argc, char *argv[])
             qCritical() << "MySQL Session Repository 活动续期失败";
             return 1;
         }
+        // Pre-release policy promotes a still-valid legacy session atomically,
+        // while the repository must not revive an already expired one.
+        auto legacy = sessionService.issue(refreshedIdentity.value()->user, issuedAtUtc.addSecs(-60));
+        if (!legacy) return 1;
+        legacy->record.idleExpiresAtUtc = issuedAtUtc.addSecs(30);
+        legacy->record.absoluteExpiresAtUtc = issuedAtUtc.addSecs(60);
+        if (!sessionRepository->create(legacy->record)) return 1;
+        const auto promoted = sessionRepository->recordActivity(
+            legacy->record.sessionId, 1, issuedAtUtc,
+            sessionService.nextIdleExpiry(legacy->record, issuedAtUtc));
+        if (!promoted || promoted.value().idleExpiresAtUtc != SessionTokenService::noTimeoutMarker()
+            || promoted.value().absoluteExpiresAtUtc != SessionTokenService::noTimeoutMarker()
+            || sessionService.evaluate(promoted.value(), refreshedIdentity.value()->user,
+                                       issuedAtUtc.addDays(365)) != SessionState::Active) {
+            qCritical() << "旧会话未原子升级为预发布无超时会话";
+            return 1;
+        }
+        auto expiredLegacy = sessionService.issue(refreshedIdentity.value()->user, issuedAtUtc.addSecs(-120));
+        if (!expiredLegacy) return 1;
+        expiredLegacy->record.idleExpiresAtUtc = issuedAtUtc.addSecs(-30);
+        expiredLegacy->record.absoluteExpiresAtUtc = issuedAtUtc.addSecs(60);
+        if (!sessionRepository->create(expiredLegacy->record)) return 1;
+        const auto rejectedExpired = sessionRepository->recordActivity(
+            expiredLegacy->record.sessionId, 1, issuedAtUtc, SessionTokenService::noTimeoutMarker());
+        if (rejectedExpired || rejectedExpired.error().code != powercommscada::persistence::DbErrorCode::Conflict) {
+            qCritical() << "不应恢复已过期旧会话";
+            return 1;
+        }
         const auto staleActivity = sessionRepository->recordActivity(
             issued->record.sessionId, 1, activityAtUtc.addSecs(1),
             renewedIdleUtc.addSecs(1));

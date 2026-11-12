@@ -158,6 +158,10 @@ def main(argv=None) -> int:
         parser.error("Linux packages must be built and verified on Linux")
     if args.release and args.development_evidence:
         parser.error("--development-evidence cannot be used with --release")
+    # Temporary review policy: human login sessions do not time out. A formal
+    # product release must first replace and review that policy explicitly.
+    if args.release:
+        parser.error("Formal release blocked: review and replace the pre-release non-expiring login policy")
     root = Path(__file__).resolve().parents[2]
     build = args.build_dir.resolve()
     validate_build_origin(root, build, args.release)

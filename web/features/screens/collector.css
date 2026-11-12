@@ -33,3 +33,57 @@
 .collector-config-table table{min-width:520px}
 .collector-dialog footer{position:sticky;bottom:-24px;z-index:2;background:#fff;border-top:1px solid #e4ebf1;padding:12px 0 0}
 @media(max-width:640px){.collector-dialog footer{bottom:-16px}}
+
+/* The collector generator uses the same step order as the reviewed prototype. */
+.collector-dialog{width:min(1080px,96vw);padding:24px 28px}
+.collector-dialog header{padding-bottom:18px;border-bottom:1px solid #e8edf2}
+.collector-dialog header h2{font-size:18px;color:#25364b}
+.collector-steps{display:flex;gap:0;margin:18px 0 22px;padding:0;border-bottom:1px solid #e8edf2}
+.collector-dialog .collector-steps button{display:flex;align-items:center;gap:8px;flex:1;justify-content:center;padding:10px 8px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#78879a;white-space:nowrap}
+.collector-steps button span{display:grid;place-items:center;width:23px;height:23px;border:1px solid #d7e0e9;border-radius:50%;font-size:12px}
+.collector-dialog .collector-steps button[aria-current=step]{color:#2872bb;border-bottom-color:#438bd2;font-weight:600}
+.collector-steps button[aria-current=step] span{background:#e7f2fd;border-color:#bbd9f6;color:#2872bb}
+.collector-image-import{background:#fff;border-color:#e2e8ef;border-radius:9px;padding:20px;margin:0}
+.collector-image-import img{max-height:420px;object-fit:contain;object-position:left}
+.collector-dialog .collector-upload{background:#3987d1;border-color:#3987d1;border-radius:6px}
+.collector-step-note{color:#718096;font-size:13px}
+.collector-review-heading{margin-top:0}
+.collector-review-grid{display:flex;align-items:flex-start;gap:18px;margin:12px 0 16px}
+.collector-reference{flex:0 0 250px;overflow:hidden;padding:12px;background:#f8fafc;border:1px solid #e2e8ef;border-radius:8px;font-size:13px;color:#56687a}
+.collector-reference img{display:block;max-width:100%;max-height:300px;margin-top:12px;object-fit:contain}
+.collector-config-table{flex:1;min-width:0;border:1px solid #e2e8ef;border-radius:8px}
+.collector-config-table th{padding:10px;text-align:left;font-size:12px;color:#718096;background:#f7f9fc}
+.collector-config-table td{padding:8px;border-top:1px solid #edf1f5}
+.collector-dialog input,.collector-dialog select,.collector-dialog textarea{border-color:#d7e0ea;border-radius:6px}
+.collector-match{margin:0;padding:0;border:0}
+.collector-match details,.collector-check details{margin-top:18px;padding:12px;border:1px solid #e3eaf1;border-radius:8px}
+.collector-preview{margin-top:16px;padding:12px;border:1px solid #e3eaf1;border-radius:8px;background:#f8fafc}
+.collector-preview nav{display:flex;gap:6px;margin-top:8px}
+.collector-dialog footer{margin-top:22px;bottom:-24px;padding:14px 0 0;gap:12px;color:#718096;font-size:13px}
+.collector-footer-actions{display:flex;gap:8px}
+.collector-dialog footer .collector-footer-actions button:last-child{background:#3987d1;border-color:#3987d1;color:#fff}
+@media(max-width:640px){.collector-dialog{padding:16px}.collector-steps{overflow-x:auto}.collector-dialog .collector-steps button{flex:0 0 auto}.collector-review-grid{flex-direction:column}.collector-reference{flex:auto;width:100%;box-sizing:border-box}.collector-config-table{width:100%}.collector-dialog footer{bottom:-16px}.collector-footer-actions{justify-content:flex-end}}
+
+/* In central configuration the reviewed four-step flow is a page, not a modal. */
+.sc-editor--central-wizard > :not(.collector-inline){display:none!important}
+.collector-inline > .collector-dialog{box-sizing:border-box;width:100%;max-height:none;overflow:visible;padding:0;background:transparent;box-shadow:none}
+.collector-inline .collector-dialog header{padding:0 0 12px;border:0}
+.collector-inline .collector-steps{margin:0 0 12px;background:transparent;border:0;border-bottom:1px solid #e3e7ed;border-radius:0;overflow:auto}
+.collector-inline .collector-dialog .collector-steps button{padding:8px 12px;border-bottom:2px solid transparent}
+.collector-inline .collector-dialog .collector-steps button[aria-current=step]{border-bottom-color:#438bd2}
+.collector-inline .collector-image-import,.collector-inline .collector-match,.collector-inline .collector-check{padding:12px 0;background:transparent;border:0;border-radius:0}
+.collector-inline .collector-dialog footer{position:static;margin-top:12px;padding:12px 0 0;border:0;background:transparent}
+.collector-inline .collector-dialog button,.collector-inline .collector-dialog select,.collector-inline .collector-dialog input:not([type=checkbox]):not([type=radio]):not([type=file]){min-height:32px;font-size:13px}
+.collector-inline .collector-dialog button{border-radius:6px}
+.collector-inline .collector-dialog :is(button,input,select,textarea,summary):focus-visible{outline:2px solid #4389c9;outline-offset:2px}
+
+/* Central screen configuration keeps the editor and its empty state compact. */
+.pc-app-shell[data-business=central] .sc-editor .sc-documentbar{padding:8px 0;border:0;border-radius:0;background:transparent}
+.pc-app-shell[data-business=central] .sc-editor .sc-collector-entry{gap:8px;padding:12px 0;border:0;border-radius:0;background:transparent}
+.pc-app-shell[data-business=central] .sc-editor .sc-collector-entry>div:first-child{gap:4px}
+.pc-app-shell[data-business=central] .sc-editor .sc-collector-entry>button:first-of-type{min-height:32px;padding:4px 12px;border-radius:6px}
+.pc-app-shell[data-business=central] .sc-editor .sc-editor-empty{align-items:flex-start;justify-content:flex-start;min-height:0;padding:12px 0;border:0;border-radius:0;background:transparent;text-align:left}
+.pc-app-shell[data-business=central] .sc-editor .sc-editor-empty .sc-empty-symbol{display:none}
+.pc-app-shell[data-business=central] .sc-editor .sc-editor-empty h2{margin:0;font-size:16px;font-weight:600}
+.pc-app-shell[data-business=central] .sc-editor .sc-editor-empty p{margin:8px 0 12px;color:#667085;font-size:13px;line-height:1.5}
+@media(max-width:850px){.pc-app-shell[data-business=central] .sc-editor .sc-document-picker,.pc-app-shell[data-business=central] .sc-editor .sc-document-actions{flex-wrap:wrap}}

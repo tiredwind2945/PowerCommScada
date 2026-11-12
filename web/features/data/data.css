@@ -319,3 +319,37 @@
 /* Compact the outer margin only while the forward point table is visible. */
 .pc-workspace-main:has(#ops-panel:not([hidden]) #ops-data-pane:not([hidden]) .pc-data-app--forward > .pc-data-summary){padding:20px 24px}
 @media(max-width:620px){.pc-workspace-main:has(#ops-panel:not([hidden]) #ops-data-pane:not([hidden]) .pc-data-app--forward > .pc-data-summary){padding:12px 14px}}
+
+/* Central overview reports its scope explicitly: only the viewport is live subscribed. */
+.pc-data-overview{padding:16px 18px 0;border-bottom:1px solid var(--data-border)}
+.pc-data-app .pc-data-overview h2{margin:0;font-size:16px;letter-spacing:0}
+.pc-data-app .pc-data-overview h2 button{padding:0;border:0;background:transparent;color:#253140;font:inherit;font-weight:700}
+.pc-data-overview-cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:14px 0 16px}
+.pc-data-overview-cards[hidden]{display:none}
+.pc-data-overview-cards>div{display:flex;flex-direction:column;gap:5px;padding:2px 16px;border-right:1px solid var(--data-border);min-width:0}
+.pc-data-overview-cards>div:first-child{padding-left:0}.pc-data-overview-cards>div:last-child{border-right:0}
+.pc-data-overview-cards span,.pc-data-overview-cards small{font-size:12px;color:var(--data-muted)}
+.pc-data-overview-cards strong{font-size:22px;line-height:1.3;color:#243247;font-variant-numeric:tabular-nums}
+@media(max-width:1100px){.pc-data-overview-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 0}.pc-data-overview-cards>div:nth-child(4){padding-left:0}.pc-data-overview-cards>div:nth-child(3){border-right:0}}
+@media(max-width:650px){.pc-data-overview-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pc-data-overview-cards>div:nth-child(odd){padding-left:0}.pc-data-overview-cards>div:nth-child(even){border-right:0}.pc-data-overview-cards>div:nth-child(3){border-right:1px solid var(--data-border)}}
+
+/* 集控历史查询复用同一查询组件，在页面内选择条件并查看结果。 */
+.pc-app-shell[data-business='central'] .pc-data-app .pc-data-history--inline {position:static;z-index:auto;top:auto;right:auto;width:auto;height:auto;overflow:visible;margin:0;padding:18px;border:0;border-radius:0;background:#fff;box-shadow:none}
+.pc-app-shell[data-business='central'] .pc-data-history--inline>header h3 {font-size:16px;margin:0}
+.pc-app-shell[data-business='central'] .pc-data-history--inline .pc-history-subtitle {margin:8px 0 16px}
+.pc-app-shell[data-business='central'] .pc-central-history-prompt {padding:18px 24px 0}
+.pc-app-shell[data-business='central'] .pc-central-history-prompt h2 {margin:0;font-size:16px;letter-spacing:0}
+.pc-app-shell[data-business='central'] .pc-central-history-prompt p {margin:5px 0 0;font-size:12px;color:#788597}
+.pc-app-shell[data-business='central'] .pc-data-app .pc-data-history--inline .pc-data-history-table {max-height:none}
+@media(max-width:620px){.pc-app-shell[data-business='central'] .pc-data-app .pc-data-history--inline {padding:14px}.pc-app-shell[data-business='central'] .pc-central-history-prompt {padding:14px 16px 0}}
+
+/* The central empty state uses the prototype's compact card and preserves real errors. */
+.pc-data-app .pc-central-realtime-empty{padding:28px;background:#fff;color:#253140}
+.pc-data-app .pc-central-realtime-empty h2{margin:0 0 10px;font-size:16px;line-height:1.4;letter-spacing:0}
+.pc-data-app .pc-central-realtime-empty p{max-width:660px;margin:0 0 20px;color:#667085;line-height:1.7;font-size:14px}
+.pc-data-app .pc-central-realtime-empty button{min-height:36px;padding:0 13px;border-color:#1769b1;border-radius:8px;background:#1769b1;color:#fff;font-size:14px}
+.pc-data-app .pc-central-realtime-empty button:hover{background:#125a99;border-color:#125a99;color:#fff}
+.pc-data-app .pc-central-realtime-error p{color:#b42318}
+.pc-data-app .pc-central-realtime-error-actions{display:flex;gap:10px;flex-wrap:wrap}
+.pc-app-shell[data-business='central'] .pc-central-history-empty {display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:14px;padding:36px 16px;border:1px dashed #dbe3eb;border-radius:10px;color:#8794a3;text-align:center}
+.pc-app-shell[data-business='central'] .pc-central-history-empty strong {color:#526174;font-size:14px}

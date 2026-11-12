@@ -66,8 +66,8 @@ void TestSession::issuesOpaqueUniqueTokensAndStoresOnlyDigest()
     QCOMPARE(SessionTokenService::hashToken(first->rawToken),
              std::optional<QByteArray>(first->record.tokenHash));
     QVERIFY(!first->record.sessionId.contains(first->rawToken));
-    QCOMPARE(first->record.idleExpiresAtUtc, kNow.addSecs(30 * 60));
-    QCOMPARE(first->record.absoluteExpiresAtUtc, kNow.addSecs(8 * 60 * 60));
+    QCOMPARE(first->record.idleExpiresAtUtc, first->record.absoluteExpiresAtUtc);
+    QCOMPARE(first->record.absoluteExpiresAtUtc.date(), QDate(9999, 12, 31));
     QCOMPARE(first->record.authzVersionAtIssue, quint64{7});
 }
 
@@ -106,11 +106,14 @@ void TestSession::evaluatesRevocationExpiryAndAuthorizationVersion()
              SessionState::UserDisabled);
 
     currentUser = user();
-    QCOMPARE(service.evaluate(issued.record, currentUser,
-                              issued.record.idleExpiresAtUtc),
+    QCOMPARE(service.evaluate(issued.record, currentUser, kNow.addYears(10)),
+             SessionState::Active);
+    SessionRecord oldSession = issued.record;
+    oldSession.idleExpiresAtUtc = kNow.addSecs(30 * 60);
+    oldSession.absoluteExpiresAtUtc = kNow.addSecs(8 * 60 * 60);
+    QCOMPARE(service.evaluate(oldSession, currentUser, oldSession.idleExpiresAtUtc),
              SessionState::IdleExpired);
-    QCOMPARE(service.evaluate(issued.record, currentUser,
-                              issued.record.absoluteExpiresAtUtc),
+    QCOMPARE(service.evaluate(oldSession, currentUser, oldSession.absoluteExpiresAtUtc),
              SessionState::AbsoluteExpired);
 
     SessionRecord revoked = issued.record;
@@ -124,13 +127,14 @@ void TestSession::capsIdleRenewalAtAbsoluteExpiry()
 {
     const SessionTokenService service;
     const SessionRecord session = issueSession().record;
-    QCOMPARE(service.nextIdleExpiry(session, kNow.addSecs(20 * 60)),
-             kNow.addSecs(50 * 60));
-    QCOMPARE(service.nextIdleExpiry(session,
-                                    session.absoluteExpiresAtUtc.addSecs(-10 * 60)),
+    QCOMPARE(service.nextIdleExpiry(session, kNow.addYears(10)),
              session.absoluteExpiresAtUtc);
-    QVERIFY(!service.nextIdleExpiry(session,
-                                    session.absoluteExpiresAtUtc).isValid());
+    SessionRecord oldSession = session;
+    oldSession.idleExpiresAtUtc = kNow.addSecs(30 * 60);
+    oldSession.absoluteExpiresAtUtc = kNow.addSecs(8 * 60 * 60);
+    QCOMPARE(service.nextIdleExpiry(oldSession, kNow.addSecs(20 * 60)),
+             session.absoluteExpiresAtUtc);
+    QVERIFY(!service.nextIdleExpiry(oldSession, oldSession.idleExpiresAtUtc).isValid());
     QVERIFY(!service.nextIdleExpiry(session,
                                     session.lastActivityAtUtc.addSecs(-1)).isValid());
 }

@@ -190,7 +190,7 @@ async function serve(host) {
     assert.equal(await page.locator('#engineering-nav-publication').isDisabled(),true);
     assert.equal(await page.locator('#engineering-nav-equipment').isDisabled(),true);
     assert.equal(await page.locator('#engineering-nav-setup').isDisabled(),true);
-    await page.locator('.pc-app-navigation a[href="/ops"]').click();
+    await page.locator('#ops-tab-realtime').click();
     assert.equal(new URL(page.url()).pathname,'/engineering','unsaved edits block switching workspace');
     assert.equal(await centralEditor.getByLabel('目标名称',{exact:true}).inputValue(),'切换模块仍应保留的目标名称');
     await page.locator('#engineering-nav-acquisition').evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));

@@ -1,6 +1,6 @@
 import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, User, LockKey} from '@phosphor-icons/react';
+import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, List, User, LockKey} from '@phosphor-icons/react';
 import {createContextRevalidator, createHostClient, createRequestScope, minimumPasswordCharacters} from './host-client.mjs';
 import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
 import {businessNames, businessModules, businessForLogin, quickSetupWorkspace} from './business-context.mjs';
@@ -9,6 +9,8 @@ import {WorkspaceNavigation} from './WorkspaceNavigation.jsx';
 import './app-shell.css';
 import '../features/common/workspace-ui.css';
 import './management-theme.css';
+import './central-theme.css';
+import './central-navigation.css';
 
 
 function EntryMark() {
@@ -176,6 +178,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [authorityPaused,setAuthorityPaused]=useState(false);
   const [publicationAuthorityRecheck,setPublicationAuthorityRecheck]=useState(false);
   const [workspaceNavigationLocked,setWorkspaceNavigationLock]=useState(false);
+  const [centralMenuOpen,setCentralMenuOpen]=useState(false);
+  const centralMenuToggle = useRef(null);
   const revalidator = useRef(null);
   const guards = useRef(new Set()), router = useRef(null);
   const canNavigate = useCallback((to, retry) => [...guards.current].every(guard => guard(to, retry) !== false), []);
@@ -365,7 +369,13 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const rawNavigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath})) || [];
   const maintenanceEntries = rawNavigation.filter(item => ['/engineering','/diagnostics'].includes(item.path));
   const maintenanceEntry = maintenanceEntries.find(item => item.path === '/engineering') || maintenanceEntries[0];
-  const navigation = rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : []);
+  const centralNavigation = selectedBusiness === 'central';
+  const diagnosticsEntry = maintenanceEntries.find(item => item.path === '/diagnostics');
+  const navigation = centralNavigation
+    ? rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(diagnosticsEntry && ['pointDiagnostics','identity'].some(module => workspaceContext?.modules.includes(module)) ? [
+      {...diagnosticsEntry, id:'centralDiagnostics', label:'日志与诊断', group:'maintenance', active:path === '/diagnostics'}
+    ] : [])
+    : rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : []);
   const inMaintenance = ['/engineering','/diagnostics'].includes(path);
   const maintenanceTabs = [
     ...(maintenanceEntries.some(item=>item.path==='/engineering') ? [['engineering','工程配置','/engineering']] : []),
@@ -375,9 +385,11 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const currentWorkspace = state.context?.workspaces.find(item => item.id === route.workspace);
   const contentVisible = route.page === 'workspace';
   const title = registry.productName || 'PowerComm';
-  return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind}>
-    <header className="pc-brand-bar"><a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); navigate('/workspaces');}}><span className="pc-brand-mark" aria-hidden="true">P</span><strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
-      {state.session && <div id="header-session" className="pc-session-tools">{registry.hostKind === 'scada' && selectedBusiness && <span className="pc-business-fixed">{businessNames[selectedBusiness]}</span>}{registry.authKind === 'sessionCookie' && <button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码"><span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>}
+  const closeCentralMenu = () => {if(centralMenuOpen){setCentralMenuOpen(false);centralMenuToggle.current?.focus();}};
+  return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind} data-business={selectedBusiness || undefined}>
+    <header className="pc-brand-bar">{centralNavigation && state.session && contentVisible && <button ref={centralMenuToggle} type="button" className="pc-central-menu-toggle" aria-label={centralMenuOpen?'关闭导航':'打开导航'} aria-expanded={centralMenuOpen} aria-controls="workspace-navigation" onClick={()=>setCentralMenuOpen(open=>!open)}><List size={22} aria-hidden="true"/></button>}<a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); navigate('/workspaces');}}>{selectedBusiness === 'central' ? <img className="pc-brand-mark pc-central-brand-mark" src="/assets/home/central-brand-mark.png" alt=""/> : <span className="pc-brand-mark" aria-hidden="true">P</span>}<strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
+      {centralNavigation && state.session && contentVisible && <div id="central-project-header-slot"/>}
+      {state.session && <div id="header-session" className="pc-session-tools">{registry.hostKind === 'scada' && selectedBusiness && <span className="pc-business-fixed">{businessNames[selectedBusiness]}</span>}{registry.authKind === 'sessionCookie' && <button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码">{centralNavigation && <User size={20} aria-hidden="true"/>}<span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>}
         <button id="logout-button" onClick={logout}>退出登录</button></div>}
     </header>
     {state.phase === 'loading' && <main className="pc-bootstrap-state" role="status">正在连接服务…</main>}
@@ -388,10 +400,10 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       {route.page === 'workspaces' && <WorkspaceSelector workspaces={state.context?.workspaces || []} modules={workspaceContext?.modules || []} business={selectedBusiness} onSelect={item => navigate(item.entryPath)}/>}
       {route.page === 'password' && <main><PasswordForm session={state.session} busy={state.busy} message={state.message} onSubmit={password} onBack={() => navigate('/workspaces')}/></main>}
       {state.session && state.context && (lastWorkspace || route.workspace) && <div className="pc-workspace-layout" hidden={!contentVisible}>
-        <WorkspaceNavigation items={navigation || []} modules={workspaceContext.modules} path={inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness}>
+        <WorkspaceNavigation id="workspace-navigation" items={navigation || []} modules={workspaceContext.modules} path={centralNavigation ? path : inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness} mobileOpen={centralMenuOpen} onMobileNavigate={closeCentralMenu} centralCanOpenUsers={maintenanceEntries.some(item=>item.path==='/engineering') && workspaceContext.modules.includes('configuration') && workspaceContext.modules.includes('identity')}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

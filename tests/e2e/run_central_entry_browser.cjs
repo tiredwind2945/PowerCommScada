@@ -74,26 +74,76 @@ const server = http.createServer((req, res) => {
       if (await page.locator('#workspace-list').isVisible()) await page.locator('#workspace-list a[href="/ops"]').click();
       const nav = page.locator('#central-runtime-navigation');
       await nav.waitFor({state:'visible'});
-      if (new URL(page.url()).pathname !== '/ops') await page.locator('.pc-app-navigation a[href="/ops"]').click();
+      if (new URL(page.url()).pathname !== '/ops') await page.locator('#ops-tab-realtime').click();
       await page.waitForURL(url=>url.pathname==='/ops');
       const full = modules.includes('screens');
-      const expected = full ? ['screen','realtime','history','alarms','control','equipment','reports'] : ['realtime','equipment','reports'];
-      assert.deepEqual(await nav.locator('button:visible').evaluateAll(nodes=>nodes.map(node=>node.id.replace('ops-tab-',''))), expected);
-      assert.equal(await page.locator('#ops-panel .ops-tabs').count(), 0);
-      assert.equal(await page.locator(`#ops-tab-${full?'screen':'realtime'}`).getAttribute('aria-selected'), 'true');
-      for (const view of expected) {
-        await page.locator(`#ops-tab-${view}`).click();
-        assert.equal(await page.locator(`#ops-tab-${view}`).getAttribute('aria-selected'), 'true');
-        assert.equal(await nav.locator('[aria-selected="true"]').count(), 1);
+      const expected = full ? ['realtime','screen','history','reports','alarms','control','equipment'] : ['realtime','reports','equipment'];
+      assert.deepEqual(await nav.locator('button:visible').evaluateAll(nodes=>nodes.map(node=>node.id.replace('ops-tab-',''))), expected.filter(view=>!['control','equipment'].includes(view)));
+      await page.locator('#central-extra-navigation .central-more-runtime > summary').click();
+      assert.deepEqual(await page.locator('#central-runtime-navigation button:visible, #central-extra-navigation .central-more-runtime button:visible').evaluateAll(nodes=>nodes.map(node=>node.id.replace('ops-tab-',''))), expected);
+      for (const view of Object.keys({realtime:1,screen:1,history:1,reports:1,alarms:1,control:1,equipment:1}).filter(view => !expected.includes(view))) {
+        assert.equal(await page.locator(`#ops-tab-${view}`).isVisible(), false, `${view} without capability must remain hidden`);
+        assert.equal(await page.locator(`#ops-tab-${view}`).evaluate(node => node.getClientRects().length), 0);
+        assert.equal(await page.locator(`#ops-tab-${view}`).evaluate(node => {node.focus();return document.activeElement===node;}), false, `${view} without capability must not receive keyboard focus`);
       }
-      // The parent returns to the default available view after visiting another.
-      await page.locator('.pc-app-navigation a[href="/ops"]').click();
-      assert.equal(await page.locator(`#ops-tab-${full?'screen':'realtime'}`).getAttribute('aria-selected'), 'true');
-      await page.setViewportSize({width:390,height:844});
+      assert.equal(await page.locator('#ops-panel .ops-tabs').count(), 0);
+      assert.equal(await page.locator('#ops-tab-realtime').getAttribute('aria-selected'), 'true');
       for (const view of expected) {
         await page.locator(`#ops-tab-${view}`).click();
         assert.equal(await page.locator(`#ops-tab-${view}`).getAttribute('aria-selected'), 'true');
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${view} must fit 390px viewport`);
+        assert.equal(await page.locator('.pc-app-navigation [aria-selected="true"]').count(), 1);
+      }
+      // Keyboard movement follows the visible central order.
+      await page.locator('#ops-tab-realtime').focus();
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.locator(`#ops-tab-${expected[1]}`).getAttribute('aria-selected'), 'true');
+      await page.keyboard.press('End');
+      assert.equal(await page.locator(`#ops-tab-${expected.at(-1)}`).getAttribute('aria-selected'), 'true');
+      await page.keyboard.press('Home');
+      assert.equal(await page.locator('#ops-tab-realtime').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('.pc-navigation-group[aria-label="运行中心"]').count(), 1);
+      assert.equal(await page.locator('.pc-app-navigation a[href="/ops"]').count(), 0);
+      if (full) {
+        assert.equal(await page.locator('.pc-app-navigation').getByText('配置与维护', {exact:true}).count(), 0);
+        assert.equal(await page.locator('.pc-maintenance-tabs').count(), 0);
+        assert.equal(await page.locator('#scada-engineering-navigation-slot .engineering-sidebar').isVisible(), true);
+        await page.locator('#engineering-nav-setup').click();
+        await page.waitForURL(url=>url.pathname==='/engineering');
+        assert.equal(await page.locator('#engineering-nav-setup').getAttribute('aria-current'), 'page');
+        await page.getByRole('link',{name:'日志与诊断'}).click();
+        await page.waitForURL(url=>url.pathname==='/diagnostics');
+        assert.equal(await page.getByRole('link',{name:'日志与诊断'}).getAttribute('aria-current'), 'page');
+        assert.equal(await page.getByRole('tab',{name:'点位诊断'}).isVisible(), true);
+        await page.getByRole('tab',{name:'操作与事件'}).click();
+        assert.equal(await page.getByRole('tab',{name:'操作与事件'}).getAttribute('aria-selected'), 'true');
+        await page.locator('#ops-tab-realtime').click();
+        await page.waitForURL(url=>url.pathname==='/ops');
+        await page.locator('#engineering-nav-users').click();
+        await page.waitForURL(url=>url.pathname==='/engineering');
+        assert.equal(await page.locator('#engineering-nav-users').getAttribute('aria-current'), 'page');
+        await page.locator('#ops-tab-realtime').click();
+        await page.waitForURL(url=>url.pathname==='/ops');
+        await page.locator('#engineering-nav-screens').click();
+        await page.waitForURL(url=>url.pathname==='/engineering');
+        assert.equal(await page.locator('#engineering-nav-screens').getAttribute('aria-current'), 'page');
+        await page.locator('#ops-tab-realtime').click();
+        await page.waitForURL(url=>url.pathname==='/ops');
+      }
+      await page.setViewportSize({width:390,height:844});
+      await page.getByRole('button',{name:'打开导航'}).click();
+      await page.locator('#ops-tab-realtime').focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('button',{name:'打开导航'}).getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.getByRole('button',{name:'打开导航'}).evaluate(node=>document.activeElement===node), true);
+      for (const view of expected) {
+        assert.equal(await page.locator('#workspace-navigation').isVisible(), false);
+        await page.getByRole('button',{name:'打开导航'}).click();
+        assert.equal(await page.locator('#workspace-navigation').isVisible(), true);
+        await page.locator(`#ops-tab-${view}`).click();
+        assert.equal(await page.locator(`#ops-tab-${view}`).getAttribute('aria-selected'), 'true');
+        assert.equal(await page.getByRole('button',{name:'打开导航'}).getAttribute('aria-expanded'), 'false');
+        const overflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth, viewport:window.innerWidth, elements:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>window.innerWidth+1 && !e.closest('#central-runtime-navigation, .engineering-navigation')).slice(-20).map(e=>`${e.tagName}.${e.className}:${Math.round(e.getBoundingClientRect().right)}`)}));
+        assert.ok(overflow.width <= overflow.viewport, `${view} must fit 390px viewport: ${JSON.stringify(overflow)}`);
       }
       assert.deepEqual(errors, []);
       await page.close();

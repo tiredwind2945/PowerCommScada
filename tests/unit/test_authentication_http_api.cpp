@@ -129,9 +129,8 @@ public:
                     std::nullopt};
         }
         m_state->issued.record.lastActivityAtUtc = request.nowUtc;
-        m_state->issued.record.idleExpiresAtUtc = std::min(
-            request.nowUtc.addSecs(30 * 60),
-            m_state->issued.record.absoluteExpiresAtUtc);
+        m_state->issued.record.idleExpiresAtUtc = identity::SessionTokenService::noTimeoutMarker();
+        m_state->issued.record.absoluteExpiresAtUtc = identity::SessionTokenService::noTimeoutMarker();
         ++m_state->issued.record.rowVersion;
         identity::CurrentSessionSuccess success;
         success.session = m_state->issued.record;
@@ -1281,7 +1280,7 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
     QVERIFY(setCookies[0].contains("SameSite=Strict"));
     QVERIFY(setCookies[0].contains("HttpOnly"));
     QVERIFY(setCookies[0].contains("; Path=/api;"));
-    QVERIFY(!setCookies[0].contains("Max-Age=0"));
+    QVERIFY(setCookies[0].contains("Max-Age=34560000"));
     QVERIFY(setCookies[1].contains("; Path=/api/v1;"));
     QVERIFY(setCookies[1].contains("Max-Age=0"));
 
@@ -1294,6 +1293,7 @@ void TestAuthenticationHttpApi::completesCookieSessionAndCsrfProtectedLogout()
                             + '=' + sessionToken));
     const auto currentResponse = waitFor(api.currentSession(current));
     QCOMPARE(currentResponse.status, 200);
+    QVERIFY(responseHeaders(currentResponse, QByteArrayLiteral("Set-Cookie"))[0].contains("Max-Age=34560000"));
     QCOMPARE(QJsonDocument::fromJson(currentResponse.body).object()
                  .value(QStringLiteral("authzVersion")).toString(),
              QStringLiteral("7"));

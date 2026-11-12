@@ -120,7 +120,9 @@ void addAuthenticatedSessionCookie(transport::HttpResponse *response, QByteArray
 {
     // Put the active cookie first for existing clients that extract the first
     // same-name header. Different Paths remain distinct browser-jar entries.
-    response->headers.push_back({QByteArrayLiteral("Set-Cookie"),setCookie(kSessionCookieName,rawToken,true)});
+    // Browsers cap persistent-cookie lifetime (typically 400 days); refresh it
+    // whenever the authenticated session is returned. Remove at release.
+    response->headers.push_back({QByteArrayLiteral("Set-Cookie"),setCookie(kSessionCookieName,rawToken,true) + QByteArrayLiteral("; Max-Age=34560000")});
     response->headers.push_back({QByteArrayLiteral("Set-Cookie"),legacyClearCookie()});
 }
 

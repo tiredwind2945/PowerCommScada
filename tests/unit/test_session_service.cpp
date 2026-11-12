@@ -131,6 +131,7 @@ public:
         }
         value->lastActivityAtUtc = activityUtc;
         value->idleExpiresAtUtc = idleExpiresAtUtc;
+        value->absoluteExpiresAtUtc = std::max(value->absoluteExpiresAtUtc, idleExpiresAtUtc);
         ++value->rowVersion;
         return persistence::DbResult<identity::SessionRecord>::success(*value);
     }
@@ -183,6 +184,7 @@ class TestSessionService : public QObject
 private slots:
     void returnsCurrentContextAndRenewsActivity();
     void invalidatesChangedOrInactiveSessions();
+    void promotesOnlyStillValidOldSessions();
     void retriesOneOptimisticActivityConflict();
     void logoutIsIdempotentWithoutLeakingExistence();
     void rejectsMalformedTokensBeforeRepositoryAccess();
@@ -224,6 +226,27 @@ void TestSessionService::invalidatesChangedOrInactiveSessions()
              identity::CurrentSessionOutcome::InvalidSession);
     QCOMPARE(staleSnapshot.diagnostic,
              identity::CurrentSessionDiagnostic::AuthorizationChanged);
+}
+
+void TestSessionService::promotesOnlyStillValidOldSessions()
+{
+    Fixture fixture;
+    fixture.sessions.value->idleExpiresAtUtc = kNow.addSecs(60);
+    fixture.sessions.value->absoluteExpiresAtUtc = kNow.addSecs(120);
+    auto promoted = fixture.service.currentSession({fixture.issued.rawToken, kNow, true});
+    QVERIFY(promoted.succeeded());
+    QCOMPARE(promoted.success->session.absoluteExpiresAtUtc,
+             identity::SessionTokenService::noTimeoutMarker());
+    QVERIFY(fixture.service.currentSession({fixture.issued.rawToken, kNow.addDays(365), true}).succeeded());
+    QVERIFY(fixture.service.logout({fixture.issued.rawToken, kNow.addDays(365).addSecs(1)}).outcome
+            == identity::LogoutOutcome::Success);
+    QVERIFY(!fixture.service.currentSession({fixture.issued.rawToken, kNow.addDays(365).addSecs(2), true}).succeeded());
+
+    Fixture expired;
+    expired.sessions.value->idleExpiresAtUtc = kNow.addSecs(-1);
+    expired.sessions.value->absoluteExpiresAtUtc = kNow.addSecs(120);
+    QVERIFY(!expired.service.currentSession({expired.issued.rawToken, kNow, true}).succeeded());
+    QCOMPARE(expired.sessions.activityCount, 0);
 }
 
 void TestSessionService::retriesOneOptimisticActivityConflict()

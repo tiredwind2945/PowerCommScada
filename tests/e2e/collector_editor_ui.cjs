@@ -28,35 +28,43 @@ const {chromium}=require('playwright');
    else {status=404;body={message:'isolated fixture: unavailable'};}
    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
   });
-  await page.goto((process.env.TEST_ORIGIN||'http://127.0.0.1:5190')+'/tests/collector-editor.html');
+  const central=process.env.COLLECTOR_BUSINESS==='central';
+  await page.goto((process.env.TEST_ORIGIN||'http://127.0.0.1:5190')+'/tests/collector-editor.html'+(central?'?business=central':''));
   await page.getByRole('button',{name:'导入图片生成',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'从图片生成接线图'});
+  const dialog=page.getByRole(central?'region':'dialog',{name:'从图片生成接线图'});
+  if(central){assert.equal(await page.locator('.collector-inline').isVisible(),true);assert.equal(await page.locator('.sc-documentbar').isVisible(),false);}
   if(process.env.COLLECTOR_REVIEW_IMAGE){
    await dialog.getByLabel('选择图片').setInputFiles(process.env.COLLECTOR_REVIEW_IMAGE);
    await dialog.getByRole('status').filter({hasText:'疑似'}).waitFor();
    console.log('Review photo:',await dialog.getByRole('status').filter({hasText:'疑似'}).innerText());
+   await dialog.getByRole('button',{name:'下一步：核对装置'}).click();
    assert.equal(await dialog.getByLabel('装置数量').inputValue(),'26');
    assert.equal(await dialog.locator('tbody tr').count(),26);
+   await dialog.getByRole('button',{name:'上一步'}).click();
   }
   await dialog.getByLabel('选择图片').setInputFiles('docs/verification/evidence/collector-2026-11-03/sample-1920.png');
   await dialog.getByRole('status').filter({hasText:'识别到 32 个疑似变压器符号'}).waitFor();
+  await dialog.getByRole('button',{name:'下一步：核对装置'}).click();
   assert.equal(await dialog.getByLabel('装置数量').inputValue(),'32');
   await dialog.getByLabel('装置数量').fill('3');
   assert.equal(await dialog.getByLabel('装置数量').inputValue(),'3');
   await dialog.getByLabel('站名',{exact:true}).fill('隔离制图测试站');
   await dialog.getByLabel('device-1 code').fill('A01');
+  await dialog.getByRole('button',{name:'下一步：关联采集点'}).click();
   await dialog.getByRole('button',{name:'自动关联已采集测量点'}).click();
   await dialog.getByRole('status').filter({hasText:'自动关联 1 个测量点'}).waitFor();
-  await dialog.getByText('查看已关联点位').click();
   assert.match(await dialog.innerText(),/measure-1 · node-1/);
+  await dialog.getByRole('button',{name:'上一步'}).click();
   await dialog.getByLabel('device-1 code').fill('A02');
-  assert.equal(await dialog.getByText('查看已关联点位').count(),0);
   await dialog.getByText('画面选项',{exact:true}).click();
   await dialog.getByLabel('新画面前缀',{exact:true}).fill('generated');
   await dialog.getByText('CSV设备清单与点位映射',{exact:true}).click();
   const csv=collectorCsvHeader+'\n'+Array.from({length:33},(_,i)=>`device-${i},D${String(i+1).padStart(2,'0')},同一长线路,F01,,dual,,,,,,`).join('\n');
   await dialog.getByLabel('设备与点位CSV').fill(csv);await dialog.getByRole('button',{name:'读取CSV预览'}).click();
   await dialog.getByLabel('用途').selectOption('sample');
+  await dialog.getByRole('button',{name:'下一步：关联采集点'}).click();
+  assert.equal(await dialog.getByText('查看已关联点位').count(),0);
+  await dialog.getByRole('button',{name:'下一步：预览与检查'}).click();
   await dialog.getByRole('status').filter({hasText:'33台设备 · 2张画面'}).waitFor();
   assert.match(await dialog.getByRole('status').filter({hasText:'33台设备'}).innerText(),/合并去重最多0\/288点/);
   await dialog.getByRole('button',{name:'保存整套草稿'}).click();await dialog.getByRole('alert').filter({hasText:'提交前引用检查拒绝'}).waitFor();assert.equal(scenes.size,0);

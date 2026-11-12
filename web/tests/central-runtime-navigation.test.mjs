@@ -36,14 +36,15 @@ test('central child navigation is not offered when runtime workspace is unavaila
 test('central runtime views follow granted modules and preserve navigation order', async () => {
   const {centralRuntimeViews} = await import('../features/project/central-runtime-navigation.mjs');
   const ids = modules => centralRuntimeViews(new Set(modules)).map(view => typeof view === 'string' ? view : view.id);
-  assert.deepEqual(ids(['screens','monitoring','history','alarms','control','equipment']), ['screen','realtime','history','alarms','control','equipment','reports']);
-  assert.deepEqual(ids(['monitoring','equipment']), ['realtime','equipment','reports']);
+  assert.deepEqual(ids(['screens','monitoring','history','alarms','control','equipment']), ['realtime','screen','history','reports','alarms','control','equipment']);
+  assert.deepEqual(ids(['monitoring','equipment']), ['realtime','reports','equipment']);
   assert.deepEqual(ids([]), []);
 });
 
 test('central runtime entry falls back when screens are unavailable', async () => {
   const {centralRuntimeDefault} = await import('../features/project/central-runtime-navigation.mjs');
-  assert.equal(centralRuntimeDefault(new Set(['screens','monitoring'])), 'screen');
+  assert.equal(centralRuntimeDefault(new Set(['screens','monitoring'])), 'realtime');
+  assert.equal(centralRuntimeDefault(new Set(['screens'])), 'screen');
   assert.equal(centralRuntimeDefault(new Set(['monitoring'])), 'realtime');
   assert.equal(centralRuntimeDefault(new Set(['history'])), 'history');
 });
@@ -56,4 +57,28 @@ test('each absent capability hides its corresponding central views', async () =>
   ]) assert.deepEqual(centralRuntimeViews(new Set([capability])), expected);
   assert.equal(centralRuntimeDefault(new Set()), null);
   assert.deepEqual(centralRuntimeViews(new Set(['configuration'])), []);
+});
+
+
+test('central runtime is a direct group, while other businesses keep their navigation', () => {
+  const central = render('central');
+  assert.match(central, /aria-label="运行中心"/);
+  assert.match(central, /<h2>运行中心<\/h2>/);
+  assert.doesNotMatch(central, /href="\/ops"/);
+  assert.match(render('auxiliary'), /href="\/ops"/);
+  assert.match(render('auxiliary'), /<h2>运行监控<\/h2>/);
+  assert.match(render('forward'), /href="\/ops"/);
+});
+
+test('locked central runtime does not permit bypassing the navigation guard', () => {
+  const markup = renderToStaticMarkup(React.createElement(WorkspaceNavigation,{items,modules:[],path:'/engineering',business:'central',locked:true,onNavigate(){}}));
+  assert.match(markup, /id="central-runtime-navigation" inert=""/);
+});
+
+test('central runtime group is used for ungrouped host navigation without changing workspace selector', () => {
+  const plainItems = [{id:'ops',label:'运行监控',path:'/ops'}];
+  const markup = renderToStaticMarkup(React.createElement(WorkspaceNavigation,{items:plainItems,modules:[],path:'/engineering',business:'central',onNavigate(){}}));
+  assert.match(markup, /<h2>运行中心<\/h2>/);
+  const selector = renderToStaticMarkup(React.createElement(WorkspaceNavigation,{id:'workspace-list',items:plainItems,modules:[],path:'/workspaces',business:'central',onNavigate(){}}));
+  assert.match(selector, /href="\/ops"/);
 });

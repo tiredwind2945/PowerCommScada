@@ -20,3 +20,14 @@
 
 .pc-policy-distribution [aria-label="整批策略固定预览"]>details{color:var(--text-primary,#172b4d);font-size:14px}
 .pc-policy-distribution table{width:100%;border-collapse:collapse}.pc-policy-distribution th,.pc-policy-distribution td{padding:10px;border-bottom:1px solid #dce4ee;text-align:left;vertical-align:top}
+
+/* Central equipment list follows the approved prototype; the existing editor stays available. */
+.pc-equipment-panel.pc-central-equipment{padding:0;background:transparent;border:0;border-radius:0}
+.pc-central-equipment>header{justify-content:flex-end;margin-bottom:12px}.pc-central-equipment>header>div:first-child{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.pc-central-equipment>p[role=status]:not(.pc-equipment-error){font-size:12px;color:#667085;margin:0 0 10px}.pc-central-equipment .pc-central-equipment-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px}.pc-central-equipment-toolbar label{width:min(300px,100%)}
+.pc-equipment-panel.pc-central-equipment .pc-central-equipment-toolbar input{height:32px;padding:0 10px;border:1px solid #d7dde5;border-radius:6px;font-size:13px}
+.pc-central-equipment-toolbar>div{display:flex;gap:8px;flex-wrap:wrap}.pc-central-equipment-toolbar button,.pc-central-equipment>header button{min-height:32px;padding:0 12px;border-color:#d6dde6;border-radius:6px;font-size:13px}
+.pc-central-equipment .pc-central-equipment-empty{padding:20px 12px;text-align:center;color:#667085}.pc-central-equipment .pc-central-equipment-state{color:#667085;font-size:13px}.pc-central-equipment .pc-central-equipment-state.pc-equipment-error{color:#b42318}
+.pc-central-equipment .pc-central-equipment-management{margin-top:16px;color:#356785;font-size:13px}.pc-central-equipment-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.pc-central-equipment [hidden]{display:none!important}
+@media(max-width:650px){.pc-central-equipment .pc-central-equipment-toolbar{align-items:stretch;flex-direction:column}.pc-central-equipment-toolbar label{width:100%}}
