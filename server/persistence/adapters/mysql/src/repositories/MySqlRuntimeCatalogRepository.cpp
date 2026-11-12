@@ -426,8 +426,13 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                 return Result::failure(failure(DbErrorCode::CapacityExceeded, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_TOO_LARGE")));
             if (!pointQuery.value(8).isNull()) {
                 project::SinglePointStateSemantics semantics;
-                if (item.point.valueKind != u"single_point"
-                    || !project::decodeSinglePointStateSemantics(pointQuery.value(8).toString().toUtf8(), &semantics))
+                if (!project::decodeSinglePointStateSemantics(pointQuery.value(8).toString().toUtf8(), &semantics))
+                    return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_INVALID")));
+                const bool explicitValues=!semantics.openValue.isEmpty()||!semantics.closedValue.isEmpty();
+                if((item.point.valueKind==u"single_point"&&explicitValues)
+                   || (item.point.valueKind==u"double_point"&&(!explicitValues||!((semantics.openValue=="off"&&semantics.closedValue=="on")||(semantics.openValue=="on"&&semantics.closedValue=="off"))))
+                   || (item.point.valueKind==u"enumeration"&&!explicitValues)
+                   || (item.point.valueKind!=u"single_point"&&item.point.valueKind!=u"double_point"&&item.point.valueKind!=u"enumeration"))
                     return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_STATE_SEMANTICS_INVALID")));
                 item.point.stateSemantics = semantics;
             }

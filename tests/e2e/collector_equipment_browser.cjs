@@ -21,7 +21,7 @@ async function scenario(browser,loseResponse){
    if(loseResponse){loseResponse=false;await route.abort('failed');return;}
    body=receipt;
   }else if(url.pathname==='/api/v1/equipment/operations')body=receipt;
-  else if(url.pathname==='/api/v1/screens/points')body={...common(),points:url.searchParams.get('search')==='B11'?[{pointId:'p-voltage',name:'测试站 B11 电压',unit:'kV',nodes:['node-1']}]:[],nextAfterPointId:null};
+  else if(url.pathname==='/api/v1/screens/points')body={...common(),points:url.searchParams.get('search')==='B11'?[{pointId:'p-voltage',name:'测试站 B11 电压',unit:'kV',type:'analog',nodes:['node-1']}]:[],nextAfterPointId:null};
   else if(url.pathname==='/api/v1/draft-points/list')body={...common(),schemaVersion:'1',points:url.searchParams.get('text')==='B11'?[{pointId:'p-voltage',name:'测试站 B11 电压',type:'analog',unit:'kV',rowVersion:'1',iec104Inputs:[],historyPolicy:null}]:[],nextAfterPointId:null};
   else if(url.pathname==='/api/v1/screens/batch'&&req.method()==='POST'){
    const input=req.postDataJSON();assert.equal(input.expectedRevisionRowVersion,String(revision));assert.equal(input.screens.length,1);
@@ -42,6 +42,8 @@ async function scenario(browser,loseResponse){
   await dialog.getByLabel('device-1 code').fill('B11');
   await dialog.locator('tbody tr').nth(1).locator('input').first().fill('B16');
   await dialog.getByRole('button',{name:'下一步：关联采集点'}).click();
+  await dialog.getByRole('button',{name:'自动关联已采集测量点'}).click();
+  await dialog.getByRole('status').filter({hasText:'自动关联 1 个'}).waitFor();
   await dialog.getByRole('button',{name:'下一步：预览与检查'}).click();
  }
  await fill();

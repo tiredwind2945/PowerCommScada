@@ -51,6 +51,15 @@ test('unknown and native contradictory contact captions never claim normal posit
   assert.doesNotMatch(middle, />合闸<\/text>/);
 });
 
+test('collector switch without centralized semantics stays unknown for live values',()=>{
+  const e={...createElement('breaker'),binding:binding(),bindingSlot:{key:'switch',label:'高压刀闸',property:'state',unit:'',decimals:0}};
+  for(const value of [{kind:'singlePoint',value:true},{kind:'singlePoint',value:false},{kind:'doublePoint',value:'on'}]) {
+    const output=render(e,live(value));
+    assert.match(output,/data-switch-state="unknown"/);
+    assert.match(output,/>位置未知<\/text>/);
+  }
+});
+
 test('SceneSvg forwards all independent readings to the production equipment renderer', () => {
   const e = {...createElement('scWithdrawableBreaker'), binding: binding(), statusBindings: {
     racking: binding('racking', [{value: 'test-position', color: '#1768e8', label: '试验位置', meaning: 'test'}]),

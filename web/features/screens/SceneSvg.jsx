@@ -49,7 +49,8 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     ? discreteMeaning(e.binding, compact ? undefined : reading) : null;
   const mappedContact = ['open', 'closed'].includes(configuredContact) ? configuredContact
     : configuredContact === 'earthed' && ['earthingSwitch', 'drawiconEarthSwitch', 'isoEarthingSwitch'].includes(e.kind) ? 'closed' : 'unknown';
-  const contactState = compact && isometricSymbolMap.has(e.kind) ? 'static' : stationSymbol?.contact ? stationContactState(e, compact ? undefined : reading)
+  const contactState = ['breaker','disconnector'].includes(e.kind) && e.bindingSlot && e.binding?.property === 'state' && e.binding.states?.length === 0
+    ? 'unknown' : compact && isometricSymbolMap.has(e.kind) ? 'static' : stationSymbol?.contact ? stationContactState(e, compact ? undefined : reading)
     : configuredContact ? mappedContact : !e.binding ? (e.bindingSlot ? 'unknown' : 'static') : e.binding.property !== 'state' || state?.status !== 'current' || !contactSourceSupported ? 'unknown'
     : ['true', 'on', '1', 'closed'].includes(contactKey) ? 'closed'
       : ['false', 'off', '0', 'open'].includes(contactKey) ? 'open' : 'unknown';
@@ -240,7 +241,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
     default:
       graphic = null;
   }
-  const title = `${e.text || labels[e.kind]}${symbol ? ' · 自绘电气图元 v1' : ''}${e.binding ? ` · ${e.binding.pointId}（${e.binding.nodeId}）` : ' · 静态图元'}${switchKind && contactState === 'unknown' ? ' · 开合未知' : ''}${state
+  const title = `${e.text || labels[e.kind]}${symbol ? ' · 自绘电气图元 v1' : ''}${e.binding ? ` · ${e.binding.pointId}（${e.binding.nodeId}）` : e.bindingSlot ? ' · 未关联采集点' : ' · 静态图元'}${switchKind && contactState === 'unknown' ? ' · 开合未知' : ''}${state
     ? ` · ${statusLabel(state.status)} · ${qualityLabel(state.quality)}\n源时间：${formatPointTime(state.sourceTime)}\n接收时间：${formatPointTime(state.receivedTime)}` : ''}`;
   return <g transform={`translate(${e.x} ${e.y}) rotate(${e.rotation} ${w / 2} ${h / 2})`}
     data-switch-state={switchKind ? contactState : undefined}>

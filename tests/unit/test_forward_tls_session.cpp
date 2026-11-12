@@ -451,12 +451,88 @@ private slots:
     void monoAnchorWaitsForExactDurablePrefix();
     void rawDurableAckPreservesPublicationReplyChannel_data();
     void rawDurableAckPreservesPublicationReplyChannel();
+    void publicationQuiesceBeforeMissingSnapshot_data();
+    void publicationQuiesceBeforeMissingSnapshot();
     void validatedObservationGroupsKeepExactBudgets();
     void rejectsWrongClaimAndUnknownCertificate();
 
 private:
     QTemporaryDir m_directory;
 };
+
+void TestForwardTlsSession::publicationQuiesceBeforeMissingSnapshot_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("exact-ack-allows-only-original-task") << 0;
+    QTest::newRow("forged-ack-closes-session") << 1;
+    QTest::newRow("old-point-after-ack-closes-session") << 2;
+}
+
+void TestForwardTlsSession::publicationQuiesceBeforeMissingSnapshot()
+{
+    QFETCH(int, mode);
+    const auto certificate = cert(m_directory.path(), "client");
+    const auto fingerprint = QCryptographicHash::hash(certificate.toDer(), QCryptographicHash::Sha256).toHex();
+    const QSet<QString> optional{"publicationQuiesceV1", "recoveryObservationTransportV2",
+        "recoveryObservationsV1", "recoveryObservationsV2", "recoveryObservationBoundariesV1",
+        "alarmRecoveryAnchorV1", "channelStateV1"};
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0, configuration(m_directory.path(), "localhost", {certificate})));
+    QPointer<ForwardTlsSession> session;
+    QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](auto *connection) {
+        session = new ForwardTlsSession(connection, [fingerprint, optional](QByteArrayView actual) -> std::optional<TrustedForwardPeer> {
+            if (actual != fingerprint) return std::nullopt;
+            auto peer = trustedPeer(); peer.supportedOptionalCapabilities = optional;
+            peer.trustedConfigRevisions["project-a"] = "revision-3";
+            return peer;
+        }, 7, &server);
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto greeting = QJsonDocument::fromJson(hello()).object();
+    auto caps = greeting["capabilities"].toArray();
+    caps.append("capabilityNegotiationV1"); caps.append("configReplace");
+    for (const auto &cap : optional) caps.append(cap);
+    greeting["capabilities"] = caps;
+    auto kinds = greeting["supportedValueKinds"].toArray(); kinds.append("singlePoint"); greeting["supportedValueKinds"] = kinds;
+    const auto wire = frame(QJsonDocument(greeting).toJson(QJsonDocument::Compact));
+    QCOMPARE(client.write(wire), wire.size());
+    QTRY_VERIFY(session && session->welcome());
+    QByteArray buffer;
+    QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &buffer)).object()["messageType"], QJsonValue("ForwardWelcome"));
+    QVERIFY(session->publicationRecoveryPending(u"project-a"));
+    QVERIFY(session->canQuiescePublication());
+    QSignalSpy stopped(session, &ForwardTlsSession::publicationQuiesced);
+    QVERIFY(session->requestPublicationQuiesce(u"project-a", u"publication-1"));
+    auto request = QJsonDocument::fromJson(takeFrame(&client, &buffer)).object();
+    // A channel probe may already have been queued before quiescing.
+    if (request["messageType"] == QJsonValue("ChannelStateRequest"))
+        request = QJsonDocument::fromJson(takeFrame(&client, &buffer)).object();
+    QCOMPARE(request["messageType"], QJsonValue("PublicationQuiesce"));
+    auto ack = request; ack["messageType"] = "PublicationQuiesceAck";
+    if (mode == 1) ack["publicationId"] = "different";
+    const auto ackWire = frame(QJsonDocument(ack).toJson(QJsonDocument::Compact));
+    QCOMPARE(client.write(ackWire), ackWire.size());
+    if (mode == 1) { QTRY_VERIFY(!session || !session->welcome()); QCOMPARE(stopped.size(), 0); return; }
+    QTRY_COMPARE(stopped.size(), 1);
+    QVERIFY(session->publicationQuiescedFor(u"project-a", u"publication-1"));
+    QVERIFY(!session->publicationQuiescedFor(u"project-a", u"other"));
+    if (mode == 2) {
+        const auto late = frame(QByteArrayLiteral("{\"messageType\":\"BeginPointSnapshot\"}"));
+        QCOMPARE(client.write(late), late.size()); QTRY_VERIFY(!session || !session->welcome()); return;
+    }
+    PrepareForwardConfig prepare;
+    prepare.context = {"project-a", "node-1", "instance-1", 7, "publication-1", "revision-4",
+        QCryptographicHash::hash(QByteArrayLiteral("{}"), QCryptographicHash::Sha256).toHex()};
+    prepare.expectedActualRevision = "revision-3"; prepare.initiatedBy = "user-1";
+    prepare.projectModelJson = QByteArrayLiteral("{}");
+    auto other = prepare; other.context.publicationId = "other";
+    QVERIFY(!session->sendPrepare(other));
+    QVERIFY(session->sendPrepare(prepare));
+    QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &buffer)).object()["messageType"], QJsonValue("PrepareConfig"));
+}
 
 void TestForwardTlsSession::initTestCase()
 {
@@ -938,6 +1014,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     QTRY_VERIFY(session && session->welcome());
     QVERIFY(session->welcome()->negotiatedCapabilities.contains("recoveryObservationsV1"));
     QVERIFY(session->welcome()->negotiatedCapabilities.contains("recoveryObservationsV2"));
+    QVERIFY(session->publicationRecoveryPending(u"project-a"));
 
     const auto raw = [](const QString &stream, const QString &capture,
                         const QString &recordRevision) {
@@ -994,6 +1071,7 @@ void TestForwardTlsSession::rawDurableAckPreservesPublicationReplyChannel()
     QTRY_COMPARE(boundaries, 1);
     QVERIFY(session->completeRecoveryObservationBoundary(u"publication-boundary"));
     QCOMPARE(nextFrame()["messageType"], QJsonValue("RecoveryObservationBoundaryAck"));
+    QVERIFY(!session->publicationRecoveryPending(u"project-a"));
     batches.clear();
     const auto held = raw("held-stream", "capture-current", "revision-3");
     QVERIFY(R::batch(held));
@@ -1827,11 +1905,14 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization_data()
 {
     QTest::addColumn<int>("denyAtRead");
     QTest::addColumn<bool>("bundleMode");
-    QTest::newRow("authorized") << 0 << false;
-    QTest::newRow("denied-at-start") << 1 << false;
-    QTest::newRow("revoked-after-prepare") << 3 << false;
-    QTest::newRow("bundle-authorized") << 0 << true;
-    QTest::newRow("bundle-revoked-after-prepare") << 3 << true;
+    QTest::addColumn<bool>("quiesceMode");
+    QTest::newRow("authorized") << 0 << false << false;
+    QTest::newRow("denied-at-start") << 1 << false << false;
+    QTest::newRow("revoked-after-prepare") << 3 << false << false;
+    QTest::newRow("bundle-authorized") << 0 << true << false;
+    QTest::newRow("bundle-revoked-after-prepare") << 3 << true << false;
+    QTest::newRow("offline-old-source-quiesce") << 0 << false << true;
+    QTest::newRow("authorization-revoked-after-quiesce") << 2 << false << true;
 }
 
 void TestForwardTlsSession::bundleBackpressurePreservesPendingFrames_data()
@@ -1921,6 +2002,7 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
 {
     QFETCH(int, denyAtRead);
     QFETCH(bool, bundleMode);
+    QFETCH(bool, quiesceMode);
     const auto clientCert = cert(m_directory.path(), QStringLiteral("client"));
     const QByteArray fingerprint = QCryptographicHash::hash(
         clientCert.toDer(), QCryptographicHash::Sha256).toHex();
@@ -1931,12 +2013,13 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
                      [&](auto *connection) {
         session = new ForwardTlsSession(connection,
-            [fingerprint,bundleMode](QByteArrayView candidate)
+            [fingerprint,bundleMode,quiesceMode](QByteArrayView candidate)
                 -> std::optional<TrustedForwardPeer> {
                 if (candidate != fingerprint) return std::nullopt;
                 auto peer=trustedPeer();
                 peer.supportedOptionalCapabilities={QStringLiteral("pointSnapshotCompactV2")};
                 if(bundleMode)peer.supportedOptionalCapabilities.unite({QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1")});
+                if(quiesceMode){peer.trustedConfigRevisions["project-a"]="revision-3";peer.supportedOptionalCapabilities.unite({"publicationQuiesceV1","recoveryObservationTransportV2","recoveryObservationsV1","recoveryObservationsV2","recoveryObservationBoundariesV1","alarmRecoveryAnchorV1","channelStateV1"});}
                 return peer;
             }, 7, &server);
     });
@@ -1947,11 +2030,12 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     client.connectToHostEncrypted(QStringLiteral("127.0.0.1"),
                                   server.serverPort(), QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
-    auto helloBytes=hello(false,true);
+    auto helloBytes=hello(false,!quiesceMode);
     {
         auto message=QJsonDocument::fromJson(helloBytes).object();
         auto capabilities=message["capabilities"].toArray();
         capabilities.append("capabilityNegotiationV1");capabilities.append("pointSnapshotCompactV2");
+        if(quiesceMode){capabilities.append("configReplace");for(const auto &name:QStringList{"publicationQuiesceV1","recoveryObservationTransportV2","recoveryObservationsV1","recoveryObservationsV2","recoveryObservationBoundariesV1","alarmRecoveryAnchorV1","channelStateV1"})capabilities.append(name);}
         if(bundleMode){capabilities.append("partitionedPointStreamV1");capabilities.append("runtimeBundleV1");message["maxBatchBytes"]=1024*1024;}
         message["capabilities"]=capabilities;
         helloBytes=QJsonDocument(message).toJson(QJsonDocument::Compact);
@@ -1968,6 +2052,7 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     pending.revisionId = QStringLiteral("revision-4");
     pending.nodeId = QStringLiteral("node-1");
     pending.initiatedBy = QStringLiteral("user-1");
+    if(quiesceMode)pending.expectedActualRevision=QStringLiteral("revision-3");
     pending.sourceRowVersion = 3;
     pending.artifactRowVersion = 1;
     const QByteArray modelJson = QByteArrayLiteral(
@@ -2071,6 +2156,21 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
         QVERIFY(identity.stop());
         return;
     }
+    if (quiesceMode) {
+        QJsonObject fence;
+        for(int i=0;i<3;++i){fence=QJsonDocument::fromJson(takeFrame(&client,&received)).object();if(fence["messageType"]==QJsonValue("PublicationQuiesce"))break;}
+        QCOMPARE(fence["messageType"],QJsonValue("PublicationQuiesce"));
+        QCOMPARE(activity->transitionThread.load(),quintptr{0});
+        fence["messageType"]="PublicationQuiesceAck";
+        client.write(frame(QJsonDocument(fence).toJson(QJsonDocument::Compact)));
+        if (denyAtRead == 2) {
+            QTRY_COMPARE_WITH_TIMEOUT(blockedCount, 1, 5000);
+            QCOMPARE(activity->transitionThread.load(), quintptr{0});
+            QCOMPARE(terminalCount, 0);
+            QTRY_COMPARE_WITH_TIMEOUT(client.state(), QAbstractSocket::UnconnectedState, 5000);
+            QVERIFY(publications.stop()); QVERIFY(identity.stop()); return;
+        }
+    }
     const auto prepareBytes=takeFrame(&client,&received);
     if(bundleMode){
         using namespace PowerComm::ForwardWire;
@@ -2083,7 +2183,9 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
             ack.blockIndex=i;ack.ackSha256=bundle->bundle.manifest.blocks[i].sha256;client.write(frame(encodeRuntimeBundleMessage(ack)));
         }
     } else QCOMPARE(QJsonDocument::fromJson(prepareBytes).object().value(QStringLiteral("messageType")),QJsonValue(QStringLiteral("PrepareConfig")));
-    client.write(frame(fixture("config-result-prepared")));
+    auto preparedReply=QJsonDocument::fromJson(fixture("config-result-prepared")).object();
+    if(quiesceMode)preparedReply["actualRevision"]="revision-3";
+    client.write(frame(QJsonDocument(preparedReply).toJson(QJsonDocument::Compact)));
     if (denyAtRead > 0) {
         QTRY_COMPARE_WITH_TIMEOUT(terminalCount, 1, 5000);
         QCOMPARE(completed.status,
@@ -2107,6 +2209,7 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     QCOMPARE(completed.rowVersion, quint64{6});
     QCOMPARE(blockedCount, 0);
     QVERIFY(activity->authorizationReads >= 4);
+    if(quiesceMode)QVERIFY(activity->authorizationReads >= 5);
     if(bundleMode){QCOMPARE(activity->bundleLoads.load(),1);QCOMPARE(activity->bundleStampChecks.load(),3);}
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
     QVERIFY(activity->transitionThread != mainThread);

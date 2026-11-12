@@ -37,6 +37,9 @@ public:
     virtual persistence::DbResult<std::optional<screens::ScreenSceneRecord>> find(QStringView projectId, QStringView revisionId, QStringView screenId) = 0;
     virtual persistence::DbResult<screens::ScreenSaveResult> save(const screens::ScreenSceneRecord &screen, quint64 expectedScreenRowVersion, quint64 expectedRevisionRowVersion, std::function<bool()> authorize = {}) = 0;
     virtual persistence::DbResult<bool> containsPoint(QStringView projectId, QStringView revisionId, const screens::ScreenPointReference &reference) = 0;
+    virtual persistence::DbResult<std::optional<project::LogicalPoint>> findPoint(QStringView, QStringView) {
+        return persistence::DbResult<std::optional<project::LogicalPoint>>::failure({persistence::DbErrorCode::Unavailable, QStringLiteral("点状态配置不可用"), QStringLiteral("POINT_SEMANTICS_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) = 0;
     virtual persistence::DbResult<QList<project::LogicalPoint>> searchPoints(
         QStringView revisionId, QStringView afterPointId, QStringView search, int limit)

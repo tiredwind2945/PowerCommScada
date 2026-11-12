@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Publication quiesce request and acknowledgement",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "schemaVersion", "messageType", "projectId", "nodeId", "instanceId", "sessionEpoch", "configRevision", "publicationId"],
+  "properties": {
+    "protocolVersion": {"const": "1"},
+    "schemaVersion": {"const": 1},
+    "messageType": {"enum": ["PublicationQuiesce", "PublicationQuiesceAck"]},
+    "projectId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "nodeId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "instanceId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "sessionEpoch": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+    "configRevision": {"type": "string", "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "publicationId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}
+  }
+}

@@ -148,6 +148,7 @@ struct Planner {
     QStringList nodes;
     QJsonObject data,old,resolutions;
     QJsonArray issues,warnings,files,rows;
+    QJsonArray identityReviews;
     QMap<QString,Channel> channels;
     QMap<QString,LogicalPoint> points;
     QJsonObject baselineChannels,baselinePoints,baselineEquipment,baselineScreens,origins,screenKeys;
@@ -159,6 +160,7 @@ struct Planner {
     QMap<QString,equipment::Station> stations;
     QMap<QString,QString> pointCategories,pointEquipment,automaticEquipment;
     QSet<QString> importedPoints,missingNodeChannels;
+    QMap<QString,QPair<QString,QString>> changedAutomaticFiles;
     QSet<quint32> monitorIndexes;
     int rowCount=0,issueCount=0,unassignedCount=0;
     bool inputReadIncomplete=false,sourceIdentityIncomplete=false;
@@ -202,15 +204,58 @@ struct Planner {
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
         for(const auto &v:old.value("origins").toObject()) {const auto origin=v.toObject();
             if(origin.value("fileId")==fileId&&origin.contains("autoSourceSha256")&&origin.value("autoSourceSha256")!=file.value("sha256")) {
-                inputReadIncomplete=true;sourceIdentityIncomplete=true;issue("AUTO_IDENTITY_SOURCE_CHANGED",QStringLiteral("点表内容已变化，自动生成点的身份需要逐项核对，不能按行号重新匹配"),"mapping",channelId,fileId);return true;
+                changedAutomaticFiles.insert(fileId,qMakePair(channelId,file.value("sha256").toString()));return true;
             }
         }
         return false;
     }
+    void verifyChangedAutomaticFiles() {
+        if(changedAutomaticFiles.isEmpty())return;
+        const auto previousOrigins=old.value("origins").toObject(),previousPoints=old.value("points").toObject();
+        QMap<QString,QSet<QString>> previousByFile,candidatesByFile;
+        for(auto it=previousOrigins.begin();it!=previousOrigins.end();++it){const auto origin=it.value().toObject();
+            const auto fileId=origin.value("fileId").toString();
+            if(changedAutomaticFiles.contains(fileId)&&origin.contains("autoSourceSha256"))previousByFile[fileId].insert(it.key());}
+        for(const auto &value:rows){const auto row=value.toObject();const auto fileId=row.value("fileId").toString();
+            if(changedAutomaticFiles.contains(fileId))candidatesByFile[fileId].insert(row.value("pointId").toString());}
+        for(auto it=changedAutomaticFiles.begin();it!=changedAutomaticFiles.end();++it){
+            const auto fileId=it.key();const auto previous=previousByFile.value(fileId),candidates=candidatesByFile.value(fileId);
+            bool comparable=!previous.isEmpty()&&previous==candidates;
+            QJsonObject evidencePoints;QJsonArray changes;
+            auto ids=previous.values();std::sort(ids.begin(),ids.end());
+            for(const auto &id:ids){
+                const auto origin=origins.value(id).toObject(),before=previousPoints.value(id).toObject();
+                if(!points.contains(id)||origin.value("fileId")!=fileId||origin.value("autoSourceSha256")!=it.value().second){comparable=false;break;}
+                const auto after=pointJson(points.value(id));
+                for(const auto &field:{"type","inputs"})if(before.value(field)!=after.value(field)){comparable=false;break;}
+                if(!comparable)break;
+                const auto *current=existingPointById.value(id,nullptr);
+                if(!current){comparable=false;break;}
+                auto currentEvidence=pointJson(*current);currentEvidence.insert("stateSemantics",current->stateSemantics
+                    ? QJsonValue(object(encodeSinglePointStateSemantics(*current->stateSemantics))) : QJsonValue(QJsonValue::Null));
+                evidencePoints.insert(id,QJsonObject{{"before",before},{"after",after},{"current",currentEvidence}});
+                if(before.value("name")!=after.value("name")||before.value("unit")!=after.value("unit"))changes.append(QJsonObject{{"pointId",id},{"sheetName",origin.value("sourceSheet")},
+                    {"row",origin.value("row")},{"oldName",before.value("name")},{"currentName",current->name},{"newName",after.value("name")},
+                    {"oldUnit",before.value("unit")},{"currentUnit",current->unit},{"newUnit",after.value("unit")},
+                    {"type",after.value("type")},{"ioa",after.value("inputs").toArray().first().toObject().value("ioa")}});
+            }
+            if(comparable&&!changes.isEmpty()){
+                const auto key=QStringLiteral("auto-identity.")+QString::fromLatin1(engineeringDigest({{"fileId",fileId},{"channelId",it.value().first},
+                    {"fileSha256",it.value().second},{"points",evidencePoints}}));
+                if(resolutions.value(key)!="use_source"){
+                    identityReviews.append(QJsonObject{{"fileId",fileId},{"channelId",it.value().first},{"resolutionKey",key},
+                        {"pointCount",previous.size()},{"changes",changes}});
+                    inputReadIncomplete=true;sourceIdentityIncomplete=true;
+                    issue("AUTO_IDENTITY_REVIEW",QStringLiteral("新点表中 %1 个点的名称或单位发生变化。请逐项核对是否仍是同一个现场点，再决定是否保留原有点位关联。").arg(changes.size()),"mapping",it.value().first,fileId,0,{},key);
+                }
+            } else if(!comparable){inputReadIncomplete=true;sourceIdentityIncomplete=true;
+                issue("AUTO_IDENTITY_SOURCE_CHANGED",QStringLiteral("点表中的点数、顺序、类型或地址有变化，当前无法安全确认原点对应关系；已保留原有配置，请核对点表和现场资料。"),"mapping",it.value().first,fileId);}
+        }
+    }
     void readFile(const QJsonObject &source,const QJsonObject &file,QMap<int,quint64> *typedSequences=nullptr,int *sharedFileRows=nullptr,int *sharedScanRows=nullptr) {
         int localFileRows=0,localScanRows=0;int &fileRows=sharedFileRows?*sharedFileRows:localFileRows;int &scanRows=sharedScanRows?*sharedScanRows:localScanRows;
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
-        if(identitySourceChanged(source,file))return;
+        identitySourceChanged(source,file);
         const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
         QStringList headers;QJsonObject mapping=file.value("mapping").toObject();QJsonArray sheetNames,samples;
         QString sheet=file.value("sheetName").toString();const int headerRow=file.value("headerRow").toInt();
@@ -288,7 +333,7 @@ struct Planner {
         files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheetName",sheet},{"sheets",sheetNames},{"headers",headings},{"mapping",mapping},{"sampleRows",samples},{"excludedRows",excludedRows}});
     }
     void readAutomaticFile(const QJsonObject &source,const QJsonObject &file) {
-        if(identitySourceChanged(source,file))return;
+        identitySourceChanged(source,file);
         const auto format=file.value("format").toString();
         QMap<int,quint64> typedSequences;int fileRows=0,scanRows=0;
         if(format!="xlsx"&&format!="xls"){readFile(source,file,&typedSequences,&fileRows,&scanRows);return;}
@@ -528,6 +573,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         for(const auto &f:source.value("files").toArray()){const auto file=f.toObject();if(file.value("autoRecognize").toBool())p.readAutomaticFile(source,file);else p.readFile(source,file);if(p.rowCount>engineeringQuickRowLimit(p.data["scheme"].toString()))break;}
         if(p.rowCount>engineeringQuickRowLimit(p.data["scheme"].toString()))break;
     }
+    p.verifyChangedAutomaticFiles();
     QMap<QString,Channel> existingChannels;for(const auto &c:snapshot.channels)existingChannels.insert(c.channelId,c);
     QMap<QString,LogicalPoint> existingPoints;for(const auto &point:snapshot.points)existingPoints.insert(point.pointId,point);
     const auto oldChannels=p.old.value("channels").toObject(),oldPoints=p.old.value("points").toObject();
@@ -673,7 +719,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
         {"planSha256",QString::fromLatin1(plan.sha256)},{"templateVersion",EngineeringTemplateVersion},{"ready",plan.ready},
         {"issueCount",p.issueCount},{"issuesTruncated",p.issueCount>p.issues.size()},{"issues",p.issues},{"warnings",p.warnings},
-        {"files",p.files},{"candidates",p.rows},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
+        {"files",p.files},{"candidates",p.rows},{"identityReviews",p.identityReviews},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
         {"equipmentCount",p.devices.size()},{"screenCount",p.baselineScreens.size()},{"drawingCount",p.data.value("drawings").toArray().size()},
         {"activeRevisionChanged",false},{"siteConnected",false}};
     return plan;

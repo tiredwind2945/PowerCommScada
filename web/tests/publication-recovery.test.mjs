@@ -52,3 +52,14 @@ test('pending alone never clears an uncertain dispatch, while explicit rejection
   assert.equal(pendingPublicationState({dispatchAttempted:true}).phase,'publishing');
   assert.equal(pendingPublicationState({dispatchAttempted:false}).phase,'pending');
 });
+
+test('a node still recovering leaves the original task pending and explains what to check',async()=>{
+  const {publicationDispatchRejected,pendingPublicationState}=await import('../features/project/publication-recovery.mjs');
+  const rejection={status:409,code:'PUBLICATION_NODE_RECOVERING'};
+  assert.equal(publicationDispatchRejected(rejection),true);
+  const recovered=pendingPublicationState({dispatchAttempted:true,dispatchRejection:rejection});
+  assert.equal(recovered.phase,'pending');
+  assert.equal(recovered.dispatchAttempted,false);
+  assert.equal(publicationEditingLocked(recovered),false);
+  assert.match(recovered.message,/未下发.*采集通道连接及点位首值.*无需重做/);
+});

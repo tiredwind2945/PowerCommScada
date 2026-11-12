@@ -457,7 +457,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.unite({QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
+            hello.capabilities.unite({QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));

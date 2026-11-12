@@ -53,6 +53,8 @@ struct ScreenPointReference
 bool validateCollectorScene(const QJsonObject &scene, QString *error = nullptr);
 bool validateCollectorPointType(const QJsonObject &scene, QStringView pointId, QStringView nodeId, QStringView type, QString *error = nullptr);
 bool collectorPublishReady(const QJsonObject &scene, QString *error = nullptr);
+/// Project centrally confirmed point state meanings into collector bindings.
+QJsonObject resolveCollectorPointSemantics(const QJsonObject &scene, QStringView pointId, const QJsonObject &semantics);
 QJsonObject collectorRuntimeScene(const QJsonObject &scene, QStringView deviceKey);
 
 bool isScreenIdentifier(QStringView value);

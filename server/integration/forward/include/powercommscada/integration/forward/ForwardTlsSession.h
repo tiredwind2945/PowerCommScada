@@ -61,6 +61,12 @@ public:
     bool sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &);
     QString reportedActualRevision() const
     { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
+    // This is a readiness check only; sendPrepare repeats the gate on the
+    // ingress thread before handing a configuration to the node.
+    bool publicationRecoveryPending(QStringView projectId) const;
+    bool canQuiescePublication() const;
+    bool requestPublicationQuiesce(QStringView projectId, QStringView publicationId);
+    bool publicationQuiescedFor(QStringView projectId, QStringView publicationId) const;
     bool sendPrepare(const PrepareForwardConfig &request);
     bool sendActivate(const ForwardConfigContext &context);
     bool sendPrepareBundle(const PrepareForwardConfig &, const PowerComm::ForwardWire::RuntimeBundle &);
@@ -107,6 +113,7 @@ signals:
     void alarmAnchorReceived(const AlarmRecoveryAnchor &anchor,
         std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot);
     void configResultReceived(const ForwardConfigResult &result);
+    void publicationQuiesced(const QString &projectId, const QString &publicationId);
     void configStateReceived(const ConfigState &state);
     void protocolControlAuthorizationRequested(const QJsonObject &check);
     void protocolControlResultReceived(const QJsonObject &result);
@@ -149,6 +156,8 @@ private:
     bool sendReceivedPointAck(QStringView projectId);
     void releaseAlarmAnchor(QStringView projectId);
     void releaseObservationBoundary();
+    void finishPublicationQuiesce();
+    bool publicationQuiesceActive() const { return !m_quiesceRequest.isEmpty() || !m_quiescedProject.isEmpty(); }
 
     transport::QtTlsFrameConnection *m_connection = nullptr;
     PeerResolver m_resolver;
@@ -173,6 +182,10 @@ private:
     bool m_observationBoundaryReleased=false;
     QHash<QString,AlarmRecoveryAnchor> m_observationAnchors;
     QSet<QString> m_observationBoundaryProjects;
+    QJsonObject m_quiesceRequest;
+    bool m_quiesceAcknowledged = false;
+    QString m_quiescedProject, m_quiescedPublication;
+    QTimer m_quiesceDeadline;
     QHash<QString, QByteArray> m_snapshotHashes;
     QHash<QString, AlarmRecoveryAnchor> m_anchorPending;
     QSet<QString> m_anchorReleased;

@@ -60,6 +60,10 @@ ForwardTlsSession::ForwardTlsSession(
     m_bundleDeadline.setInterval(30000);
     connect(&m_bundleDeadline, &QTimer::timeout, this,
         [this] { closeWithReason(ForwardSessionCloseReason::SessionTimeout); });
+    m_quiesceDeadline.setSingleShot(true);
+    m_quiesceDeadline.setInterval(10000);
+    connect(&m_quiesceDeadline, &QTimer::timeout, this,
+        [this] { closeWithReason(ForwardSessionCloseReason::SessionTimeout); });
     if (!connection || !m_resolver || sessionEpoch == 0) {
         QTimer::singleShot(0, this, &ForwardTlsSession::close);
         return;
@@ -105,13 +109,73 @@ bool ForwardTlsSession::matchingContext(const ForwardConfigContext &context) con
         && active->expectedConfigRevisions.contains(context.projectId);
 }
 
+bool ForwardTlsSession::publicationRecoveryPending(QStringView projectId) const
+{
+    const auto *active = m_guard.welcome();
+    return active && active->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
+        && !m_observationBoundaryProjects.contains(projectId.toString());
+}
+
+bool ForwardTlsSession::canQuiescePublication() const
+{
+    const auto *active = welcome();
+    return active && active->negotiatedCapabilities.contains(QStringLiteral("publicationQuiesceV1"))
+        && m_stage == Stage::Ready && m_quiesceRequest.isEmpty() && m_quiescedProject.isEmpty()
+        && m_protocolPending.isEmpty() && m_releasePending.isEmpty() && m_journalQuery.isEmpty()
+        && m_contextQuery.isEmpty() && m_controlPending.isEmpty() && m_derivedPending.isEmpty()
+        && !m_stateQuery && m_anchorPending.isEmpty() && m_observationBoundaryPending.isEmpty();
+}
+
+bool ForwardTlsSession::publicationQuiescedFor(QStringView projectId, QStringView publicationId) const
+{
+    return !m_quiescedProject.isEmpty() && m_quiescedProject == projectId
+        && m_quiescedPublication == publicationId;
+}
+
+bool ForwardTlsSession::requestPublicationQuiesce(QStringView projectId, QStringView publicationId)
+{
+    const auto *active = welcome();
+    if (!active || !canQuiescePublication() || m_stage != Stage::Ready
+        || !m_quiesceRequest.isEmpty() || !m_quiescedProject.isEmpty()
+        || !m_protocolPending.isEmpty() || !m_releasePending.isEmpty() || !m_journalQuery.isEmpty()
+        || !m_contextQuery.isEmpty() || !m_controlPending.isEmpty()
+        || !m_derivedPending.isEmpty() || m_stateQuery || !m_anchorPending.isEmpty()
+        || !m_observationBoundaryPending.isEmpty()
+        || !active->expectedConfigRevisions.contains(projectId.toString())
+        || active->expectedConfigRevisions.value(projectId.toString()) != m_hello.appliedConfigRevision
+        || projectId.isEmpty() || publicationId.isEmpty()) return false;
+    m_quiesceRequest = {{"protocolVersion", "1"}, {"schemaVersion", 1},
+        {"messageType", "PublicationQuiesce"}, {"projectId", projectId.toString()},
+        {"nodeId", active->nodeId}, {"instanceId", active->instanceId},
+        {"sessionEpoch", QString::number(active->sessionEpoch)},
+        {"configRevision", m_hello.appliedConfigRevision}, {"publicationId", publicationId.toString()}};
+    if (!sendTrusted(QJsonDocument(m_quiesceRequest).toJson(QJsonDocument::Compact))) {
+        m_quiesceRequest = {}; return false;
+    }
+    m_channelProbeTimer.stop(); m_channelProbes.clear();
+    emit channelStatesUnavailable();
+    m_quiesceDeadline.start();
+    return true;
+}
+
+void ForwardTlsSession::finishPublicationQuiesce()
+{
+    if (!m_quiesceAcknowledged || m_quiesceRequest.isEmpty()
+        || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty()) return;
+    m_quiescedProject = m_quiesceRequest.value("projectId").toString();
+    m_quiescedPublication = m_quiesceRequest.value("publicationId").toString();
+    m_quiesceRequest = {};
+    emit publicationQuiesced(m_quiescedProject, m_quiescedPublication);
+}
+
 bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
 {
     if (!m_protocolPending.isEmpty() || m_stateQuery || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty() || m_stage != Stage::Ready || !matchingContext(request.context)
         || m_guard.welcome()->expectedConfigRevisions.value(request.context.projectId)
                != request.expectedActualRevision
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
-    if(m_guard.welcome()->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")&&!m_observationBoundaryProjects.contains(request.context.projectId))return false;
+    if (publicationRecoveryPending(request.context.projectId)
+        && !publicationQuiescedFor(request.context.projectId, request.context.publicationId)) return false;
     for (const QString &capability : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(capability)
             || (knownOptionalForwardCapabilities().contains(capability)
@@ -126,6 +190,7 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
         || !sendTrusted(payload)) return false;
     m_pending = request.context;
     m_stage = Stage::Preparing;
+    m_quiesceDeadline.stop();
     return true;
 }
 
@@ -143,8 +208,8 @@ bool ForwardTlsSession::sendPrepareBundle(const PrepareForwardConfig &request,
         || bundle.blocks.size() != bundle.manifest.blocks.size()) return false;
     for (qsizetype i = 0; i < bundle.blocks.size(); ++i)
         if (bundle.blocks[i].size() != bundle.manifest.blocks[i].byteCount) return false;
-    if (w->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
-        && !m_observationBoundaryProjects.contains(request.context.projectId)) return false;
+    if (publicationRecoveryPending(request.context.projectId)
+        && !publicationQuiescedFor(request.context.projectId, request.context.publicationId)) return false;
     for (const QString &cap : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(cap)
             || (knownOptionalForwardCapabilities().contains(cap)
@@ -253,7 +318,7 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
 bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
 {
     const auto *active = welcome();
-    if (!m_protocolPending.isEmpty() || m_stage != Stage::Ready || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty() || m_stateQuery || !active
+    if (publicationQuiesceActive() || !m_protocolPending.isEmpty() || m_stage != Stage::Ready || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty() || m_stateQuery || !active
         || !m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
         || query.nodeId != active->nodeId || query.instanceId != active->instanceId
         || query.sessionEpoch != active->sessionEpoch
@@ -280,7 +345,7 @@ bool ForwardTlsSession::releaseConfigStateRead(const ConfigStateQuery &query)
 }
 
 bool ForwardTlsSession::protocolContextCurrent(const QJsonObject &q) const {
-    const auto *w=welcome();if(!PowerComm::ControlWire::validContextQuery(q)||m_stage!=Stage::Ready||m_stateQuery||!w
+    const auto *w=welcome();if(publicationQuiesceActive()||!PowerComm::ControlWire::validContextQuery(q)||m_stage!=Stage::Ready||m_stateQuery||!w
         ||!w->negotiatedCapabilities.contains("controlContextV1")||q["nodeId"]!=QJsonValue(w->nodeId)||q["instanceId"]!=QJsonValue(w->instanceId)
         ||q["sessionEpoch"]!=QJsonValue(QString::number(w->sessionEpoch)))return false;
     const auto project=q["projectId"].toString();const auto revision=q["configRevision"].toString();
@@ -341,7 +406,7 @@ bool ForwardTlsSession::sendProtocolControlAuthorization(const QJsonObject &resu
 
 bool ForwardTlsSession::sendDerivedPoint(const QJsonObject &request) {
     const auto *w=welcome();const auto project=request["projectId"].toString(),route=request["routeId"].toString();
-    if(QThread::currentThread()!=thread()||m_stage!=Stage::Ready||m_stateQuery||!w
+    if(QThread::currentThread()!=thread()||publicationQuiesceActive()||m_stage!=Stage::Ready||m_stateQuery||!w
         ||!w->negotiatedCapabilities.contains("derivedPointInputV1")||!PowerComm::ForwardWire::validDerivedPointInput(request)
         ||m_derivedPending.contains(route)||m_derivedPending.size()>=128
         ||request["nodeId"]!=QJsonValue(w->nodeId)||request["instanceId"]!=QJsonValue(w->instanceId)
@@ -362,7 +427,7 @@ bool ForwardTlsSession::sendControl(const QJsonObject &request)
     const auto *active = welcome();
     const auto id = request.value("commandId").toString();
     const auto project = request.value("projectId").toString();
-    if (m_stage != Stage::Ready || m_stateQuery || !m_protocolPending.isEmpty() || !active || id.isEmpty()
+    if (publicationQuiesceActive() || m_stage != Stage::Ready || m_stateQuery || !m_protocolPending.isEmpty() || !active || id.isEmpty()
         || m_controlPending.size() >= 16 || m_controlPending.contains(id)
         || !active->negotiatedCapabilities.contains("controlSimulationV1")
         || request.value("nodeId").toString() != active->nodeId
@@ -490,7 +555,7 @@ bool ForwardTlsSession::completeRecoveryObservationBoundary(QStringView id){
     QJsonObject ack;for(const auto k:{"protocolVersion","schemaVersion","boundaryId","anchorId","projectId","nodeId","instanceId","configRevision","sessionEpoch"})ack[k]=b[k];
     ack["messageType"]="RecoveryObservationBoundaryAck";ack["status"]="locallyPersisted";
     if(!m_connection||!sendTrusted(PowerComm::ForwardWire::Recovery::encode(ack)))return false;
-    m_observationBoundaryProjects.insert(b["projectId"].toString());m_observationBoundaryPending={};m_observationBoundaryReleased=false;return true;
+    m_observationBoundaryProjects.insert(b["projectId"].toString());m_observationBoundaryPending={};m_observationBoundaryReleased=false;finishPublicationQuiesce();return true;
 }
 
 bool ForwardTlsSession::withNodeTrust(const std::function<void()> &action)
@@ -610,7 +675,7 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         return;
     }
     if (payload.startsWith("PDP1")) {
-        if (!m_isolatedPartitionReceiver || !m_guard.welcome()
+        if (m_quiesceAcknowledged || !m_isolatedPartitionReceiver || !m_guard.welcome()
             || !m_guard.welcome()->negotiatedCapabilities.contains("partitionedPointStreamV1")
             || !m_isolatedPartitionReceiver(PartitionFrameSessionSnapshot(m_guard),payload)) close();
         return;
@@ -620,6 +685,23 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
     const QString type = object.value(QStringLiteral("messageType")).toString();
     m_lastMessageType = PowerComm::ForwardWire::identifier(type)
         ? type : QStringLiteral("invalid");
+    if (type == QStringLiteral("PublicationQuiesceAck")) {
+        if (m_stage != Stage::Ready || m_quiesceRequest.isEmpty() || m_quiesceAcknowledged) {
+            closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return;
+        }
+        auto expected = m_quiesceRequest; expected["messageType"] = "PublicationQuiesceAck";
+        if (object != expected) { closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return; }
+        m_quiesceAcknowledged = true; finishPublicationQuiesce(); return;
+    }
+    // The peer's acknowledgement follows every old-data frame on this TLS
+    // stream. Accepting another one would invalidate the handoff fence.
+    if (m_quiesceAcknowledged && (type == QStringLiteral("RecoveryObservationBatch")
+        || type == QStringLiteral("RecoveryObservationBoundary") || type == QStringLiteral("AlarmRecoveryAnchor")
+        || type == QStringLiteral("EventBatch") || type == QStringLiteral("BeginPointSnapshot")
+        || type == QStringLiteral("PointSnapshotChunk") || type == QStringLiteral("PointSnapshotCursor")
+        || type == QStringLiteral("EndPointSnapshot") || type == QStringLiteral("PointUpdateBatch"))) {
+        closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return;
+    }
     if (type == QStringLiteral("RuntimeBundleAck")) {
         if (!receiveBundleAck(payload)) close();
         return;
@@ -912,6 +994,7 @@ bool ForwardTlsSession::completeAlarmAnchor(QStringView projectId, QStringView a
     m_anchorPending.remove(projectId.toString());
     m_anchorReleased.remove(projectId.toString());
     releaseObservationBoundary();
+    finishPublicationQuiesce();
     return true;
 }
 

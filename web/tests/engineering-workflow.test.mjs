@@ -584,8 +584,21 @@ test('offline dispatch rejection plus fresh pending task restores editing withou
   const cache=JSON.parse(JSON.stringify({dispatchAttempted:true,dispatchRejection:{status:rejected.status,code:rejected.code},dispatchFailure:rejected.message}));
   const recovered=pendingPublicationState(cache);
   assert.equal(recovered.phase,'pending');assert.equal(recovered.dispatchAttempted,false);
-  assert.equal(publicationEditingLocked(recovered),false);assert.match(recovered.message,/执行节点离线.*未受理.*重新检查节点连接/);
-  assert.match(pendingPublicationState({...cache,...recovered}).message,/执行节点离线.*重新检查节点连接/);
+  assert.equal(publicationEditingLocked(recovered),false);assert.match(recovered.message,/执行节点离线.*未受理.*重新检查节点状态/);
+  assert.match(pendingPublicationState({...cache,...recovered}).message,/执行节点离线.*重新检查节点状态/);
+  await assert.rejects(h.workflow.dispatch(review),{status:409});h.done();
+});
+
+test('recovering node rejects dispatch without consuming the original pending task', async()=>{
+  const h=harness([...readySteps(),endpoint('POST','/api/v1/publication-tasks/dispatch',json({code:'PUBLICATION_NODE_RECOVERING',message:'节点正在恢复'},409)),endpoint('GET','/api/v1/publication-tasks',json(task()))]);
+  const review=await h.workflow.prepare(prepareInput());let rejected;
+  try{await h.workflow.dispatch(review);assert.fail('recovering dispatch must reject');}catch(error){rejected=error;}
+  assert.equal(publicationDispatchRejected(rejected),true);
+  const fresh=await h.workflow.query(review.task);assert.equal(fresh.status,'pending_authorization');
+  const cached=JSON.parse(JSON.stringify({dispatchAttempted:true,dispatchRejection:{status:rejected.status,code:rejected.code}}));
+  const recovered=pendingPublicationState(cached);
+  assert.equal(recovered.phase,'pending');assert.equal(recovered.dispatchAttempted,false);
+  assert.match(recovered.message,/未下发.*采集通道连接及点位首值/);
   await assert.rejects(h.workflow.dispatch(review),{status:409});h.done();
 });
 

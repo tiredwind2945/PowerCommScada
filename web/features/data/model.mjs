@@ -1,5 +1,5 @@
-import {validStateSemantics} from '../../shared/point-ui/model.mjs';
-export {validStateSemantics};
+import {validStateSemantics,validPointStateSemantics} from '../../shared/point-ui/model.mjs';
+export {validStateSemantics,validPointStateSemantics};
 import {formatPointTime, exactPointTime, qualityLabel, pointKindLabel} from '../screens/presentation.mjs';
 export {formatPointTime, exactPointTime, qualityLabel};
 // Display in Beijing time without changing the wire timestamp or its precision.

@@ -1,7 +1,7 @@
 bool ForwardTlsSession::queryProtocolControlJournal(const QJsonObject &query){
     using namespace PowerComm::ControlWire;
     const auto *w=welcome();
-    if(QThread::currentThread()!=thread()||!w||m_stage!=Stage::Ready||!w->negotiatedCapabilities.contains("controlProtocolJournalQueryV1")
+    if(QThread::currentThread()!=thread()||publicationQuiesceActive()||!w||m_stage!=Stage::Ready||!w->negotiatedCapabilities.contains("controlProtocolJournalQueryV1")
         ||!validJournalQuery(query)||!m_journalQuery.isEmpty()||!m_releasePending.isEmpty()||!m_protocolPending.isEmpty()
         ||query["nodeId"]!=w->nodeId||query["instanceId"]!=w->instanceId||query["sessionEpoch"]!=QString::number(w->sessionEpoch))return false;
     if(!sendTrusted(QJsonDocument(query).toJson(QJsonDocument::Compact)))return false;
@@ -11,7 +11,7 @@ bool ForwardTlsSession::queryProtocolControlJournal(const QJsonObject &query){
 bool ForwardTlsSession::sendProtocolControlRelease(const QJsonObject &request){
     using namespace PowerComm::ControlWire;const auto *w=welcome();const auto now=QDateTime::currentDateTimeUtc();
     const auto deadline=QDateTime::fromString(request["deadline"].toString(),Qt::ISODateWithMs);
-    if(QThread::currentThread()!=thread()||!w||m_stage!=Stage::Ready||!w->negotiatedCapabilities.contains("controlProtocolReleaseV1")
+    if(QThread::currentThread()!=thread()||publicationQuiesceActive()||!w||m_stage!=Stage::Ready||!w->negotiatedCapabilities.contains("controlProtocolReleaseV1")
         ||!validReleaseRequest(request)||!m_journalQuery.isEmpty()||!m_releasePending.isEmpty()||!m_protocolPending.isEmpty()||!m_controlPending.isEmpty()
         ||request["nodeId"]!=w->nodeId||request["instanceId"]!=w->instanceId||request["sessionEpoch"]!=QString::number(w->sessionEpoch)
         ||deadline<=now||deadline>now.addSecs(120))return false;

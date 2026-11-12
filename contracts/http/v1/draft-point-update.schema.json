@@ -17,7 +17,7 @@
     "expectedPointRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$", "maxLength": 20, "description": "Decimal uint64 in 1..18446744073709551614; maximum is excluded because the write increments this version."},
     "iec104Inputs": {"type": "array", "minItems": 0, "maxItems": 16, "items": {"$ref": "../../project/v1/iec104-input-binding.schema.json"}},
     "historyPolicy": {"oneOf": [{"type": "null"}, {"$ref": "../../project/v1/history-record-policy.schema.json"}]},
-    "stateSemantics": {"oneOf": [{"type": "null"}, {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}], "description": "Omitted preserves the prior mapping; null explicitly clears it. Only single points may have a mapping."}
+    "stateSemantics": {"oneOf": [{"type": "null"}, {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}], "description": "Omitted preserves the prior mapping; null explicitly clears it. Single, double and enumeration points may have an appropriate confirmed mapping."}
   },
   "$defs": {
     "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"}

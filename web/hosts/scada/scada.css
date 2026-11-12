@@ -265,6 +265,12 @@
 
 /* Keep the native project and draft controls in the prototype project bar. */
 .scada-workspace #engineering-panel .eg-project-name { min-width: 0; }
+.scada-workspace #engineering-panel .eg-project-select-label { display: none; }
+.scada-workspace #engineering-main[data-screen-view="true"][data-project-choice="false"] .eg-project-select-control { display: none; }
+.scada-workspace #engineering-main[data-screen-view="true"][data-project-choice="true"] .eg-project-select-control { position: relative; display: inline-flex; align-items: center; min-height: 32px; }
+.scada-workspace #engineering-main[data-screen-view="true"][data-project-choice="true"] .eg-project-select-label { display: inline-flex; padding: 5px 9px; border: 1px solid #dbe3ee; border-radius: 6px; color: #34465c; background: #fff; }
+.scada-workspace #engineering-main[data-screen-view="true"][data-project-choice="true"] .eg-project-select-control #project-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.scada-workspace #engineering-main[data-screen-view="true"][data-project-choice="true"] .eg-project-select-control:focus-within { outline: 2px solid #83adf5; outline-offset: 2px; }
 .scada-workspace #engineering-panel .eg-project-name #project-select {
   min-width: 0;
   max-width: min(460px, 100%);
@@ -475,6 +481,8 @@
 .scada-workspace:has(#engineering-panel:not([hidden])) > .scada-business-views {display:flex; min-height:0; flex:1;}
 .scada-workspace #engineering-panel:not([hidden]) {display:flex; min-width:0; flex:1;}
 .scada-workspace #engineering-layout {min-height:calc(100dvh - 140px); width:100%;}
+/* The diagram editor needs an actual height for its flex canvas and controls. */
+.pc-app-shell[data-business='central'] .scada-workspace #engineering-panel > #engineering-layout:has(> #engineering-main > #engineering-screens-view:not([hidden])) {min-height:calc(100dvh - 84px);}
 .scada-workspace #engineering-setup-root {width:100%;}
 .scada-workspace .scada-native-surface {display:contents;}
 .scada-workspace:has(#engineering-panel:not([hidden])) #workspace-panel {display:flex; min-height:0; flex:1; width:100%;}

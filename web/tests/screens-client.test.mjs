@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createScreenClient } from '../features/screens/client.mjs';
 
 const context = { projectId: 'project', revisionId: 'draft', csrfToken: 'token' };
-const point = (n = 1) => ({ pointId: `point-${String(n).padStart(3, '0')}`, name: `主变温度 ${n}`, unit: '℃', nodes: ['node-1'] });
+const point = (n = 1) => ({ pointId: `point-${String(n).padStart(3, '0')}`, name: `主变温度 ${n}`, type: 'analog', unit: '℃', nodes: ['node-1'] });
 const page = () => ({ schemaVersion: 1, projectId: 'project', revisionId: 'draft', revisionRowVersion: '9007199254740993', points: [point()], nextAfterPointId: null });
 const clientFor = (body, inspect = () => {}) => createScreenClient(context, async (url, options) => {
   inspect(url, options);
@@ -55,6 +55,8 @@ test('point pages reject scope, version, malformed values, duplicates and orderi
     body => { body.points[0].pointId = '../other'; },
     body => { body.points[0].name = ''; },
     body => { body.points[0].unit = 'x'.repeat(33); },
+    body => { delete body.points[0].type; },
+    body => { body.points[0].type = 'unknown'; },
     body => { body.points[0].nodes = ['node-1', 'node-1']; },
     body => { body.points[0].nodes = ['../other']; },
     body => { body.points[0].nodes = Array.from({ length: 17 }, (_, n) => `node-${n}`); },

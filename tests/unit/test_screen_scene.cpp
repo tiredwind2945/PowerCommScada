@@ -262,6 +262,32 @@ private slots:
         QCOMPARE(usage, prior);
     }
     void collectorSampleAndOperationBackup();
+    void collectorUsesOnlyConfirmedCentralStates() {
+        QJsonObject input{{"collector",QJsonObject{}},{"elements",QJsonArray{
+            QJsonObject{{"id","a"},{"binding",QJsonObject{{"pointId","p1"},{"property","state"},{"states",QJsonArray{}}}}},
+            QJsonObject{{"id","b"},{"binding",QJsonObject{{"pointId","p2"},{"property","state"},{"states",QJsonArray{}}}}}}}};
+        const QJsonObject manual{{"origin","manual"},{"falseText",QStringLiteral("合")},{"trueText",QStringLiteral("分")}};
+        const auto output=screens::resolveCollectorPointSemantics(input,u"p1",manual);
+        const auto entries=output["elements"].toArray();
+        const auto states=entries[0].toObject()["binding"].toObject()["states"].toArray();
+        QCOMPARE(states.size(),2);QCOMPARE(states[0].toObject()["meaning"].toString(),QStringLiteral("closed"));
+        QCOMPARE(states[1].toObject()["meaning"].toString(),QStringLiteral("open"));
+        QVERIFY(entries[1].toObject()["binding"].toObject()["states"].toArray().isEmpty());
+        auto defaults=manual;defaults["origin"]="default";QCOMPARE(screens::resolveCollectorPointSemantics(input,u"p1",defaults),input);
+        auto ambiguous=manual;ambiguous["falseText"]=QStringLiteral("正常");QCOMPARE(screens::resolveCollectorPointSemantics(input,u"p1",ambiguous),input);
+        auto oldScene=output;const auto cleared=screens::resolveCollectorPointSemantics(oldScene,u"p1",{});
+        QVERIFY(cleared["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray().isEmpty());
+        project::SinglePointStateSemantics codes;codes.openValue="on";codes.closedValue="off";
+        const auto encoded=project::encodeSinglePointStateSemantics(codes);QVERIFY(!encoded.isEmpty());
+        project::SinglePointStateSemantics decoded;QVERIFY(project::decodeSinglePointStateSemantics(encoded,&decoded));QCOMPARE(decoded.openValue,QString("on"));
+        project::LogicalPoint point;point.projectId="project-1";point.revisionId="revision-1";point.pointId="p1";point.name="开关";point.type=project::LogicalPointType::DoublePoint;point.stateSemantics=decoded;
+        QVERIFY(project::validateLogicalPoint(point));
+        const auto projected=screens::resolveCollectorPointSemantics(input,u"p1",QJsonDocument::fromJson(encoded).object());
+        const auto entries2=projected["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();
+        QCOMPARE(entries2[0].toObject()["value"].toString(),QString("on"));QCOMPARE(entries2[0].toObject()["meaning"].toString(),QString("open"));
+        point.stateSemantics->openValue="intermediate";QVERIFY(!project::validateLogicalPoint(point));
+        point.type=project::LogicalPointType::Enumeration;QVERIFY(project::validateLogicalPoint(point));
+    }
     void supportsAllBuiltInSymbolsAndTypedBindings();
     void additionalElectricalSymbolsRoundTrip_data();
     void additionalElectricalSymbolsRoundTrip();
@@ -311,6 +337,15 @@ void ScreenSceneTest::collectorSampleAndOperationBackup() {
     QFile file(QFINDTESTDATA("../../contracts/screens/v1/examples/collector-32.scene.json"));QVERIFY(file.open(QIODevice::ReadOnly));
     QJsonObject scene;QString error;QVERIFY2(screens::decodeScreenScene(file.readAll(),&scene,&error),qPrintable(error));
     QCOMPARE(scene["collector"].toObject()["devices"].toArray().size(),32);QVERIFY(!screens::collectorPublishReady(scene));
+    // Unassociated slots remain visible but do not block publication. A selected
+    // state point still requires its centrally resolved open/closed meanings.
+    auto optionalScene=scene;auto optionalMeta=scene["collector"].toObject();optionalMeta["source"]="configured";optionalScene["collector"]=optionalMeta;
+    QSet<QString> anchorIds;for(const auto &device:optionalMeta["devices"].toArray())anchorIds.insert(device.toObject()["anchorId"].toString());
+    auto optionalElements=scene["elements"].toArray();const auto optionalSlot=optionalMeta["requiredElementIds"].toArray()[0].toString();
+    for(qsizetype i=0;i<optionalElements.size();++i){auto element=optionalElements[i].toObject();if(anchorIds.contains(element["id"].toString()))element["equipmentId"]="equipment-1";optionalElements[i]=element;}
+    optionalScene["elements"]=optionalElements;QVERIFY2(screens::collectorPublishReady(optionalScene,&error),qPrintable(error));
+    for(qsizetype i=0;i<optionalElements.size();++i){auto element=optionalElements[i].toObject();if(element["id"]==optionalSlot){element["binding"]=QJsonObject{{"nodeId","node-1"},{"pointId","point-1"},{"property","state"},{"unit",""},{"decimals",0},{"states",QJsonArray{}}};optionalElements[i]=element;break;}}
+    optionalScene["elements"]=optionalElements;QVERIFY(!screens::collectorPublishReady(optionalScene,&error));
     auto malformed=scene;auto metadata=scene["collector"].toObject();metadata["requiredElementIds"]=QJsonArray{"missing"};malformed["collector"]=metadata;QVERIFY(!screens::decodeScreenScene(QJsonDocument(malformed).toJson(),&malformed,&error));
     auto typed=scene;auto typedElements=scene["elements"].toArray();auto bound=typedElements[0].toObject();
     const QJsonObject binding{{"nodeId","node-1"},{"pointId","point-1"},{"property","state"},{"states",QJsonArray{QJsonObject{{"value","0"},{"meaning","open"}},QJsonObject{{"value","1"},{"meaning","closed"}}}}};

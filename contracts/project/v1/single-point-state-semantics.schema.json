@@ -1,23 +1,142 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://powercomm.local/contracts/project/v1/single-point-state-semantics.schema.json",
-  "title": "单点遥信显示含义",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["schemaVersion", "falseText", "trueText"],
-  "properties": {
-    "schemaVersion": {"const": 1},
-    "falseText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"},
-    "trueText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"},
-    "origin": {"enum": ["manual", "default"]},
-    "ruleVersion": {"type": "string", "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f]*$"},
-    "category": {"type": "string", "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f]*$"}
-  },
-  "allOf": [
-    {"if": {"required": ["origin"]}, "then": {"required": ["ruleVersion", "category"]}},
-    {"if": {"required": ["ruleVersion"]}, "then": {"required": ["origin", "category"]}},
-    {"if": {"required": ["category"]}, "then": {"required": ["origin", "ruleVersion"]}},
-    {"if": {"required": ["origin"], "properties": {"origin": {"const": "default"}}},
-     "then": {"properties": {"ruleVersion": {"pattern": "\\S"}, "category": {"pattern": "\\S"}}}}
+  "title": "点位状态含义",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "falseText",
+        "trueText"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "falseText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "trueText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "origin": {
+          "enum": [
+            "manual",
+            "default"
+          ]
+        },
+        "ruleVersion": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "origin"
+            ]
+          },
+          "then": {
+            "required": [
+              "ruleVersion",
+              "category"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "ruleVersion"
+            ]
+          },
+          "then": {
+            "required": [
+              "origin",
+              "category"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "origin",
+              "ruleVersion"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "const": "default"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "ruleVersion": {
+                "pattern": "\\S"
+              },
+              "category": {
+                "pattern": "\\S"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "openValue",
+        "closedValue",
+        "origin"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "openValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "closedValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "origin": {
+          "const": "manual"
+        }
+      }
+    }
   ]
 }

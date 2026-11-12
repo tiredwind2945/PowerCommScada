@@ -11,7 +11,7 @@ export function publicationEditingLocked(flow) {
 // These responses are emitted before this request can start a coordinator.
 // Busy/conflict, generic 5xx and transport failures are deliberately excluded.
 export function publicationDispatchRejected(error) {
-  return error?.status === 409 && error.code === 'PUBLICATION_NODE_OFFLINE'
+  return error?.status === 409 && ['PUBLICATION_NODE_OFFLINE','PUBLICATION_NODE_RECOVERING'].includes(error.code)
     || error?.status === 400 && error.code === 'PUBLICATION_DISPATCH_INVALID'
     || error?.status === 403 && ['AUTH_ORIGIN_REJECTED','AUTH_CSRF_REJECTED','PUBLICATION_ACCESS_DENIED'].includes(error.code);
 }
@@ -21,8 +21,10 @@ export function pendingPublicationState({dispatchAttempted, dispatchRejection, d
   if (publicationDispatchRejected(dispatchRejection)) return {
     phase:'pending', dispatchAttempted:false,
     message:dispatchRejection.code === 'PUBLICATION_NODE_OFFLINE'
-      ? '执行节点离线，本次发布未受理。请启动该节点的采集转发服务，并恢复与平台的连接，再点击“重新检查节点连接”。已保存的配置无需重做。'
-      : `${dispatchFailure || '本次发布未受理。'} 原任务已核实尚未下发，可继续编辑；排除原因后点击发布。`,
+      ? '执行节点离线，本次发布未受理。请启动该节点的采集转发服务，并恢复与平台的连接，再点击“重新检查节点状态”。已保存的配置无需重做。'
+      : dispatchRejection.code === 'PUBLICATION_NODE_RECOVERING'
+        ? '节点正在恢复当前采集数据，尚未满足发布条件，本次未下发。请检查采集通道连接及点位首值，恢复后重新检查节点状态；已保存的配置无需重做。'
+        : `${dispatchFailure || '本次发布未受理。'} 原任务已核实尚未下发，可继续编辑；排除原因后点击发布。`,
   };
   if (dispatchAttempted && dispatchFailure) return {
     phase:'waiting', dispatchAttempted:true,

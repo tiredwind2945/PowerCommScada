@@ -16,6 +16,35 @@ QJsonObject collectorRuntimeScene(const QJsonObject &scene, QStringView deviceKe
     QJsonArray elements;for(const auto &v:scene["elements"].toArray())if(!hidden.contains(v.toObject()["id"].toString())||selected.contains(v.toObject()["id"].toString()))elements.append(v);
     result["elements"]=elements;return result;
 }
+QJsonObject resolveCollectorPointSemantics(const QJsonObject &scene, QStringView pointId, const QJsonObject &semantics) {
+    if(!scene.contains("collector")) return scene;
+    auto a=semantics.value("falseText").toString().trimmed(), b=semantics.value("trueText").toString().trimmed();
+    QString first=QStringLiteral("0"),second=QStringLiteral("1");
+    if(semantics.value("schemaVersion")==2) {
+        first=semantics.value("openValue").toString();second=semantics.value("closedValue").toString();
+        a=QStringLiteral("分");b=QStringLiteral("合");
+    }
+    const auto meaning=[](const QString &s)->QString {
+        if(s==QStringLiteral("分") || s==QStringLiteral("分位") || s==QStringLiteral("分闸")) return QStringLiteral("open");
+        if(s==QStringLiteral("合") || s==QStringLiteral("合位") || s==QStringLiteral("合闸")) return QStringLiteral("closed");
+        return {};
+    };
+    const auto am=meaning(a),bm=meaning(b);
+    QJsonArray mappings;
+    if(semantics.value("origin")=="manual" && !am.isEmpty() && !bm.isEmpty() && am!=bm && !first.isEmpty() && !second.isEmpty() && first!=second) {
+        mappings.append(QJsonObject{{"value",first},{"label",a},{"color",am=="open"?"#16803c":"#c62828"},{"meaning",am}});
+        mappings.append(QJsonObject{{"value",second},{"label",b},{"color",bm=="open"?"#16803c":"#c62828"},{"meaning",bm}});
+    }
+    auto result=scene;QJsonArray elements;
+    for(const auto &value:scene.value("elements").toArray()) {
+        auto element=value.toObject(), binding=element.value("binding").toObject();
+        if(binding.value("pointId").toString()==pointId && binding.value("property")=="state") {
+            binding["states"]=mappings;element["binding"]=binding;
+        }
+        elements.append(element);
+    }
+    result["elements"]=elements;return result;
+}
 bool validateCollectorScene(const QJsonObject &scene, QString *error) {
     if(!scene.contains("collector"))return true;
     const auto c=scene["collector"].toObject();
@@ -80,7 +109,7 @@ bool collectorPublishReady(const QJsonObject &scene, QString *error) {
     QHash<QString,QJsonObject> elements;for(const auto &v:scene["elements"].toArray())elements.insert(v.toObject()["id"].toString(),v.toObject());
     for(const auto &v:c["devices"].toArray())if(!elements.value(v.toObject()["anchorId"].toString()).contains("equipmentId"))return fail(error,QStringLiteral("集电设备尚未关联真实设备"));
     for(const auto &ref:c["requiredElementIds"].toArray()){
-        const auto binding=elements.value(ref.toString())["binding"].toObject();if(binding.isEmpty())return fail(error,QStringLiteral("集电画面必需槽尚未绑定"));
+        const auto binding=elements.value(ref.toString())["binding"].toObject();if(binding.isEmpty())continue;
         if(binding["property"]=="state"){bool open=false,closed=false;for(const auto &v:binding["states"].toArray()){open|=v.toObject()["meaning"]=="open";closed|=v.toObject()["meaning"]=="closed";}if(!open||!closed)return fail(error,QStringLiteral("集电开关分合映射尚未确认"));}
     }
     return true;

@@ -1,5 +1,8 @@
 # 可选能力按实际宿主协商
 
+`publicationQuiesceV1` 支持旧采集首值未齐时的单节点受控换版。
+中心授权核验后发送 [PublicationQuiesce](publication-quiesce.schema.json)，绑定工程、当前修订、节点会话及原发布任务。节点核对当前会话与配置，停止旧点流、事件和原始观测发送，阻断控制与派生输入后，按相同身份回传 `PublicationQuiesceAck`。同一 TLS 流中确认之后不得再发送旧数据帧；已排队的旧回执不得推进节点持久队列。中心等待旧锚和边界持久回调收口后，重新核验用户授权及草稿来源，再按原任务执行准备、激活和提交。暂停或再次核验失败时关闭会话，重连后按真实状态恢复，不补造首值或边界。激活仍关闭旧捕获并持久记录数据缺口，新修订重新握手和建立真实快照。旧节点未协商此能力时保留原门禁；多节点批次尚不使用此路径。
+
 沿 v1 的 `ForwardHello.capabilities` 与 `ForwardWelcome.negotiatedCapabilities`，
 没有新增线字段或提升确认等级。Hello 是节点声明，不能证明 SCADA 已装配对应宿主。
 

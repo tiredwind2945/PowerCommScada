@@ -55,6 +55,17 @@ test('plan is bound to the exact revision and versions',async()=>{
   const report={schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',ready:false,issues:[],files:[],candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)};
   const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>reply({...report,setupRowVersion:'2'})});await assert.rejects(client.plan(fields),/无法核验/);
 });
+test('automatic identity reviews are bound to the reported file and reject incomplete or duplicated evidence',async()=>{
+  const fields={revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1'},key='auto-identity.'+'c'.repeat(64);
+  const issue={code:'AUTO_IDENTITY_REVIEW',resolutionKey:key,fileId:'f',channelId:'c'};
+  const change={pointId:'p1',sheetName:'遥信',row:2,oldName:'旧',currentName:'旧',newName:'新',oldUnit:'',currentUnit:'',newUnit:'',type:'single_point',ioa:1};
+  const review={fileId:'f',channelId:'c',resolutionKey:key,pointCount:2,changes:[change]};
+  let report={schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',ready:false,issues:[issue],files:[],candidates:[],channels:[],identityReviews:[review],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)};
+  const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>reply(report)});
+  assert.equal((await client.plan(fields)).identityReviews[0].changes[0].newName,'新');
+  report={...report,identityReviews:[{...review,changes:[change,change]}]};await assert.rejects(client.plan(fields),/无法核验/);
+  report={...report,identityReviews:[review],issues:[]};await assert.rejects(client.plan(fields),/无法核验/);
+});
 test('upload keeps exact UTF8 bytes and rejects unsupported or oversized files',async()=>{
   globalThis.crypto ||= webcrypto;
   const raw=Buffer.from('测点名称,设备编码\n烟感,smoke01\n');const file={name:'消防.csv',size:raw.length,arrayBuffer:async()=>raw};

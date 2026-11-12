@@ -20,7 +20,7 @@ class ForwardIngress;
 class ForwardPublicationCoordinator;
 
 enum class PublicationDispatchStartResult {
-    Accepted, Unavailable, NodeOffline, Conflict, Busy,
+    Accepted, Unavailable, NodeOffline, NodeRecovering, Conflict, Busy,
 };
 
 struct PublicationDispatchMetrics

@@ -624,12 +624,14 @@ export function displayState(element, pointState, confirmed = true) {
   const mapped = ['singlePoint','doublePoint','enumeration'].includes(point?.value?.kind) ? mappedDiscreteState(binding, point.value) : binding.states?.find(state => state.value === value.key);
   const genericEquipment = (stationSymbolMap.has(element.kind) && !stationSymbolMap.get(element.kind).contact) || monitoringSymbolMap.has(element.kind) || (isometricSymbolMap.has(element.kind) && !isometricSymbolMap.get(element.kind).contact)
     || (!!element.bindingSlot && !isometricSymbolMap.get(element.kind)?.contact && !['breaker', 'disconnector', 'earthingSwitch', 'loadSwitch', 'drawiconSwitch', 'drawiconDisconnector', 'drawiconEarthSwitch', 'drawiconTruckSwitch', 'drawiconBusTieSwitch'].includes(element.kind));
+  const unconfiguredCollectorState = !!element.bindingSlot && ['breaker','disconnector'].includes(element.kind) && binding.property === 'state' && binding.states?.length === 0;
+  if (unconfiguredCollectorState && status === 'current') status = 'unknown';
   let color = mapped?.color ?? element.stroke;
   if (binding.property === 'state' && !mapped && !genericEquipment) color = ['true', 'on', '1'].includes(value.key) ? '#dc2626'
     : ['false', 'off', '0'].includes(value.key) ? '#16a34a' : '#64748b';
   if (status !== 'current') color = '#64748b';
   const plainText = genericEquipment && ['singlePoint', 'doublePoint'].includes(point?.value?.kind) && ['true', 'false', 'on', 'off'].includes(value.key) ? value.key : value.text;
-  const text = binding.property === 'value' && point?.value?.kind === 'singlePoint' && value.valid
+  const text = unconfiguredCollectorState ? '状态未配置' : binding.property === 'value' && point?.value?.kind === 'singlePoint' && value.valid
     ? (point.value.value ? '1' : '0') : mapped?.label ?? plainText;
   return {text: binding.property === 'value' && binding.unit && value.valid ? `${text} ${binding.unit}` : text,
     color, status, quality, sourceTime: point?.sourceTime ?? null, receivedTime: point?.receivedTime ?? null};

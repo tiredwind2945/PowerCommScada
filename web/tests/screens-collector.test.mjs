@@ -14,6 +14,15 @@ test('32 devices, 160 overview plus selected details, ordinary elements and no f
  assert.equal(collectorDetailIds(scene).size,128);assert.ok(scene.elements.length<2000);
  const sample=make().scenes[0];assert.ok(collectorReadiness(sample).length);assert.ok(sample.elements.every(e=>!e.binding&&!e.equipmentId));
 });
+test('unassociated slots remain in the drawing and do not block readiness',()=>{
+ const row={...sampleCollectorRows()[0],equipmentId:'equipment-1',bindings:{},notApplicable:[]};
+ const scene=make([row]).scenes[0];assert.deepEqual(collectorReadiness(scene),[]);
+ const slot=scene.elements.find(e=>e.bindingSlot?.key.endsWith('-isolator'));
+ assert.equal(slot.kind,'disconnector');assert.equal(slot.binding,undefined);
+ slot.binding={...binding(1),states:[]};assert.match(collectorReadiness(scene).join(' '),/分\/合/);
+ const omitted=make([{...row,notApplicable:['isolator']}]).scenes[0];
+ assert.equal(omitted.elements.some(e=>e.bindingSlot?.key.endsWith('-isolator')),false);
+});
 test('line continuation does not truncate and independent generation does not mutate original',()=>{
  const rows=Array.from({length:65},(_,i)=>({...sampleCollectorRows()[0],key:`d${i}`,code:`A${i}`}));const pack=make(rows);assert.equal(pack.scenes.length,3);assert.equal(pack.scenes.reduce((n,s)=>n+s.collector.devices.length,0),65);
  pack.scenes[0].elements[0].text='人工修改';assert.notEqual(make(rows).scenes[0].elements[0].text,'人工修改');
@@ -24,8 +33,7 @@ test('collector metadata rejects hidden reference overlap, broken group, require
  const scene=boundScene();delete scene.collector;assert.ok(validateScene(scene).length,'legacy cap remains 32');
 });
 test('CSV preserves quoted labels and demands explicit source identities and polarity',()=>{
- const line='dev,A01,"A,线路",F01,e1,dual,isolator,n1,p1,0,1,false';const rows=parseCollectorCsv(collectorCsvHeader+'\r\n'+line);assert.equal(rows[0].line,'A,线路');assert.equal(rows[0].bindings.isolator.states[0].meaning,'open');
- assert.throws(()=>parseCollectorCsv(collectorCsvHeader+'\n'+line.replace(',0,1,',',1,1,')));
+ const line='dev,A01,"A,线路",F01,e1,dual,isolator,n1,p1,false';const rows=parseCollectorCsv(collectorCsvHeader+'\r\n'+line);assert.equal(rows[0].line,'A,线路');assert.deepEqual(rows[0].bindings.isolator.states,[]);
  assert.throws(()=>parseCollectorCsv(collectorCsvHeader+'\n'+line+'\n'+line));
 });
 const memory=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};};
@@ -53,6 +61,13 @@ test('screen stream rejects sequence gaps, out-of-scope points and late callback
  const stop=subscribeCollector(doc,'device-1',v=>updates.push(v),e=>errors.push(e),{WebSocket:Socket,baseUrl:'https://example.invalid',timers:{setTimeout:()=>1,clearTimeout:()=>{}}});
  const points=elementReferences(collectorElements(scene,'device-1')).map(r=>({...r,availability:'unavailable',state:null}));const m={schemaVersion:1,messageType:'ScreenSnapshot',sequence:'1',projectId:scene.projectId,screenId:scene.screenId,revisionId:doc.revisionId,rowVersion:'1',deviceKey:'device-1',points};
  connections[0].send(m);assert.equal(Object.keys(updates.at(-1)).length,164);connections[0].send({...m,messageType:'ScreenDelta',sequence:'3',points:[]});assert.ok(errors.length);assert.deepEqual(updates.at(-1),{});stop();const n=updates.length;connections[0].send(m);assert.equal(updates.length,n);
+});
+test('an empty authorised screen still confirms its subscription',()=>{
+ const scene=make([{...sampleCollectorRows()[0],equipmentId:'equipment-1'}]).scenes[0],updates=[];let socket;
+ class Socket{listeners={};constructor(){socket=this;}addEventListener(k,v){this.listeners[k]=v;}close(){}}
+ const stop=subscribeCollector({scene,revisionId:'r',rowVersion:'1'},'',(data,confirmed)=>updates.push({data,confirmed}),()=>assert.fail('empty screen should not fail'),{WebSocket:Socket,baseUrl:'https://example.invalid',timers:{setTimeout:()=>1,clearTimeout:()=>{}}});
+ socket.listeners.message({data:JSON.stringify({schemaVersion:1,messageType:'ScreenSnapshot',sequence:'1',projectId:scene.projectId,screenId:scene.screenId,revisionId:'r',rowVersion:'1',deviceKey:'',points:[]})});
+ assert.deepEqual(updates.at(-1),{data:{},confirmed:true});stop();
 });
 
 test('explicit single point polarity aliases and every bad quality remain distinct',()=>{

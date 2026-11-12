@@ -23,6 +23,15 @@ test('every supported historical IEC104 TypeId remains editable', () => {
   assert.match(validateInput(input({typeId: 13}), 'text'), /不匹配/);
 });
 
+test('double and enum switch meanings require explicit valid source codes',()=>{
+ const states={schemaVersion:2,openValue:'on',closedValue:'off',origin:'manual'};
+ assert.equal(validatePoint(point({type:'double_point',inputs:[input({typeId:3})],stateSemantics:states})), '');
+ assert.match(validatePoint(point({type:'double_point',inputs:[input({typeId:3})],stateSemantics:{...states,openValue:'intermediate'}})),/状态含义/);
+ assert.match(validatePoint(point({stateSemantics:states})),/状态含义/);
+ assert.equal(validatePoint(point({type:'enumeration',inputs:[],stateSemantics:{...states,openValue:'A',closedValue:'B'}}),{allowEmptyInputs:true}), '');
+ assert.match(validatePoint(point({type:'enumeration',inputs:[],stateSemantics:{...states,openValue:'A',closedValue:'A'}}),{allowEmptyInputs:true}),/状态含义/);
+});
+
 test('address and binding validation includes disabled references and all 16 rows', () => {
   const inputs = Array.from({length: 16}, (_, index) => input({bindingId: `binding-${index + 1}`, ioa: index, enabled: false}));
   assert.equal(validatePoint(point({inputs})), '');

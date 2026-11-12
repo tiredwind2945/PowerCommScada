@@ -58,6 +58,7 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
         if (!point || !id(point.pointId) || point.pointId <= after
             || typeof point.name !== 'string' || !point.name.trim() || point.name.length > 200
             || typeof point.unit !== 'string' || point.unit.length > 32
+            || !['single_point','double_point','analog','counter','enumeration','text'].includes(point.type)
             || !Array.isArray(point.nodes) || point.nodes.length > 16 || point.nodes.some(node => !id(node))
             || new Set(point.nodes).size !== point.nodes.length)
           throw new ScadaApiError(502, '点目录内容或顺序未通过校验。');

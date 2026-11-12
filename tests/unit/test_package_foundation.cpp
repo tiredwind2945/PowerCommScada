@@ -493,6 +493,12 @@ void TestPackageFoundation::logicalPointPackageRoundTripsAndRewritesReferences()
     auto wrongType = statePoint;
     wrongType.type = LogicalPointType::DoublePoint;
     QVERIFY(!validateLogicalPoint(wrongType));
+    auto doublePoint=source;SinglePointStateSemantics explicitState;explicitState.openValue="on";explicitState.closedValue="off";doublePoint.stateSemantics=explicitState;
+    QVERIFY(LogicalPointPackageCodec::decode(LogicalPointPackageCodec::encode(doublePoint),ProjectPackageImportMode::BackupRestore,{},&restored,&error));
+    QVERIFY(restored==doublePoint);
+    auto enumPoint=doublePoint;enumPoint.type=LogicalPointType::Enumeration;enumPoint.iec104Inputs.clear();enumPoint.stateSemantics->openValue="A";enumPoint.stateSemantics->closedValue="B";
+    QVERIFY(LogicalPointPackageCodec::decode(LogicalPointPackageCodec::encode(enumPoint),ProjectPackageImportMode::BackupRestore,{},&restored,&error));
+    QVERIFY(restored==enumPoint);
     statePoint.stateSemantics->trueText = QStringLiteral("  ");
     QVERIFY(!validateLogicalPoint(statePoint));
     statePoint.stateSemantics->trueText = QStringLiteral("断\n线");

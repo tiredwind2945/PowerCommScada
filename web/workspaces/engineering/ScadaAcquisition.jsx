@@ -15,6 +15,7 @@ export function ScadaAcquisition({context}) {
   const [bindingEditing, setBindingEditing] = useState(false);
   const [calculationEditing,setCalculationEditing] = useState(false);
   const [historyOpen,setHistoryOpen]=useState(false);
+  const [centralTab,setCentralTab]=useState('history');
   const [historyPending,setHistoryPending]=useState(false);
   const pending = channelEditing || pointEditing || bindingEditing || calculationEditing || historyPending;
   const hasEditingVersion = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(context.channel.revisionId || '');
@@ -27,7 +28,12 @@ export function ScadaAcquisition({context}) {
   }, [pending, context.onPendingChange]);
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
   if (context.point.business==='central') return context.historyVisible && context.point.revisionId
-    ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
+    ? <section aria-label="采集点配置"><nav className="eg-toolbar" aria-label="采集点配置类型">
+        <button type="button" className="eg-button" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}>历史记录</button>
+        <button type="button" className="eg-button" aria-pressed={centralTab==='states'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('states')}>点位状态配置</button>
+      </nav>{centralTab==='history'
+        ? <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={context.point} onPendingChange={setHistoryPending}/>
+        : <ScadaPoints context={{...context.point,editable:context.point.editable&&!context.inlineLocked}} embedded onEditorChange={setPointEditing}/>}</section>
     : null;
   if (historyOpen) return <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={{...context.point,editable:context.point.editable&&!context.inlineLocked}}
     onBack={()=>setHistoryOpen(false)} onPendingChange={setHistoryPending}/>;

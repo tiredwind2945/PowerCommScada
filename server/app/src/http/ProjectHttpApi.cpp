@@ -2668,6 +2668,10 @@ QFuture<transport::HttpResponse> ProjectHttpApi::dispatchOrReconcile(
                                 return publicError(context, 409,
                                     QStringLiteral("PUBLICATION_NODE_OFFLINE"),
                                     QStringLiteral("目标节点当前不在线"));
+                            case PublicationDispatchStartResult::NodeRecovering:
+                                return publicError(context, 409,
+                                    QStringLiteral("PUBLICATION_NODE_RECOVERING"),
+                                    QStringLiteral("节点正在恢复当前采集数据，尚未满足发布条件；请检查采集连接及点位首值"));
                             case PublicationDispatchStartResult::Conflict:
                                 return publicError(context, 409,
                                     QStringLiteral("PUBLICATION_DISPATCH_CONFLICT"),

@@ -61,8 +61,7 @@ export function collectorReadiness(scene) {
   for (const device of scene.collector.devices) if (!elements.get(device.anchorId)?.equipmentId) errors.push(`${device.code}：尚未关联真实设备`);
   for (const ref of scene.collector.requiredElementIds) {
     const e = elements.get(ref);
-    if (!e?.binding) errors.push(`${e?.bindingSlot?.label || ref}：必需点位尚未绑定`);
-    else if (e.binding.property === 'state' && !e.binding.states.some(s => s.meaning === 'open')
+    if (e?.binding?.property === 'state' && !e.binding.states.some(s => s.meaning === 'open')
       || e?.binding?.property === 'state' && !e.binding.states.some(s => s.meaning === 'closed')) errors.push(`${e.bindingSlot?.label || ref}：需明确分/合映射`);
   }
   return errors;

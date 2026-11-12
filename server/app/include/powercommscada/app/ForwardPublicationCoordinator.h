@@ -40,7 +40,7 @@ signals:
 
 private:
     enum class Phase {
-        Idle, PendingCheck, ReservingPrepare, PreparingCheck, WaitingPrepared,
+        Idle, PendingCheck, Quiescing, ReservingPrepare, PreparingCheck, WaitingPrepared,
         PreparedCheck, ReservingActivate, ActivatingCheck, WaitingApplied,
         Finished,
     };
@@ -74,6 +74,7 @@ private:
     QString m_rawSessionToken;
     Phase m_phase = Phase::Idle;
     bool m_deferCommit=false;
+    bool m_quiesceStarted=false;
 };
 
 } // namespace powercommscada::app

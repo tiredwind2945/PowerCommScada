@@ -3,6 +3,24 @@ import {createCadWorkerClient} from '../screens/cad-worker-client.mjs';
 import {unknownWriteStatus} from './pending-write.mjs';
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 18446744073709551615n;
+function validIdentityReviews(reviews,issues) {
+  if(reviews===undefined)return true;
+  if(!Array.isArray(reviews)||reviews.length>200)return false;
+  const keys=new Set();
+  return reviews.every(review=>{
+    if(!review||!id(review.fileId)||!id(review.channelId)||typeof review.resolutionKey!=='string'||!/^auto-identity\.[a-f0-9]{64}$/.test(review.resolutionKey)
+      ||keys.has(review.resolutionKey)||!Number.isInteger(review.pointCount)||review.pointCount<1||review.pointCount>10000
+      ||!Array.isArray(review.changes)||!review.changes.length||review.changes.length>review.pointCount
+      ||!issues.some(issue=>issue?.code==='AUTO_IDENTITY_REVIEW'&&issue.resolutionKey===review.resolutionKey&&issue.fileId===review.fileId&&issue.channelId===review.channelId))return false;
+    keys.add(review.resolutionKey);const pointIds=new Set();
+    return review.changes.every(change=>{
+      if(!change||!id(change.pointId)||pointIds.has(change.pointId)||typeof change.sheetName!=='string'||change.sheetName.length>128
+        ||!Number.isInteger(change.row)||change.row<1||change.row>11000||!Number.isInteger(change.ioa)||change.ioa<0||change.ioa>16777215
+        ||!['oldName','currentName','newName','oldUnit','currentUnit','newUnit','type'].every(key=>typeof change[key]==='string'&&change[key].length<=200))return false;
+      pointIds.add(change.pointId);return true;
+    });
+  });
+}
 export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, makeId = () => 'op-' + crypto.randomUUID()}) {
   if (!id(projectId)) throw Error('工程标识无效。');
   const request = createScadaRequester(fetchImpl,{timeoutMs:240000});
@@ -54,7 +72,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       return r.bundlePreparationEnabled;
     },
     plan: async fields => {const r=check(await request('/api/v1/engineering/plan?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}));
-      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
+      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
   };
 }
 export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:8*1024*1024};}

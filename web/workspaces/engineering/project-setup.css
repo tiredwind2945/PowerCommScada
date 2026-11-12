@@ -45,3 +45,7 @@
 .state-defaults-page .ps-semantic-pagination{gap:8px;margin-top:12px}
 @media(max-width:600px){.state-defaults-page>.ps-card{padding:12px}.state-defaults-page .ps-semantic-pagination{align-items:stretch}.state-defaults-page .ps-semantic-pagination span{flex-basis:100%}}
 .ps-import-issues{max-height:45vh;overflow:auto;padding-left:22px;line-height:1.7;overflow-wrap:anywhere}.ps-import-issues li+li{margin-top:10px}.ps-import-issues small{display:block;color:#60748c}
+.ps-identity-review { margin-top: 16px; padding: 16px; border: 1px solid #d5e1ec; border-radius: 8px; background: #fff; }
+.ps-identity-review h3 { margin: 0 0 8px; font-size: 15px; }
+.ps-identity-review p { line-height: 1.6; }
+.ps-identity-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }

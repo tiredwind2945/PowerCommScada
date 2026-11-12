@@ -1,4 +1,4 @@
-import {validateHistoryPolicy,validStateSemantics} from '../../shared/point-ui/model.mjs';
+import {validateHistoryPolicy,validPointStateSemantics} from '../../shared/point-ui/model.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 export const stagingStatuses={added:'新增',modified:'来源修改',unchanged:'保留现状',conflict:'冲突待处理',source_removed:'来源移除待处理'};
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v);
@@ -28,7 +28,7 @@ export function validatePreparedRow(p,t,row){
  if(!exact(p,['schemaVersion','planTaskRowVersion','choice','point','sha256'])||p.schemaVersion!==1||!t.preparation||p.planTaskRowVersion!==t.preparation.planTaskRowVersion||p.choice!==effective||!/^[a-f0-9]{64}$/.test(p.sha256)||row.sequence>t.preparation.afterRow)invalid();
  const absent=p.choice==='delete'||p.choice==='keep_current'&&row.current===null;
  if(absent?p.point!==null:!exact(p.point,['type','name','unit','inputs','historyPolicy','stateSemantics','sourceRowVersion']))invalid();
- if(!absent){if(validateHistoryPolicy(p.point.historyPolicy,p.point.type)||!validStateSemantics(p.point.stateSemantics)||p.point.stateSemantics!==null&&p.point.type!=='single_point')invalid();const expected=p.choice==='use_source'?{type:row.candidate?.type,name:row.candidate?.name,unit:row.candidate?.unit,inputs:[{bindingId:row.candidate?.bindingId,channelId:row.candidate?.channelId,ioa:row.candidate?.ioa,typeId:row.candidate?.typeId,enabled:true}]}:row.current;
+ if(!absent){if(validateHistoryPolicy(p.point.historyPolicy,p.point.type)||!validPointStateSemantics(p.point.stateSemantics,p.point.type))invalid();const expected=p.choice==='use_source'?{type:row.candidate?.type,name:row.candidate?.name,unit:row.candidate?.unit,inputs:[{bindingId:row.candidate?.bindingId,channelId:row.candidate?.channelId,ioa:row.candidate?.ioa,typeId:row.candidate?.typeId,enabled:true}]}:row.current;
   if(!/^(0|[1-9][0-9]{0,19})$/.test(p.point.sourceRowVersion)||(row.current===null)!==(p.point.sourceRowVersion==='0')||['type','name','unit'].some(k=>p.point[k]!==expected[k])||!Array.isArray(p.point.inputs)||p.point.inputs.length!==expected.inputs.length||p.point.inputs.some((b,i)=>!exact(b,['bindingId','channelId','ioa','typeId','enabled'])||Object.keys(b).some(k=>b[k]!==expected.inputs[i][k])))invalid();
  }return p;
 }

@@ -81,6 +81,6 @@ export function collectorRowsFromSymbols(symbols) {
   let previousY=null, line=0;
   return symbols.map((s,i)=>{
     if(previousY===null||Math.abs(s.y-previousY)>Math.max(s.radius,1)*4){line++;previousY=s.y;}
-    return {key:`device-${i+1}`,code:`设备${i+1}`,codeNeedsConfirmation:true,line:`线路${line}`,branchBox:'',equipmentId:'',variant:s.variant==='dual'?'dual':'single',bindings:{},notApplicable:[]};
+    return {key:`device-${i+1}`,code:`设备${i+1}`,line:`线路${line}`,branchBox:'',equipmentId:'',variant:s.variant==='dual'?'dual':'single',bindings:{},notApplicable:[]};
   });
 }

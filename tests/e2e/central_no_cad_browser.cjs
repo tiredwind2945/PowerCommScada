@@ -9,6 +9,7 @@ const {chromium}=require('playwright');
    const page=await browser.newPage({viewport:{width:1440,height:900}});
    await page.route('**/api/**',route=>route.fulfill({json:{schemaVersion:1,projectId:'collector-ui',revisionId:'draft',revisionRowVersion:'1',screens:[]}}));
    await page.goto((process.env.TEST_ORIGIN||'http://127.0.0.1:5190')+'/tests/collector-editor.html?business='+business);
+   if(business==='central')await page.getByText('其他创建方式').click();
    await page.getByRole('button',{name:'生成 2.5D 子页面',exact:true}).click();
    const dialog=page.locator('.sc-layout25d-modal');
    if(business==='central'){

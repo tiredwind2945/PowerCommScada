@@ -286,6 +286,29 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     }
     const QString messageType = document.object()
         .value(QStringLiteral("messageType")).toString();
+    if (messageType == QStringLiteral("PublicationQuiesce")) {
+        const auto request = document.object();
+        if (!m_welcome->negotiatedCapabilities.contains("publicationQuiesceV1")
+            || request.size() != 9 || request["protocolVersion"] != QJsonValue("1")
+            || request["schemaVersion"] != QJsonValue(1)
+            || request["nodeId"] != QJsonValue(m_welcome->nodeId)
+            || request["instanceId"] != QJsonValue(m_welcome->instanceId)
+            || request["sessionEpoch"] != QJsonValue(QString::number(m_welcome->sessionEpoch))
+            || request["projectId"] != QJsonValue(m_configService->activeProjectId())
+            || request["configRevision"] != QJsonValue(m_configService->actualRevision())
+            || m_welcome->expectedConfigRevisions.value(m_configService->activeProjectId()) != m_configService->actualRevision()
+            || !PowerComm::ForwardWire::identifier(request["publicationId"].toString())
+            || !m_publicationQuiesce.isEmpty() || m_configService->isApplying()
+            || !m_protocolRequest.isEmpty() || !m_protocolReleaseRequest.isEmpty()
+            || m_pendingControls || !m_controlChecks.isEmpty() || m_protocolJournalQueries
+            || (m_protocolExecutor && m_protocolExecutor->busy())) { close(); return; }
+        m_publicationQuiesce = request;
+        stopDataSession(DataPhase::SuspendedByActivation);
+        m_configService->invalidateDerivedInputs();
+        auto ack = request; ack["messageType"] = "PublicationQuiesceAck";
+        if (!send(QJsonDocument(ack).toJson(QJsonDocument::Compact))) close();
+        return;
+    }
     if (dataSuspendedByActivation()
         && (messageType == QStringLiteral("RecoveryObservationAck")
             || messageType == QStringLiteral("RecoveryObservationBoundaryAck")))
@@ -382,6 +405,9 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             || !m_configService->configStateResponse(payload, *m_welcome, &response)
             || !send(response)) close();
     } else if (messageType == QStringLiteral("PrepareConfig")) {
+        if (!m_publicationQuiesce.isEmpty()
+            && (document.object()["publicationId"] != m_publicationQuiesce["publicationId"]
+                || document.object()["projectId"] != m_publicationQuiesce["projectId"])) { close(); return; }
         QByteArray result;
         if (!m_configService->prepare(payload, *m_welcome, &result,
                                       m_factory, m_hello.capabilities)

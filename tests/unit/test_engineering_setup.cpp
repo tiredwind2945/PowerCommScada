@@ -654,6 +654,56 @@ private slots:
         const auto changedRaw=raw+QByteArray(" ");f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(changedRaw,QCryptographicHash::Sha256).toHex());
         f["contentBase64"]=QString::fromLatin1(changedRaw.toBase64());replaceFiles(s,{f});
         const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"AUTO_IDENTITY_SOURCE_CHANGED"));
+        const auto replacementPath=qEnvironmentVariable("POWERCOMM_PLANT_C_REPLACEMENT_XLSX");
+        if(!replacementPath.isEmpty()) {
+            QFile replacement(replacementPath);QVERIFY(replacement.open(QIODevice::ReadOnly));auto next=upload(replacement.readAll());
+            next["name"]="replacement.xlsx";next["format"]="xlsx";next["autoRecognize"]=true;next["ioaStart"]=1;replaceFiles(s,{next});
+            const auto review=planEngineeringSetup(s,{"node-1"});QVERIFY(!review.ready);QVERIFY(has(review,"AUTO_IDENTITY_REVIEW"));
+            const auto evidence=review.report["identityReviews"].toArray().first().toObject();QCOMPARE(evidence["pointCount"].toInt(),10000);
+            QCOMPARE(evidence["changes"].toArray().size(),311);
+            input=QJsonDocument::fromJson(s.setup.setupJson).object();input["resolutions"]=QJsonObject{{evidence["resolutionKey"].toString(),"use_source"}};s.setup.setupJson=encoded(input);
+            const auto accepted=planEngineeringSetup(s,{"node-1"});QVERIFY2(accepted.ready,qPrintable(QString::fromUtf8(encoded(accepted.report))));
+            QCOMPARE(accepted.projection.points.size(),qsizetype(10000));QSet<QString> firstIds,nextIds;
+            for(const auto &point:plan.projection.points)firstIds.insert(point.pointId);
+            for(const auto &point:accepted.projection.points)nextIds.insert(point.pointId);QCOMPARE(firstIds,nextIds);
+        }
+    }
+    void changedAutomaticFileRequiresIdenticalPointEvidence() {
+        auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        const QByteArray original="name,typeId,ioa\nFirst,1,1\nSecond,1,2\n";
+        auto f=upload(original);f["autoRecognize"]=true;replaceFiles(s,{f});
+        const auto first=planEngineeringSetup(s,{"node-1"});QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report))));
+        s.points=first.projection.points;s.channels=first.projection.channels;s.screens=first.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
+        input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        const auto check=[&](QByteArray raw,bool expected){auto next=upload(raw);next["autoRecognize"]=true;replaceFiles(s,{next});
+            const auto plan=planEngineeringSetup(s,{"node-1"});QCOMPARE(plan.ready,expected);
+            if(expected){QCOMPARE(plan.projection.points.size(),first.projection.points.size());
+                for(const auto &point:first.projection.points)QVERIFY(std::any_of(plan.projection.points.cbegin(),plan.projection.points.cend(),[&](const auto &p){return p.pointId==point.pointId&&p.name==point.name&&p.iec104Inputs==point.iec104Inputs;}));}
+            else QVERIFY(has(plan,"AUTO_IDENTITY_SOURCE_CHANGED"));};
+        check("name,typeId,ioa\r\nFirst,1,1\r\nSecond,1,2\r\n",true);
+        auto renamed=upload("name,typeId,ioa\nRenamed,1,1\nSecond,1,2\n");renamed["autoRecognize"]=true;replaceFiles(s,{renamed});
+        const auto review=planEngineeringSetup(s,{"node-1"});QVERIFY(!review.ready);QVERIFY(has(review,"AUTO_IDENTITY_REVIEW"));
+        const auto reviews=review.report["identityReviews"].toArray();QCOMPARE(reviews.size(),1);
+        const auto item=reviews.first().toObject();QCOMPARE(item["pointCount"].toInt(),2);QCOMPARE(item["changes"].toArray().size(),1);
+        const auto key=item["resolutionKey"].toString();QVERIFY(key.startsWith("auto-identity."));
+        auto withDecision=QJsonDocument::fromJson(s.setup.setupJson).object();withDecision["resolutions"]=QJsonObject{{key,"use_source"}};s.setup.setupJson=encoded(withDecision);
+        const auto accepted=planEngineeringSetup(s,{"node-1"});QVERIFY2(accepted.ready,qPrintable(QString::fromUtf8(encoded(accepted.report))));
+        QCOMPARE(accepted.projection.points.size(),first.projection.points.size());
+        const auto changedName=std::find_if(accepted.projection.points.cbegin(),accepted.projection.points.cend(),[](const auto &p){return p.name=="Renamed";});
+        QVERIFY(changedName!=accepted.projection.points.cend());
+        const auto originalPoint=std::find_if(first.projection.points.cbegin(),first.projection.points.cend(),[](const auto &p){return p.name=="First";});
+        QVERIFY(originalPoint!=first.projection.points.cend());QCOMPARE(changedName->pointId,originalPoint->pointId);QCOMPARE(changedName->iec104Inputs,originalPoint->iec104Inputs);
+        ++s.revision.rowVersion;++s.setup.rowVersion;const auto afterSave=planEngineeringSetup(s,{"node-1"});QVERIFY(afterSave.ready);
+        s.points[0].name+=" manually changed";
+        const auto stale=planEngineeringSetup(s,{"node-1"});QVERIFY(!stale.ready);QVERIFY(has(stale,"AUTO_IDENTITY_REVIEW"));
+        s.points=first.projection.points;
+        withDecision=QJsonDocument::fromJson(s.setup.setupJson).object();withDecision["resolutions"]=QJsonObject{};s.setup.setupJson=encoded(withDecision);
+        check("name,typeId,ioa\nSecond,1,2\nFirst,1,1\n",false);
+        check("name,typeId,ioa\nFirst,1,1\n",false);
+        check("name,typeId,ioa\nFirst,1,1\nSecond,1,2\nThird,1,3\n",false);
+        check("name,typeId,ioa\nFirst,1,3\nSecond,1,2\n",false);
+        check("name,typeId,ioa\nFirst,3,1\nSecond,1,2\n",false);
     }
     void automaticUnknownDevicesRemainUnassignedThroughPackage() {
         auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);

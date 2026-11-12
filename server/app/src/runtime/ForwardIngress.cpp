@@ -755,6 +755,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         }
         integration::forward_::TrustedForwardPeer peer;
         peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
+        peer.supportedOptionalCapabilities.insert(QStringLiteral("publicationQuiesceV1"));
         // Transport support belongs to this binary even without a raw writer.
         // The durable-input capabilities still require their actual persisters.
         peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));

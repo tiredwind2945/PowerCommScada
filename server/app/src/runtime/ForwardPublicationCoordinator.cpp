@@ -114,6 +114,25 @@ void ForwardPublicationCoordinator::onAuthorized(
     const auto &source = result.value();
     if (source.publication.runtimeBundle) m_retainedBundle = source;
     else m_retainedBundle.reset();
+    if (phase == Phase::PendingCheck && !m_deferCommit && !source.publication.runtimeBundle
+        && m_session->publicationRecoveryPending(source.publication.projectId)
+        && !m_session->publicationQuiescedFor(source.publication.projectId, m_publicationId)) {
+        m_phase = Phase::Quiescing;
+        connect(m_session, &integration::forward_::ForwardTlsSession::publicationQuiesced,
+                this, [this](const QString &project, const QString &publication) {
+            if (m_phase == Phase::Quiescing && publication == m_publicationId
+                && m_session && m_session->publicationQuiescedFor(project, publication))
+                check(Phase::PendingCheck); // Fresh authorization and source after the fence.
+        });
+        connect(m_session, &integration::forward_::ForwardTlsSession::closed,
+                this, [this] { if (m_phase == Phase::Quiescing) fail(QStringLiteral("PUBLICATION_QUIESCE_SESSION_CLOSED")); });
+        if (!m_session->requestPublicationQuiesce(source.publication.projectId, m_publicationId)) {
+            fail(QStringLiteral("PUBLICATION_QUIESCE_UNAVAILABLE"));
+            return;
+        }
+        m_quiesceStarted = true;
+        return;
+    }
     if (phase == Phase::PendingCheck) reservePrepare(source);
     else if (phase == Phase::PreparingCheck) sendPrepare(source);
     else if (phase == Phase::PreparedCheck) reserveActivate(source);
@@ -251,6 +270,7 @@ void ForwardPublicationCoordinator::failReserved(QString diagnosticCode)
     }
     m_phase = Phase::Finished;
     clearToken();
+    if (m_quiesceStarted && m_session) m_session->revoke();
     auto submission = m_publications.submitTransition(
         m_publicationId, PublicationTaskStatus::Preparing,
         PublicationTaskStatus::Failed, m_reserved.rowVersion);
@@ -282,6 +302,7 @@ void ForwardPublicationCoordinator::fail(QString diagnosticCode)
     }
     m_phase = Phase::Finished;
     clearToken();
+    if (m_quiesceStarted && m_session) m_session->revoke();
     emit blocked(std::move(diagnosticCode));
 }
 

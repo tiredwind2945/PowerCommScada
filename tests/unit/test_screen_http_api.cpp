@@ -212,6 +212,11 @@ public:
         if (m_state->revokeDuringBinding) m_state->authorization.bindings.clear();
         return okay(m_state->pointExists && reference.nodeId == QStringLiteral("node-1"));
     }
+    persistence::DbResult<std::optional<project::LogicalPoint>> findPoint(QStringView revision, QStringView id) override {
+        QMutexLocker lock(&m_state->mutex);
+        for(const auto &point:m_state->points) if(point.revisionId==revision&&point.pointId==id) return okay(std::optional{point});
+        return okay(std::optional<project::LogicalPoint>{});
+    }
     persistence::DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView after, int limit) override
     {
         ++m_state->pointListReads;
@@ -400,6 +405,26 @@ private slots:
         auto query=h.request();query.path=request.path;query.query="projectId=project-1&operationId=operation-1";
         QCOMPARE(wait(h.api.batch(query)).status,200);h.state->operation->actorUserId="someone-else";QCOMPARE(wait(h.api.batch(query)).status,403);
         h.state->revokeDuringBinding=true;QCOMPARE(wait(h.api.batch(request)).status,403);QCOMPARE(h.state->saves.load(),1);
+    }
+    void collectorPublishedSceneUsesPointStateSemantics() {
+        Harness h;
+        auto value=scene();auto e=element("point-1");e["kind"]="breaker";e["groupId"]="group-1";
+        auto binding=e["binding"].toObject();binding["property"]="state";binding["unit"]="";binding["states"]=QJsonArray{};e["binding"]=binding;
+        value["elements"]=QJsonArray{e};value["collector"]=QJsonObject{{"schemaVersion",1},{"stationName","测试站"},{"source","configured"},{"requiredElementIds",QJsonArray{}},{"devices",QJsonArray{QJsonObject{{"key","device-1"},{"code","A01"},{"line","A"},{"branchBox",""},{"groupId","group-1"},{"anchorId","element-1"},{"detailElementIds",QJsonArray{}}}}}};
+        h.addRecord("revision-live",value);
+        project::LogicalPoint point;point.projectId="project-1";point.revisionId="revision-live";point.pointId="point-1";point.type=project::LogicalPointType::SinglePoint;point.name="开关";
+        point.stateSemantics=project::SinglePointStateSemantics{QStringLiteral("合"),QStringLiteral("分")};h.state->points.append(point);
+        auto response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
+        auto states=json(response)["scene"].toObject()["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();
+        QCOMPARE(states.size(),2);QCOMPARE(states[0].toObject()["meaning"].toString(),QStringLiteral("closed"));
+        for(auto &entry:h.state->points)if(entry.revisionId=="revision-live"&&entry.pointId=="point-1")entry.stateSemantics.reset();response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
+        states=json(response)["scene"].toObject()["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();QVERIFY(states.isEmpty());
+        for(auto &entry:h.state->points)if(entry.revisionId=="revision-live"&&entry.pointId=="point-1") {
+            entry.type=project::LogicalPointType::DoublePoint;project::SinglePointStateSemantics codes;codes.openValue="on";codes.closedValue="off";entry.stateSemantics=codes;
+        }
+        response=wait(h.api.published(h.request(false,true,"screen-1")));QCOMPARE(response.status,200);
+        states=json(response)["scene"].toObject()["elements"].toArray()[0].toObject()["binding"].toObject()["states"].toArray();
+        QCOMPARE(states.size(),2);QCOMPARE(states[0].toObject()["value"].toString(),QString("on"));QCOMPARE(states[0].toObject()["meaning"].toString(),QString("open"));
     }
     void collectorWebSocketFullSnapshotDeltaAuthorizationAndQueue() {
         Harness h;h.state->authorization.bindings[1].permissions.insert("equipment.read");
@@ -621,6 +646,7 @@ private slots:
         QCOMPARE(response.status, 200);
         const auto first = json(response);
         QCOMPARE(first.value("points").toArray().size(), 1);
+        QCOMPARE(first.value("points").toArray().first().toObject().value("type").toString(), project::logicalPointTypeName(h.state->points.first().type));
         QCOMPARE(first.value("nextAfterPointId").toString(), QStringLiteral("point-1"));
         QVERIFY(!response.body.contains("point-2"));
         QCOMPARE(first.value("points").toArray().first().toObject().value("nodes").toArray().first().toString(), QStringLiteral("node-1"));

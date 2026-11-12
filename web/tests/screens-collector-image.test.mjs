@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {findTransformerSymbols,collectorRowsFromSymbols} from '../features/screens/collector-image.mjs';
 import {generateCollectorPack} from '../features/screens/collector-generator.mjs';
+import {planCollectorEquipment} from '../features/screens/collector-equipment.mjs';
 
 function drawing(centres=[]){
  const width=240,height=160,data=new Uint8ClampedArray(width*height*4).fill(255);
@@ -15,6 +16,9 @@ test('offline recognition finds repeated double-circle symbols and generates an 
  const symbols=findTransformerSymbols(drawing([[50,75],[115,75],[180,75]]));
  assert.equal(symbols.length,3);assert.ok(symbols[0].x<symbols[1].x&&symbols[1].x<symbols[2].x);
  const rows=collectorRowsFromSymbols(symbols);
+ assert.deepEqual(rows.map(row=>row.code),['设备1','设备2','设备3']);
+ const directory={schemaVersion:1,projectId:'project-1',stations:[],areas:[],equipment:[]};
+ assert.deepEqual(planCollectorEquipment(directory,'测试站',rows).rows.map(row=>row.code),['设备1','设备2','设备3']);
  const pack=generateCollectorPack({projectId:'project-1',prefix:'image',stationName:'测试站',rows,source:'sample'});
  assert.equal(pack.scenes[0].collector.devices.length,3);
  assert.ok(pack.scenes[0].elements.every(e=>!e.binding&&!e.equipmentId));

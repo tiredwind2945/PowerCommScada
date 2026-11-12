@@ -19,20 +19,19 @@ export function parseCollectorCsv(source) {
     if(c===','||c==='\n'||c==='\r'||c===undefined){cells.push(cell);cell='';ended=false;if(c!==','){if(c==='\r'&&source[i+1]==='\n')i++;if(cells.some(Boolean))rows.push(cells.splice(0));else cells.length=0;}continue;}
     if(ended)throw new Error('CSV引号后含多余字符');cell+=c;
   }
-  const columns=['key','code','line','branchBox','equipmentId','variant','role','nodeId','pointId','openValue','closedValue','notApplicable'];
+  const columns=['key','code','line','branchBox','equipmentId','variant','role','nodeId','pointId','notApplicable'];
   if(JSON.stringify(rows.shift())!==JSON.stringify(columns))throw new Error(`CSV表头必须为 ${columns.join(',')}`);
   if(rows.length>4096)throw new Error('CSV超过4096条映射');
   const devices=new Map();
   for(const cells of rows){if(cells.length!==columns.length)throw new Error('CSV列数不匹配');const r=Object.fromEntries(columns.map((k,i)=>[k,cells[i].trim()]));
     const base={key:r.key,code:r.code,line:r.line,branchBox:r.branchBox,equipmentId:r.equipmentId,variant:r.variant};
     let d=devices.get(r.key);if(!d){d={...base,bindings:{},notApplicable:[]};devices.set(r.key,d);}else if(Object.keys(base).some(k=>base[k]!==d[k]))throw new Error(`设备${r.key}的重复配置不一致`);
-    if(!r.role){if(r.nodeId||r.pointId||r.openValue||r.closedValue||r.notApplicable)throw new Error('未指定角色');continue;}
+    if(!r.role){if(r.nodeId||r.pointId||r.notApplicable)throw new Error('未指定角色');continue;}
     if(![...roles,...Object.keys(collectorMetrics)].includes(r.role)||d.bindings[r.role]||d.notApplicable.includes(r.role))throw new Error('角色无效或重复');
     if(r.notApplicable==='true'){if(r.nodeId||r.pointId)throw new Error('不适用槽不能绑定点');d.notApplicable.push(r.role);continue;}
     if(r.notApplicable&&r.notApplicable!=='false')throw new Error('notApplicable仅接受true/false');
     if(!validId(r.nodeId)||!validId(r.pointId))throw new Error('点或节点ID无效');
     const metric=collectorMetrics[r.role];const states=[];
-    if(!metric){if(!r.openValue||!r.closedValue||r.openValue===r.closedValue)throw new Error('必须分别指定分/合原始值');states.push({value:r.openValue,label:'分',color:'#16803c',meaning:'open'},{value:r.closedValue,label:'合',color:'#c62828',meaning:'closed'});}
     d.bindings[r.role]={nodeId:r.nodeId,pointId:r.pointId,property:metric?'value':'state',unit:metric?.[1]||'',decimals:metric?2:0,states};
   }
   return [...devices.values()];
@@ -77,4 +76,4 @@ export function generateCollectorPack({projectId,prefix,stationName,rows,source=
   if(scenes.length>16)throw new Error('一次最多生成16张画面，请分批制图');
   return {templateId:'collector',homeScreenId:scenes[0].screenId,scenes,issues:scenes.flatMap(collectorReadiness)};
 }
-export const collectorCsvHeader='key,code,line,branchBox,equipmentId,variant,role,nodeId,pointId,openValue,closedValue,notApplicable';
+export const collectorCsvHeader='key,code,line,branchBox,equipmentId,variant,role,nodeId,pointId,notApplicable';

@@ -8,9 +8,10 @@ const {chromium} = require('playwright');
   const root = path.resolve(__dirname, '../..');
   const source = `import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ScadaPoints} from './features/points/ScadaPoints.jsx';
-const context={projectId:'project',revisionId:'draft',business:'central',csrfToken:'csrf',epoch:1,editable:true,onChanged(){},onSessionExpired(){}};
-createRoot(document.getElementById('root')).render(<ScadaPoints context={context} embedded/>);`;
+import {ScadaAcquisition} from './workspaces/engineering/ScadaAcquisition.jsx';
+const point={projectId:'project',revisionId:'draft',business:'central',csrfToken:'csrf',epoch:1,editable:true,onChanged(){},onSessionExpired(){}};
+const context={point,channel:{revisionId:'draft'},historyVisible:true};
+createRoot(document.getElementById('root')).render(<ScadaAcquisition context={context}/>);`;
   const bundled = await build({stdin: {contents: source, resolveDir: path.join(root, 'web'), sourcefile: 'history-fixture.jsx', loader: 'jsx'},
     bundle: true, platform: 'browser', format: 'iife', write: false, logLevel: 'silent',
     loader: {'.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl'}, define: {'process.env.NODE_ENV': '"production"'}});
@@ -36,14 +37,27 @@ createRoot(document.getElementById('root')).render(<ScadaPoints context={context
       if (url.pathname === '/api/v1/draft-points' && request.method() === 'PUT') {
         const body = request.postDataJSON(); assert.equal(body.expectedRevisionRowVersion, String(revision));
         const target = rows.find(point => point.pointId === body.pointId); assert.ok(target);
-        writes.push(body.pointId); target.historyPolicy = body.historyPolicy; target.rowVersion = String(Number(target.rowVersion) + 1); revision++;
+        writes.push(body.pointId); target.historyPolicy = body.historyPolicy;if(Object.hasOwn(body,'stateSemantics'))target.stateSemantics=body.stateSemantics; target.rowVersion = String(Number(target.rowVersion) + 1); revision++;
         if (body.pointId === failId) return route.fulfill({status: 503, json: {message: '结果未知'}});
         return route.fulfill({json: {...target, schemaVersion: '1', projectId: 'project', revisionId: 'draft'}});
       }
       return route.fulfill({status: 404, json: {message: 'unknown fixture request'}});
     });
     await page.goto('http://history-fixture.test/');
+    await page.getByRole('button',{name:'点位状态配置'}).click();
     await page.getByRole('button', {name: '电压', exact: true}).waitFor();
+    await page.getByLabel('选择点位 遥信',{exact:true}).check();
+    await page.getByLabel('选择点位 已有策略',{exact:true}).check();
+    await page.getByRole('button',{name:/批量设置开关状态/}).click();
+    assert.equal(await page.getByRole('button',{name:'保存选中点位状态'}).isDisabled(),true);
+    await page.getByLabel('单点状态含义').selectOption('zero-closed');
+    await page.getByRole('button',{name:'保存选中点位状态'}).click();
+    await page.getByLabel('批量设置开关状态').waitFor({state:'detached'});
+    assert.deepEqual(writes,['p-b','p-c']);
+    assert.equal(rows[1].stateSemantics.falseText,'合');assert.equal(rows[1].stateSemantics.trueText,'分');
+    assert.equal(rows[2].stateSemantics.origin,'manual');writes=[];
+    await page.getByRole('button',{name:'重新读取点表'}).click();
+    await page.getByRole('button',{name:'电压',exact:true}).waitFor();
     await page.getByLabel('搜索完整点表').fill('遥信');
     await page.getByRole('button', {name: '搜索', exact: true}).click();
     await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1);
@@ -70,7 +84,25 @@ createRoot(document.getElementById('root')).render(<ScadaPoints context={context
     await page.getByText(/已确认保存 1\/3 个点位；批量设置已停止/).waitFor();
     assert.deepEqual(writes, ['p-a', 'p-b', 'p-a', 'p-b']);
     assert.equal(rows[2].historyPolicy.onValueChange, true);
+    await page.getByLabel('批量设置历史').getByRole('button',{name:'取消'}).click();
+    const double=row('p-d','双点','double_point',null);double.iec104Inputs[0].typeId=3;
+    const enumerated=row('p-e','枚举','enumeration',null);enumerated.iec104Inputs=[];
+    rows.push(double,enumerated);failId='';writes=[];
+    await page.getByRole('button',{name:'重新读取点表'}).click();
+    await page.getByLabel('选择点位 双点').check();
+    await page.getByRole('button',{name:/批量设置开关状态/}).click();
+    await page.getByLabel('双点状态含义').selectOption('zero-closed');
+    await page.getByRole('button',{name:'保存选中点位状态'}).click();
+    await page.getByLabel('批量设置开关状态').waitFor({state:'detached'});
+    assert.deepEqual(double.stateSemantics,{schemaVersion:2,openValue:'on',closedValue:'off',origin:'manual'});
+    await page.getByRole('button',{name:'重新读取点表'}).click();
+    await page.getByLabel('选择点位 枚举').check();
+    await page.getByRole('button',{name:/批量设置开关状态/}).click();
+    await page.getByLabel('批量分位源值').fill('A');await page.getByLabel('批量合位源值').fill('B');
+    await page.getByRole('button',{name:'保存选中点位状态'}).click();
+    await page.getByLabel('批量设置开关状态').waitFor({state:'detached'});
+    assert.deepEqual(enumerated.stateSemantics,{schemaVersion:2,openValue:'A',closedValue:'B',origin:'manual'});
     assert.deepEqual(errors, []);
-    console.log('PASS: central page bulk history, existing policy preservation, revision chaining, unknown outcome stops; fixture HTTP only');
+    console.log('PASS: central page bulk switch semantics and history, revision chaining, unknown outcome stops; fixture HTTP only');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error); process.exitCode = 1;});

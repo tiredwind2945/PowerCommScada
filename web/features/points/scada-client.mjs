@@ -59,7 +59,7 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken}, body: JSON.stringify(body)});
       if (result.schemaVersion !== '1' || result.projectId !== projectId || result.revisionId !== revisionId ||
           result.pointId !== point.id || result.type !== point.type || !pointValid(result) ||
-          Object.hasOwn(body,'stateSemantics') && (!Object.hasOwn(result,'stateSemantics') || (body.stateSemantics === null ? result.stateSemantics !== null : !result.stateSemantics || ['schemaVersion','falseText','trueText','origin','ruleVersion','category'].some(key => (result.stateSemantics[key] ?? (key === 'origin' ? 'manual' : '')) !== (body.stateSemantics[key] ?? (key === 'origin' ? 'manual' : ''))))))
+          Object.hasOwn(body,'stateSemantics') && (!Object.hasOwn(result,'stateSemantics') || (body.stateSemantics === null ? result.stateSemantics !== null : !result.stateSemantics || (body.stateSemantics.schemaVersion===2?['schemaVersion','openValue','closedValue','origin']:['schemaVersion','falseText','trueText','origin','ruleVersion','category']).some(key => (result.stateSemantics[key] ?? (key === 'origin' ? 'manual' : '')) !== (body.stateSemantics[key] ?? (key === 'origin' ? 'manual' : ''))))))
         throw new PointApiError(502, '保存结果不匹配，请重新读取点表核验。');
       return pointView(result);
     }

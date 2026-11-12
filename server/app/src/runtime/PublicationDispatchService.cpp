@@ -136,6 +136,13 @@ PublicationDispatchStartResult PublicationDispatchService::startOnThread(
         || (!reconcile && session->reportedActualRevision() != task.expectedActualRevision)
         || !session->capabilities().contains(capability))
         return PublicationDispatchStartResult::Conflict;
+    // Do not consume the original task or disconnect a healthy session while
+    // its current point snapshot and recovery boundary are still incomplete.
+    // Batch dispatch has a separate durable recovery protocol and must not be
+    // left blocked with an undispatched member by the single-task response.
+    if (!reconcile && !deferCommit && session->publicationRecoveryPending(task.projectId)
+        && !(task.artifactFormat == QStringLiteral("legacy") && session->canQuiescePublication()))
+        return PublicationDispatchStartResult::NodeRecovering;
     if (reconcile) {
         auto *recovery = new PublicationReconciliation(m_identity, m_publications, m_ingress, this);
         const QString node = task.nodeId;

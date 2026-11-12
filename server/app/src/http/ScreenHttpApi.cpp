@@ -318,6 +318,8 @@ public:
     }
     DbResult<QList<project::LogicalPoint>> listPoints(QStringView revisionId, QStringView afterPointId, int limit) override
     { return points->list(revisionId, afterPointId, {}, limit); }
+    DbResult<std::optional<project::LogicalPoint>> findPoint(QStringView revisionId, QStringView pointId) override
+    { return points->find(revisionId, pointId); }
     DbResult<QList<project::LogicalPoint>> searchPoints(
         QStringView revisionId, QStringView afterPointId, QStringView search, int limit) override
     { return points->search(revisionId, afterPointId, search, limit); }
@@ -635,6 +637,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                         if (point.projectId != query.projectId || point.revisionId != query.revisionId
                             || !validId(point.pointId) || point.pointId <= after
                             || point.name.trimmed().isEmpty() || point.name.size() > 200 || point.unit.size() > 32
+                            || project::logicalPointTypeName(point.type).isEmpty()
                             || (!query.search.isEmpty()
                                 && !point.pointId.contains(query.search, Qt::CaseInsensitive)
                                 && !point.name.contains(query.search, Qt::CaseInsensitive))) return unavailableResponse(context, false);
@@ -676,6 +679,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                     }
                     options.append(QJsonObject{{QStringLiteral("pointId"), point.pointId},
                         {QStringLiteral("name"), point.name}, {QStringLiteral("unit"), point.unit},
+                        {QStringLiteral("type"), project::logicalPointTypeName(point.type)},
                         {QStringLiteral("nodes"), nodeIds}});
                 }
                 authorization = current();
@@ -727,11 +731,27 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                     || record.value()->screenId != query.screenId || !screens::validateScreenSceneRecord(*record.value())
                     || !screens::decodeScreenScene(record.value()->sceneJson, &scene)) return unavailableResponse(context, false);
                 if (auto failure = checkBindings(scene)) return *failure;
+                auto resultRecord=*record.value();
+                if(published && scene.contains("collector")) {
+                    QSet<QString> pending;
+                    for(const auto &value:scene.value("elements").toArray()) {
+                        const auto binding=value.toObject().value("binding").toObject();
+                        if(binding.value("property")=="state") pending.insert(binding.value("pointId").toString());
+                    }
+                    for(const auto &id:pending) {
+                        auto point=backend->findPoint(query.revisionId,id);
+                        if(!point) return storageError(context,point.error());
+                        if(!point.value() || point.value()->projectId!=query.projectId || point.value()->revisionId!=query.revisionId) return unavailableResponse(context,false);
+                        const auto semantics=point.value()->stateSemantics?QJsonDocument::fromJson(project::encodeSinglePointStateSemantics(*point.value()->stateSemantics)).object():QJsonObject{};
+                        scene=screens::resolveCollectorPointSemantics(scene,id,semantics);
+                    }
+                    resultRecord.sceneJson=QJsonDocument(scene).toJson(QJsonDocument::Compact);
+                }
                 authorization = current();
                 if (!validSession(authorization)) return authError(authorization);
                 if (!allowed(authorization, query, published, &scene)) return forbidden(context);
                 if (auto failure = verifyReadBaseline()) return *failure;
-                return detailResponse(query, *record.value(), revision.value()->rowVersion, published);
+                return detailResponse(query, resultRecord, revision.value()->rowVersion, published);
             }
             auto records = backend->list(query.projectId, query.revisionId);
             if (!records) return storageError(context, records.error());

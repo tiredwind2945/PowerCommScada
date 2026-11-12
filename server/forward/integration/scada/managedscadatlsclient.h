@@ -188,6 +188,7 @@ private:
     quint64 m_receivedAckNextSequence = 0;
     RecoveryFence m_recoveryFence;
     DataPhase m_dataPhase = DataPhase::Inactive;
+    QJsonObject m_publicationQuiesce;
     quint64 m_dataGeneration = 0;
     int m_pointAckTimeoutMs = 10000;
     bool m_active = false;

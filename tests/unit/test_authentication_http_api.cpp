@@ -1524,6 +1524,8 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     auto reads = std::make_shared<std::atomic<int>>(0);
     auto creations = std::make_shared<std::atomic<int>>(0);
     auto dispatches = std::make_shared<std::atomic<int>>(0);
+    auto dispatchResult = std::make_shared<app::PublicationDispatchStartResult>(
+        app::PublicationDispatchStartResult::Accepted);
     project::BoundedPublicationPreparationWorker publications(
         [reads, creations](QString *)
             -> std::unique_ptr<project::IPublicationTaskRepository> {
@@ -1535,11 +1537,10 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
     app::ProjectHttpApi api(identities, policy,
         &publications,
-        [dispatches](project::PublicationTask task, QString token) {
+        [dispatches, dispatchResult](project::PublicationTask task, QString token) {
             if (task.publicationId == QStringLiteral("publication-new")
                 && !token.isEmpty()) ++*dispatches;
-            return QtFuture::makeReadyValueFuture(
-                app::PublicationDispatchStartResult::Accepted);
+            return QtFuture::makeReadyValueFuture(*dispatchResult);
         }, nullptr,
         [dispatches](project::PublicationTask task, QString token) {
             if (task.publicationId == QStringLiteral("publication-1")
@@ -1655,6 +1656,13 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     QCOMPARE(QJsonDocument::fromJson(accepted.body).object()
                  .value(QStringLiteral("accepted")), QJsonValue(true));
     QCOMPARE(dispatches->load(), 1);
+    *dispatchResult = app::PublicationDispatchStartResult::NodeRecovering;
+    const auto recovering = waitFor(api.dispatchPublicationTask(dispatch));
+    QCOMPARE(recovering.status, 409);
+    QCOMPARE(QJsonDocument::fromJson(recovering.body).object().value(QStringLiteral("code")),
+             QJsonValue(QStringLiteral("PUBLICATION_NODE_RECOVERING")));
+    *dispatchResult = app::PublicationDispatchStartResult::Accepted;
+    QCOMPARE(dispatches->load(), 2);
     QCOMPARE(waitFor(api.reconcilePublicationTask(dispatch)).status, 409);
     auto activation = create;
     body.insert(QStringLiteral("projectId"), QStringLiteral("project-1"));
@@ -1686,7 +1694,7 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     dispatchBody.insert(QStringLiteral("nodeId"), QStringLiteral("node-1"));
     activationDispatch.body = QJsonDocument(dispatchBody).toJson(QJsonDocument::Compact);
     QCOMPARE(waitFor(api.dispatchPublicationTask(activationDispatch)).status, 202);
-    QCOMPARE(dispatches->load(), 1);
+    QCOMPARE(dispatches->load(), 2);
     binding.permissions.remove(QStringLiteral("project.activate"));
     backendState->authorization.bindings[0] = binding;
     QCOMPARE(waitFor(api.dispatchPublicationTask(activationDispatch)).status, 403);
@@ -1703,7 +1711,7 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     injected.body = QJsonDocument(reconcileBody).toJson(QJsonDocument::Compact);
     QCOMPARE(waitFor(api.reconcilePublicationTask(injected)).status, 400);
     QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 202);
-    QCOMPARE(dispatches->load(), 2);
+    QCOMPARE(dispatches->load(), 3);
     auto blocked = create;
     auto blockedBody = QJsonDocument::fromJson(create.body).object();
     blockedBody.insert(QStringLiteral("publicationId"), QStringLiteral("publication-conflict"));
@@ -1721,7 +1729,7 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
     backendState->authorization.bindings.clear();
     QCOMPARE(waitFor(api.dispatchPublicationTask(dispatch)).status, 403);
     QCOMPARE(waitFor(api.reconcilePublicationTask(reconcile)).status, 403);
-    QCOMPARE(dispatches->load(), 2);
+    QCOMPARE(dispatches->load(), 3);
     QVERIFY(publications.stop());
     QVERIFY(identities.stop());
 }
@@ -2405,6 +2413,14 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(returnedSemantics.value(QStringLiteral("falseText")).toString(),QStringLiteral("未断线"));
     QCOMPARE(returnedSemantics.value(QStringLiteral("trueText")).toString(),QStringLiteral("断线"));
     QCOMPARE(returnedSemantics.value(QStringLiteral("origin")).toString(),QStringLiteral("manual"));
+    auto doubleBody=updatePointBody;doubleBody["type"]="double_point";
+    auto doubleInputs=doubleBody["iec104Inputs"].toArray();auto doubleInput=doubleInputs[0].toObject();doubleInput["typeId"]=3;doubleInputs[0]=doubleInput;doubleBody["iec104Inputs"]=doubleInputs;
+    doubleBody["stateSemantics"]=QJsonObject{{"schemaVersion",2},{"openValue","on"},{"closedValue","off"},{"origin","manual"}};
+    auto doubleRequest=updatePoint;doubleRequest.body=QJsonDocument(doubleBody).toJson(QJsonDocument::Compact);
+    const auto doubleResponse=waitFor(api.updateDraftPoint(doubleRequest));QCOMPARE(doubleResponse.status,200);
+    QCOMPARE(QJsonDocument::fromJson(doubleResponse.body).object()["stateSemantics"].toObject()["openValue"].toString(),QString("on"));
+    doubleBody["stateSemantics"]=QJsonObject{{"schemaVersion",2},{"openValue","intermediate"},{"closedValue","off"},{"origin","manual"}};
+    doubleRequest.body=QJsonDocument(doubleBody).toJson(QJsonDocument::Compact);QCOMPARE(waitFor(api.updateDraftPoint(doubleRequest)).status,400);
     semanticsBody[QStringLiteral("stateSemantics")]=QJsonObject{{QStringLiteral("schemaVersion"),1},{QStringLiteral("falseText"),QStringLiteral(" ")},{QStringLiteral("trueText"),QStringLiteral("断线")}};
     semanticsUpdate.body=QJsonDocument(semanticsBody).toJson(QJsonDocument::Compact);
     QCOMPARE(waitFor(api.updateDraftPoint(semanticsUpdate)).status,400);

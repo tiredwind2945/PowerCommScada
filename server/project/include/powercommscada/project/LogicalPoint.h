@@ -36,9 +36,14 @@ struct SinglePointStateSemantics
     QString origin = QStringLiteral("manual");
     QString ruleVersion;
     QString category;
+    // Non-empty pair records the explicitly confirmed raw codes of a double
+    // point or enumeration. Empty means the original single-point text form.
+    QString openValue;
+    QString closedValue;
     bool operator==(const SinglePointStateSemantics &other) const
     { return falseText == other.falseText && trueText == other.trueText
-        && origin == other.origin && ruleVersion == other.ruleVersion && category == other.category; }
+        && origin == other.origin && ruleVersion == other.ruleVersion && category == other.category
+        && openValue == other.openValue && closedValue == other.closedValue; }
     bool operator!=(const SinglePointStateSemantics &other) const
     { return !(*this == other); }
 };

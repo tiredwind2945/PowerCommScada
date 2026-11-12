@@ -370,6 +370,8 @@ private slots:
     void patrolOutputRequiresNegotiatedCapability();
     void configStateProofRequiresScopedQueryAndCommittedRuntime();
     void managedTlsRecoverySessionOnlyAnswersStateQueries();
+    void managedTlsQuiesceAllowsReplacementWithoutOldValues_data();
+    void managedTlsQuiesceAllowsReplacementWithoutOldValues();
     void observationMonoKeepsProducerAliveDuringRealChannelDisconnect();
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls_data();
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls();
@@ -420,6 +422,79 @@ private slots:
     void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
     void managedPendingOutputDiagnosticsScale();
 };
+
+void RuntimeTests::managedTlsQuiesceAllowsReplacementWithoutOldValues_data()
+{
+    QTest::addColumn<bool>("wrongPublication");
+    QTest::newRow("replace") << false;
+    QTest::newRow("different-task-rejected") << true;
+}
+
+void RuntimeTests::managedTlsQuiesceAllowsReplacementWithoutOldValues()
+{
+    QFETCH(bool, wrongPublication);
+    if (!QSslSocket::supportsSsl() || QStandardPaths::findExecutable("openssl").isEmpty()) QSKIP("TLS/OpenSSL unavailable");
+    QTemporaryDir directory; QVERIFY(directory.isValid());
+    QVERIFY(makeTestCertificate(directory.path(), "localhost")); QVERIFY(makeTestCertificate(directory.path(), "client"));
+    auto model = project(); auto binding = streamBinding(1); binding.channelId = {"input"};
+    PointDefinition point; point.id = binding.pointId; point.name = "offline-input";
+    point.kind = PointKind::Status; point.valueType = ValueType::Boolean;
+    model.points = {point}; model.bindings = {binding};
+    const auto encoded = ProjectModelJsonCodec::encode(model); QVERIFY(encoded);
+    Scada::PrepareConfig old;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &old));
+    const auto path = directory.filePath("applied.json"); QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(old));
+    auto factory = std::make_shared<SimulatedFactory>();
+    PowerCommForwarder::DurableEventQueue events; QSignalSpy eventReady(&events, &PowerCommForwarder::DurableEventQueue::ready);
+    QVERIFY(events.open(directory.filePath("events.db"))); QTRY_COMPARE(eventReady.size(), 1); QVERIFY(eventReady[0][0].toBool());
+    PowerCommForwarder::DurableObservationQueue observations;
+    QSignalSpy observationReady(&observations, &PowerCommForwarder::DurableObservationQueue::ready);
+    QSignalSpy pages(&observations, &PowerCommForwarder::DurableObservationQueue::pageReady);
+    observations.open(directory.filePath("observations.db")); QTRY_COMPARE(observationReady.size(), 1); QVERIFY(observationReady[0][0].toBool());
+    Scada::ManagedConfigService service(5000, path);
+    service.setEventQueue(&events); service.setObservationQueue(&observations);
+    QSignalSpy restored(&service, &Scada::ManagedConfigService::restored);
+    QVERIFY(service.restore(u"node-1", factory)); QTRY_COMPARE_WITH_TIMEOUT(restored.size(), 1, 5000);
+    QVERIFY(restored[0][0].toBool()); QCOMPARE(service.actualRevision(), QString("revision-4"));
+    QTRY_VERIFY(observations.status()["captureActive"].toBool());
+    const auto oldStream = observations.status()["streamId"].toString(); QVERIFY(!oldStream.isEmpty());
+    QCOMPARE(service.pointSource()->bindings().size(), 1); QVERIFY(service.pointSource()->latest().isEmpty());
+    QSslServer server; server.setSslConfiguration(testTlsConfiguration(directory.path(), "localhost", "client"));
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0)); QPointer<QSslSocket> socket;
+    connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&] { socket = qobject_cast<QSslSocket *>(server.nextPendingConnection()); });
+    auto hello = handshakeHello(); hello.appliedConfigRevision = "revision-4";
+    hello.capabilities = {"capabilityNegotiationV1", "publicationQuiesceV1", "configReplace"};
+    Scada::ManagedScadaTlsClient client; QSignalSpy disconnected(&client, &Scada::ManagedScadaTlsClient::disconnected);
+    QVERIFY(client.connectToScada("127.0.0.1", server.serverPort(), "localhost", testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service, factory));
+    QTRY_VERIFY_WITH_TIMEOUT(socket, 5000); QByteArray buffer; QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    auto welcome = QJsonDocument::fromJson(encodedWelcome()).object();
+    welcome["projects"] = QJsonArray{QJsonObject{{"projectId", "project-a"}, {"expectedConfigRevision", "revision-4"}}};
+    welcome["negotiatedCapabilities"] = QJsonArray{"capabilityNegotiationV1", "publicationQuiesceV1"};
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact))); QTRY_VERIFY_WITH_TIMEOUT(client.isReady(), 5000);
+    QJsonObject stop{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", "PublicationQuiesce"},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", "instance-1"}, {"sessionEpoch", "7"},
+        {"configRevision", "revision-4"}, {"publicationId", "publication-new"}};
+    socket->write(tlsFrame(QJsonDocument(stop).toJson(QJsonDocument::Compact)));
+    auto ack = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(ack["messageType"], QJsonValue("PublicationQuiesceAck"));
+    auto request = QJsonDocument::fromJson(preparePayload(encoded.value())).object();
+    request["publicationId"] = wrongPublication ? "other" : "publication-new";
+    request["configRevision"] = "revision-5"; request["expectedActualRevision"] = "revision-4";
+    socket->write(tlsFrame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+    if (wrongPublication) { QTRY_COMPARE_WITH_TIMEOUT(disconnected.size(), 1, 5000); QCOMPARE(service.actualRevision(), QString("revision-4")); return; }
+    auto prepared = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(prepared["phase"], QJsonValue("prepared"));
+    QCOMPARE(service.actualRevision(), QString("revision-4"));
+    socket->write(tlsFrame(activatePayload(QJsonDocument(request).toJson(QJsonDocument::Compact))));
+    auto applied = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(applied["phase"], QJsonValue("applied"));
+    QCOMPARE(service.actualRevision(), QString("revision-5"));
+    observations.requestPage("old-capture", oldStream); QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 5000);
+    const auto records = pages[0][1].toJsonObject()["records"].toArray();
+    QVERIFY(records.size() >= 2); QCOMPARE(records.last().toObject()["kind"], QJsonValue("gap"));
+    QCOMPARE(records.last().toObject()["reason"], QJsonValue("sourceDiscontinuity"));
+    client.disconnectFromScada(); QVERIFY(service.runtime().stop());
+}
 
 void RuntimeTests::patrolOutputRequiresNegotiatedCapability()
 {

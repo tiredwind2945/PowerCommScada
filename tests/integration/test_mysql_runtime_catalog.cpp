@@ -8,6 +8,7 @@
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
+#include "../../server/persistence/adapters/mysql/src/infrastructure/ForwardingArtifactPrivate.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -17,6 +18,7 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QTest>
+#include <algorithm>
 
 using namespace powercommscada;
 using namespace persistence;
@@ -27,7 +29,26 @@ private slots:
     void publishedCurrentArchivedUnknownAndBaseline();
     void sourceOrderAcrossPagesForLegacyAndPartitioned();
     void readOnlySourceOrderExistingProject();
+    void centralDiscretePointWriteRoundTrip();
 };
+void MySqlRuntimeCatalogTest::centralDiscretePointWriteRoundTrip()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_runtime_catalog_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable runtime-catalog MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";const auto password=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+    auto connected=MySqlLogicalPointRepository::connect(config,password);QVERIFY(connected);auto points=connected.takeValue();
+    const auto name=QStringLiteral("discrete-draft-fixture");{
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName(config.username);db.setPassword(password);QVERIFY(db.open());QSqlQuery query(db);
+        QVERIFY(query.exec("INSERT INTO projects(project_id,name,project_status,active_revision_id,row_version,created_at,updated_at) VALUES('state-project','State','pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(query.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('state-draft','state-project',NULL,1,'draft','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));query.finish();db.close();
+    }QSqlDatabase::removeDatabase(name);
+    project::LogicalPoint point;point.projectId="state-project";point.revisionId="state-draft";point.pointId="double-point";point.name="双点";point.unit="";point.type=project::LogicalPointType::DoublePoint;
+    auto created=points->createInDraft(point,1);QVERIFY2(created,created?"":qPrintable(created.error().diagnosticCode));point=created.value();project::SinglePointStateSemantics semantics;semantics.openValue="on";semantics.closedValue="off";point.stateSemantics=semantics;
+    const auto updated=points->updateInDraft(point,2,1);QVERIFY2(updated,updated?"":qPrintable(updated.error().diagnosticCode));QVERIFY(updated.value().stateSemantics==point.stateSemantics);
+    auto stored=points->find(u"state-draft",u"double-point");QVERIFY(stored&&stored.value());QCOMPARE(stored.value()->stateSemantics->openValue,QString("on"));
+    point.pointId="enum-point";point.name="枚举";point.type=project::LogicalPointType::Enumeration;point.stateSemantics.reset();created=points->createInDraft(point,3);QVERIFY2(created,created?"":qPrintable(created.error().diagnosticCode));point=created.value();semantics.openValue="A";semantics.closedValue="B";point.stateSemantics=semantics;
+    const auto enumUpdated=points->updateInDraft(point,4,1);QVERIFY2(enumUpdated,enumUpdated?"":qPrintable(enumUpdated.error().diagnosticCode));stored=points->find(u"state-draft",u"enum-point");QVERIFY(stored&&stored.value());QCOMPARE(stored.value()->stateSemantics->closedValue,QString("B"));
+}
 void MySqlRuntimeCatalogTest::readOnlySourceOrderExistingProject()
 {
     const auto projectId=qEnvironmentVariable("POWERCOMM_READONLY_CATALOG_PROJECT");
@@ -195,6 +216,32 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
     QVERIFY(byId.value(QStringLiteral("point-unbound")).stateSemantics.has_value());
     QCOMPARE(byId.value(QStringLiteral("point-unbound")).stateSemantics->trueText, QStringLiteral("故障"));
     QCOMPARE(byId.value(QStringLiteral("point-unbound")).stateSemantics->origin, QStringLiteral("default"));
+    {
+        const auto name=QStringLiteral("runtime-discrete-semantics-fixture");auto db=QSqlDatabase::addDatabase("QMYSQL",name);
+        db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName(config.username);db.setPassword(password);QVERIFY(db.open());
+        QSqlQuery query(db);project::SinglePointStateSemantics codes;codes.openValue="on";codes.closedValue="off";
+        auto update=[&](const QString &type,const project::SinglePointStateSemantics &mapping){query.prepare("UPDATE logical_points SET point_type=?,state_semantics=? WHERE revision_id='revision-live' AND point_id='point-unbound'");query.addBindValue(type);query.addBindValue(QString::fromUtf8(project::encodeSinglePointStateSemantics(mapping)));return query.exec();};
+        const QJsonObject slot{{"key","sw"},{"label","刀闸"},{"property","state"},{"unit",""},{"decimals",0}};
+        const QJsonObject style{{"id","sw"},{"kind","breaker"},{"x",0},{"y",0},{"width",40},{"height",60},{"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#334155"},{"fill","none"},{"strokeWidth",1},{"text",""},{"groupId","g"},{"bindingSlot",slot},{"binding",QJsonObject{{"pointId","point-unbound"},{"nodeId","node-1"},{"property","state"},{"unit",""},{"decimals",0},{"states",QJsonArray{QJsonObject{{"value","off"},{"label","分"},{"color","#16803c"},{"meaning","open"}},QJsonObject{{"value","on"},{"label","合"},{"color","#c62828"},{"meaning","closed"}}}}}}};
+        auto anchor=style;anchor["id"]="anchor";anchor["kind"]="transformer";anchor.remove("binding");anchor.remove("bindingSlot");anchor["equipmentId"]="equipment-1";
+        QJsonObject scene{{"schemaVersion",1},{"projectId","catalog-project"},{"screenId","state-test"},{"name","测试"},{"width",1000},{"height",700},{"background","#ffffff"},{"gridSize",10},{"elements",QJsonArray{style,anchor}},{"resources",QJsonArray{}},{"collector",QJsonObject{{"schemaVersion",1},{"stationName","站"},{"source","configured"},{"requiredElementIds",QJsonArray{"sw"}},{"devices",QJsonArray{QJsonObject{{"key","d"},{"code","D"},{"line","L"},{"branchBox",""},{"groupId","g"},{"anchorId","anchor"},{"detailElementIds",QJsonArray{}}}}}}}};
+        const auto encodedScene=QJsonDocument(scene).toJson(QJsonDocument::Compact);QJsonObject decoded;QString sceneError;QVERIFY2(screens::decodeScreenScene(encodedScene,&decoded,&sceneError),qPrintable(sceneError));
+        auto unboundStyle=style;unboundStyle.remove("binding");auto unboundScene=scene;unboundScene["elements"]=QJsonArray{unboundStyle,anchor};
+        query.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES('revision-live','state-test',1,?)");query.addBindValue(QJsonDocument(unboundScene).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        auto readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
+        QVERIFY(query.exec("DELETE FROM project_screen_scenes WHERE revision_id='revision-live' AND screen_id='state-test'"));
+        query.prepare("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES('revision-live','state-test',1,?)");query.addBindValue(encodedScene);QVERIFY(query.exec());
+        QVERIFY(query.exec("UPDATE logical_points SET point_type='double_point',state_semantics=NULL WHERE revision_id='revision-live' AND point_id='point-unbound'"));
+        readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("SCREEN_PUBLICATION_NOT_READY"));
+        QVERIFY(update("double_point",codes));auto snapshot=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(snapshot);
+        readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
+        auto point=std::find_if(snapshot.value().points.cbegin(),snapshot.value().points.cend(),[](const auto &item){return item.pointId=="point-unbound";});QVERIFY(point!=snapshot.value().points.cend());QVERIFY(point->stateSemantics);QCOMPARE(point->stateSemantics->openValue,QString("on"));
+        codes.openValue="A";codes.closedValue="B";QVERIFY(update("enumeration",codes));snapshot=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(snapshot);
+        readiness=validateForwardingArtifact(db,u"catalog-project",u"revision-live",u"node-1",QByteArrayView{});QVERIFY(!readiness);QCOMPARE(readiness.error().diagnosticCode,QString("FORWARDING_ARTIFACT_INPUT_INVALID"));
+        point=std::find_if(snapshot.value().points.cbegin(),snapshot.value().points.cend(),[](const auto &item){return item.pointId=="point-unbound";});QVERIFY(point!=snapshot.value().points.cend());QVERIFY(point->stateSemantics);QCOMPARE(point->stateSemantics->closedValue,QString("B"));
+        const project::SinglePointStateSemantics original{QStringLiteral("正常"),QStringLiteral("故障"),QStringLiteral("default"),QStringLiteral("rules-v1"),QStringLiteral("fault")};QVERIFY(update("single_point",original));QVERIFY(query.exec("DELETE FROM project_screen_scenes WHERE revision_id='revision-live' AND screen_id='state-test'"));query.finish();db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("runtime-discrete-semantics-fixture"));
     QCOMPARE(byId.value(QStringLiteral("point-multiple")).sourceStatus, QStringLiteral("ambiguous"));
     QVERIFY(!byId.contains(QStringLiteral("point-missing")));
     const auto history = repository->snapshot(u"catalog-project", project::RuntimeCatalogPurpose::History);

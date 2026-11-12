@@ -205,6 +205,13 @@ bool decodeHistoryRecordPolicy(QByteArrayView payload,
 QByteArray encodeSinglePointStateSemantics(const SinglePointStateSemantics &mapping)
 {
     static const QRegularExpression controlCharacters(QStringLiteral("[\\x00-\\x1F\\x7F]"));
+    if(!mapping.openValue.isEmpty() || !mapping.closedValue.isEmpty()) {
+        if(mapping.origin!=u"manual" || mapping.openValue.trimmed().isEmpty() || mapping.closedValue.trimmed().isEmpty()
+            || mapping.openValue!=mapping.openValue.trimmed() || mapping.closedValue!=mapping.closedValue.trimmed()
+            || mapping.openValue==mapping.closedValue || mapping.openValue.size()>64 || mapping.closedValue.size()>64
+            || mapping.openValue.contains(controlCharacters) || mapping.closedValue.contains(controlCharacters)) return {};
+        return QJsonDocument(QJsonObject{{"schemaVersion",2},{"openValue",mapping.openValue},{"closedValue",mapping.closedValue},{"origin","manual"}}).toJson(QJsonDocument::Compact);
+    }
     if (mapping.falseText.trimmed().isEmpty() || mapping.trueText.trimmed().isEmpty()
         || mapping.falseText.size() > 64 || mapping.trueText.size() > 64
         || (mapping.origin != u"manual" && mapping.origin != u"default")
@@ -231,6 +238,11 @@ bool decodeSinglePointStateSemantics(QByteArrayView payload,
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(payload.toByteArray(), &parseError);
     const auto object = document.object();
+    if(parseError.error==QJsonParseError::NoError && document.isObject() && object.size()==4 && object.value("schemaVersion")==2
+       && object.value("origin")=="manual" && object.value("openValue").isString() && object.value("closedValue").isString()) {
+        SinglePointStateSemantics result;result.origin="manual";result.openValue=object.value("openValue").toString();result.closedValue=object.value("closedValue").toString();
+        if(!encodeSinglePointStateSemantics(result).isEmpty()){*mapping=std::move(result);if(error)error->clear();return true;}
+    }
     if (parseError.error != QJsonParseError::NoError || !document.isObject()
         || (object.size() != 3 && object.size() != 6) || object.value(QStringLiteral("schemaVersion")) != 1
         || !object.value(QStringLiteral("falseText")).isString()
@@ -279,10 +291,14 @@ bool validateLogicalPoint(const LogicalPoint &point, QString *error)
         if (error) *error = QStringLiteral("IEC 104 输入绑定超过每点 16 项上限");
         return false;
     }
-    if (point.stateSemantics && (point.type != LogicalPointType::SinglePoint
-        || encodeSinglePointStateSemantics(*point.stateSemantics).isEmpty())) {
-        if (error) *error = QStringLiteral("仅单点可配置有效的状态含义");
-        return false;
+    if(point.stateSemantics) {
+        const auto &mapping=*point.stateSemantics;const bool explicitValues=!mapping.openValue.isEmpty()||!mapping.closedValue.isEmpty();
+        const bool supported = !explicitValues ? point.type==LogicalPointType::SinglePoint
+            : point.type==LogicalPointType::Enumeration || (point.type==LogicalPointType::DoublePoint
+                && ((mapping.openValue=="off"&&mapping.closedValue=="on")||(mapping.openValue=="on"&&mapping.closedValue=="off")));
+        if(!supported || encodeSinglePointStateSemantics(mapping).isEmpty()) {
+            if(error)*error=QStringLiteral("状态含义与点类型不符");return false;
+        }
     }
     if (point.historyPolicy
         && (!history::validateHistoryRecordPolicy(*point.historyPolicy)

@@ -4,7 +4,7 @@ const normalize = value => String(value||'').normalize('NFKC').toLowerCase().rep
 
 // Only associate an exact station + equipment + role name, a compatible type
 // and unit, and a single authorized source. Leave every ambiguity untouched.
-export function matchCollectorMeasurements(station, rows, pointDefinitions, authorizedPoints) {
+export function matchCollectorMeasurements(station, rows, pointDefinitions, authorizedPoints, suppressed = new Set()) {
   const normalizedStation=normalize(station);
   if(!normalizedStation)throw new Error('请先填写站名。');
   const directory=new Map(authorizedPoints.map(p=>[p.pointId,p]));
@@ -14,7 +14,7 @@ export function matchCollectorMeasurements(station, rows, pointDefinitions, auth
     const code=normalize(row.code),bindings={...row.bindings};
     if(!code||row.codeNeedsConfirmation||counts.get(code)!==1)return {...row,bindings};
     for(const [role,[label,unit]] of Object.entries(collectorMetrics)){
-      if(bindings[role]||row.notApplicable?.includes(role))continue;
+      if(bindings[role]||row.notApplicable?.includes(role)||suppressed.has(JSON.stringify([row.key,role])))continue;
       const expected=normalizedStation+code+normalize(label);
       const candidates=pointDefinitions.filter(p=>p.type==='analog'&&p.unit===unit&&normalize(p.name)===expected);
       if(candidates.length!==1)continue;

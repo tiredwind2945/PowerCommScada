@@ -671,6 +671,7 @@
                           "pointId",
                           "name",
                           "unit",
+                          "type",
                           "nodes"
                         ],
                         "properties": {
@@ -685,6 +686,9 @@
                           "unit": {
                             "type": "string",
                             "maxLength": 32
+                          },
+                          "type": {
+                            "enum": ["single_point", "double_point", "analog", "counter", "enumeration", "text"]
                           },
                           "nodes": {
                             "type": "array",
