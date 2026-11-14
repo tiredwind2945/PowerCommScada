@@ -1,5 +1,6 @@
 #include "powercommscada/identity/audit/AuditRetention.h"
 #include "powercommscada/identity/audit/AuditArchiveQuery.h"
+#include "powercommscada/identity/audit/AuditArchiveSetQuery.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -35,7 +36,7 @@ bool privateParent(const QString &path){
 }
 QByteArray readPrivate(const QString &path,qsizetype maximum){
     if(!privateParent(path))return {};
-    const int fd=::open(QFile::encodeName(path).constData(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return {};
+    const int fd=::open(QFile::encodeName(path).constData(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);if(fd<0)return {};
     struct stat s{};QByteArray result;
     if(::fstat(fd,&s)==0&&S_ISREG(s.st_mode)&&s.st_nlink==1&&s.st_uid==::geteuid()&&!(s.st_mode&0077)&&s.st_size>0&&s.st_size<=maximum){
         QFile file;if(file.open(fd,QIODevice::ReadOnly,QFileDevice::DontCloseHandle))result=file.read(maximum+1);
@@ -65,12 +66,12 @@ void report(const AuditRetentionArchive &a,const QByteArray &pin,int retired=-1)
 int main(int argc,char **argv){
     QCoreApplication app(argc,argv);QCommandLineParser p;p.addHelpOption();
     p.setApplicationDescription("Bounded audit archive, offline query/verification and exact retirement. Only DB operations require maintenance credentials.");
-    p.addPositionalArgument("operation","archive, verify, query, prune or cycle");
+    p.addPositionalArgument("operation","archive, verify, query, query-set, prune or cycle");
     p.addOptions({{"host","MySQL host","host","127.0.0.1"},{"port","MySQL TCP port","port","3306"},
         {"database","Exact database name","name"},{"username","Dedicated archive/maintenance account","name"},
         {"password-env","DB password environment variable, including explicitly empty","name","POWERCOMMSCADA_AUDIT_MAINTENANCE_PASSWORD"},
         {"policy","Current private policy file for archive/cycle/prune","path"},{"output","New absolute private archive filename","path"},
-        {"input","Private archive file for verify/query/prune","path"},{"expected-sha256","Independently pinned archive digest","hex"},
+        {"input","Private archive or query-set manifest for verify/query/query-set/prune","path"},{"expected-sha256","Independently pinned archive or manifest digest","hex"},
         {"after-sequence","Bounded scan cursor; start a subsequent sweep at zero","number","0"},
         {"actor","Safe deployment operator identifier for cleanup receipts","id","maintenance"},
         {"scope","Query only: project, instance or all (required)","scope"},
@@ -86,18 +87,19 @@ int main(int argc,char **argv){
         {"order","Query only: asc or desc by original sequence","order","asc"},
         {"limit","Query only: 1..100 records","number","50"},{"cursor","Query only: bound nextCursor from previous page","cursor"}});
     p.process(app);const auto positional=p.positionalArguments();
-    if(positional.size()!=1||!QStringList{"archive","verify","query","prune","cycle"}.contains(positional[0]))return failure(u"OPERATION_INVALID");
+    if(positional.size()!=1||!QStringList{"archive","verify","query","query-set","prune","cycle"}.contains(positional[0]))return failure(u"OPERATION_INVALID");
+    const bool isQuery=positional[0]==u"query"||positional[0]==u"query-set";
     for(const auto &name:{"scope","project-id","category","level","action","module-id","actor-id","subject-id","stable-id","outcome", "request-id","task-id","command-id","reason-code","source-id","config-revision","from-utc","until-utc","order","limit","cursor"})
-        if(positional[0]!=u"query"&&p.isSet(name))return failure(u"QUERY_OPTION_REQUIRES_QUERY");
+        if(!isQuery&&p.isSet(name))return failure(u"QUERY_OPTION_REQUIRES_QUERY");
     for(const auto &name:{"host","port","database","username","password-env","policy","output","after-sequence","actor"})
-        if(positional[0]==u"query"&&p.isSet(name))return failure(u"QUERY_STORAGE_OPTION_INVALID");
+        if(isQuery&&p.isSet(name))return failure(u"QUERY_STORAGE_OPTION_INVALID");
 #ifndef Q_OS_LINUX
     return failure(u"PLATFORM_UNAVAILABLE");
 #else
     const auto operation=positional[0];AuditRetentionArchive archive;QByteArray bytes,pin;
-    if(operation==u"verify"||operation==u"query"||operation==u"prune"){
-        bytes=readPrivate(p.value("input"),AuditRetention::MaximumArchiveBytes);pin=p.value("expected-sha256").toLatin1();
-        if(operation==u"query"){
+    if(operation==u"verify"||isQuery||operation==u"prune"){
+        bytes=readPrivate(p.value("input"),operation==u"query-set"?AuditArchiveSetQuery::MaximumManifestBytes:AuditRetention::MaximumArchiveBytes);pin=p.value("expected-sha256").toLatin1();
+        if(isQuery){
             AuditArchiveFilter filter;filter.scope=p.value("scope");filter.projectId=p.value("project-id");
             filter.category=p.value("category");filter.level=p.value("level");filter.action=p.value("action");
             filter.moduleId=p.value("module-id");filter.actorId=p.value("actor-id");filter.subjectId=p.value("subject-id");
@@ -106,7 +108,10 @@ int main(int argc,char **argv){
             filter.sourceId=p.value("source-id");filter.configRevision=p.value("config-revision");filter.fromUtc=p.value("from-utc");
             filter.untilUtc=p.value("until-utc");filter.order=p.value("order");bool limitOk=false;filter.limit=p.value("limit").toInt(&limitOk);
             if(!limitOk||QString::number(filter.limit)!=p.value("limit"))return failure(u"QUERY_LIMIT_INVALID");
-            QString error;const auto result=AuditArchiveQuery::read(bytes,pin,filter,p.value("cursor"),&error);
+            QString error;const auto parent=QFileInfo(p.value("input")).absolutePath();
+            const auto result=operation==u"query-set"
+                ?AuditArchiveSetQuery::read(bytes,pin,[&](const QString &name,qsizetype maximum){return readPrivate(parent+'/'+name,maximum);},filter,p.value("cursor"),&error)
+                :AuditArchiveQuery::read(bytes,pin,filter,p.value("cursor"),&error);
             if(result.isEmpty())return failure(error);
             QTextStream(stdout)<<result<<'\n';return 0;
         }

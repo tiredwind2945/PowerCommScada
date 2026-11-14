@@ -164,6 +164,26 @@ def verify_audit_retention(root, build_dir, client, port, env):
         payload=json.dumps(row["event"],ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
         if hashlib.sha256(payload).hexdigest()!=row["payloadSha256"]:raise RuntimeError("Retired original payload digest mismatch")
     print(json.dumps({"retiredArchiveQuery":"passed","originalRecords":2,"databaseCredentials":False}),flush=True)
+    # Different retention sweeps overlap. Preserve original rows once, with both
+    # pinned archive hashes, after the database payload has already been removed.
+    archive_set={"schemaVersion":1,"recordType":"auditRetentionSet","targetSha256":report["targetSha256"],
+        "archives":[{"archiveFile":path.name,"archiveSha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+                    for path in (archive,preview)]}
+    set_bytes=json.dumps(archive_set,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+    set_file=private/"set.json";set_file.write_bytes(set_bytes);set_file.chmod(0o600)
+    def query_set(extra):
+        result=subprocess.run([str(binary),"query-set","--input",str(set_file),"--expected-sha256",hashlib.sha256(set_bytes).hexdigest(),
+            "--scope","project","--project-id","retention-project","--category","network","--limit","1"]+extra,
+            env=offline_env,capture_output=True,text=True,check=True,timeout=10)
+        return json.loads(result.stdout)
+    set_first=query_set([]);set_second=query_set(["--cursor",set_first["nextCursor"]])
+    merged=[set_first["records"][0],set_second["records"][0]]
+    if not set_first["hasMore"] or set_second["hasMore"] or set_first["coverage"]!="listedArchivesOnly":
+        raise RuntimeError("Retired archive set pagination or coverage mismatch")
+    for expected,row in zip(originals,merged):
+        if {k:v for k,v in row.items() if k!="archiveSha256s"}!=expected or len(row["archiveSha256s"])!=2:
+            raise RuntimeError("Retired archive set did not preserve/deduplicate original evidence")
+    print(json.dumps({"retiredArchiveSetQuery":"passed","originalRecords":2,"overlapProvenance":2,"databaseCredentials":False}),flush=True)
     cycled=call("cycle",["--policy",str(policy),"--output",str(private/"empty-cycle.json")])
     if cycled["retiredCount"]!=0 or cycled["recordCount"]!=0:raise RuntimeError("Retention cycle did not protect permanent receipts")
     # Existing evidence cannot be overwritten, and links / public files are refused.

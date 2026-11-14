@@ -97,4 +97,34 @@ LD_LIBRARY_PATH=/opt/powercomm/lib QT_PLUGIN_PATH=/opt/powercomm/plugins /opt/po
 
 查询只接受输入/摘要和查询参数；显式传数据库、策略、输出或清理操作者参数会失败。反过来，`archive/verify/prune/cycle` 也拒绝查询专用参数，防止把被忽略的查询条件误认为清理范围。原生清理仍仅按已核验归档中的准确记录执行。
 
-响应契约随 Scada 安装到 `share/powercomm/ops/audit-archive-query-response.schema.json`，相邻 `audit-event.schema.json` 提供原载荷规则。详见[回查契约](../../contracts/audit/v1/archive-query.md)。当前不提供跨归档索引、旧 NDJSON 目录/数据库包回查、在线混查或 Web 导出授权；归档签名和独立副本仍需另行配置。
+响应契约随 Scada 安装到 `share/powercomm/ops/audit-archive-query-response.schema.json`，相邻 `audit-event.schema.json` 提供原载荷规则。详见[回查契约](../../contracts/audit/v1/archive-query.md)。多文件离线合并见下节；当前不提供自动归档索引、旧 NDJSON 目录/数据库包回查、在线混查或 Web 导出授权；归档签名和独立副本仍需另行配置。
+
+## 多归档统一离线回查（2026-11-15 增量）
+
+新增 `query-set`，使用显式固定的清单合并 1..32 份原生 JSON 归档。把待回查归档及清单放到同一私有目录，清单每项填写原来独立固定的摘要，文件名按 ASCII 升序排列；不扫描目录、不按当前文件重算摘要来替代原证据。清单格式如下（展示排版，实际须使用规范紧凑 JSON）：
+
+```json
+{
+  "schemaVersion": 1,
+  "recordType": "auditRetentionSet",
+  "targetSha256": "<same-original-target-sha256>",
+  "archives": [
+    {"archiveFile": "batch-001.json", "archiveSha256": "<original-independent-pin>"},
+    {"archiveFile": "batch-002.json", "archiveSha256": "<original-independent-pin>"}
+  ]
+}
+```
+
+只允许 ASCII 单文件名（不含路径，最多 128 字符且以 `.json` 结尾）。清单与原生归档一样采用 UTF-8、对象键排序、无空白/末尾换行的规范 JSON；可用 Python `json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')` 生成。清单至多 16 KiB，设为 0600，并把其 SHA-256 独立留存后作为查询固定摘要；后续翻页不得改变该清单。清单不是新的自动目录或数据库实体。
+
+```bash
+LD_LIBRARY_PATH=/opt/powercomm/lib QT_PLUGIN_PATH=/opt/powercomm/plugins /opt/powercomm/bin/powercommscada-audit-retention query-set --input /private/audit/set.json --expected-sha256 <independently-pinned-manifest-sha256> --scope project --project-id <actual-project-id> --category network --limit 50
+```
+
+筛选、升降序和 `--cursor` 使用方式与 `query` 相同；游标绑定整份清单、全部筛选/页大小/顺序及分类规则，不能与单文件游标混用。每页都重新核验清单及全部归档，任何文件缺失、损坏、权限/链接异常都会失败，不返回部分结果。每文件上限 16 MiB / 1000 条，整组最多 64 MiB / 32000 输入行；每页仍最多 100 条 / 2 MiB。读取特殊文件使用非阻塞打开，FIFO 不会造成输入阶段阻塞。
+
+维护巡检可能多次归档同一原始记录：原序号、稳定 ID 和载荷摘要相同则只返回一次，外层 `archiveSha256s` 保留所有来源摘要，原中文、源时标/纳秒与载荷保持。不同内容占用同一序号、同一稳定 ID 出现在不同序号、重复归档身份或混合数据库目标，一律拒绝整次查询；即使冲突不匹配当前筛选也不能隐藏。
+
+`coverage=listedArchivesOnly` 只表示这份清单内的匹配记录，`hasMore` 只表示下一页；序号有空洞不自动报丢失，核验通过也不证明全量历史完整。目标摘要只绑定数据库地址和库名，不能区分同地址重建的数据库代次，不应合并重建前后的归档。响应只列归档 ID/摘要，不返回主机路径或未筛选记录总数。
+
+Scada 另交付 `audit-archive-set.schema.json` 和 `audit-archive-set-query-response.schema.json`。它仍是已拥有原件的主机离线读取，不授予 Web/IAM 权限、不回写访问审计、不查询在线库或改动工程。完整契约见[多归档回查](../../contracts/audit/v1/archive-set-query.md)。在线目录/冷热统一、授权下载、签名、WORM 和归档副本管理继续单列。
