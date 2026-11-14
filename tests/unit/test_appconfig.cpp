@@ -41,6 +41,19 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void archiveReadRequiresExplicitClosedPinnedConfig(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        for(const auto &value:{QJsonObject{{"manifestFile","relative/set.json"},{"manifestSha256",QString(64,'a')}},QJsonObject{{"manifestFile","/private/set.json"},{"manifestSha256","bad"}},QJsonObject{{"manifestFile","/private/set.json"},{"manifestSha256",QString(64,'a')},{"enabled",true}}}){
+            const auto path=writeConfigFile(dir,QJsonDocument(QJsonObject{{"schemaVersion",1},{"auditArchiveRead",value}}).toJson());QVERIFY(!loadAppConfig(path).ok());
+        }
+        const auto path=writeConfigFile(dir,QJsonDocument(QJsonObject{{"schemaVersion",1},{"auditArchiveRead",QJsonObject{{"manifestFile","/private/set.json"},{"manifestSha256",QString(64,'a')}}}}).toJson());
+        const auto result=loadAppConfig(path);
+#ifdef Q_OS_LINUX
+        QVERIFY(result.ok());QCOMPARE(result.config.auditArchiveRead.manifestSha256,QByteArray(64,'a'));
+#else
+        QVERIFY(!result.ok());
+#endif
+    }
     void auditJournalRequiresExplicitBoundedInstance();
     void businessPresentationRequiresExplicitKnownValue();
     void protocolControlFailsClosed();

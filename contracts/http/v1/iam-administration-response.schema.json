@@ -165,6 +165,9 @@
       "type": "integer",
       "minimum": 15,
       "maximum": 128
+    },
+    "auditArchiveReadEnabled": {
+      "type": "boolean"
     }
   },
   "required": [

@@ -244,7 +244,7 @@ QJsonObject serialize(const identity::AdministrationResult &result,const QString
     return {{"schemaVersion",1},{"projectId",projectId},{"users",users},{"roles",roles},{"bindings",bindings},{"systems",systems},{"audit",audit},{"permissions",permissions},{"nextAfter",result.nextAfter},{"throughAuditId",result.throughAuditId},{"targetUserId",targetUserId.isEmpty()&&result.users.size()==1?result.users.first().userId:targetUserId},{"sessions",sessions},{"effectiveAccess",effectiveAccess},{"availableActions",actions},{"permissionDescriptors",descriptors},{"roleTemplates",templates},{"minimumPasswordCharacters",result.minimumPasswordCharacters}};
 }
 }
-IdentityAdministrationHttpApi::IdentityAdministrationHttpApi(identity::BoundedAuthenticationWorker &worker,AuthenticationHttpPolicy policy):m_worker(worker),m_policy(std::move(policy)) {}
+IdentityAdministrationHttpApi::IdentityAdministrationHttpApi(identity::BoundedAuthenticationWorker &worker,AuthenticationHttpPolicy policy,bool archiveReadsEnabled):m_worker(worker),m_policy(std::move(policy)),m_archiveReadsEnabled(archiveReadsEnabled) {}
 QFuture<transport::HttpResponse> IdentityAdministrationHttpApi::read(const transport::HttpRequest &r) { return dispatch(r,false); }
 QFuture<transport::HttpResponse> IdentityAdministrationHttpApi::mutate(const transport::HttpRequest &r) { return dispatch(r,true); }
 QFuture<transport::HttpResponse> IdentityAdministrationHttpApi::dispatch(const transport::HttpRequest &request,bool mutation) {
@@ -271,10 +271,10 @@ QFuture<transport::HttpResponse> IdentityAdministrationHttpApi::dispatch(const t
     operation.rawToken=QString::fromLatin1(session.value);wipe(session.value);
     auto submitted=m_worker.submit(std::move(operation));
     if (!submitted.accepted()) return ready(unavailableResponse(context,submitted.status==identity::AuthenticationSubmitStatus::CapacityExceeded));
-    return submitted.result.then(QtFuture::Launch::Sync,[context,projectId,targetUserId](identity::AdministrationResult result) {
+    return submitted.result.then(QtFuture::Launch::Sync,[context,projectId,targetUserId,archiveReadsEnabled=m_archiveReadsEnabled](identity::AdministrationResult result) {
         using O=identity::AdministrationOutcome;
         switch(result.outcome) {
-        case O::Success: { auto response=transport::HttpResponse::json(serialize(result,projectId,targetUserId),200);disableCaching(&response);return response; }
+        case O::Success: { auto body=serialize(result,projectId,targetUserId);body.insert("auditArchiveReadEnabled",archiveReadsEnabled);auto response=transport::HttpResponse::json(body,200);disableCaching(&response);return response; }
         case O::InvalidSession: { auto response=publicError(context,401,QStringLiteral("AUTH_SESSION_INVALID"),QStringLiteral("登录会话无效或已过期"));addClearedCookies(&response);return response; }
         case O::InvalidRequest:return publicError(context,400,QStringLiteral("IAM_REQUEST_INVALID"),QStringLiteral("身份管理请求参数无效"));
         case O::Forbidden:return publicError(context,403,QStringLiteral("IAM_ACCESS_DENIED"),QStringLiteral("无权执行该工程的身份管理操作"));

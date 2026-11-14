@@ -44,6 +44,8 @@ QString requiredPermission(AdministrationOperation operation, bool exportAudit, 
     case AdministrationOperation::ListSystems: return QStringLiteral("iam.system.read");
     case AdministrationOperation::CreateSystem:
     case AdministrationOperation::UpdateSystem: return QStringLiteral("iam.system.manage");
+    case AdministrationOperation::PrepareArchivedAudit:
+    case AdministrationOperation::CompleteArchivedAudit:
     case AdministrationOperation::ListAudit:
         if(instanceAudit)return exportAudit ? QStringLiteral("audit.instance.export") : QStringLiteral("audit.instance.read");
         return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
@@ -73,6 +75,8 @@ QString administrationActionName(AdministrationOperation operation)
     case AdministrationOperation::ListBindings: return QStringLiteral("iam.binding.list");
     case AdministrationOperation::ListSystems: return QStringLiteral("iam.system.list");
     case AdministrationOperation::ListAudit: return QStringLiteral("audit.query");
+    case AdministrationOperation::PrepareArchivedAudit:
+    case AdministrationOperation::CompleteArchivedAudit: return QStringLiteral("audit.archive.read");
     case AdministrationOperation::ListPermissions: return QStringLiteral("iam.permission.list");
     case AdministrationOperation::CreateUser: return QStringLiteral("iam.user.create");
     case AdministrationOperation::UpdateUser: return QStringLiteral("iam.user.update");
@@ -193,12 +197,18 @@ IdentityAdministrationService::IdentityAdministrationService(
 AdministrationResult IdentityAdministrationService::execute(AdministrationRequest request)
 {
     struct Cleanup { AdministrationRequest &r; ~Cleanup() { wipe(r.rawToken); wipe(r.password); } } cleanup{request};
+    const bool archiveRead=request.operation==AdministrationOperation::PrepareArchivedAudit||request.operation==AdministrationOperation::CompleteArchivedAudit;
+    bool receiptOk=false;const auto receiptSequence=request.receiptAuditId.toULongLong(&receiptOk);
+    if(archiveRead?(!receiptOk||!receiptSequence||QString::number(receiptSequence)!=request.receiptAuditId
+        ||request.exportAudit||!request.after.isEmpty()||!request.throughAuditId.isEmpty()
+        ||(request.operation==AdministrationOperation::PrepareArchivedAudit&&request.archivedEvidence.has_value()))
+        :(!request.receiptAuditId.isEmpty()||request.archivedEvidence.has_value()))return {AdministrationOutcome::InvalidRequest};
     if ((!request.auditCategory.isEmpty()&&!audit::validAuditCategory(request.auditCategory))
         ||(!request.auditLevel.isEmpty()&&!audit::validAuditLevel(request.auditLevel))
         ||(request.operation!=AdministrationOperation::ListAudit&&(!request.auditCategory.isEmpty()||!request.auditLevel.isEmpty())))
         return {AdministrationOutcome::InvalidRequest};
     if ((request.auditScope != u"project" && request.auditScope != u"instance")
-        || (request.auditScope == u"instance" && request.operation != AdministrationOperation::ListAudit)
+        || (request.auditScope == u"instance" && request.operation != AdministrationOperation::ListAudit && !archiveRead)
         || !stableId(request.projectId) || !request.nowUtc.isValid() || request.nowUtc.timeSpec() != Qt::UTC
         || request.limit < 1 || request.limit > 100 || request.search.size() > 128
         || (!request.targetUserId.isEmpty() && !stableId(request.targetUserId))
@@ -374,7 +384,12 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
     if (mutation(request.operation) && m_mutationFence && !mutationLease) return {AdministrationOutcome::ServiceUnavailable};
     auto result = mutation(request.operation) ? m_repository.mutate(context, request, password)
         : m_repository.read(context, request);
-    if (!result) return fromError(result.error());
+    if (!result) {
+        if(archiveRead){context.auditContext.reasonCode=result.error().diagnosticCode;
+            auto logged=m_repository.appendAdministrationAudit(context,request,result.error().code==persistence::DbErrorCode::PermissionDenied?u"denied":u"failed");
+            if(!logged)return fromError(logged.error());}
+        return fromError(result.error());
+    }
     auto response = result.takeValue();
     response.minimumPasswordCharacters = m_passwordPolicy.minimumCharacters;
     const QVector<QPair<AdministrationOperation,QString>> operations = {

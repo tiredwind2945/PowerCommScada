@@ -140,7 +140,7 @@ QString readPermission(AdministrationOperation operation, bool exportAudit, bool
     if (operation == AdministrationOperation::ListMemberCandidate) return QStringLiteral("iam.member.manage");
     if (operation == AdministrationOperation::ListSessions) return QStringLiteral("iam.session.read");
     if (operation == AdministrationOperation::GetEffectiveAccess) return QStringLiteral("iam.user.read");
-    if (operation == AdministrationOperation::ListAudit) {
+    if (operation == AdministrationOperation::ListAudit || operation == AdministrationOperation::PrepareArchivedAudit || operation == AdministrationOperation::CompleteArchivedAudit) {
         if(instanceAudit)return exportAudit ? QStringLiteral("audit.instance.export") : QStringLiteral("audit.instance.read");
         return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
     }
@@ -240,6 +240,14 @@ public:
         if (request.operation >= AdministrationOperation::CreateUser)
             details.insert(QStringLiteral("expectedRowVersion"),QString::number(request.expectedRowVersion));
         switch (request.operation) {
+        case AdministrationOperation::PrepareArchivedAudit:
+        case AdministrationOperation::CompleteArchivedAudit:
+            subjectId=request.receiptAuditId;subjectType=QStringLiteral("audit");details={{"auditScope",request.auditScope}};
+            if(request.archivedEvidence&&outcome==u"success"){
+                details.insert("retiredSequence",QString::number(request.archivedEvidence->original.sequence));
+                details.insert("retiredPayloadSha256",QString::fromLatin1(request.archivedEvidence->original.record.payloadSha256));
+            }
+            break;
         case AdministrationOperation::CreateUser: case AdministrationOperation::UpdateUser:
             subjectId = request.user.userId; subjectType = QStringLiteral("human_user"); details.insert(QStringLiteral("enabled"), request.user.enabled);
             if (safeName(request.user.displayName)) details.insert(QStringLiteral("currentDisplayName"),request.user.displayName);
@@ -290,7 +298,7 @@ public:
         // Invalid/rejected payloads are never copied into the immutable audit stream.
         static const QRegularExpression identifier(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
         if (!identifier.match(subjectId).hasMatch()) { subjectId = context.projectId; subjectType = QStringLiteral("project"); details = {}; }
-        identity::audit::AuditEvent event{context.projectId,context.actorUserId,
+        identity::audit::AuditEvent event{(request.operation==AdministrationOperation::PrepareArchivedAudit||request.operation==AdministrationOperation::CompleteArchivedAudit)&&request.auditScope==u"instance"?QString{}:context.projectId,context.actorUserId,
             request.exportAudit && request.operation == AdministrationOperation::ListAudit ? QStringLiteral("audit.export") : administrationActionName(request.operation),
             subjectType,subjectId,outcome.toString(),currentTime(context),details,QStringLiteral("identity"),context.auditContext};
         auto appended = appendAuditWithinTransaction(database,std::move(event));
@@ -356,9 +364,10 @@ DbResult<std::unique_ptr<MySqlIdentityAdministrationRepository>> MySqlIdentityAd
 DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const AdministrationContext &originalContext, const AdministrationRequest &request)
 {
     AdministrationContext context = originalContext;
+    const bool archiveRead=request.operation==AdministrationOperation::PrepareArchivedAudit||request.operation==AdministrationOperation::CompleteArchivedAudit;
     try {
         if ((request.auditScope!=u"project"&&request.auditScope!=u"instance")
-            ||(request.auditScope==u"instance"&&request.operation!=AdministrationOperation::ListAudit))
+            ||(request.auditScope==u"instance"&&request.operation!=AdministrationOperation::ListAudit&&!archiveRead))
             fail(DbErrorCode::InvalidData,"IAM_AUDIT_SCOPE_INVALID");
         m_impl->begin(); m_impl->guard(context); m_impl->requirePermission(context, readPermission(request.operation,request.exportAudit,request.auditScope==u"instance"),request.operation != AdministrationOperation::ListMemberCandidate);
         context.nowUtc = currentTime(context);
@@ -434,6 +443,8 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             }
             if (result.effectiveAccess.size()>request.limit) { result.effectiveAccess.resize(request.limit); result.nextAfter = result.effectiveAccess.constLast().binding.bindingId; } break;
         }
+        case AdministrationOperation::PrepareArchivedAudit:
+        case AdministrationOperation::CompleteArchivedAudit:
         case AdministrationOperation::ListAudit: {
             bool cursorOk = request.after.isEmpty(); quint64 cursor = 0;
             if (!request.after.isEmpty()) cursor = request.after.toULongLong(&cursorOk);
@@ -442,7 +453,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
                 fail(DbErrorCode::InvalidData,"IAM_AUDIT_CURSOR_INVALID");
             const bool instance = request.auditScope==u"instance";
             const auto scopeSql=instance ? QStringLiteral("project_id IS NULL")
-                : QStringLiteral("(project_id=? OR (project_id IS NULL AND actor_id='anonymous' AND module_id='identity'))");
+                : archiveRead?QStringLiteral("project_id=?"):QStringLiteral("(project_id=? OR (project_id IS NULL AND actor_id='anonymous' AND module_id='identity'))");
             const QVariantList scopeValues=instance ? QVariantList{} : QVariantList{context.projectId};
             auto highWater = query(db,QStringLiteral("SELECT COALESCE(MAX(audit_sequence),0) FROM iam_administration_audit WHERE ")+scopeSql,scopeValues);
             highWater.next(); quint64 through = highWater.value(0).toULongLong();
@@ -456,6 +467,11 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             result.throughAuditId = QString::number(through);
             QString sql = QStringLiteral("SELECT audit_sequence,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256,audit_id FROM iam_administration_audit WHERE ")+scopeSql+QStringLiteral(" AND audit_sequence<=?");
             QVariantList values=scopeValues;values.push_back(version(through));
+            if(archiveRead){
+                bool ok=false;const auto sequence=request.receiptAuditId.toULongLong(&ok);
+                if(!ok||!sequence||QString::number(sequence)!=request.receiptAuditId)fail(DbErrorCode::InvalidData,"IAM_AUDIT_RECEIPT_INVALID");
+                sql+=QStringLiteral(" AND audit_sequence=? AND action='audit.retention.record' AND module_id='audit.retention'");values.push_back(version(sequence));
+            }
             if (!request.after.isEmpty()) {
                 sql += request.auditDescending ? QStringLiteral(" AND audit_sequence<?") : QStringLiteral(" AND audit_sequence>?");
                 values.push_back(version(cursor));
@@ -488,7 +504,18 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
                 result.audit.push_back(std::move(record));
             }
             if (result.audit.size() > request.limit) { result.audit.resize(request.limit); result.nextAfter = result.audit.constLast().auditId; }
-            m_impl->audit(context,request,u"success"); break;
+            if(archiveRead){
+                if(result.audit.size()!=1||result.audit[0].payloadSha256.isEmpty())fail(DbErrorCode::NotFound,"AUDIT_RECEIPT_NOT_FOUND");
+                if(request.operation==AdministrationOperation::CompleteArchivedAudit){
+                    const auto &r=result.audit[0];bool ok=false;identity::audit::StoredAuditEvent receipt;
+                    receipt.sequence=r.auditId.toULongLong(&ok);receipt.record={r.stableId,{r.projectId,r.actorId,r.action,r.subjectType,r.subjectId,r.outcome,r.occurredAtUtc,r.details,r.moduleId,r.auditContext},r.payloadSha256};
+                    if(request.archiveLookupStatus==identity::audit::ArchiveLookupStatus::Success){
+                        if(!request.archivedEvidence||!ok||!identity::audit::matchesArchivedReceipt(receipt,*request.archivedEvidence))fail(DbErrorCode::InvalidData,"AUDIT_ARCHIVE_EVIDENCE_MISMATCH");
+                        result.archivedEvidence=request.archivedEvidence;
+                    }else {result.outcome=request.archiveLookupStatus==identity::audit::ArchiveLookupStatus::Missing?AdministrationOutcome::NotFound:AdministrationOutcome::ServiceUnavailable;result.diagnosticCode="AUDIT_ARCHIVE_UNAVAILABLE";}
+                    m_impl->audit(context,request,result.succeeded()?u"success":u"failed");result.audit.clear();
+                }
+            }else m_impl->audit(context,request,u"success"); break;
         }
         default: fail(DbErrorCode::InvalidData,"IAM_READ_OPERATION_INVALID");
         }

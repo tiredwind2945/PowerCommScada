@@ -9,6 +9,8 @@
 #include "powercommscada/app/ForwardConnectionJournal.h"
 #include "powercommscada/app/ForwardNetworkJournal.h"
 #include "powercommscada/app/AuditJournal.h"
+#include "powercommscada/app/AuditArchiveHttpApi.h"
+#include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
 #include "powercommscada/app/HttpPerformanceMonitor.h"
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/ScopeRuntime.h"
@@ -862,6 +864,7 @@ bool Application::start(QString *error)
     if (m_derivedOutputs) m_derivedOutputs->start();
     if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->resume();
     if (m_pointDiagnosticsHttpApi) m_pointDiagnosticsHttpApi->resume();
+    if (m_auditArchiveHttpApi) m_auditArchiveHttpApi->resume();
     if (m_alarmHttpApi) m_alarmHttpApi->resume();
 
     if(m_scopeRuntime){
@@ -904,6 +907,7 @@ bool Application::start(QString *error)
     if (m_calculatedAlarms) m_calculatedAlarms->stop();
         if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
         if (m_pointDiagnosticsHttpApi) m_pointDiagnosticsHttpApi->stop();
+        if (m_auditArchiveHttpApi) m_auditArchiveHttpApi->stop();
         if (m_alarmHttpApi) m_alarmHttpApi->stop();
         if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
         stopPointCheckpoints();
@@ -992,6 +996,7 @@ void Application::stop()
     if (m_calculatedAlarms) m_calculatedAlarms->stop();
     if (m_runtimeCatalogHttpApi) m_runtimeCatalogHttpApi->stop();
     if (m_pointDiagnosticsHttpApi) m_pointDiagnosticsHttpApi->stop();
+    if (m_auditArchiveHttpApi) m_auditArchiveHttpApi->stop();
     if (m_alarmHttpApi) m_alarmHttpApi->stop();
     if (m_alarmPipeline) {
         m_alarmPipeline->stop();
@@ -1344,7 +1349,12 @@ void Application::registerRoutes()
             m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->initialize(r);});
             m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/web/business/operation"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->operation(r);});
         }
-        m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy);
+        m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy,!m_config.auditArchiveRead.manifestFile.isEmpty());
+        persistence::mysql::MySqlProbeConfig archiveTarget;archiveTarget.host=m_config.identity.mysql.host;archiveTarget.port=m_config.identity.mysql.port;archiveTarget.databaseName=m_config.identity.mysql.databaseName;
+        m_auditArchiveHttpApi=std::make_unique<AuditArchiveHttpApi>(*m_authentication,createAuditArchiveReader(m_config.auditArchiveRead,persistence::mysql::MySqlAuditRepository::targetDigest(archiveTarget)));
+        m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/iam/audit-archive"),[this](const transport::HttpRequest &r){return m_auditArchiveHttpApi->read(r);});
+        m_health.addCheck(QStringLiteral("audit-archive-read"),[this]{return HealthCheckResult{m_auditArchiveHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
+            QStringLiteral("enabled=%1; capacity=2; workers=1; inFlight=%2; rejected=%3").arg(!m_config.auditArchiveRead.manifestFile.isEmpty()).arg(m_auditArchiveHttpApi->inFlight()).arg(m_auditArchiveHttpApi->rejectedCount())};});
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/iam/administration"),
             [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->read(request); });
         m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/iam/administration"),

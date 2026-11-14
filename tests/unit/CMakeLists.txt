@@ -496,3 +496,5 @@ add_test(NAME powercommscada_unit_runtime_bundle_budget COMMAND powercommscada_u
 add_executable(powercommscada_unit_reports test_reports.cpp)
 target_link_libraries(powercommscada_unit_reports PRIVATE powercommscada_report powercommscada_project Qt6::Test)
 add_test(NAME powercommscada_unit_reports COMMAND powercommscada_unit_reports)
+
+powercommscada_add_unit_test(powercommscada_unit_audit_archive_http_api test_audit_archive_http_api.cpp)

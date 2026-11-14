@@ -21,7 +21,8 @@
         "alarm.unshelve",
         "audit.query",
         "audit.export",
-        "alarm.ack"
+        "alarm.ack",
+        "audit.archive.read"
       ]
     },
     {
@@ -41,7 +42,9 @@
         "identity.",
         "security."
       ],
-      "actions": []
+      "actions": [
+        "audit.archive.read"
+      ]
     },
     {
       "id": "performance",

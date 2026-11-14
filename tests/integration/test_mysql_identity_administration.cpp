@@ -1,5 +1,9 @@
 #include <algorithm>
 #include "powercommscada/app/AuthenticationComposition.h"
+#include "powercommscada/app/AuditArchiveHttpApi.h"
+#include <QTemporaryDir>
+#include <QFile>
+#include <QCryptographicHash>
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
@@ -26,7 +30,63 @@ class MySqlIdentityAdministrationTest:public QObject {
     Q_OBJECT
 private slots:void managementRevocationIsolationAndAuditFailure();
     void unifiedInstanceAuditPermissionsAndRevocation();
+    void archivedOriginalReadAuthorizationAndRevocation();
 };
+void MySqlIdentityAdministrationTest::archivedOriginalReadAuthorizationAndRevocation(){
+    using namespace persistence::mysql;using namespace identity::audit;
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_identity_admin_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="archive-read-test";options.backupConfirmed=true;
+    auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY(migrated);
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.bootstrapDefaultAdministrator=true;settings.bootstrapInitialPasswordSecretRef="env:IDENTITY_TEST_BOOTSTRAP";
+    settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;settings.passwordPepperSecretRefs.insert("identity.password.pepper.v1","test:pepper");
+    auto worker=app::createMySqlAuthenticationWorker(settings,std::make_shared<Secrets>());QVERIFY(worker);QString error;QVERIFY2(worker->start(&error),qPrintable(error));
+    auto login=[&](const QString &name,const QString &password){auto s=worker->submit(identity::AuthenticationRequest{name,password,"loopback",{}, {}});s.result.waitForFinished();return s.result.result();};
+    auto admin=login("admin","Bootstrap-Identity-Password!2026");QVERIFY(admin.succeeded());const auto adminToken=admin.success->issuedSession.rawToken;QString token=adminToken;
+    app::IdentityAdministrationHttpApi iam(*worker,{},true);
+    auto request=[&](bool write=false){transport::HttpRequest r;r.method=write?"POST":"GET";r.path="/api/v1/iam/administration";r.headers={{"cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+token},{"origin","http://127.0.0.1:8080"},{"content-type","application/json"},{"x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(token.toLatin1()))}};return r;};
+    // The mutation API needs its normal trusted origin policy.
+    app::IdentityAdministrationHttpApi administration(*worker,{{"http://127.0.0.1:8080"}},true);
+    auto save=[&](QJsonObject body){auto r=request(true);body["schemaVersion"]=1;body["projectId"]="default-project";r.body=QJsonDocument(body).toJson();return finish(administration.mutate(r));};
+    auto journal=MySqlAuditRepository::connect(config,{});QVERIFY(journal);AuditRetentionArchive a;a.archiveId=QUuid::createUuid().toString(QUuid::WithoutBraces);a.targetSha256=MySqlAuditRepository::targetDigest(config);a.capturedAtUtc=QDateTime::currentDateTimeUtc();a.policy={true,{{"operation",1},{"event",1},{"security",1},{"performance",1},{"network",1},{"system",1}},1000,0};
+    for(const auto &id:{QString("archive-original-project"),QString("archive-original-instance")}){
+        AuditEvent e;e.projectId=id.endsWith("project")?"default-project":"";e.actorId="system";e.moduleId="integration.forward.network";e.action="network.channel.window";e.subjectType="channel";e.subjectId="channel";e.outcome="success";e.occurredAtUtc=a.capturedAtUtc.addDays(-10);e.details={{"sampledSeconds","-9223372036854775808"},{"sampledNanos",999999999},{"receivedBytes","18446744073709551615"},{"currentDisplayName",QString::fromUtf8("归档中文原文")}};
+        PreparedAuditEvent p;QVERIFY(AuditWriter::prepare(e,&p,nullptr,id));auto appended=journal.value()->appendPrepared(p);QVERIFY(appended);a.records.push_back({appended.value(),p,false});
+    }a.scannedThrough=a.records.last().sequence;
+    const auto bytes=AuditRetention::encode(a);QVERIFY(!bytes.isEmpty());const auto pin=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+    QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(QFile::setPermissions(directory.path(),QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+    auto write=[&](const QString &name,const QByteArray &data){QFile file(directory.filePath(name));if(!file.open(QIODevice::WriteOnly|QIODevice::Truncate))return false;file.write(data);file.close();return file.setPermissions(QFile::ReadOwner|QFile::WriteOwner);};QVERIFY(write("a.json",bytes));
+    const auto manifest=QJsonDocument(QJsonObject{{"schemaVersion",1},{"recordType","auditRetentionSet"},{"targetSha256",QString::fromLatin1(a.targetSha256)},{"archives",QJsonArray{QJsonObject{{"archiveFile","a.json"},{"archiveSha256",QString::fromLatin1(pin)}}}}}).toJson(QJsonDocument::Compact);QVERIFY(write("set.json",manifest));
+    if(const auto exported=qEnvironmentVariable("POWERCOMM_TEST_ARCHIVE_EXPORT");!exported.isEmpty()){
+        QVERIFY(QFile::copy(directory.filePath("a.json"),exported+"/a.json"));QVERIFY(QFile::copy(directory.filePath("set.json"),exported+"/set.json"));
+    }
+    const auto reader=app::createAuditArchiveReader({directory.filePath("set.json"),QCryptographicHash::hash(manifest,QCryptographicHash::Sha256).toHex()},a.targetSha256);
+    auto retired=journal.value()->retireArchived(a,pin,"maintenance");QVERIFY(retired);QCOMPARE(retired.value(),2);
+    auto receipt=[&](QString scope,QString original){auto r=request();r.query="schemaVersion=1&projectId=default-project&section=audit&auditScope="+scope+"&action=audit.retention.record&subjectId="+original;const auto response=finish(iam.read(r));return json(response)["audit"].toArray().first().toObject()["auditId"].toString();};
+    const auto projectReceipt=receipt("project","archive-original-project"),instanceReceipt=receipt("instance","archive-original-instance");QVERIFY(!projectReceipt.isEmpty());QVERIFY(!instanceReceipt.isEmpty());
+    app::AuditArchiveHttpApi api(*worker,reader);
+    auto read=[&](app::AuditArchiveHttpApi &target,QString id,QString scope="project"){auto r=request();r.path="/api/v1/iam/audit-archive";r.query="schemaVersion=1&projectId=default-project&auditScope="+scope+"&receiptAuditId="+id;return finish(target.read(r));};
+    const auto original=read(api,projectReceipt);QCOMPARE(original.status,200);const auto row=json(original)["original"].toObject();QCOMPARE(row["sequence"].toString(),QString::number(a.records[0].sequence));QCOMPARE(row["payloadSha256"].toString().toLatin1(),a.records[0].record.payloadSha256);QCOMPARE(row["event"].toObject()["details"].toObject()["sampledNanos"].toInt(),999999999);
+    QCOMPARE(read(api,instanceReceipt,"instance").status,200);QCOMPARE(read(api,instanceReceipt).status,404);
+    app::AuditArchiveHttpApi mismatched(*worker,[&](const auto &r,const auto &cancelled){auto result=reader(r,cancelled);if(result.evidence)++result.evidence->original.sequence;return result;});
+    QCOMPARE(read(mismatched,projectReceipt).status,503);mismatched.stop();
+    // Real permissions: audit.read alone cannot read an instance receipt.
+    const QString password="Archive-Reader-Password!2026";QCOMPARE(save({{"operation","createUser"},{"password",password},{"user",QJsonObject{{"userId","archive-reader"},{"username","archivereader"},{"displayName","归档读取"},{"enabled",true}}}}).status,200);
+    QJsonObject role{{"roleId","archive-role"},{"name","归档只读"},{"enabled",true},{"permissions",QJsonArray{"workspace.diagnostics.enter","audit.read"}},{"delegablePermissions",QJsonArray{}}};QCOMPARE(save({{"operation","createRole"},{"role",role}}).status,200);
+    QJsonObject binding{{"bindingId","archive-binding"},{"subjectType","human_user"},{"subjectId","archive-reader"},{"roleId","archive-role"},{"scopeType","project"},{"scopeId","default-project"},{"validFrom",""},{"validUntil",""},{"enabled",true}};QCOMPARE(save({{"operation","createBinding"},{"binding",binding}}).status,200);
+    auto loggedIn=login("archivereader",password);QVERIFY(loggedIn.succeeded());token=loggedIn.success->issuedSession.rawToken;QCOMPARE(read(api,projectReceipt).status,200);QCOMPARE(read(api,instanceReceipt,"instance").status,403);
+    // Revoke a real session between preparation and completion, after valid file I/O.
+    app::AuditArchiveHttpApi revoked(*worker,[&](const auto &r,const auto &cancelled){auto result=reader(r,cancelled);auto logout=worker->submit(identity::LogoutRequest{token,{},{}});logout.result.waitForFinished();return result;});QCOMPARE(read(revoked,projectReceipt).status,401);revoked.stop();token=adminToken;
+    QVERIFY(write("a.json",bytes+'\n'));QCOMPARE(read(api,projectReceipt).status,503);QVERIFY(write("a.json",bytes));
+    // An actual SQL trigger rejects only archive access-audit writes. Original must not escape.
+    const auto name="archive-access-trigger-"+QUuid::createUuid().toString();{
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());QSqlQuery sql(db);
+        QVERIFY(sql.exec("CREATE TRIGGER reject_archive_access BEFORE INSERT ON iam_administration_audit FOR EACH ROW BEGIN IF NEW.action='audit.archive.read' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test refusal'; END IF; END"));QCOMPARE(read(api,projectReceipt).status,503);QVERIFY(sql.exec("DROP TRIGGER reject_archive_access"));db.close();
+    }QSqlDatabase::removeDatabase(name);QCOMPARE(read(api,projectReceipt).status,200);
+    auto records=journal.value()->readPage({{},0,0,1000});QVERIFY(records);int access=0;for(const auto &r:records.value().records)if(r.record.event.action==u"audit.archive.read"){++access;QVERIFY(!r.record.event.details.contains("manifestFile"));}QVERIFY(access>=5);
+    api.stop();QVERIFY(worker->stop());
+}
 void MySqlIdentityAdministrationTest::unifiedInstanceAuditPermissionsAndRevocation(){
     using namespace persistence::mysql;
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

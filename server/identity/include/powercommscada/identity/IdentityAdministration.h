@@ -6,6 +6,7 @@
 #include "powercommscada/identity/PasswordPolicy.h"
 #include "powercommscada/identity/SessionService.h"
 #include "powercommscada/identity/audit/AuditContext.h"
+#include "powercommscada/identity/audit/ArchivedAuditEvidence.h"
 #include <QJsonObject>
 #include <functional>
 
@@ -63,6 +64,7 @@ struct EffectiveAccess {
 enum class AdministrationOperation {
     ListUsers, ListRoles, ListBindings, ListSystems, ListAudit, ListPermissions,
     ListSessions, GetEffectiveAccess, ListMemberCandidate, ListCapabilities,
+    PrepareArchivedAudit, CompleteArchivedAudit,
     CreateUser, UpdateUser, CreateRole, UpdateRole, CreateBinding, UpdateBinding,
     CreateSystem, UpdateSystem, ResetPassword, RevokeSession,
     AddProjectMember, RemoveProjectMember
@@ -104,6 +106,9 @@ struct AdministrationRequest {
     QString relatedUserId;
     QString auditScope = QStringLiteral("project");
     QString auditCategory,auditLevel;
+    QString receiptAuditId;
+    audit::ArchiveLookupStatus archiveLookupStatus=audit::ArchiveLookupStatus::Unavailable;
+    std::optional<audit::ArchivedAuditEvidence> archivedEvidence;
 };
 
 enum class AdministrationOutcome {
@@ -126,6 +131,7 @@ struct AdministrationResult {
     QVector<EffectiveAccess> effectiveAccess;
     QStringList availableActions;
     int minimumPasswordCharacters = 15;
+    std::optional<audit::ArchivedAuditEvidence> archivedEvidence;
     bool succeeded() const { return outcome == AdministrationOutcome::Success; }
 };
 

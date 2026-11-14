@@ -1,3 +1,4 @@
+import {validateArchivedAudit} from './archived-audit.mjs';
 import {auditCategoryNames,auditLevelNames} from './audit-categories.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validUnsigned, validText, validatePassword, validatePage, validateMutation, entityPayload, recordId, collectionKey} from './model.mjs';
@@ -6,6 +7,7 @@ const endpoint = '/api/v1/iam/administration';
 const fail = message => {throw new ScadaApiError(502, message);};
 export function createIdentityClient(context, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
+  const archiveRequest=createScadaRequester(fetcher,{timeoutMs:65000});
   let passwordMinimum = 15;
   function scope() {if (!validId(context.projectId)) throw new ScadaApiError(400, '请先选择获授权工程。');}
   function protect() {scope(); if (!context.csrfToken) throw new ScadaApiError(401, '会话保护信息缺失，请重新登录。');}
@@ -28,6 +30,17 @@ export function createIdentityClient(context, fetcher = globalThis.fetch) {
       if (!validatePage(body, section, context.projectId, after, limit, filters)) fail('身份管理响应的范围、版本或内容未通过校验，请重新读取。');
       if (section === 'audit' && Object.hasOwn(filters, 'throughAuditId') && body.throughAuditId !== filters.throughAuditId) fail('审计查询高水位发生变化，请重新读取。');
       if (body.minimumPasswordCharacters) passwordMinimum = body.minimumPasswordCharacters;
+      return body;
+    },
+    async archivedAudit(receipt,auditScope,signal){
+      scope();
+      if(!validVersion(receipt?.auditId)||receipt.action!=='audit.retention.record'||receipt.moduleId!=='audit.retention'
+        ||!['project','instance'].includes(auditScope)||(auditScope==='instance'?receipt.projectId!=='':receipt.projectId!==context.projectId))throw new ScadaApiError(400,'归档回执或日志范围无效。');
+      const query=new URLSearchParams({schemaVersion:'1',projectId:context.projectId,auditScope,receiptAuditId:receipt.auditId});
+      let body;
+      try{body=await archiveRequest(`/api/v1/iam/audit-archive?${query}`,{signal});}
+      catch(error){if(error.status===0)throw new ScadaApiError(0,'归档原文读取未完成，请重试。');throw error;}
+      if(!validateArchivedAudit(body,receipt,context.projectId,auditScope))fail('归档原文与所选回执不一致，请重新读取核验。');
       return body;
     },
     async all(section, filters = {}, signal, maxPages = 20) {

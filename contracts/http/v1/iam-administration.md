@@ -63,3 +63,9 @@ binding 可选 `scopeMatchPolicy=exact_v1|descendant_read_v1`，省略按 `exact
 返回审计条目可增加 `categories`（去重分类列表）和 `level`。当前服务端总是提供，旧消费者可忽略；旧记录的规范字节/摘要不含这些派生字段。规则见[单一分类目录](../../audit/v1/classification.json)，按完整动作代码/前缀多类匹配，未知动作在 system 中可见。分类与等级是查看和筛选信息，不代替 outcome 或设备实际生效状态；任务池拒绝属于 warning，但 outcome 仍为 failed。
 
 CSV 对应增加中文分类和等级列，遵循当前筛选、同一分页水位和逐次权限复核。页面最多累计读取 1000 条，截断明确提示；这不是全部在线记录或完整实例备份。
+
+## 归档回执原文读取
+
+2026-11-15 成功响应兼容新增可选布尔 `auditArchiveReadEnabled`，表示部署显式配置了归档读取，不表示任何用户获权或归档当前健康。共享日志页仅在其为 true 且当前有相应读取动作时提供回执原文入口；旧服务省略时隐藏。
+
+`GET /api/v1/iam/audit-archive` 是既有权限字典 `audit.read` / `audit.instance.read` 的冷数据读取路径，仅定位当前数据库的准确归档回执，无新角色授权、导出权或公开路径输入。工程与实例边界独立，读取后再次授权；最终核验与 `audit.archive.read` 访问审计同事务，失败不回原文。准备/完成为内部类型化操作，不增加到 administration 的公开 section/operation。完整参数、响应及边界见[回执授权回查](../../audit/v1/archived-receipt-read.md)与[响应 schema](../../audit/v1/archived-receipt-read-response.schema.json)。

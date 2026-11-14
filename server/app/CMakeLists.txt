@@ -1,5 +1,7 @@
 # 组合根与进程生命周期（需求文档 §18：server/app）。
 add_library(powercommscada_app STATIC
+    include/powercommscada/app/AuditArchiveHttpApi.h
+    src/http/AuditArchiveHttpApi.cpp
     include/powercommscada/app/AppConfig.h
     include/powercommscada/app/DeploymentBusinessGrant.h
     include/powercommscada/app/AuthenticationComposition.h

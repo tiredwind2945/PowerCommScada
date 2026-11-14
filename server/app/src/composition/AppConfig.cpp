@@ -560,6 +560,15 @@ AppConfigLoadResult loadAppConfig(const QString &path)
         if(!result.config.businessSelection.instanceId.isEmpty()&&instance!=result.config.businessSelection.instanceId)
             result.errors.append(QStringLiteral("auditJournal 与业务授权必须属于同一实例"));
     }
+    if(root.contains("auditArchiveRead")){
+        const auto j=root["auditArchiveRead"].toObject();const auto path=j["manifestFile"].toString(),pin=j["manifestSha256"].toString();
+        if(j.size()!=2||!j.contains("manifestFile")||!j.contains("manifestSha256")||!QDir::isAbsolutePath(path)||QDir::cleanPath(path)!=path
+            ||path.contains(QChar::Null)||!QRegularExpression(QStringLiteral("\\A[a-f0-9]{64}\\z")).match(pin).hasMatch())result.errors.append(QStringLiteral("auditArchiveRead 必须指定私有绝对清单路径和独立固定摘要"));
+        else result.config.auditArchiveRead={path,pin.toLatin1()};
+#ifndef Q_OS_LINUX
+        result.errors.append(QStringLiteral("当前平台未装配归档原文读取"));
+#endif
+    }
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);
     const auto simulation = root.value(QStringLiteral("patrolUdpSimulation"));

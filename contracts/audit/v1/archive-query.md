@@ -9,7 +9,8 @@ action. It works after the corresponding online payload has been retired.
 This is host maintenance access: the operator already owns the private archive.
 It is not an HTTP endpoint, business IAM authorization or a grant to browser users.
 No public service may call this selector as a substitute for per-request grants.
-Web cold-archive lookup and an online archive catalog remain separate capabilities.
+Receipt-bound authorized HTTP lookup is described in `archived-receipt-read.md`;
+general Web cold-archive search and an online archive catalog remain separate capabilities.
 For an explicitly pinned offline set of files, see `archive-set-query.md`.
 This offline read does not append an access-audit event to the live database;
 host access accounting remains the deployment operator's responsibility.

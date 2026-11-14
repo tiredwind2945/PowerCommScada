@@ -2,6 +2,7 @@
 """Run identity_administration persistence checks in a disposable, real MySQL 8 instance."""
 import argparse
 import hashlib
+import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -291,6 +292,60 @@ def verify_audit_network(root,build_dir,client,port,env):
     print(json.dumps({"networkAudit":"passed","records":3,"durableJournal":"network","uint64Delta":"30","sourceNanos":999999999,"nativeBackupAndPythonArchive":"passed"}),flush=True)
 
 
+def verify_archive_http(root,build_dir,client,database,mysql_port,env):
+    """Actual product routes/config/transport and access-audit, without a live deployment."""
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1",0));http_port=reservation.getsockname()[1]
+    origin=f"http://127.0.0.1:{http_port}";manifest=root/"web-archives/set.json"
+    config={"schemaVersion":1,"http":{"listenAddress":"127.0.0.1","port":http_port},
+        "auditArchiveRead":{"manifestFile":str(manifest),"manifestSha256":hashlib.sha256(manifest.read_bytes()).hexdigest()},
+        "identity":{"enabled":True,"allowedOrigins":[origin],"mysql":{"host":"127.0.0.1","port":mysql_port,"databaseName":database,"username":"root","allowEmptyPassword":True},
+            "passwordPepperSecretRefs":{"identity.password.pepper.v1":"env:POWERCOMMSCADA_IDENTITY_REVIEW_PEPPER"}}}
+    config_file=root/"archive-http-server.json";config_file.write_text(json.dumps(config));config_file.chmod(0o600)
+    from urllib.request import HTTPCookieProcessor
+    from urllib.error import HTTPError
+    opener=build_opener(ProxyHandler({}),HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    service_env=dict(env,POWERCOMMSCADA_IDENTITY_REVIEW_PEPPER="p"*32,POWERCOMMSCADA_INSECURE_LAN_HTTP="1")
+    with (root/"archive-http-server.log").open("w") as log:
+        service=subprocess.Popen([str(Path(build_dir).resolve()/"server/app/powercommscada-server"),"-c",str(config_file)],env=service_env,stdout=log,stderr=subprocess.STDOUT)
+        try:
+            deadline=time.monotonic()+25
+            while time.monotonic()<deadline:
+                if service.poll() is not None:raise RuntimeError("Archive HTTP product service exited")
+                try:
+                    with opener.open(origin+"/api/v1/health",timeout=2) as response:
+                        if response.status==200:break
+                except OSError:pass
+                time.sleep(.05)
+            else:raise RuntimeError("Archive HTTP product startup timed out")
+            login=Request(origin+"/api/v1/auth/login",data=json.dumps({"schemaVersion":"1","username":"admin","password":"Bootstrap-Identity-Password!2026"}).encode(),headers={"Origin":origin,"Content-Type":"application/json"})
+            with opener.open(login,timeout=20) as response:
+                if response.status!=200:raise RuntimeError("Archive HTTP login failed")
+                response.read()
+            with opener.open(origin+"/api/v1/iam/administration?schemaVersion=1&projectId=default-project&section=audit&action=audit.retention.record&subjectId=archive-original-project",timeout=10) as response:
+                body=json.load(response)
+            if body.get("auditArchiveReadEnabled") is not True or len(body["audit"])!=1:raise RuntimeError("Product archive configuration/capability missing")
+            receipt=body["audit"][0];url=origin+"/api/v1/iam/audit-archive?schemaVersion=1&projectId=default-project&auditScope=project&receiptAuditId="+receipt["auditId"]
+            with opener.open(url,timeout=20) as response:
+                original=json.load(response)
+                if "no-store" not in response.headers.get("Cache-Control",""):raise RuntimeError("Archive HTTP cache protection missing")
+            event=original["original"]["event"]
+            if event["stableId"]!="archive-original-project" or event["details"]["sampledNanos"]!=999999999 or event["details"]["currentDisplayName"]!="归档中文原文":raise RuntimeError("Product route changed archived original")
+            if hashlib.sha256(json.dumps(event,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()!=original["original"]["payloadSha256"]:raise RuntimeError("Product route original digest mismatch")
+            path=root/"web-archives/a.json";before=path.read_bytes();path.write_bytes(before+b'\n')
+            try:
+                try:opener.open(url,timeout=20);raise RuntimeError("Corrupt archive escaped product route")
+                except HTTPError as error:
+                    failure=json.load(error)
+                    if error.code!=503 or "original" in failure:raise RuntimeError("Corrupt route did not fail closed")
+            finally:path.write_bytes(before)
+            print(json.dumps({"archiveProductHttp":"passed","configuredPrivateManifest":True,"currentSession":True,"originalNanos":999999999,"cacheDisabled":True,"corruptArchiveDenied":True}),flush=True)
+        finally:
+            service.terminate()
+            try:service.wait(timeout=30)
+            except subprocess.TimeoutExpired:service.kill();service.wait(timeout=10)
+
+
 def run(args):
     binary = Path(args.build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_identity_administration"
     if not binary.is_file():
@@ -350,7 +405,10 @@ def run(args):
         env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
         env.update(POWERCOMMSCADA_TEST_MYSQL_DATABASE=database,
                    POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
+        if args.case=="archivedOriginalReadAuthorizationAndRevocation":
+            exported=root/"web-archives";exported.mkdir(mode=0o700);env["POWERCOMM_TEST_ARCHIVE_EXPORT"]=str(exported)
         subprocess.run([str(binary)] + ([args.case] if args.case else []), env=env, check=True, timeout=120)
+        if args.case=="archivedOriginalReadAuthorizationAndRevocation":verify_archive_http(root,args.build_dir,client,database,port,env)
         extra_suites = (
             ("shared_audit", "powercommscada_audit_acceptance"),
             ("identity_maintenance", "powercommscada_identity_maintenance_acceptance"),
@@ -436,7 +494,7 @@ if __name__ == "__main__":
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
-    parser.add_argument("--case", choices=["unifiedInstanceAuditPermissionsAndRevocation"], help="Run the unified audit scope case and existing shared-audit regressions")
+    parser.add_argument("--case", choices=["unifiedInstanceAuditPermissionsAndRevocation","archivedOriginalReadAuthorizationAndRevocation"], help="Run the unified audit scope case and existing shared-audit regressions")
     parser.add_argument("--verify-audit-runtime", action="store_true", help="Verify the actual service durable audit health and SIGKILL recovery")
     parser.add_argument("--verify-audit-retention", action="store_true", help="Verify local retention CLI, transactional cleanup, replay and private files")
     parser.add_argument("--retention-only", action="store_true", help="Run only the isolated retention repository and CLI acceptance")

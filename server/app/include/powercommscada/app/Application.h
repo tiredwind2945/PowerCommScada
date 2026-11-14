@@ -32,6 +32,7 @@ class EquipmentScopeHttpApi;
 class AuthenticationHttpApi;
 class BusinessSelectionHttpApi;
 class IdentityAdministrationHttpApi;
+class AuditArchiveHttpApi;
 class ProjectHttpApi;
 class ScreenHttpApi;
 class ScreenWebSocketApi;
@@ -128,6 +129,7 @@ private:
     std::unique_ptr<BusinessSelectionHttpApi> m_businessSelectionHttpApi;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
+    std::unique_ptr<AuditArchiveHttpApi> m_auditArchiveHttpApi;
     std::unique_ptr<ProjectHttpApi> m_projectHttpApi;
     std::unique_ptr<ScreenHttpApi> m_screenHttpApi;
     std::unique_ptr<ScreenWebSocketApi> m_screenWebSocketApi;

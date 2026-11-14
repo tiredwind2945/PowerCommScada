@@ -264,6 +264,10 @@ if(Python3_Interpreter_FOUND)
                 --binary "$<TARGET_FILE:powercommscada-audit-retention>"
                 --fixture-binary "$<TARGET_FILE:powercommscada_audit_archive_query_fixture>")
         set_tests_properties(powercommscada_contracts_audit_archive_set_query PROPERTIES TIMEOUT 60)
+        add_test(NAME powercommscada_contracts_archived_receipt_read
+            COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_archived_receipt_read.py"
+                --binary "$<TARGET_FILE:powercommscada_unit_audit_archive_http_api>")
+        set_tests_properties(powercommscada_contracts_archived_receipt_read PROPERTIES TIMEOUT 30)
     endif()
 endif()
 

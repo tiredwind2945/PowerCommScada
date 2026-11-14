@@ -80,6 +80,8 @@ constexpr std::array kPermissionKeys = {
     "deployment.manage",
     "project.activate",
     "database.configure",
+    // Both online records and receipt-bound verified originals; instance scope
+    // remains an independent explicit action below. No archive export grant.
     "audit.read",
     "audit.export",
     "audit.instance.read",

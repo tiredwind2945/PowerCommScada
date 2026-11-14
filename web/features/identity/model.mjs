@@ -40,6 +40,7 @@ function validDictionary(body) {
 }
 export function validatePage(body, section, projectId, after = '', limit = 50, query = {}) {
   if (!body || body.schemaVersion !== 1 || body.projectId !== projectId || Object.hasOwn(body, 'minimumPasswordCharacters') && (!Number.isInteger(body.minimumPasswordCharacters) || body.minimumPasswordCharacters < 15 || body.minimumPasswordCharacters > 128)) return false;
+  if(Object.hasOwn(body,'auditArchiveReadEnabled')&&typeof body.auditArchiveReadEnabled!=='boolean')return false;
   if (body.availableActions && (!Array.isArray(body.availableActions) || body.availableActions.length > 64 || body.availableActions.some(action => !validText(action, 64) || !/^[a-z][A-Za-z0-9]*$/.test(action)) || new Set(body.availableActions).size !== body.availableActions.length)) return false;
   if (section === 'capabilities') return Array.isArray(body.availableActions) && ['users', 'roles', 'bindings', 'systems', 'audit', 'sessions', 'effectiveAccess'].every(key => !body[key] || Array.isArray(body[key]) && body[key].length === 0);
   if (section === 'permissions') return validDictionary(body);
