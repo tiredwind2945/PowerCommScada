@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QCryptographicHash>
 namespace powercommscada::identity::audit {
 namespace {
 QStringList strings(const QJsonArray &array){QStringList result;for(const auto &v:array)result.push_back(v.toString());return result;}
@@ -15,6 +16,10 @@ const QVector<AuditCategoryRule> &auditCategoryRules(){
         }return result;}();return rules;
 }
 const QStringList &auditWarningActions(){static const auto actions=strings(catalog()["warningActions"].toArray());return actions;}
+QByteArray auditClassificationDigest(){
+    static const auto digest=QCryptographicHash::hash(QJsonDocument(catalog()).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
+    return digest;
+}
 bool validAuditCategory(QStringView category){for(const auto &rule:auditCategoryRules())if(rule.id==category)return true;return false;}
 bool validAuditLevel(QStringView level){return level==u"info"||level==u"warning"||level==u"error";}
 QStringList auditCategories(QStringView action){

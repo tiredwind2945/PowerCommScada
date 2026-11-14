@@ -148,6 +148,22 @@ def verify_audit_retention(root, build_dir, client, port, env):
     if report["retiredCount"]!=2:raise RuntimeError("Retention CLI did not retire exact archived sources")
     repeated=call("prune",["--policy",str(policy),"--input",str(archive),"--expected-sha256",pin])
     if repeated["retiredCount"]!=0:raise RuntimeError("Retention CLI retry was not idempotent")
+    # Offline lookup must still return the original payload after live rows were retired.
+    offline_env=env.copy();offline_env.pop("POWERCOMMSCADA_AUDIT_MAINTENANCE_PASSWORD",None)
+    def query(extra):
+        result=subprocess.run([str(binary),"query","--input",str(archive),"--expected-sha256",pin,
+            "--scope","project","--project-id","retention-project","--limit","1"]+extra,
+            env=offline_env,capture_output=True,text=True,check=True,timeout=10)
+        return json.loads(result.stdout)
+    first=query(["--category","network"])
+    second=query(["--category","network","--cursor",first["nextCursor"]])
+    originals=[first["records"][0],second["records"][0]]
+    if not first["hasMore"] or second["hasMore"] or {r["event"]["stableId"] for r in originals}!={"retention-original-c","retention-late-commit"}:
+        raise RuntimeError("Retired archive lookup lost original identities or pagination")
+    for row in originals:
+        payload=json.dumps(row["event"],ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+        if hashlib.sha256(payload).hexdigest()!=row["payloadSha256"]:raise RuntimeError("Retired original payload digest mismatch")
+    print(json.dumps({"retiredArchiveQuery":"passed","originalRecords":2,"databaseCredentials":False}),flush=True)
     cycled=call("cycle",["--policy",str(policy),"--output",str(private/"empty-cycle.json")])
     if cycled["retiredCount"]!=0 or cycled["recordCount"]!=0:raise RuntimeError("Retention cycle did not protect permanent receipts")
     # Existing evidence cannot be overwritten, and links / public files are refused.

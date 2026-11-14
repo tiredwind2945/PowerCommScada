@@ -1,5 +1,6 @@
 #pragma once
 #include <QStringList>
+#include <QByteArray>
 #include <QVector>
 namespace powercommscada::identity::audit {
 struct AuditCategoryRule { QString id,label;QStringList actionPrefixes,actions; };
@@ -9,4 +10,5 @@ bool validAuditCategory(QStringView category);
 bool validAuditLevel(QStringView level);
 QStringList auditCategories(QStringView action);
 QString auditLevel(QStringView action,QStringView outcome);
+QByteArray auditClassificationDigest();
 }

@@ -165,6 +165,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" COMPONENT Scada)
     install(FILES "${PROJECT_SOURCE_DIR}/contracts/audit/v1/maintenance.schema.json"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" RENAME audit-maintenance.schema.json COMPONENT Scada)
+    install(FILES "${PROJECT_SOURCE_DIR}/contracts/audit/v1/archive-query-response.schema.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" RENAME audit-archive-query-response.schema.json COMPONENT Scada)
 endif()
 
 target_compile_definitions(powercommscada-server PRIVATE

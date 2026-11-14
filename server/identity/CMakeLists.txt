@@ -48,6 +48,7 @@ target_sources(powercommscada_identity PRIVATE
     src/audit/AuditWriter.cpp
     src/audit/AuditClassification.cpp
     src/audit/AuditRetention.cpp
+    src/audit/AuditArchiveQuery.cpp
     src/IdentityAdministration.cpp
     src/LoginAttemptLimiter.cpp
     src/PasswordHasher.cpp

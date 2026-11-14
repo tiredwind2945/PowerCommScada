@@ -77,4 +77,24 @@ LD_LIBRARY_PATH=/opt/powercomm/lib QT_PLUGIN_PATH=/opt/powercomm/plugins python3
 
 永久回执保留原 ID、序号、摘要和策略/归档摘要，仅观测补传命中时返回原序号而不重新插入原载荷；不同内容拒绝。业务事务追加遇到已归档的旧身份仍返回冲突，不能利用补传去重再次提交业务修改。回执是已有审计实体，沿用完整备份参与器及原包 v1/v2 字段契约，普通工程导入仍丢弃审计。数据库完整快照只能包含当前在线审计和回执，**已移出的原载荷须将归档文件及独立固定摘要作为完整实例离线副本单独保存**；数据库包不自动包含这些文件。不要从数据库中手工删除回执。
 
-该能力清理的是原载荷，永久最小回执仍占表空间，不保证表行数下降或立即收缩 InnoDB 文件。最低可用空间只检查归档所在文件系统；硬性数据库字节配额、数据库磁盘预警、归档自动轮转/外部复制、冷归档在线检索、Web 策略编辑和定时调度尚未实现。清理不会自动删除任何归档文件，也不因磁盘不足跳过归档核验。段签名、WORM、Windows ACL/落盘保证、物理断电和现场长稳仍须另行实施或验证。
+该能力清理的是原载荷，永久最小回执仍占表空间，不保证表行数下降或立即收缩 InnoDB 文件。最低可用空间只检查归档所在文件系统；硬性数据库字节配额、数据库磁盘预警、归档自动轮转/外部复制、冷归档在线检索和 Web 策略编辑尚未实现。独立有界巡检与可选定时模板已交付，但不自动启用。清理不会自动删除任何归档文件，也不因磁盘不足跳过归档核验。段签名、WORM、Windows ACL/落盘保证、物理断电和现场长稳仍须另行实施或验证。
+
+## 已清理日志的离线回查（2026-11-14 增量）
+
+原生命令增加 `query`，只读取一份由原生 `archive/cycle` 或维护巡检生成的 JSON 归档。无需数据库或密码；即使在线原载荷已清理，仍可按原序号/稳定标识和原摘要回查。整个归档先通过私有文件、独立固定 SHA-256、规范格式和每条载荷校验，才能返回第一页。只查看归档尾部损坏文件的首页也会失败，不返回局部成功。
+
+```bash
+LD_LIBRARY_PATH=/opt/powercomm/lib QT_PLUGIN_PATH=/opt/powercomm/plugins /opt/powercomm/bin/powercommscada-audit-retention query --input /private/audit/batch-001.json --expected-sha256 <independently-pinned-sha256> --scope project --project-id <actual-project-id> --category network --level warning --limit 50
+```
+
+`--scope` 必须明确为 `project`、`instance` 或 `all`：工程范围必须给实际工程 ID；实例仅匹配工程 ID 为空的系统记录；`all` 是显式选择文件内全部范围，其他两种范围不能同时填写工程 ID。此处是已拥有私有文件的主机维护权限，不是给 Web 用户授予实例日志读取权限；不要将命令直接包装成未授权 HTTP 接口。离线读取不回写数据库访问审计，主机侧访问记录按部署要求管理。
+
+可组合精确的 `--action`、`--module-id`、`--actor-id`、`--subject-id`、`--stable-id`、`--outcome`、`--request-id`、`--task-id`、`--command-id`、`--reason-code`、`--source-id`、`--config-revision`，以及共享六类/三等级。时间为原审计发生 UTC，格式必须含毫秒与 Z：`--from-utc` 包含，`--until-utc` 不含；原源采样秒和纳秒保留在详情，不据此重排时间线。
+
+筛选先于每页 1..100 条（默认 50）上限，`--order asc|desc` 按原 uint64 序号排序。返回 JSON 的 `records` 保留原 `event`、`sequence` 和 `payloadSha256`，分类/等级在外层另列；不改写旧摘要，不按当前账号/对象名反推历史。一页最多 2 MiB，不读取其他文件或在线库。输出是安全日志原内容，保存或转交结果须沿用部署侧的访问权限。
+
+有下一页时返回 `nextCursor`，下次使用相同输入、摘要和全部筛选（含页大小/顺序），另加 `--cursor <nextCursor>`。游标绑定归档摘要、筛选和当前编译分类规则摘要；换文件、条件或分类版本必须从第一页重查。`hasMore` 仅说明此文件内匹配记录还有下一页，不证明全实例、其他归档或原维护扫描完整。游标不是签名或授权凭据。
+
+查询只接受输入/摘要和查询参数；显式传数据库、策略、输出或清理操作者参数会失败。反过来，`archive/verify/prune/cycle` 也拒绝查询专用参数，防止把被忽略的查询条件误认为清理范围。原生清理仍仅按已核验归档中的准确记录执行。
+
+响应契约随 Scada 安装到 `share/powercomm/ops/audit-archive-query-response.schema.json`，相邻 `audit-event.schema.json` 提供原载荷规则。详见[回查契约](../../contracts/audit/v1/archive-query.md)。当前不提供跨归档索引、旧 NDJSON 目录/数据库包回查、在线混查或 Web 导出授权；归档签名和独立副本仍需另行配置。

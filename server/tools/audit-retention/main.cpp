@@ -1,4 +1,5 @@
 #include "powercommscada/identity/audit/AuditRetention.h"
+#include "powercommscada/identity/audit/AuditArchiveQuery.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -63,23 +64,52 @@ void report(const AuditRetentionArchive &a,const QByteArray &pin,int retired=-1)
 }
 int main(int argc,char **argv){
     QCoreApplication app(argc,argv);QCommandLineParser p;p.addHelpOption();
-    p.setApplicationDescription("Bounded local audit archive / verified payload retirement. Separate maintenance DB credentials required.");
-    p.addPositionalArgument("operation","archive, verify, prune or cycle");
+    p.setApplicationDescription("Bounded audit archive, offline query/verification and exact retirement. Only DB operations require maintenance credentials.");
+    p.addPositionalArgument("operation","archive, verify, query, prune or cycle");
     p.addOptions({{"host","MySQL host","host","127.0.0.1"},{"port","MySQL TCP port","port","3306"},
         {"database","Exact database name","name"},{"username","Dedicated archive/maintenance account","name"},
         {"password-env","DB password environment variable, including explicitly empty","name","POWERCOMMSCADA_AUDIT_MAINTENANCE_PASSWORD"},
         {"policy","Current private policy file for archive/cycle/prune","path"},{"output","New absolute private archive filename","path"},
-        {"input","Private archive file for verify/prune","path"},{"expected-sha256","Independently pinned archive digest","hex"},
+        {"input","Private archive file for verify/query/prune","path"},{"expected-sha256","Independently pinned archive digest","hex"},
         {"after-sequence","Bounded scan cursor; start a subsequent sweep at zero","number","0"},
-        {"actor","Safe deployment operator identifier for cleanup receipts","id","maintenance"}});
+        {"actor","Safe deployment operator identifier for cleanup receipts","id","maintenance"},
+        {"scope","Query only: project, instance or all (required)","scope"},
+        {"project-id","Query only: exact project scope","id"},{"category","Query only: shared category","category"},
+        {"level","Query only: info, warning or error","level"},{"action","Query only: exact action","code"},
+        {"module-id","Query only: exact module","id"},{"actor-id","Query only: exact actor","id"},
+        {"subject-id","Query only: exact direct subject","id"},{"stable-id","Query only: original stable audit ID","id"},
+        {"outcome","Query only: original outcome","outcome"},{"request-id","Query only: request correlation","id"},
+        {"task-id","Query only: task correlation","id"},{"command-id","Query only: command correlation","id"},
+        {"reason-code","Query only: reason code","code"},{"source-id","Query only: source generation","id"},
+        {"config-revision","Query only: original configuration revision","id"},
+        {"from-utc","Query only: inclusive UTC milliseconds","time"},{"until-utc","Query only: exclusive UTC milliseconds","time"},
+        {"order","Query only: asc or desc by original sequence","order","asc"},
+        {"limit","Query only: 1..100 records","number","50"},{"cursor","Query only: bound nextCursor from previous page","cursor"}});
     p.process(app);const auto positional=p.positionalArguments();
-    if(positional.size()!=1||!QStringList{"archive","verify","prune","cycle"}.contains(positional[0]))return failure(u"OPERATION_INVALID");
+    if(positional.size()!=1||!QStringList{"archive","verify","query","prune","cycle"}.contains(positional[0]))return failure(u"OPERATION_INVALID");
+    for(const auto &name:{"scope","project-id","category","level","action","module-id","actor-id","subject-id","stable-id","outcome", "request-id","task-id","command-id","reason-code","source-id","config-revision","from-utc","until-utc","order","limit","cursor"})
+        if(positional[0]!=u"query"&&p.isSet(name))return failure(u"QUERY_OPTION_REQUIRES_QUERY");
+    for(const auto &name:{"host","port","database","username","password-env","policy","output","after-sequence","actor"})
+        if(positional[0]==u"query"&&p.isSet(name))return failure(u"QUERY_STORAGE_OPTION_INVALID");
 #ifndef Q_OS_LINUX
     return failure(u"PLATFORM_UNAVAILABLE");
 #else
     const auto operation=positional[0];AuditRetentionArchive archive;QByteArray bytes,pin;
-    if(operation==u"verify"||operation==u"prune"){
+    if(operation==u"verify"||operation==u"query"||operation==u"prune"){
         bytes=readPrivate(p.value("input"),AuditRetention::MaximumArchiveBytes);pin=p.value("expected-sha256").toLatin1();
+        if(operation==u"query"){
+            AuditArchiveFilter filter;filter.scope=p.value("scope");filter.projectId=p.value("project-id");
+            filter.category=p.value("category");filter.level=p.value("level");filter.action=p.value("action");
+            filter.moduleId=p.value("module-id");filter.actorId=p.value("actor-id");filter.subjectId=p.value("subject-id");
+            filter.stableId=p.value("stable-id");filter.outcome=p.value("outcome");filter.requestId=p.value("request-id");
+            filter.taskId=p.value("task-id");filter.commandId=p.value("command-id");filter.reasonCode=p.value("reason-code");
+            filter.sourceId=p.value("source-id");filter.configRevision=p.value("config-revision");filter.fromUtc=p.value("from-utc");
+            filter.untilUtc=p.value("until-utc");filter.order=p.value("order");bool limitOk=false;filter.limit=p.value("limit").toInt(&limitOk);
+            if(!limitOk||QString::number(filter.limit)!=p.value("limit"))return failure(u"QUERY_LIMIT_INVALID");
+            QString error;const auto result=AuditArchiveQuery::read(bytes,pin,filter,p.value("cursor"),&error);
+            if(result.isEmpty())return failure(error);
+            QTextStream(stdout)<<result<<'\n';return 0;
+        }
         if(bytes.isEmpty()||pin.size()!=64||digest(bytes)!=pin||!AuditRetention::decode(bytes,&archive))return failure(u"ARCHIVE_PIN_OR_CONTENT_INVALID");
         if(operation==u"verify"){report(archive,pin);return 0;}
         AuditRetentionPolicy current;

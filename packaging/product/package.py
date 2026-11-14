@@ -45,7 +45,7 @@ EXCLUSIVE_FILES = {
     "share/powercomm/product/templates/powercomm-scada.service.in": "Scada",
     **{"share/powercomm/ops/" + name: "Scada" for name in
        ("audit_archive.py", "audit_spool.py", "audit_maintenance.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md",
-        "audit-maintenance.schema.json", "audit-maintenance.example.json", "powercomm-audit-maintenance.service.example", "powercomm-audit-maintenance.timer.example")},
+        "audit-maintenance.schema.json", "audit-maintenance.example.json", "audit-archive-query-response.schema.json", "powercomm-audit-maintenance.service.example", "powercomm-audit-maintenance.timer.example")},
 }
 SCADA_LIBRARY = re.compile(r"lib/(?:libQt6HttpServer|libmysqlclient|libmariadb)\.so(?:\.[A-Za-z0-9._-]+)?\Z")
 

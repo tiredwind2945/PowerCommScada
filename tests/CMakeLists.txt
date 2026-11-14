@@ -254,6 +254,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME powercommscada_contracts_audit_maintenance
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_maintenance.py")
         set_tests_properties(powercommscada_contracts_audit_maintenance PROPERTIES TIMEOUT 30)
+        add_test(NAME powercommscada_contracts_audit_archive_query
+            COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_archive_query.py"
+                --binary "$<TARGET_FILE:powercommscada-audit-retention>"
+                --fixture-binary "$<TARGET_FILE:powercommscada_audit_archive_query_fixture>")
+        set_tests_properties(powercommscada_contracts_audit_archive_query PROPERTIES TIMEOUT 60)
     endif()
 endif()
 

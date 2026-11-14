@@ -58,3 +58,9 @@ shrinkage, DBA-proof integrity, WORM, or proof that an archive has external repl
 Archive access is an OS maintenance privilege; archived content is not published
 through the business UI. Linux private-file durability is supported; Windows
 maintenance is explicitly unavailable until equivalent ACL/durability validation.
+
+`query` provides [verified offline lookup](archive-query.md) of one such archive,
+without database credentials or writes. Its explicit scope is a host-side filter,
+not IAM authorization. Original payloads remain verifiable after online retirement.
+Query-only options are rejected on archive/verify/prune/cycle; storage or cleanup
+options are rejected on query, so ignored arguments cannot imply a cleanup scope.
