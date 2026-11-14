@@ -54,6 +54,7 @@ bool writePrivate(const QString &path,const QByteArray &bytes,qint64 reserve){
 #endif
 void report(const AuditRetentionArchive &a,const QByteArray &pin,int retired=-1){
     QJsonObject o{{"schemaVersion",1},{"archiveId",a.archiveId},{"archiveSha256",QString::fromLatin1(pin)},
+        {"targetSha256",QString::fromLatin1(a.targetSha256)},{"afterSequence",QString::number(a.afterSequence)},
         {"recordCount",a.records.size()},{"scannedThrough",QString::number(a.scannedThrough)},
         {"hasMore",a.hasMore},{"cleanupEnabled",a.policy.cleanupEnabled}};
     if(retired>=0)o["retiredCount"]=retired;

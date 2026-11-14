@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically run bounded PowerComm audit maintenance
+
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=5min
+Unit=powercomm-audit-maintenance.service
+
+[Install]
+WantedBy=timers.target

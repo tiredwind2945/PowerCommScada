@@ -227,7 +227,8 @@ def main(argv=None) -> int:
                                  ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
                                   "preflight.py", "prepare_mysql.py"))
         required["Scada"].extend("share/powercomm/ops/" + name for name in
-                                 ("audit_archive.py", "audit_spool.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md"))
+                                 ("audit_archive.py", "audit_spool.py", "audit_maintenance.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md",
+                                  "audit-maintenance.schema.json", "audit-maintenance.example.json", "powercomm-audit-maintenance.service.example", "powercomm-audit-maintenance.timer.example"))
         web = json.loads((root / "web/package.json").read_text())
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],

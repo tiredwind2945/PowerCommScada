@@ -14,7 +14,9 @@ all matching categories wins; any zero wins. Unknown actions use system.
 Only verified records strictly older than their boundary are eligible.
 Legacy records, `audit.retention.*` receipts, and future timestamps are excluded.
 Policy changes are host configuration; every cleanup receipt binds the actual
-policy and archive digests. There is no online policy editor or scheduler yet.
+policy and archive digests. There is no online policy editor. Optional Linux host
+maintenance supports bounded sweeps and delivered-but-disabled user-systemd
+examples; see [maintenance](maintenance.md). No schedule is installed automatically.
 
 Each archive is one canonical JSON file, at most 16 MiB and 1000 records.
 It contains schemaVersion, recordType=`auditRetentionArchive`, archiveId (UUID),

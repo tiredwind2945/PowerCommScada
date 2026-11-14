@@ -251,6 +251,9 @@ if(Python3_Interpreter_FOUND)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME powercommscada_contracts_audit_spool
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_spool.py")
+        add_test(NAME powercommscada_contracts_audit_maintenance
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_maintenance.py")
+        set_tests_properties(powercommscada_contracts_audit_maintenance PROPERTIES TIMEOUT 30)
     endif()
 endif()
 

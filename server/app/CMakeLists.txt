@@ -155,10 +155,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES
         "${PROJECT_SOURCE_DIR}/tools/ops/audit_archive.py"
         "${PROJECT_SOURCE_DIR}/tools/ops/audit_spool.py"
+        "${PROJECT_SOURCE_DIR}/tools/ops/audit_maintenance.py"
+        "${PROJECT_SOURCE_DIR}/tools/ops/powercomm-audit-maintenance.service.example"
+        "${PROJECT_SOURCE_DIR}/tools/ops/powercomm-audit-maintenance.timer.example"
         "${PROJECT_SOURCE_DIR}/tools/ops/AUDIT_RETENTION.md"
         "${PROJECT_SOURCE_DIR}/contracts/audit/v1/audit-event.schema.json"
         "${PROJECT_SOURCE_DIR}/config/audit-retention.example.json"
+        "${PROJECT_SOURCE_DIR}/config/audit-maintenance.example.json"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" COMPONENT Scada)
+    install(FILES "${PROJECT_SOURCE_DIR}/contracts/audit/v1/maintenance.schema.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" RENAME audit-maintenance.schema.json COMPONENT Scada)
 endif()
 
 target_compile_definitions(powercommscada-server PRIVATE

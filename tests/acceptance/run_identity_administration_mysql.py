@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run identity_administration persistence checks in a disposable, real MySQL 8 instance."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -160,6 +161,84 @@ def verify_audit_retention(root, build_dir, client, port, env):
     print(json.dumps({"auditRetention":"passed","exactRetired":2,"repeatRetired":0,"privateFiles":"passed","appendOnlyDenied":"passed","backupReceipts":"passed"}),flush=True)
 
 
+def verify_audit_maintenance(root, build_dir, client, port, env):
+    database = "powercommscada_audit_maintenance_cli"
+    def sql(statement):
+        return subprocess.check_output(client + ["-N", "-e", statement], text=True, timeout=10).strip()
+    sql(f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs")
+    test_env = env.copy();test_env["POWERCOMMSCADA_TEST_MYSQL_DATABASE"] = database
+    shared = Path(build_dir).resolve() / "tests/integration/powercommscada_integration_mysql_shared_audit"
+    subprocess.run([str(shared), "retentionIsAtomicIdempotentAndKeepsReplayEvidence"], env=test_env, check=True, timeout=120)
+    sql("CREATE USER 'maintenance_append'@'127.0.0.1' IDENTIFIED BY ''")
+    sql(f"GRANT SELECT,INSERT ON `{database}`.iam_administration_audit TO 'maintenance_append'@'127.0.0.1'")
+    private = root / "maintenance-private";private.mkdir(mode=0o700)
+    work = private / "work";work.mkdir(mode=0o700)
+    executable = private / "powercommscada-audit-retention"
+    shutil.copy2(Path(build_dir).resolve() / "server/tools/audit-retention/powercommscada-audit-retention", executable)
+    executable.chmod(0o700)
+    source = Path(__file__).resolve().parents[2]
+    policy_values = json.loads((source / "config/audit-retention.example.json").read_text())
+    policy_values.update(batchLimit=1, minimumArchiveFreeBytes=0)
+    policy = private / "policy.json";policy.write_text(json.dumps(policy_values));policy.chmod(0o600)
+    values = json.loads((source / "config/audit-maintenance.example.json").read_text())
+    values.update(enabled=True, port=port, database=database, username="maintenance_append",
+        retentionExecutable=str(executable),
+        policyFile=str(policy), workDirectory=str(work), maximumBatches=1, maximumDurationSeconds=60,
+        minimumFreeBytes=0)
+    config = private / "config.json";config.write_text(json.dumps(values));config.chmod(0o600)
+    tool = source / "tools/ops/audit_maintenance.py"
+    cli_env = env.copy();cli_env[values["passwordEnvironment"]] = ""
+    def call(ok=True):
+        result = subprocess.run([sys.executable, str(tool), "--config", str(config)], env=cli_env,
+                                capture_output=True, text=True, timeout=90)
+        if (result.returncode == 0) != ok:
+            raise RuntimeError("Maintenance CLI unexpected result: " + result.stdout)
+        return json.loads(result.stdout)
+    first = call()
+    if first["status"] != "budget" or first["batches"] != 1 or first["afterSequence"] == "0":
+        raise RuntimeError("Maintenance did not preserve bounded cursor")
+    before = first["afterSequence"]
+    if call()["afterSequence"] == before:
+        raise RuntimeError("Maintenance did not resume cursor")
+    # Enabling the separate policy restarts a sweep; append-only credentials cannot clean rows.
+    policy_values["cleanupEnabled"] = True;policy.write_text(json.dumps(policy_values))
+    values["maximumBatches"] = 100;config.write_text(json.dumps(values))
+    refused = call(False)
+    if refused["reasonCode"] != "NATIVE_PRUNE_FAILED" or not refused["pendingArchive"]:
+        raise RuntimeError("Maintenance did not preserve denied cleanup evidence")
+    pending_before = json.loads((work / "state.json").read_text())["pending"]
+    sql(f"GRANT DELETE ON `{database}`.iam_administration_audit TO 'maintenance_append'@'127.0.0.1'")
+    # Kill exactly after actual native prune commits and before its checkpoint advances.
+    fault = private / "crash_after_prune.py"
+    fault.write_text("import json, os, pathlib, sys\n"
+        "sys.path.insert(0, sys.argv[1])\nimport audit_maintenance as m\n"
+        "original=m.write_at\n"
+        "def stop_after_commit(directory,name,value,replace=False):\n"
+        "    if name=='state.json' and value['pending'] is None and m.audit_spool.parse(m.read_at(directory,name))['pending'] is not None:\n"
+        "        os._exit(77)\n"
+        "    original(directory,name,value,replace)\n"
+        "m.write_at=stop_after_commit\nm.run(m.config_from(sys.argv[2]))\n")
+    fault.chmod(0o600)
+    crashed = subprocess.run([sys.executable, str(fault), str(tool.parent), str(config)], env=cli_env, timeout=40)
+    if crashed.returncode != 77 or json.loads((work / "state.json").read_text())["pending"] != pending_before:
+        raise RuntimeError("Maintenance crash test did not preserve original pending checkpoint")
+    completed = call()
+    if completed["status"] != "complete" or completed["pendingArchive"] or completed["retiredCount"] != 1:
+        raise RuntimeError("Maintenance did not idempotently retry and finish")
+    if sql(f"SELECT COUNT(*) FROM `{database}`.iam_administration_audit WHERE audit_id IN ('retention-original-c','retention-late-commit')") != "0":
+        raise RuntimeError("Maintenance missed source rows")
+    for pin in work.glob("*.pin.json"):
+        row = json.loads(pin.read_text());archive = work / row["archiveFile"]
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != row["archiveSha256"]:
+            raise RuntimeError("Maintenance evidence pin mismatch")
+    # A repeated sweep leaves the permanent receipts intact.
+    again = call()
+    if again["retiredCount"] != 0 or not again["sweepComplete"]:
+        raise RuntimeError("Maintenance repeat changed permanent receipts")
+    print(json.dumps({"auditMaintenance":"passed", "boundedResume":True, "appendOnlyDenied":True,
+        "crashAfterPrune":"replayed-original-archive", "remainingRetired":1, "immutablePins":True}), flush=True)
+
+
 def verify_audit_network(root,build_dir,client,port,env):
     database="powercommscada_audit_network_cli"
     subprocess.run(client+["-e",f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"],check=True,timeout=10)
@@ -222,6 +301,11 @@ def run(args):
             network_env=os.environ.copy();network_env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD",None)
             network_env.update(POWERCOMMSCADA_TEST_MYSQL_PORT=str(port),POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
             verify_audit_network(root,args.build_dir,client,port,network_env)
+            return
+        if args.maintenance_only:
+            maintenance_env = os.environ.copy();maintenance_env.pop("POWERCOMMSCADA_TEST_MYSQL_PASSWORD", None)
+            maintenance_env.update(POWERCOMMSCADA_TEST_MYSQL_PORT=str(port), POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION="1")
+            verify_audit_maintenance(root, args.build_dir, client, port, maintenance_env)
             return
         database = "powercommscada_identity_admin_acceptance"
         subprocess.run(client + ["-e", f"CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs"],
@@ -321,6 +405,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-audit-retention", action="store_true", help="Verify local retention CLI, transactional cleanup, replay and private files")
     parser.add_argument("--retention-only", action="store_true", help="Run only the isolated retention repository and CLI acceptance")
     parser.add_argument("--network-only", action="store_true", help="Run only the isolated network journal, full backup and archive acceptance")
+    parser.add_argument("--maintenance-only", action="store_true", help="Run isolated bounded sweep, denied cleanup and crash-after-commit retry")
     parser.add_argument("--serve-for-review", action="store_true", help="After tests, serve the disposable SCADA instance on loopback until Enter is pressed")
     try:
         run(parser.parse_args())

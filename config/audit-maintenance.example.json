@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "host": "127.0.0.1",
+  "port": 3306,
+  "database": "powercommscada",
+  "username": "powercomm_audit_maintenance",
+  "passwordEnvironment": "POWERCOMMSCADA_AUDIT_MAINTENANCE_PASSWORD",
+  "retentionExecutable": "/opt/powercomm/bin/powercommscada-audit-retention",
+  "policyFile": "/var/lib/powercomm/audit-maintenance/policy.json",
+  "workDirectory": "/var/lib/powercomm/audit-maintenance",
+  "maximumBatches": 10,
+  "maximumDurationSeconds": 300,
+  "childTimeoutSeconds": 40,
+  "minimumFreeBytes": 1073741824,
+  "maximumWorkBytes": 10737418240,
+  "maximumWorkFiles": 10000,
+  "actorId": "maintenance"
+}

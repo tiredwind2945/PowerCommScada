@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local bounded audit maintenance v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "enabled", "host", "port", "database", "username", "passwordEnvironment", "retentionExecutable", "policyFile", "workDirectory", "maximumBatches", "maximumDurationSeconds", "childTimeoutSeconds", "minimumFreeBytes", "maximumWorkBytes", "maximumWorkFiles", "actorId"],
+  "properties": {
+    "schemaVersion": {"const": 1, "type": "integer"},
+    "enabled": {"type": "boolean"},
+    "host": {"type": "string", "pattern": "^[A-Za-z0-9.:_-]{1,253}$"},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "database": {"type": "string", "pattern": "^[A-Za-z0-9_]{1,64}$"},
+    "username": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$"},
+    "passwordEnvironment": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+    "retentionExecutable": {"type": "string", "minLength": 2, "maxLength": 4096, "pattern": "^/[^\u0000\r\n]+$"},
+    "policyFile": {"type": "string", "minLength": 2, "maxLength": 4096, "pattern": "^/[^\u0000\r\n]+$"},
+    "workDirectory": {"type": "string", "minLength": 2, "maxLength": 4096, "pattern": "^/[^\u0000\r\n]+$"},
+    "maximumBatches": {"type": "integer", "minimum": 1, "maximum": 100},
+    "maximumDurationSeconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+    "childTimeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 120},
+    "minimumFreeBytes": {"type": "integer", "minimum": 0, "maximum": 1099511627776},
+    "maximumWorkBytes": {"type": "integer", "minimum": 16842752, "maximum": 1099511627776},
+    "maximumWorkFiles": {"type": "integer", "minimum": 8, "maximum": 100000},
+    "actorId": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
+  }
+}

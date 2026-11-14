@@ -1,0 +1,16 @@
+[Unit]
+Description=PowerComm bounded audit maintenance
+
+[Service]
+Type=oneshot
+# User service example: edit these absolute paths before installing.
+Environment=LD_LIBRARY_PATH=/opt/powercomm/lib
+Environment=QT_PLUGIN_PATH=/opt/powercomm/plugins
+EnvironmentFile=%h/.config/powercomm/audit-maintenance.env
+ExecStart=/usr/bin/python3 /opt/powercomm/share/powercomm/ops/audit_maintenance.py --config %h/.config/powercomm/audit-maintenance.json
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=3700
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
