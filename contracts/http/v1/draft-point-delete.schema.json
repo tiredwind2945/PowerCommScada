@@ -1,0 +1,13 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://powercomm.local/contracts/http/v1/draft-point-delete.schema.json",
+  "title":"DELETE /api/v1/draft-points 请求体",
+  "type":"object","additionalProperties":false,
+  "required":["schemaVersion","projectId","revisionId","pointId","expectedRevisionRowVersion","expectedPointRowVersion"],
+  "properties":{
+    "schemaVersion":{"const":"1"},
+    "projectId":{"$ref":"#/$defs/id"},"revisionId":{"$ref":"#/$defs/id"},"pointId":{"$ref":"#/$defs/id"},
+    "expectedRevisionRowVersion":{"$ref":"#/$defs/version"},"expectedPointRowVersion":{"$ref":"#/$defs/version"}
+  },
+  "$defs":{"id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},"version":{"type":"string","pattern":"^[1-9][0-9]{0,19}$"}}
+}

@@ -19,8 +19,8 @@ const report = () => ({schemaVersion: 1, projectId: 'project', pointId: 'point',
 
 test('diagnostic entry provides manual identifiers and explains its read-only snapshot boundary', () => {
   const markup = render(PointDiagnostics, {context: {visible: true, epoch: 1}});
-  assert.match(markup, /点位诊断/);assert.match(markup, /选择点位/);assert.doesNotMatch(markup, /aria-label="诊断工程 ID"/);assert.match(markup, /aria-label="诊断逻辑点 ID"/);assert.match(markup, /不会自动刷新/);assert.match(markup, /查询 \/ 重新核对/);
-  assert.match(markup, /type="submit" disabled/);assert.match(markup, /高级：按 ID 查询/);assert.match(markup, /选择诊断点位/);assert.doesNotMatch(markup, /重启通道|发起控制|当前设备正常/);
+  assert.match(markup, /诊断点位筛选/);assert.match(markup, /选择要核对的点位/);assert.doesNotMatch(markup, /aria-label="诊断工程 ID"/);assert.match(markup, /aria-label="诊断逻辑点 ID"/);assert.doesNotMatch(markup, /查询结果不会自动刷新/);assert.match(markup, /查询 \/ 重新核对/);
+  assert.match(markup, /type="submit" disabled/);assert.match(markup, /高级：按 ID 查询/);assert.match(markup, /选择诊断点位/);assert.match(markup, /筛选诊断通道/);assert.match(markup, /maxLength="128"/);assert.match(markup, /首页/);assert.match(markup, /上一页/);assert.match(markup, /下一页/);assert.doesNotMatch(markup, /<h2|重启通道|发起控制|当前设备正常/);
 });
 test('workspace absence returns no retained UI and preview disables queries', () => {
   assert.equal(render(PointDiagnostics, {context: {visible: false, epoch: 1}}), '');
@@ -36,7 +36,7 @@ test('diagnostic view distinguishes center, connection expectation, Hello claim 
 test('quality, missing source timestamp and precise counters render without value or timestamp substitution', () => {
   const markup = render(DiagnosticReport, {report: report()});
   assert.match(markup, /无效 · 测试 · 替代/);assert.match(markup, /源时间<\/dt><dd><span title="缺失">缺失/);
-  assert.match(markup, /1970-01-01 00:00:02\.987654321 UTC/);assert.match(markup, /9007199254740993/);assert.match(markup, /18446744073709551615/);assert.match(markup, /诊断查询不读取点值/);
+  assert.match(markup, /1970-01-01 08:00:02\.987654321 UTC\+8/);assert.match(markup, /9007199254740993/);assert.match(markup, /18446744073709551615/);assert.match(markup, /诊断查询不读取点值/);
   assert.doesNotMatch(markup, /&quot;value&quot;|9007199254740994\.0|源时间.*当前接收时刻/);
 });
 test('missing source and pending snapshots do not manufacture offline or current device values', () => {
@@ -53,4 +53,22 @@ test('unknown issue strings and metadata render as escaped text', () => {
 test('device handoff keeps the stable point reference and offers a return to the same device',()=>{
  const html=render(PointDiagnostics,{context:{visible:true,epoch:1,openPoint:{projectId:'project-1',pointId:'point-1',equipmentId:'equipment-1',equipmentName:'门厅门磁',nonce:1}}});
  assert.match(html,/来自设备：门厅门磁/);assert.match(html,/point-1/);assert.match(html,/返回设备详情/);
+});
+
+test('summary keeps mismatches and quality visible while identifiers and exact timestamps start folded', () => {
+  const markup = render(DiagnosticReport, {report: report(), queriedAt: '2026-11-13T23:30:00Z'});
+  const visible = markup.split('<details class="pc-diag-technical"')[0];
+  assert.match(visible, /诊断摘要/);assert.match(visible, /3 项与已发布版本不一致/);assert.match(visible, /无效 · 测试 · 替代/);
+  assert.match(visible, /2026-11-14 07:30:00.000 UTC\+8/);assert.match(visible, /遥信 · 双点/);
+  assert.ok(visible.indexOf('需要核对') < visible.indexOf('诊断摘要'));
+  assert.doesNotMatch(visible, /9007199254740993|snapshot-old|published-center|reported-hello/);
+  assert.match(markup, /<details class="pc-diag-technical"><summary>技术详情与完整标识/);
+  assert.match(markup, /复制点位 ID/);assert.match(markup, /1970-01-01 08:00:02\.987654321 UTC\+8/);
+});
+test('current synchronization with bad quality retains an explicit quality warning above the details', () => {
+  const body = report();body.availability = 'current';body.issues = [];body.runtime.nodeOnline = true;
+  body.runtime.expectedRevision = body.runtime.reportedRevision = body.runtime.snapshot.configRevision = body.published.revisionId;
+  const markup = render(DiagnosticReport, {report: body}).split('<details class="pc-diag-technical"')[0];
+  assert.match(markup, /本次观测已同步/);assert.match(markup, /三项与已发布版本一致/);
+  assert.match(markup, /观测质量需核对：无效 · 测试 · 替代/);assert.doesNotMatch(markup, /设备正常|可控制：是/);
 });

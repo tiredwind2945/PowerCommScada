@@ -1,68 +1,81 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {pointLabels, sourceEligibility} from './model.mjs';
+import {pointLabels, sourceEligibility, sourceCanRun} from './model.mjs';
+import {TablePagination} from '../../shared/ui/TablePagination.jsx';
+import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import './forward-point-selection.css';
 
-const PAGE_SIZE = 20;
-
-function PointPager({label, page, totalPages, count, busy, hasNext, onPrevious, onNext, onJump}) {
-  const [input, setInput] = useState(String(page));
-  useEffect(() => setInput(String(page)), [page, totalPages]);
-  const destination = /^\d+$/.test(input) ? Number(input) : 0;
-  const valid = Number.isSafeInteger(destination) && destination >= 1 && destination <= totalPages;
-  return <div className="fps-pages" aria-label={`${label}分页`}>
-    <span>{count != null && <>共 {count} 点 · </>}第 {page}{totalPages != null && <> / {totalPages}</>} 页</span>
-    <div className="fps-page-actions"><button type="button" disabled={busy || page <= 1} onClick={onPrevious}>上一页{label === '已选点' ? '已选点' : ''}</button><button type="button" disabled={busy || !hasNext} onClick={onNext}>下一页{label === '已选点' ? '已选点' : ''}</button></div>
-    <form className="fps-jump" onSubmit={event => {event.preventDefault(); if (!busy && valid && destination !== page) onJump(destination);}}>
-      <label>跳至 <input aria-label={`${label}跳转页码`} type="text" inputMode="numeric" maxLength="6" value={input} disabled={busy || totalPages == null} onChange={event => setInput(event.target.value)}/> 页</label><button type="submit" disabled={busy || !valid || destination === page}>跳转</button>
-    </form>
-  </div>;
+const addressText=mapping=>mapping.iec104Address?`IOA ${mapping.iec104Address.ioa} · TI ${mapping.iec104Address.typeId}`:mapping.udpAddress?`${mapping.udpAddress.monitorIndex===undefined?'':`索引 ${mapping.udpAddress.monitorIndex} · `}${mapping.udpAddress.key}`:`${mapping.modbusAddress?.table} · ${mapping.modbusAddress?.offset}`;
+export function addressConflictIds(mappings) {
+  const seen=new Map(),ids=new Set();
+  for(const mapping of mappings){const address=mapping.iec104Address,udp=mapping.udpAddress;const keys=address?[`ioa:${address.ioa}`]:udp?[`key:${udp.key}`,...(udp.monitorIndex===undefined?[]:[`index:${udp.monitorIndex}`])]:[];
+    for(const key of keys){if(seen.has(key)){ids.add(mapping.sourcePointId);ids.add(seen.get(key));}else seen.set(key,mapping.sourcePointId);}}
+  return ids;
 }
 
-// This view edits the same draft as the target card; saving remains with the parent.
-export function ForwardPointSelection({selected, mappings, points, knownPoints, editable, busy, sourceReady, rcdPending, pointCursor, sourceTrail, sourceIndex, onSourceJump, onRetryIndex, pointSearch, onPointSearch, onSearch, onPrevious, onNext, onAdd, onAll, onAddPage, onRemovePage, onRemove, renderAddress, onDone, onToggleMapping, canEnableMapping}) {
-  const [tab, setTab] = useState('sources');
-  const [mappingSearch, setMappingSearch] = useState('');
-  const [mappingPage, setMappingPage] = useState(0);
-  const sourceList = useRef(null), mappingList = useRef(null);
-  const pointNames = useMemo(() => new Map(knownPoints.map(point => [point.id, point])), [knownPoints]);
-  const selectedPoints = useMemo(() => new Set(mappings.map(mapping => mapping.sourcePointId)), [mappings]);
-  const selectable = points.filter(point => point.sourceKind !== 'calculated' && sourceEligibility(point, selected.nodeId).eligible);
-  const unselectedCount = selectable.filter(point => !selectedPoints.has(point.id)).length;
-  const selectedPageCount = points.filter(point => selectedPoints.has(point.id)).length;
-  const filteredMappings = useMemo(() => {
-    const query = mappingSearch.trim().toLocaleLowerCase();
-    if (!query) return mappings;
-    return mappings.filter(mapping => [mapping.sourcePointId, pointNames.get(mapping.sourcePointId)?.name, mapping.iec104Address?.ioa, mapping.udpAddress?.key, mapping.udpAddress?.monitorIndex].some(value => String(value ?? '').toLocaleLowerCase().includes(query)));
-  }, [mappings, mappingSearch, pointNames]);
-  const currentPage = Math.min(mappingPage, Math.max(0, Math.ceil(filteredMappings.length / PAGE_SIZE) - 1));
-  useEffect(() => { if (sourceList.current) sourceList.current.scrollTop = 0; }, [points]);
-  useEffect(() => { if (mappingList.current) mappingList.current.scrollTop = 0; }, [currentPage, mappingSearch]);
-  const locked = busy || rcdPending;
-  return <section className="fps-page" aria-label="选择转发点">
-    <header className="fps-heading"><button type="button" className="fps-back" onClick={onDone} disabled={locked}>← 返回转发配置</button><div className="fps-context"><span className="fps-target-name" title={selected.name}>{selected.name}</span><span>已选 {mappings.length} 点</span></div><button type="button" className="fps-primary" disabled={locked} onClick={onDone}>完成</button></header>
-    <div className="fps-card">
-      <div className="fps-tab-row"><div className="fps-tabs" role="tablist" aria-label="转发点列表"><button type="button" role="tab" aria-selected={tab === 'sources'} onClick={() => setTab('sources')}>采集点</button><button type="button" role="tab" title="查看已选转发点并核对输出地址" aria-selected={tab === 'selected'} onClick={() => setTab('selected')}>已选转发点 <span>{mappings.length}</span></button></div><button type="button" className="fps-select-all" title="仅包含当前节点已有采集点，日后新增的点需要再次选择。" disabled={!editable || !sourceReady || !selected.nodeId || locked} onClick={onAll}>全选当前节点采集点</button></div>
-      {tab === 'sources' ? <div role="tabpanel" className="fps-content">
-        <div className="fps-toolbar"><form className="fps-search" onSubmit={event => {event.preventDefault(); onSearch();}}><input aria-label="搜索采集点" placeholder="搜索采集点名称或 ID" maxLength="128" value={pointSearch} onChange={event => onPointSearch(event.target.value)}/><button type="submit" disabled={locked || !sourceReady}>搜索</button></form>
-        <div className="fps-selection-bar"><span>本页 {points.length} 点 · 已选 {selectedPageCount} 点</span><div><button type="button" disabled={!editable || locked || !sourceReady || !selected.nodeId || !unselectedCount || mappings.length >= 40000} onClick={onAddPage}>全选本页</button><button type="button" disabled={!editable || locked || !sourceReady || !selectedPageCount} onClick={onRemovePage}>取消本页</button></div></div></div>
-        {!sourceReady ? <p className="fps-empty">正在读取采集点。</p> : !points.length ? <p className="fps-empty">没有找到采集点。</p> : <><div className="fps-list" role="region" aria-label="采集点列表，可滚动查看" tabIndex="0" ref={sourceList}>{points.map(point => {
-          const eligibility = sourceEligibility(point, selected.nodeId);
-          const already = selectedPoints.has(point.id);
-          const reason = point.sourceKind === 'calculated' ? '请选择采集点' : eligibility.reason;
-          return <div className="fps-item" key={point.id}><div className="fps-point"><strong>{point.name || point.id}</strong><small>{pointLabels[point.type] || point.type}</small>{(!eligibility.eligible || point.sourceKind === 'calculated') && <small>{reason}</small>}</div><button type="button" aria-label={`添加采集点 ${point.name || point.id}`} disabled={!editable || locked || !selected.nodeId || !eligibility.eligible || point.sourceKind === 'calculated' || already || mappings.length >= 40000} onClick={() => onAdd(point)}>{already ? '已选' : '添加'}</button></div>;
-        })}</div></>}
-        <PointPager label="采集点" page={sourceTrail.length + 1} totalPages={sourceIndex?.status === 'complete' ? sourceIndex.cursors.length : null} count={sourceIndex?.status === 'complete' ? sourceIndex.count : null} busy={locked || !sourceReady} hasNext={!!pointCursor} onPrevious={onPrevious} onNext={onNext} onJump={onSourceJump}/>
-        {sourceIndex?.status === 'counting' && <p className="fps-index-status" role="status">正在统计总页数，已读取 {sourceIndex.count} 点…</p>}
-        {sourceIndex?.status === 'error' && <p className="fps-index-status" role="status">总页数统计失败：{sourceIndex.message} <button type="button" disabled={locked} onClick={onRetryIndex}>重试统计</button></p>}
-      </div> : <div role="tabpanel" className="fps-content">
-        <div className="fps-search"><input aria-label="搜索已选点" placeholder="搜索已读取点名、ID 或地址" value={mappingSearch} onChange={event => {setMappingSearch(event.target.value); setMappingPage(0);}}/></div>
-        {!filteredMappings.length ? <p className="fps-empty">{mappings.length ? '没有找到匹配的已选点。' : '还没有选择转发点。'}</p> : <><div className="fps-list" role="region" aria-label="已选转发点列表，可滚动查看" tabIndex="0" ref={mappingList}>{filteredMappings.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(mapping => {
-          const point = pointNames.get(mapping.sourcePointId);
-          const name = point?.name || mapping.sourcePointId;
-          return <div className="fps-mapping" key={mapping.mappingId}><div className="fps-item"><div className="fps-point"><strong>{name}</strong><small>{pointLabels[mapping.expectedPointType] || mapping.expectedPointType}{!mapping.enabled && ' · 已停用'}</small></div><div className="fps-mapping-actions"><label><input type="checkbox" aria-label={`启用 ${name}`} checked={mapping.enabled} disabled={!editable || locked || (!mapping.enabled && !canEnableMapping(mapping))} onChange={event => onToggleMapping(mapping, event.target.checked)}/>启用</label><button type="button" aria-label={`移除 ${name}`} disabled={!editable || locked} onClick={() => onRemove(mapping)}>移除</button></div></div>{!canEnableMapping(mapping) && <p className="fps-warning">当前 IEC 104 执行器无法完整发送此类型，不能启用。</p>}{mapping.operation !== 'direct' && <p className="fps-warning">转换：{mapping.operation === 'boolInvert' ? '单点取反' : `比例 ${mapping.scale}，偏移 ${mapping.offset}`}（保留原设置）</p>}<div className="fps-address">{renderAddress(mapping, point)}</div></div>;
-        })}</div></>}
-        <PointPager label="已选点" page={currentPage + 1} totalPages={Math.max(1, Math.ceil(filteredMappings.length / PAGE_SIZE))} count={filteredMappings.length} hasNext={(currentPage + 1) * PAGE_SIZE < filteredMappings.length} onPrevious={() => setMappingPage(currentPage - 1)} onNext={() => setMappingPage(currentPage + 1)} onJump={number => setMappingPage(number - 1)}/>
-      </div>}
+export function ForwardPointSelection({selected,mappings,client,page,visible,editable,busy,rcdPending,onSourceError,onAdd,onAll,onAddPage,onRemovePage,onBatch,renderAddress,onApplyMapping,onEditorPending,editorReset}) {
+  const [tab,setTab]=useState('sources'),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[channel,setChannel]=useState(''),[type,setType]=useState(''),[status,setStatus]=useState(''),[conflictsOnly,setConflictsOnly]=useState(false);
+  const [pageNumber,setPageNumber]=useState(1),[pageSize,setPageSize]=useState(50),[result,setResult]=useState(null),[loading,setLoading]=useState(false),[failure,setFailure]=useState(''),[retry,setRetry]=useState(0);
+  const [checked,setChecked]=useState(new Set()),[remove,setRemove]=useState(null),[editor,setEditor]=useState(null),[editError,setEditError]=useState('');
+  const serial=useRef(0),callbacks=useRef({onSourceError}),list=useRef(null);callbacks.current={onSourceError};
+  const conflictIds=useMemo(()=>addressConflictIds(mappings),[mappings]);
+  const selectedIds=useMemo(()=>new Set(mappings.map(mapping=>mapping.sourcePointId)),[mappings]);
+  const selectedEntries=useMemo(()=>mappings.filter(mapping=>(!status||(status==='enabled')===mapping.enabled)&&(!conflictsOnly||conflictIds.has(mapping.sourcePointId))),[mappings,status,conflictsOnly,conflictIds]);
+  const selectedKey=tab==='selected'?JSON.stringify(selectedEntries.map(mapping=>[mapping.mappingId,mapping.sourcePointId])):'';
+  const addressMatches=useMemo(()=>search?mappings.filter(mapping=>addressText(mapping).toLocaleLowerCase().includes(search.toLocaleLowerCase())).map(mapping=>mapping.mappingId):[],[mappings,search]);
+  const addressKey=tab==='selected'?JSON.stringify([...new Set(addressMatches)].sort()):'';
+  useEffect(()=>{setEditor(null);setRemove(null);setEditError('');},[editorReset]);
+  useEffect(()=>{onEditorPending?.(!!editor);return()=>onEditorPending?.(false);},[!!editor,onEditorPending]);
+  useEffect(()=>{
+    const n=++serial.current,abort=new AbortController();
+    if(!visible||!page||busy)return()=>abort.abort();
+    setLoading(true);setFailure('');
+    const entries=tab==='selected'?JSON.parse(selectedKey):null,selectedScope=entries?.map(entry=>entry[1]),addressMatchIds=new Set(tab==='selected'?JSON.parse(addressKey):[]);
+    void client.sourcePage({revisionRowVersion:page.revisionRowVersion,pageNumber,pageSize,nodeId:tab==='sources'?selected.nodeId:'',channelId:channel,pointType:type,q:search,acquiredOnly:tab==='sources',...(tab==='selected'?{selectedPointIds:selectedScope,searchSelectionIndexes:entries.flatMap((entry,index)=>addressMatchIds.has(entry[0])?[index]:[])}:{})},abort.signal).then(body=>{
+      if(abort.signal.aborted||n!==serial.current)return;setResult({...body,points:body.points.map(point=>entries?{...point,mappingId:entries[point.selectionIndex]?.[0]}:point),key:[tab,search,channel,type,status,conflictsOnly,selectedKey].join('|')});
+      if(list.current)list.current.scrollTop=0;
+    }).catch(error=>{if(abort.signal.aborted||n!==serial.current)return;setFailure(error.message||'转发点表读取失败，请重试。');if([401,403,409].includes(error.status))callbacks.current.onSourceError?.(error);}).finally(()=>{if(!abort.signal.aborted&&n===serial.current)setLoading(false);});
+    return()=>abort.abort();
+  },[client,page?.revisionRowVersion,visible,busy,selected.destinationId,selected.nodeId,tab,search,channel,type,status,conflictsOnly,pageNumber,pageSize,selectedKey,addressKey,retry]);
+  const locked=busy||rcdPending||loading||!!failure;
+  const rows=result?.points||[],names=new Map(rows.map(point=>[point.id,point]));
+  const mapped=new Map(mappings.map(mapping=>[mapping.sourcePointId,mapping]));
+  const mappingsById=new Map(mappings.map(mapping=>[mapping.mappingId,mapping]));
+  const pageMappings=rows.map(point=>mappingsById.get(point.mappingId)).filter(Boolean);
+  const selectable=rows.filter(point=>sourceEligibility(point,selected.nodeId).eligible&&sourceCanRun(point,selected)&&point.sourceKind!=='calculated');
+  const unmapped=selectable.filter(point=>!selectedIds.has(point.id));
+  const checkedPage=pageMappings.filter(mapping=>checked.has(mapping.mappingId)).length;
+  const currentChecked=mappings.filter(mapping=>checked.has(mapping.mappingId));
+  const allChecked=pageMappings.length>0&&checkedPage===pageMappings.length;
+  const setFilter=(setter,value)=>{setter(value);setPageNumber(1);setChecked(new Set());};
+  function switchTab(next){setTab(next);setQuery('');setSearch('');setChannel('');setType('');setStatus('');setConflictsOnly(false);setPageNumber(1);setChecked(new Set());}
+  function edit(mapping,point){setEditor({mapping:structuredClone(mapping),point});setEditError('');}
+  function apply(){if(!editable)return;const issue=onApplyMapping(editor.mapping);if(issue){setEditError(issue);return;}setEditor(null);}
+  return <section className="fps-page" aria-label="转发点维护">
+    <div className="fps-card"><div className="fps-tab-row"><div className="pc-tabs fps-tabs" role="tablist" aria-label="转发点列表"><button type="button" role="tab" className="pc-tab" aria-selected={tab==='sources'} disabled={busy||rcdPending} onClick={()=>switchTab('sources')}>采集点</button><button type="button" role="tab" className="pc-tab" aria-selected={tab==='selected'} disabled={busy||rcdPending} onClick={()=>switchTab('selected')}>已选转发点 <span>{mappings.length}</span></button></div><button type="button" className="fps-select-all" title="只选入当前节点已有采集点；日后新增点需再次选择。" disabled={!editable||locked||!selected.nodeId} onClick={onAll}>全选当前节点采集点</button></div>
+      <div className="fps-content" role="tabpanel" aria-label={tab==='sources'?'采集点':'已选转发点'}>
+        <form className="fps-toolbar" onSubmit={event=>{event.preventDefault();setSearch(query.trim());setPageNumber(1);setChecked(new Set());setRetry(value=>value+1);}}>
+          <input aria-label={tab==='sources'?'搜索采集点':'搜索已选点'} placeholder={tab==='sources'?'名称 / ID':'名称 / ID / 输出地址'} maxLength={128} value={query} disabled={busy||rcdPending} onChange={event=>setQuery(event.target.value)}/>
+          <select aria-label="采集通道筛选" value={channel} disabled={busy||rcdPending} onChange={event=>setFilter(setChannel,event.target.value)}><option value="">全部采集通道</option>{(result?.channels||[]).map(item=><option value={item.channelId} key={item.channelId}>{item.name||item.channelId}</option>)}</select>
+          <select aria-label="点类型筛选" value={type} disabled={busy||rcdPending} onChange={event=>setFilter(setType,event.target.value)}><option value="">全部类型</option>{Object.entries(pointLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>
+          {tab==='selected'&&<select aria-label="转发点启用状态" value={status} disabled={busy||rcdPending} onChange={event=>setFilter(setStatus,event.target.value)}><option value="">全部启用状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select>}
+          <button type="submit" disabled={busy||rcdPending||loading}>搜索</button>
+          {(search||query||channel||type||status||conflictsOnly)&&<button type="button" disabled={busy||rcdPending} onClick={()=>switchTab(tab)}>重置</button>}
+        </form>
+        <div className="fps-batch-bar">{tab==='sources'?<><span>本页已选 {rows.filter(point=>selectedIds.has(point.id)).length} 点</span><button type="button" disabled={!editable||locked||!selected.nodeId||!unmapped.length} onClick={()=>onAddPage(selectable)}>全选本页</button><button type="button" disabled={!editable||locked||!rows.some(point=>selectedIds.has(point.id))} onClick={()=>onRemovePage(rows)}>取消本页</button></>:<><span>已勾选 {currentChecked.length} 点</span><button type="button" disabled={!editable||locked||!currentChecked.length} onClick={()=>onBatch(currentChecked.map(item=>item.mappingId),'enable')}>批量启用</button><button type="button" disabled={!editable||locked||!currentChecked.length} onClick={()=>onBatch(currentChecked.map(item=>item.mappingId),'disable')}>批量停用</button><button type="button" disabled={!editable||locked||!currentChecked.length} onClick={()=>setRemove(currentChecked)}>移除所选</button><button type="button" disabled={!checked.size} onClick={()=>setChecked(new Set())}>取消勾选</button></>}{conflictIds.size>0&&<button type="button" className="fps-conflicts" disabled={busy||rcdPending} onClick={()=>{setTab('selected');setConflictsOnly(true);setSearch('');setQuery('');setChannel('');setType('');setStatus('');setPageNumber(1);}}>仅看地址冲突（{conflictIds.size} 点）</button>}</div>
+        {loading&&<p className="fps-load-state" role="status">正在读取点表…</p>}
+        {failure?<div className="fps-load-error" role="alert">{failure}<button type="button" disabled={busy||rcdPending} onClick={()=>setRetry(value=>value+1)}>重试读取</button></div>:<>
+          <div className="fps-table-wrap" role="region" aria-label={tab==='sources'?'采集点表':'已选转发点表'} tabIndex={0} ref={list} aria-busy={loading}>
+            <table className="fps-table"><thead><tr>{tab==='selected'&&<th><input type="checkbox" aria-label="勾选本页" checked={allChecked} disabled={locked||!pageMappings.length} onChange={event=>{const next=new Set(checked);for(const mapping of pageMappings){if(event.target.checked)next.add(mapping.mappingId);else next.delete(mapping.mappingId);}setChecked(next);}}/></th>}<th>序号</th><th>点名称</th><th>类型</th><th>采集通道</th><th>{tab==='sources'?'采集地址':'输出地址'}</th><th>{tab==='sources'?'选择':'启用'}</th>{tab==='selected'&&<th>操作</th>}</tr></thead><tbody>{rows.map((point,index)=>{const mapping=tab==='selected'?mappingsById.get(point.mappingId):mapped.get(point.id),eligibility=sourceEligibility(point,selected.nodeId);const inputs=point.inputs.filter(input=>input.enabled),input=inputs.length===1?inputs[0]:point.inputs[0];const channelName=result.channels.find(item=>item.channelId===input?.channelId)?.name||input?.channelId||'—';const conflict=tab==='selected'&&conflictIds.has(point.id),supported=sourceCanRun(point,selected);return <tr key={point.mappingId||point.id} className={conflict?'fps-conflict-row':undefined}>
+              {tab==='selected'&&<td><input type="checkbox" aria-label={`勾选 ${point.name}`} checked={!!mapping&&checked.has(mapping.mappingId)} disabled={locked||!mapping} onChange={event=>{const next=new Set(checked);if(event.target.checked)next.add(mapping.mappingId);else next.delete(mapping.mappingId);setChecked(next);}}/></td>}
+              <td>{((result?.pageNumber||1)-1)*pageSize+index+1}</td><td><span className="fps-name" title={point.id}>{point.name||point.id}</span>{!eligibility.eligible&&<small className="fps-warning">{eligibility.reason}</small>}{!supported&&tab==='sources'&&<small className="fps-warning">当前协议不支持此类型</small>}{point.sourceKind==='calculated'&&<small>计算点（保留原配置）</small>}</td><td>{pointLabels[point.type]||point.type}{point.unit&&<span className="fps-inline-meta"> · {point.unit}</span>}</td><td title={input?.channelId}>{channelName}{point.inputs.length>1&&<small>{point.inputs.length} 个来源</small>}</td><td>{tab==='sources'?input?<><span>{input.ioa}</span><span className="fps-inline-meta"> · TI {input.typeId}</span></>:'—':mapping?<><span className="fps-output" title={addressText(mapping)}>{addressText(mapping)}</span>{conflict&&<small className="fps-warning">输出地址重复</small>}{mapping.operation!=='direct'&&<small>转换：{mapping.operation==='boolInvert'?'单点取反':`比例 ${mapping.scale}，偏移 ${mapping.offset}`}</small>}</>:'映射已变化'}</td>
+              <td>{tab==='sources'?<input type="checkbox" checked={selectedIds.has(point.id)} disabled={!editable||locked||!selected.nodeId||(!selectedIds.has(point.id)&&(!eligibility.eligible||!supported||point.sourceKind==='calculated'||mappings.length>=40000))} aria-label={`选择采集点 ${point.name}`} onChange={event=>event.target.checked?onAdd(point):onRemovePage([point])}/>:mapping&&<input type="checkbox" aria-label={`启用 ${point.name}`} checked={mapping.enabled} disabled={!editable||locked} onChange={event=>onBatch([mapping.mappingId],event.target.checked?'enable':'disable')}/>}</td>{tab==='selected'&&<td>{mapping&&<div className="fps-row-actions"><button type="button" aria-label={`编辑 ${point.name} 输出地址`} disabled={!editable||locked} onClick={()=>edit(mapping,point)}>编辑</button><button type="button" aria-label={`移除 ${point.name}`} disabled={!editable||locked} onClick={()=>setRemove([mapping])}>移除</button></div>}</td>}
+            </tr>;})}{!rows.length&&<tr><td className="fps-empty" colSpan={tab==='sources'?7:9}>{loading?'正在读取点表…':tab==='sources'?'没有找到采集点。':mappings.length?'没有找到匹配的已选点。':'还没有选择转发点。'}</td></tr>}</tbody></table>
+          </div>
+          <TablePagination pageNumber={result?.pageNumber||1} pageSize={pageSize} totalCount={result?.totalCount??null} totalPages={result?.totalPages||1} loading={loading} disabled={locked} onPage={setPageNumber} onPageSize={value=>{setPageSize(value);setPageNumber(1);}}/>
+        </>}
+      </div>
     </div>
+    {editor&&<Dialog title="编辑输出地址" busy={busy||rcdPending} onClose={()=>setEditor(null)} footer={<><span className="sf-apply-note">确定后还需保存草稿，发布后生效。</span><button type="button" disabled={busy||rcdPending} onClick={()=>setEditor(null)}>取消</button><button type="button" className="eg-button primary" disabled={!editable||rcdPending} onClick={apply}>确定</button></>}><p className="fps-edit-name">{editor.point.name}</p><div className="fps-address-form">{renderAddress(editor.mapping,editor.point,(key,values)=>{setEditor(current=>({...current,mapping:{...current.mapping,[key]:{...current.mapping[key],...values}}}));setEditError('');})}</div>{editError&&<p className="sf-error" role="alert">{editError}</p>}</Dialog>}
+    {remove&&<Dialog title="移除转发点" onClose={()=>setRemove(null)} busy={busy||rcdPending} footer={<><button type="button" disabled={busy||rcdPending} onClick={()=>setRemove(null)}>取消</button><button type="button" className="eg-button danger" disabled={!editable||rcdPending} onClick={()=>{onBatch(remove.map(item=>item.mappingId),'remove');setChecked(current=>new Set([...current].filter(id=>!remove.some(item=>item.mappingId===id))));setRemove(null);}}>确认移除</button></>}><p>从“{selected.name}”移除 {remove.length} 个转发点？原采集点保持不变。</p></Dialog>}
   </section>;
 }

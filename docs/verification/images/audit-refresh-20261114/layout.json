@@ -1,0 +1,32 @@
+[
+  {
+    "business": "forward",
+    "firstY": 180,
+    "height": 34,
+    "rightGap": 0,
+    "text": "",
+    "title": "刷新授权与数据",
+    "width": 34,
+    "y": 180
+  },
+  {
+    "business": "auxiliary",
+    "firstY": 180,
+    "height": 34,
+    "rightGap": 0,
+    "text": "",
+    "title": "刷新授权与数据",
+    "width": 34,
+    "y": 180
+  },
+  {
+    "business": "central",
+    "firstY": 180,
+    "height": 34,
+    "rightGap": 0,
+    "text": "",
+    "title": "刷新授权与数据",
+    "width": 34,
+    "y": 180
+  }
+]

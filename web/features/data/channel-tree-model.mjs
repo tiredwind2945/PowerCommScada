@@ -36,5 +36,12 @@ export function channelTreeObservation({nodeId,channelId,destination, runtime, i
   const recentLabel=destination?(udp?'最近发送':'最近提交'):'最近接收';
   const recentTime=destination?(udp?row?.udp?.lastSendTime:row?.lastSubmitTime):row?.lastReceiveTime;
   const recentValue=!fresh||!row?'待核验':recentTime?time(recentTime):'暂无记录';
-  return {label,tone,details,summary:{address,recentLabel,recentValue}};
+  const quantityLabel=destination?(udp?'本机已发送':'已提交请求'):'累计接收';
+  const quantity=destination?(udp?row?.udp?.sentDatagrams:row?.submittedRequests):row?.receivedPoints;
+  const quantityValue=!fresh||!row?'待核验':`${count(quantity)} ${destination?(udp?'个数据报':'次'):'点值'}`;
+  const failureLabel=destination?(udp?'拒绝':'失败'):'';
+  const failureValue=!destination?'—':!fresh||!row?'待核验':`${count(udp?row.udp?.rejectedRequests:row.failedRequests)} 次`;
+  const protocol=destination?.protocol||input?.protocol;
+  const protocolLabel={iec104:'IEC 104',iec104Server:'IEC 104',udpSender:'UDP',iec61850:'IEC 61850','modbus-tcp':'Modbus TCP'}[protocol]||protocol||'协议待核验';
+  return {label,tone,details,summary:{address,commonAddress:settings?.commonAddress,protocolLabel,recentLabel,recentValue,quantityLabel,quantityValue,failureLabel,failureValue}};
 }

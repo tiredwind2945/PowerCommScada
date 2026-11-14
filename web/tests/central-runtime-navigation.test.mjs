@@ -22,10 +22,10 @@ try {
 const items = [{id:'ops',label:'运行监控',path:'/ops',group:'runtime'}];
 const render = business => renderToStaticMarkup(React.createElement(WorkspaceNavigation,{items,modules:[],path:'/ops',business,onNavigate(){}}));
 
-test('central runtime child navigation is mounted only for the central business', () => {
+test('all businesses mount the shared runtime navigation', () => {
   assert.match(render('central'), /id="central-runtime-navigation"/);
-  assert.doesNotMatch(render('auxiliary'), /id="central-runtime-navigation"/);
-  assert.doesNotMatch(render('forward'), /id="central-runtime-navigation"/);
+  assert.match(render('auxiliary'), /id="central-runtime-navigation"/);
+  assert.match(render('forward'), /id="central-runtime-navigation"/);
 });
 
 test('central child navigation is not offered when runtime workspace is unavailable', () => {
@@ -60,14 +60,14 @@ test('each absent capability hides its corresponding central views', async () =>
 });
 
 
-test('central runtime is a direct group, while other businesses keep their navigation', () => {
+test('all businesses use the same direct runtime group', () => {
   const central = render('central');
-  assert.match(central, /aria-label="运行中心"/);
-  assert.match(central, /<h2>运行中心<\/h2>/);
+  assert.match(central, /aria-label="运行监控"/);
+  assert.match(central, /<h2>运行监控<\/h2>/);
   assert.doesNotMatch(central, /href="\/ops"/);
-  assert.match(render('auxiliary'), /href="\/ops"/);
+  assert.doesNotMatch(render('auxiliary'), /href="\/ops"/);
   assert.match(render('auxiliary'), /<h2>运行监控<\/h2>/);
-  assert.match(render('forward'), /href="\/ops"/);
+  assert.doesNotMatch(render('forward'), /href="\/ops"/);
 });
 
 test('locked central runtime does not permit bypassing the navigation guard', () => {
@@ -78,7 +78,14 @@ test('locked central runtime does not permit bypassing the navigation guard', ()
 test('central runtime group is used for ungrouped host navigation without changing workspace selector', () => {
   const plainItems = [{id:'ops',label:'运行监控',path:'/ops'}];
   const markup = renderToStaticMarkup(React.createElement(WorkspaceNavigation,{items:plainItems,modules:[],path:'/engineering',business:'central',onNavigate(){}}));
-  assert.match(markup, /<h2>运行中心<\/h2>/);
+  assert.match(markup, /<h2>运行监控<\/h2>/);
   const selector = renderToStaticMarkup(React.createElement(WorkspaceNavigation,{id:'workspace-list',items:plainItems,modules:[],path:'/workspaces',business:'central',onNavigate(){}}));
   assert.match(selector, /href="\/ops"/);
+});
+
+test('system maintenance uses the same users and diagnostics grouping for every business',()=>{
+ for(const business of ['forward','auxiliary','central']){
+  const html=renderToStaticMarkup(React.createElement(WorkspaceNavigation,{business,items:[...items,{id:'centralDiagnostics',label:'日志与诊断',path:'/diagnostics',group:'maintenance'}],modules:['identity'],path:'/ops',centralCanOpenUsers:true,onNavigate(){}}));
+  assert.match(html,/aria-label="系统维护"/);assert.match(html,/id="central-maintenance-users-slot"/);assert.match(html,/日志与诊断/);
+ }
 });

@@ -13,17 +13,12 @@ const pointValid = point => point && validVersion(point.rowVersion) && Array.isA
   !validatePoint(pointView(point), {allowEmptyInputs: true, typeOptions: allTypes.map(value => ({value}))});
 export function createScadaPointClient({projectId, csrfToken}, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
-  return {
-    async get(revisionId, pointId, signal) {
-      const query=new URLSearchParams({projectId,revisionId,pointId});
-      const result=await request(`/api/v1/draft-points?${query}`,{signal});
-      if(result.schemaVersion!=='1'||result.projectId!==projectId||result.revisionId!==revisionId||result.pointId!==pointId||!pointValid(result))
-        throw new PointApiError(502,'按原逻辑点 ID 读回的定义不匹配，请继续核对。');
-      return pointView(result);
-    },
-    async list(revisionId, {afterPointId = '', channelId = '', text = ''} = {}, signal) {
-      const query = new URLSearchParams({projectId, revisionId, limit: '50'});
-      if (afterPointId) query.set('afterPointId', afterPointId);
+  async function readList(revisionId,{afterPointId='',channelId='',text='',numbered=false,pageNumber=1,pageSize=50,expectedRevisionRowVersion}={},signal){
+    if(numbered&&afterPointId||!Number.isInteger(pageSize)||pageSize<1||pageSize>100
+      ||numbered&&pageNumber!=='last'&&(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>2147483647)
+      ||expectedRevisionRowVersion&&!validVersion(expectedRevisionRowVersion))throw new PointApiError(400,'点表分页参数无效。');
+      const query = new URLSearchParams({projectId, revisionId, limit: String(pageSize)});
+      if(numbered){query.set('page',String(pageNumber));if(expectedRevisionRowVersion)query.set('expectedRevisionRowVersion',expectedRevisionRowVersion);}else if (afterPointId) query.set('afterPointId', afterPointId);
       if (channelId) query.set('channelId', channelId);
       if (text) {
         if (typeof text !== 'string' || !text.trim() || text.length > 128 || /[\x00-\x1f]/.test(text))
@@ -32,10 +27,21 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       }
       const body = await request(`/api/v1/draft-points/list?${query}`, {signal});
       if (body.schemaVersion !== '1' || body.projectId !== projectId || body.revisionId !== revisionId ||
-          !validVersion(body.revisionRowVersion) || !Array.isArray(body.points) || body.points.length > 50 ||
+          !validVersion(body.revisionRowVersion) || !Array.isArray(body.points) || body.points.length > pageSize ||
           !body.points.every(pointValid) || (body.nextAfterPointId !== null && !validId(body.nextAfterPointId)))
         throw new PointApiError(502, '点表与当前工程不匹配，请重新读取核验。');
-      let previous = afterPointId;
+      if(numbered){
+        const count=body.totalCount,pages=Math.max(1,Math.ceil(count/pageSize));
+        const target=pageNumber==='last'?pages:Math.min(pageNumber,pages);
+        if(!Number.isSafeInteger(count)||count<0||count>2147483647||body.totalPages!==pages
+          ||body.pageNumber!==target||body.pageSize!==pageSize
+          ||body.points.length!==Math.min(pageSize,Math.max(0,count-(target-1)*pageSize))
+          ||(target===1?body.afterPointId!==null:!validId(body.afterPointId))
+          ||(target<pages)!==(body.nextAfterPointId!==null)
+          ||expectedRevisionRowVersion&&body.revisionRowVersion!==expectedRevisionRowVersion)
+          throw new PointApiError(502,'点表分页统计或版本无法核验，请重新读取。');
+      }
+      let previous = numbered?body.afterPointId||'':afterPointId;
       for (const point of body.points) {
         if (point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
           throw new PointApiError(502, '点表分页或通道范围异常，请重新读取。');
@@ -43,8 +49,18 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       }
       if (body.nextAfterPointId !== null && (!body.points.length || body.nextAfterPointId !== previous))
         throw new PointApiError(502, '点表分页游标异常。');
-      return {...body, points: body.points.map(pointView)};
+      return {...body,...(numbered?{afterPointId:body.afterPointId||''}:{}), points: body.points.map(pointView)};
+  }
+  return {
+    async get(revisionId, pointId, signal) {
+      const query=new URLSearchParams({projectId,revisionId,pointId});
+      const result=await request(`/api/v1/draft-points?${query}`,{signal});
+      if(result.schemaVersion!=='1'||result.projectId!==projectId||result.revisionId!==revisionId||result.pointId!==pointId||!pointValid(result))
+        throw new PointApiError(502,'按原逻辑点 ID 读回的定义不匹配，请继续核对。');
+      return pointView(result);
     },
+    list:(revisionId,options,signal)=>readList(revisionId,options,signal),
+    page:(revisionId,options={},signal)=>readList(revisionId,{...options,numbered:true},signal),
     async save(revisionId, revisionRowVersion, point, editing, signal) {
       if(!editing && Object.hasOwn(point,'sourceKind') && (point.sourceKind!=='unbound'||Object.hasOwn(point,'inputProtocol')||point.inputs?.length||!['single_point','analog'].includes(point.type)))
         throw new PointApiError(400,'未绑定点须为单点或模拟量，且不能声明协议或输入绑定。');
@@ -62,6 +78,17 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
           Object.hasOwn(body,'stateSemantics') && (!Object.hasOwn(result,'stateSemantics') || (body.stateSemantics === null ? result.stateSemantics !== null : !result.stateSemantics || (body.stateSemantics.schemaVersion===2?['schemaVersion','openValue','closedValue','origin']:['schemaVersion','falseText','trueText','origin','ruleVersion','category']).some(key => (result.stateSemantics[key] ?? (key === 'origin' ? 'manual' : '')) !== (body.stateSemantics[key] ?? (key === 'origin' ? 'manual' : ''))))))
         throw new PointApiError(502, '保存结果不匹配，请重新读取点表核验。');
       return pointView(result);
+    },
+    async remove(revisionId, revisionRowVersion, point, signal) {
+      const result=await request('/api/v1/draft-points',{method:'DELETE',signal,
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+        body:JSON.stringify({schemaVersion:'1',projectId,revisionId,pointId:point.id,
+          expectedRevisionRowVersion:revisionRowVersion,expectedPointRowVersion:point.rowVersion})});
+      if(result.schemaVersion!=='1'||result.projectId!==projectId||result.revisionId!==revisionId||
+        result.pointId!==point.id||result.deleted!==true||!validVersion(result.revisionRowVersion)||
+        BigInt(result.revisionRowVersion)!==BigInt(revisionRowVersion)+1n)
+        throw new PointApiError(502,'删除结果无法核验，请重新读取点位。');
+      return result;
     }
   };
 }

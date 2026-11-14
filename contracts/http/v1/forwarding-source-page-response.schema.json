@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.example/contracts/http/v1/forwarding-source-page-response.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "revisionRowVersion",
+    "nodes",
+    "channels",
+    "points",
+    "nextAfterPointId",
+    "totalCount",
+    "pageNumber",
+    "pageSize",
+    "totalPages"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodeId"
+        ],
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          }
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channelId",
+          "nodeId",
+          "name"
+        ],
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "points": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointId",
+          "name",
+          "type",
+          "unit",
+          "sourceStatus",
+          "sources"
+        ],
+        "properties": {
+          "pointId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "type": {
+            "enum": [
+              "single_point",
+              "double_point",
+              "analog",
+              "counter",
+              "enumeration",
+              "text"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "sourceStatus": {
+            "enum": [
+              "active",
+              "disabled",
+              "unbound",
+              "ambiguous",
+              "unsupported"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bindingId",
+                "channelId",
+                "nodeId",
+                "enabled",
+                "ioa",
+                "typeId"
+              ],
+              "properties": {
+                "bindingId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "channelId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "nodeId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "ioa": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16777215
+                },
+                "typeId": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              }
+            }
+          },
+          "sourceKind": {
+            "const": "calculated"
+          },
+          "valueType": {
+            "enum": [
+              "boolean",
+              "int64",
+              "float64"
+            ]
+          },
+          "selectionIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 39999
+          }
+        },
+        "dependentRequired": {
+          "sourceKind": [
+            "valueType"
+          ],
+          "valueType": [
+            "sourceKind"
+          ]
+        }
+      }
+    },
+    "nextAfterPointId": {
+      "const": ""
+    },
+    "totalCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "pageNumber": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20000
+    },
+    "pageSize": {
+      "enum": [
+        10,
+        20,
+        50,
+        100
+      ]
+    },
+    "totalPages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20000
+    }
+  }
+}

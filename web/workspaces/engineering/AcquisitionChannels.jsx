@@ -1,0 +1,30 @@
+import React from 'react';
+import {FileText, Plus} from '@phosphor-icons/react';
+import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import './acquisition-channels.css';
+
+export function AcquisitionChannels({sources,disabled,limit,onAdd,onEdit,onRemove,sourceRef,runtimeChannelId}) {
+  return <section className="ps-acquisition-channels" aria-label="采集通道">
+    <div className="ps-channel-toolbar"><span>{sources.length} 个通道</span><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button></div>
+    {sources.length ? <div className="ps-channel-table-wrap"><table className="ps-channel-table">
+      <thead><tr><th scope="col">通道名称</th><th scope="col">装置地址</th><th scope="col">点表文件</th><th scope="col">配置状态</th><th scope="col">操作</th></tr></thead>
+      <tbody>{sources.map((source,index)=><tr key={source.channelId} ref={node=>sourceRef(source.channelId,node)} tabIndex={runtimeChannelId===source.channelId?-1:undefined} className={runtimeChannelId===source.channelId?'ps-runtime-target':''}>
+        <td><button type="button" className="ps-channel-name-link" disabled={disabled} onClick={()=>onEdit(index)} title={source.name}>{source.name||'未命名通道'}</button><small>{source.protocolId==='iec104'?'IEC 104':source.protocolId}</small></td>
+        <td><span className="ps-channel-address">{source.remoteAddress||'—'}</span><small>端口 {source.port||'自动'} · 公共地址 {source.commonAddress||'自动'}</small></td>
+        <td><span className="ps-channel-file-name" title={source.files.map(file=>file.name).join('、')}><FileText size={17} aria-hidden="true"/>{source.files.map(file=>file.name).join('、')||'未选择点表'}</span></td>
+        <td><span className="ps-channel-status">{source.remoteAddress&&source.files.length?'已填写':'待完善'}</span></td>
+        <td><div className="ps-channel-row-actions"><button type="button" disabled={disabled} aria-label={`编辑${source.name}`} onClick={()=>onEdit(index)}>编辑</button><button type="button" disabled={disabled} aria-label={`移除${source.name}`} onClick={()=>onRemove(index)}>移除</button></div></td>
+      </tr>)}</tbody>
+    </table></div> : <div className="ps-channel-empty"><strong>还没有采集通道</strong><span>选择点表，填写装置 IP 即可添加。</span></div>}
+  </section>;
+}
+
+export function AcquisitionChannelDialog({source,creating,busy,error,onCancel,onApply,children}) {
+  return <Dialog title={creating?'添加采集通道':'编辑采集通道'} onClose={onCancel} busy={busy} footer={<><span className="ps-channel-apply-note">确定后还需保存草稿，发布后生效。</span><button type="button" className="eg-button" disabled={busy} onClick={onCancel}>取消</button><button type="button" className="eg-button primary" disabled={busy} onClick={onApply}>{creating?'添加':'确定'}</button></>}>
+    <div className="ps-channel-editor" onKeyDown={event=>{if(event.key==='Enter'&&event.target.tagName==='INPUT'&&event.target.type!=='file'&&!event.nativeEvent.isComposing){event.preventDefault();if(!busy)onApply();}}}>
+      <div className="ps-channel-detail">{children}</div>
+
+      {error&&<p className="eg-inline-alert" role="alert">{error}</p>}
+    </div>
+  </Dialog>;
+}

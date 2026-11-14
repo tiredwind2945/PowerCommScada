@@ -19,7 +19,7 @@ export function AuxiliaryCreation({context,initialState,onPreview,onBack}){
    try{
     let state=snapshot.current;
     if(revision.current&&!state)state=await client.read(revision.current);
-    if(state?.setup&&!state.setup.auxiliaryDraft&&(state.setup.sources.length||state.setup.drawings.length||state.generationCurrent))throw Error('当前草稿已使用其他组态流程，请从工程资料继续处理，不能覆盖原配置。');
+    if(state?.setup?.scheme&&state.setup.scheme!=='auxiliary')throw Error('当前草稿不是辅控工程，不能修改组态资料。');
     // Read and hash before the first write. Invalid local files do not initialize
     // an otherwise empty authorized project.
     let input=await prepareAuxiliaryInput({projectId:context.project.projectId,draft,rawFiles,summary:state?.setup,identitySeed:seed.current,nodeIds:state?.nodeIds||[],readFile});

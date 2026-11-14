@@ -6,6 +6,18 @@ const input={bindingId:'binding-1',channelId:'channel-a',ioa:1,typeId:1,enabled:
 const point={pointId:'point-a',type:'single_point',name:'开关位置',unit:'',iec104Inputs:[input],historyPolicy:policy,rowVersion:'9007199254740993'};
 const page={schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',revisionRowVersion:'9007199254740995',points:[point],nextAfterPointId:null};
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status});
+test('delete sends both exact versions, verifies the receipt, and never replays an unknown result',async()=>{
+  const calls=[];const receipt={schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',pointId:'point-a',deleted:true,revisionRowVersion:'9007199254740996'};
+  const client=createScadaPointClient({projectId:'project-1',csrfToken:'csrf'},async(url,options)=>{calls.push({url,options});return json(receipt)});
+  await client.remove('draft-1',page.revisionRowVersion,{id:point.pointId,rowVersion:point.rowVersion});
+  assert.equal(calls[0].options.method,'DELETE');assert.equal(calls[0].options.headers['X-CSRF-Token'],'csrf');
+  assert.deepEqual(JSON.parse(calls[0].options.body),{schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',pointId:'point-a',expectedRevisionRowVersion:page.revisionRowVersion,expectedPointRowVersion:point.rowVersion});
+  for(const invalid of [{...receipt,pointId:'other'},{...receipt,deleted:false},{...receipt,revisionRowVersion:'9007199254740997'}]){
+    const other=createScadaPointClient({projectId:'project-1'},async()=>json(invalid));await assert.rejects(other.remove('draft-1',page.revisionRowVersion,{id:point.pointId,rowVersion:point.rowVersion}),{status:502});
+  }
+  let attempts=0;const lost=createScadaPointClient({projectId:'project-1'},async()=>{attempts++;throw Error('lost')});
+  await assert.rejects(lost.remove('draft-1','1',{id:'point-a',rowVersion:'1'}),{status:0});assert.equal(attempts,1);
+});
 test('list preserves type, disabled bindings, all history fields and large versions',async()=>{
   let call;
   const client=createScadaPointClient({projectId:'project-1'},async(url,options)=>{call={url,options};return json(page)});
@@ -101,4 +113,28 @@ test('服务端未回显请求的状态含义时不报告保存成功',async()=>
  const mapping={schemaVersion:1,falseText:'正常',trueText:'告警'};
  const client=createScadaPointClient({projectId:'project-1'},async()=>json({...point,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1'}));
  await assert.rejects(client.save('draft-1',page.revisionRowVersion,{id:point.pointId,type:point.type,name:point.name,unit:point.unit,inputs:[input],historyPolicy:policy,rowVersion:point.rowVersion,stateSemantics:mapping},true),{status:502});
+});
+
+test('numbered pages bind search/channel/version and validate total, range, predecessor and last-page receipts',async()=>{
+ let query;
+ const rows=Array.from({length:22},(_,i)=>({...point,pointId:`p-${String(100+i).padStart(3,'0')}`}));
+ const numbered={...page,points:rows,pageNumber:3,pageSize:50,totalCount:122,totalPages:3,afterPointId:'p-099'};
+ const client=createScadaPointClient({projectId:'project-1'},async url=>{query=new URL(url,'http://localhost').searchParams;return json(numbered);});
+ const actual=await client.page('draft-1',{pageNumber:'last',channelId:'channel-a',text:'%_开关',expectedRevisionRowVersion:page.revisionRowVersion});
+ assert.equal(query.get('page'),'last');assert.equal(query.get('limit'),'50');assert.equal(query.get('afterPointId'),null);assert.equal(query.get('expectedRevisionRowVersion'),page.revisionRowVersion);assert.equal(query.get('channelId'),'channel-a');assert.equal(query.get('text'),'%_开关');
+ assert.equal(actual.totalCount,122);assert.equal(actual.pageNumber,3);assert.equal(actual.afterPointId,'p-099');assert.equal(actual.points.length,22);
+ for(const bad of [{...numbered,totalCount:123},{...numbered,pageNumber:2},{...numbered,pageSize:100},{...numbered,totalPages:4},{...numbered,afterPointId:null},{...numbered,afterPointId:'z-after'},{...numbered,nextAfterPointId:'p-121'},{...numbered,revisionRowVersion:'1'}]){
+   const other=createScadaPointClient({projectId:'project-1'},async()=>json(bad));
+   await assert.rejects(other.page('draft-1',{pageNumber:'last',expectedRevisionRowVersion:page.revisionRowVersion}),{status:502});
+ }
+ const clamped=await client.page('draft-1',{pageNumber:999});assert.equal(clamped.pageNumber,3);
+});
+test('empty numbered pages remain one navigable range and invalid requests issue no calls',async()=>{
+ let calls=0;
+ const empty={...page,points:[],pageNumber:1,pageSize:20,totalCount:0,totalPages:1,afterPointId:null};
+ const client=createScadaPointClient({projectId:'project-1'},async()=>{calls++;return json(empty);});
+ const result=await client.page('draft-1',{pageNumber:'last',pageSize:20});assert.equal(result.totalCount,0);assert.equal(result.afterPointId,'');assert.equal(result.totalPages,1);
+ const before=calls;
+ for(const options of [{afterPointId:'point-a'},{pageNumber:0},{pageNumber:'2'},{pageNumber:1.5},{pageNumber:2147483648},{pageSize:0},{pageSize:101},{expectedRevisionRowVersion:'01'}])await assert.rejects(client.page('draft-1',options),{status:400});
+ assert.equal(calls,before);
 });

@@ -19,6 +19,7 @@ function element(selector) {
       trigger(type) { listeners.get(type)?.({ preventDefault() {}, currentTarget: this }); },
       querySelector() { return element(`${selector} span`); },
       replaceChildren(...children) { this.children = children; },
+      prepend(...children) {this.children.unshift(...children);for(const child of children)child.parentNode=this;},
       append(...children) { this.children.push(...children); }, setAttribute() {}
     });
   }
@@ -66,7 +67,7 @@ const window = {
 };
 
 const context = vm.createContext({
-  AbortController, AbortSignal, window, document: {querySelector: element, createElement: element,
+  AbortController, AbortSignal, window, addEventListener() {}, removeEventListener() {}, document: {querySelector: element, createElement: element,
     createElementNS: (_, name) => element(`svg:${name}`)},
   URL, URLSearchParams, WebSocket: FakeWebSocket,
   fetch: async url => {

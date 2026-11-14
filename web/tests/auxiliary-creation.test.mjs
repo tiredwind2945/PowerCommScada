@@ -50,3 +50,11 @@ test('辅控新点表自动识别多工作表并随草稿往返，显式设置�
  restored.sources[0].files[0].autoRecognize=false;restored.sources[0].files[0].sheetName='遥信';
  const explicit=await prepareAuxiliaryInput({projectId:'p',draft:restored,rawFiles:new Map(),summary:input,identitySeed:'seed'});assert.equal(explicit.sources[0].files[0].autoRecognize,false);assert.equal(explicit.sources[0].files[0].sheetName,'遥信');
 });
+
+test('auxiliary modelling reuses shared acquisition identities, defaults and file references',async()=>{
+ const summary={schemaVersion:1,projectId:'p',scheme:'auxiliary',sources:[{channelId:'c',name:'采集通道',protocolId:'iec104',nodeId:'n',remoteAddress:'192.0.2.1',port:2404,commonAddress:1,stationTimeZone:'Asia/Shanghai',category:'general',equipmentCode:'saved-device',files:[{fileId:'f',name:'p.csv',format:'csv',size:10,sha256:'a'.repeat(64),headerRow:1,mapping:{},ioaStart:12}]}],drawings:[],resolutions:{'point.p.name':'keep_manual'},historyRecordingEnabled:false,stateDefaults:{schemaVersion:1,rules:[]},generated:{points:{}},generatedTemplateVersion:1};
+ const original=structuredClone(summary),draft=draftFromAuxiliarySetup(summary,'当前工程');draft.stationName='本站';
+ const input=await prepareAuxiliaryInput({projectId:'p',draft,rawFiles:new Map(),summary,identitySeed:'seed',nodeIds:['n']});
+ assert.equal(input.sources[0].channelId,'c');assert.equal(input.sources[0].equipmentCode,'saved-device');assert.equal(input.sources[0].files[0].fileId,'f');assert.equal(input.sources[0].files[0].ioaStart,12);
+ assert.deepEqual(input.resolutions,summary.resolutions);assert.deepEqual(input.stateDefaults,summary.stateDefaults);assert.equal(input.historyRecordingEnabled,false);assert.equal(input.generatedTemplateVersion,undefined);assert.equal(input.generated,undefined);assert.deepEqual(summary,original);
+});

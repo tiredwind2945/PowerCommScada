@@ -70,6 +70,8 @@ public:
         bool channelUpdate = false;
         std::shared_ptr<QPromise<persistence::DbResult<DraftChannelPage>>> channelList;
         DraftPointCreateRequest pointRequest;
+        DraftPointDeleteRequest pointDeleteRequest;
+        std::shared_ptr<QPromise<persistence::DbResult<quint64>>> pointDeleted;
         DraftPointListRequest pointListRequest;
         bool pointUpdate = false;
         std::shared_ptr<QPromise<persistence::DbResult<DraftPointPage>>> pointList;
@@ -178,6 +180,11 @@ public:
                         ? operations->listPoints(item.pointListRequest)
                         : denied<DraftPointPage>());
                     item.pointList->finish();
+                } else if (item.pointDeleted) {
+                    item.pointDeleted->addResult(authorized(item.session,
+                            item.pointDeleteRequest.projectId, u"point.edit")
+                        ? operations->deletePoint(item.pointDeleteRequest,[&item]{return authorized(item.session,item.pointDeleteRequest.projectId,u"point.edit");}) : denied<quint64>());
+                    item.pointDeleted->finish();
                 } else if (item.pointCreated) {
                     item.pointCreated->addResult(authorized(item.session,
                             item.pointRequest.point.projectId, u"point.edit")
@@ -226,6 +233,9 @@ public:
                 } else if (item.pointList) {
                     item.pointList->addResult(unavailable<DraftPointPage>());
                     item.pointList->finish();
+                } else if (item.pointDeleted) {
+                    item.pointDeleted->addResult(unavailable<quint64>());
+                    item.pointDeleted->finish();
                 } else if (item.pointCreated) {
                     item.pointCreated->addResult(unavailable<LogicalPoint>());
                     item.pointCreated->finish();
@@ -277,6 +287,9 @@ public:
             } else if (item.pointList) {
                 item.pointList->addResult(unavailable<DraftPointPage>());
                 item.pointList->finish();
+            } else if (item.pointDeleted) {
+                item.pointDeleted->addResult(unavailable<quint64>());
+                item.pointDeleted->finish();
             } else if (item.pointCreated) {
                 item.pointCreated->addResult(unavailable<LogicalPoint>());
                 item.pointCreated->finish();
@@ -642,6 +655,29 @@ DraftArtifactSubmission<LogicalPoint> BoundedDraftArtifactWorker::submitCreatePo
     item.pointUpdate = update;
     item.session = std::move(session);
     item.pointCreated = std::move(completion);
+    m_impl->pending.push_back(std::move(item));
+    ++m_impl->inFlight;
+    m_impl->work.wakeOne();
+    return {DraftArtifactSubmitStatus::Accepted, std::move(future)};
+}
+
+DraftArtifactSubmission<quint64> BoundedDraftArtifactWorker::submitDeletePoint(
+    DraftPointDeleteRequest request, identity::CurrentSessionResult session)
+{
+    QMutexLocker lock(&m_impl->mutex);
+    if (!m_impl->running || m_impl->stopping || m_impl->inFlight >= 16) {
+        if (m_impl->inFlight >= 16) ++m_impl->rejectedCapacity;
+        else if (m_impl->stopping) ++m_impl->rejectedShutdown;
+        return {m_impl->inFlight >= 16 ? DraftArtifactSubmitStatus::CapacityExceeded
+                                      : DraftArtifactSubmitStatus::NotRunning, {}};
+    }
+    auto completion = std::make_shared<QPromise<persistence::DbResult<quint64>>>();
+    completion->start();
+    auto future = completion->future();
+    Impl::Pending item;
+    item.pointDeleteRequest = std::move(request);
+    item.session = std::move(session);
+    item.pointDeleted = std::move(completion);
     m_impl->pending.push_back(std::move(item));
     ++m_impl->inFlight;
     m_impl->work.wakeOne();

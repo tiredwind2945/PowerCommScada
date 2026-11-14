@@ -15,7 +15,7 @@ try{const file=join(dir,'component.mjs');await writeFile(file,out.outputFiles[0]
 const render=props=>renderToStaticMarkup(React.createElement(QuickForwardSetup,{onForwarding(){},...props}));
 test('单页保留装置表单，不提供说明折叠栏或第二个转发页面入口',()=>{
  const html=render({children:React.createElement('div',null,'装置表单与点表')});
- assert.match(html,/采集转发工程设置/);assert.match(html,/装置表单与点表/);
+ assert.match(html,/采集配置/);assert.match(html,/装置表单与点表/);
  assert.doesNotMatch(html,/协议与点号说明/);
  assert.doesNotMatch(html,/进入转发配置|配置用途|type="radio"/);
 });

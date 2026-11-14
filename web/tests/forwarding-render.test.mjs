@@ -51,8 +51,8 @@ test('central compact view retains forwarding errors and publication warning', (
   assert.match(markup, /发布会应用完整工程配置/);
   assert.doesNotMatch(markup, /每个目标单独设置连接和转发点/);
   const forward = render(SimpleForwarding, {...simpleProps, context: {business:'forward', revisionId:'draft-1'}});
-  assert.doesNotMatch(forward, /sf-page--central/);
-  assert.match(forward, /每个目标单独设置连接和转发点/);
+  assert.match(forward, /sf-page--central/);
+  assert.doesNotMatch(forward, /每个目标单独设置连接和转发点/);
 });
 test('unknown write exposes original lookup without generating a new write', () => {
   const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});
@@ -85,9 +85,13 @@ test('central forwarding lists real targets and their selected point counts', ()
   assert.match(markup, /sf-target-table/);
   assert.match(markup, /0\.0\.0\.0:2404/);
   assert.match(markup, /2 点/);
-  assert.match(markup, /已启用/);
-  assert.match(markup, /aria-expanded="true"/);
-  assert.match(markup, /选择点位/);
+  assert.match(markup, /草稿启用/);
+  assert.match(markup, /待保存/);
+  assert.doesNotMatch(markup, /aria-expanded="true"|sf-target-detail/);
+  assert.match(markup, /转发点维护/);
+  assert.match(markup, /选点/);
   const forward = render(SimpleForwarding, {...simpleProps, context:{business:'forward',revisionId:'draft-1'}, configuration, selected:destination, selectedId:'target-1', mappings:configuration.mappings.slice(0,2), nodes:['node-1']});
-  assert.doesNotMatch(forward, /sf-target-table/);
+  assert.equal(forward, markup, 'forward and central render the same target table');
+  const auxiliary = render(SimpleForwarding, {...simpleProps, context:{business:'auxiliary',revisionId:'draft-1'}, configuration, selected:destination, selectedId:'target-1', mappings:configuration.mappings.slice(0,2), nodes:['node-1']});
+  assert.equal(auxiliary, markup, 'auxiliary uses the same target table');
 });

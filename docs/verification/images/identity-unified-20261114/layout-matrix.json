@@ -1,0 +1,182 @@
+[
+  {
+    "business": "forward",
+    "filterColumns": "1529.98px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1920
+  },
+  {
+    "business": "auxiliary",
+    "filterColumns": "1529.98px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1920
+  },
+  {
+    "business": "central",
+    "filterColumns": "1529.98px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1920
+  },
+  {
+    "business": "forward",
+    "filterColumns": "975.984px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1366
+  },
+  {
+    "business": "auxiliary",
+    "filterColumns": "975.984px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1366
+  },
+  {
+    "business": "central",
+    "filterColumns": "975.984px 240px 78.0156px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 1366
+  },
+  {
+    "business": "forward",
+    "filterColumns": "342px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 390
+  },
+  {
+    "business": "auxiliary",
+    "filterColumns": "342px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 390
+  },
+  {
+    "business": "central",
+    "filterColumns": "342px",
+    "heights": [
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34,
+      34
+    ],
+    "overflow": false,
+    "pageHeadings": 0,
+    "panelFont": "13px",
+    "width": 390
+  }
+]

@@ -540,6 +540,13 @@ struct Planner {
 };
 } // namespace
 
+std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &name, LogicalPointType type, const QJsonObject &setup) {
+    return stateDefaultCandidate(name,type,setup);
+}
+QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &point, const QJsonObject &setup) {
+    return stateDefaultJson(stateDefaultCandidate(point.name,point.type,setup),point.name);
+}
+
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const QStringList &defaultNodeIds) {
     EngineeringPlan plan;Planner p{snapshot,defaultNodeIds};QString validation;
     if(!validateEngineeringSetupRecord(snapshot.setup,&validation)||snapshot.setup.projectId!=snapshot.project.projectId

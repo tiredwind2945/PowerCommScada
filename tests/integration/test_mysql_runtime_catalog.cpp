@@ -29,8 +29,29 @@ private slots:
     void publishedCurrentArchivedUnknownAndBaseline();
     void sourceOrderAcrossPagesForLegacyAndPartitioned();
     void readOnlySourceOrderExistingProject();
+    void readOnlyDraftNumberedPages();
     void centralDiscretePointWriteRoundTrip();
 };
+void MySqlRuntimeCatalogTest::readOnlyDraftNumberedPages()
+{
+    if (qEnvironmentVariableIntValue("POWERCOMM_READONLY_POINT_PAGING") != 1) QSKIP("Explicit read-only draft paging fixture required");
+    MySqlProbeConfig config;config.host=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_HOST");config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");config.username=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_USERNAME");
+    const auto revision=qEnvironmentVariable("POWERCOMM_READONLY_DRAFT_REVISION");QVERIFY(!revision.isEmpty());
+    auto connected=MySqlLogicalPointRepository::connect(config,qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD"));QVERIFY(connected);auto repository=connected.takeValue();
+    const auto first=repository->pageInChannel(revision,{}, {},1,50);QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));QVERIFY(first.value().totalCount>100);QCOMPARE(first.value().totalCount,quint64(qEnvironmentVariableIntValue("POWERCOMM_READONLY_POINT_COUNT")));QVERIFY(first.value().afterPointId.isEmpty());
+    const auto name=first.value().points.first().name;
+    const auto search=repository->pageInChannel(revision,{},name.toLower(),1,10);QVERIFY(search);QVERIFY(search.value().totalCount>=1);for(const auto &point:search.value().points)QVERIFY(point.name.contains(name,Qt::CaseInsensitive)||point.pointId.contains(name,Qt::CaseInsensitive));
+    const auto noMatch=repository->pageInChannel(revision,{},u"point-pagination-no-such-name%_!",999,50);QVERIFY(noMatch);QCOMPARE(noMatch.value().totalCount,quint64(0));QCOMPARE(noMatch.value().pageNumber,1);QCOMPARE(noMatch.value().totalPages,1);QVERIFY(noMatch.value().points.isEmpty());
+    const auto noChannel=repository->pageInChannel(revision,u"point-pagination-no-such-channel",{},1,50);QVERIFY(noChannel);QCOMPARE(noChannel.value().totalCount,quint64(0));
+    for(const int size:{10,20,50,100}){
+        const auto start=repository->pageInChannel(revision,{}, {},1,size);QVERIFY(start);QCOMPARE(start.value().points.size(),size);
+        const auto second=repository->pageInChannel(revision,{}, {},2,size);QVERIFY(second);QCOMPARE(second.value().afterPointId,start.value().points.last().pointId);QVERIFY(second.value().points.first().pointId>second.value().afterPointId);
+        const auto last=repository->pageInChannel(revision,{}, {},1,size,true);QVERIFY(last);QCOMPARE(last.value().pageNumber,last.value().totalPages);QVERIFY(!last.value().afterPointId.isEmpty());QVERIFY(last.value().points.size()>0);QVERIFY(last.value().points.size()<=size);QCOMPARE(last.value().totalCount,first.value().totalCount);
+        const auto clamped=repository->pageInChannel(revision,{}, {},2147483647,size);QVERIFY(clamped);QCOMPARE(clamped.value().pageNumber,last.value().pageNumber);QCOMPARE(clamped.value().points.first().pointId,last.value().points.first().pointId);
+    }
+    QVERIFY(!repository->pageInChannel(revision,{}, {},0,50));QVERIFY(!repository->pageInChannel(revision,{}, {},1,101));
+}
+
 void MySqlRuntimeCatalogTest::centralDiscretePointWriteRoundTrip()
 {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

@@ -1,0 +1,51 @@
+// Isolated production components. Every request is intercepted; no real account is changed.
+import React,{useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {IdentityAdmin} from '../features/identity/IdentityAdmin.jsx';
+import '../app/app-shell.css';
+import '../hosts/scada/scada.css';
+import '../features/diagnostics/workspace.css';
+import '../app/management-theme.css';
+import '../app/central-theme.css';
+import '../app/central-unified.css';
+import '../shared/ui/controls.css';
+const projectId='project-1',timestamp='2026-11-14T01:02:03.000Z',metadata={rowVersion:'9007199254740993',createdAt:timestamp,updatedAt:timestamp};
+const actions=['listUsers','listRoles','listBindings','listSystems','listAudit','listPermissions','listSessions','viewAccess','createUser','updateUser','createRole','updateRole','createBinding','updateBinding','createSystem','updateSystem','resetPassword','revokeSession','removeProjectMember','lookupMemberCandidate','addProjectMember','exportAudit'];
+const users=Array.from({length:52},(_,i)=>({...metadata,userId:`user-${String(i).padStart(3,'0')}`,username:`operator${String(i).padStart(3,'0')}`,displayName:i===0?'长名称_变电站值班运行与维护人员'.repeat(6):`运行员 ${i+1}`,enabled:i%3!==0,passwordChangeRequired:false,authzVersion:'9007199254740995'}));
+const roles=[{...metadata,roleId:'role-1',name:'运行值班员',enabled:true,permissions:['workspace.ops.enter','point.read','alarm.read'],delegablePermissions:[]}];
+const bindings=[{...metadata,bindingId:'binding-1',projectId,subjectType:'human_user',subjectId:'user-001',roleId:'role-1',scopeType:'project',scopeId:projectId,scopeMatchPolicy:'exact_v1',validFrom:'',validUntil:'',enabled:true}];
+let scenario='normal',log=()=>{};
+const respond=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+globalThis.fetch=async(input,options={})=>{
+ const url=new URL(input,location.href),q=Object.fromEntries(url.searchParams),method=options.method||'GET';
+ log(`${method} ${q.section||'mutation'}`);
+ if(scenario==='expired')return respond({message:'会话已失效'},401);
+ if(scenario==='forbidden')return respond({message:'当前账号无权读取本工程用户目录'},403);
+ if(scenario==='load-error' && q.section!=='capabilities')return respond({message:'目录暂时不可用，请刷新重试'},503);
+ if(scenario==='slow')await new Promise(resolve=>setTimeout(resolve,700));
+ const base={schemaVersion:1,projectId,availableActions:scenario==='readonly'?actions.filter(a=>a.startsWith('list')||a==='viewAccess'):scenario==='no-access'?[]:actions,minimumPasswordCharacters:15,nextAfter:''};
+ if(method==='POST'){
+   if(scenario==='unknown')return respond({message:'保存结果待核验'},503);
+   if(scenario==='conflict')return respond({message:'并发版本已变化'},409);
+   const body=JSON.parse(options.body),kind=body.user?'users':body.role?'roles':body.binding?'bindings':body.system?'systems':'';
+   if(!kind)return respond({message:'隔离夹具未实现此操作'},422);
+   const record={...metadata,...body[{users:'user',roles:'role',bindings:'binding',systems:'system'}[kind]],rowVersion:body.expectedRowVersion?String(BigInt(body.expectedRowVersion)+1n):'1',...(kind==='users'?{authzVersion:'1',passwordChangeRequired:true}:{})};
+   if(kind==='users'){const i=users.findIndex(u=>u.userId===record.userId);if(i<0)users.push(record);else users[i]=record;}
+   return respond({...base,[kind]:[record]});
+ }
+ if(q.section==='capabilities')return respond(base);
+ if(q.section==='permissions')return respond({...base,permissions:['workspace.ops.enter','point.read','alarm.read','iam.user.manage','control.request'],permissionDescriptors:[{key:'control.request',module:'control',sensitive:true}],roleTemplates:[{templateId:'viewer',name:'运行监视模板',permissions:['workspace.ops.enter','point.read'],delegablePermissions:[]}]});
+ if(q.section==='access')return respond({...base,targetUserId:q.userId,effectiveAccess:[{...bindings[0],subjectId:q.userId,permissions:['point.read'],delegablePermissions:[],roleEnabled:true,bindingEnabled:true,state:'effective'}]});
+ if(q.section==='sessions')return respond({...base,targetUserId:q.userId,sessions:[{sessionId:'session-1',userId:q.userId,issuedAt:timestamp,lastActivityAt:timestamp,idleExpiresAt:'9999-12-31T00:00:00.000Z',absoluteExpiresAt:'9999-12-31T00:00:00.000Z',revokedAt:'',rowVersion:'1',currentSession:false}]});
+ if(q.section==='audit')return respond({...base,throughAuditId:q.throughAuditId||'999',audit:[{auditId:'901',projectId,actorId:'user-001',action:'iam.user.update',subjectType:'human_user',subjectId:'user-000',outcome:'success',occurredAt:timestamp,details:{enabled:false}}]});
+ let rows=q.section==='users'?users.filter(u=>(!q.search||`${u.username} ${u.displayName}`.includes(q.search))&&(!q.userStatus||q.userStatus==='all'||q.userStatus==='enabled'&&u.enabled||q.userStatus==='disabled'&&!u.enabled)):q.section==='roles'?roles:q.section==='bindings'?bindings:q.section==='systems'?[{...metadata,systemId:'system-1',projectId,displayName:'上级系统身份',nodeId:'node-1',channelId:'channel-1',peerIdentity:'',trustMode:'unverified',enabled:false,authzVersion:'1'}]:[];
+ if(q.after){const key={users:'userId',roles:'roleId',bindings:'bindingId',systems:'systemId'}[q.section];rows=rows.slice(rows.findIndex(r=>r[key]===q.after)+1);}
+ const page=rows.slice(0,Number(q.limit||50)),id={users:'userId',roles:'roleId',bindings:'bindingId',systems:'systemId'}[q.section];
+ return respond({...base,[q.section]:page,nextAfter:rows.length>page.length?page.at(-1)[id]:''});
+};
+function Preview(){
+ const [entry,setEntry]=useState('users'),[business,setBusiness]=useState('forward'),[epoch,setEpoch]=useState(1),[events,setEvents]=useState([]),[pending,setPending]=useState(false),[expired,setExpired]=useState(false);
+ log=value=>setEvents(old=>[...old,value]);
+ return <div className="pc-app-shell" data-business={business} style={{display:'block',minHeight:'100vh'}}><aside style={{padding:12,display:'flex',flexWrap:'wrap',gap:12}}><label>验证入口 <select aria-label="验证入口" value={entry} onChange={e=>{setEntry(e.target.value);setEpoch(v=>v+1);}}><option value="users">用户与权限</option><option value="diagnostics">诊断审计</option></select></label><label>验证业务 <select aria-label="验证业务" value={business} onChange={e=>setBusiness(e.target.value)}>{['forward','auxiliary','central'].map(b=><option key={b}>{b}</option>)}</select></label><label>验证场景 <select aria-label="验证场景" onChange={e=>{scenario=e.target.value;}}>{['normal','readonly','no-access','load-error','forbidden','expired','slow','unknown','conflict'].map(s=><option key={s}>{s}</option>)}</select></label><button onClick={()=>{setEpoch(e=>e+1);setEvents([]);setExpired(false);}}>重置页面</button><output>{pending?'有待处理编辑':'无待处理编辑'}{expired?' · 会话失效回调':''}</output></aside><main className="scada-workspace" style={{padding:24}}><div className={entry==='diagnostics'?'pc-maintenance':undefined}><IdentityAdmin key={epoch} context={{auditOnly:entry==='diagnostics',projectId,csrfToken:'fixture',business,epoch,visible:true,actorId:'actor-1',activeRevisionId:'published',onPendingChange:setPending,onSessionExpired:()=>setExpired(true)}}/></div></main><details style={{margin:24}}><summary>隔离请求记录</summary><pre aria-label="隔离请求记录">{events.join('\n')}</pre></details></div>;
+}
+createRoot(document.getElementById('root')).render(<Preview/>);

@@ -153,6 +153,48 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void stateDefaultsPagesAreBoundedFilteredVersionedAndReadOnly() {
+        Harness h({}, {}, "forward");auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["scheme"]="forward";
+        auto sources=input["sources"].toArray();auto source=sources.first().toObject();auto file=source["files"].toArray().first().toObject();
+        QByteArray csv="sourcePointId,name,type,ioa,typeId\n";
+        for(int i=1;i<=10000;++i)csv+=QString("p%1,装置%1%_!故障,single_point,%1,1\n").arg(i).toUtf8();
+        file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());source["files"]=QJsonArray{file};input["sources"]=QJsonArray{source};
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        const auto generated=planEngineeringSetup(h.s->snapshot,{"node-1"});QVERIFY2(generated.ready,qPrintable(QString::fromUtf8(QJsonDocument(generated.report).toJson())));
+        h.s->snapshot.points=generated.projection.points;h.s->snapshot.channels=generated.projection.channels;h.s->snapshot.screens=generated.projection.screens;
+        h.s->snapshot.directory={"project-1","draft-1",1,equipment::encodeEquipmentDirectory(generated.projection.directory)};
+        input["generated"]=generated.projection.generated;h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        for(auto &point:h.s->snapshot.points)point.stateSemantics.reset();
+        h.s->snapshot.points[0].stateSemantics=SinglePointStateSemantics{QStringLiteral("人工0"),QStringLiteral("人工1")};
+        auto request=h.request("state-defaults/page",true);auto body=h.base();body["page"]=1;body["limit"]=50;body["channelId"]="";body["category"]="";body["text"]="";body["expectedPreviewSha256"]="";
+        auto send=[&]{request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);return wait(h.api.stateDefaultsPage(request));};
+        auto response=send();QCOMPARE(response.status,200);auto result=json(response);QCOMPARE(result["totalCount"],9999);QCOMPARE(result["totalPages"],200);QCOMPARE(result["rows"].toArray().size(),50);QCOMPARE(result["pageNumber"],1);
+        QVERIFY(!response.body.contains("contentBase64"));QVERIFY(!response.body.contains("planToken"));const auto digest=result["previewSha256"];
+        body["expectedPreviewSha256"]=digest;body["page"]="last";response=send();QCOMPARE(response.status,200);result=json(response);QCOMPARE(result["pageNumber"],200);QCOMPARE(result["rows"].toArray().size(),49);
+        body["page"]=37;response=send();QCOMPARE(response.status,200);QCOMPARE(json(response)["pageNumber"],37);
+        body["page"]=1;body["category"]="alarm";response=send();QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],0);QCOMPARE(json(response)["totalPages"],1);
+        body["category"]="fault";body["channelId"]="channel-1";body["text"]=h.s->snapshot.points[1].name;response=send();QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],1);
+        body["text"]="%_!";body["limit"]=100;response=send();QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],9999);QCOMPARE(json(response)["rows"].toArray().size(),100);
+        body["expectedPreviewSha256"]=QString(64,'0');QCOMPARE(send().status,409);body["expectedPreviewSha256"]=digest;
+        body["expectedRevisionRowVersion"]="2";QCOMPARE(send().status,409);body["expectedRevisionRowVersion"]="1";
+        body["limit"]=101;QCOMPARE(send().status,400);body["limit"]=50;body["channelId"]="other-channel";QCOMPARE(send().status,400);
+        QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshot.revision.rowVersion,quint64(1));
+    }
+    void stateDefaultsPagePreservesCsrfSameGrantAndFinalRevocation() {
+        Harness h;auto request=h.request("state-defaults/page",true);auto body=h.base();body["page"]=1;body["limit"]=50;body["channelId"]="";body["category"]="";body["text"]="";body["expectedPreviewSha256"]="";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto noCsrf=request;noCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.stateDefaultsPage(noCsrf)).status,403);
+        auto permissionsWithoutPoint=permissions();permissionsWithoutPoint.removeAll("point.edit");h.s->authorization.bindings={binding(permissionsWithoutPoint),binding({"point.edit"})};QCOMPARE(wait(h.api.stateDefaultsPage(request)).status,403);
+        h.s->authorization.bindings={binding(permissions())};h.s->revokeOnRead=true;const auto response=wait(h.api.stateDefaultsPage(request));QCOMPARE(response.status,403);QVERIFY(!response.body.contains("rows"));QCOMPARE(h.s->writes.load(),0);
+    }
+    void auxiliaryStructurePreviewIncludesActualUncheckedPointsWithoutWrites(){
+        Harness h({}, {}, "auxiliary");const auto collection=planEngineeringSetup(h.s->snapshot,{"node-1"});QVERIFY(collection.ready);
+        auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        const auto structure=planAuxiliaryStructure(h.s->snapshot,{});QVERIFY(structure.ready);input["generated"]=structure.projection.generated;h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);h.s->snapshot.directory={"project-1","draft-1",1,equipment::encodeEquipmentDirectory(structure.projection.directory)};h.s->snapshot.screens=structure.projection.screens;h.s->snapshot.channels=collection.projection.channels;
+        auto point=collection.projection.points.first();point.name=QStringLiteral("开关故障");point.type=LogicalPointType::SinglePoint;point.unit="";point.iec104Inputs[0].typeId=1;point.stateSemantics.reset();h.s->snapshot.points={point};
+        auto request=h.request("state-defaults/page",true);auto body=h.base();body["page"]=1;body["limit"]=50;body["channelId"]="channel-1";body["category"]="fault";body["text"]=QStringLiteral("开关故障");body["expectedPreviewSha256"]="";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto response=wait(h.api.stateDefaultsPage(request));QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],1);QCOMPARE(json(response)["rows"].toArray()[0].toObject()["candidate"].toObject()["stateDefaultCandidate"].toObject()["trueText"],QStringLiteral("故障"));
+        h.s->snapshot.points[0].stateSemantics=SinglePointStateSemantics{QStringLiteral("人工0"),QStringLiteral("人工1")};response=wait(h.api.stateDefaultsPage(request));QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],0);QCOMPARE(h.s->writes.load(),0);
+    }
     void auxiliaryPointFileCheckUsesStructureParserWithoutWriting() {
         Harness h({}, {}, "auxiliary");auto request=h.request("check-point-file",true);
         QFile input(QFINDTESTDATA("../fixtures/pointtables/automatic-two-sheets.xlsx"));QVERIFY(input.open(QIODevice::ReadOnly));const auto raw=input.readAll();

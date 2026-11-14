@@ -107,11 +107,10 @@
             <div id="engineering-main" class="engineering-content eg-main eg-config-main">
               <div class="engineering-project-bar eg-projectbar">
                 <div class="eg-project-name">
-                  <span class="eg-project-select-control"><span class="eg-project-select-label" aria-hidden="true">选择工程 ▾</span><select id="project-select" class="eg-project-selector" aria-label="选择工程"></select></span>
+                  <div hidden aria-hidden="true"><select id="project-select" tabindex="-1" aria-label="内部工程上下文"></select></div>
                   <span id="engineering-project-stage" class="eg-badge eg-badge-blue">待编辑</span>
                 </div>
                 <div class="eg-project-actions">
-                  <button id="load-more-projects" class="eg-button eg-button-secondary" type="button" hidden>加载更多工程</button>
                   <button id="engineering-start-edit" class="eg-button eg-button-primary" type="button" disabled hidden>开始编辑</button>
                   <details id="engineering-draft-selector" class="engineering-draft-create">
                     <summary id="draft-create-title" class="eg-button eg-button-secondary">高级草稿</summary>
@@ -139,11 +138,11 @@
                 </div>
               </div>
               <p id="project-directory-message" class="directory-message" role="status" aria-live="polite"></p>
+              <button id="load-more-projects" class="eg-button eg-button-secondary" type="button" hidden>重新读取工程状态</button>
               <p id="engineering-work-status" class="engineering-work-status" role="status" aria-live="polite">尚未开始编辑。</p>
               <div id="engineering-draft-options" class="engineering-draft-options" role="group" aria-label="选择已保存草稿" hidden></div>
               <div class="eg-review-notice"><img id="engineering-icon-notice" class="eg-icon" src="/assets/home/info.svg" alt="" width="16" height="16"><span>保存草稿只保留修改；点击发布会自动检查并应用到节点。</span></div>
               <details id="engineering-advanced-details" class="engineering-advanced-details"><summary>高级配置与核查</summary>
-              <div id="engineering-state-defaults-action"></div>
               <details id="engineering-point-details" class="engineering-inline-details"><summary>点位维护与输入绑定</summary><section id="engineering-acquisition-view" class="engineering-module-view" aria-label="采集配置">
                 <div id="acquisition-management-root"></div>
               </section>

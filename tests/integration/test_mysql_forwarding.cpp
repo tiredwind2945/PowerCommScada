@@ -216,6 +216,8 @@ void MySqlForwardingTest::rangedOutputReferencesAndPagedSources()
     QVERIFY(!inserted);QCOMPARE(inserted.error().diagnosticCode,QStringLiteral("FORWARDING_RANGE_DUPLICATE_SOURCE"));
     auto changed=m_points[0];changed.iec104Inputs[0].ioa=200;
     QVERIFY(!m_pointRepository->updateInDraft(changed,m_revisionVersion,changed.rowVersion));
+    const auto rangeDelete=m_pointRepository->deleteInDraft(m_project,m_revision,m_points[0].pointId,m_revisionVersion,m_points[0].rowVersion);
+    QVERIFY(!rangeDelete);QCOMPARE(rangeDelete.error().diagnosticCode,QStringLiteral("POINT_REFERENCED"));
     QCOMPARE(m_revisions->findById(m_revision).value()->rowVersion,m_revisionVersion);
 }
 
@@ -236,6 +238,15 @@ void MySqlForwardingTest::sourcePagingCrossesFullPageBoundary()
     QCOMPARE(second.value().points.first().pointId,first.value().points.last().pointId);
     for(const auto &point:second.value().points){QVERIFY(!seen.contains(point.pointId));seen.insert(point.pointId);}
     QCOMPARE(seen.size(),qsizetype(130));
+    project::DraftSourcePageRequest numbered;numbered.pageNumber=1;numbered.pageSize=10;numbered.limit=10;numbered.lastPage=true;numbered.nodeId=m_node;numbered.channelId=m_channel.channelId;numbered.acquiredOnly=true;
+    const auto last=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY2(last,last?"":qPrintable(last.error().diagnosticCode));QCOMPARE(last.value().sourceTotalCount,quint64(130));QCOMPARE(last.value().sourcePageNumber,13);QCOMPARE(last.value().sourceTotalPages,13);QCOMPARE(last.value().points.size(),10);
+    numbered.lastPage=false;numbered.pageNumber=7;const auto middle=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY(middle);QCOMPARE(middle.value().sourcePageNumber,7);QCOMPARE(middle.value().points.first().pointId,first.value().points[60].pointId);
+    numbered.search="状态点12";const auto filtered=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY(filtered);QCOMPARE(filtered.value().sourceTotalCount,quint64(11));QCOMPARE(filtered.value().sourcePageNumber,2);QCOMPARE(filtered.value().points.size(),1);
+    numbered.search="%_!";const auto literal=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY(literal);QCOMPARE(literal.value().sourceTotalCount,quint64(0));
+    numbered.selectedOnly=true;numbered.selectedPointIds={m_points[0].pointId,m_points[129].pointId};numbered.search="状态点129";numbered.searchSelectionIndexes={0};const auto selected=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY(selected);QCOMPARE(selected.value().sourceTotalCount,quint64(2));
+    numbered.selectedPointIds={m_points[0].pointId,m_points[0].pointId,m_points[129].pointId};numbered.search.clear();const auto repeated=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY2(repeated,repeated?"":qPrintable(repeated.error().diagnosticCode));QCOMPARE(repeated.value().sourceTotalCount,quint64(3));QCOMPARE(repeated.value().sourceSelectionIndexes[0],0);QCOMPARE(repeated.value().sourceSelectionIndexes[1],1);
+    numbered.selectedPointIds.clear();numbered.searchSelectionIndexes.clear();const auto empty=m_revisions->loadDraftSourcePage(m_revision,numbered);QVERIFY(empty);QCOMPARE(empty.value().sourceTotalCount,quint64(0));QCOMPARE(empty.value().points.size(),0);
+    QCOMPARE(empty.value().revision.rowVersion,m_revisionVersion);
 }
 
 void MySqlForwardingTest::atomicCasAuditReplayAndUnknownCommit()
@@ -310,6 +321,8 @@ void MySqlForwardingTest::sourceOwnershipAndDraftMutationProtection()
     auto json = configuration(); auto input = record(json);
     auto saved = m_repository->saveDraft(input, 0, m_revisionVersion, u"bind-source", u"engineer");
     QVERIFY2(saved, saved ? "" : qPrintable(saved.error().diagnosticCode)); ++m_revisionVersion;
+    const auto mappedDelete=m_pointRepository->deleteInDraft(m_project,m_revision,m_points[0].pointId,m_revisionVersion,m_points[0].rowVersion);
+    QVERIFY(!mappedDelete);QCOMPARE(mappedDelete.error().diagnosticCode,QStringLiteral("POINT_REFERENCED"));
     auto wrongNodeJson = json; auto wrongTargets = wrongNodeJson.value("destinations").toArray();
     auto wrongTarget = wrongTargets[0].toObject(); wrongTarget["nodeId"] = "wrong-node";
     wrongTargets[0] = wrongTarget; wrongNodeJson["destinations"] = wrongTargets;

@@ -27,8 +27,7 @@ export function CurrentProjectState({state, context, diagnostic = false}) {
   if (state.error) return <section className="pc-project-empty" aria-label="当前工程"><p role="alert">{state.error}</p><button type="button" onClick={state.retry}>重新读取工程状态</button></section>;
   return <section className="pc-project-empty" aria-label={diagnostic ? '点位诊断准备' : '运行准备'}>
     <h2>{state.project ? '工程尚未发布' : '尚未建立工程'}</h2>
-    <p>{state.project ? '当前保存的是工程草稿，尚未生成已发布运行版本。' : '请先建立工程并完成采集与转发配置。'}</p>
-    <p>{diagnostic ? '发布后可读取运行点位并进行诊断；操作记录仍可查看。' : '完成点表、采集地址和接收地址配置，点击发布成功后，这里将显示运行状态。'}</p>
+    <p>{state.project ? '草稿尚未发布。' : '请先创建并发布工程。'}</p>
     {context.onOpenConfiguration ? <button type="button" onClick={context.onOpenConfiguration}>前往工程配置</button> : <p>请联系有工程配置权限的管理员完成发布。</p>}
     <button type="button" onClick={state.retry}>重新读取工程状态</button>
   </section>;

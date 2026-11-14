@@ -36,10 +36,15 @@ public:
         QStringView revisionId, QStringView afterPointId, QStringView text, int limit) override;
     DbResult<QList<project::LogicalPoint>> searchInChannel(
         QStringView revisionId, QStringView afterPointId, QStringView channelId, QStringView text, int limit);
+    DbResult<project::LogicalPointPage> pageInChannel(QStringView revisionId,
+        QStringView channelId, QStringView text, int pageNumber, int pageSize, bool lastPage = false);
     DbResult<project::LogicalPoint> updateInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion,
         quint64 expectedPointRowVersion) override;
+    DbResult<quint64> deleteInDraft(QStringView projectId, QStringView revisionId,
+        QStringView pointId, quint64 expectedRevisionRowVersion, quint64 expectedPointRowVersion,
+        const std::function<bool()> &authorize = {});
 
     /// 只读投影：从已发布修订和节点通道取得快照预期点位归属。
     /// 不信任 Forward 自报的点表，调用方按工程/修订/节点缓存并在发布后刷新。
@@ -91,7 +96,7 @@ private:
                                                  QStringView pointId);
     DbResult<QList<project::LogicalPoint>> listFiltered(
         QStringView revisionId, QStringView afterPointId, QStringView channelId,
-        QStringView search, int limit);
+        QStringView search, int limit, qint64 offset = 0);
     DbResult<project::HistorySelectionPreview> loadHistorySelection(
         QStringView projectId, QStringView revisionId,
         const QMap<QString, history::HistoryRecordPolicy> &manualPolicies, bool fromStoredPolicies);

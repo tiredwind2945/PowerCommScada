@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const dir=await mkdtemp(join(tmpdir(),'state-apply-'));let candidateMatchesPoint,isUnknownWrite;
-try{const out=await build({entryPoints:[new URL('../workspaces/engineering/StateDefaultsApply.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',logLevel:'silent'});const file=join(dir,'apply.mjs');await writeFile(file,out.outputFiles[0].text);({candidateMatchesPoint,isUnknownWrite}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
+try{const out=await build({entryPoints:[new URL('../workspaces/engineering/StateDefaultsApply.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},logLevel:'silent'});const file=join(dir,'apply.mjs');await writeFile(file,out.outputFiles[0].text);({candidateMatchesPoint,isUnknownWrite}=await import(pathToFileURL(file)));}finally{await rm(dir,{recursive:true,force:true});}
 const input={bindingId:'b',channelId:'ch',ioa:10,typeId:1,enabled:true};
 const point={id:'p',name:'开关故障',type:'single_point',stateSemantics:null,inputs:[input]};
 const candidate={pointId:'p',plannedPoint:{name:point.name,type:point.type,iec104Inputs:[input]},stateDefaultCandidate:{origin:'default',category:'fault',ruleVersion:'1-example',falseText:'正常',trueText:'故障'}};

@@ -22,14 +22,14 @@ try{
   ({EquipmentProjectPicker,EquipmentUnknownSave}=await import(pathToFileURL(join(temporary,'EquipmentUI.mjs')).href));
 }finally{await rm(temporary,{recursive:true,force:true});}
 const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
-test('first runtime entry offers an accessible project picker without an acquisition or engineering selection',()=>{
+test('first runtime entry resolves its project without a visible name or selector',()=>{
   const markup=render(EquipmentRuntime,{context:{visible:true,epoch:1}});
-  assert.match(markup,/aria-label="选择设备工程"/);assert.match(markup,/>选择工程<\/option>/);assert.match(markup,/选择工程后浏览已发布设备/);
+  assert.match(markup,/正在核验工程状态/);assert.doesNotMatch(markup,/选择设备工程|<select|<option/);
   assert.doesNotMatch(markup,/设备整体正常|控制命令|额定电流/);
 });
-test('project paging uses granted names and bounded navigation instead of entering stable IDs',()=>{
+test('ambiguous project context stays explicit without exposing a project switcher',()=>{
   const markup=render(EquipmentProjectPicker,{projects:{projects:[{projectId:'p1',name:'示范站工程'}],nextAfterProjectId:'p1'},projectId:'',projectName:'',busy:false,visible:true,after:'',trail:[],onChoose:()=>{},onPrevious:()=>{},onNext:()=>{}});
-  assert.match(markup,/<option value="p1">示范站工程<\/option>/);assert.match(markup,/aria-label="上一页设备工程" disabled/);assert.match(markup,/aria-label="下一页设备工程"/);
+  assert.match(markup,/工程上下文不唯一/);assert.doesNotMatch(markup,/示范站工程|<select|上一页|下一页/);
 });
 test('unknown save renders the original operation lookup and no resend or new operation action',()=>{
   const markup=render(EquipmentUnknownSave,{operationId:'operation-original',busy:false,onVerify:()=>{}});

@@ -1,0 +1,4 @@
+.pc-ip-field{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%}
+.pc-ip-field>input{width:100%;min-width:0}
+.pc-ip-field>input[aria-invalid="true"]{border-color:#c43d4b}
+.pc-ip-field>.pc-ip-error{color:#ae2938;font-size:12px;line-height:1.5;font-weight:400;white-space:normal}

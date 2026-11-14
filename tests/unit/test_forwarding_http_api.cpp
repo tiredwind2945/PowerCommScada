@@ -9,6 +9,7 @@
 #include <QTest>
 #include <QThread>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -117,6 +118,17 @@ public:
         if(revision!=m_state->draft.revisionId)return error<project::DraftRuntimeModelSource>(persistence::DbErrorCode::NotFound);
         project::DraftRuntimeModelSource result;result.revision=m_state->draft;
         result.channels=m_state->sourceChannels;result.points=m_state->sourcePoints;
+        if(page.pageNumber>0){
+            QSet<QString> ids(page.selectedPointIds.begin(),page.selectedPointIds.end());
+            result.points.erase(std::remove_if(result.points.begin(),result.points.end(),[&](const auto &point){bool node=page.nodeId.isEmpty(),channel=page.channelId.isEmpty();for(const auto &input:point.iec104Inputs){channel|=input.channelId==page.channelId;for(const auto &c:result.channels)if(c.channelId==input.channelId)node|=c.nodeId==page.nodeId;}return !node||!channel||(!page.pointType.isEmpty()&&project::logicalPointTypeName(point.type)!=page.pointType)||(page.selectedOnly&&!ids.contains(point.pointId))||(!page.selectedOnly&&!page.search.isEmpty()&&!point.name.toCaseFolded().contains(page.search)&&!point.pointId.toCaseFolded().contains(page.search));}),result.points.end());
+            QVector<QPair<project::LogicalPoint,int>> entries;
+            for(const auto &point:result.points){if(page.selectedOnly){for(int i=0;i<page.selectedPointIds.size();++i)if(page.selectedPointIds[i]==point.pointId&&(page.search.isEmpty()||point.name.toCaseFolded().contains(page.search)||point.pointId.toCaseFolded().contains(page.search)||page.searchSelectionIndexes.contains(i)))entries.append({point,i});}else entries.append({point,-1});}
+            std::sort(entries.begin(),entries.end(),[](const auto &a,const auto &b){return a.first.pointId==b.first.pointId?a.second<b.second:a.first.pointId<b.first.pointId;});
+            result.sourceTotalCount=entries.size();result.sourceTotalPages=qMax(1,int((entries.size()+page.pageSize-1)/page.pageSize));result.sourcePageNumber=page.lastPage?result.sourceTotalPages:qMin(page.pageNumber,result.sourceTotalPages);result.points.clear();
+            for(const auto &entry:entries.mid((result.sourcePageNumber-1)*page.pageSize,page.pageSize)){result.points.append(entry.first);if(page.selectedOnly)result.sourceSelectionIndexes.append(entry.second);}
+            result.sourceChannelNames.insert("channel-1","测试采集通道");
+        }
+        if(m_state->changeRevisionOnRead)++m_state->draft.rowVersion;
         if(m_state->revokeOnRead)m_state->authorization.bindings.clear();
         return okay(result);
     }
@@ -414,6 +426,25 @@ private slots:
         request=h.request();request.path="/api/v1/forwarding/sources";request.query+="&limit=128&nodeId=node-1";
         QCOMPARE(wait(h.api.sources(request)).status,200);QCOMPARE(h.state->sourceLimit,129);
         request.query+="&approved=true";QCOMPARE(wait(h.api.sources(request)).status,400);
+    }
+    void numberedSourcesDirectLastFilterSelectedAndReauthorization()
+    {
+        Harness h;h.state->authorization.bindings={binding(allPermissions())};
+        project::Channel channel;channel.channelId="channel-1";channel.nodeId="node-1";channel.protocolId="iec104";channel.enabled=true;channel.iec104Client=project::Iec104ClientSettings{};h.state->sourceChannels={channel};
+        for(int i=1;i<=123;++i){project::LogicalPoint point;point.pointId=QStringLiteral("point-%1").arg(i,3,10,QChar('0'));point.name=QStringLiteral("位置%1").arg(i);point.iec104Inputs={{QStringLiteral("input-%1").arg(i),channel.channelId,quint32(i),30,true}};h.state->sourcePoints.append(point);}
+        auto request=h.request(true);request.method="POST";request.path="/api/v1/forwarding/sources/page";
+        QJsonObject input{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"expectedRevisionRowVersion","4"},{"pageNumber","last"},{"pageSize",10},{"nodeId","node-1"},{"channelId",""},{"pointType",""},{"q",""},{"acquiredOnly",true}};
+        auto run=[&](){request.body=QJsonDocument(input).toJson(QJsonDocument::Compact);return wait(h.api.sourcePage(request));};
+        auto response=run();QCOMPARE(response.status,200);auto body=json(response);QCOMPARE(body.value("totalCount").toInt(),123);QCOMPARE(body.value("pageNumber").toInt(),13);QCOMPARE(body.value("points").toArray().size(),3);QCOMPARE(body.value("channels").toArray().first().toObject().value("name").toString(),QStringLiteral("测试采集通道"));QCOMPARE(h.state->sourceLimit,10);QCOMPARE(h.state->saves.load(),0);
+        input["q"]="位置12";response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),5);
+        input["selectedPointIds"]=QJsonArray{"point-001","point-123"};input["searchSelectionIndexes"]=QJsonArray{0};response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),2);
+        input["selectedPointIds"]=QJsonArray{"point-001","point-001","point-123"};response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),2);QCOMPARE(json(response).value("points").toArray()[1].toObject().value("selectionIndex").toInt(),2);
+        input["selectedPointIds"]=QJsonArray{};input["searchSelectionIndexes"]=QJsonArray{};response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),0);QCOMPARE(json(response).value("pageNumber").toInt(),1);
+        input["pageSize"]=128;QCOMPARE(run().status,400);input["pageSize"]=10;
+        input["searchSelectionIndexes"]=QJsonArray{99};QCOMPARE(run().status,400);input["searchSelectionIndexes"]=QJsonArray{};
+        input["expectedRevisionRowVersion"]="3";QCOMPARE(run().status,409);input["expectedRevisionRowVersion"]="4";
+        h.state->revokeOnRead=true;QCOMPARE(run().status,403);h.state->revokeOnRead=false;h.state->authorization.bindings={binding(allPermissions())};h.state->changeRevisionOnRead=true;QCOMPARE(run().status,409);h.state->changeRevisionOnRead=false;input["expectedRevisionRowVersion"]="5";
+        request.headers.remove("x-csrf-token");QCOMPARE(run().status,403);QCOMPARE(h.state->saves.load(),0);
     }
     void oldEmptyConfigurationAndPublishedReadStaySeparate()
     {

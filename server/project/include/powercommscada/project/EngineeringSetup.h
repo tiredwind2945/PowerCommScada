@@ -73,6 +73,9 @@ QJsonObject engineeringEditableSetup(const QJsonObject &);
 QByteArray engineeringDigest(const QJsonObject &);
 // Structural fingerprint used by engineering package reference rewriting.
 QByteArray engineeringStructureDigest(const QJsonObject &);
+// Shared recognition for imported points and existing-point previews in all businesses.
+std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &name, LogicalPointType, const QJsonObject &setup);
+QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &, const QJsonObject &setup);
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {});
 int engineeringSourceLimit(QStringView scheme);
 int engineeringPointFileLimit(QStringView scheme);

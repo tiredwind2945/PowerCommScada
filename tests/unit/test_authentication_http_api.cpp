@@ -500,6 +500,17 @@ public:
         return Result::success(2);
     }
 
+    persistence::DbResult<quint64> deletePoint(const project::DraftPointDeleteRequest &request, const std::function<bool()> &authorize) override
+    {
+        using Result=persistence::DbResult<quint64>;
+        if(!authorize())return Result::failure({persistence::DbErrorCode::PermissionDenied,{}, {},false});
+        if(request.pointId==u"referenced")return Result::failure({persistence::DbErrorCode::Conflict,QStringLiteral("点位仍被画面引用"),QStringLiteral("POINT_REFERENCED"),false});
+        if(request.pointId==u"unknown")return Result::failure({persistence::DbErrorCode::CommitResultUnknown,{}, {},false});
+        if(request.projectId!=u"project-1"||request.revisionId!=u"revision-new"||request.pointId!=u"point-new"||request.expectedRevisionRowVersion!=2||request.expectedPointRowVersion!=1)
+            return Result::failure({persistence::DbErrorCode::Conflict,{}, {},false});
+        return Result::success(3);
+    }
+
     persistence::DbResult<project::DraftChannelPage> listChannels(
         const project::DraftChannelListRequest &request) override
     {
@@ -602,6 +613,10 @@ public:
             && (request.searchText.isEmpty() || point.value()->pointId.contains(request.searchText, Qt::CaseInsensitive)
                 || point.value()->name.contains(request.searchText, Qt::CaseInsensitive)))
             page.points.append(*point.value());
+        if (request.pageNumber) {
+            page.pageNumber = 1;page.pageSize = request.limit;page.totalPages = 1;
+            page.totalCount = quint64(page.points.size());
+        }
         return Result::success(std::move(page));
     }
 
@@ -2299,8 +2314,18 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     updatePointBody.insert(QStringLiteral("expectedPointRowVersion"), QStringLiteral("1"));
     updatePoint.body = QJsonDocument(updatePointBody).toJson(QJsonDocument::Compact);
     QCOMPARE(waitFor(api.updateDraftPoint(updatePoint)).status, 403);
+    auto deletePoint=request(QStringLiteral("DELETE"),QStringLiteral("/api/v1/draft-points"));deletePoint.headers=save.headers;
+    QJsonObject pointDeleteBody{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","revision-new"},{"pointId","point-new"},{"expectedRevisionRowVersion","2"},{"expectedPointRowVersion","1"}};
+    deletePoint.body=QJsonDocument(pointDeleteBody).toJson(QJsonDocument::Compact);
+    QCOMPARE(waitFor(api.deleteDraftPoint(deletePoint)).status,403);
     binding.permissions.insert(QStringLiteral("point.edit"));
     backendState->authorization.bindings[0] = binding;
+    auto invalidDeletePoint=deletePoint;auto invalidDeleteBody=pointDeleteBody;invalidDeleteBody["extra"]=true;invalidDeletePoint.body=QJsonDocument(invalidDeleteBody).toJson(QJsonDocument::Compact);QCOMPARE(waitFor(api.deleteDraftPoint(invalidDeletePoint)).status,400);
+    auto noDeleteCsrf=deletePoint;noDeleteCsrf.headers.remove(QStringLiteral("x-csrf-token"));QCOMPARE(waitFor(api.deleteDraftPoint(noDeleteCsrf)).status,403);
+    invalidDeleteBody=pointDeleteBody;invalidDeleteBody["expectedPointRowVersion"]="0";invalidDeletePoint.body=QJsonDocument(invalidDeleteBody).toJson(QJsonDocument::Compact);QCOMPARE(waitFor(api.deleteDraftPoint(invalidDeletePoint)).status,400);
+    invalidDeleteBody=pointDeleteBody;invalidDeleteBody["pointId"]="referenced";invalidDeletePoint.body=QJsonDocument(invalidDeleteBody).toJson(QJsonDocument::Compact);auto referencedPoint=waitFor(api.deleteDraftPoint(invalidDeletePoint));QCOMPARE(referencedPoint.status,409);QCOMPARE(QJsonDocument::fromJson(referencedPoint.body).object()["code"],QJsonValue("DRAFT_POINT_REFERENCED"));
+    invalidDeleteBody["pointId"]="unknown";invalidDeletePoint.body=QJsonDocument(invalidDeleteBody).toJson(QJsonDocument::Compact);QCOMPARE(waitFor(api.deleteDraftPoint(invalidDeletePoint)).status,503);
+    const auto removedPoint=waitFor(api.deleteDraftPoint(deletePoint));QCOMPARE(removedPoint.status,200);const auto removedPointBody=QJsonDocument::fromJson(removedPoint.body).object();QCOMPARE(removedPointBody["pointId"],QJsonValue("point-new"));QCOMPARE(removedPointBody["revisionRowVersion"],QJsonValue("3"));QCOMPARE(removedPointBody["deleted"],QJsonValue(true));
     pointBody.insert(QStringLiteral("approved"), true);
     auto bypassPoint = createPoint;
     bypassPoint.body = QJsonDocument(pointBody).toJson(QJsonDocument::Compact);
@@ -2332,6 +2357,18 @@ void TestAuthenticationHttpApi::draftArtifactRequiresEditAndCurrentVersions()
     QCOMPARE(pointPageItems.at(0).toObject().value(QStringLiteral("pointId")), QJsonValue(QStringLiteral("point-new")));
     QVERIFY(!pointPageItems.at(0).toObject().contains(QStringLiteral("projectId")));
     QVERIFY(pointPageBody.value(QStringLiteral("nextAfterPointId")).isNull());
+    for (const auto &target : {QStringLiteral("1"), QStringLiteral("last"), QStringLiteral("999")}) {
+        auto numbered = listPoints;numbered.query += QStringLiteral("&page=") + target + QStringLiteral("&limit=20&expectedRevisionRowVersion=2");
+        const auto response = waitFor(api.draftPointList(numbered));QCOMPARE(response.status,200);
+        const auto body = QJsonDocument::fromJson(response.body).object();
+        QCOMPARE(body["totalCount"],QJsonValue(1));QCOMPARE(body["totalPages"],QJsonValue(1));QCOMPARE(body["pageNumber"],QJsonValue(1));QCOMPARE(body["pageSize"],QJsonValue(20));QVERIFY(body["afterPointId"].isNull());
+    }
+    auto staleNumbered = listPoints;staleNumbered.query += QStringLiteral("&page=last&expectedRevisionRowVersion=1");QCOMPARE(waitFor(api.draftPointList(staleNumbered)).status,409);
+    auto emptyNumbered = listPoints;emptyNumbered.query += QStringLiteral("&page=last&text=not-found");
+    const auto emptyPage = QJsonDocument::fromJson(waitFor(api.draftPointList(emptyNumbered)).body).object();QCOMPARE(emptyPage["totalCount"],QJsonValue(0));QCOMPARE(emptyPage["totalPages"],QJsonValue(1));
+    for (const auto &suffix : {QStringLiteral("&page=0"),QStringLiteral("&page=-1"),QStringLiteral("&page=01"),QStringLiteral("&page=2147483648"),QStringLiteral("&page=1&page=2"),QStringLiteral("&page=last&afterPointId=point-new"),QStringLiteral("&page=1&expectedRevisionRowVersion=0"),QStringLiteral("&expectedRevisionRowVersion=18446744073709551616")}) {
+        auto invalid = listPoints;invalid.query += suffix;QCOMPARE(waitFor(api.draftPointList(invalid)).status,400);
+    }
     auto filteredPoints = listPoints;
     filteredPoints.query += QStringLiteral("&channelId=channel-new&limit=1");
     QCOMPARE(QJsonDocument::fromJson(waitFor(api.draftPointList(filteredPoints)).body)

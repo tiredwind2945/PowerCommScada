@@ -93,6 +93,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
         if(!usedChannels.contains(channelId))continue;
         const auto typeId=m.value("typeId").toInt();LogicalPoint point;point.projectId=snapshot.project.projectId;point.revisionId=snapshot.revision.revisionId;point.pointId=pointId;point.name=slot->name;point.unit=m.value("unit").toString();
         point.type=(typeId==1||typeId==30)?LogicalPointType::SinglePoint:(typeId==3||typeId==31)?LogicalPointType::DoublePoint:(typeId==15||typeId==37)?LogicalPointType::Counter:LogicalPointType::Analog;
+        point.stateSemantics=engineeringStateDefault(point.name,point.type,input);
         const auto semantic=point.type==LogicalPointType::SinglePoint?equipment::PointSemantic::SinglePoint:point.type==LogicalPointType::DoublePoint?equipment::PointSemantic::DoublePoint:point.type==LogicalPointType::Counter?equipment::PointSemantic::Counter:equipment::PointSemantic::Analog;
         point.iec104Inputs.append({m.value("inputBindingId").toString(),channelId,quint32(m.value("ioa").toInt()),quint8(typeId),true});
         QString error;
@@ -101,7 +102,7 @@ bool completeAuxiliaryRuntime(const EngineeringSnapshot &snapshot,const QJsonObj
         }
         if(points.contains(pointId)) {
             if(!baselinePoints.contains(pointId)){issue("RUNTIME_POINT_OWNERSHIP_CONFLICT",QStringLiteral("逻辑点ID已被人工点使用，不能覆盖"));continue;}
-            const auto current=points[pointId];point.historyPolicy=current.historyPolicy;point.rowVersion=current.rowVersion;
+            const auto current=points[pointId];point.historyPolicy=current.historyPolicy;point.stateSemantics=current.stateSemantics;point.rowVersion=current.rowVersion;
             auto prior=baselinePoints.value(pointId).toObject(),currentJson=pointJson(current),candidate=pointJson(point);
             // History is managed separately; importing addresses never erases it.
             prior["historyPolicy"]=currentJson.value("historyPolicy");

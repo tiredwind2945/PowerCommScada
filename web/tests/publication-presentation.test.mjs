@@ -9,7 +9,10 @@ test('review and a rejected pending task stay in the publication step until expl
   assert.equal(rejected.visible,true);assert.equal(rejected.focused,true);assert.match(rejected.title,/结果/);
   assert.equal(publicationPresentation({phase:'pending'},{view:'acquisition',showOriginal:false}).visible,false);
   assert.equal(singlePageView('acquisition','forward'),'setup');
-  assert.equal(singlePageView('publication','auxiliary'),'setup');
+  for (const business of ['forward','auxiliary','central']) {
+    assert.equal(singlePageView('publication',business),'publication');
+    assert.equal(singlePageView('forwarding',business),'forwarding');
+  }
   for(const phase of ['submitting','publishing','waiting','unknown'])assert.equal(publicationPresentation({phase},{view:'setup'}).focused,true);
 });
 test('only unchanged generated setup with saved forwarding skips regeneration',()=>{

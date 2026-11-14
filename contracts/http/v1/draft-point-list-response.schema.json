@@ -4,31 +4,185 @@
   "title": "GET /api/v1/draft-points/list 成功响应",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "projectId", "revisionId", "revisionRowVersion", "points", "nextAfterPointId"],
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "revisionRowVersion",
+    "points",
+    "nextAfterPointId"
+  ],
   "properties": {
-    "schemaVersion": {"const": "1"},
-    "projectId": {"$ref": "#/$defs/id"},
-    "revisionId": {"$ref": "#/$defs/id"},
-    "revisionRowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"},
-    "points": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/point"}},
-    "nextAfterPointId": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+    "schemaVersion": {
+      "const": "1"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "points": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/point"
+      }
+    },
+    "nextAfterPointId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pageNumber": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "pageSize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "totalCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "totalPages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "afterPointId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
   },
   "$defs": {
-    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"},
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
     "point": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pointId", "type", "name", "unit", "iec104Inputs", "historyPolicy", "rowVersion"],
+      "required": [
+        "pointId",
+        "type",
+        "name",
+        "unit",
+        "iec104Inputs",
+        "historyPolicy",
+        "rowVersion"
+      ],
       "properties": {
-        "pointId": {"$ref": "#/$defs/id"},
-        "type": {"enum": ["single_point", "double_point", "analog", "counter", "enumeration", "text"]},
-        "name": {"type": "string", "minLength": 1, "maxLength": 200},
-        "unit": {"type": "string", "maxLength": 32},
-        "iec104Inputs": {"type": "array", "maxItems": 16, "items": {"$ref": "../../project/v1/iec104-input-binding.schema.json"}},
-        "historyPolicy": {"oneOf": [{"type": "null"}, {"$ref": "../../project/v1/history-record-policy.schema.json"}]},
-        "stateSemantics": {"oneOf": [{"type": "null"}, {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}]},
-        "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "enum": [
+            "single_point",
+            "double_point",
+            "analog",
+            "counter",
+            "enumeration",
+            "text"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "iec104Inputs": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "../../project/v1/iec104-input-binding.schema.json"
+          }
+        },
+        "historyPolicy": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../project/v1/history-record-policy.schema.json"
+            }
+          ]
+        },
+        "stateSemantics": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "../../project/v1/single-point-state-semantics.schema.json"
+            }
+          ]
+        },
+        "rowVersion": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
       }
     }
+  },
+  "dependentRequired": {
+    "pageNumber": [
+      "pageNumber",
+      "pageSize",
+      "totalCount",
+      "totalPages",
+      "afterPointId"
+    ],
+    "pageSize": [
+      "pageNumber",
+      "pageSize",
+      "totalCount",
+      "totalPages",
+      "afterPointId"
+    ],
+    "totalCount": [
+      "pageNumber",
+      "pageSize",
+      "totalCount",
+      "totalPages",
+      "afterPointId"
+    ],
+    "totalPages": [
+      "pageNumber",
+      "pageSize",
+      "totalCount",
+      "totalPages",
+      "afterPointId"
+    ],
+    "afterPointId": [
+      "pageNumber",
+      "pageSize",
+      "totalCount",
+      "totalPages",
+      "afterPointId"
+    ]
   }
 }

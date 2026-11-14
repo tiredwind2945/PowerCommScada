@@ -38,3 +38,17 @@ test('转发摘要显示目标地址与提交或发送时间，不显示接收',
   const result=channelTreeObservation({nodeId:'node',destination:target,runtime,now:1000});
   assert.equal(result.summary.address,'监听 127.0.0.1:2404');assert.equal(result.summary.recentLabel,'最近提交');assert.equal(result.summary.recentValue,'暂无记录');
 });
+
+test('总览统计按通道和新鲜度显示原始计数，区分接收、提交与本机发送',()=>{
+  const sample=structuredClone(runtime);sample.result.nodes[0].observation.runtimeStatistics[0].receivedPoints='9007199254740993';
+  const current=channelTreeObservation({nodeId:'node',channelId:'channel',runtime:sample,inputs,now:1000}).summary;
+  assert.equal(current.quantityValue,'9,007,199,254,740,993 点值');assert.equal(current.quantityLabel,'累计接收');assert.equal(current.commonAddress,1);assert.equal(current.failureValue,'—');
+  const stale=channelTreeObservation({nodeId:'node',channelId:'channel',runtime:sample,inputs,now:7000}).summary;
+  assert.equal(stale.quantityValue,'待核验');assert.equal(stale.recentValue,'待核验');
+  const destination={destinationId:'out',protocol:'udpSender',udpSender:{remoteAddress:'192.0.2.2',remotePort:9000}};
+  sample.result.nodes[0].observation.runtimeStatistics[1].udp={sentDatagrams:'1234',rejectedRequests:'2',lastSendTime:'2026-11-13T10:00:00Z'};
+  const output=channelTreeObservation({nodeId:'node',destination,runtime:sample,now:1000}).summary;
+  assert.equal(output.protocolLabel,'UDP');assert.equal(output.quantityLabel,'本机已发送');assert.equal(output.quantityValue,'1,234 个数据报');assert.equal(output.failureValue,'2 次');assert.equal(output.failureLabel,'拒绝');assert.equal(output.recentLabel,'最近发送');
+  const outputStale=channelTreeObservation({nodeId:'node',destination,runtime:sample,now:7000}).summary;
+  assert.equal(outputStale.quantityValue,'待核验');assert.equal(outputStale.failureValue,'待核验');
+});

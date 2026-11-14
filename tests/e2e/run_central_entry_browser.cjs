@@ -8,6 +8,8 @@ const {chromium} = require('playwright');
 const directory = path.resolve(process.argv[2] || path.join(__dirname, '../../web/dist'), 'scada');
 const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'web-build.json')));
 const assets = new Map(manifest.assets.map(asset => [asset.url, asset]));
+const captureDir = process.env.CENTRAL_UI_CAPTURE_DIR;
+if (captureDir) fs.mkdirSync(captureDir, {recursive:true});
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const filename = manifest.documentRoutes.includes(pathname) ? '/index.html' : pathname;
@@ -92,6 +94,7 @@ const server = http.createServer((req, res) => {
         await page.locator(`#ops-tab-${view}`).click();
         assert.equal(await page.locator(`#ops-tab-${view}`).getAttribute('aria-selected'), 'true');
         assert.equal(await page.locator('.pc-app-navigation [aria-selected="true"]').count(), 1);
+        if (captureDir && full) await page.screenshot({path:path.join(captureDir, `runtime-${view}-1440.png`),fullPage:true});
       }
       // Keyboard movement follows the visible central order.
       await page.locator('#ops-tab-realtime').focus();
@@ -101,7 +104,7 @@ const server = http.createServer((req, res) => {
       assert.equal(await page.locator(`#ops-tab-${expected.at(-1)}`).getAttribute('aria-selected'), 'true');
       await page.keyboard.press('Home');
       assert.equal(await page.locator('#ops-tab-realtime').getAttribute('aria-selected'), 'true');
-      assert.equal(await page.locator('.pc-navigation-group[aria-label="运行中心"]').count(), 1);
+      assert.equal(await page.locator('.pc-navigation-group[aria-label="运行监控"]').count(), 1);
       assert.equal(await page.locator('.pc-app-navigation a[href="/ops"]').count(), 0);
       if (full) {
         assert.equal(await page.locator('.pc-app-navigation').getByText('配置与维护', {exact:true}).count(), 0);
@@ -114,8 +117,10 @@ const server = http.createServer((req, res) => {
         await page.waitForURL(url=>url.pathname==='/diagnostics');
         assert.equal(await page.getByRole('link',{name:'日志与诊断'}).getAttribute('aria-current'), 'page');
         assert.equal(await page.getByRole('tab',{name:'点位诊断'}).isVisible(), true);
+        if (captureDir) await page.screenshot({path:path.join(captureDir, 'maintenance-point-1440.png'),fullPage:true});
         await page.getByRole('tab',{name:'操作与事件'}).click();
         assert.equal(await page.getByRole('tab',{name:'操作与事件'}).getAttribute('aria-selected'), 'true');
+        if (captureDir) await page.screenshot({path:path.join(captureDir, 'maintenance-audit-1440.png'),fullPage:true});
         await page.locator('#ops-tab-realtime').click();
         await page.waitForURL(url=>url.pathname==='/ops');
         await page.locator('#engineering-nav-users').click();
@@ -126,8 +131,28 @@ const server = http.createServer((req, res) => {
         await page.locator('#engineering-nav-screens').click();
         await page.waitForURL(url=>url.pathname==='/engineering');
         assert.equal(await page.locator('#engineering-nav-screens').getAttribute('aria-current'), 'page');
+        if (captureDir) {
+          for (const view of ['overview','setup','acquisition','forwarding','alarms','control','equipment','screens','publication','users']) {
+            const item = page.locator(`#engineering-nav-${view}`);
+            if (!await item.isVisible()) continue;
+            await item.click();
+            await page.screenshot({path:path.join(captureDir, `engineering-${view}-1440.png`),fullPage:true});
+          }
+        }
         await page.locator('#ops-tab-realtime').click();
         await page.waitForURL(url=>url.pathname==='/ops');
+      }
+      if (full) {
+        await page.setViewportSize({width:1920,height:1080});
+        for (const view of expected) {
+          await page.locator(`#ops-tab-${view}`).click();
+          const overflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+          assert.ok(overflow.width <= overflow.viewport, `${view} must fit 1920px viewport: ${JSON.stringify(overflow)}`);
+          if (captureDir && ['realtime','reports'].includes(view)) await page.screenshot({path:path.join(captureDir, `runtime-${view}-1920.png`),fullPage:true});
+        }
+        await page.setViewportSize({width:683,height:384});
+        const zoomReflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+        assert.ok(zoomReflow.width <= zoomReflow.viewport, `200% reflow width must fit: ${JSON.stringify(zoomReflow)}`);
       }
       await page.setViewportSize({width:390,height:844});
       await page.getByRole('button',{name:'打开导航'}).click();
@@ -144,6 +169,25 @@ const server = http.createServer((req, res) => {
         assert.equal(await page.getByRole('button',{name:'打开导航'}).getAttribute('aria-expanded'), 'false');
         const overflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth, viewport:window.innerWidth, elements:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>window.innerWidth+1 && !e.closest('#central-runtime-navigation, .engineering-navigation')).slice(-20).map(e=>`${e.tagName}.${e.className}:${Math.round(e.getBoundingClientRect().right)}`)}));
         assert.ok(overflow.width <= overflow.viewport, `${view} must fit 390px viewport: ${JSON.stringify(overflow)}`);
+        if (captureDir && full) await page.screenshot({path:path.join(captureDir, `runtime-${view}-390.png`),fullPage:true});
+      }
+      if (captureDir && full) {
+        for (const view of ['overview','setup','acquisition','forwarding','alarms','control','equipment','screens','publication','users']) {
+          await page.getByRole('button',{name:'打开导航'}).click();
+          const item = page.locator(`#engineering-nav-${view}`);
+          if (!await item.isVisible()) {await page.getByRole('button',{name:'关闭导航'}).click();continue;}
+          await item.click();
+          const overflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+          assert.ok(overflow.width <= overflow.viewport, `${view} must fit 390px viewport: ${JSON.stringify(overflow)}`);
+          await page.screenshot({path:path.join(captureDir, `engineering-${view}-390.png`),fullPage:true});
+        }
+        await page.getByRole('button',{name:'打开导航'}).click();
+        await page.getByRole('link',{name:'日志与诊断'}).click();
+        const maintenanceOverflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+        assert.ok(maintenanceOverflow.width <= maintenanceOverflow.viewport, `maintenance must fit 390px viewport: ${JSON.stringify(maintenanceOverflow)}`);
+        await page.screenshot({path:path.join(captureDir, 'maintenance-point-390.png'),fullPage:true});
+        await page.getByRole('tab',{name:'操作与事件'}).click();
+        await page.screenshot({path:path.join(captureDir, 'maintenance-audit-390.png'),fullPage:true});
       }
       assert.deepEqual(errors, []);
       await page.close();

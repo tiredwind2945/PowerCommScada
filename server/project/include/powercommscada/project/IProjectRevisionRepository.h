@@ -9,6 +9,8 @@
 
 #include <optional>
 #include <QList>
+#include <QHash>
+#include <QStringList>
 
 namespace powercommscada::project {
 
@@ -19,6 +21,11 @@ struct DraftRuntimeModelSource
     QVector<LogicalPoint> points;
     std::optional<ForwardingConfiguration> forwarding;
     std::optional<CalculationConfiguration> calculations;
+    // Present only for the numbered forwarding picker, from the same snapshot.
+    quint64 sourceTotalCount = 0;
+    int sourcePageNumber = 0, sourceTotalPages = 1;
+    QHash<QString, QString> sourceChannelNames;
+    QVector<int> sourceSelectionIndexes;
 };
 
 // SQL-filtered source picker page. `limit` includes one lookahead row, so the
@@ -30,6 +37,11 @@ struct DraftSourcePageRequest
 {
     QString afterPointId, search, nodeId;
     int limit = 101;
+    int pageNumber = 0, pageSize = 50;
+    bool lastPage = false, acquiredOnly = false, selectedOnly = false;
+    QString channelId, pointType;
+    QStringList selectedPointIds;
+    QVector<int> searchSelectionIndexes;
 };
 
 // Read-only discovery metadata; runtime model bytes and database handles are

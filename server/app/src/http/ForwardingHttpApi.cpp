@@ -29,6 +29,7 @@ struct Query {
     project::ForwardingConfiguration configuration;
     QString afterPointId, nodeId, search;
     int limit=64;
+    project::DraftSourcePageRequest sourcePage;
     QByteArray rcd;
 };
 bool version(const QJsonValue &value, quint64 *out) {
@@ -37,9 +38,39 @@ bool version(const QJsonValue &value, quint64 *out) {
     bool valid = false; *out = value.toString().toULongLong(&valid);
     return valid && *out < std::numeric_limits<quint64>::max();
 }
-std::optional<Query> parse(const transport::HttpRequest &request, bool save, bool published, bool operation, bool sources, bool inspect) {
+std::optional<Query> parse(const transport::HttpRequest &request, bool save, bool published, bool operation, bool sources, bool inspect, bool numbered) {
     Query query;
-    if (inspect) {
+    if (numbered) {
+        if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>8*1024*1024) return {};
+        QJsonParseError error;const auto doc=QJsonDocument::fromJson(request.body,&error);if(error.error!=QJsonParseError::NoError||!doc.isObject())return {};
+        const auto body=doc.object();
+        const QSet<QString> required{"schemaVersion","projectId","revisionId","expectedRevisionRowVersion","pageNumber","pageSize","nodeId","channelId","pointType","q","acquiredOnly"};
+        for(auto it=body.begin();it!=body.end();++it)if(!required.contains(it.key())&&it.key()!=u"selectedPointIds"&&it.key()!=u"searchSelectionIndexes")return {};
+        for(const auto &key:required)if(!body.contains(key))return {};
+        if(body.value("schemaVersion")!=QJsonValue(1)||!version(body.value("expectedRevisionRowVersion"),&query.expectedRevision)||!query.expectedRevision)return {};
+        query.projectId=body.value("projectId").toString();query.revisionId=body.value("revisionId").toString();
+        auto &page=query.sourcePage;
+        const auto pageValue=body.value("pageNumber");page.lastPage=pageValue==QJsonValue("last");
+        if(!page.lastPage&&(!pageValue.isDouble()||pageValue.toDouble()!=pageValue.toInt()||pageValue.toInt()<1))return {};
+        page.pageNumber=page.lastPage?1:pageValue.toInt();
+        const auto size=body.value("pageSize");if(!size.isDouble()||size.toDouble()!=size.toInt()||!QSet<int>{10,20,50,100}.contains(size.toInt()))return {};
+        page.pageSize=size.toInt();page.limit=page.pageSize;
+        for(const auto &key:{"nodeId","channelId","pointType","q"})if(!body.value(key).isString())return {};
+        page.nodeId=body.value("nodeId").toString();page.channelId=body.value("channelId").toString();page.pointType=body.value("pointType").toString();
+        if((!page.nodeId.isEmpty()&&!project::isForwardingIdentifier(page.nodeId))||(!page.channelId.isEmpty()&&!project::isForwardingIdentifier(page.channelId)))return {};
+        project::LogicalPointType pointType;if(!page.pointType.isEmpty()&&!project::parseLogicalPointType(page.pointType,&pointType))return {};
+        if(body.value("q").toString().size()>128||body.value("q").toString().contains(QRegularExpression("[\\x00-\\x1f\\x7f]")))return {};
+        page.search=body.value("q").toString().trimmed().toCaseFolded();
+        if(page.search.size()>128||page.search.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))||!body.value("acquiredOnly").isBool())return {};
+        page.acquiredOnly=body.value("acquiredOnly").toBool();page.selectedOnly=body.contains("selectedPointIds");
+        const auto ids=[&](const char *key,QStringList *out,bool unique){if(!body.contains(key))return true;if(!body.value(key).isArray()||body.value(key).toArray().size()>40000)return false;QSet<QString> seen;for(const auto &value:body.value(key).toArray()){if(!value.isString()||!project::isForwardingIdentifier(value.toString())||(unique&&seen.contains(value.toString())))return false;seen.insert(value.toString());out->append(value.toString());}return true;};
+        if(!ids("selectedPointIds",&page.selectedPointIds,false))return {};
+        if(body.contains("searchSelectionIndexes")){
+            if(!page.selectedOnly||!body.value("searchSelectionIndexes").isArray()||body.value("searchSelectionIndexes").toArray().size()>40000)return {};
+            QSet<int> seen;for(const auto &value:body.value("searchSelectionIndexes").toArray()){if(!value.isDouble()||value.toDouble()!=value.toInt()||value.toInt()<0||value.toInt()>=page.selectedPointIds.size()||seen.contains(value.toInt()))return {};seen.insert(value.toInt());page.searchSelectionIndexes.append(value.toInt());}
+        }
+        query.nodeId=page.nodeId;query.search=page.search;query.limit=page.pageSize;
+    } else if (inspect) {
         if (!request.query.isEmpty() || !contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>ForwardingHttpApi::MaximumBodyBytes) return {};
         QJsonParseError error;const auto doc=QJsonDocument::fromJson(request.body,&error);
         if(error.error!=QJsonParseError::NoError||!doc.isObject())return {};
@@ -223,22 +254,23 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::saveDraft(const transport::H
 QFuture<transport::HttpResponse> ForwardingHttpApi::operation(const transport::HttpRequest&r){return handle(r,Mode::Operation);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::sources(const transport::HttpRequest&r){return handle(r,Mode::Sources);}
 QFuture<transport::HttpResponse> ForwardingHttpApi::inspectRcd(const transport::HttpRequest&r){return handle(r,Mode::InspectRcd);}
+QFuture<transport::HttpResponse> ForwardingHttpApi::sourcePage(const transport::HttpRequest&r){return handle(r,Mode::SourcePage);}
 
 QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::HttpRequest &request, Mode mode) {
-    const bool save=mode==Mode::Save, runtime=mode==Mode::Runtime, published=mode==Mode::Published||runtime, operation=mode==Mode::Operation, sources=mode==Mode::Sources, inspect=mode==Mode::InspectRcd;
+    const bool save=mode==Mode::Save, runtime=mode==Mode::Runtime, published=mode==Mode::Published||runtime, operation=mode==Mode::Operation, numbered=mode==Mode::SourcePage, sources=mode==Mode::Sources||numbered, inspect=mode==Mode::InspectRcd;
     const auto context=responseContext(request);
-    if ((save||inspect) && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
+    if ((save||inspect||numbered) && !originAllowed(request,m_policy)) return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
     if(raw.state!=CookieState::Found || !canonicalToken(raw.value)){wipe(raw.value);auto r=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&r);return ready(r);}
-    if(save||inspect){auto supplied=request.headers.value("x-csrf-token").toLatin1();auto expected=csrfToken(raw.value);
+    if(save||inspect||numbered){auto supplied=request.headers.value("x-csrf-token").toLatin1();auto expected=csrfToken(raw.value);
         bool valid=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);
         if(!valid){wipe(raw.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
-    auto parsed=parse(request,save,published,operation,sources,inspect);
+    auto parsed=parse(request,save,published,operation,sources,inspect,numbered);
     if(!parsed){wipe(raw.value);return ready(publicError(context,400,"FORWARDING_INVALID",QStringLiteral("转发配置请求无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
-    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,runtime,operation,sources,inspect,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query=*parsed,save,published,runtime,operation,sources,inspect,numbered,token=std::move(token),deadline=QDeadlineTimer(20000)]()mutable{
         struct End {ForwardingHttpApi*self;QString&token;~End(){wipe(token);QMutexLocker lock(&self->m_mutex);--self->m_inFlight;}} guard{this,token};
         const auto execute=[&]()->transport::HttpResponse{
             {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
@@ -301,7 +333,9 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 return transport::HttpResponse::json(result);
             }
             if(sources){
-                auto loaded=backend->sources(query.revisionId,{query.afterPointId,query.search,query.nodeId,query.limit+1});if(!loaded)return storageError(context,loaded.error());
+                if(numbered&&query.expectedRevision!=revision.value()->rowVersion)return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("源点修订已变化"));
+                const auto sourceRequest=numbered?query.sourcePage:project::DraftSourcePageRequest{query.afterPointId,query.search,query.nodeId,query.limit+1};
+                auto loaded=backend->sources(query.revisionId,sourceRequest);if(!loaded)return storageError(context,loaded.error());
                 auto snapshot=loaded.takeValue();
                 if(snapshot.revision.projectId!=query.projectId||snapshot.revision.revisionId!=query.revisionId
                     ||snapshot.revision.rowVersion!=revision.value()->rowVersion||snapshot.revision.status!=project::ProjectRevisionStatus::Draft)
@@ -316,8 +350,9 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                 for(const auto &node:nodeIds)nodeRows.append(QJsonObject{{"nodeId",node}});
                 std::sort(snapshot.points.begin(),snapshot.points.end(),[](const auto &a,const auto &b){return a.pointId<b.pointId;});
                 QJsonArray rows;
+                int sourceRow=0;
                 for(const auto &point:snapshot.points){
-                    if(point.pointId<=query.afterPointId||(!query.search.isEmpty()&&!point.pointId.toCaseFolded().contains(query.search)&&!point.name.toCaseFolded().contains(query.search)))continue;
+                    if(!numbered&&(point.pointId<=query.afterPointId||(!query.search.isEmpty()&&!point.pointId.toCaseFolded().contains(query.search)&&!point.name.toCaseFolded().contains(query.search))))continue;
                     QJsonArray bindings;int enabled=0,usable=0;bool nodeMatches=query.nodeId.isEmpty();
                     for(const auto &input:point.iec104Inputs){const auto channel=channels.constFind(input.channelId);const auto node=channel==channels.cend()?QString{}:channel->nodeId;
                         nodeMatches=nodeMatches||node==query.nodeId;
@@ -333,7 +368,13 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                     if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty()){
                         const auto &d=calculations[point.pointId];row["sourceKind"]="calculated";row["valueType"]=d.valueType==rules::CalculationValueType::Boolean?"boolean":d.valueType==rules::CalculationValueType::Int64?"int64":"float64";row["sourceStatus"]="active";
                     }
-                    rows.append(row);
+                    if(numbered&&query.sourcePage.selectedOnly){
+                        if(sourceRow>=snapshot.sourceSelectionIndexes.size())return unavailableResponse(context,false);
+                        const int index=snapshot.sourceSelectionIndexes[sourceRow];
+                        if(index<0||index>=query.sourcePage.selectedPointIds.size()||query.sourcePage.selectedPointIds[index]!=point.pointId)return unavailableResponse(context,false);
+                        row.insert("selectionIndex",index);
+                    }
+                    ++sourceRow;rows.append(row);
                     if(rows.size()>query.limit)break;
                 }
                 QString after;if(rows.size()>query.limit){rows.removeLast();after=rows.last().toObject().value("pointId").toString();}
@@ -345,8 +386,14 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                     return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("源点修订已变化"));
                 authorization=current();if(!sessionValid(authorization))return authError(authorization);
                 if(!allows(authorization,query,false,false,false)||deadline.hasExpired())return denied(context);
-                return transport::HttpResponse::json({{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
-                    {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"nodes",nodeRows},{"points",rows},{"nextAfterPointId",after}});
+                QJsonObject result{{"schemaVersion",1},{"projectId",query.projectId},{"revisionId",query.revisionId},
+                    {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"nodes",nodeRows},{"points",rows},{"nextAfterPointId",after}};
+                if(numbered){
+                    if(snapshot.sourcePageNumber<1||snapshot.sourceTotalPages<1||snapshot.sourcePageNumber>snapshot.sourceTotalPages||snapshot.sourceTotalCount>200000||snapshot.sourceTotalPages!=qMax(1,int((snapshot.sourceTotalCount+query.limit-1)/query.limit))||rows.size()!=qMin<quint64>(query.limit,snapshot.sourceTotalCount-quint64(snapshot.sourcePageNumber-1)*query.limit))return unavailableResponse(context,false);
+                    QJsonArray channelRows;for(const auto &channel:snapshot.channels)if(channel.role!=project::ChannelRole::Forward&&channel.protocolId==u"iec104"&&channel.iec104Client&&(query.nodeId.isEmpty()||channel.nodeId==query.nodeId))channelRows.append(QJsonObject{{"channelId",channel.channelId},{"nodeId",channel.nodeId},{"name",snapshot.sourceChannelNames.value(channel.channelId,channel.channelId)}});
+                    result.insert("channels",channelRows);result.insert("totalCount",double(snapshot.sourceTotalCount));result.insert("pageNumber",snapshot.sourcePageNumber);result.insert("pageSize",query.limit);result.insert("totalPages",snapshot.sourceTotalPages);
+                }
+                return transport::HttpResponse::json(result);
             }
             auto found=backend->find(query.projectId,query.revisionId);if(!found)return storageError(context,found.error());
             project::ForwardingConfiguration configuration;configuration.projectId=query.projectId;quint64 row=0;

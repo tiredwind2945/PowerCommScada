@@ -27,6 +27,7 @@ export function ScadaAcquisition({context}) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending, context.onPendingChange]);
   useEffect(() => () => context.onPendingChange?.(false), [context.onPendingChange]);
+  if (context.visible===false&&!pending) return null;
   if (context.point.business==='central') return context.historyVisible && context.point.revisionId
     ? <section aria-label="采集点配置"><nav className="eg-toolbar" aria-label="采集点配置类型">
         <button type="button" className="eg-button" aria-pressed={centralTab==='history'} disabled={pending||context.inlineLocked} onClick={()=>setCentralTab('history')}>历史记录</button>

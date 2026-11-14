@@ -82,3 +82,29 @@ test('large PDF uses bounded idempotent chunks and returns an ephemeral referenc
  const file={name:'plan.pdf',size:bytes.length,arrayBuffer:async()=>bytes};const result=await readSetupFile(file,true,{fileId:'pdf-1',uploadPdf:client.uploadPdf});
  assert.equal(result.fileId,'pdf-1');assert.ok(result.uploadId);assert.equal(result.contentBase64,undefined);assert.equal(requests.length,3);assert.deepEqual(requests[0],requests[1]);assert.ok(requests.every(r=>Buffer.from(r.contentBase64,'base64').length<=1024*1024));
 });
+
+const previewFields={revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',page:1,limit:50,channelId:'',category:'',text:'',expectedPreviewSha256:''};
+function previewResponse(){return {schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',previewSha256:'a'.repeat(64),pageNumber:1,pageSize:50,totalCount:1,totalPages:1,filter:{channelId:'',category:'',text:''},rows:[{point:{schemaVersion:'1',projectId:'p',revisionId:'r',pointId:'point-1',name:'开关故障',type:'single_point',unit:'',rowVersion:'1',historyPolicy:null,stateSemantics:null,iec104Inputs:[{bindingId:'b',channelId:'c',ioa:1,typeId:1,enabled:true}]},candidate:{pointId:'point-1',plannedPoint:{name:'开关故障',type:'single_point',iec104Inputs:[{bindingId:'b',channelId:'c',ioa:1,typeId:1,enabled:true}]},stateDefaultCandidate:{origin:'default',category:'fault',ruleVersion:'rule-1',falseText:'正常',trueText:'故障',evidence:['故障']}}}]};}
+test('state preview reads one bounded page with scope, CSRF and exact draft versions, without a write operation',async()=>{
+ let call;const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async(url,options)=>{call={url,options};return reply(previewResponse());}});
+ const page=await client.stateDefaultsPage(previewFields);assert.equal(page.rows[0].point.id,'point-1');assert.match(call.url,/engineering\/state-defaults\/page/);
+ assert.equal(call.options.headers['X-CSRF-Token'],'csrf');assert.deepEqual(JSON.parse(call.options.body),{schemaVersion:'1',projectId:'p',...previewFields});
+ assert.equal(JSON.parse(call.options.body).operationId,undefined);
+});
+test('state preview rejects altered scope, digest, totals, ordering, point identity and candidate evidence',async()=>{
+ const invalid=[b=>b.revisionRowVersion='3',b=>b.setupRowVersion='2',b=>b.projectId='other',b=>b.filter.text='other',b=>b.totalCount=2,b=>b.totalPages=2,b=>b.pageNumber=2,b=>b.pageSize=100,b=>b.previewSha256='invalid',b=>b.rows[0].point.revisionId='other',b=>b.rows[0].point.stateSemantics={schemaVersion:1,falseText:'人工0',trueText:'人工1'},b=>b.rows[0].candidate.plannedPoint.iec104Inputs[0].enabled=false,b=>b.rows[0].candidate.stateDefaultCandidate.evidence=['x'.repeat(129)],b=>b.rows[0].candidate.stateDefaultCandidate.origin='manual',b=>{b.totalCount=2;b.rows.push(structuredClone(b.rows[0]));}];
+ for(const mutate of invalid){const body=previewResponse();mutate(body);const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>reply(body)});await assert.rejects(client.stateDefaultsPage(previewFields),e=>e.status===502);}
+});
+test('state preview supports 10000 candidates, last page and empty filtered results without reading other pages',async()=>{
+ let calls=0;let body={...previewResponse(),pageNumber:200,totalCount:10000,totalPages:200};body.rows=Array.from({length:50},(_,i)=>{const row=structuredClone(body.rows[0]);row.point.pointId=row.candidate.pointId='point-'+String(9950+i).padStart(5,'0');return row;});
+ const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>{calls++;return reply(body);}});
+ assert.equal((await client.stateDefaultsPage({...previewFields,page:'last',expectedPreviewSha256:'a'.repeat(64)})).rows.length,50);assert.equal(calls,1);
+ body={...body,totalCount:0,totalPages:1,pageNumber:1,rows:[],filter:{channelId:'c',category:'alarm',text:'none'}};
+ assert.equal((await client.stateDefaultsPage({...previewFields,channelId:'c',category:'alarm',text:' none '})).totalCount,0);assert.equal(calls,2);
+ body={...body,previewSha256:'b'.repeat(64)};await assert.rejects(client.stateDefaultsPage({...previewFields,channelId:'c',category:'alarm',text:'none',expectedPreviewSha256:'a'.repeat(64)}),e=>e.status===502);
+});
+test('state preview refuses invalid paging before sending and discards stale session replies',async()=>{
+ const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:()=>assert.fail('must not send')});
+ for(const patch of [{page:2},{page:'last'},{limit:101},{page:0},{expectedRevisionRowVersion:'0'},{category:'invalid'},{text:'\u0000'},{channelId:'bad id'}])await assert.rejects(client.stateDefaultsPage({...previewFields,...patch}),e=>e.status===400);
+ const stale=createSetupClient({projectId:'p',csrfToken:'csrf',isCurrent:()=>false,fetchImpl:async()=>reply(previewResponse())});await assert.rejects(stale.stateDefaultsPage(previewFields),/切换/);
+});

@@ -369,3 +369,14 @@ test('a recorded connection loss is shown as an event rather than a successful c
   assert.deepEqual(auditOutcome({action:'forward.connection.observed', outcome:'success', context:{reasonCode:'transport_disconnected'}}), {label:'连接断开',tone:'warning'});
   assert.deepEqual(auditOutcome({action:'iam.user.update', outcome:'failed'}), {label:'失败',tone:'failed'});
 });
+
+
+test('account operation navigation exposes exactly the current mode', () => {
+  const actions = ['viewAccess', 'listSessions', 'resetPassword', 'removeProjectMember'];
+  for (const [initialMode, label] of [['overview', '账号概况'], ['access', '有效权限预览'], ['sessions', '登录会话'], ['reset', '重置临时口令'], ['remove', '移出本工程']]) {
+    const markup = render(UserOperations, {user: user(), actorId: 'admin-1', actions, initialMode});
+    const navigation = markup.match(/<nav[^>]+aria-label="账号管理操作"[\s\S]*?<\/nav>/)[0];
+    assert.equal((navigation.match(/aria-current="page"/g) || []).length, 1);
+    assert.match(navigation, new RegExp('aria-current="page"[^>]*>' + label + '<'));
+  }
+});

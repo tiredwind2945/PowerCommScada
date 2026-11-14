@@ -11,6 +11,8 @@ import '../features/common/workspace-ui.css';
 import './management-theme.css';
 import './central-theme.css';
 import './central-navigation.css';
+import './central-unified.css';
+import '../shared/ui/controls.css';
 
 
 function EntryMark() {
@@ -180,6 +182,11 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [workspaceNavigationLocked,setWorkspaceNavigationLock]=useState(false);
   const [centralMenuOpen,setCentralMenuOpen]=useState(false);
   const centralMenuToggle = useRef(null);
+  useEffect(() => {
+    if (!centralMenuOpen) return;
+    const controls = browser.document?.getElementById('workspace-navigation')?.querySelectorAll('a[href],button:not(:disabled)');
+    [...(controls || [])].find(control => control.getClientRects().length)?.focus();
+  }, [centralMenuOpen, browser]);
   const revalidator = useRef(null);
   const guards = useRef(new Set()), router = useRef(null);
   const canNavigate = useCallback((to, retry) => [...guards.current].every(guard => guard(to, retry) !== false), []);
@@ -369,7 +376,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const rawNavigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath})) || [];
   const maintenanceEntries = rawNavigation.filter(item => ['/engineering','/diagnostics'].includes(item.path));
   const maintenanceEntry = maintenanceEntries.find(item => item.path === '/engineering') || maintenanceEntries[0];
-  const centralNavigation = selectedBusiness === 'central';
+  const centralNavigation = ['forward','auxiliary','central'].includes(selectedBusiness);
   const diagnosticsEntry = maintenanceEntries.find(item => item.path === '/diagnostics');
   const navigation = centralNavigation
     ? rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(diagnosticsEntry && ['pointDiagnostics','identity'].some(module => workspaceContext?.modules.includes(module)) ? [
@@ -403,7 +410,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation id="workspace-navigation" items={navigation || []} modules={workspaceContext.modules} path={centralNavigation ? path : inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness} mobileOpen={centralMenuOpen} onMobileNavigate={closeCentralMenu} centralCanOpenUsers={maintenanceEntries.some(item=>item.path==='/engineering') && workspaceContext.modules.includes('configuration') && workspaceContext.modules.includes('identity')}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

@@ -24,7 +24,7 @@ export function Field({label, children, hint, error, className = ''}) {
   return <label className={`eg-field ${className}`}><span>{label}</span>{children}{hint && <small>{hint}</small>}{error && <small className="eg-inline-error">{error}</small>}</label>;
 }
 export function EmptyState({title, children}) {return <div className="eg-empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>;}
-export function Dialog({title, onClose, children, footer, wide = false, busy = false}) {
+export function Dialog({title, onClose, children, footer, wide = false, busy = false, drawer = false}) {
   const ref = useRef(null);
   const titleId = useId();
   useEffect(() => {
@@ -33,7 +33,7 @@ export function Dialog({title, onClose, children, footer, wide = false, busy = f
     dialog.querySelector('input:not([readonly]):not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])')?.focus();
     return () => {if (dialog.open) dialog.close();};
   }, []);
-  return <dialog ref={ref} className={`eg-dialog ${wide ? 'eg-dialog-wide' : ''}`} aria-labelledby={titleId} onCancel={event => {event.preventDefault(); if (!busy) onClose();}}>
+  return <dialog ref={ref} className={`eg-dialog ${wide ? 'eg-dialog-wide' : ''} ${drawer ? 'eg-dialog-drawer' : ''}`} aria-labelledby={titleId} onCancel={event => {event.preventDefault(); if (!busy) onClose();}}>
     <div className="eg-dialog-header"><h2 id={titleId}>{title}</h2><button className="eg-icon-button" type="button" aria-label="关闭" disabled={busy} onClick={onClose}><Icon name="close"/></button></div>
     <div className="eg-dialog-body">{children}</div>{footer && <div className="eg-dialog-footer">{footer}</div>}
   </dialog>;

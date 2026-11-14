@@ -55,15 +55,15 @@ EngineeringSnapshot generated() {
     s.screens=plan.projection.screens;auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input.insert("generated",plan.projection.generated);s.setup.setupJson=encoded(input);return s;
 }
 bool has(const EngineeringPlan &p,const QString &code){for(const auto &v:p.report.value("issues").toArray())if(v.toObject().value("code")==code)return true;return false;}
-EngineeringSnapshot runtimeDraft(){
+EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n").toUtf8(),int typeId=36){
     auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
     input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed-1"},{"stationName","Test site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
-    auto source=input["sources"].toArray()[0].toObject();source["remoteAddress"]="127.0.0.1";source["files"]=QJsonArray{upload(QStringLiteral("RTU,名称\n0,温湿度1#温度\n1,温湿度1#湿度\n").toUtf8())};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
+    auto source=input["sources"].toArray()[0].toObject();source["remoteAddress"]="127.0.0.1";source["files"]=QJsonArray{upload(table)};input["sources"]=QJsonArray{source};s.setup.setupJson=encoded(input);
     const auto structure=planAuxiliaryStructure(s,{});input["generated"]=structure.projection.generated;
     s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(structure.projection.directory)};
     QJsonArray mappings;int n=0;
     for(const auto &v:structure.report["auxiliaryAnalysis"].toObject()["records"].toArray()){const auto r=v.toObject();if(r["disposition"]!="input_slot")continue;++n;
-        mappings.append(QJsonObject{{"equipmentId",r["equipmentId"]},{"slotId",r["slotId"]},{"pointId",QString("p-%1").arg(n)},{"inputBindingId",QString("i-%1").arg(n)},{"equipmentBindingId",QString("b-%1").arg(n)},{"channelId",r["channelId"]},{"fileId",r["fileId"]},{"sourceKey",r["recordId"]},{"sourceSheet",r["sheet"]},{"sourceRow",r["row"]},{"ioa",10000+n},{"typeId",36},{"unit",""}});}
+        mappings.append(QJsonObject{{"equipmentId",r["equipmentId"]},{"slotId",r["slotId"]},{"pointId",QString("p-%1").arg(n)},{"inputBindingId",QString("i-%1").arg(n)},{"equipmentBindingId",QString("b-%1").arg(n)},{"channelId",r["channelId"]},{"fileId",r["fileId"]},{"sourceKey",r["recordId"]},{"sourceSheet",r["sheet"]},{"sourceRow",r["row"]},{"ioa",10000+n},{"typeId",typeId},{"unit",""}});}
     auto a=input["auxiliaryDraft"].toObject();a["runtime"]=QJsonObject{{"schemaVersion",1},{"purpose","simulation"},{"confirmed",true},{"mappings",mappings}};input["auxiliaryDraft"]=a;s.setup.setupJson=encoded(input);return s;
 }
 }
@@ -1141,6 +1141,18 @@ private slots:
         QVERIFY(has(planAuxiliaryStructure(manuallyEdited,{document},{},true),"PDF_OUTLINE_INVALID"));
         s.screens=compacted.projection.screens;input["generated"]=compacted.projection.generated;s.setup.setupJson=encoded(input);
         const auto compactRepeated=planAuxiliaryStructure(s,{document},{},true);QVERIFY(compactRepeated.ready);QCOMPARE(compactRepeated.projection.screens[0].sceneJson,s.screens[0].sceneJson);
+    }
+    void auxiliaryRuntimeSharesDefaultsAndPreservesManualOrClearedStates(){
+        auto s=runtimeDraft(QStringLiteral("RTU,名称\n0,消防1#故障\n1,消防1#告警\n").toUtf8(),30);
+        auto plan=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QCOMPARE(plan.projection.points.size(),2);
+        for(const auto &p:plan.projection.points){QVERIFY(p.stateSemantics);QCOMPARE(p.stateSemantics->origin,QString("default"));QVERIFY(p.name.endsWith(p.stateSemantics->trueText));}
+        QCOMPARE(plan.report["candidates"].toArray().size(),2);
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);s.channels=plan.projection.channels;s.points=plan.projection.points;s.directory.directoryJson=equipment::encodeEquipmentDirectory(plan.projection.directory);
+        s.points[0].stateSemantics=SinglePointStateSemantics{QStringLiteral("人工0"),QStringLiteral("人工1")};s.points[1].stateSemantics.reset();
+        plan=planAuxiliaryStructure(s,{}, {"node-1"});QVERIFY(plan.ready);QCOMPARE(plan.projection.points[0].stateSemantics->trueText,QStringLiteral("人工1"));QVERIFY(!plan.projection.points[1].stateSemantics);
+        const auto rows=plan.report["candidates"].toArray();QCOMPARE(rows.size(),2);QCOMPARE(rows[1].toObject()["plannedPoint"].toObject()["iec104Inputs"].toArray()[0].toObject()["typeId"],30);
+        input["stateDefaults"]=QJsonObject{{"schemaVersion",1},{"rules",QJsonArray{QJsonObject{{"category","fault"},{"enabled",false},{"falseText",QStringLiteral("正常")},{"trueText",QStringLiteral("故障")}}}}};
+        QVERIFY(!engineeringStateDefault(QStringLiteral("故障"),LogicalPointType::SinglePoint,input));QVERIFY(!engineeringStateDefault(QStringLiteral("未故障"),LogicalPointType::SinglePoint,input));QVERIFY(!engineeringStateDefault(QStringLiteral("故障"),LogicalPointType::Analog,input));
     }
     void auxiliaryRuntimeBindsExplicitAddressesWithoutChangingStructure(){
         auto s=runtimeDraft();QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));

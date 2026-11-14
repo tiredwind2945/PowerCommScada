@@ -1,3 +1,4 @@
+@import '../../shared/ui/controls.css';
 /* Shared SCADA drawing workspace. Tokens follow the engineering application. */
 .sc-app {
   --sc-ink: #142238;
@@ -65,9 +66,7 @@
 .sc-palette, .sc-properties { min-width: 0; min-height: 0; background: #fff; display: flex; flex-direction: column; overflow: hidden; }
 .sc-palette { border-right: 1px solid var(--sc-border); }
 .sc-properties { border-left: 1px solid var(--sc-border); }
-.sc-panel-tabs { display: flex; padding: 9px 10px 0; gap: 14px; flex: 0 0 auto; border-bottom: 1px solid var(--sc-border); min-height: 43px; }
-.sc-panel-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 2px 9px; font-weight: 550; color: var(--sc-muted); background: transparent; gap: 5px; }
-.sc-panel-tabs button[aria-selected='true'], .sc-panel-tabs button[aria-pressed='true'] { color: var(--sc-blue); border-bottom-color: var(--sc-blue); background: transparent; }
+.sc-panel-tabs { flex:0 0 auto; margin:8px; max-width:calc(100% - 16px); }
 .sc-palette > :not(.sc-symbol-grid):not(.sc-object-list) { flex-shrink: 0; }
 .sc-symbol-grid { flex: 1; min-height: 60px; }
 .sc-palette > :not(.sc-panel-tabs), .sc-properties > :not(.sc-panel-tabs) { min-height: 0; }
@@ -618,7 +617,6 @@ body:has(.sc-editor-focus) > footer { display: none; }
 .sc-new-editor .sc-dialog-footer > span { color: #52647e; font-size: 11px; }
 @media (max-width: 900px) {
   .sc-editor .sc-panel-tabs { gap: 6px; padding-left: 7px; }
-  .sc-editor .sc-panel-tabs button { font-size: 11px; }
   .sc-new-content { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .sc-new-editor .sc-pack-preview { position: static; }
 }

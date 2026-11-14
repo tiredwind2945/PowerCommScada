@@ -288,15 +288,15 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   }
    if(centralSelected){
      await page.goto(origin+'/ops');await page.locator('#ops-tab-history').click();const directoryView=page.getByRole('region',{name:'历史数据浏览',exact:true});await directoryView.waitFor({timeout:30000});
-     await until(async()=>await directoryView.getByRole('button',{name:'下一页点位',exact:true}).isEnabled(),'history first bounded page',60000);
-     await directoryView.getByRole('button',{name:'下一页点位',exact:true}).click();await until(async()=>await directoryView.getByRole('button',{name:'上一页点位',exact:true}).isEnabled(),'history second bounded page',60000);
+     await until(async()=>await directoryView.getByRole('button',{name:'下一页',exact:true}).isEnabled(),'history first bounded page',60000);
+     await directoryView.getByRole('button',{name:'下一页',exact:true}).click();await until(async()=>await directoryView.getByRole('button',{name:'上一页',exact:true}).isEnabled(),'history second bounded page',60000);
      evidence.historyDirectoryPaging=true;save();
    }
    if(forward80){
      await page.goto(origin+'/ops');await page.getByRole('region',{name:'实时数据浏览',exact:true}).waitFor({timeout:30000});
-     await page.getByRole('button',{name:'下一页点位',exact:true}).click({timeout:30000});
-     await until(async()=>await page.getByRole('button',{name:'上一页点位',exact:true}).isEnabled(),'second bounded page');
-     await page.getByRole('button',{name:'上一页点位',exact:true}).click();
+     await page.getByRole('button',{name:'下一页',exact:true}).click({timeout:30000});
+     await until(async()=>await page.getByRole('button',{name:'上一页',exact:true}).isEnabled(),'second bounded page');
+     await page.getByRole('button',{name:'上一页',exact:true}).click();
      await page.getByLabel('跨通道搜索点名',{exact:true}).fill('point-059999');await page.getByRole('button',{name:'搜索',exact:true}).click();
      await until(async()=>await page.locator('.pc-data-value[data-current=true]').count()===1,'forward tail realtime value',30000);
      evidence.runtimeText=await page.locator('.pc-data-app').innerText();assert.ok(evidence.runtimeText.includes('92'));evidence.boundedPaging=true;

@@ -53,8 +53,10 @@ export async function readAllSelectedSources(client, {revisionRowVersion, nodeId
   let cursor = '';
   const points = [];
   do {
+    if(signal?.aborted)throw new DOMException('已取消读取','AbortError');
     const page = await client.sources({afterPointId: cursor, nodeId, limit: 128}, signal);
-    if (page.revisionRowVersion !== revisionRowVersion) throw Error('采集草稿已变化，请重新读取后选点。');
+    if (page.revisionRowVersion !== revisionRowVersion) throw Object.assign(Error('采集草稿已变化，请重新读取后选点。'),{status:409});
+    if(page.nextAfterPointId&&(!page.points.length||page.nextAfterPointId<=cursor))throw Error('采集点分页游标未向前推进，请重新读取。');
     points.push(...page.points);
     if (points.length > 40000) throw Error('采集点超过单个转发目标 40000 点上限。');
     cursor = page.nextAfterPointId;

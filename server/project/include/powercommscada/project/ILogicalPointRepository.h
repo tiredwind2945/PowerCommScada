@@ -8,6 +8,15 @@
 
 namespace powercommscada::project {
 
+struct LogicalPointPage
+{
+    QList<LogicalPoint> points;
+    quint64 totalCount = 0;
+    int pageNumber = 1;
+    int totalPages = 1;
+    QString afterPointId;
+};
+
 class ILogicalPointRepository
 {
 public:

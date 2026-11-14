@@ -50,13 +50,14 @@ public:
     QFuture<transport::HttpResponse> saveDraft(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> sources(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> sourcePage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> inspectRcd(const transport::HttpRequest &);
     void resume();
     void stop();
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 private:
-    enum class Mode { Draft, Published, Runtime, Save, Operation, Sources, InspectRcd };
+    enum class Mode { Draft, Published, Runtime, Save, Operation, Sources, SourcePage, InspectRcd };
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Mode);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;

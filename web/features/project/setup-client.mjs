@@ -1,3 +1,4 @@
+import {stateDefaultsPageView,stateCategories} from './state-defaults-model.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {createCadWorkerClient} from '../screens/cad-worker-client.mjs';
 import {unknownWriteStatus} from './pending-write.mjs';
@@ -40,6 +41,17 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
   }
   return {
     read: async revisionId => {const r=await get('setup',{revisionId});if(r.revisionId!==revisionId || !version(r.revisionRowVersion)||!version(r.setupRowVersion)||!Array.isArray(r.nodeIds)||!r.nodeIds.every(id))throw new ScadaApiError(502,'工程版本或节点目录无法核验。');return r;},
+    stateDefaultsPage: async (fields,signal) => {
+      if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
+      const query={...fields,projectId,channelId:fields.channelId||'',category:fields.category||'',text:(fields.text||'').trim(),expectedPreviewSha256:fields.expectedPreviewSha256||''};
+      if(!id(query.revisionId)||!version(query.expectedRevisionRowVersion)||query.expectedRevisionRowVersion==='0'||!version(query.expectedSetupRowVersion)||query.expectedSetupRowVersion==='0'
+        ||query.page!=='last'&&(!Number.isInteger(query.page)||query.page<1||query.page>2147483647)
+        ||!Number.isInteger(query.limit)||query.limit<1||query.limit>100||query.channelId&&!id(query.channelId)
+        ||query.category&&!stateCategories.includes(query.category)||query.text.length>128||/[\x00-\x1f]/.test(query.text)
+        ||query.expectedPreviewSha256&&!/^[a-f0-9]{64}$/.test(query.expectedPreviewSha256)||query.page!==1&&!query.expectedPreviewSha256)throw new ScadaApiError(400,'预览分页参数无效，请重新预览。');
+      const body=check(await request('/api/v1/engineering/state-defaults/page?'+new URLSearchParams({projectId}),{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',...query})}));
+      const result=stateDefaultsPageView(body,query);if(!result)throw new ScadaApiError(502,'预览分页、范围或版本无法核验，请重新预览。');return result;
+    },
     operation: operationId=>get('operation',{operationId}),
     uploadPdf: async ({fileId,sha256,bytes})=>{
       const uploadId='upload-'+crypto.randomUUID();

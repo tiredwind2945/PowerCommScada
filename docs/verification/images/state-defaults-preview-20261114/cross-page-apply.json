@@ -1,0 +1,9 @@
+{
+  "configured": 2,
+  "revision": 3,
+  "writes": 2,
+  "expectedRevisionVersions": [
+    "1",
+    "2"
+  ]
+}

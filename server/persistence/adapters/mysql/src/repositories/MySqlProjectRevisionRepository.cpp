@@ -9,6 +9,7 @@
 
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Project.h"
+#include "powercommscada/project/EngineeringSetup.h"
 
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include <QSqlDatabase>
@@ -701,10 +702,19 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
     if (revisionId.isEmpty() || revisionId.size() > 64
         || (page && (page->afterPointId.size()>64 || page->search.size()>128
             || page->nodeId.size()>64 || page->limit<1
-            || page->limit>project::MaximumDraftSourcePageRows)))
+            || page->limit>project::MaximumDraftSourcePageRows || page->pageNumber<0
+            || (page->pageNumber>0 && (page->pageSize<1 || page->pageSize>100))
+            || page->channelId.size()>64 || page->pointType.size()>32
+            || page->selectedPointIds.size()>40000 || page->searchSelectionIndexes.size()>40000)))
         return Result::failure(simpleError(DbErrorCode::InvalidData,
             QStringLiteral("草稿修订查询参数无效"),
             QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
+    if(page){
+        bool invalid=page->selectedOnly&&page->pageNumber<1;
+        for(const auto &id:page->selectedPointIds)invalid|=!project::isForwardingIdentifier(id);
+        QSet<int> indexes;for(int index:page->searchSelectionIndexes){invalid|=!page->selectedOnly||index<0||index>=page->selectedPointIds.size()||indexes.contains(index);indexes.insert(index);}
+        if(invalid)return Result::failure(simpleError(DbErrorCode::InvalidData,QStringLiteral("已选映射范围无效"),QStringLiteral("SOURCE_SELECTION_INVALID")));
+    }
     QSqlQuery isolation(m_impl->database);
     if (!isolation.exec(QStringLiteral(
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")))
@@ -799,35 +809,51 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         }
     }
     {
-        // A null QString binds as SQL NULL in QMYSQL: point_id > NULL would
-        // silently return an empty first page. The initial cursor is empty text.
-        QString afterPoint = page && !page->afterPointId.isEmpty() ? page->afterPointId : QStringLiteral("");
-        for (;;) {
-            qsizetype pageCount = 0;
-            QSqlQuery points(m_impl->database);
-            QString pointSql = QStringLiteral(
-                "SELECT point_id, point_type, point_name, unit, row_version, "
-                "created_at, updated_at, CASE WHEN OCTET_LENGTH(iec104_inputs)<=16384 THEN iec104_inputs END, "
-                "CASE WHEN OCTET_LENGTH(history_policy)<=1024 THEN history_policy END, "
-                "CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END, "
-                "OCTET_LENGTH(state_semantics), OCTET_LENGTH(iec104_inputs), OCTET_LENGTH(history_policy) FROM logical_points "
-                "WHERE revision_id=? AND point_id>?");
-            if (page && !page->search.isEmpty())
-                pointSql += QStringLiteral(" AND (LOWER(CONVERT(point_id USING utf8mb4)) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin OR LOWER(point_name) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
-            if (page && !page->nodeId.isEmpty())
-                pointSql += QStringLiteral(" AND (EXISTS(SELECT 1 FROM project_channels c WHERE c.revision_id=logical_points.revision_id AND c.node_id=? AND JSON_CONTAINS(logical_points.iec104_inputs,JSON_OBJECT('channelId',c.channel_id))) OR (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id)))))");
-            pointSql += QStringLiteral(" ORDER BY point_id LIMIT ?");
-            points.prepare(pointSql);
-            points.addBindValue(revisionId.toString());
-            points.addBindValue(afterPoint);
-            if (page && !page->search.isEmpty()) {
-                QString literal=page->search;
-                literal.replace(u'!',QStringLiteral("!!"));literal.replace(u'%',QStringLiteral("!%"));literal.replace(u'_',QStringLiteral("!_"));
-                literal.prepend(u'%');literal.append(u'%');
-                points.addBindValue(literal);points.addBindValue(literal);
+        // Count and rows share predicates, bindings and the repeatable-read snapshot.
+        QString from=QStringLiteral(" FROM logical_points");QVariantList selectionValues;
+        if(page&&page->selectedOnly){
+            QJsonArray ids;for(const auto &id:page->selectedPointIds)ids.append(id);
+            selectionValues.append(QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact)));
+            from+=QStringLiteral(" JOIN JSON_TABLE(?, '$[*]' COLUMNS(selected_point_id VARCHAR(64) PATH '$', selection_index FOR ORDINALITY)) selected_sources ON CONVERT(selected_sources.selected_point_id USING ascii) COLLATE ascii_bin=logical_points.point_id");
+        }
+        QString filters=QStringLiteral(" WHERE revision_id=?");QVariantList filterValues{revisionId.toString()};
+        if(page){
+            if(!page->search.isEmpty()){
+                QString literal=page->search;literal.replace(u'!',QStringLiteral("!!"));literal.replace(u'%',QStringLiteral("!%"));literal.replace(u'_',QStringLiteral("!_"));literal.prepend(u'%');literal.append(u'%');
+                filters+=QStringLiteral(" AND (LOWER(CONVERT(point_id USING utf8mb4)) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin OR LOWER(point_name) COLLATE utf8mb4_bin LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin");
+                filterValues.append(literal);filterValues.append(literal);
+                if(!page->searchSelectionIndexes.isEmpty()){QStringList marks;for(int index:page->searchSelectionIndexes){marks.append("?");filterValues.append(index+1);}filters+=QStringLiteral(" OR selected_sources.selection_index IN (")+marks.join(',')+')';}
+                filters+=')';
             }
-            if (page && !page->nodeId.isEmpty()) points.addBindValue(page->nodeId);
-            points.addBindValue(page ? page->limit : 500);
+            if(!page->nodeId.isEmpty()){
+                filters+=QStringLiteral(" AND (EXISTS(SELECT 1 FROM project_channels c WHERE c.revision_id=logical_points.revision_id AND c.node_id=? AND JSON_CONTAINS(logical_points.iec104_inputs,JSON_OBJECT('channelId',c.channel_id))) OR (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id)))))");filterValues.append(page->nodeId);
+            }
+            if(!page->channelId.isEmpty()){filters+=QStringLiteral(" AND JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?))");filterValues.append(page->channelId);}
+            if(!page->pointType.isEmpty()){filters+=QStringLiteral(" AND point_type=?");filterValues.append(page->pointType);}
+            if(page->acquiredOnly)filters+=QStringLiteral(" AND NOT (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id))))");
+        }
+        const bool numbered=page&&page->pageNumber>0;
+        qint64 offset=0;
+        if(numbered){
+            QSqlQuery count(m_impl->database);count.prepare(QStringLiteral("SELECT COUNT(*)")+from+filters);for(const auto &value:selectionValues)count.addBindValue(value);for(const auto &value:filterValues)count.addBindValue(value);
+            if(!count.exec()||!count.next())return fail(sqlError(QStringLiteral("无法统计转发源点"),count.lastError(),QStringLiteral("SOURCE_PAGE_COUNT_FAILED")));
+            source.sourceTotalCount=count.value(0).toULongLong();count.finish();
+            if(source.sourceTotalCount>200000)return fail(simpleError(DbErrorCode::CapacityExceeded,QStringLiteral("转发源点超过查询预算"),QStringLiteral("SOURCE_PAGE_COUNT_LIMIT")));
+            source.sourceTotalPages=qMax(1,int((source.sourceTotalCount+page->pageSize-1)/page->pageSize));source.sourcePageNumber=page->lastPage?source.sourceTotalPages:qMin(page->pageNumber,source.sourceTotalPages);offset=qint64(source.sourcePageNumber-1)*page->pageSize;
+            QSqlQuery setup(m_impl->database);setup.prepare(QStringLiteral("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?"));setup.addBindValue(revisionId.toString());
+            if(!setup.exec())return fail(sqlError(QStringLiteral("无法读取采集通道名称"),setup.lastError(),QStringLiteral("SOURCE_PAGE_SETUP_FAILED")));
+            if(setup.next()){QJsonObject value;if(!project::decodeEngineeringSetup(setup.value(0).toByteArray(),&value))return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("工程采集资料无效"),QStringLiteral("SOURCE_PAGE_SETUP_INVALID")));for(const auto &item:value.value("sources").toArray()){const auto object=item.toObject();source.sourceChannelNames.insert(object.value("channelId").toString(),object.value("name").toString());}}
+        }
+        // Null QStrings bind as SQL NULL; an initial cursor must be empty text.
+        QString afterPoint=page&&!page->afterPointId.isEmpty()?page->afterPointId:QStringLiteral("");
+        for(;;){
+            qsizetype pageCount=0;QSqlQuery points(m_impl->database);
+            QString pointSql=QStringLiteral("SELECT point_id, point_type, point_name, unit, row_version, created_at, updated_at, CASE WHEN OCTET_LENGTH(iec104_inputs)<=16384 THEN iec104_inputs END, CASE WHEN OCTET_LENGTH(history_policy)<=1024 THEN history_policy END, CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END, OCTET_LENGTH(state_semantics), OCTET_LENGTH(iec104_inputs), OCTET_LENGTH(history_policy)")+(page&&page->selectedOnly?QStringLiteral(", selection_index"):QString{})+from+filters;
+            if(!numbered)pointSql+=QStringLiteral(" AND point_id>?");
+            pointSql+=QStringLiteral(" ORDER BY point_id");if(page&&page->selectedOnly)pointSql+=QStringLiteral(", selection_index");
+            pointSql+=numbered?QStringLiteral(" LIMIT ? OFFSET ?"):QStringLiteral(" LIMIT ?");
+            points.prepare(pointSql);for(const auto &value:selectionValues)points.addBindValue(value);for(const auto &value:filterValues)points.addBindValue(value);
+            if(!numbered)points.addBindValue(afterPoint);points.addBindValue(page?page->limit:500);if(numbered)points.addBindValue(offset);
             if (!points.exec())
                 return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
                     points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
@@ -885,6 +911,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                         QStringLiteral("草稿逻辑点记录无效"),
                         QStringLiteral("MODEL_SOURCE_POINT_INVALID")));
                 afterPoint = point.pointId; ++pageCount;
+                if(page&&page->selectedOnly)source.sourceSelectionIndexes.append(points.value(13).toInt()-1);
                 source.points.append(std::move(point));
             }
             points.finish();

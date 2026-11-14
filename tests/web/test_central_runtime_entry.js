@@ -10,8 +10,8 @@ const {harness, flush} = require("./test_engineering_flow.js");
   const app = await harness(createEngineeringWorkflow, {autoStartEditing:false});
   const change = business => app.evaluate(`update({...callbacks, workspace:'ops', context:{...callbacks.context, business:'${business}'}})`);
   change('central'); await flush();
-  assert.equal(app.evaluate('state.opsView'), 'screen');
-  assert.equal(app.element('#ops-tab-screen').getAttribute('aria-selected'), 'true');
+  assert.equal(app.evaluate('state.opsView'), 'realtime');
+  assert.equal(app.element('#ops-tab-realtime').getAttribute('aria-selected'), 'true');
   assert.equal(app.element('#ops-tab-screen').hidden, false);
   await app.click('#ops-tab-screen');
   assert.equal(app.evaluate('state.opsView'), 'screen');
@@ -22,7 +22,7 @@ const {harness, flush} = require("./test_engineering_flow.js");
   change('forward'); await flush();
   assert.equal(app.evaluate('state.opsView'), 'realtime');
   change('central'); await flush();
-  assert.equal(app.evaluate('state.opsView'), 'screen');
+  assert.equal(app.evaluate('state.opsView'), 'realtime');
   // Real runtime callbacks mutate the controller state; the selected sidebar
   // control must follow the destination even without a navigation click.
   app.evaluate(`ui.updateScreenRuntime = context => { globalThis.screenRuntimeContext = context; };
@@ -46,5 +46,5 @@ const {harness, flush} = require("./test_engineering_flow.js");
   await app.click('#ops-tab-realtime');
   assert.equal(app.evaluate('currentPath'), '/engineering', 'pending engineering edits block leaving via a runtime child');
   assert.equal(app.evaluate('state.opsView'), 'screen');
-  console.log('central runtime entry: screen default, navigation and business changes OK');
+  console.log('central runtime entry: realtime default, navigation and business changes OK');
 })().catch(error => {console.error(error); process.exitCode = 1;});

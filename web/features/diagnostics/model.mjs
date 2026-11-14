@@ -50,3 +50,5 @@ const issueLabels = Object.freeze({
   point_missing: '快照尚无此逻辑点', binding_mismatch: '观测绑定与已发布来源不一致', channel_mismatch: '观测通道与已发布来源不一致', source_generation_mismatch: '观测来源代次与快照期望不一致', quality_stale: '观测质量标记陈旧', quality_unknown: '观测质量新鲜度未知'
 });
 export const issueLabel = issue => Object.hasOwn(issueLabels, issue) ? `${issueLabels[issue]}（${issue}）` : issue;
+
+export const issueDescription = issue => Object.hasOwn(issueLabels, issue) ? issueLabels[issue] : issue;

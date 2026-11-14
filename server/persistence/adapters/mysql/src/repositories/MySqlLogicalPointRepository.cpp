@@ -13,6 +13,8 @@
 #include "powercommscada/project/ProjectRevision.h"
 #include "powercommscada/screens/ScreenScene.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/control/Control.h"
+#include "powercommscada/equipment/EquipmentDirectory.h"
 
 #include <QSqlDatabase>
 #include <QCryptographicHash>
@@ -978,23 +980,10 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::searchInChan
     return listFiltered(revisionId, afterPointId, channelId, normalized, limit);
 }
 
-DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered(
-    QStringView revisionId, QStringView afterPointId, QStringView channelId,
-    QStringView search, int limit)
+namespace {
+QString pointListFilter(QStringView channelId, QStringView search)
 {
-    using Result = DbResult<QList<project::LogicalPoint>>;
-    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
-    if (!thread) return Result::failure(thread.error());
-    if (revisionId.isEmpty() || revisionId.size() > 64 || afterPointId.size() > 64
-        || channelId.size() > 64 || search.size() > 128 || limit < 1 || limit > 101)
-        return Result::failure(error(DbErrorCode::InvalidData,
-            QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_LIST_INVALID")));
-    QString sql = QStringLiteral(
-        "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
-        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
-        "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) FROM logical_points p "
-        "JOIN project_revisions r ON r.revision_id=p.revision_id "
-        "WHERE p.revision_id=? AND p.point_id>?");
+    QString sql;
     // The same predicate protects channel deletion; disabled references remain visible.
     if (!channelId.isEmpty())
         sql += QStringLiteral(" AND JSON_CONTAINS(p.iec104_inputs, JSON_OBJECT('channelId', ?))=1");
@@ -1009,12 +998,10 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
             " OR LOWER(p.point_name) COLLATE utf8mb4_bin"
             " LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin"
             " ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
-    sql += QStringLiteral(" ORDER BY p.point_id LIMIT ?");
-    QSqlQuery query(m_impl->database);
-    if (!query.prepare(sql)) return Result::failure(sqlError(
-        QStringLiteral("无法准备逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_PREPARE_FAILED")));
-    query.addBindValue(revisionId.toString());
-    query.addBindValue(afterPointId.isEmpty() ? QStringLiteral("") : afterPointId.toString());
+    return sql;
+}
+void bindPointListFilter(QSqlQuery &query, QStringView channelId, QStringView search)
+{
     if (!channelId.isEmpty()) query.addBindValue(channelId.toString());
     if (!search.isEmpty()) {
         QString literal = search.toString();
@@ -1026,7 +1013,36 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
         query.addBindValue(literal);
         query.addBindValue(literal);
     }
+}
+} // namespace
+
+DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered(
+    QStringView revisionId, QStringView afterPointId, QStringView channelId,
+    QStringView search, int limit, qint64 offset)
+{
+    using Result = DbResult<QList<project::LogicalPoint>>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (revisionId.isEmpty() || revisionId.size() > 64 || afterPointId.size() > 64
+        || channelId.size() > 64 || search.size() > 128 || limit < 1 || limit > 101 || offset < 0)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_LIST_INVALID")));
+    QString sql = QStringLiteral(
+        "SELECT r.project_id, p.revision_id, p.point_id, p.point_type, "
+        "p.point_name, p.unit, p.row_version, p.created_at, p.updated_at, "
+        "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) FROM logical_points p "
+        "JOIN project_revisions r ON r.revision_id=p.revision_id "
+        "WHERE p.revision_id=? AND p.point_id>?");
+    sql += pointListFilter(channelId, search);
+    sql += QStringLiteral(" ORDER BY p.point_id LIMIT ? OFFSET ?");
+    QSqlQuery query(m_impl->database);
+    if (!query.prepare(sql)) return Result::failure(sqlError(
+        QStringLiteral("无法准备逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_PREPARE_FAILED")));
+    query.addBindValue(revisionId.toString());
+    query.addBindValue(afterPointId.isEmpty() ? QStringLiteral("") : afterPointId.toString());
+    bindPointListFilter(query, channelId, search);
     query.addBindValue(limit);
+    query.addBindValue(offset);
     if (!query.exec()) return Result::failure(sqlError(
         QStringLiteral("无法读取逻辑点列表"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_FAILED")));
     QList<project::LogicalPoint> points;
@@ -1038,6 +1054,48 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
     if (query.lastError().isValid()) return Result::failure(sqlError(
         QStringLiteral("读取逻辑点列表时连接中断"), query.lastError(), QStringLiteral("MYSQL_POINT_LIST_FAILED")));
     return Result::success(std::move(points));
+}
+
+DbResult<project::LogicalPointPage> MySqlLogicalPointRepository::pageInChannel(
+    QStringView revisionId, QStringView channelId, QStringView text,
+    int pageNumber, int pageSize, bool lastPage)
+{
+    using Result = DbResult<project::LogicalPointPage>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    const auto search = text.toString().trimmed();
+    if (revisionId.isEmpty() || revisionId.size() > 64 || channelId.size() > 64
+        || search.size() > 128 || pageNumber < 1 || pageSize < 1 || pageSize > 100)
+        return Result::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_PAGE_INVALID")));
+    QSqlQuery count(m_impl->database);
+    const auto sql = QStringLiteral("SELECT COUNT(*) FROM logical_points p WHERE p.revision_id=?")
+        + pointListFilter(channelId, search);
+    if (!count.prepare(sql)) return Result::failure(sqlError(
+        QStringLiteral("无法准备逻辑点统计"), count.lastError(), QStringLiteral("MYSQL_POINT_COUNT_PREPARE_FAILED")));
+    count.addBindValue(revisionId.toString());
+    bindPointListFilter(count, channelId, search);
+    if (!count.exec() || !count.next()) return Result::failure(sqlError(
+        QStringLiteral("无法统计逻辑点"), count.lastError(), QStringLiteral("MYSQL_POINT_COUNT_FAILED")));
+    bool okay = false;
+    const auto total = count.value(0).toULongLong(&okay);
+    if (!okay || total > quint64(std::numeric_limits<int>::max()))
+        return Result::failure(error(DbErrorCode::CapacityExceeded,
+            QStringLiteral("逻辑点统计超出分页范围"), QStringLiteral("POINT_PAGE_CAPACITY")));
+    count.finish();
+    project::LogicalPointPage page;
+    page.totalCount = total;
+    page.totalPages = qMax(1, int((total + quint64(pageSize) - 1) / quint64(pageSize)));
+    page.pageNumber = lastPage ? page.totalPages : qMin(pageNumber, page.totalPages);
+    const qint64 offset = qint64(page.pageNumber - 1) * pageSize;
+    // Read at most one predecessor as the exact published-catalog anchor.
+    // Full definitions remain bounded to 101 rows, regardless of target page.
+    auto rows = listFiltered(revisionId, {}, channelId, search,
+        pageSize + (offset > 0 ? 1 : 0), qMax(qint64(0), offset - 1));
+    if (!rows) return Result::failure(rows.error());
+    page.points = rows.takeValue();
+    if (offset > 0 && !page.points.isEmpty()) page.afterPointId = page.points.takeFirst().pointId;
+    return Result::success(std::move(page));
 }
 
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
@@ -1253,6 +1311,134 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     const auto bumped = bumpRevision(point.revisionId, expectedRevisionRowVersion);
     if (!bumped) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(bumped.error()); }
     return finishWrite(point.revisionId, point.pointId);
+}
+
+DbResult<quint64> MySqlLogicalPointRepository::deleteInDraft(
+    QStringView projectId, QStringView revisionId, QStringView pointId,
+    quint64 expectedRevisionRowVersion, quint64 expectedPointRowVersion, const std::function<bool()> &authorize)
+{
+    using Result = DbResult<quint64>;
+    const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
+    if (!thread) return Result::failure(thread.error());
+    if (!equipment::isEquipmentIdentifier(projectId) || !equipment::isEquipmentIdentifier(revisionId)
+        || !equipment::isEquipmentIdentifier(pointId) || !expectedRevisionRowVersion
+        || !expectedPointRowVersion || expectedRevisionRowVersion == std::numeric_limits<quint64>::max())
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("点位删除参数无效"), QStringLiteral("POINT_DELETE_INVALID")));
+    if (!m_impl->database.transaction()) return Result::failure(sqlError(
+        QStringLiteral("无法开始点位删除事务"), m_impl->database.lastError(), QStringLiteral("MYSQL_POINT_DELETE_BEGIN_FAILED")));
+    const auto fail = [this](DbError e) { m_impl->database.rollback(); return Result::failure(std::move(e)); };
+    const auto denied = [&fail]() { return fail(error(DbErrorCode::PermissionDenied,QStringLiteral("点位编辑权限已失效"),QStringLiteral("POINT_DELETE_ACCESS_DENIED"))); };
+    if(authorize&&!authorize())return denied();
+    const auto referenced = [&fail](QString kind) { return fail(error(DbErrorCode::Conflict,
+        QStringLiteral("点位仍被%1引用，请先处理引用").arg(kind), QStringLiteral("POINT_REFERENCED"))); };
+    project::LogicalPoint identity; identity.projectId=projectId.toString(); identity.revisionId=revisionId.toString();
+    const auto locked=lockDraft(identity,expectedRevisionRowVersion);
+    if (!locked) return fail(locked.error());
+    auto existing=find(revisionId,pointId);
+    if (!existing) return fail(existing.error());
+    if (!existing.value()) return fail(error(DbErrorCode::NotFound,QStringLiteral("草稿点位不存在"),QStringLiteral("POINT_NOT_FOUND")));
+    const auto point=*existing.value();
+    if (point.rowVersion!=expectedPointRowVersion) return fail(error(DbErrorCode::Conflict,
+        QStringLiteral("点位版本已变化"),QStringLiteral("POINT_ROW_VERSION_CONFLICT")));
+
+    // All configuration writers take the same draft lock. Decode complete bounded
+    // records and fail closed if any reference cannot be checked.
+    using Payload = DbResult<std::optional<QByteArray>>;
+    const auto payload=[&](const QString &sql, qsizetype maxBytes)->Payload {
+        QSqlQuery q(m_impl->database); q.prepare(sql); q.addBindValue(revisionId.toString());
+        if(!q.exec()) return Payload::failure(sqlError(QStringLiteral("无法核对点位引用"),q.lastError(),QStringLiteral("POINT_REFERENCE_READ_FAILED")));
+        if(!q.next()) return Payload::success(std::nullopt);
+        const auto bytes=q.value(0).toByteArray();
+        if(bytes.isEmpty()||bytes.size()>maxBytes) return Payload::failure(error(DbErrorCode::InvalidData,QStringLiteral("引用配置无效"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        return Payload::success(bytes);
+    };
+    auto forward=payload(QStringLiteral("SELECT configuration_json FROM project_forwarding_configs WHERE revision_id=?"),project::MaximumForwardingConfigurationBytes);
+    if(!forward)return fail(forward.error());
+    if(forward.value()){
+        project::ForwardingConfiguration config;
+        if(!project::decodeForwardingConfiguration(*forward.value(),&config)||config.projectId!=projectId)
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("转发配置无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        for(const auto &mapping:config.mappings) if(mapping.sourcePointId==pointId) return referenced(QStringLiteral("转发配置"));
+        QVector<project::ForwardingMapping> expanded;
+        if(!project::expandForwardingRangesForPoint(config,point,&expanded))
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("转发范围无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        if(!expanded.isEmpty())return referenced(QStringLiteral("转发范围"));
+    }
+    auto directory=payload(QStringLiteral("SELECT directory_json FROM project_equipment_directories WHERE revision_id=?"),16*1024*1024);
+    if(!directory)return fail(directory.error());
+    if(directory.value()){
+        equipment::EquipmentDirectory config;
+        if(!equipment::decodeEquipmentDirectory(*directory.value(),&config)||config.projectId!=projectId)
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("设备目录无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        for(const auto &ref:equipment::equipmentPointReferences(config)) if(ref.pointId==pointId) return referenced(QStringLiteral("设备"));
+    }
+    auto calculations=payload(QStringLiteral("SELECT configuration_json FROM project_calculation_configs WHERE revision_id=?"),project::MaximumCalculationConfigurationBytes);
+    if(!calculations)return fail(calculations.error());
+    if(calculations.value()){
+        project::CalculationConfiguration config;
+        if(!project::decodeCalculationConfiguration(*calculations.value(),&config)||config.projectId!=projectId||config.revisionId!=revisionId)
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("计算配置无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        for(const auto &definition:config.definitions){if(definition.pointId==pointId)return referenced(QStringLiteral("计算配置"));
+            for(const auto &input:definition.inputs)if(input.pointId==pointId)return referenced(QStringLiteral("计算配置"));}
+    }
+    auto controls=payload(QStringLiteral("SELECT targets_json FROM project_control_targets WHERE revision_id=?"),control::MaximumControlTargetSetBytes);
+    if(!controls)return fail(controls.error());
+    if(controls.value()){
+        control::ControlTargetSet config;
+        if(!control::decodeControlTargetSet(*controls.value(),&config)||config.projectId!=projectId||config.revisionId!=revisionId)
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("控制配置无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        for(const auto &target:config.targets){if(target.pointId==pointId||(target.feedback&&target.feedback->pointId==pointId))return referenced(QStringLiteral("控制配置"));
+            for(const auto &input:target.permissives)if(input.pointId==pointId)return referenced(QStringLiteral("控制配置"));}
+        for(const auto &scene:config.scenes)if(scene.trigger&&scene.trigger->pointId==pointId)return referenced(QStringLiteral("控制场景"));
+    }
+    QDeadlineTimer deadline(20000);
+    QSqlQuery scenes(m_impl->database); scenes.prepare(QStringLiteral("SELECT scene_json FROM project_screen_scenes WHERE revision_id=? LIMIT 101")); scenes.addBindValue(revisionId.toString());
+    if(!scenes.exec())return fail(sqlError(QStringLiteral("无法核对画面引用"),scenes.lastError(),QStringLiteral("POINT_SCREEN_READ_FAILED")));
+    int count=0;
+    while(scenes.next()){
+        QJsonObject scene;const auto bytes=scenes.value(0).toByteArray();
+        if(deadline.hasExpired()||++count>screens::MaximumRevisionScreens||!screens::decodeScreenScene(bytes,&scene))
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("画面引用无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        for(const auto &ref:screens::screenPointReferences(scene))if(ref.pointId==pointId)return referenced(QStringLiteral("画面"));
+    }
+    if(scenes.lastError().isValid())return fail(sqlError(QStringLiteral("无法核对画面引用"),scenes.lastError(),QStringLiteral("POINT_SCREEN_READ_FAILED")));
+    scenes.finish();
+    QSqlQuery alarms(m_impl->database);alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT 257"));alarms.addBindValue(revisionId.toString());
+    if(!alarms.exec())return fail(sqlError(QStringLiteral("无法核对告警引用"),alarms.lastError(),QStringLiteral("POINT_ALARM_READ_FAILED")));
+    count=0;
+    while(alarms.next()){
+        const auto bytes=alarms.value(6).toByteArray();QJsonParseError parse;const auto doc=QJsonDocument::fromJson(bytes,&parse);auto object=doc.object();bool duplicates=false;
+        for(const auto &key:{"projectId","configRevision","pointId","ruleId","nodeId","ruleVersion","bindingId","channelId"})duplicates|=object.contains(key);
+        object["projectId"]=projectId.toString();object["configRevision"]=revisionId.toString();object["ruleId"]=alarms.value(0).toString();object["nodeId"]=alarms.value(1).toString();object["ruleVersion"]=alarms.value(2).toString();object["pointId"]=alarms.value(3).toString();object["bindingId"]=alarms.value(4).toString();object["channelId"]=alarms.value(5).toString();
+        alarm::AlarmRule rule;
+        if(deadline.hasExpired()||++count>alarm::MaximumRevisionAlarmRules||bytes.size()>alarm::MaximumAlarmRuleBytes||parse.error!=QJsonParseError::NoError||!doc.isObject()||duplicates||!alarm::decodeAlarmRule(QJsonDocument(object).toJson(QJsonDocument::Compact),&rule))
+            return fail(error(DbErrorCode::InvalidData,QStringLiteral("告警引用无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
+        if(rule.pointId==pointId)return referenced(QStringLiteral("告警"));
+        for(const auto &ref:alarm::alarmRuleReferences(rule))if(ref.pointId==pointId)return referenced(QStringLiteral("告警"));
+        if(rule.calculation&&rule.calculation->dependencies.contains(pointId.toString()))return referenced(QStringLiteral("告警"));
+    }
+    if(alarms.lastError().isValid())return fail(sqlError(QStringLiteral("无法核对告警引用"),alarms.lastError(),QStringLiteral("POINT_ALARM_READ_FAILED")));
+    alarms.finish();
+    if(authorize&&!authorize())return denied();
+    QSqlQuery removeAssignment(m_impl->database);removeAssignment.prepare(QStringLiteral("DELETE FROM project_point_assignments WHERE revision_id=? AND point_id=?"));removeAssignment.addBindValue(revisionId.toString());removeAssignment.addBindValue(pointId.toString());
+    if(!removeAssignment.exec())return fail(sqlError(QStringLiteral("无法更新点位归属"),removeAssignment.lastError(),QStringLiteral("POINT_ASSIGNMENT_DELETE_FAILED")));
+    const bool assigned=removeAssignment.numRowsAffected()>0;removeAssignment.finish();
+    if(assigned){QSqlQuery bump(m_impl->database);bump.prepare(QStringLiteral("INSERT INTO project_point_assignment_sets(revision_id,row_version) VALUES(?,1) ON DUPLICATE KEY UPDATE row_version=row_version+1"));bump.addBindValue(revisionId.toString());if(!bump.exec())return fail(sqlError(QStringLiteral("无法更新点位归属版本"),bump.lastError(),QStringLiteral("POINT_ASSIGNMENT_BUMP_FAILED")));}
+    QSqlQuery remove(m_impl->database);remove.prepare(QStringLiteral("DELETE FROM logical_points WHERE revision_id=? AND point_id=? AND row_version=?"));remove.addBindValue(revisionId.toString());remove.addBindValue(pointId.toString());remove.addBindValue(QVariant::fromValue(expectedPointRowVersion));
+    if(!remove.exec())return fail(sqlError(QStringLiteral("无法删除草稿点位"),remove.lastError(),QStringLiteral("POINT_DELETE_FAILED")));
+    if(remove.numRowsAffected()!=1)return fail(error(DbErrorCode::Conflict,QStringLiteral("点位版本已变化"),QStringLiteral("POINT_ROW_VERSION_CONFLICT")));
+    remove.finish();
+    // Retain source baselines. A later import sees MANUAL_REMOVAL instead of
+    // silently recreating the deleted point, including the large-table format.
+    const auto bumped=bumpRevision(revisionId,expectedRevisionRowVersion);if(!bumped)return fail(bumped.error());
+    if(authorize&&!authorize())return denied();
+    if(!m_impl->database.commit()){
+        const bool unknown=m_impl->database.lastError().type()==QSqlError::ConnectionError;
+        if(!unknown)m_impl->database.rollback();
+        return Result::failure(error(unknown?DbErrorCode::CommitResultUnknown:DbErrorCode::Internal,
+            unknown?QStringLiteral("删除结果未知，请重新读取点位核验"):QStringLiteral("无法提交点位删除"),QStringLiteral("POINT_DELETE_COMMIT_FAILED")));
+    }
+    return Result::success(expectedRevisionRowVersion+1);
 }
 
 }  // namespace powercommscada::persistence::mysql

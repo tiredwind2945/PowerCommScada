@@ -10,16 +10,16 @@ function NavigationClock(){
 }
 export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false, mobileOpen = false, onMobileNavigate, centralCanOpenUsers = false}) {
   const visible = items.filter(item => !item.module || modules.includes(item.module))
-    .map(item => business === 'central' && id !== 'workspace-list' && item.path === '/ops' ? {...item, group:'runtime'} : item);
-  const central = business === 'central' && id !== 'workspace-list';
+    .map(item => ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops' ? {...item, group:'runtime'} : item);
+  const central = ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list';
   const groupOrder = central ? ['runtime', 'configuration', 'maintenance', 'workspaces'] : Object.keys(groupNames);
   const groups = groupOrder.filter(group => visible.some(item => (item.group || 'workspaces') === group) || (central && group === 'maintenance' && centralCanOpenUsers));
-  const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={central && group === 'runtime' ? '运行中心' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}>
-      <h2>{central && group === 'runtime' ? '运行中心' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{central && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
+  const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}>
+      <h2>{central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{central && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
         const Icon = navigationIcons[item.id] || ChartLine;
         const disabled = locked && item.path !== path;
-        if (business === 'central' && id !== 'workspace-list' && item.path === '/ops')
-          return <div key={item.id} id="central-runtime-navigation" inert={disabled || undefined}/>;
+        if (['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops')
+          return <div key={item.id}><div id="central-runtime-navigation" inert={disabled || undefined}/><div id="forward-runtime-navigation" inert={disabled || undefined}/></div>;
         return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={(item.active ?? path === item.path) ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, item.afterNavigate || (business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined));}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;
       })}
     </section>;

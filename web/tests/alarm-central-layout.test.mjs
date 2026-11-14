@@ -15,19 +15,20 @@ const render=(business,projectId='project')=>renderToStaticMarkup(React.createEl
 
 test('集控告警保留真实工具并默认收起低频入口',()=>{
   const html=render('central');
-  for(const label of ['切换工程','批量确认与检修','保留告警历史','隔离历史重建','恢复边界','观测恢复核对'])assert.match(html,new RegExp(`<summary>${label}</summary>`));
+  for(const label of ['批量确认与检修','保留告警历史','隔离历史重建','恢复边界','观测恢复核对'])assert.match(html,new RegExp(`<summary>${label}</summary>`));
   assert.match(html,/<h3>当前告警<\/h3>/);
+  assert.doesNotMatch(html,/切换工程|aria-label="选择工程"/);
   assert.match(html,/id="alarm-current-state-rows"/);
   assert.match(html,/id="alarm-history-root"/);
   assert.match(html,/id="alarm-recovery-root"/);
   assert.match(html,/id="alarm-anchor-root"/);
 });
-test('集控未选工程时提供工程查询，不展示未读取的告警表或声称无告警',()=>{
+test('集控等待内部工程上下文，不展示工程选择或未读取的告警表',()=>{
   const html=render('central','');
-  assert.match(html,/选择工程后查看告警/);
-  assert.match(html,/<summary>选择工程<\/summary>/);
-  assert.match(html,/工程 ID/);
-  assert.match(html,/查询告警/);
+  assert.doesNotMatch(html,/选择工程后查看告警/);
+  assert.doesNotMatch(html,/<summary>选择工程<\/summary>|工程 ID|查询告警/);
+  assert.match(html,/正在核验工程状态并读取告警/);
+  assert.match(html,/<button type="button" disabled="">刷新状态<\/button>/);
   assert.doesNotMatch(html,/当前筛选范围内没有告警状态/);
   assert.doesNotMatch(html,/id="alarm-current-state-rows"/);
 });

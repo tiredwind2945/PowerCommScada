@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDestination, createMapping, emptyConfiguration, literalIp, sourceEligibility, validateConfiguration, configurationRuntimeIssues, mappingCanRun, validId} from '../features/forwarding/model.mjs';
+import {createDestination, createMapping, emptyConfiguration, literalIp, sourceEligibility, validateConfiguration, configurationRuntimeIssues, mappingCanRun, sourceCanRun, validId} from '../features/forwarding/model.mjs';
 import {createForwardingClient} from '../features/forwarding/client.mjs';
 import {readPendingForwardingOperation, persistPendingForwardingOperation, clearPendingForwardingOperation} from '../features/forwarding/pending.mjs';
 
@@ -178,4 +178,42 @@ test('untimed 104 input defaults to untimed output while CP56 sources retain tim
     assert.deepEqual(validateConfiguration(cfg),[]);
     if(type==='analog') {cfg.mappings[0].operation='scaleOffset';cfg.mappings[0].scale=2;assert.deepEqual(validateConfiguration(cfg),[]);}
   }
+});
+
+test('numbered source pages validate totals, scope and revision without scanning cursors', async () => {
+  const body={...sourcePage(),channels:[{channelId:'channel-1',nodeId:'node-1',name:'东站采集'}],pageNumber:3,pageSize:10,totalCount:21,totalPages:3};
+  const requests=[];const client=createForwardingClient(context,async(url,options)=>{requests.push({url,options});return response(body);});
+  const page=await client.sourcePage({revisionRowVersion:body.revisionRowVersion,pageNumber:'last',pageSize:10,nodeId:'node-1',channelId:'channel-1',pointType:'single_point'});
+  assert.equal(page.pageNumber,3);assert.equal(page.totalCount,21);assert.equal(requests.length,1);assert.equal(requests[0].url,'/api/v1/forwarding/sources/page');assert.equal(requests[0].options.headers['X-CSRF-Token'],context.csrfToken);
+  assert.equal(JSON.parse(requests[0].options.body).pageNumber,'last');
+  for (const patch of [{totalCount:22},{totalPages:4},{pageNumber:4},{pageSize:20},{revisionRowVersion:'8'},{channels:[{channelId:'channel-1',nodeId:'foreign-node',name:'其他节点'}]}]) {
+    await assert.rejects(createForwardingClient(context,async()=>response({...body,...patch})).sourcePage({revisionRowVersion:body.revisionRowVersion,pageNumber:'last',pageSize:10,nodeId:'node-1'}));
+  }
+  await assert.rejects(client.sourcePage({revisionRowVersion:body.revisionRowVersion,pageSize:128}));
+});
+test('selected point filtering preserves the explicit snapshot and rejects foreign response rows', async () => {
+  const body={...sourcePage(),channels:[{channelId:'channel-1',nodeId:'node-1',name:'东站采集'}],pageNumber:1,pageSize:50,totalCount:1,totalPages:1};
+  body.points[0].selectionIndex=0;
+  let request;const client=createForwardingClient(context,async(url,options)=>{request=JSON.parse(options.body);return response(body);});
+  await client.sourcePage({revisionRowVersion:body.revisionRowVersion,selectedPointIds:[point.id],searchSelectionIndexes:[0],acquiredOnly:false,q:'IOA 100'});
+  assert.deepEqual(request.selectedPointIds,[point.id]);assert.deepEqual(request.searchSelectionIndexes,[0]);assert.equal(request.acquiredOnly,false);
+  await assert.rejects(client.sourcePage({revisionRowVersion:body.revisionRowVersion,selectedPointIds:['other-point']}),/映射身份|范围外/);
+  const failed=createForwardingClient(context,async()=>response({message:'已撤权'},403));await assert.rejects(failed.sourcePage({revisionRowVersion:body.revisionRowVersion}),error=>error.status===403);
+});
+
+test('source selection uses executor capabilities and patrol UDP cannot enable double points', () => {
+  const iec=createDestination('iec104Server','node-1');
+  assert.equal(sourceCanRun(point,iec),true);
+  assert.equal(sourceCanRun({...point,type:'double_point'},iec),false);
+  assert.equal(sourceCanRun({...point,type:'analog',inputs:[{...point.inputs[0],typeId:35}]},iec),false);
+  const udp=createDestination('udpSender','node-1');udp.udpSender.payloadProfileId='ev8000.point.v1';
+  const dual={...point,type:'double_point'};
+  assert.equal(sourceCanRun(dual,udp),false);assert.equal(mappingCanRun(createMapping(udp,dual),udp),false);assert.equal(createMapping(udp,dual).enabled,false);
+});
+
+test('same source with multiple output mappings retains separate, validated selection positions', async () => {
+  const base=sourcePage(),first=base.points[0],body={...base,channels:[{channelId:'channel-1',nodeId:'node-1',name:'东站'}],points:[{...first,selectionIndex:0},{...first,selectionIndex:1}],totalCount:2,pageNumber:1,pageSize:10,totalPages:1};
+  const read=value=>createForwardingClient(context,async()=>response(value)).sourcePage({revisionRowVersion:base.revisionRowVersion,pageSize:10,selectedPointIds:[point.id,point.id],acquiredOnly:false});
+  assert.deepEqual((await read(body)).points.map(row=>row.selectionIndex),[0,1]);
+  await assert.rejects(read({...body,points:[{...first,selectionIndex:0},{...first,selectionIndex:0}]}),/映射身份/);
 });

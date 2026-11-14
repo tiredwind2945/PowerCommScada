@@ -25,6 +25,11 @@ export function createDestination(protocol = 'iec104Server', nodeId = '') {
     qualityLossPolicy: 'reject', sendPolicy: {mode: 'onChange', deadband: 0, intervalMs: 1000, durable: false}};
 }
 
+export function sourceCanRun(point, destination) {
+  if (destination.protocol === 'iec104Server') return point.type === 'single_point' || point.type === 'analog' && !(point.sourceKind === 'calculated' ? point.valueType === 'int64' : [11,12,35].includes(point.inputs?.find(input => input.enabled)?.typeId));
+  return destination.protocol !== 'udpSender' || destination.udpSender?.payloadProfileId !== 'ev8000.point.v1' || ['single_point','analog'].includes(point.type);
+}
+
 export function createMapping(destination, point, index = 0) {
   const integerAnalog = point.type === 'analog' && (point.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId));
   const inputType = point.inputs?.find(input => input.enabled)?.typeId;
@@ -40,6 +45,7 @@ export function createMapping(destination, point, index = 0) {
 }
 
 export function mappingCanRun(mapping, destination) {
+  if (destination.protocol === 'udpSender' && destination.udpSender?.payloadProfileId === 'ev8000.point.v1') return ['single_point','analog'].includes(mapping.expectedPointType) && mapping.operation === 'direct';
   return destination.protocol !== 'iec104Server' || [1, 13, 30, 36].includes(mapping.iec104Address?.typeId);
 }
 export function configurationRuntimeIssues(value) {

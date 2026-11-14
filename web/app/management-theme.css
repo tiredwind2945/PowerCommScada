@@ -24,9 +24,9 @@
 .pc-app-shell :is(.pc-channel-table,.pc-point-table,.pc-binding-table,.semantic-table) td{padding-top:13px;padding-bottom:13px}
 .pc-app-shell :is(.pc-channel-table,.pc-point-table,.pc-binding-table,.semantic-table) tbody tr:hover{background:#f7faff}
 .pc-app-shell :is(.pc-channel-detail,.pc-point-detail,.pc-channel-editor,.pc-point-editor,.ps-card,.panel){border-radius:12px;border-color:var(--pc-border);box-shadow:0 2px 8px #1b365406}
-.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field,.project-setup) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){border-radius:7px;border-color:#ccd8e7;color:var(--pc-ink);line-height:1.5}
-.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field,.project-setup) :is(input,select,textarea):focus-visible{outline:3px solid #2468c52b;outline-offset:1px;border-color:#397ac7}
-.pc-app-shell :is(.pc-channel-button,.pc-point-button,.ghost-button,.project-setup button){min-height:36px;border-radius:7px}
+.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){border-radius:7px;border-color:#ccd8e7;color:var(--pc-ink);line-height:1.5}
+.pc-app-shell :is(.pc-channel-fields,.pc-point-fields,.setting-field) :is(input,select,textarea):focus-visible{outline:3px solid #2468c52b;outline-offset:1px;border-color:#397ac7}
+.pc-app-shell :is(.pc-channel-button,.pc-point-button,.ghost-button){min-height:36px;border-radius:7px}
 .pc-app-shell :is(.pc-primary,.primary-button,button.ps-primary){background:var(--pc-accent);border-color:var(--pc-accent);color:#fff;box-shadow:0 2px 4px #2468c51a}
 .pc-app-shell :is(.pc-primary,.primary-button,button.ps-primary):hover:not(:disabled){background:#1d56a5;border-color:#1d56a5}
 .pc-app-shell :is(.ps-message,.feedback-banner,.pc-context-notice){line-height:1.7;border-radius:8px;font-size:13px}

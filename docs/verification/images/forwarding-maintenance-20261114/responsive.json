@@ -1,0 +1,83 @@
+[
+  {
+    "business": "forward",
+    "documentWidth": 1920,
+    "height": 1080,
+    "pagerBottom": 986,
+    "rowHeight": 43,
+    "tableWidth": 1838,
+    "width": 1920
+  },
+  {
+    "business": "forward",
+    "documentWidth": 1351,
+    "height": 768,
+    "pagerBottom": 744,
+    "rowHeight": 43,
+    "tableWidth": 1269,
+    "width": 1366
+  },
+  {
+    "business": "forward",
+    "documentWidth": 375,
+    "height": 844,
+    "pagerBottom": 1260.1875,
+    "rowHeight": 43,
+    "tableWidth": 325,
+    "width": 390
+  },
+  {
+    "business": "auxiliary",
+    "documentWidth": 1920,
+    "height": 1080,
+    "pagerBottom": 986,
+    "rowHeight": 43,
+    "tableWidth": 1838,
+    "width": 1920
+  },
+  {
+    "business": "auxiliary",
+    "documentWidth": 1351,
+    "height": 768,
+    "pagerBottom": 744,
+    "rowHeight": 43,
+    "tableWidth": 1269,
+    "width": 1366
+  },
+  {
+    "business": "auxiliary",
+    "documentWidth": 375,
+    "height": 844,
+    "pagerBottom": 1260.1875,
+    "rowHeight": 43,
+    "tableWidth": 325,
+    "width": 390
+  },
+  {
+    "business": "central",
+    "documentWidth": 1920,
+    "height": 1080,
+    "pagerBottom": 986,
+    "rowHeight": 43,
+    "tableWidth": 1838,
+    "width": 1920
+  },
+  {
+    "business": "central",
+    "documentWidth": 1351,
+    "height": 768,
+    "pagerBottom": 744,
+    "rowHeight": 43,
+    "tableWidth": 1269,
+    "width": 1366
+  },
+  {
+    "business": "central",
+    "documentWidth": 375,
+    "height": 844,
+    "pagerBottom": 1260.1875,
+    "rowHeight": 43,
+    "tableWidth": 325,
+    "width": 390
+  }
+]

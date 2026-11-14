@@ -88,6 +88,13 @@ struct DraftPointCreateRequest
     bool stateSemanticsProvided = false;
 };
 
+struct DraftPointDeleteRequest
+{
+    QString projectId, revisionId, pointId;
+    quint64 expectedRevisionRowVersion = 0;
+    quint64 expectedPointRowVersion = 0;
+};
+
 struct DraftPointListRequest
 {
     QString projectId;
@@ -96,6 +103,9 @@ struct DraftPointListRequest
     QString channelId;
     QString searchText;
     int limit = 50;
+    int pageNumber = 0; // Zero keeps the bounded cursor API for internal callers.
+    bool lastPage = false;
+    quint64 expectedRevisionRowVersion = 0;
 };
 
 struct DraftPointPage
@@ -103,6 +113,11 @@ struct DraftPointPage
     quint64 revisionRowVersion = 0;
     QList<LogicalPoint> points;
     QString nextAfterPointId;
+    int pageNumber = 0;
+    int pageSize = 0;
+    quint64 totalCount = 0;
+    int totalPages = 0;
+    QString afterPointId;
 };
 
 class IDraftArtifactOperations
@@ -138,6 +153,9 @@ public:
         const DraftPointCreateRequest &request) = 0;
     virtual persistence::DbResult<LogicalPoint> updatePoint(
         const DraftPointCreateRequest &request) = 0;
+    virtual persistence::DbResult<quint64> deletePoint(const DraftPointDeleteRequest &, const std::function<bool()> &)
+    { return persistence::DbResult<quint64>::failure({persistence::DbErrorCode::Unavailable,
+        QStringLiteral("点位删除不可用"), QStringLiteral("DRAFT_POINT_DELETE_UNAVAILABLE"), false}); }
     virtual persistence::DbResult<DraftPointPage> listPoints(
         const DraftPointListRequest &request) = 0;
     virtual persistence::DbResult<std::optional<LogicalPoint>> findPoint(
@@ -212,6 +230,8 @@ public:
     DraftArtifactSubmission<LogicalPoint> submitCreatePoint(
         DraftPointCreateRequest request, identity::CurrentSessionResult session,
         bool update = false);
+    DraftArtifactSubmission<quint64> submitDeletePoint(
+        DraftPointDeleteRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<DraftPointPage> submitListPoints(
         DraftPointListRequest request, identity::CurrentSessionResult session);
     DraftArtifactSubmission<std::optional<LogicalPoint>> submitFindPoint(

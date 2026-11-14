@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/http/v1/engineering-state-defaults-page-response.schema.json",
+  "title": "状态含义预设候选页（不携带原文件及生成凭证）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "revisionRowVersion",
+    "setupRowVersion",
+    "previewSha256",
+    "pageNumber",
+    "pageSize",
+    "totalCount",
+    "totalPages",
+    "filter",
+    "rows"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "setupRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "previewSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "pageNumber": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pageSize": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "totalCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "totalPages": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId",
+        "category",
+        "text"
+      ],
+      "properties": {
+        "channelId": {
+          "oneOf": [
+            {
+              "const": ""
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          ]
+        },
+        "category": {
+          "enum": [
+            "",
+            "fault",
+            "alarm",
+            "disconnect",
+            "action",
+            "switch_position"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f]*$"
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "point",
+          "candidate"
+        ],
+        "properties": {
+          "point": {
+            "allOf": [
+              {
+                "$ref": "draft-point-response.schema.json"
+              },
+              {
+                "required": [
+                  "stateSemantics"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "single_point"
+                  },
+                  "stateSemantics": {
+                    "type": "null"
+                  }
+                }
+              }
+            ]
+          },
+          "candidate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pointId",
+              "plannedPoint",
+              "stateDefaultCandidate"
+            ],
+            "properties": {
+              "pointId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+              },
+              "plannedPoint": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "type",
+                  "iec104Inputs"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "type": {
+                    "const": "single_point"
+                  },
+                  "iec104Inputs": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "$ref": "../../project/v1/iec104-input-binding.schema.json"
+                    }
+                  }
+                }
+              },
+              "stateDefaultCandidate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "falseText",
+                  "trueText",
+                  "origin",
+                  "ruleVersion",
+                  "category",
+                  "evidence"
+                ],
+                "properties": {
+                  "falseText": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+                  },
+                  "trueText": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
+                  },
+                  "origin": {
+                    "const": "default"
+                  },
+                  "ruleVersion": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "\\S"
+                  },
+                  "category": {
+                    "enum": [
+                      "fault",
+                      "alarm",
+                      "disconnect",
+                      "action",
+                      "switch_position"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1170,7 +1170,7 @@ export function ScreenEditor({
     </>;
   }
   if (!context.projectId || !context.revisionId) {
-    if (context.business==='central') return <section className="sc-config-entry" aria-label="接线图配置">{context.chooseDraft?<p>请选择上方要继续的草稿。</p>:<><p>选择图片或模板创建接线图，核对图形并关联采集点。</p><ol><li>选择创建方式</li><li>配置画面</li><li>关联采集点</li><li>保存与发布</li></ol>{context.projectId?<>{context.hasSavedDraft&&!context.entryLoading&&<p>已找到保存的配置，可以继续修改。</p>}<button type="button" className="sc-config-start" disabled={!context.canStartEditing} onClick={context.onStartEditing}>{context.entryLoading?'正在读取配置…':context.hasSavedDraft?'继续配置':'开始配置'}</button>{!context.entryLoading&&!context.canStartEditing&&<p>当前无法开始配置，请先处理未完成操作或检查权限。</p>}</>:<p>{context.entryLoading?'正在读取工程…':'请先选择工程，再开始配置。'}</p>}</>}</section>;
+    if (context.business==='central') return <section className="sc-config-entry" aria-label="接线图配置">{context.chooseDraft?<p>请选择上方要继续的草稿。</p>:context.projectId?<><button type="button" className="sc-config-start" disabled={!context.canStartEditing} onClick={context.onStartEditing}>{context.entryLoading?'正在读取配置…':context.hasSavedDraft?'继续配置':'开始配置'}</button>{!context.entryLoading&&!context.canStartEditing&&<p>当前无法开始配置，请先处理未完成操作或检查权限。</p>}</>:context.entryLoading?<p role="status">正在读取工程…</p>:null}</section>;
     return <div className="sc-empty"><Icon name="layers" size={32} /><h2>监控图与电气接线图</h2><p>选择工程并点击“开始编辑”，即可建立画面草稿。</p></div>;
   }
   return <section ref={editorRoot} className={`sc-app sc-editor ${focusMode ? 'sc-editor-focus' : ''}${context.business==='central'&&collectorOpen?' sc-editor--central-wizard':''}`} onKeyDown={keyboard} tabIndex="0" aria-label="图形编辑器">

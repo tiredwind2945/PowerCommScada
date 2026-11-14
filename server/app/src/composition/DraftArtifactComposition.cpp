@@ -295,6 +295,13 @@ public:
             request.expectedRevisionRowVersion, request.expectedPointRowVersion);
     }
 
+    persistence::DbResult<quint64> deletePoint(
+        const project::DraftPointDeleteRequest &request, const std::function<bool()> &authorize) override
+    {
+        return m_points->deleteInDraft(request.projectId, request.revisionId,
+            request.pointId, request.expectedRevisionRowVersion, request.expectedPointRowVersion, authorize);
+    }
+
     persistence::DbResult<project::DraftPointPage> listPoints(
         const project::DraftPointListRequest &request) override
     {
@@ -306,22 +313,43 @@ public:
         if (!revision) return Result::failure(revision.error());
         if (!revision.value()) return Result::failure({persistence::DbErrorCode::NotFound,
             QStringLiteral("草稿修订不存在"), QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
-        const auto points = m_points->searchInChannel(request.revisionId,
-            request.afterPointId, request.channelId, request.searchText, request.limit + 1);
-        if (!points) return Result::failure(points.error());
+        if (request.expectedRevisionRowVersion
+            && revision.value()->rowVersion != request.expectedRevisionRowVersion)
+            return Result::failure({persistence::DbErrorCode::Conflict,
+                QStringLiteral("草稿版本已变化，请重新加载"), QStringLiteral("DRAFT_LIST_REVISION_CHANGED"), false});
+        project::DraftPointPage page;
+        page.revisionRowVersion = revision.value()->rowVersion;
+        if (request.pageNumber > 0) {
+            if (!request.afterPointId.isEmpty())
+                return Result::failure({persistence::DbErrorCode::InvalidData,
+                    QStringLiteral("不能混用页码与游标"), QStringLiteral("POINT_PAGE_INVALID"), false});
+            const auto numbered = m_points->pageInChannel(request.revisionId, request.channelId,
+                request.searchText, request.pageNumber, request.limit, request.lastPage);
+            if (!numbered) return Result::failure(numbered.error());
+            page.points = numbered.value().points;
+            page.pageNumber = numbered.value().pageNumber;
+            page.pageSize = request.limit;
+            page.totalPages = numbered.value().totalPages;
+            page.totalCount = numbered.value().totalCount;
+            page.afterPointId = numbered.value().afterPointId;
+            if (page.pageNumber < page.totalPages && !page.points.isEmpty())
+                page.nextAfterPointId = page.points.last().pointId;
+        } else {
+            const auto points = m_points->searchInChannel(request.revisionId,
+                request.afterPointId, request.channelId, request.searchText, request.limit + 1);
+            if (!points) return Result::failure(points.error());
+            page.points = points.value();
+            if (page.points.size() > request.limit) {
+                page.points.removeLast();
+                page.nextAfterPointId = page.points.last().pointId;
+            }
+        }
         const auto after = findDraft(request.projectId, request.revisionId);
         if (!after) return Result::failure(after.error());
         if (!after.value() || after.value()->rowVersion != revision.value()->rowVersion)
             return Result::failure({persistence::DbErrorCode::Conflict,
                 QStringLiteral("草稿在读取期间变化，请重新加载"),
                 QStringLiteral("DRAFT_LIST_REVISION_CHANGED"), false});
-        project::DraftPointPage page;
-        page.revisionRowVersion = revision.value()->rowVersion;
-        page.points = points.value();
-        if (page.points.size() > request.limit) {
-            page.points.removeLast();
-            page.nextAfterPointId = page.points.last().pointId;
-        }
         return Result::success(std::move(page));
     }
 

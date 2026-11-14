@@ -45,9 +45,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const values={points:[]};for(let offset=0;offset<refs.length;offset+=32){const part=await api('/api/v1/realtime/points/set?'+new URLSearchParams({projectId,points:JSON.stringify(refs.slice(offset,offset+32))}),null,'GET');values.points.push(...part.points);}assert.equal(values.points.length,81);for(const entry of values.points){assert.equal(entry.availability,'current');assert.equal(entry.state.point.value.value,Number(entry.pointId.slice(6))%2===0);assert.ok(entry.partition.partitionId);assert.equal(entry.state.point.sourceTime,null);}evidence.crossPartitionValues=values;save();console.log('PASS cross-partition values');
   await page.getByRole('button',{name:'查看实时数据',exact:true}).last().click();await page.waitForURL('**/ops');
   const runtimeBegan=Date.now();await page.locator('#ops-tab-realtime').click();
-  await page.getByRole('button',{name:'下一页点位',exact:true}).click({timeout:30000});
+  await page.getByRole('button',{name:'下一页',exact:true}).click({timeout:30000});
   await until(async()=>await page.getByRole('button',{name:'point-000100',exact:true}).isVisible(),'second bounded page');
-  await page.getByRole('button',{name:'上一页点位',exact:true}).click();
+  await page.getByRole('button',{name:'上一页',exact:true}).click();
   await until(async()=>await page.getByRole('button',{name:'point-000000',exact:true}).isVisible(),'first bounded page restored');
   evidence.boundedPaging=true;save();console.log('PASS bounded page navigation');await page.getByLabel('搜索点名',{exact:true}).fill('point-099999');await until(async()=>await page.locator('.pc-data-value[data-current=true]').count()===1,'tail point current in real runtime UI',30000);evidence.runtimeLoadAndSearchMs=Date.now()-runtimeBegan;evidence.runtimeText=await page.locator('body').innerText();await page.screenshot({path:path.join(directory,'runtime.png'),fullPage:true});
   // A live single-point WebSocket must receive a partition delta promptly,

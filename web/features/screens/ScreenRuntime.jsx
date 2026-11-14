@@ -22,7 +22,7 @@ export function ScreenRuntime({context}) {
   const [projectId,setProjectId]=useState(''), [projects,setProjects]=useState([]), [directoryNote,setDirectoryNote]=useState('');
   const [collectorDevice,setCollectorDevice]=useState('');
   const [selected,setSelected]=useState(''), [page,setPage]=useState(null), [document,setDocument]=useState(null), [readings,setReadings]=useState({});
-  const [message,setMessage]=useState('选择工程，读取已发布画面。'), [busy,setBusy]=useState(false), [failure,setFailure]=useState(false);
+  const [message,setMessage]=useState('正在核验工程状态并读取已发布画面。'), [busy,setBusy]=useState(false), [failure,setFailure]=useState(false);
   const [zoom,setZoom]=useState(1), [fitted,setFitted]=useState(true), [foreground,setForeground]=useState(!globalThis.document.hidden);
   const [sidebar,setSidebar]=useState(true), [focus,setFocus]=useState(false), [activeElement,setActiveElement]=useState(''), [query,setQuery]=useState(''), [lastUpdated,setLastUpdated]=useState(null);
   const request=useRef(0), abort=useRef(null), callbacks=useRef(context), sceneRef=useRef(document), projectRef=useRef(projectId), autoRead=useRef(''), viewport=useRef(null), previousReadings=useRef({});
@@ -53,12 +53,12 @@ export function ScreenRuntime({context}) {
       if(stopped)return;
       if(result.schemaVersion!=='1'||!Array.isArray(result.projects))throw new Error('工程目录格式异常。');
       const authorized=result.projects.filter(item=>item&&validId(item.projectId)&&typeof item.name==='string');
-      setProjects(authorized);setDirectoryNote(result.nextAfterProjectId?'目录显示首批授权工程，可输入其他工程 ID。':'');
+      setProjects(authorized);setDirectoryNote(result.nextAfterProjectId?'工程上下文不唯一，请联系管理员核查。':'');
       if(!projectRef.current&&authorized.length===1&&!result.nextAfterProjectId){autoRead.current=authorized[0].projectId;setProjectId(authorized[0].projectId);}
     }).catch(reason=>{
       if(stopped)return;setProjects([]);
       if(reason.status===401){callbacks.current.onSessionExpired?.();return;}
-      setDirectoryNote(reason.status===403?'可输入工程 ID，按画面权限读取。':'工程目录暂不可用，可输入工程 ID。');
+      setDirectoryNote(reason.status===403?'无法核验工程访问范围，请检查权限后重试。':'工程状态暂不可用，请重新读取。');
     });
     return()=>{stopped=true;controller.abort();};
   },[context.visible,foreground,context.embeddedShell]);
@@ -128,7 +128,6 @@ export function ScreenRuntime({context}) {
   const activeReading=active?.binding?readings[bindingKey(active.binding)]:null;
   const activeState=active?displayState(active,activeReading?.state,activeReading?.confirmed??false):null;
   const shown=rows.filter(row=>`${row.element.text} ${row.binding.pointId} ${row.binding.nodeId}`.toLowerCase().includes(query.toLowerCase()));
-  const projectName=context.projectName||projects.find(item=>item.projectId===projectId)?.name;
   const connectionText=!foreground||!context.visible?'已暂停 · 返回后重新同步':bindings.length===0?'静态场景':current===bindings.length?(abnormal?'已同步 · 请核查质量':'实时同步'):'正在同步';
   function selectElement(event,element){
     event?.stopPropagation();
@@ -148,8 +147,6 @@ export function ScreenRuntime({context}) {
   return <section className={`sc-app sc-runtime${focus?' sc-runtime-focus':''}`} aria-label="已发布监控画面">
     <header className="sc-runtime-heading"><div><span className="sc-runtime-breadcrumb">运行监控 / 图形画面</span><h2>监控画面</h2></div><span className="sc-runtime-badge"><Icon name="monitor" size={15}/>运行只读</span></header>
     <form className="sc-runtime-toolbar" onSubmit={list}>
-      {!context.embeddedShell&&projects.length>0&&<label>工程<select aria-label="授权画面工程" value={projects.some(item=>item.projectId===projectId)?projectId:''} onChange={event=>{autoRead.current=event.target.value;setProjectId(event.target.value);}}><option value="">输入工程 ID</option>{projects.map(item=><option key={item.projectId} value={item.projectId}>{item.name}</option>)}</select></label>}
-      {!context.embeddedShell&&<label className="sc-runtime-project-id">工程 ID<input aria-label="画面工程 ID" required maxLength="64" placeholder="输入工程 ID" value={projectId} onChange={event=>setProjectId(event.target.value)}/></label>}
       <button className="sc-primary" disabled={busy||!context.visible} aria-label="读取已发布画面"><Icon name="refresh" size={15}/>{busy?'读取中…':'读取画面'}</button>
       <label className="sc-runtime-screen-select">已发布画面<select aria-label="已发布画面" value={selected} disabled={!page||busy} onChange={event=>void load(event.target.value)}><option value="">选择画面</option>{selected&&scene&&!page?.screens.some(item=>item.screenId===selected)&&<option value={selected}>{scene.name}</option>}{page?.screens.map(item=><option key={item.screenId} value={item.screenId}>{item.name}</option>)}</select></label>
       {scene&&<><button type="button" disabled={busy} aria-label="重新同步" title="重新读取已发布画面并同步点值" onClick={()=>void load(selected)}><Icon name="refresh" size={16}/>重新同步</button><button type="button" aria-pressed={focus} onClick={()=>setFocus(value=>!value)}><Icon name={focus?'back':'expand'} size={16}/>{focus?'退出专注':'专注画面'}</button></>}
@@ -165,7 +162,7 @@ export function ScreenRuntime({context}) {
       </div>
       <div className="sc-runtime-body" data-sidebar={sidebar?'open':'closed'}>
         <div className="sc-runtime-stage" data-navigation={scene.navigation?.placement}>
-          <div className="sc-runtime-stage-header"><div><strong>{scene.name}</strong><span>{projectName||projectId}</span></div><div><span className="sc-runtime-connection" data-current={valid===bindings.length&&bindings.length>0}>{connectionText}</span><button type="button" title={sidebar?'收起点值明细':'显示点值明细'} aria-label={sidebar?'收起点值明细':'显示点值明细'} aria-pressed={sidebar} onClick={()=>setSidebar(value=>!value)}><Icon name="layers" size={17}/></button></div></div>
+          <div className="sc-runtime-stage-header"><div><strong>{scene.name}</strong></div><div><span className="sc-runtime-connection" data-current={valid===bindings.length&&bindings.length>0}>{connectionText}</span><button type="button" title={sidebar?'收起点值明细':'显示点值明细'} aria-label={sidebar?'收起点值明细':'显示点值明细'} aria-pressed={sidebar} onClick={()=>setSidebar(value=>!value)}><Icon name="layers" size={17}/></button></div></div>
           <div ref={viewport} className="sc-canvas sc-runtime-canvas" style={{background:scene.background}}><SceneSvg scene={scene} readings={readings} zoom={zoom} selection={activeElement?[activeElement]:[]} hideNavigation onElementPointer={selectElement} onElementActivate={selectElement} onCanvasPointer={()=>setActiveElement('')}/></div>
           <SceneNavigation scene={scene} disabled={busy} onNavigate={id=>void load(id)}/>
           <div className="sc-runtime-zoom" aria-label="监控画布缩放"><button type="button" aria-label="缩小监控画面" onClick={()=>adjustZoom(1/1.2)}><Icon name="zoomOut" size={17}/></button><span>{Math.round(zoom*100)}%</span><button type="button" aria-label="放大监控画面" onClick={()=>adjustZoom(1.2)}><Icon name="zoomIn" size={17}/></button><button type="button" aria-pressed={fitted} aria-label="适应监控画布" onClick={fit}><Icon name="fit" size={17}/>适应画布</button></div>
@@ -192,6 +189,6 @@ export function ScreenRuntime({context}) {
         </aside>}
       </div>
       <footer className="sc-runtime-foot"><div className="sc-runtime-legend" aria-label="内置状态图例">{usesValueLegend(scene)?<><span>当前有效</span><span data-state="invalid">陈旧 / 待同步 / 无效</span><small>数值含义按工程映射显示</small></>:<><span data-state="closed">合位</span><span data-state="open">分位</span><span data-state="invalid">待同步 / 无效</span><small>内置配色，图元可自定义映射</small></>}</div><div className="sc-runtime-sync"><span>{lastUpdated?`最近更新 ${lastUpdated.toLocaleTimeString('zh-CN',{hour12:false})}`:bindings.length?'等待实时确认':'静态场景'}</span><details><summary>发布信息</summary><span>已发布修订 {document.revisionId}</span><span>场景版本 {document.rowVersion}</span></details></div></footer>
-    </>:<div className="sc-runtime-empty"><Icon name="monitor" size={44}/><h3>{busy?'正在读取已发布画面':failure?'画面暂不可用':page&&!page.screens.length?'尚无已发布画面':'开始查看监控画面'}</h3><p>{failure?'请根据上方提示处理后重新读取。':page&&!page.screens.length?'在配置与维护中创建画面，随工程发布后即可在此查看。':context.embeddedShell?'选择已发布画面，设备状态与点位数据将按当前权限同步。':'选择工程和已发布画面，设备状态与点位数据将按当前权限同步。'}</p><span>监控图 · 电气接线图 · 点值与质量</span></div>}
+    </>:<div className="sc-runtime-empty"><Icon name="monitor" size={44}/><h3>{busy?'正在读取已发布画面':failure?'画面暂不可用':page&&!page.screens.length?'尚无已发布画面':'开始查看监控画面'}</h3><p>{failure?'请根据上方提示处理后重新读取。':page&&!page.screens.length?'在配置与维护中创建画面，随工程发布后即可在此查看。':context.embeddedShell?'选择已发布画面，设备状态与点位数据将按当前权限同步。':'选择已发布画面，设备状态与点位数据将按当前权限同步。'}</p><span>监控图 · 电气接线图 · 点值与质量</span></div>}
   </section>;
 }

@@ -31,10 +31,10 @@ export function EditorTabs({id, label, items, value, onChange}) {
     onChange(items[index].id);
     if (focus) ref.current?.querySelectorAll('[role="tab"]')[index]?.focus();
   };
-  return <div className="sc-panel-tabs" role="tablist" aria-label={label} aria-orientation="horizontal" ref={ref}>
+  return <div className="sc-panel-tabs pc-tabs" role="tablist" aria-label={label} aria-orientation="horizontal" ref={ref}>
     {items.map((item, index) => <button type="button" key={item.id} id={editorTabIds(id, item.id).tab}
       role="tab" aria-selected={value === item.id} aria-controls={editorTabIds(id, item.id).panel}
-      tabIndex={value === item.id ? 0 : -1} className={value === item.id ? 'is-active' : ''}
+      tabIndex={value === item.id ? 0 : -1} className={value === item.id ? 'pc-tab is-active' : 'pc-tab'}
       onClick={() => choose(index)} onKeyDown={event => {
         const next = editorTabKeyIndex(event.key, index, items.length);
         if (next !== undefined) {event.preventDefault();event.stopPropagation();choose(next, true);}

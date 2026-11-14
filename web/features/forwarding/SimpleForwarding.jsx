@@ -1,79 +1,80 @@
-import React, {useEffect, useState} from 'react';
-import {CaretDown, CaretRight, DesktopTower, FileText, PencilSimple, Plus, Trash} from '@phosphor-icons/react';
-import {protocolLabels} from './model.mjs';
+import React, {useEffect, useMemo, useState} from 'react';
+import {Plus} from '@phosphor-icons/react';
+import {createDestination, protocolLabels, validateConfiguration, literalIp} from './model.mjs';
 import {ForwardingUnknownSave} from './ForwardingUI.jsx';
+import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {IpAddressInput} from '../../shared/ui/IpAddressInput.jsx';
 import './simple-forwarding.css';
 
-// The quick view shares the editor's configuration and write lifecycle.
-export function SimpleForwarding({context, page, configuration, selected, selectedId, mappings, nodes, sourceReady, newProtocol, editable, busy, conflict, unknown, rcdPending, accessBlocked, dirty, errors, message, runtimeTarget, onProtocol, onAdd, onSelect, onPatch, onSettings, onAll, onLoad, onSources, onSave, onPublish, onSelectPoints, onRemoveRange, onVerify, onCopy, onDiscardBlocked, onRemove, onAdvanced}) {
-  const [removePending, setRemovePending] = useState(false);
-  const [rangePending, setRangePending] = useState('');
-  const [parametersOpen, setParametersOpen] = useState(false);
-  const [targetOpen, setTargetOpen] = useState(true);
-  useEffect(() => {setRemovePending(false); setRangePending(''); setParametersOpen(false);}, [selectedId]);
-  const errorText = errors.join('\n');
-  useEffect(() => {if (errorText) setParametersOpen(true);}, [selectedId, errorText]);
-  const setting = (label, key, number = false, min, max) => <label>{label}<input aria-label={label} type={number ? 'number' : 'text'} value={selected[selected.protocol][key]} min={min} max={max} disabled={!editable} onChange={e => onSettings({[key]: number ? Number(e.target.value) : e.target.value})}/></label>;
-  const normalProtocol = selected && ['iec104Server', 'udpSender'].includes(selected.protocol);
-  const ranges = (configuration?.iec104Ranges || []).filter(range => range.destinationId === selectedId);
-  const enabledMappings = mappings.filter(mapping => mapping.enabled);
-  const foldNode = !!(normalProtocol && sourceReady && nodes.length === 1 && selected.nodeId === nodes[0]);
-  const nodeField = selected && <label>执行节点<select aria-label="执行节点" value={selected.nodeId} disabled={!editable || !normalProtocol || !sourceReady || mappings.length > 0 || ranges.length > 0} onChange={e => onPatch({nodeId:e.target.value, ...(e.target.value ? {} : {enabled:false})})}><option value="">请选择节点</option>{selected.nodeId && !nodes.includes(selected.nodeId) && <option value={selected.nodeId}>{selected.nodeId}（来源尚未核验）</option>}{nodes.map(node => <option key={node} value={node}>{node}</option>)}</select></label>;
-  const selectedCard = selected && <article className="sf-card" aria-label={selected.name}>
-        <div className="sf-card-heading"><strong>{selected.name}</strong><span>{protocolLabels[selected.protocol]}</span><label className="sf-enable"><input type="checkbox" aria-label="启用草稿目标" checked={selected.enabled} disabled={!editable || !selected.nodeId || !normalProtocol} onChange={e => onPatch({enabled:e.target.checked})}/>启用</label>{removePending ? <><span className="sf-remove-note">移除目标会同时移除关联点位和地址区间。</span><button type="button" disabled={!editable || rcdPending} onClick={() => {onRemove();setRemovePending(false);}}>确认移除草稿目标</button><button type="button" onClick={() => setRemovePending(false)}>取消</button></> : <button type="button" disabled={!editable || rcdPending} onClick={() => setRemovePending(true)}>移除草稿目标</button>}</div>
-        <div className="sf-row"><div className="sf-row-title"><span className="sf-icon sf-icon-points"><FileText size={25}/></span><div><h3>转发点表</h3>{context.business !== 'central' && <p>选择当前采集点</p>}</div></div><div className="sf-points"><div><strong>{mappings.length} 个已选点{mappings.length !== enabledMappings.length ? `（停用 ${mappings.length - enabledMappings.length}）` : ''}{ranges.length > 0 ? ` · ${ranges.length} 条地址区间` : ''}</strong><p>全选只包含当前节点已有采集点，日后新增的点需再次选择。</p>{ranges.length > 0 && <p>已有地址区间可查看或移除，保留原参数。</p>}</div><button type="button" disabled={!editable || !sourceReady || !selected.nodeId || rcdPending || !normalProtocol} onClick={onAll}>全选当前节点采集点</button><button type="button" disabled={busy || rcdPending || !normalProtocol} onClick={onSelectPoints}>选择点和调整地址</button></div></div>
-        {ranges.length > 0 && <details className="sf-ranges" key={`ranges-${selectedId}`}><summary>已有地址区间（{ranges.length}）</summary><p>区间配置将保留。移除只修改草稿，发布后才生效。</p>{ranges.map(range => <div className="sf-range" key={range.rangeId}><span>来源 {range.sourceChannelId} · 类型 {range.sourceTypeId} · 输入 {range.firstInputIoa}–{range.lastInputIoa} → 输出 {range.firstOutputIoa}–{range.firstOutputIoa + range.lastInputIoa - range.firstInputIoa}（类型 {range.outputTypeId}） · {range.enabled ? '已启用' : '已停用'}</span>{rangePending === range.rangeId ? <><button type="button" disabled={!editable || rcdPending} onClick={() => {onRemoveRange(range.rangeId); setRangePending('');}}>确认移除区间</button><button type="button" onClick={() => setRangePending('')}>取消</button></> : <button type="button" disabled={!editable || rcdPending} onClick={() => setRangePending(range.rangeId)}>移除区间</button>}</div>)}</details>}
-        <div className="sf-row"><div className="sf-row-title"><span className="sf-icon"><DesktopTower size={25}/></span><div><h3>转发连接</h3>{context.business !== 'central' && <p>填写目标连接信息</p>}</div></div><div className="sf-row-content"><div className="sf-fields"><label>目标名称<input aria-label="目标名称" value={selected.name} maxLength="128" disabled={!editable || !normalProtocol} onChange={e => onPatch({name:e.target.value})}/></label>{context.business === 'central' && <label>转发协议<input value={protocolLabels[selected.protocol]||selected.protocol} readOnly aria-label="转发协议"/></label>}{normalProtocol && (selected.protocol === 'udpSender' ? <>{setting('远端 IP', 'remoteAddress')}</> : <>{setting('监听 IP', 'listenAddress')}</>)}{!foldNode && nodeField}{!normalProtocol && <p className="sf-preserved">此协议只读，原有配置将保留。监听地址 {selected.modbusTcpServer?.listenAddress}:{selected.modbusTcpServer?.port}，单元 ID {selected.modbusTcpServer?.defaultUnitId}。</p>}</div>
-        {selected.protocol === 'iec104Server' && context.business === 'central' && <div className="sf-fields sf-central-parameters">{setting('监听端口', 'port', true, 1, 65535)}{setting('公共地址 CA', 'commonAddress', true, 1, 65535)}{foldNode && nodeField}</div>}
-        {selected.protocol === 'iec104Server' && context.business !== 'central' && <details className="sf-parameters" key={selectedId} open={parametersOpen} onToggle={event => setParametersOpen(event.currentTarget.open)}><summary>连接参数 · 端口 {selected.iec104Server.port} · CA {selected.iec104Server.commonAddress}</summary><div className="sf-fields">{setting('监听端口', 'port', true, 1, 65535)}{setting('公共地址 CA', 'commonAddress', true, 1, 65535)}{foldNode && nodeField}</div></details>}
-        {selected.protocol === 'udpSender' && context.business === 'central' && <div className="sf-fields sf-central-parameters">{setting('远端端口', 'remotePort', true, 1, 65535)}{selected.udpSender.payloadProfileId === 'ev8000.point.v1' && setting('巡视站号', 'stationId', true, 0, 65535)}{foldNode && nodeField}</div>}
-        {selected.protocol === 'udpSender' && context.business !== 'central' && <details className="sf-parameters" key={selectedId} open={parametersOpen} onToggle={event => setParametersOpen(event.currentTarget.open)}><summary>连接参数 · 端口 {selected.udpSender.remotePort}{selected.udpSender.payloadProfileId === 'ev8000.point.v1' ? ` · 巡视站号 ${selected.udpSender.stationId}` : ''}</summary><div className="sf-fields">{setting('远端端口', 'remotePort', true, 1, 65535)}{selected.udpSender.payloadProfileId === 'ev8000.point.v1' && setting('巡视站号', 'stationId', true, 0, 65535)}{foldNode && nodeField}</div></details>}</div></div>
-        {selected.protocol === 'udpSender' && selected.udpSender.payloadProfileId === 'ev8000.point.v1' && <p className="sf-note">此目标使用巡视 UDP 格式；原有站时区及无源时标处理设置将保留。</p>}
-        {selected.protocol === 'iec104Server' && ['127.0.0.1', '::1', 'localhost'].includes(selected.iec104Server.listenAddress) && <p className="sf-note">监听地址为本机回环地址，其他设备无法连接；需要外部访问时请填写合适的网卡地址。</p>}
-        {!selected.enabled && <p className="sf-note">目标尚未启用，发布后不会发送。</p>}
-      </article>;
-  // The central view uses the reviewed table and inline editor, while all
-  // mutations still go through the shared forwarding editor's lifecycle.
-  const centralCard = selected && <div className="sf-central-editor">
-    <div className="sf-central-edit-grid">
-      <label>目标名称<input aria-label="目标名称" value={selected.name} maxLength="128" disabled={!editable || !normalProtocol} onChange={e=>onPatch({name:e.target.value})}/></label>
-      <label>转发协议<input value={protocolLabels[selected.protocol]||selected.protocol} readOnly aria-label="转发协议"/></label>
-      {normalProtocol && (selected.protocol==='udpSender'?setting('远端 IP','remoteAddress'):setting('监听 IP','listenAddress'))}
-      {selected.protocol==='iec104Server'&&<>{setting('监听端口','port',true,1,65535)}{setting('公共地址 CA','commonAddress',true,1,65535)}</>}
-      {selected.protocol==='udpSender'&&setting('远端端口','remotePort',true,1,65535)}
-    </div>
-    {!normalProtocol&&<p className="sf-preserved">此协议只读，原有配置将保留。</p>}
-    <div className="sf-central-edit-footer"><div><FileText size={19} aria-hidden="true"/><span>已选择 <strong>{mappings.length}</strong> 个采集点{mappings.length!==enabledMappings.length?`（停用 ${mappings.length-enabledMappings.length}）`:''}</span><button type="button" disabled={busy||rcdPending||!normalProtocol} onClick={onSelectPoints}>选择点位</button></div>
-      {removePending?<div><span>移除目标会同时移除关联点位和地址区间。</span><button type="button" disabled={!editable||rcdPending} onClick={()=>{onRemove();setRemovePending(false);}}>确认移除草稿目标</button><button type="button" onClick={()=>setRemovePending(false)}>取消</button></div>:<button type="button" className="sf-central-remove" disabled={!editable||rcdPending} onClick={()=>setRemovePending(true)}><Trash size={16} aria-hidden="true"/>移除目标</button>}
-    </div>
-    <details className="sf-central-advanced"><summary>更多连接与点位设置</summary>
-      <label className="sf-enable"><input type="checkbox" aria-label="启用草稿目标" checked={selected.enabled} disabled={!editable||!selected.nodeId||!normalProtocol} onChange={e=>onPatch({enabled:e.target.checked})}/>启用目标</label>
-      {nodeField}
-      {selected.protocol==='udpSender'&&selected.udpSender.payloadProfileId==='ev8000.point.v1'&&setting('巡视站号','stationId',true,0,65535)}
-      <button type="button" disabled={!editable||!sourceReady||!selected.nodeId||rcdPending||!normalProtocol} onClick={onAll}>全选当前节点采集点</button>
-      <p>全选只包含当前节点已有采集点，日后新增的点需再次选择。</p>
-      {ranges.length>0&&<div><strong>已有地址区间（{ranges.length}）</strong>{ranges.map(range=><div className="sf-range" key={range.rangeId}><span>来源 {range.sourceChannelId} · 类型 {range.sourceTypeId} · 输入 {range.firstInputIoa}–{range.lastInputIoa} → 输出 {range.firstOutputIoa}–{range.firstOutputIoa+range.lastInputIoa-range.firstInputIoa} · {range.enabled?'已启用':'已停用'}</span>{rangePending===range.rangeId?<><button type="button" disabled={!editable||rcdPending} onClick={()=>{onRemoveRange(range.rangeId);setRangePending('');}}>确认移除区间</button><button type="button" onClick={()=>setRangePending('')}>取消</button></>:<button type="button" disabled={!editable||rcdPending} onClick={()=>setRangePending(range.rangeId)}>移除区间</button>}</div>)}</div>}
-    </details>
-    {selected.protocol==='iec104Server'&&['127.0.0.1','::1','localhost'].includes(selected.iec104Server.listenAddress)&&<p className="sf-note">监听地址为本机回环地址，其他设备无法连接；需要外部访问时请填写合适的网卡地址。</p>}
-    {!selected.enabled&&<p className="sf-note">目标尚未启用，发布后不会发送。</p>}
-  </div>;
-  return <section className={`sf-page${context.business === 'central' ? ' sf-page--central' : ''}`} aria-label="转发配置">
-    <header className="sf-heading"><div className="sf-actions">{onAdvanced&&<button type="button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={onAdvanced}>详细转发配置</button>}<button type="button" disabled={busy || dirty || !!unknown || rcdPending || accessBlocked || !context.revisionId} onClick={onLoad}>刷新</button><button type="button" disabled={!editable || !dirty || rcdPending || accessBlocked} onClick={onSave}>保存草稿</button><button className="sf-primary" type="button" disabled={!editable || !page || rcdPending || accessBlocked || context.publicationDenied || !!errors.length} onClick={onPublish}>发布</button></div></header>
-    {message && <p role="status" className={conflict || unknown ? 'sf-message sf-error' : 'sf-message'}>{message}</p>}
-    {runtimeTarget && <p className="sf-message">来自运行排障：{context.runtimeReference.name}。{runtimeTarget.status === 'found' ? '已选中对应目标。' : runtimeTarget.message} <button type="button" disabled={busy || dirty || !!unknown || rcdPending} onClick={context.onReturnRuntime}>返回运行排障</button></p>}
-    {unknown && <ForwardingUnknownSave operationId={unknown.operationId} busy={busy} onVerify={onVerify} onCopy={onCopy}/>}
-    {accessBlocked && <button type="button" disabled={busy} onClick={onDiscardBlocked}>放弃受限的本地未保存配置</button>}
-    {errors.length > 0 && <ul className="sf-error" aria-label="转发配置检查问题">{errors.map((error, i) => <li key={`${i}:${error}`}>{error}</li>)}</ul>}
-    {configuration && <div className="sf-region">
-      <div className="sf-section-title"><div><h2>转发目标</h2>{context.business !== 'central' && <p>每个目标单独设置连接和转发点。</p>}</div><span>{configuration.destinations.length} 个转发目标</span></div>
-      {!sourceReady && !busy && <p className="sf-message">采集点读取未完成。<button type="button" disabled={conflict || !!unknown || rcdPending} onClick={onSources}>重新读取采集点</button></p>}
-      {!configuration.destinations.length && <div className="sf-empty">还没有转发目标，选择协议后添加。</div>}
-      {context.business === 'central' && configuration.destinations.length > 0 && <div className="sf-target-table-wrap"><table className="sf-target-table"><thead><tr><th aria-label="展开"/><th>目标名称</th><th>转发协议</th><th>目标地址</th><th>转发点数</th><th>状态</th><th>操作</th></tr></thead><tbody>{configuration.destinations.map(item=>{const address=item.protocol==='iec104Server'?`${item.iec104Server.listenAddress}:${item.iec104Server.port}`:item.protocol==='udpSender'?`${item.udpSender.remoteAddress}:${item.udpSender.remotePort}`:'—';const open=selectedId===item.destinationId&&targetOpen;const select=()=>{if(selectedId===item.destinationId)setTargetOpen(!targetOpen);else{onSelect(item.destinationId);setTargetOpen(true);}};return <React.Fragment key={item.destinationId}><tr className={open?'sf-target-active':undefined}><td><button type="button" className="sf-target-toggle" disabled={busy||rcdPending} aria-expanded={open} aria-label={`${open?'收起':'展开'}${item.name}`} onClick={select}>{open?<CaretDown size={17}/>:<CaretRight size={17}/>}</button></td><td><strong>{item.name}</strong></td><td>{protocolLabels[item.protocol]||item.protocol}</td><td>{address}</td><td>{(configuration.mappings||[]).filter(mapping=>mapping.destinationId===item.destinationId).length} 点</td><td><span className="sf-target-status">{item.enabled?'已启用':'未启用'}</span></td><td><button type="button" className="sf-target-edit" disabled={busy||rcdPending} onClick={()=>{onSelect(item.destinationId);setTargetOpen(true);}}><PencilSimple size={17} aria-hidden="true"/>编辑</button></td></tr>{open&&<tr className="sf-target-detail"><td colSpan={7}>{centralCard}</td></tr>}</React.Fragment>;})}</tbody></table></div>}
-      {context.business !== 'central' && configuration.destinations.length > 1 && <div className="sf-targets" aria-label="转发目标列表">{configuration.destinations.map(item => <button type="button" key={item.destinationId} disabled={busy || rcdPending} aria-pressed={selectedId === item.destinationId} onClick={() => onSelect(item.destinationId)}>{item.name}<small>{protocolLabels[item.protocol]}</small></button>)}</div>}
-      {context.business !== 'central' && selectedCard}
+export function quickDestination(protocol, nodes, destinations) {
+  const destination = createDestination(protocol, nodes.length === 1 ? nodes[0] : '');
+  let number = 1;
+  while (destinations.some(item => item.name === `转发目标 ${number}`)) number++;
+  destination.name = `转发目标 ${number}`;
+  destination.enabled = !!destination.nodeId;
+  if (protocol === 'udpSender') {
+    Object.assign(destination.udpSender, {remoteAddress:'',remotePort:9300,localAddress:'0.0.0.0',payloadProfileId:'ev8000.point.v1',stationId:0,timestampZone:'Asia/Shanghai',missingSourceTime:'sendTime',ackMode:'none'});
+    destination.qualityLossPolicy='allowWithDiagnostic';destination.sendPolicy.mode='everyUpdate';
+  } else {
+    const used = new Set(destinations.filter(item => item.nodeId === destination.nodeId && item.protocol !== 'udpSender').map(item => item[item.protocol].port));
+    while (used.has(destination.iec104Server.port) && destination.iec104Server.port < 65535) destination.iec104Server.port++;
+  }
+  return destination;
+}
 
-      <div className="sf-add"><label>协议<select aria-label="新目标协议" value={newProtocol} disabled={!editable} onChange={e => onProtocol(e.target.value)}><option value="iec104Server">IEC 104</option><option value="udpSender">UDP</option></select></label><button type="button" disabled={!editable || rcdPending || configuration.destinations.length >= 100 || !sourceReady} onClick={()=>{onAdd();setTargetOpen(true);}}><Plus size={18} aria-hidden="true"/> 添加转发目标</button></div>
-      <div className="sf-bottom"><span>发布会应用完整工程配置，采集连接可能短暂重连。</span></div>
-    </div>}
+// Local dialogs apply one complete row to the parent's draft. Only the parent saves.
+export function SimpleForwarding({context, page, configuration, nodes, sourceReady, editable, busy, conflict, unknown, rcdPending, accessBlocked, dirty, errors, message, runtimeTarget, selectionView=false, selectedId='', onView, onSelect, onLoad, onSources, onSave, onPublish, onSelectPoints, onVerify, onCopy, onDiscardBlocked, onRemove, onAdvanced, onCommitTarget, onEditorPending, editorReset, baseline='', children}) {
+  const [editor,setEditor]=useState(null),[error,setError]=useState(''),[remove,setRemove]=useState(null);
+  useEffect(()=>{setEditor(null);setError('');setRemove(null);},[editorReset]);
+  useEffect(()=>{onEditorPending?.(!!editor);return()=>onEditorPending?.(false);},[!!editor,onEditorPending]);
+  const locked=busy||!!unknown||rcdPending||accessBlocked;
+  const close=()=>{setEditor(null);setError('');};
+  const open=(target)=>{setEditor({creating:!target,value:target?structuredClone(target):quickDestination('iec104Server',nodes,configuration.destinations)});setError('');};
+  const target=editor?.value;
+  const patch=values=>{setEditor(current=>({...current,value:{...current.value,...values}}));setError('');};
+  const settings=values=>patch({[target.protocol]:{...target[target.protocol],...values}});
+  const setting=(label,key,min,max)=><label>{label}<input aria-label={label} type="number" min={min} max={max} value={target[target.protocol][key]} disabled={!editable} onChange={event=>settings({[key]:event.target.value===''?'':Number(event.target.value)})}/></label>;
+  function apply(){
+    if(!editable)return;
+    const candidate={...target,name:target.name.trim()};
+    const destinations=editor.creating?[...configuration.destinations,candidate]:configuration.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item);
+    const issues=validateConfiguration({schemaVersion:2,projectId:configuration.projectId,destinations,mappings:[],iec104Ranges:[]});
+    if(!candidate.nodeId||!nodes.includes(candidate.nodeId)){setError('请选择已核验的执行节点。');return;}
+    if(!literalIp(candidate[candidate.protocol][candidate.protocol==='udpSender'?'remoteAddress':'listenAddress'])){setError('请填写有效的 IPv4 或 IPv6 地址。');return;}
+    if(issues.length){setError(issues[0]);return;}
+    onCommitTarget(candidate,editor.creating);close();
+  }
+  const targetRows=useMemo(()=>{
+    if(!configuration)return new Map();
+    const previous=baseline?JSON.parse(baseline):{destinations:[],mappings:[],iec104Ranges:[]};
+    const group=value=>{const rows=new Map((value.destinations||[]).map(item=>[item.destinationId,{destination:item,mappings:[],ranges:[]}]));for(const mapping of value.mappings||[])rows.get(mapping.destinationId)?.mappings.push(mapping);for(const range of value.iec104Ranges||[])rows.get(range.destinationId)?.ranges.push(range);return rows;};
+    const saved=group(previous),current=group(configuration);
+    return new Map([...current].map(([id,row])=>[id,{count:row.mappings.length,saved:saved.has(id)&&JSON.stringify(saved.get(id))===JSON.stringify(row)}]));
+  },[configuration,baseline]);
+  return <section className="sf-page sf-page--central" aria-label="转发配置">
+    <div className="sf-workspace-bar"><nav className="pc-tabs sf-workspace-tabs" aria-label="转发配置内容">
+      <button type="button" className="pc-tab" aria-current={!selectionView?'page':undefined} disabled={locked} onClick={()=>onView?.(false)}>转发配置</button>
+      <button type="button" className="pc-tab" aria-current={selectionView?'page':undefined} disabled={locked} onClick={()=>onView?.(true)}>转发点维护</button>
+    </nav><div className="sf-actions">{onAdvanced&&<details className="sf-more"><summary aria-label="更多转发配置">更多</summary><button type="button" disabled={locked} onClick={onAdvanced}>详细转发配置</button></details>}<button type="button" disabled={locked||dirty||!context.revisionId} onClick={onLoad}>刷新</button><button type="button" disabled={!editable||!dirty||rcdPending||accessBlocked} onClick={onSave}>保存草稿</button><button className="sf-primary" type="button" disabled={!editable||!page||rcdPending||accessBlocked||context.publicationDenied||!!errors.length} onClick={onPublish}>发布</button></div></div>
+    {message&&message!=='选择工程草稿后配置转发目标。'&&<p role="status" className={conflict||unknown?'sf-message sf-error':'sf-message'}>{message}</p>}
+    {runtimeTarget&&<p className="sf-message">来自运行排障：{context.runtimeReference.name}。{runtimeTarget.status==='found'?'已选中对应目标。':runtimeTarget.message} <button type="button" disabled={locked||dirty} onClick={context.onReturnRuntime}>返回运行排障</button></p>}
+    {unknown&&<ForwardingUnknownSave operationId={unknown.operationId} busy={busy} onVerify={onVerify} onCopy={onCopy}/>}
+    {accessBlocked&&<button type="button" disabled={busy} onClick={onDiscardBlocked}>放弃受限的本地未保存配置</button>}
+    {errors.length>0&&<ul className="sf-error" aria-label="转发配置检查问题">{errors.map((issue,i)=><li key={`${i}:${issue}`}>{issue}</li>)}</ul>}
+    {!configuration&&!busy&&<div className="sf-empty">转发配置未读取。<button type="button" disabled={locked||conflict} onClick={onLoad}>重新读取</button></div>}
+    {configuration&&(selectionView?<><div className="sf-point-context"><label>转发目标<select aria-label="转发目标" value={selectedId} disabled={locked} onChange={event=>onSelect(event.target.value)}><option value="" disabled>选择转发目标</option>{configuration.destinations.map(item=><option key={item.destinationId} value={item.destinationId}>{item.name}</option>)}</select></label>{!configuration.destinations.length&&<button type="button" className="sf-primary" disabled={!editable||!sourceReady} onClick={()=>open(null)}><Plus size={16}/>添加转发目标</button>}</div>{children}</>:<div className="sf-region">
+      <div className="sf-target-toolbar"><span>{configuration.destinations.length} 个转发目标</span><button type="button" className="sf-primary" disabled={!editable||rcdPending||configuration.destinations.length>=100||!sourceReady} onClick={()=>open(null)}><Plus size={16} aria-hidden="true"/>添加转发目标</button></div>
+      {!sourceReady&&!busy&&<p className="sf-message">采集点读取未完成。<button type="button" disabled={conflict||!!unknown||rcdPending} onClick={onSources}>重新读取采集点</button></p>}
+      {configuration.destinations.length?<div className="sf-target-table-wrap"><table className="sf-target-table"><thead><tr><th>目标名称</th><th>转发协议</th><th>连接地址</th><th>转发点数</th><th>配置状态</th><th>操作</th></tr></thead><tbody>{configuration.destinations.map(item=>{const address=item.protocol==='udpSender'?`${item.udpSender.remoteAddress}:${item.udpSender.remotePort}`:`${item[item.protocol].listenAddress}:${item[item.protocol].port}`;const count=targetRows.get(item.destinationId).count;const normal=['iec104Server','udpSender'].includes(item.protocol);return <tr key={item.destinationId}><td><button type="button" className="sf-name-link" disabled={locked||!normal} onClick={()=>open(item)}>{item.name}</button><small>{item.nodeId||'待分配节点'}</small></td><td>{item.protocol==='iec104Server'?'IEC 104':item.protocol==='udpSender'?'UDP':protocolLabels[item.protocol]}</td><td><span>{address}</span>{item.protocol==='iec104Server'&&<small>公共地址 {item.iec104Server.commonAddress}</small>}</td><td><button className="sf-name-link" type="button" disabled={locked||!normal} aria-label={`维护${item.name}的转发点`} onClick={()=>onSelectPoints(item.destinationId)}>{count} 点</button></td><td><span className="sf-target-status">{targetRows.get(item.destinationId).saved?'已保存':'待保存'}</span><small>{item.enabled?'草稿启用':'草稿停用'}</small></td><td><div className="sf-row-actions"><button type="button" disabled={!editable||rcdPending||!normal} onClick={()=>open(item)} aria-label={`编辑${item.name}`}>编辑</button><button type="button" disabled={locked||!normal} onClick={()=>onSelectPoints(item.destinationId)}>选点</button><button type="button" disabled={!editable||rcdPending} onClick={()=>setRemove(item)} aria-label={`移除${item.name}`}>移除</button></div></td></tr>;})}</tbody></table></div>:<div className="sf-empty">还没有转发目标</div>}
+    </div>)}
+    <p className="sf-publication-note">发布会应用完整工程配置，采集连接可能短暂重连。</p>
+    {editor&&configuration&&<Dialog title={editor.creating?'添加转发目标':'编辑转发目标'} onClose={close} busy={locked} footer={<><span className="sf-apply-note">确定后还需保存草稿，发布后生效。</span><button type="button" disabled={locked} onClick={close}>取消</button><button type="button" className="eg-button primary" disabled={!editable||rcdPending} onClick={apply}>{editor.creating?'添加':'确定'}</button></>}><div className="sf-target-form" onKeyDown={event=>{if(event.key==='Enter'&&event.target.tagName==='INPUT'&&!event.nativeEvent.isComposing){event.preventDefault();apply();}}}>
+      <div className="sf-form-grid"><label>目标名称<input aria-label="目标名称" maxLength={128} value={target.name} disabled={!editable} onChange={event=>patch({name:event.target.value})}/></label><label>转发协议<select aria-label="转发协议" value={target.protocol} disabled={!editable||!editor.creating} onChange={event=>{const fresh=quickDestination(event.target.value,nodes,configuration.destinations);setEditor(current=>({...current,value:{...fresh,destinationId:current.value.destinationId,name:current.value.name,nodeId:current.value.nodeId}}));setError('');}}><option value="iec104Server">IEC 104</option><option value="udpSender">UDP</option></select></label>
+      <label className="sf-form-address">{target.protocol==='udpSender'?'远端 IP':'监听 IP'}<IpAddressInput aria-label={target.protocol==='udpSender'?'远端 IP':'监听 IP'} value={target[target.protocol][target.protocol==='udpSender'?'remoteAddress':'listenAddress']} disabled={!editable} onChange={value=>settings({[target.protocol==='udpSender'?'remoteAddress':'listenAddress']:value})}/></label>
+      {nodes.length!==1&&<label>执行节点<select aria-label="执行节点" value={target.nodeId} disabled={!editable||(!editor.creating&&configuration.mappings.some(mapping=>mapping.destinationId===target.destinationId))||configuration.iec104Ranges.some(range=>range.destinationId===target.destinationId)} onChange={event=>patch({nodeId:event.target.value,enabled:!!event.target.value})}><option value="">请选择节点</option>{target.nodeId&&!nodes.includes(target.nodeId)&&<option value={target.nodeId}>{target.nodeId}（来源尚未核验）</option>}{nodes.map(node=><option key={node} value={node}>{node}</option>)}</select></label>}</div>
+      <details className="sf-form-more"><summary>连接参数</summary><div className="sf-form-grid">{target.protocol==='iec104Server'?<>{setting('监听端口','port',1,65535)}{setting('公共地址 CA','commonAddress',1,65535)}</>:<>{setting('远端端口','remotePort',1,65535)}{target.udpSender.payloadProfileId==='ev8000.point.v1'&&setting('巡视站号','stationId',0,65535)}</>}</div><label className="sf-enable"><input type="checkbox" aria-label="启用草稿目标" checked={target.enabled} disabled={!editable||!target.nodeId} onChange={event=>patch({enabled:event.target.checked})}/>启用目标（发布后生效）</label></details>
+      {target.protocol==='iec104Server'&&['127.0.0.1','::1'].includes(target.iec104Server.listenAddress)&&<p className="sf-warning">当前监听本机回环地址，其他设备无法连接。</p>}{!target.enabled&&<p className="sf-warning">目标已停用，发布后不会发送。</p>}{error&&<p className="sf-error" role="alert">{error}</p>}
+    </div></Dialog>}
+    {remove&&<Dialog title="移除转发目标" onClose={()=>setRemove(null)} busy={locked} footer={<><button type="button" disabled={locked} onClick={()=>setRemove(null)}>取消</button><button type="button" className="eg-button danger" disabled={!editable||rcdPending} onClick={()=>{onRemove(remove.destinationId);setRemove(null);}}>确认移除</button></>}><p>移除“{remove.name}”及其转发点、地址区间？保存草稿并发布后生效。</p></Dialog>}
   </section>;
 }

@@ -1372,6 +1372,8 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->inspectRcd(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/sources"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->sources(request); });
+        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/forwarding/sources/page"),
+            [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->sourcePage(request); });
         m_transport->addAsyncRoute("GET", "/api/v1/forwarding/runtime", [this](const auto &request){return m_forwardingHttpApi->runtime(request);});
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/published"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->published(request); });
@@ -1442,6 +1444,7 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/state-defaults/page",[this](const auto &r){return m_engineeringHttpApi->stateDefaultsPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/plan",[this](const auto &r){return m_engineeringHttpApi->plan(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/check-point-file",[this](const auto &r){return m_engineeringHttpApi->checkPointFile(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/generate",[this](const auto &r){return m_engineeringHttpApi->generate(r);});
@@ -1859,6 +1862,11 @@ void Application::registerRoutes()
             QStringLiteral("PUT"), kDraftPointPath,
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->updateDraftPoint(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("DELETE"), kDraftPointPath,
+            [this](const transport::HttpRequest &request) {
+                return m_projectHttpApi->deleteDraftPoint(request);
             });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kDraftPointListPath,

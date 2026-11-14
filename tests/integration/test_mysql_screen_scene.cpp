@@ -136,6 +136,7 @@ class MySqlScreenSceneTest final : public QObject
 private slots:
     void draftCasReferencesPublishedReadOnlyCloneAndRestart();
     void atomicBatchRollbackReplayAndRestart();
+    void deletePointKeepsBaselineAndChecksVersions();
 };
 
 void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
@@ -220,6 +221,9 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     auto detached = pointCreated.value(); detached.iec104Inputs.clear();
     auto pointRejected = points.value()->updateInDraft(detached, 5, 1);
     QVERIFY(!pointRejected); QCOMPARE(pointRejected.error().diagnosticCode, QStringLiteral("DRAFT_POINT_REFERENCED"));
+    const auto deletionRejected=points.value()->deleteInDraft(p.projectId,draft.revisionId,point.pointId,5,1);
+    QVERIFY(!deletionRejected); QCOMPARE(deletionRejected.error().diagnosticCode,QStringLiteral("POINT_REFERENCED"));
+    QVERIFY(points.value()->find(draft.revisionId,point.pointId).value());
     auto moved = c; moved.nodeId = "node-2";
     const auto channelRejected = channels.value()->updateInDraft(moved, 5, 1);
     QVERIFY(!channelRejected); QCOMPARE(channelRejected.error().diagnosticCode, QStringLiteral("DRAFT_CHANNEL_REFERENCED"));
@@ -324,6 +328,37 @@ void MySqlScreenSceneTest::draftCasReferencesPublishedReadOnlyCloneAndRestart()
     QSqlDatabase::removeDatabase(fixtureName);
     conflict = repository->saveDraft(record, 2, revisionVersion);
     QVERIFY(!conflict); QCOMPARE(conflict.error().diagnosticCode, QStringLiteral("SCREEN_REVISION_CONFLICT"));
+}
+
+void MySqlScreenSceneTest::deletePointKeepsBaselineAndChecksVersions()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_screen_scene_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1) QSKIP("Disposable MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+    project::Project project;project.projectId="delete-project";project.name="删除测试";project.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(project));
+    auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);
+    project::ProjectRevision draft;draft.projectId=project.projectId;draft.revisionId="delete-draft";QVERIFY(revisions.value()->createDraft(draft,1,0));
+    auto channels=MySqlChannelRepository::connect(config,{});QVERIFY(channels);
+    project::Channel channel;channel.projectId=project.projectId;channel.revisionId=draft.revisionId;channel.channelId="input-delete";channel.nodeId="node-1";channel.protocolId="iec104";QVERIFY(channels.value()->createInDraft(channel,1));
+    auto points=MySqlLogicalPointRepository::connect(config,{});QVERIFY(points);
+    project::LogicalPoint point;point.projectId=project.projectId;point.revisionId=draft.revisionId;point.pointId="point-delete";point.name="待删除点";point.iec104Inputs={{"binding-delete",channel.channelId,200,1,false}};QVERIFY(points.value()->createInDraft(point,2));
+    const QString connection="point-delete-fixture";
+    {
+        auto db=QSqlDatabase::addDatabase("QMYSQL",connection);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);QVERIFY(db.open("root",{}));QSqlQuery q(db);
+        QVERIFY(q.exec("INSERT INTO project_point_assignment_sets(revision_id,row_version) VALUES('delete-draft',7)"));
+        QVERIFY(q.exec("INSERT INTO project_point_assignments(revision_id,point_id,owner_type,owner_id,row_version) VALUES('delete-draft','point-delete','unassigned','',1)"));
+        QVERIFY(q.exec("INSERT INTO project_engineering_point_baselines(revision_id,point_id,source_sha256,row_version,point_json,origin_json) VALUES('delete-draft','point-delete',REPEAT('a',64),1,JSON_OBJECT(),JSON_OBJECT())"));
+        auto stale=points.value()->deleteInDraft(project.projectId,draft.revisionId,point.pointId,2,1);QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);
+        stale=points.value()->deleteInDraft(project.projectId,draft.revisionId,point.pointId,3,2);QVERIFY(!stale);QCOMPARE(stale.error().code,DbErrorCode::Conflict);
+        int checks=0;auto revoked=points.value()->deleteInDraft(project.projectId,draft.revisionId,point.pointId,3,1,[&]{return ++checks<3;});QVERIFY(!revoked);QCOMPARE(revoked.error().code,DbErrorCode::PermissionDenied);QVERIFY(points.value()->find(draft.revisionId,point.pointId).value());QVERIFY(q.exec("SELECT row_version FROM project_point_assignment_sets WHERE revision_id='delete-draft'"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),7);q.finish();
+        auto removed=points.value()->deleteInDraft(project.projectId,draft.revisionId,point.pointId,3,1);QVERIFY2(removed,removed?"":qPrintable(removed.error().diagnosticCode));QCOMPARE(removed.value(),quint64(4));
+        auto absent=points.value()->find(draft.revisionId,point.pointId);QVERIFY(absent);QVERIFY(!absent.value());
+        QVERIFY(q.exec("SELECT (SELECT COUNT(*) FROM project_point_assignments WHERE revision_id='delete-draft'), (SELECT row_version FROM project_point_assignment_sets WHERE revision_id='delete-draft'), (SELECT COUNT(*) FROM project_engineering_point_baselines WHERE revision_id='delete-draft')"));QVERIFY(q.next());QCOMPARE(q.value(0).toInt(),0);QCOMPARE(q.value(1).toInt(),8);QCOMPARE(q.value(2).toInt(),1);
+        auto missing=points.value()->deleteInDraft(project.projectId,draft.revisionId,point.pointId,4,1);QVERIFY(!missing);QCOMPARE(missing.error().code,DbErrorCode::NotFound);
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(connection);
 }
 void MySqlScreenSceneTest::atomicBatchRollbackReplayAndRestart()
 {

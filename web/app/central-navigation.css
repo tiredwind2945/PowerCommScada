@@ -1,110 +1,110 @@
 /* 集控侧栏使用统一的紧凑导航尺度。 */
-.pc-app-shell[data-business='central'] .pc-navigation-business--central{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-business--central{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* 导航图标沿用现有资源，按语义状态切换。 */
 @media (min-width:851px) {
-  .pc-app-shell[data-business='central'] .pc-workspace-layout {grid-template-columns:200px minmax(0,1fr)}
-  .pc-app-shell[data-business='central'] .pc-app-navigation {padding:12px 8px 24px;gap:0}
-  .pc-app-shell[data-business='central'] .pc-navigation-group {padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #eceff3}
-  .pc-app-shell[data-business='central'] .pc-navigation-group:last-child {border-bottom:0}
-  .pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-sidebar {padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #eceff3}
-  .pc-app-shell[data-business='central'] .pc-navigation-group h2,
-  .pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-sidebar > h2 {margin:4px 12px 8px;font-size:13px;line-height:20px;font-weight:600;letter-spacing:normal;color:#667085}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-layout {grid-template-columns:200px minmax(0,1fr)}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation {padding:12px 8px 24px;gap:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-group {padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #d7e2f2}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-group:last-child {border-bottom:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-sidebar {padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #d7e2f2}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-group h2,
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-sidebar > h2 {margin:4px 12px 8px;font-size:13px;line-height:20px;font-weight:600;letter-spacing:normal;color:#60718a}
 }
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs {margin:0;padding:0;border:0}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs,
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation {gap:0}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button,
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button,
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button,
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime button,
-.pc-app-shell[data-business='central'] .pc-app-navigation .pc-navigation-group a {display:flex;align-items:center;box-sizing:border-box;min-height:40px;margin:0;padding:8px 12px;gap:8px;border:0;border-radius:6px;background:transparent;color:#475467;font-size:14px;line-height:20px;font-weight:400;text-align:left}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button:hover,
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button:hover {background:#f4f7fa}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button[aria-selected='true'],
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button[aria-current='page'],
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button[aria-current='page'],
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime button[aria-selected='true'],
-.pc-app-shell[data-business='central'] .pc-app-navigation .pc-navigation-group a[aria-current='page'] {background:#e8f2fd;color:#1764a8;font-weight:600}
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button > img {display:none}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button::before,
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime button::before,
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button::before,
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button::before {content:'';display:block;flex:none;width:18px;height:18px;background:#8491a0;mask:var(--central-nav-icon) center / contain no-repeat;-webkit-mask:var(--central-nav-icon) center / contain no-repeat}
-.pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button[aria-selected='true']::before,
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime button[aria-selected='true']::before,
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button[aria-current='page']::before,
-.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button[aria-current='page']::before {background:#2979bd;mask-image:var(--central-nav-icon-active);-webkit-mask-image:var(--central-nav-icon-active)}
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime {margin:2px 0 0}
-.pc-app-shell[data-business='central'] #central-extra-navigation .central-more-runtime summary {padding:6px 12px;color:#667085;font-size:12px;cursor:pointer}
-.pc-app-shell[data-business='central'] #central-extra-navigation #engineering-other-settings > summary {display:flex;align-items:center;gap:10px;padding:6px 12px;color:#667085;font-size:12px;cursor:pointer}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs {margin:0;padding:0;border:0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation {gap:0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime button,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation .pc-navigation-group a {display:flex;align-items:center;box-sizing:border-box;min-height:40px;margin:0;padding:8px 12px;gap:8px;border:0;border-radius:6px;background:transparent;color:#60718a;font-size:14px;line-height:20px;font-weight:400;text-align:left}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button:hover,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button:hover {background:#f4f8ff}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button[aria-selected='true'],
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button[aria-current='page'],
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button[aria-current='page'],
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime button[aria-selected='true'],
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation .pc-navigation-group a[aria-current='page'] {background:#e9f0ff;color:#285fc5;font-weight:600}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button > img {display:none}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime button::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button::before {content:'';display:block;flex:none;width:18px;height:18px;background:#748aa7;mask:var(--central-nav-icon) center / contain no-repeat;-webkit-mask:var(--central-nav-icon) center / contain no-repeat}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button[aria-selected='true']::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime button[aria-selected='true']::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button[aria-current='page']::before,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button[aria-current='page']::before {background:#285fc5;mask-image:var(--central-nav-icon-active);-webkit-mask-image:var(--central-nav-icon-active)}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime {margin:2px 0 0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime summary {padding:6px 12px;color:#60718a;font-size:12px;cursor:pointer}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation #engineering-other-settings > summary {display:flex;align-items:center;gap:10px;padding:6px 12px;color:#60718a;font-size:12px;cursor:pointer}
 /* Explicit display rules above must never override capability-controlled hidden attributes. */
-.pc-app-shell[data-business='central'] .pc-app-navigation [hidden] {display:none!important}
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button {width:100%}
-.pc-app-shell[data-business='central'] #central-maintenance-users-slot button:disabled {opacity:.48;cursor:not-allowed}
-.pc-app-shell[data-business='central'] .pc-app-navigation .pc-navigation-group a svg {color:#8491a0}
-.pc-app-shell[data-business='central'] .pc-app-navigation .pc-navigation-group a[aria-current='page'] svg {color:#2979bd}
-.pc-app-shell[data-business='central'] #engineering-other-settings > summary > img {display:none}
-.pc-app-shell[data-business='central'] #engineering-other-settings > summary::before {content:'';display:block;flex:none;width:18px;height:18px;background:#8491a0;mask:url('/assets/home/gear.svg') center / contain no-repeat;-webkit-mask:url('/assets/home/gear.svg') center / contain no-repeat}
-.pc-app-shell[data-business='central'] #ops-tab-realtime {--central-nav-icon:url('/assets/home/central-nav-clipboard-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-clipboard-duotone.svg')}
-.pc-app-shell[data-business='central'] #ops-tab-screen,
-.pc-app-shell[data-business='central'] #engineering-nav-screens {--central-nav-icon:url('/assets/home/central-nav-squares-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-squares-duotone.svg')}
-.pc-app-shell[data-business='central'] #ops-tab-history {--central-nav-icon:url('/assets/home/central-nav-database-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-database-duotone.svg')}
-.pc-app-shell[data-business='central'] #ops-tab-reports {--central-nav-icon:url('/assets/home/central-nav-file-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-file-duotone.svg')}
-.pc-app-shell[data-business='central'] #ops-tab-alarms,
-.pc-app-shell[data-business='central'] #engineering-nav-alarms {--central-nav-icon:url('/assets/home/central-nav-bell-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-bell-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-setup,
-.pc-app-shell[data-business='central'] #engineering-nav-acquisition {--central-nav-icon:url('/assets/home/central-nav-stack-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-stack-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-forwarding {--central-nav-icon:url('/assets/home/central-nav-arrows-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-arrows-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-equipment,
-.pc-app-shell[data-business='central'] #ops-tab-equipment {--central-nav-icon:url('/assets/home/central-nav-drives-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-drives-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-control,
-.pc-app-shell[data-business='central'] #ops-tab-control {--central-nav-icon:url('/assets/home/central-nav-sliders-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-sliders-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-publication {--central-nav-icon:url('/assets/home/central-nav-shield-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-shield-duotone.svg')}
-.pc-app-shell[data-business='central'] #engineering-nav-users {--central-nav-icon:url('/assets/home/central-nav-users-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-users-duotone.svg')}
-.pc-app-shell[data-business='central'] .pc-brand .pc-central-brand-mark {width:32px;height:32px;object-fit:cover;border-radius:6px;background:transparent}
-.pc-app-shell[data-business='central'] .pc-brand-bar {min-height:60px;padding:0 16px;border-color:#e8ebef}
-.pc-app-shell[data-business='central'] .pc-central-menu-toggle {display:none}
-.pc-app-shell[data-business='central'] #central-project-header-slot {display:flex;align-items:center;flex:1;min-width:0;margin-left:16px}
-.pc-app-shell[data-business='central'] #central-project-header-slot .central-project-meta {display:flex;align-items:center;gap:12px;min-width:0;width:100%}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-chips {display:flex;align-items:center;gap:10px;min-width:0}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-project-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:20ch;font-weight:600;color:#344054}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-tag {white-space:nowrap;padding:5px 9px;border-radius:6px;background:#f0f3f6;color:#5b6878;font-size:13px}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions {display:flex;align-items:center;gap:8px;margin-left:auto;padding-left:16px;border-left:1px solid #e8ebef}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions button {min-height:32px;padding:0 12px;white-space:nowrap;border:1px solid #d7dde5;border-radius:6px;background:#fff;color:#344054;font:inherit}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions button.ps-primary {background:#1769b1;border-color:#1769b1;color:#fff}
-.pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions button:disabled {opacity:.5;cursor:not-allowed}
-.pc-app-shell[data-business='central'] .pc-session-tools {display:flex;align-items:center;flex-wrap:nowrap;margin-left:auto}
-.pc-app-shell[data-business='central'] .pc-account {display:flex;align-items:center;gap:7px;white-space:nowrap}
-.pc-app-shell[data-business='central'] .pc-brand {flex:none}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation [hidden] {display:none!important}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button {width:100%}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button:disabled {opacity:.48;cursor:not-allowed}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation .pc-navigation-group a svg {color:#748aa7}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation .pc-navigation-group a[aria-current='page'] svg {color:#285fc5}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-other-settings > summary > img {display:none}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-other-settings > summary::before {content:'';display:block;flex:none;width:18px;height:18px;background:#748aa7;mask:url('/assets/home/gear.svg') center / contain no-repeat;-webkit-mask:url('/assets/home/gear.svg') center / contain no-repeat}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-realtime {--central-nav-icon:url('/assets/home/central-nav-clipboard-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-clipboard-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-screen,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-screens {--central-nav-icon:url('/assets/home/central-nav-squares-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-squares-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-history {--central-nav-icon:url('/assets/home/central-nav-database-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-database-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-reports {--central-nav-icon:url('/assets/home/central-nav-file-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-file-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-alarms,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-alarms {--central-nav-icon:url('/assets/home/central-nav-bell-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-bell-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-setup,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-acquisition {--central-nav-icon:url('/assets/home/central-nav-stack-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-stack-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-forwarding {--central-nav-icon:url('/assets/home/central-nav-arrows-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-arrows-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-equipment,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-equipment {--central-nav-icon:url('/assets/home/central-nav-drives-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-drives-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-control,
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-tab-control {--central-nav-icon:url('/assets/home/central-nav-sliders-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-sliders-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-publication {--central-nav-icon:url('/assets/home/central-nav-shield-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-shield-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-nav-users {--central-nav-icon:url('/assets/home/central-nav-users-regular.svg');--central-nav-icon-active:url('/assets/home/central-nav-users-duotone.svg')}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand .pc-central-brand-mark {width:32px;height:32px;object-fit:cover;border-radius:6px;background:transparent}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {min-height:60px;padding:0 16px;border-color:#e8ebef}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-central-menu-toggle {display:none}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot {display:flex;align-items:center;flex:1;min-width:0;margin-left:16px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .central-project-meta {display:flex;align-items:center;gap:12px;min-width:0;width:100%}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-chips {display:flex;align-items:center;gap:10px;min-width:0}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-project-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:20ch;font-weight:600;color:#344054}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-tag {white-space:nowrap;padding:5px 9px;border-radius:6px;background:#f0f3f6;color:#5b6878;font-size:13px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions {display:flex;align-items:center;gap:8px;margin-left:auto;padding-left:16px;border-left:1px solid #e8ebef}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button {min-height:34px;padding:0 12px;white-space:nowrap;border:1px solid #d7dde5;border-radius:6px;background:#fff;color:#344054;font:inherit}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button.ps-primary {background:#285fc5;border-color:#285fc5;color:#fff}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button:disabled {opacity:.5;cursor:not-allowed}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-session-tools {display:flex;align-items:center;flex-wrap:nowrap;margin-left:auto}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account {display:flex;align-items:center;gap:7px;white-space:nowrap}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand {flex:none}
 @media(max-width:1180px) {
-  .pc-app-shell[data-business='central'] .pc-brand>span:last-child {display:none}
-  .pc-app-shell[data-business='central'] #central-project-header-slot {margin-left:12px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand>span:last-child {display:none}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot {margin-left:12px}
 }
 @media(max-width:850px) {
-  .pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button,
-  .pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button {width:auto;white-space:nowrap}
-  .pc-app-shell[data-business='central'] .pc-brand-bar {position:relative;z-index:11;min-height:60px;padding:0 15px;gap:10px;flex-wrap:nowrap}
-  .pc-app-shell[data-business='central'] .pc-central-menu-toggle {display:flex;align-items:center;justify-content:center;flex:none;min-width:32px;min-height:32px;padding:4px;border:0;background:none;color:#263c58}
-  .pc-app-shell[data-business='central'] .pc-app-navigation {display:none;position:fixed;top:60px;bottom:0;left:0;width:200px;z-index:10;box-sizing:border-box;padding:12px 8px 24px;overflow-y:auto;box-shadow:5px 8px 20px #22344c22;flex-flow:column nowrap;align-items:stretch;gap:0}
-  .pc-app-shell[data-business='central'] .pc-app-navigation--mobile-open {display:flex}
-  .pc-app-shell[data-business='central'] .pc-navigation-group {display:block;padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #eceff3}
-  .pc-app-shell[data-business='central'] .pc-navigation-group h2,.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-sidebar > h2 {display:block;margin:4px 12px 8px;font-size:13px;line-height:20px;font-weight:600;color:#667085}
-  .pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-sidebar {display:block;padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #eceff3}
-  .pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs,.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation {display:flex;flex-direction:column;align-items:stretch;width:100%;overflow:visible}
-  .pc-app-shell[data-business='central'] #central-runtime-navigation .ops-tabs button,.pc-app-shell[data-business='central'] #scada-engineering-navigation-slot .engineering-navigation button {width:100%}
-  .pc-app-shell[data-business='central'] #central-project-header-slot {margin-left:0}
-  .pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-chips {display:none}
-  .pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions {padding:0;border:0}
-  .pc-app-shell[data-business='central'] .pc-business-fixed,.pc-app-shell[data-business='central'] .pc-account small {display:none}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button,
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button {width:auto;white-space:nowrap}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {position:relative;z-index:11;min-height:60px;padding:0 15px;gap:10px;flex-wrap:nowrap}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-central-menu-toggle {display:flex;align-items:center;justify-content:center;flex:none;min-width:32px;min-height:34px;padding:4px;border:0;background:none;color:#263c58}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation {display:none;position:fixed;top:60px;bottom:0;left:0;width:200px;z-index:10;box-sizing:border-box;padding:12px 8px 24px;overflow-y:auto;box-shadow:5px 8px 20px #22344c22;flex-flow:column nowrap;align-items:stretch;gap:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation--mobile-open {display:flex}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-group {display:block;padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #d7e2f2}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-navigation-group h2,.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-sidebar > h2 {display:block;margin:4px 12px 8px;font-size:13px;line-height:20px;font-weight:600;color:#60718a}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-sidebar {display:block;padding:4px 0 8px;margin:0 0 8px;border-bottom:1px solid #d7e2f2}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs,.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation {display:flex;flex-direction:column;align-items:stretch;width:100%;overflow:visible}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-runtime-navigation .ops-tabs button,.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #scada-engineering-navigation-slot .engineering-navigation button {width:100%}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot {margin-left:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-chips {display:none}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions {padding:0;border:0}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-business-fixed,.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account small {display:none}
 }
 @media(max-width:480px) {
-  .pc-app-shell[data-business='central'] .pc-brand-bar {padding:0 10px;gap:6px}
-  .pc-app-shell[data-business='central'] .pc-brand .pc-central-brand-mark {width:27px;height:27px}
-  .pc-app-shell[data-business='central'] .pc-brand strong {font-size:16px}
-  .pc-app-shell[data-business='central'] .pc-session-tools {gap:4px}
-  .pc-app-shell[data-business='central'] .pc-account {font-size:12px;gap:3px}
-  .pc-app-shell[data-business='central'] .pc-account #session-user-name {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-  .pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions {gap:6px}
-  .pc-app-shell[data-business='central'] #central-project-header-slot .ps-heading-actions button {min-height:32px;padding:0 8px;font-size:13px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand-bar {padding:0 10px;gap:6px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand .pc-central-brand-mark {width:27px;height:27px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand strong {font-size:16px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-session-tools {gap:4px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account {font-size:12px;gap:3px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account #session-user-name {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions {gap:6px}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button {min-height:34px;padding:0 8px;font-size:13px}
 }

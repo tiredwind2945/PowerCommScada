@@ -20,6 +20,16 @@ function ipv6Valid(value) {
   if (!groups.every(part => /^[A-Fa-f0-9]{1,4}$/.test(part))) return false;
   return compressed.length === 2 ? groups.length < 8 : groups.length === 8;
 }
+// Acquisition endpoints require literal addresses rather than DNS host names.
+export function ipValid(value) {
+  return typeof value === 'string' && value.length <= 128
+    && (value.includes(':') ? ipv6Valid(value) : ipv4Valid(value));
+}
+// Permit incomplete addresses while editing, but reject unsupported input whole.
+export function ipInputAllowed(value) {
+  return typeof value === 'string' && value.length <= 128
+    && /^[A-Fa-f0-9:.]*(?:%[A-Za-z0-9_.-]*)?$/.test(value);
+}
 export function hostValid(value) {
   if (typeof value !== 'string' || !value || value.length > 254 || /[\s/\\\[\]]/.test(value)) return false;
   // IPv6 literals are unbracketed. A single colon therefore cannot hide host:port.

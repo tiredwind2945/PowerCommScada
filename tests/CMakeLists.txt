@@ -71,6 +71,8 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forward_protocol_recovery.py")
     add_test(NAME powercommscada_contract_monitoring_import
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_monitoring_import.py")
+    add_test(NAME powercommscada_contract_state_defaults_page
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_state_defaults_page.py")
     add_test(NAME powercommscada_contract_engineering_setup
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_engineering_setup.py")
     add_test(NAME powercommscada_contract_cad_scenes
@@ -225,6 +227,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_central_runtime_entry
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_central_runtime_entry.js")
+    add_test(NAME powercommscada_web_publication_runtime_navigation
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_runtime_navigation.js")
     add_test(NAME powercommscada_web_engineering_workflow
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/engineering-workflow.test.mjs")

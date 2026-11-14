@@ -445,6 +445,45 @@ std::optional<project::DraftChannelDeleteRequest> parseDraftChannelDelete(
     return result;
 }
 
+std::optional<project::DraftPointDeleteRequest> parseDraftPointDelete(
+    const transport::HttpRequest &request, qsizetype maximumBodyBytes)
+{
+    if (!request.query.isEmpty() || !contentTypeIsJson(request)
+        || request.body.isEmpty() || request.body.size() > maximumBodyBytes)
+        return std::nullopt;
+    QJsonParseError error{};
+    const auto document = QJsonDocument::fromJson(request.body, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) return std::nullopt;
+    const auto object = document.object();
+    const QSet<QString> allowed{QStringLiteral("schemaVersion"), QStringLiteral("projectId"),
+        QStringLiteral("revisionId"), QStringLiteral("pointId"),
+        QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("expectedPointRowVersion")};
+    if (object.size() != allowed.size() || object.value(QStringLiteral("schemaVersion"))
+        != QJsonValue(QStringLiteral("1"))) return std::nullopt;
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        if (!allowed.contains(it.key())) return std::nullopt;
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+    static const QRegularExpression versionPattern(QStringLiteral("^[1-9][0-9]*$"));
+    for (const auto &key : {QStringLiteral("projectId"), QStringLiteral("revisionId"), QStringLiteral("pointId")})
+        if (!object.value(key).isString() || !idPattern.match(object.value(key).toString()).hasMatch())
+            return std::nullopt;
+    project::DraftPointDeleteRequest result;
+    result.projectId = object.value(QStringLiteral("projectId")).toString();
+    result.revisionId = object.value(QStringLiteral("revisionId")).toString();
+    result.pointId = object.value(QStringLiteral("pointId")).toString();
+    for (const auto &key : {QStringLiteral("expectedRevisionRowVersion"), QStringLiteral("expectedPointRowVersion")}) {
+        const auto value = object.value(key);
+        if (!value.isString() || !versionPattern.match(value.toString()).hasMatch()) return std::nullopt;
+        bool okay = false;
+        const auto version = value.toString().toULongLong(&okay);
+        if (!okay || !version) return std::nullopt;
+        if (key == u"expectedRevisionRowVersion") result.expectedRevisionRowVersion = version;
+        else result.expectedPointRowVersion = version;
+    }
+    if (result.expectedRevisionRowVersion == std::numeric_limits<quint64>::max()) return std::nullopt;
+    return result;
+}
+
 std::optional<QPair<QString, QStringList>> parseDraftChannelQuery(
     const transport::HttpRequest &request)
 {
@@ -667,6 +706,19 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
             result.limit = field.second.toInt(&okay);
             if (!okay || QString::number(result.limit) != field.second
                 || result.limit < 1 || result.limit > 100) return std::nullopt;
+        } else if (field.first == u"page") {
+            if (field.second == u"last") {result.lastPage = true; result.pageNumber = 1;}
+            else {
+                bool okay = false;
+                result.pageNumber = field.second.toInt(&okay);
+                if (!okay || result.pageNumber < 1 || QString::number(result.pageNumber) != field.second)
+                    return std::nullopt;
+            }
+        } else if (field.first == u"expectedRevisionRowVersion") {
+            bool okay = false;
+            result.expectedRevisionRowVersion = field.second.toULongLong(&okay);
+            if (!okay || !result.expectedRevisionRowVersion
+                || QString::number(result.expectedRevisionRowVersion) != field.second) return std::nullopt;
         } else if (field.first == u"text") {
             for (const auto ch : field.second) if (ch.isNull() || ch.unicode() < 32) return std::nullopt;
             result.searchText = field.second.trimmed();
@@ -682,6 +734,7 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
     }
     if (!idPattern.match(result.projectId).hasMatch()
         || !idPattern.match(result.revisionId).hasMatch()) return std::nullopt;
+    if (result.pageNumber && !result.afterPointId.isEmpty()) return std::nullopt;
     return result;
 }
 
@@ -1554,6 +1607,114 @@ QFuture<transport::HttpResponse> ProjectHttpApi::deleteDraftChannel(
         }).unwrap();
 }
 
+QFuture<transport::HttpResponse> ProjectHttpApi::deleteDraftPoint(
+    const transport::HttpRequest &request)
+{
+    const auto context = responseContext(request);
+    if (!originAllowed(request, m_policy))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed = parseDraftPointDelete(request, m_policy.maximumLoginBodyBytes);
+    if (!parsed) {
+        wipe(session.value);
+        return ready(publicError(context, 400,
+            QStringLiteral("DRAFT_POINT_INVALID"),
+            QStringLiteral("草稿点位删除参数无效")));
+    }
+    auto current = m_worker.submit(identity::CurrentSessionRequest{
+        QString::fromLatin1(session.value), {}, false});
+    wipe(session.value);
+    if (!current.accepted())
+        return ready(unavailableResponse(context,
+            current.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
+    auto *drafts = m_draftArtifacts;
+    return current.result.then(QtFuture::Launch::Sync,
+        [context, requestData = *parsed, drafts](identity::CurrentSessionResult result)
+            -> QFuture<transport::HttpResponse> {
+            if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
+                auto response = publicError(context, 401,
+                    QStringLiteral("AUTH_SESSION_INVALID"),
+                    QStringLiteral("登录会话无效或已过期"));
+                addClearedCookies(&response);
+                return ready(std::move(response));
+            }
+            if (!result.succeeded() || !drafts)
+                return ready(unavailableResponse(context, false));
+            auto deleted = drafts->submitDeletePoint(requestData, std::move(result));
+            if (!deleted.accepted())
+                return ready(unavailableResponse(context,
+                    deleted.status == project::DraftArtifactSubmitStatus::CapacityExceeded));
+            return deleted.result.then(QtFuture::Launch::Sync,
+                [context, requestData](persistence::DbResult<quint64> stored) {
+                    if (!stored) {
+                        switch (stored.error().code) {
+                        case persistence::DbErrorCode::PermissionDenied:
+                            return publicError(context, 403,
+                                QStringLiteral("DRAFT_POINT_ACCESS_DENIED"),
+                                QStringLiteral("无权编辑该工程点位"));
+                        case persistence::DbErrorCode::NotFound:
+                            return publicError(context, 404,
+                                QStringLiteral("DRAFT_POINT_NOT_FOUND"),
+                                QStringLiteral("草稿修订或点位不存在"));
+                        case persistence::DbErrorCode::Conflict:
+                            if (stored.error().diagnosticCode == u"POINT_REFERENCED")
+                                return publicError(context, 409,
+                                    QStringLiteral("DRAFT_POINT_REFERENCED"),
+                                    stored.error().userMessage);
+                            return publicError(context, 409,
+                                QStringLiteral("DRAFT_POINT_CONFLICT"),
+                                QStringLiteral("草稿或点位版本已变化，请重新读取后确认删除"));
+                        case persistence::DbErrorCode::InvalidData:
+                            return publicError(context, 400,
+                                QStringLiteral("DRAFT_POINT_INVALID"),
+                                QStringLiteral("草稿点位删除参数无效"));
+                        case persistence::DbErrorCode::CommitResultUnknown:
+                            return publicError(context, 503,
+                                QStringLiteral("DRAFT_POINT_RESULT_UNKNOWN"),
+                                QStringLiteral("删除结果未知，请重新读取草稿和点位核验"), true);
+                        default:
+                            return unavailableResponse(context, false);
+                        }
+                    }
+                    if (stored.value() != requestData.expectedRevisionRowVersion + 1)
+                        return unavailableResponse(context, false);
+                    auto response = transport::HttpResponse::json(QJsonObject{
+                        {QStringLiteral("schemaVersion"), QStringLiteral("1")},
+                        {QStringLiteral("projectId"), requestData.projectId},
+                        {QStringLiteral("revisionId"), requestData.revisionId},
+                        {QStringLiteral("pointId"), requestData.pointId},
+                        {QStringLiteral("deleted"), true},
+                        {QStringLiteral("revisionRowVersion"), QString::number(stored.value())}});
+                    disableCaching(&response);
+                    return response;
+                });
+        }).unwrap();
+}
+
 QFuture<transport::HttpResponse> ProjectHttpApi::draftChannelList(
     const transport::HttpRequest &request)
 {
@@ -1870,8 +2031,23 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftPointList(
                     const auto &page = stored.value();
                     if (!page.revisionRowVersion || page.points.size() > query.limit)
                         return unavailableResponse(context, false);
+                    if (query.expectedRevisionRowVersion
+                        && query.expectedRevisionRowVersion != page.revisionRowVersion)
+                        return publicError(context, 409, QStringLiteral("DRAFT_POINT_CONFLICT"),
+                            QStringLiteral("草稿版本已变化，请重新加载"));
+                    if (query.pageNumber) {
+                        const auto expectedPages = qMax(quint64(1), (page.totalCount + quint64(query.limit) - 1) / quint64(query.limit));
+                        const auto expectedPage = query.lastPage ? expectedPages : qMin(quint64(query.pageNumber), expectedPages);
+                        const auto offset = (expectedPage - 1) * quint64(query.limit);
+                        const auto expectedSize = qMin(quint64(query.limit), page.totalCount - offset);
+                        if (page.pageNumber != expectedPage || page.totalPages != expectedPages
+                            || page.pageSize != query.limit || page.points.size() != expectedSize
+                            || (page.pageNumber == 1 ? !page.afterPointId.isEmpty() : page.afterPointId.isEmpty())
+                            || (page.pageNumber < page.totalPages) != !page.nextAfterPointId.isEmpty())
+                            return unavailableResponse(context, false);
+                    }
                     QJsonArray points;
-                    QString previousId = query.afterPointId;
+                    QString previousId = query.pageNumber ? page.afterPointId : query.afterPointId;
                     for (const auto &point : page.points) {
                         if (point.projectId != query.projectId || point.revisionId != query.revisionId
                             || point.pointId <= previousId || !project::validateLogicalPoint(point))
@@ -1892,14 +2068,23 @@ QFuture<transport::HttpResponse> ProjectHttpApi::draftPointList(
                     if (!page.nextAfterPointId.isEmpty()
                         && (page.points.size() != query.limit || page.nextAfterPointId != previousId))
                         return unavailableResponse(context, false);
-                    auto response = transport::HttpResponse::json(QJsonObject{
+                    QJsonObject payload{
                         {QStringLiteral("schemaVersion"), QStringLiteral("1")},
                         {QStringLiteral("projectId"), query.projectId},
                         {QStringLiteral("revisionId"), query.revisionId},
                         {QStringLiteral("revisionRowVersion"), QString::number(page.revisionRowVersion)},
                         {QStringLiteral("points"), points},
                         {QStringLiteral("nextAfterPointId"), page.nextAfterPointId.isEmpty()
-                            ? QJsonValue(QJsonValue::Null) : QJsonValue(page.nextAfterPointId)}});
+                            ? QJsonValue(QJsonValue::Null) : QJsonValue(page.nextAfterPointId)}};
+                    if (query.pageNumber) {
+                        payload.insert(QStringLiteral("pageNumber"), page.pageNumber);
+                        payload.insert(QStringLiteral("pageSize"), page.pageSize);
+                        payload.insert(QStringLiteral("totalCount"), qint64(page.totalCount));
+                        payload.insert(QStringLiteral("totalPages"), page.totalPages);
+                        payload.insert(QStringLiteral("afterPointId"), page.afterPointId.isEmpty()
+                            ? QJsonValue(QJsonValue::Null) : QJsonValue(page.afterPointId));
+                    }
+                    auto response = transport::HttpResponse::json(payload);
                     disableCaching(&response);
                     return response;
                 });

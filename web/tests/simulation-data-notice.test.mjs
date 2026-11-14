@@ -30,7 +30,7 @@ test('通道目录使用简洁名称，完整标识仅保留在折叠详情，�
   assert.match(html,/>通道：channel-4e5da577-5234-4703-b6c1-ccc3f4a53c48</);
   assert.match(html,/aria-pressed="true"/);
   const empty=renderToStaticMarkup(React.createElement(ChannelDirectory,{selectChannel(){}}));
-  assert.match(empty,/选择工程后显示通道/);
+  assert.match(empty,/核验工程状态后显示通道/);
   assert.doesNotMatch(empty,/查看完整标识/);
 });
 
