@@ -52,15 +52,28 @@ inline bool runtimeStatistics(const QJsonValue &value) {
     const auto time=[](const QJsonValue &v){return v.isNull() || (v.isString() && v.toString().endsWith(u'Z') && QDateTime::fromString(v.toString(),Qt::ISODateWithMs).isValid());};
     for (const auto &entry:value.toArray()) {
         const auto row=entry.toObject();
-        if(row.size()!=11 || !channel(QJsonObject{{"channelId",row["channelId"]},{"generation",row["generation"]},{"state",row["state"]}})
+        if(row.size()!=(row.contains("network")?12:11) || !channel(QJsonObject{{"channelId",row["channelId"]},{"generation",row["generation"]},{"state",row["state"]}})
             || ids.contains(row["channelId"].toString()))return false;
         ids.insert(row["channelId"].toString());
         for(const auto key:{"receivedPoints","submittedRequests","completedRequests","failedRequests"}) if(!uint64(row[key],false))return false;
         if(!row["queuedRequests"].isDouble()||row["queuedRequests"].toDouble()!=row["queuedRequests"].toInt(-1)||row["queuedRequests"].toInt(-1)<0
             ||!time(row["lastReceiveTime"])||!time(row["lastSubmitTime"]))return false;
         if(!row["udp"].isNull()) {const auto udp=row["udp"].toObject();if(udp.size()!=3||!uint64(udp["sentDatagrams"],false)||!uint64(udp["rejectedRequests"],false)||!time(udp["lastSendTime"]))return false;}
+        if(row.contains("network")){
+            const auto n=row["network"].toObject();
+            if(n.size()!=11||!QSet<QString>{"iec104","iec61850","modbus","udp","other"}.contains(n["protocol"].toString())
+                ||!QSet<QString>{"client","server","sender","receiver","other"}.contains(n["role"].toString())
+                ||!QSet<QString>{"none","invalid_argument","invalid_project","duplicate_id","reference_not_found","address_conflict","type_mismatch","mapping_cycle","invalid_state","queue_full","timeout","cancelled","unsupported","protocol_failure","resource_failure","internal_error","other"}.contains(n["lastErrorCode"].toString()))return false;
+            for(const auto key:{"receivedBytes","sentBytes","reconnectCount","errorCount","timedOutRequests","cancelledRequests","droppedRequests"})if(!uint64(n[key],false))return false;
+            if(!n["inFlightRequests"].isDouble()||n["inFlightRequests"].toDouble()!=n["inFlightRequests"].toInt(-1)
+                ||n["inFlightRequests"].toInt(-1)<0||n["inFlightRequests"].toInt(-1)>1000000)return false;
+        }
     }
     return true;
+}
+inline bool hasNetworkDiagnostics(const QJsonValue &statistics){
+    for(const auto &v:statistics.toArray())if(v.toObject().contains("network"))return true;
+    return false;
 }
 inline bool validChannelStateBatch(const QJsonObject &o) {
     if (o.size()!=(o.contains("runtimeStatistics")?13:12) || (o.contains("runtimeStatistics")&&!runtimeStatistics(o["runtimeStatistics"])) || o["protocolVersion"]!=QJsonValue("1") || o["schemaVersion"]!=QJsonValue(1) || o["messageType"]!=QJsonValue("ChannelStateBatch") || !requestId(o["requestId"])

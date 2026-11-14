@@ -121,6 +121,30 @@
         "asc",
         "desc"
       ]
+    },
+    "auditScope": {
+      "type": "string",
+      "enum": [
+        "project",
+        "instance"
+      ]
+    },
+    "category": {
+      "enum": [
+        "operation",
+        "event",
+        "security",
+        "performance",
+        "network",
+        "system"
+      ]
+    },
+    "level": {
+      "enum": [
+        "info",
+        "warning",
+        "error"
+      ]
     }
   },
   "required": [
@@ -216,6 +240,21 @@
             {
               "required": [
                 "order"
+              ]
+            },
+            {
+              "required": [
+                "auditScope"
+              ]
+            },
+            {
+              "required": [
+                "category"
+              ]
+            },
+            {
+              "required": [
+                "level"
               ]
             }
           ]

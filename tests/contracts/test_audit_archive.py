@@ -6,6 +6,37 @@ def row(sequence,legacy=False):
  e={'recordType':'auditEvent','schemaVersion':1,'stableId':'audit-'+str(sequence),'moduleId':'identity','projectId':'project-a','actorId':'user-a','action':'iam.role.update','subjectType':'role','subjectId':'role-a','outcome':'success','occurredAt':'2026-10-13T08:00:00.123Z','context':{'requestId':'request-'+str(sequence),'sessionId':'11111111-1111-4111-8111-111111111111','sourceId':'http.loopback','reasonCode':'ROLE_UPDATED','taskId':'','commandId':'','configRevision':'','authzVersion':'9007199254740993'},'details':{'enabled':False}}
  return {'sequence':str(sequence),'event':e,'payloadSha256':'' if legacy else hashlib.sha256(archive.canonical(e)).hexdigest()}
 class ArchiveTests(unittest.TestCase):
+ def test_producer_details_contract_roundtrip(self):
+  variants=[{'shelvingScope':'rule','shelvingReason':'检修\n核对后恢复'},
+   {'scopeMatchPolicy':'descendant_read_v1','previousScopeMatchPolicy':'exact_v1','changedFields':['scopeMatchPolicy']},
+   {'poolId':'engineering','inFlight':1,'capacity':1,'requestMethod':'GET','requestRoute':'/api/v1/engineering/setup','rejectionReason':'capacity'},
+   {'permissions':archive.AUDIT_SCHEMA['properties']['details']['properties']['permissions']['items']['enum']}]
+  with tempfile.TemporaryDirectory() as tmp:
+   for index,details in enumerate(variants,1):
+    r=row(index);r['event']['details']=details
+    for k,v in details.items():
+     if isinstance(v,list):details[k]=sorted(v)
+    r['payloadSha256']=hashlib.sha256(archive.canonical(r['event'])).hexdigest()
+    target=pathlib.Path(tmp)/str(index)
+    archive.capture([r],target,index);self.assertEqual(archive.verify(target)['recordCount'],1)
+ def test_contract_rejects_unsafe_values_and_uint64_overflow(self):
+  for details in ({'shelvingScope':'global'},{'shelvingReason':'   '},{'shelvingReason':'x'*513},
+   {'shelvingReason':'x\x00y'},{'shelvingReason':'x\x7fy'},{'currentDisplayName':'x\x85y'},{'capacity':True},{'capacity':-1},
+   {'scopeMatchPolicy':'exact_v1\n'},{'permissions':['unknown.permission']},
+   {'changedFields':['password']},{'rowVersion':'18446744073709551616'},{'secret':'hidden'}):
+   r=row(1);r['event']['details']=details;r['payloadSha256']=hashlib.sha256(archive.canonical(r['event'])).hexdigest()
+   with self.subTest(details=details),self.assertRaises(ValueError):archive.record_valid(r)
+ def test_contract_catalog_stays_synchronized_with_permissions_and_packages(self):
+  import re
+  root=source.parents[2]
+  permissions=re.findall(r'^    "([a-z][A-Za-z0-9_.]+)"',(root/'server/identity/src/PermissionCatalog.cpp').read_text(),re.M)
+  detail=archive.AUDIT_SCHEMA['properties']['details']
+  for field in ('permissions','previousPermissions','delegablePermissions','previousDelegablePermissions'):
+   self.assertEqual(set(detail['properties'][field]['items']['enum']),set(permissions))
+   self.assertGreaterEqual(detail['properties'][field]['maxItems'],len(permissions))
+  for version in ('v1','v2'):
+   package=json.loads((root/'contracts/package'/version/'identity-administration-audit.schema.json').read_text())
+   self.assertEqual(package['properties']['details'],detail)
  def test_capture_roundtrip_continuation_and_legacy_gap(self):
   with tempfile.TemporaryDirectory() as tmp:
    first=pathlib.Path(tmp)/'first';second=pathlib.Path(tmp)/'second'

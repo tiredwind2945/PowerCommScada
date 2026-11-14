@@ -66,6 +66,10 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ForwardingHttpApi.h
     src/http/AlarmHttpApi.cpp
     src/runtime/ForwardConnectionJournal.cpp
+    src/runtime/ForwardNetworkJournal.cpp
+    src/runtime/AuditJournal.cpp
+    src/runtime/AuditSpool.cpp
+    src/runtime/HttpPerformanceMonitor.cpp
     src/runtime/AlarmPipeline.cpp
     src/composition/AlarmEventComposition.cpp
     include/powercommscada/app/AlarmEventComposition.h
@@ -147,6 +151,15 @@ install(TARGETS powercommscada-server
 install(FILES "${PROJECT_SOURCE_DIR}/config/server.example.json"
     "${PROJECT_SOURCE_DIR}/config/server.identity.example.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/powercommscada/config" COMPONENT Scada)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES
+        "${PROJECT_SOURCE_DIR}/tools/ops/audit_archive.py"
+        "${PROJECT_SOURCE_DIR}/tools/ops/audit_spool.py"
+        "${PROJECT_SOURCE_DIR}/tools/ops/AUDIT_RETENTION.md"
+        "${PROJECT_SOURCE_DIR}/contracts/audit/v1/audit-event.schema.json"
+        "${PROJECT_SOURCE_DIR}/config/audit-retention.example.json"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/powercomm/ops" COMPONENT Scada)
+endif()
 
 target_compile_definitions(powercommscada-server PRIVATE
     POWERCOMMSCADA_VERSION="${PROJECT_VERSION}"

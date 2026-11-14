@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr const char PowerCommAuditClassification[] = R"AUDITCAT(@POWERCOMM_AUDIT_CLASSIFICATION@)AUDITCAT";

@@ -80,12 +80,13 @@
         },
         "rowVersion": {
           "type": "string",
-          "pattern": "^[1-9][0-9]{0,19}$"
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
         },
         "permissionCount": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 100
+          "maximum": 1000000
         },
         "scopeType": {
           "enum": [
@@ -116,20 +117,23 @@
         },
         "authzVersion": {
           "type": "string",
-          "pattern": "^[1-9][0-9]{0,19}$"
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
         },
         "resultCount": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 100
+          "maximum": 1000000
         },
         "expectedRowVersion": {
           "type": "string",
-          "pattern": "^(0|[1-9][0-9]{0,19})$"
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
         },
         "previousRowVersion": {
           "type": "string",
-          "pattern": "^[1-9][0-9]{0,19}$"
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
         },
         "previousEnabled": {
           "type": "boolean"
@@ -153,7 +157,8 @@
             {
               "type": "string",
               "format": "date-time",
-              "pattern": "Z$"
+              "pattern": "Z$",
+              "maxLength": 64
             }
           ]
         },
@@ -166,7 +171,8 @@
             {
               "type": "string",
               "format": "date-time",
-              "pattern": "Z$"
+              "pattern": "Z$",
+              "maxLength": 64
             }
           ]
         },
@@ -206,7 +212,8 @@
             {
               "type": "string",
               "format": "date-time",
-              "pattern": "Z$"
+              "pattern": "Z$",
+              "maxLength": 64
             }
           ]
         },
@@ -219,13 +226,14 @@
             {
               "type": "string",
               "format": "date-time",
-              "pattern": "Z$"
+              "pattern": "Z$",
+              "maxLength": 64
             }
           ]
         },
         "permissions": {
           "type": "array",
-          "maxItems": 56,
+          "maxItems": 100,
           "uniqueItems": true,
           "items": {
             "enum": [
@@ -247,13 +255,21 @@
               "control.edit",
               "control.approve",
               "control.cancel",
+              "control.release",
+              "control.release.approve",
               "project.read",
               "project.edit",
               "equipment.read",
               "equipment.edit",
+              "equipment.template.read",
+              "equipment.template.edit",
+              "alarm.recovery.install",
+              "history.retention.manage",
+              "history.retention.execute",
               "project.structure.edit",
               "channel.edit",
               "point.edit",
+              "forwarding.read",
               "forwarding.edit",
               "screen.edit",
               "rule.edit",
@@ -267,10 +283,16 @@
               "iam.user.read",
               "identity.password.change_self",
               "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
               "iam.role.manage",
               "iam.import",
               "iam.export",
               "iam.system.manage",
+              "iam.system.read",
               "secret.use",
               "secret.import",
               "secret.export",
@@ -286,13 +308,15 @@
               "project.activate",
               "database.configure",
               "audit.read",
-              "audit.export"
+              "audit.export",
+              "audit.instance.read",
+              "audit.instance.export"
             ]
           }
         },
         "previousPermissions": {
           "type": "array",
-          "maxItems": 56,
+          "maxItems": 100,
           "uniqueItems": true,
           "items": {
             "enum": [
@@ -314,13 +338,21 @@
               "control.edit",
               "control.approve",
               "control.cancel",
+              "control.release",
+              "control.release.approve",
               "project.read",
               "project.edit",
               "equipment.read",
               "equipment.edit",
+              "equipment.template.read",
+              "equipment.template.edit",
+              "alarm.recovery.install",
+              "history.retention.manage",
+              "history.retention.execute",
               "project.structure.edit",
               "channel.edit",
               "point.edit",
+              "forwarding.read",
               "forwarding.edit",
               "screen.edit",
               "rule.edit",
@@ -334,10 +366,16 @@
               "iam.user.read",
               "identity.password.change_self",
               "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
               "iam.role.manage",
               "iam.import",
               "iam.export",
               "iam.system.manage",
+              "iam.system.read",
               "secret.use",
               "secret.import",
               "secret.export",
@@ -353,9 +391,667 @@
               "project.activate",
               "database.configure",
               "audit.read",
-              "audit.export"
+              "audit.export",
+              "audit.instance.read",
+              "audit.instance.export"
             ]
           }
+        },
+        "delegablePermissions": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.read",
+              "control.edit",
+              "control.approve",
+              "control.cancel",
+              "control.release",
+              "control.release.approve",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "equipment.template.read",
+              "equipment.template.edit",
+              "alarm.recovery.install",
+              "history.retention.manage",
+              "history.retention.execute",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export",
+              "audit.instance.read",
+              "audit.instance.export"
+            ]
+          }
+        },
+        "previousDelegablePermissions": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "workspace.ops.enter",
+              "workspace.engineering.enter",
+              "workspace.diagnostics.enter",
+              "point.read",
+              "screen.view",
+              "alarm.read",
+              "alarm.export",
+              "alarm.ack",
+              "alarm.shelve",
+              "event.read",
+              "event.export",
+              "history.read",
+              "history.export",
+              "control.request",
+              "control.read",
+              "control.edit",
+              "control.approve",
+              "control.cancel",
+              "control.release",
+              "control.release.approve",
+              "project.read",
+              "project.edit",
+              "equipment.read",
+              "equipment.edit",
+              "equipment.template.read",
+              "equipment.template.edit",
+              "alarm.recovery.install",
+              "history.retention.manage",
+              "history.retention.execute",
+              "project.structure.edit",
+              "channel.edit",
+              "point.edit",
+              "forwarding.read",
+              "forwarding.edit",
+              "screen.edit",
+              "rule.edit",
+              "project.validate",
+              "project.publish",
+              "project.rollback",
+              "project.export",
+              "project.import",
+              "backup.full.export",
+              "backup.full.restore",
+              "iam.user.read",
+              "identity.password.change_self",
+              "iam.user.manage",
+              "iam.user.reset_password",
+              "iam.member.manage",
+              "iam.session.read",
+              "iam.session.revoke",
+              "iam.role.read",
+              "iam.role.manage",
+              "iam.import",
+              "iam.export",
+              "iam.system.manage",
+              "iam.system.read",
+              "secret.use",
+              "secret.import",
+              "secret.export",
+              "diagnostics.read",
+              "logs.read",
+              "protocol.trace",
+              "network.test",
+              "channel.restart",
+              "protocol.interrogate",
+              "protocol.timeSync",
+              "simulation.manage",
+              "deployment.manage",
+              "project.activate",
+              "database.configure",
+              "audit.read",
+              "audit.export",
+              "audit.instance.read",
+              "audit.instance.export"
+            ]
+          }
+        },
+        "currentDisplayName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+        },
+        "previousDisplayName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+        },
+        "currentRoleName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+        },
+        "previousRoleName": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+        },
+        "targetUserId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "revisionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "nodeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "channelId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "equipmentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "alarmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "transitionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "ruleId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "pointId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "passwordChangeRequired": {
+          "type": "boolean"
+        },
+        "beforeDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "afterDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "changesDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "phase": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "taskState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "fromState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "toState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "availability": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "ruleRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "changedFields": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "displayName",
+              "name",
+              "enabled",
+              "permissions",
+              "delegablePermissions",
+              "scopeType",
+              "scopeId",
+              "subjectType",
+              "subjectId",
+              "roleId",
+              "validFrom",
+              "validUntil",
+              "nodeId",
+              "channelId",
+              "trustMode",
+              "peerIdentity",
+              "passwordChangeRequired",
+              "directory",
+              "rules",
+              "revision",
+              "state",
+              "acknowledgement",
+              "scopeMatchPolicy"
+            ]
+          }
+        },
+        "shelvingReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]*$",
+          "x-nonblank": true
+        },
+        "scopeMatchPolicy": {
+          "type": "string",
+          "enum": [
+            "exact_v1",
+            "descendant_read_v1"
+          ]
+        },
+        "previousScopeMatchPolicy": {
+          "type": "string",
+          "enum": [
+            "exact_v1",
+            "descendant_read_v1"
+          ]
+        },
+        "shelvingScope": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "occurrence"
+          ]
+        },
+        "poolId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+        },
+        "rejectionReason": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+        },
+        "requestMethod": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+        },
+        "requestRoute": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9_.:/-]{0,127}$"
+        },
+        "auditScope": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+        },
+        "inFlight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "queueDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "requestCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "errorCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "deniedCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "slowCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "suppressedCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "durationCappedCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "excludedCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "meanDurationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "maxDurationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "p50UpperMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "p95UpperMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "p99UpperMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "windowDurationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "httpStatus": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "windowStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 32
+        },
+        "windowEndedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$",
+          "maxLength": 32
+        },
+        "logCategory": {
+          "enum": [
+            "operation",
+            "event",
+            "security",
+            "performance",
+            "network",
+            "system"
+          ]
+        },
+        "logLevel": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "retiredSequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "x-uint64": true
+        },
+        "retiredPayloadSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "retentionPolicySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "channelGeneration": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "sessionEpoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "sampleSequence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "receivedBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "sentBytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "receivedPoints": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "submittedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "completedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "failedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "timedOutRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "droppedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "cancelledRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "reconnectCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "protocolErrorCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "udpSentDatagrams": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "udpRejectedRequests": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "lostRecords": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "x-uint64": true
+        },
+        "sampledSeconds": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]{0,18})$",
+          "maxLength": 20
+        },
+        "sampledNanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "iec104",
+            "iec61850",
+            "modbus",
+            "udp",
+            "other"
+          ]
+        },
+        "channelRole": {
+          "type": "string",
+          "enum": [
+            "client",
+            "server",
+            "sender",
+            "receiver",
+            "other"
+          ]
+        },
+        "lastErrorCode": {
+          "type": "string",
+          "enum": [
+            "none",
+            "invalid_argument",
+            "invalid_project",
+            "duplicate_id",
+            "reference_not_found",
+            "address_conflict",
+            "type_mismatch",
+            "mapping_cycle",
+            "invalid_state",
+            "queue_full",
+            "timeout",
+            "cancelled",
+            "unsupported",
+            "protocol_failure",
+            "resource_failure",
+            "internal_error",
+            "other"
+          ]
+        },
+        "counterBasis": {
+          "type": "string",
+          "enum": [
+            "cumulative",
+            "delta",
+            "none"
+          ]
+        },
+        "observationCoverage": {
+          "type": "string",
+          "enum": [
+            "sampled"
+          ]
+        },
+        "telemetryCoverage": {
+          "type": "string",
+          "enum": [
+            "state",
+            "runtime",
+            "network"
+          ]
+        },
+        "forwardInstanceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
         }
       }
     }

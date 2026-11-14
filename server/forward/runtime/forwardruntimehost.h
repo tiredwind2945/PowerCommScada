@@ -28,7 +28,7 @@ public:
         std::shared_ptr<PowerComm::App::EndpointFactory> factory = {});
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_queue = std::move(queue); }
     QJsonObject forwardQueueStatus() const;
-    QJsonArray runtimeStatistics();
+    QJsonArray runtimeStatistics(bool networkDiagnostics=false);
     DurableForwardQueue::Protection forwardQueueProtection() const;
     static bool externalInputsAvailable();
     QJsonObject acceptDerivedInput(const QJsonObject &input);

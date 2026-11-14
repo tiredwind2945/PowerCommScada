@@ -1,5 +1,7 @@
 #include "powercommscada/identity/audit/AuditWriter.h"
 #include "powercommscada/identity/PermissionCatalog.h"
+#include "AuditSchema.h"
+#include <cmath>
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,67 +15,76 @@ namespace {
 bool fail(QString message, QString *error) { if(error)*error=std::move(message);return false; }
 bool id(const QString &value,int maximum=64,bool optional=false) {
     static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.:-]*$"));
-    return (optional&&value.isEmpty())||(!value.isEmpty()&&value.size()<=maximum&&pattern.match(value).hasMatch());
-}
-bool safeText(const QString &value,int maximum) {
-    if(value.size()>maximum)return false;
-    for(const auto character:value)if(character.category()==QChar::Other_Control)return false;
-    return true;
+    return (optional&&value.isEmpty())||(!value.isEmpty()&&value.size()<=maximum&&pattern.match(value).capturedLength()==value.size());
 }
 bool hex(const QJsonValue &value) {
     static const QRegularExpression hash(QStringLiteral("^[a-f0-9]{64}$"));
     return value.isString()&&hash.match(value.toString()).hasMatch();
 }
-const QSet<QString> permissionFields={"permissions","previousPermissions","delegablePermissions","previousDelegablePermissions"};
-const QSet<QString> textFields={"currentDisplayName","previousDisplayName","currentRoleName","previousRoleName"};
-const QSet<QString> idFields={"scopeId","previousScopeId","roleId","previousRoleId","subjectId","previousSubjectId",
-    "targetUserId","operationId","revisionId","nodeId","channelId","equipmentId","alarmId","transitionId","ruleId","pointId"};
-const QSet<QString> scalarFields={"enabled","previousEnabled","passwordChangeRequired","export","rowVersion","previousRowVersion",
-    "expectedRowVersion","authzVersion","permissionCount","resultCount","count","scopeType","previousScopeType","scopeMatchPolicy","previousScopeMatchPolicy","subjectType",
-    "previousSubjectType","validFrom","validUntil","previousValidFrom","previousValidUntil","trustMode","phase","taskState",
-    "fromState","toState","ruleRevision","availability","beforeDigest","afterDigest","changesDigest"};
-const QSet<QString> changeFields={"displayName","name","enabled","permissions","delegablePermissions","scopeType","scopeId","scopeMatchPolicy",
-    "subjectType","subjectId","roleId","validFrom","validUntil","nodeId","channelId","trustMode","peerIdentity",
-    "passwordChangeRequired","directory","rules","revision","state","acknowledgement"};
-bool detailsValid(const QJsonObject &object,QString *error) {
-    if(QJsonDocument(object).toJson(QJsonDocument::Compact).size()>AuditWriter::MaximumDetailsBytes)
-        return fail(QStringLiteral("审计安全元数据超过容量"),error);
-    for(auto it=object.begin();it!=object.end();++it) {
-        const auto key=it.key();const auto value=it.value();
-        if(permissionFields.contains(key)||key=="changedFields") {
-            if(!value.isArray()||value.toArray().size()>100)return fail(QStringLiteral("审计集合字段无效"),error);
-            QSet<QString> seen;
-            for(const auto &item:value.toArray()) {
-                if(!item.isString()||seen.contains(item.toString())
-                    ||(key=="changedFields"?!changeFields.contains(item.toString()):!PermissionCatalog::contains(item.toString())))
-                    return fail(QStringLiteral("审计集合含未知或重复字段"),error);
-                seen.insert(item.toString());
-            }
-        } else if(key=="shelvingScope") {
-            if(value!=QJsonValue("rule")&&value!=QJsonValue("occurrence"))return fail(QStringLiteral("搁置范围无效"),error);
-        } else if(key=="shelvingReason") {
-            if(!value.isString()||value.toString().trimmed().isEmpty()||value.toString().size()>512)return fail(QStringLiteral("搁置原因无效"),error);
-            for(auto c:value.toString())if(c.unicode()<32&&c!=QChar('\n')&&c!=QChar('\r')&&c!=QChar('\t'))return fail(QStringLiteral("搁置原因包含控制字符"),error);
-        } else if(textFields.contains(key)) {
-            if(!value.isString()||!safeText(value.toString(),256))return fail(QStringLiteral("审计名称字段无效"),error);
-        } else if(idFields.contains(key)) {
-            if(!value.isString()||!id(value.toString(),key.endsWith("ScopeId")||key=="scopeId"?128:64))return fail(QStringLiteral("审计引用字段无效"),error);
-        } else if(scalarFields.contains(key)) {
-            if(key.endsWith("Digest")) {if(!hex(value))return fail(QStringLiteral("审计安全摘要无效"),error);}
-            else if(key=="enabled"||key=="previousEnabled"||key=="passwordChangeRequired"||key=="export") {
-                if(!value.isBool())return fail(QStringLiteral("审计开关字段无效"),error);
-            } else if(key.endsWith("Version")||key=="ruleRevision") {
-                bool ok=false;const auto number=value.toString().toULongLong(&ok);
-                if(!value.isString()||!ok||QString::number(number)!=value.toString())return fail(QStringLiteral("审计版本字段无效"),error);
-            } else if(key.endsWith("Count")||key=="count") {
-                if(!value.isDouble()||value.toDouble()<0||value.toDouble()>1000000||value.toDouble()!=value.toInt())return fail(QStringLiteral("审计计数字段无效"),error);
-            } else if(key.endsWith("From")||key.endsWith("Until")) {
-                if(!value.isString())return fail(QStringLiteral("审计时限字段无效"),error);
-                if(!value.toString().isEmpty()) {const auto date=QDateTime::fromString(value.toString(),Qt::ISODateWithMs);
-                    if(!date.isValid()||date.timeSpec()!=Qt::UTC)return fail(QStringLiteral("审计时限必须UTC"),error);}
-            } else if(!value.isString()||!id(value.toString(),128))return fail(QStringLiteral("审计状态字段无效"),error);
-        } else return fail(QStringLiteral("审计元数据含未允许字段"),error);
+// Deliberately limited to the audit contract's scalar/array detail vocabulary.
+// No arbitrary object payload, path or credential key can pass this boundary.
+bool detailValueValid(const QJsonValue &value, const QJsonObject &rule) {
+    if (rule.contains("anyOf")) {
+        for (const auto &candidate : rule["anyOf"].toArray())
+            if (detailValueValid(value, candidate.toObject())) return true;
+        return false;
     }
+    if (rule.contains("const") && value != rule["const"]) return false;
+    if (rule.contains("enum") && !rule["enum"].toArray().contains(value)) return false;
+    const auto type = rule["type"].toString();
+    if (type == u"string") {
+        if (!value.isString()) return false;
+        const auto text = value.toString();
+        const auto length = text.toUcs4().size();
+        if (length < rule["minLength"].toInt(0) || length > rule["maxLength"].toInt(256)) return false;
+        if (rule.contains("pattern")) {
+            auto patternText=rule["pattern"].toString();
+            // JSON Schema uses ECMAScript Unicode escapes; PCRE2 uses \x{...}.
+            for(auto pos=patternText.indexOf(QStringLiteral("\\u"));pos>=0;pos=patternText.indexOf(QStringLiteral("\\u")))
+                patternText.replace(pos,6,QStringLiteral("\\x{")+patternText.mid(pos+2,4)+'}');
+            const QRegularExpression pattern(patternText);
+            const auto match = pattern.match(text);
+            if (!pattern.isValid() || !match.hasMatch()
+                || (patternText.startsWith('^')&&patternText.endsWith('$')&&match.capturedEnd()!=text.size())) return false;
+        }
+        if (rule["x-nonblank"].toBool() && text.trimmed().isEmpty()) return false;
+        if (rule["x-uint64"].toBool()) {
+            bool ok = false; const auto n = text.toULongLong(&ok);
+            if (!ok || QString::number(n) != text) return false;
+        }
+        if (rule["format"].toString() == u"date-time") {
+            const auto time = QDateTime::fromString(text, Qt::ISODateWithMs);
+            if (!text.endsWith('Z') || !time.isValid() || time.timeSpec() != Qt::UTC) return false;
+        }
+        return true;
+    }
+    if (type == u"boolean") return value.isBool();
+    if (type == u"integer") {
+        const auto n = value.toDouble();
+        return value.isDouble() && std::isfinite(n) && std::floor(n) == n
+            && n >= rule["minimum"].toDouble(0) && n <= rule["maximum"].toDouble(1000000);
+    }
+    if (type == u"array") {
+        if (!value.isArray() || value.toArray().size() > rule["maxItems"].toInt(100)) return false;
+        QSet<QString> seen;
+        for (const auto &item : value.toArray()) {
+            if (!item.isString() || !detailValueValid(item,rule["items"].toObject())
+                || (rule["uniqueItems"].toBool() && seen.contains(item.toString()))) return false;
+            seen.insert(item.toString());
+        }
+        return true;
+    }
+    return type.isEmpty() && (rule.contains("enum") || rule.contains("const"));
+}
+bool detailsValid(const QJsonObject &object,QString *error) {
+    if (QJsonDocument(object).toJson(QJsonDocument::Compact).size() > AuditWriter::MaximumDetailsBytes)
+        return fail(QStringLiteral("审计安全元数据超过容量"),error);
+    static const auto properties = QJsonDocument::fromJson(PowerCommAuditSchema).object()
+        ["properties"].toObject()["details"].toObject()["properties"].toObject();
+    if (properties.isEmpty()) return fail(QStringLiteral("审计字段契约不可用"),error);
+    for (auto it=object.begin();it!=object.end();++it)
+        if (!properties.contains(it.key()) || !detailValueValid(it.value(),properties[it.key()].toObject()))
+            return fail(QStringLiteral("审计安全元数据不符合字段契约"),error);
     return true;
 }
 QJsonObject normalizedDetails(QJsonObject details) {
@@ -90,7 +101,7 @@ bool validateAuditContext(const AuditContext &c,QString *error) {
         return fail(QStringLiteral("审计关联标识无效"),error);
     if(!c.sessionId.isEmpty()) {
         static const QRegularExpression uuid(QStringLiteral("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"));
-        if(!uuid.match(c.sessionId).hasMatch())return fail(QStringLiteral("审计会话必须是稳定UUID，不能使用令牌"),error);
+        if(uuid.match(c.sessionId).capturedLength()!=c.sessionId.size())return fail(QStringLiteral("审计会话必须是稳定UUID，不能使用令牌"),error);
     }
     return true;
 }
@@ -137,6 +148,20 @@ bool AuditWriter::verify(const PreparedAuditEvent &r,QString *error) {
     if(bytes.isEmpty()||!hex(QString::fromLatin1(r.payloadSha256))||QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()!=r.payloadSha256)
         return fail(QStringLiteral("审计摘要不匹配"),error);
     return true;
+}
+bool AuditWriter::decodeCanonical(QByteArrayView bytes,QByteArray digest,PreparedAuditEvent *out,QString *error) {
+    if(!out||bytes.size()>MaximumRecordBytes)return fail(QStringLiteral("审计缓冲记录无效"),error);
+    QJsonParseError parse;const auto document=QJsonDocument::fromJson(bytes.toByteArray(),&parse);
+    if(parse.error!=QJsonParseError::NoError||!document.isObject())return fail(QStringLiteral("审计缓冲记录无效"),error);
+    const auto o=document.object();PreparedAuditEvent r;auto &e=r.event;
+    r.stableId=o["stableId"].toString();r.payloadSha256=std::move(digest);
+    e.moduleId=o["moduleId"].toString();e.projectId=o["projectId"].toString();e.actorId=o["actorId"].toString();
+    e.action=o["action"].toString();e.subjectType=o["subjectType"].toString();e.subjectId=o["subjectId"].toString();
+    e.outcome=o["outcome"].toString();e.occurredAtUtc=QDateTime::fromString(o["occurredAt"].toString(),Qt::ISODateWithMs);
+    e.details=o["details"].toObject();
+    if(!decodeAuditContext(o["context"].toObject(),&e.context,error)||!verify(r,error)
+        ||canonicalPayload(r.stableId,e)!=bytes)return fail(QStringLiteral("审计缓冲记录非规范或摘要不符"),error);
+    *out=std::move(r);return true;
 }
 QByteArray AuditWriter::safeProjectionDigest(const QJsonObject &projection,QString *error) {
     if(!detailsValid(projection,error))return {};

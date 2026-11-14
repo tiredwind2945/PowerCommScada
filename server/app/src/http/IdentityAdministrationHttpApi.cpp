@@ -1,5 +1,6 @@
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/identity/audit/AuditWriter.h"
+#include "powercommscada/identity/audit/AuditClassification.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
@@ -48,7 +49,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     if (http.query.size() > 4096) return false;
     const QUrlQuery query(http.query);
     QHash<QString, QString> values;
-    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("order"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("relatedUserId")};
+    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("order"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("relatedUserId"),QStringLiteral("auditScope"),QStringLiteral("category"),QStringLiteral("level")};
     for (const auto &pair : query.queryItems(QUrl::FullyDecoded)) {
         if (!allowed.contains(pair.first) || values.contains(pair.first) || pair.second.size() > 1024) return false;
         values.insert(pair.first,pair.second);
@@ -90,6 +91,11 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     out->auditCommandId=values.value(QStringLiteral("commandId"));
     out->auditReasonCode=values.value(QStringLiteral("reasonCode"));
     out->relatedUserId=values.value(QStringLiteral("relatedUserId"));
+    out->auditCategory=values.value(QStringLiteral("category"));out->auditLevel=values.value(QStringLiteral("level"));
+    if((values.contains("category")&&!identity::audit::validAuditCategory(out->auditCategory))
+        ||(values.contains("level")&&!identity::audit::validAuditLevel(out->auditLevel)))return false;
+    out->auditScope=values.value(QStringLiteral("auditScope"),QStringLiteral("project"));
+    if(out->auditScope!=u"project"&&out->auditScope!=u"instance")return false;
     if (!utc(values.value(QStringLiteral("fromUtc")),&out->fromUtc)
         || !utc(values.value(QStringLiteral("untilUtc")),&out->untilUtc)) return false;
     if (values.contains(QStringLiteral("export"))) {
@@ -97,7 +103,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
         out->exportAudit=true;
     }
     if (section != QStringLiteral("audit")) {
-        for (const auto &key : {"fromUtc","untilUtc","actorId","action","outcome","subjectId","throughAuditId","moduleId","requestId","taskId","commandId","reasonCode","relatedUserId"})
+        for (const auto &key : {"fromUtc","untilUtc","actorId","action","outcome","subjectId","throughAuditId","moduleId","requestId","taskId","commandId","reasonCode","relatedUserId","auditScope","category","level"})
             if (values.contains(QLatin1String(key))) return false;
     }
     return true;
@@ -207,7 +213,7 @@ QJsonObject serialize(const identity::AdministrationResult &result,const QString
     }
     for (const auto &b : result.bindings) bindings.append(QJsonObject{{"bindingId",b.bindingId},{"subjectType",identity::subjectTypeName(b.subjectType)},{"subjectId",b.subjectId},{"roleId",b.roleId},{"projectId",b.projectId},{"scopeType",identity::scopeTypeName(b.scopeType)},{"scopeId",b.scopeId},{"scopeMatchPolicy",identity::scopeMatchPolicyName(b.scopeMatchPolicy)},{"validFrom",timestamp(b.validFromUtc)},{"validUntil",timestamp(b.validUntilUtc)},{"enabled",b.enabled},{"rowVersion",QString::number(b.rowVersion)},{"createdAt",timestamp(b.createdAtUtc)},{"updatedAt",timestamp(b.updatedAtUtc)}});
     for (const auto &s : result.systems) systems.append(QJsonObject{{"systemId",s.systemId},{"projectId",s.projectId},{"displayName",s.displayName},{"nodeId",s.nodeId},{"channelId",s.channelId},{"peerIdentity",s.peerIdentity},{"trustMode",s.trustMode},{"enabled",s.enabled},{"authzVersion",QString::number(s.authzVersion)},{"rowVersion",QString::number(s.rowVersion)},{"createdAt",timestamp(s.createdAtUtc)},{"updatedAt",timestamp(s.updatedAtUtc)}});
-    for (const auto &a : result.audit) audit.append(QJsonObject{{"auditId",a.auditId},{"projectId",a.projectId},{"actorId",a.actorId},{"action",a.action},{"subjectType",a.subjectType},{"subjectId",a.subjectId},{"outcome",a.outcome},{"occurredAt",timestamp(a.occurredAtUtc)},{"details",a.details},{"moduleId",a.moduleId},{"stableId",a.stableId},{"context",identity::audit::encodeAuditContext(a.auditContext)},{"payloadSha256",QString::fromLatin1(a.payloadSha256)}});
+    for (const auto &a : result.audit) audit.append(QJsonObject{{"auditId",a.auditId},{"projectId",a.projectId},{"actorId",a.actorId},{"action",a.action},{"subjectType",a.subjectType},{"subjectId",a.subjectId},{"outcome",a.outcome},{"occurredAt",timestamp(a.occurredAtUtc)},{"details",a.details},{"moduleId",a.moduleId},{"stableId",a.stableId},{"context",identity::audit::encodeAuditContext(a.auditContext)},{"payloadSha256",QString::fromLatin1(a.payloadSha256)},{"categories",QJsonArray::fromStringList(identity::audit::auditCategories(a.action))},{"level",identity::audit::auditLevel(a.action,a.outcome)}});
     for (const auto &p : result.permissions) permissions.append(p);
     for(const auto &a:result.availableActions)actions.append(a);
     for(const auto &s:result.sessions)sessions.append(QJsonObject{{"sessionId",s.sessionId},{"userId",s.userId},{"issuedAt",timestamp(s.issuedAtUtc)},{"lastActivityAt",timestamp(s.lastActivityAtUtc)},{"idleExpiresAt",timestamp(s.idleExpiresAtUtc)},{"absoluteExpiresAt",timestamp(s.absoluteExpiresAtUtc)},{"revokedAt",timestamp(s.revokedAtUtc)},{"rowVersion",QString::number(s.rowVersion)},{"currentSession",s.currentSession}});

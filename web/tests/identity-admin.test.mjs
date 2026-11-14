@@ -369,6 +369,13 @@ test('a recorded connection loss is shown as an event rather than a successful c
   assert.deepEqual(auditOutcome({action:'forward.connection.observed', outcome:'success', context:{reasonCode:'transport_disconnected'}}), {label:'连接断开',tone:'warning'});
   assert.deepEqual(auditOutcome({action:'iam.user.update', outcome:'failed'}), {label:'失败',tone:'failed'});
 });
+test('sampled network evidence cannot appear as a successful device connection',async()=>{
+  const {auditOutcome,auditDetailText}=await import('../features/identity/audit-presentation.mjs');
+  assert.deepEqual(auditOutcome({action:'network.channel.observed',outcome:'success',details:{toState:'running'}}),{label:'运行中（采样）',tone:'event'});
+  assert.deepEqual(auditOutcome({action:'network.channel.unavailable',outcome:'success',details:{toState:'unknown'}}),{label:'观测不可用',tone:'warning'});
+  assert.equal(auditOutcome({action:'network.channel.window.warning',outcome:'success'}).tone,'warning');
+  assert.equal(auditDetailText('delta','counterBasis'),'窗口增量');assert.equal(auditDetailText('network','telemetryCoverage'),'网络与协议计数');
+});
 
 
 test('account operation navigation exposes exactly the current mode', () => {
@@ -379,4 +386,17 @@ test('account operation navigation exposes exactly the current mode', () => {
     assert.equal((navigation.match(/aria-current="page"/g) || []).length, 1);
     assert.match(navigation, new RegExp('aria-current="page"[^>]*>' + label + '<'));
   }
+});
+
+
+test('instance audit uses explicit scope and rejects project rows and invalid scopes', async () => {
+  let seen;
+  const row={...audit(),projectId:'',moduleId:'security.authentication'};
+  const client=createIdentityClient({projectId},async(url)=>{seen=url;return response(page('audit',[row]));});
+  await client.list('audit',{auditScope:'instance'});
+  assert.equal(new URL(seen,'https://scada.example').searchParams.get('auditScope'),'instance');
+  assert.equal(validatePage(page('audit',[audit()]),'audit',projectId,'',50,{auditScope:'instance'}),false);
+  await assert.rejects(client.list('audit',{auditScope:'all'}),/范围/);
+  await assert.rejects(client.list('users',{auditScope:'instance'}),/筛选/);
+  assert.equal(permissionLabel('audit.instance.read'),'查询系统与安全日志');
 });

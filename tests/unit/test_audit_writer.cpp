@@ -3,6 +3,11 @@
 #include <QTest>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QProcess>
+#include <QStandardPaths>
+#include "powercommscada/identity/PermissionCatalog.h"
 using namespace powercommscada;
 namespace {
 identity::audit::AuditEvent makeAuditEvent(){
@@ -20,6 +25,45 @@ private slots:
     auto e=makeAuditEvent();e.action="alarm.shelve";e.moduleId="alarm";e.subjectType="alarm";e.details={{"shelvingReason","检修"},{"shelvingScope","rule"}};
     identity::audit::PreparedAuditEvent out;QVERIFY(identity::audit::AuditWriter::prepare(e,&out));QVERIFY(identity::audit::AuditWriter::verify(out));
     e.details["shelvingScope"]="global";QVERIFY(!identity::audit::AuditWriter::prepare(e,&out));
+ }
+ void sharedDetailsContractCoversCurrentProducers(){
+    auto e=makeAuditEvent();identity::audit::PreparedAuditEvent out;
+    const QVector<QJsonObject> details={
+        {{"scopeMatchPolicy","descendant_read_v1"},{"previousScopeMatchPolicy","exact_v1"},{"changedFields",QJsonArray{"scopeMatchPolicy"}}},
+        {{"shelvingScope","occurrence"},{"shelvingReason",QStringLiteral("检修\n恢复")}},
+        {{"poolId","engineering"},{"capacity",1},{"inFlight",1},{"requestRoute","/api/v1/engineering/setup"}},
+        {{"permissions",QJsonArray::fromStringList(identity::PermissionCatalog::knownPermissions().values())}}
+    };
+    for(const auto &detail:details){e.details=detail;QVERIFY(identity::audit::AuditWriter::prepare(e,&out));QVERIFY(identity::audit::AuditWriter::verify(out));}
+    for(const auto &invalid:QVector<QJsonObject>{
+        {{"shelvingReason","   "}},{{"shelvingReason",QString(513,'x')}},{{"shelvingReason",QString("x")+QChar(127)}},
+        {{"scopeMatchPolicy","exact_v1\n"}},{{"capacity",true}},{{"capacity",-1}},{{"rowVersion","18446744073709551616"}}}){
+        e.details=invalid;QVERIFY(!identity::audit::AuditWriter::prepare(e,&out));
+    }
+ }
+ void nativeProducerPayloadPassesOfflineArchive(){
+    const auto python=QStandardPaths::findExecutable("python3");QVERIFY(!python.isEmpty());
+    const auto script=QFINDTESTDATA("../contracts/test_audit_archive.py");QVERIFY(!script.isEmpty());
+    QTemporaryDir temporary;QVERIFY(temporary.isValid());QJsonArray records;
+    const QVector<QJsonObject> variants={
+        {{"shelvingScope","rule"},{"shelvingReason",QStringLiteral("检修\n恢复")}},
+        {{"scopeMatchPolicy","exact_v1"},{"previousScopeMatchPolicy","descendant_read_v1"}},
+        {{"permissions",QJsonArray::fromStringList(identity::PermissionCatalog::knownPermissions().values())}},
+        {{"poolId","engineering"},{"inFlight",1},{"capacity",1},{"requestRoute","/api/v1/engineering/setup"}}
+    };
+    for(const auto &details:variants){
+        auto event=makeAuditEvent();event.details=details;identity::audit::PreparedAuditEvent prepared;
+        QVERIFY(identity::audit::AuditWriter::prepare(event,&prepared));
+        records.append(QJsonObject{{"sequence",QString::number(records.size()+1)},
+            {"event",QJsonDocument::fromJson(identity::audit::AuditWriter::canonicalPayload(prepared.stableId,prepared.event)).object()},
+            {"payloadSha256",QString::fromLatin1(prepared.payloadSha256)}});
+    }
+    QFile input(temporary.filePath("records.json"));QVERIFY(input.open(QIODevice::WriteOnly));
+    input.write(QJsonDocument(records).toJson(QJsonDocument::Compact));input.close();
+    QProcess verifier;verifier.start(python,{"-B","-c",
+        "import json,runpy,sys; m=runpy.run_path(sys.argv[1]); a=m['archive']; [a.record_valid(r) for r in json.load(open(sys.argv[2]))]",
+        script,input.fileName()});
+    QVERIFY(verifier.waitForFinished(30000));QVERIFY2(verifier.exitCode()==0,verifier.readAllStandardError().constData());
  }
  void packageJobAuditKeepsOnlyCorrelatedEvidence(){
     auto e=makeAuditEvent();e.projectId.clear();e.moduleId="project";e.action="package.job.created";

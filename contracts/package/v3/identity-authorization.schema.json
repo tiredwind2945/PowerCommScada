@@ -43,7 +43,7 @@
           },
           "permissions": {
             "type": "array",
-            "maxItems": 63,
+            "maxItems": 100,
             "uniqueItems": true,
             "items": {
               "enum": [
@@ -65,10 +65,17 @@
                 "control.edit",
                 "control.approve",
                 "control.cancel",
+                "control.release",
+                "control.release.approve",
                 "project.read",
                 "project.edit",
                 "equipment.read",
                 "equipment.edit",
+                "equipment.template.read",
+                "equipment.template.edit",
+                "alarm.recovery.install",
+                "history.retention.manage",
+                "history.retention.execute",
                 "project.structure.edit",
                 "channel.edit",
                 "point.edit",
@@ -111,7 +118,9 @@
                 "project.activate",
                 "database.configure",
                 "audit.read",
-                "audit.export"
+                "audit.export",
+                "audit.instance.read",
+                "audit.instance.export"
               ]
             }
           },
@@ -132,7 +141,7 @@
           },
           "delegablePermissions": {
             "type": "array",
-            "maxItems": 63,
+            "maxItems": 100,
             "uniqueItems": true,
             "items": {
               "enum": [
@@ -154,10 +163,17 @@
                 "control.edit",
                 "control.approve",
                 "control.cancel",
+                "control.release",
+                "control.release.approve",
                 "project.read",
                 "project.edit",
                 "equipment.read",
                 "equipment.edit",
+                "equipment.template.read",
+                "equipment.template.edit",
+                "alarm.recovery.install",
+                "history.retention.manage",
+                "history.retention.execute",
                 "project.structure.edit",
                 "channel.edit",
                 "point.edit",
@@ -200,7 +216,9 @@
                 "project.activate",
                 "database.configure",
                 "audit.read",
-                "audit.export"
+                "audit.export",
+                "audit.instance.read",
+                "audit.instance.export"
               ]
             }
           }

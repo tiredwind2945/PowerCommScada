@@ -86,3 +86,16 @@ request = dict(schemaVersion=1, projectId="project-1", operation="createBinding"
 accept("request", request)
 request["binding"]["scopeMatchPolicy"] = True; reject("request", request)
 print("Inherited-read policy and authorization package v3 compatibility validated")
+
+for category in ('operation','event','security','performance','network','system'):
+    for level in ('info','warning','error'):
+        accept('query',dict(schemaVersion='1',projectId='project-1',section='audit',category=category,level=level))
+for key,value in [('category',''),('category','unknown'),('level','debug'),('level','')]:
+    reject('query',dict(schemaVersion='1',projectId='project-1',section='audit',**{key:value}))
+reject('query',dict(schemaVersion='1',projectId='project-1',section='users',category='performance'))
+print('Six log categories and three levels validated')
+record=dict(auditId='1',projectId='',actorId='scada-runtime',action='performance.http.window',subjectType='audit',subjectId='http',outcome='success',occurredAt='2026-11-14T01:00:00Z',details={},categories=['performance'],level='info')
+accept('response',{**response,'audit':[record]})
+reject('response',{**response,'audit':[{**record,'categories':['performance','performance']}]})
+reject('response',{**response,'audit':[{**record,'categories':['unknown']}]})
+reject('response',{**response,'audit':[{**record,'level':'debug'}]})

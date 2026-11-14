@@ -4,6 +4,8 @@
 #include "powercommscada/app/IdentityAdministrationHttpApi.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
+#include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
+#include "powercommscada/identity/audit/AuditClassification.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -23,7 +25,82 @@ QString valueAt(const QJsonObject &r,const char *section,const char *key){return
 class MySqlIdentityAdministrationTest:public QObject {
     Q_OBJECT
 private slots:void managementRevocationIsolationAndAuditFailure();
+    void unifiedInstanceAuditPermissionsAndRevocation();
 };
+void MySqlIdentityAdministrationTest::unifiedInstanceAuditPermissionsAndRevocation(){
+    using namespace persistence::mysql;
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_identity_admin_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("Disposable identity administration MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="audit-scope-test";options.backupConfirmed=true;
+    auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.bootstrapDefaultAdministrator=true;
+    settings.bootstrapInitialPasswordSecretRef="env:IDENTITY_TEST_BOOTSTRAP";settings.mysql.host=config.host;settings.mysql.port=config.port;
+    settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;
+    settings.passwordPepperSecretRefs.insert("identity.password.pepper.v1","test:pepper");
+    auto worker=app::createMySqlAuthenticationWorker(settings,std::make_shared<Secrets>());QVERIFY(worker);QString error;QVERIFY2(worker->start(&error),qPrintable(error));
+    auto login=[&](const QString &name,const QString &password){auto submitted=worker->submit(identity::AuthenticationRequest{name,password,"loopback",{}, {}});submitted.result.waitForFinished();return submitted.result.result();};
+    auto administrator=login("admin","Bootstrap-Identity-Password!2026");QVERIFY(administrator.succeeded());
+    const auto adminToken=administrator.success->issuedSession.rawToken;QString token=adminToken;
+    app::IdentityAdministrationHttpApi api(*worker,{{"http://127.0.0.1:8080"}});
+    auto request=[&](bool write=false){transport::HttpRequest r;r.method=write?"POST":"GET";r.path="/api/v1/iam/administration";
+        r.headers={{"cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+token},{"origin","http://127.0.0.1:8080"},{"content-type","application/json"},{"x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(token.toLatin1()))}};return r;};
+    auto read=[&](const QString &suffix){auto r=request();r.query="schemaVersion=1&projectId=default-project&section=audit"+suffix;return finish(api.read(r));};
+    auto save=[&](QJsonObject body){auto r=request(true);body["schemaVersion"]=1;body["projectId"]="default-project";r.body=QJsonDocument(body).toJson();return finish(api.mutate(r));};
+    auto journal=MySqlAuditRepository::connect(config,{});QVERIFY(journal);
+    identity::audit::AuditEvent event;event.actorId="anonymous";event.moduleId="security.authentication";
+    event.action="identity.login.rejected";event.subjectType="session";event.subjectId="login";event.outcome="denied";
+    event.occurredAtUtc=QDateTime::currentDateTimeUtc();event.context.requestId="instance-security-request";
+    event.context.reasonCode="AUTH_ORIGIN_REJECTED";event.details={{"requestRoute","/api/v1/auth/login"},{"requestMethod","POST"}};
+    QVERIFY(journal.value()->append(event));
+    auto instance=read("&auditScope=instance&requestId=instance-security-request");QVERIFY2(instance.status==200,instance.body.constData());
+    auto rows=json(instance)["audit"].toArray();QCOMPARE(rows.size(),1);QVERIFY(rows.first().toObject()["projectId"].toString().isEmpty());
+    auto business=read("&requestId=instance-security-request");QCOMPARE(business.status,200);QVERIFY(json(business)["audit"].toArray().isEmpty());
+    QCOMPARE(read("&auditScope=instance&export=true").status,200);
+    QVector<identity::audit::AuditEvent> categoryRows;
+    for(const auto &pair:QVector<QPair<QString,QString>>{{"identity.login.rejected","denied"},{"forward.connection.observed","success"},
+        {"alarm.state.transition","success"},{"alarm.ack","success"},{"task.queue.rejected","failed"},{"performance.http.slow","failed"},
+        {"future.unknown.action","success"},{"audit.journal","success"},{"iam.role.update","failed"},
+        {"network.channel.window","success"},{"network.channel.window.warning","success"},{"network.observation.gap","success"}}){
+        auto candidate=event;candidate.action=pair.first;candidate.outcome=pair.second;candidate.context.requestId="category-fixture";
+        categoryRows.push_back(candidate);QVERIFY(journal.value()->append(candidate));
+    }
+    for(const auto &rule:identity::audit::auditCategoryRules())for(const auto &level:{"info","warning","error"}){
+        QStringList expected;for(const auto &e:categoryRows)if(identity::audit::auditCategories(e.action).contains(rule.id)&&identity::audit::auditLevel(e.action,e.outcome)==QString::fromLatin1(level))expected.push_back(e.action);
+        const auto suffix="&auditScope=instance&requestId=category-fixture&category="+rule.id+"&level="+level+"&limit=2";
+        auto filtered=read(suffix);QVERIFY2(filtered.status==200,filtered.body.constData());QStringList actual;const auto through=json(filtered)["throughAuditId"].toString();
+        for(;;){const auto body=json(filtered);for(const auto &v:body["audit"].toArray()){
+            const auto row=v.toObject();QVERIFY(row["categories"].toArray().contains(rule.id));QCOMPARE(row["level"].toString(),QString::fromLatin1(level));actual.push_back(row["action"].toString());}
+            const auto after=body["nextAfter"].toString();if(after.isEmpty())break;filtered=read(suffix+"&after="+after+"&throughAuditId="+through);QVERIFY(filtered.status==200);
+        }
+        std::sort(actual.begin(),actual.end());std::sort(expected.begin(),expected.end());QCOMPARE(actual,expected);
+    }
+    QCOMPARE(read("&auditScope=instance&category=performance&level=warning&export=true&requestId=category-fixture").status,200);
+    const QString password="Audit-Reader-Password!2026";
+    QCOMPARE(save({{"operation","createUser"},{"password",password},{"user",QJsonObject{{"userId","audit-reader"},{"username","auditreader"},{"displayName","审计读取验证"},{"enabled",true}}}}).status,200);
+    QJsonArray permissions{"workspace.diagnostics.enter","audit.read","audit.export"};
+    QJsonObject role{{"roleId","audit-scope-role"},{"name","审计范围验证"},{"enabled",true},{"permissions",permissions},{"delegablePermissions",QJsonArray{}}};
+    QCOMPARE(save({{"operation","createRole"},{"role",role}}).status,200);
+    QJsonObject binding{{"bindingId","audit-scope-binding"},{"subjectType","human_user"},{"subjectId","audit-reader"},{"roleId","audit-scope-role"},{"scopeType","project"},{"scopeId","default-project"},{"validFrom",""},{"validUntil",""},{"enabled",true}};
+    QCOMPARE(save({{"operation","createBinding"},{"binding",binding}}).status,200);
+    auto reader=login("auditreader",password);QVERIFY(reader.succeeded());token=reader.success->issuedSession.rawToken;
+    QCOMPARE(read("").status,200);QCOMPARE(read("&auditScope=instance").status,403);
+    QCOMPARE(read("&auditScope=instance&export=true").status,403);
+    token=adminToken;permissions.append("audit.instance.read");role["permissions"]=permissions;
+    QCOMPARE(save({{"operation","updateRole"},{"role",role},{"expectedRowVersion","1"}}).status,200);
+    token=reader.success->issuedSession.rawToken;QCOMPARE(read("&auditScope=instance").status,401);
+    reader=login("auditreader",password);QVERIFY(reader.succeeded());token=reader.success->issuedSession.rawToken;
+    QCOMPARE(read("&auditScope=instance").status,200);QCOMPARE(read("&auditScope=instance&export=true").status,403);
+    token=adminToken;permissions.append("audit.instance.export");role["permissions"]=permissions;
+    QCOMPARE(save({{"operation","updateRole"},{"role",role},{"expectedRowVersion","2"}}).status,200);
+    reader=login("auditreader",password);QVERIFY(reader.succeeded());token=reader.success->issuedSession.rawToken;
+    QCOMPARE(read("&auditScope=instance&export=true").status,200);
+    token=adminToken;permissions.removeAt(3);role["permissions"]=permissions;
+    QCOMPARE(save({{"operation","updateRole"},{"role",role},{"expectedRowVersion","3"}}).status,200);
+    reader=login("auditreader",password);QVERIFY(reader.succeeded());token=reader.success->issuedSession.rawToken;
+    QCOMPARE(read("&auditScope=instance&export=true").status,403);QVERIFY(worker->stop(&error));
+}
 void MySqlIdentityAdministrationTest::managementRevocationIsolationAndAuditFailure(){
     using namespace persistence::mysql;
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

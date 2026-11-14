@@ -45,6 +45,21 @@ private slots:
         auto bad=row;bad["receivedPoints"]=1;value["runtimeStatistics"]=QJsonArray{bad};QVERIFY(!validChannelStateBatch(value));
         value["runtimeStatistics"]=QJsonArray{row,row};QVERIFY(!validChannelStateBatch(value));
     }
+    void networkStatisticsAreClosedBoundedAndStrippedFromAlarmEvidence(){
+        auto value=batch();auto row=value["channels"].toArray()[0].toObject();
+        for(const auto key:{"receivedPoints","submittedRequests","completedRequests","failedRequests"})row[key]="0";
+        row["queuedRequests"]=0;row["lastReceiveTime"]=QJsonValue::Null;row["lastSubmitTime"]=QJsonValue::Null;row["udp"]=QJsonValue::Null;
+        QJsonObject network{{"protocol","iec104"},{"role","client"},{"receivedBytes","18446744073709551615"},
+            {"sentBytes","0"},{"reconnectCount","0"},{"errorCount","0"},{"timedOutRequests","0"},{"cancelledRequests","0"},
+            {"droppedRequests","0"},{"inFlightRequests",1},{"lastErrorCode","protocol_failure"}};
+        row["network"]=network;value["runtimeStatistics"]=QJsonArray{row};QVERIFY(validChannelStateBatch(value));QVERIFY(hasNetworkDiagnostics(value["runtimeStatistics"]));
+        QVERIFY(!channelEvidence(value,value["channels"].toArray()[0].toObject()).contains("runtimeStatistics"));
+        ForwardChannelStateMonitor monitor;QVERIFY(monitor.reset({"node"}));QVERIFY(monitor.begin("node",7));QVERIFY(monitor.accept(value));
+        const auto publicRows=monitor.runtime(u"node",u"project",u"revision")["runtimeStatistics"].toArray();QCOMPARE(publicRows.size(),1);QVERIFY(!publicRows[0].toObject().contains("network"));
+        for(const auto &change:QList<QPair<QString,QJsonValue>>{{"receivedBytes","18446744073709551616"},{"lastErrorCode","raw/path/token"},{"inFlightRequests",true},{"inFlightRequests",1000001},{"message","secret"}}){
+            auto bad=network;bad[change.first]=change.second;row["network"]=bad;value["runtimeStatistics"]=QJsonArray{row};QVERIFY(!validChannelStateBatch(value));
+        }
+    }
     void monoExpiryAndSessionReplacementNeverInventDisconnect() {
         qint64 now=100;ForwardChannelStateMonitor monitor([&]{return now;});QVERIFY(monitor.reset({"node"}));
         auto read=[&]{return monitor.read(u"node",u"project",u"revision",u"channel");};

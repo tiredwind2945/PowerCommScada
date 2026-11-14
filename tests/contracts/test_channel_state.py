@@ -31,5 +31,12 @@ class ChannelStateContracts(unittest.TestCase):
         for field,replacement in [('validForMillis',0),('validForMillis',6001),('reason','expired'),('evidence',None),('receivedTime',None),('channels',[])]:
             self.assertFalse(check.is_valid({**value,field:replacement}),field)
         leaked=deepcopy(value);leaked['evidence']['secret']='no';self.assertFalse(check.is_valid(leaked))
+    def test_network_extension_is_closed_and_optional(self):
+        check=validator('forward/v1/channel-state.schema.json');value=deepcopy(self.fixture['batch'])
+        row=dict(channelId='channel',generation='1',state='running',receivedPoints='7',submittedRequests='8',completedRequests='6',failedRequests='2',queuedRequests=0,lastReceiveTime=None,lastSubmitTime=None,udp=None)
+        network=dict(protocol='iec104',role='client',receivedBytes='18446744073709551615',sentBytes='0',reconnectCount='0',errorCount='0',timedOutRequests='0',cancelledRequests='0',droppedRequests='0',inFlightRequests=0,lastErrorCode='timeout')
+        row['network']=network;value['runtimeStatistics']=[row];check.validate(value)
+        for field,replacement in [('lastErrorCode','path/token'),('message','secret'),('inFlightRequests',True),('receivedBytes',1),('receivedBytes','18446744073709551616'),('protocol','password')]:
+            bad=deepcopy(value);bad['runtimeStatistics'][0]['network'][field]=replacement;self.assertFalse(check.is_valid(bad))
 
 if __name__=='__main__':unittest.main()

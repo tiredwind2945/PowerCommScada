@@ -82,6 +82,8 @@ constexpr std::array kPermissionKeys = {
     "database.configure",
     "audit.read",
     "audit.export",
+    "audit.instance.read",
+    "audit.instance.export",
 };
 
 }  // namespace

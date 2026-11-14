@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <QDeadlineTimer>
+#include <QTimer>
 #include <QString>
 
 #include <memory>
@@ -52,6 +53,9 @@ class AlarmPipeline;
 class WebShellHttpApi;
 class ForwardIngress;
 class ForwardConnectionJournal;
+class ForwardNetworkObservations;
+class AuditJournal;
+class HttpPerformanceMonitor;
 struct RecoveryRuntimeState;
 class PointCheckpointService;
 class PublicationDispatchService;
@@ -100,6 +104,7 @@ public:
     quint16 forwardListeningPort() const;
 
 private:
+    void stopNetworkJournal();
     bool registerModules(QString *error);
     void registerRoutes();
     void stopPointCheckpoints();
@@ -144,6 +149,13 @@ private:
     QMetaObject::Connection m_alarmBoundaryConnection, m_alarmBatchConnection, m_alarmStateConnection;
     std::unique_ptr<WebShellHttpApi> m_webShellHttpApi;
     std::unique_ptr<ForwardConnectionJournal> m_connectionJournal;
+    std::unique_ptr<AuditJournal> m_networkJournal;
+    std::unique_ptr<ForwardNetworkObservations> m_networkObservations;
+    QTimer m_networkTimer;
+    std::unique_ptr<AuditJournal> m_runtimeAuditJournal;
+    std::unique_ptr<AuditJournal> m_performanceJournal;
+    std::shared_ptr<HttpPerformanceMonitor> m_httpPerformance;
+    QTimer m_performanceTimer;
     std::unique_ptr<ForwardIngress> m_forwardIngress;
     std::unique_ptr<PointCheckpointService> m_pointCheckpointService;
     std::unique_ptr<history::HistoryBatchQueue> m_historyBatchQueue;

@@ -1,3 +1,4 @@
+#include "powercommscada/identity/audit/AuditClassification.h"
 #include "powercommscada/identity/IdentityAdministration.h"
 #include "PasswordFutureWait.h"
 #include "powercommscada/identity/PermissionCatalog.h"
@@ -19,7 +20,7 @@ bool fail(QString message, QString *error) { if (error) *error = std::move(messa
 void wipe(QString &value) { value.detach(); for (QChar &c : value) c = QChar{}; value.clear(); }
 bool mutation(AdministrationOperation operation)
 { return operation >= AdministrationOperation::CreateUser; }
-QString requiredPermission(AdministrationOperation operation, bool exportAudit)
+QString requiredPermission(AdministrationOperation operation, bool exportAudit, bool instanceAudit = false)
 {
     switch (operation) {
     case AdministrationOperation::ListUsers: return QStringLiteral("iam.user.read");
@@ -43,7 +44,9 @@ QString requiredPermission(AdministrationOperation operation, bool exportAudit)
     case AdministrationOperation::ListSystems: return QStringLiteral("iam.system.read");
     case AdministrationOperation::CreateSystem:
     case AdministrationOperation::UpdateSystem: return QStringLiteral("iam.system.manage");
-    case AdministrationOperation::ListAudit: return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
+    case AdministrationOperation::ListAudit:
+        if(instanceAudit)return exportAudit ? QStringLiteral("audit.instance.export") : QStringLiteral("audit.instance.read");
+        return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
     }
     return {};
 }
@@ -190,7 +193,13 @@ IdentityAdministrationService::IdentityAdministrationService(
 AdministrationResult IdentityAdministrationService::execute(AdministrationRequest request)
 {
     struct Cleanup { AdministrationRequest &r; ~Cleanup() { wipe(r.rawToken); wipe(r.password); } } cleanup{request};
-    if (!stableId(request.projectId) || !request.nowUtc.isValid() || request.nowUtc.timeSpec() != Qt::UTC
+    if ((!request.auditCategory.isEmpty()&&!audit::validAuditCategory(request.auditCategory))
+        ||(!request.auditLevel.isEmpty()&&!audit::validAuditLevel(request.auditLevel))
+        ||(request.operation!=AdministrationOperation::ListAudit&&(!request.auditCategory.isEmpty()||!request.auditLevel.isEmpty())))
+        return {AdministrationOutcome::InvalidRequest};
+    if ((request.auditScope != u"project" && request.auditScope != u"instance")
+        || (request.auditScope == u"instance" && request.operation != AdministrationOperation::ListAudit)
+        || !stableId(request.projectId) || !request.nowUtc.isValid() || request.nowUtc.timeSpec() != Qt::UTC
         || request.limit < 1 || request.limit > 100 || request.search.size() > 128
         || (!request.targetUserId.isEmpty() && !stableId(request.targetUserId))
         || (!request.sessionId.isEmpty() && !stableId(request.sessionId))
@@ -238,11 +247,11 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
     };
     if (!canEnterWorkspace()) return reject(AdministrationOutcome::Forbidden,u"denied");
     if (request.operation != AdministrationOperation::ListCapabilities && !m_evaluator.allows(context.actorUserId, context.actorBindings,
-        requiredPermission(request.operation, request.exportAudit), resource, request.nowUtc))
+        requiredPermission(request.operation, request.exportAudit,request.auditScope==u"instance"), resource, request.nowUtc))
         return reject(AdministrationOutcome::Forbidden, u"denied");
     if (request.operation == AdministrationOperation::ListAudit && request.exportAudit
         && !m_evaluator.allows(context.actorUserId, context.actorBindings,
-            u"audit.read", resource, request.nowUtc))
+            requiredPermission(AdministrationOperation::ListAudit,false,request.auditScope==u"instance"), resource, request.nowUtc))
         return reject(AdministrationOutcome::Forbidden, u"denied");
     if (request.operation == AdministrationOperation::GetEffectiveAccess
         && !m_evaluator.allows(context.actorUserId,context.actorBindings,u"iam.role.read",resource,request.nowUtc))
@@ -392,6 +401,13 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
     if (response.availableActions.contains(QStringLiteral("listAudit"))
         && m_evaluator.allows(context.actorUserId,context.actorBindings,u"audit.export",resource,context.nowUtc))
         response.availableActions.push_back(QStringLiteral("exportAudit"));
+    const bool auditWorkspace = m_evaluator.allows(context.actorUserId,context.actorBindings,u"workspace.engineering.enter",resource,context.nowUtc)
+        || m_evaluator.allows(context.actorUserId,context.actorBindings,u"workspace.diagnostics.enter",resource,context.nowUtc);
+    if (auditWorkspace && m_evaluator.allows(context.actorUserId,context.actorBindings,u"audit.instance.read",resource,context.nowUtc)) {
+        response.availableActions.push_back(QStringLiteral("listInstanceAudit"));
+        if (m_evaluator.allows(context.actorUserId,context.actorBindings,u"audit.instance.export",resource,context.nowUtc))
+            response.availableActions.push_back(QStringLiteral("exportInstanceAudit"));
+    }
     return response;
 }
 } // namespace powercommscada::identity

@@ -85,6 +85,8 @@ struct AppConfig
     /// must match it; it does not grant access or change installed components.
     QString businessPresentation;
     struct BusinessSelectionSettings { QString directory, instanceId; } businessSelection;
+    // Optional explicit persistent delivery copies; absence retains legacy memory mode.
+    struct AuditJournalSettings { QString directory,instanceId; quint64 maximumBytes=64*1024*1024; } auditJournal;
     // Optional isolated loopback-only trial. No setting means no simulated target.
     struct PatrolUdpSimulationSettings { QString projectId; QString nodeId; quint16 remotePort = 9300; bool simulatedInputDeclared = false; } patrolUdpSimulation;
     HttpSettings http;

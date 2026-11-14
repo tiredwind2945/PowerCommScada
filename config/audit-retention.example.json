@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "cleanupEnabled": false,
+  "categoryDays": {
+    "operation": 0,
+    "event": 180,
+    "security": 0,
+    "performance": 90,
+    "network": 30,
+    "system": 30
+  },
+  "batchLimit": 200,
+  "minimumArchiveFreeBytes": 1073741824
+}

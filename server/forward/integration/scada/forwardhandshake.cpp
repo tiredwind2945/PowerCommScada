@@ -167,6 +167,8 @@ bool ForwardHandshakeCodec::decodeWelcome(QByteArrayView payload,
 bool ForwardHandshakeCodec::matchesHello(const ForwardHello &hello,
                                          const ForwardWelcome &welcome)
 {
+    if(welcome.negotiatedCapabilities.contains("networkDiagnosticsV1")
+        &&(!welcome.negotiatedCapabilities.contains("channelStateV1")||!welcome.negotiatedCapabilities.contains("forwardingStateV1")))return false;
     if ((hello.capabilities.contains("recoveryObservationsV1")
             || welcome.negotiatedCapabilities.contains("recoveryObservationsV1"))
         && !welcome.negotiatedCapabilities.contains("recoveryObservationTransportV2")) return false;

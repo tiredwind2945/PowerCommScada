@@ -1,0 +1,12 @@
+#pragma once
+#include <QStringList>
+#include <QVector>
+namespace powercommscada::identity::audit {
+struct AuditCategoryRule { QString id,label;QStringList actionPrefixes,actions; };
+const QVector<AuditCategoryRule> &auditCategoryRules();
+const QStringList &auditWarningActions();
+bool validAuditCategory(QStringView category);
+bool validAuditLevel(QStringView level);
+QStringList auditCategories(QStringView action);
+QString auditLevel(QStringView action,QStringView outcome);
+}

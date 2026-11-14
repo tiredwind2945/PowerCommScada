@@ -246,6 +246,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_identity_audit_v29.py")
     add_test(NAME powercommscada_contracts_audit_archive
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_archive.py")
+    add_test(NAME powercommscada_contracts_audit_retention
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_retention.py")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME powercommscada_contracts_audit_spool
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_audit_spool.py")
+    endif()
 endif()
 
 if(POWERCOMMSCADA_NODE_EXECUTABLE)

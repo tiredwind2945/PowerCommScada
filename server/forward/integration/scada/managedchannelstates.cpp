@@ -22,8 +22,14 @@ void ManagedScadaTlsClient::pumpChannelStates(const QJsonObject &request)
     QSet<QString> channels;
     for(const auto &binding:source->bindings())channels.insert(binding.channelId.value);
     if(channels.isEmpty()||channels.size()>MaximumChannelStates)return;
+    const bool includeRuntime=m_welcome->negotiatedCapabilities.contains("forwardingStateV1");
+    const auto telemetry=includeRuntime?m_configService->runtimeStatistics(m_welcome->negotiatedCapabilities.contains("networkDiagnosticsV1")):QJsonArray{};
+    QHash<QString,QJsonObject> sampled;for(const auto &value:telemetry){const auto row=value.toObject();sampled.insert(row["channelId"].toString(),row);}
     auto ids=channels.values();std::sort(ids.begin(),ids.end());QJsonArray rows;
     for(const auto &id:ids){
+        const auto shared=sampled.constFind(id);if(shared!=sampled.cend()){
+            rows.append(QJsonObject{{"channelId",id},{"generation",(*shared)["generation"]},{"state",(*shared)["state"]}});continue;
+        }
         const auto stats=m_configService->runtime().channelManager()->statistics({id});
         QString state="unavailable";quint64 generation=0;
         if(stats&&stats.value().generation){
@@ -45,7 +51,12 @@ void ManagedScadaTlsClient::pumpChannelStates(const QJsonObject &request)
         {"configRevision",revision},{"nodeId",m_welcome->nodeId},{"instanceId",m_welcome->instanceId},
         {"sessionEpoch",QString::number(m_welcome->sessionEpoch)},{"sequence",QString::number(m_channelStateSequence+1)},
         {"sampledTime",instant(QDateTime::currentDateTimeUtc())},{"requestId",request["requestId"]},{"channels",rows}};
-    if(m_welcome->negotiatedCapabilities.contains("forwardingStateV1")) batch["runtimeStatistics"]=m_configService->runtimeStatistics();
+    if(includeRuntime)batch["runtimeStatistics"]=telemetry;
+    if(!validChannelStateBatch(batch)&&batch.contains("runtimeStatistics")){
+        auto statistics=batch["runtimeStatistics"].toArray();
+        for(qsizetype i=0;i<statistics.size();++i){auto row=statistics[i].toObject();row.remove("network");statistics[i]=row;}
+        batch["runtimeStatistics"]=statistics;
+    }
     if(!validChannelStateBatch(batch) && batch.contains("runtimeStatistics")) batch.remove("runtimeStatistics");
     if(!validChannelStateBatch(batch)){close();return;}
     if(!send(QJsonDocument(batch).toJson(QJsonDocument::Compact))){close();return;}

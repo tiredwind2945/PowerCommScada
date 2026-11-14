@@ -9,6 +9,7 @@
 #include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QUuid>
+#include <QCryptographicHash>
 
 Q_LOGGING_CATEGORY(lcAuthenticationAudit, "scada.security.authentication")
 
@@ -229,10 +230,25 @@ std::optional<UserDirectoryQuery> parseUserDirectoryQuery(
 
 AuthenticationHttpApi::AuthenticationHttpApi(
     identity::BoundedAuthenticationWorker &worker,
-    AuthenticationHttpPolicy policy, TrustedRequestSource source, QString simulationProject, QString simulationNode, quint16 simulationPort, bool simulatedInputDeclared)
+    AuthenticationHttpPolicy policy, TrustedRequestSource source, QString simulationProject, QString simulationNode, quint16 simulationPort, bool simulatedInputDeclared,identity::audit::AuditEventRecorder auditRecorder)
     : m_worker(worker), m_policy(std::move(policy)), m_source(std::move(source)),
-      m_simulationProject(std::move(simulationProject)), m_simulationNode(std::move(simulationNode)), m_simulationPort(simulationPort), m_simulatedInputDeclared(simulatedInputDeclared)
+      m_simulationProject(std::move(simulationProject)), m_simulationNode(std::move(simulationNode)), m_simulationPort(simulationPort), m_simulatedInputDeclared(simulatedInputDeclared),m_auditRecorder(std::move(auditRecorder))
 {
+}
+
+void AuthenticationHttpApi::recordLoginRejection(const transport::HttpRequest &request,
+    const QString &reason,quint64 inFlight,quint64 capacity) const
+{
+    if(!m_auditRecorder)return;
+    identity::audit::AuditEvent event;
+    event.actorId="anonymous";event.moduleId="security.authentication";
+    event.action="identity.login.rejected";event.subjectType="session";event.subjectId="login";
+    event.outcome="denied";event.occurredAtUtc=QDateTime::currentDateTimeUtc();
+    event.context.requestId=request.requestId.isEmpty()?QUuid::createUuid().toString(QUuid::WithoutBraces):request.requestId;event.context.reasonCode=reason;
+    event.context.sourceId="peer:"+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
+    event.details={{"requestMethod","POST"},{"requestRoute","/api/v1/auth/login"}};
+    if(capacity) {event.details.insert("capacity",int(capacity));event.details.insert("inFlight",int(inFlight));}
+    try {m_auditRecorder(std::move(event));} catch (...) { }
 }
 
 QByteArray AuthenticationHttpApi::sessionCookieName()
@@ -245,6 +261,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
 {
     const transport::HttpRequest context = responseContext(request);
     if (!originAllowed(request, m_policy)) {
+        recordLoginRejection(request,QStringLiteral("AUTH_ORIGIN_REJECTED"));
         qCInfo(lcAuthenticationAudit).noquote()
             << QStringLiteral("login requestId=%1 outcome=origin_rejected")
                    .arg(context.requestId);
@@ -254,6 +271,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
     }
     const TrustedSourceResult source = m_source.resolve(request);
     if (!source.succeeded()) {
+        recordLoginRejection(request,QStringLiteral("AUTH_SOURCE_REJECTED"));
         qCInfo(lcAuthenticationAudit).noquote()
             << QStringLiteral("login requestId=%1 outcome=source_rejected")
                    .arg(context.requestId);
@@ -264,6 +282,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
     auto parsed = parseLoginRequest(
         request, m_policy.maximumLoginBodyBytes, source.sourceKey);
     if (!parsed) {
+        recordLoginRejection(request,QStringLiteral("AUTH_REQUEST_INVALID"));
         qCInfo(lcAuthenticationAudit).noquote()
             << QStringLiteral("login requestId=%1 outcome=request_invalid")
                    .arg(context.requestId);
@@ -274,6 +293,8 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
     parsed->auditContext = auditContext(request,source.sourceKey);
     auto submission = m_worker.submit(std::move(*parsed));
     if (!submission.accepted()) {
+        recordLoginRejection(request,submission.status==identity::AuthenticationSubmitStatus::CapacityExceeded
+            ?QStringLiteral("AUTH_WORKER_CAPACITY"):QStringLiteral("AUTH_WORKER_UNAVAILABLE"));
         qCInfo(lcAuthenticationAudit).noquote()
             << QStringLiteral("login requestId=%1 outcome=worker_rejected")
                    .arg(context.requestId);

@@ -3035,10 +3035,13 @@ void RuntimeTests::observationMonoKeepsProducerAliveDuringRealChannelDisconnect(
 }
 
 void RuntimeTests::managedChannelStateObservesRealIec104AndHonorsNegotiation_data(){
-    QTest::addColumn<bool>("negotiated");QTest::newRow("real-iec104-ready-disconnect-stop-restart")<<true;QTest::newRow("unnegotiated-is-silent")<<false;
+    QTest::addColumn<bool>("negotiated");QTest::addColumn<bool>("diagnostics");
+    QTest::newRow("real-iec104-ready-disconnect-stop-restart")<<true<<false;
+    QTest::newRow("real-iec104-network-diagnostics")<<true<<true;
+    QTest::newRow("unnegotiated-is-silent")<<false<<false;
 }
 void RuntimeTests::managedChannelStateObservesRealIec104AndHonorsNegotiation(){
-    QFETCH(bool,negotiated);
+    QFETCH(bool,negotiated);QFETCH(bool,diagnostics);
     if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
     QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
     QTcpServer probe;QVERIFY(probe.listen(QHostAddress::LocalHost,0));const auto port=probe.serverPort();probe.close();
@@ -3057,11 +3060,12 @@ void RuntimeTests::managedChannelStateObservesRealIec104AndHonorsNegotiation(){
     QSslServer server;server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));QVERIFY(server.listen(QHostAddress::LocalHost,0));QPointer<QSslSocket> socket;
     connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket*>(server.nextPendingConnection());});
     Scada::ManagedScadaTlsClient client;auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";
-    hello.capabilities={"capabilityNegotiationV1","channelStateV1"};
+    hello.capabilities={"capabilityNegotiationV1","channelStateV1","forwardingStateV1","networkDiagnosticsV1"};
     QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",testTlsConfiguration(directory.path(),"client","localhost"),hello,&service));
     QTRY_VERIFY_WITH_TIMEOUT(socket,5000);QByteArray buffer;QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
     auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();welcome["projects"]=QJsonArray{QJsonObject{{"projectId","project-a"},{"expectedConfigRevision","revision-4"}}};
-    welcome["negotiatedCapabilities"]=negotiated?QJsonArray{"capabilityNegotiationV1","channelStateV1"}:QJsonArray{"capabilityNegotiationV1"};
+    auto capabilities=negotiated?QJsonArray{"capabilityNegotiationV1","channelStateV1","forwardingStateV1"}:QJsonArray{"capabilityNegotiationV1"};
+    if(diagnostics)capabilities.append("networkDiagnosticsV1");welcome["negotiatedCapabilities"]=capabilities;
     socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));QTRY_VERIFY_WITH_TIMEOUT(client.isReady(),2000);
     if(!negotiated){QTest::qWait(2100);buffer+=socket->readAll();QVERIFY(buffer.isEmpty());client.disconnectFromScada();QVERIFY(service.runtime().stop());device.stop();return;}
     QTimer probeTimer;probeTimer.setInterval(2000);
@@ -3082,6 +3086,9 @@ void RuntimeTests::managedChannelStateObservesRealIec104AndHonorsNegotiation(){
         }return result;
     };
     const auto first=sample("running");QVERIFY(!first.isEmpty());QCOMPARE(first["channels"].toArray().size(),1);
+    const auto telemetry=first["runtimeStatistics"].toArray();QVERIFY(!telemetry.isEmpty());
+    QCOMPARE(telemetry[0].toObject().contains("network"),diagnostics);
+    if(diagnostics){const auto network=telemetry[0].toObject()["network"].toObject();QCOMPARE(network["protocol"],QJsonValue("iec104"));QCOMPARE(network["role"],QJsonValue("client"));QCOMPARE(network.size(),11);}
     QCOMPARE(first["channels"].toArray()[0].toObject()["generation"],QJsonValue(QString::number(originalGeneration)));
     device.stop();QTRY_COMPARE_WITH_TIMEOUT(service.runtime().channelManager()->state({"input"}),ChannelState::Disconnected,3000);QVERIFY(!sample("disconnected").isEmpty());
     QVERIFY(service.runtime().channelManager()->stop({"input"}));QTRY_COMPARE_WITH_TIMEOUT(service.runtime().channelManager()->state({"input"}),ChannelState::Stopped,3000);QVERIFY(!sample("stopped").isEmpty());

@@ -7,6 +7,9 @@
 #include "powercommscada/app/CalculationHistoryWriter.h"
 #include "powercommscada/app/CalculatedPointWebSocketApi.h"
 #include "powercommscada/app/ForwardConnectionJournal.h"
+#include "powercommscada/app/ForwardNetworkJournal.h"
+#include "powercommscada/app/AuditJournal.h"
+#include "powercommscada/app/HttpPerformanceMonitor.h"
 #include "powercommscada/app/Application.h"
 #include "powercommscada/app/ScopeRuntime.h"
 #include "powercommscada/app/ForwardNodeTrustRuntime.h"
@@ -270,6 +273,8 @@ Application::Application(AppConfig config, QObject *parent)
     , m_secrets(std::make_shared<EnvironmentSecretProvider>())
     , m_recoveryRuntime(std::make_shared<RecoveryRuntimeState>())
 {
+    m_httpPerformance=std::make_shared<HttpPerformanceMonitor>();
+    m_transport=observeHttpPerformance(std::move(m_transport),m_httpPerformance);
 }
 
 Application::~Application()
@@ -458,7 +463,15 @@ bool Application::start(QString *error)
         if(m_scopeRuntime)m_scopeBindingsConnection=connect(m_forwardIngress.get(),&ForwardIngress::committedBindingsInstalled,this,
             [this](const QString &project,const QString &revision,bool ready){if(m_scopeRuntime&&ready)m_scopeRuntime->reload(project,true,revision);});
         if (m_config.identity.enabled && !m_connectionJournal)
-            m_connectionJournal=createForwardConnectionJournal(m_config.identity,m_secrets);
+            m_connectionJournal=createForwardConnectionJournal(m_config.identity,m_secrets,m_config.auditJournal);
+        if(m_config.identity.enabled&&!m_networkJournal){
+            m_networkJournal=createForwardNetworkJournal(m_config.identity,m_secrets,m_config.auditJournal);
+            m_networkObservations=std::make_unique<ForwardNetworkObservations>([this](identity::audit::AuditEvent e){return m_networkJournal&&m_networkJournal->append(std::move(e));},std::function<qint64()>{},m_networkJournal->generation());
+            QObject::disconnect(&m_networkTimer,nullptr,this,nullptr);m_networkTimer.setInterval(1000);
+            connect(&m_networkTimer,&QTimer::timeout,this,[this]{if(m_networkObservations)m_networkObservations->expire();});m_networkTimer.start();
+        }
+        m_forwardIngress->setNetworkObserver([this](const QJsonObject &batch,quint32 roundTrip){if(m_networkObservations)m_networkObservations->observe(batch,roundTrip);},
+            [this](const QString &node,quint64 epoch){if(m_networkObservations)m_networkObservations->invalidate(node,epoch,u"configuration_changed");});
         m_forwardIngress->setChannelObserver([this](const QString &project,const QString &revision,const QString &node){
             if(m_alarmPipeline && !m_alarmPipeline->observeChannels(project,revision,node))
                 qCWarning(lcApp) << QStringLiteral("通道连接告警输入超过预算");
@@ -466,6 +479,8 @@ bool Application::start(QString *error)
         const bool connectionObserverInstalled=m_forwardIngress->setConnectionObserver([this](const QString &project,const QString &revision,
             const QString &node,const ForwardNodeConnectionObservation &observation) {
             if (m_connectionJournal) m_connectionJournal->observe(project,revision,node,observation);
+            if(m_networkObservations&&observation.status==ForwardNodeConnectionObservation::Status::Disconnected)
+                m_networkObservations->invalidate(node,observation.sessionEpoch,u"session_unavailable");
             if(m_alarmPipeline && !m_alarmPipeline->observeConnection(project,revision,node,observation))
                 qCWarning(lcApp) << QStringLiteral("节点连接告警输入被拒绝，需重新核验");
         });
@@ -725,7 +740,7 @@ bool Application::start(QString *error)
             if (error) *error = QStringLiteral("恢复观测边界持久化装配失败");
             return false;
         }
-        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
+        QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("networkDiagnosticsV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -753,6 +768,7 @@ bool Application::start(QString *error)
             || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
             if (error) *error = QStringLiteral("Forward 宿主能力必须在停服时配置");
             m_forwardIngress->stop();
+            stopNetworkJournal();
             if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
             if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
             stopHistoryBatches();
@@ -773,6 +789,7 @@ bool Application::start(QString *error)
                                      m_pointCheckpointService.get(),
                                      std::move(historyPoliciesLoader))) {
             m_forwardIngress->stop();
+            stopNetworkJournal();
             if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
             if (m_alarmPipeline) { m_alarmPipeline->stop(); m_alarmPipeline.reset(); }
             stopHistoryBatches();
@@ -801,6 +818,7 @@ bool Application::start(QString *error)
                 if(!recoveredBatches||!m_scopeRuntime->start(error)){
                     if(!recoveredBatches&&error)*error=QStringLiteral("聚合发布中断状态核验失败，中心运行保持闭锁");
                     m_publicationBatches->stop();m_publicationDispatch->stop();m_forwardIngress->stop();
+                    stopNetworkJournal();
                     if(m_connectionJournal){m_connectionJournal->stop();m_connectionJournal.reset();}
                     if(m_alarmPipeline){m_alarmPipeline->stop();m_alarmPipeline.reset();}
                     stopHistoryBatches();stopPointCheckpoints();m_publicationPreparation->stop();
@@ -820,6 +838,7 @@ bool Application::start(QString *error)
         registerRoutes();
         if (m_controlHttpApi && !m_controlHttpApi->reconcile(error)) {
             if (m_forwardIngress) m_forwardIngress->stop();
+            stopNetworkJournal();
             if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
             if (m_authentication) m_authentication->stop();
             return false;
@@ -864,6 +883,7 @@ bool Application::start(QString *error)
             m_publicationDispatch->stop();
         }
         if (m_forwardIngress) m_forwardIngress->stop();
+        stopNetworkJournal();
         if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
         stopHistoryBatches();
         if (m_historyQueryHttpApi) m_historyQueryHttpApi->stop();
@@ -911,6 +931,21 @@ bool Application::start(QString *error)
     return true;
 }
 
+void Application::stopNetworkJournal()
+{
+    m_networkTimer.stop();
+    if(m_networkObservations){
+        m_networkObservations->expire();const auto s=m_networkObservations->stats();
+        if(s.invalid||s.capacityRejected||s.recordRejected)m_stopIssues.append(QStringLiteral("RECOVERY_NETWORK_OBSERVATION_GAP"));
+        m_networkObservations.reset();
+    }
+    if(m_networkJournal){
+        m_networkJournal->stop();const auto s=m_networkJournal->stats();
+        if(!s.stopped||s.failed||s.rejected||s.storageError||s.conflicts)m_stopIssues.append(QStringLiteral("RECOVERY_NETWORK_JOURNAL_GAP"));
+        if(s.durablePending)m_stopIssues.append(QStringLiteral("RECOVERY_NETWORK_JOURNAL_PENDING_DELIVERY"));
+        m_networkJournal.reset();
+    }
+}
 void Application::stop()
 {
     if (!m_started)
@@ -920,6 +955,7 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    m_performanceTimer.stop();
     if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
     if(m_scopeRuntime)m_scopeRuntime->stop();
     if(m_equipmentScopeHttpApi)m_equipmentScopeHttpApi->stop();
@@ -928,9 +964,11 @@ void Application::stop()
         m_publicationDispatch->stop();
     }
     if (m_forwardIngress) m_forwardIngress->stop();
+    stopNetworkJournal();
     if (m_connectionJournal) {
         m_connectionJournal->stop();const auto s=m_connectionJournal->stats();
-        if(!s.stopped||s.pending||s.failed||s.rejected)m_stopIssues.append(QStringLiteral("RECOVERY_CONNECTION_JOURNAL_GAP"));
+        if(!s.stopped||s.failed||s.rejected||s.storageError||s.conflicts)m_stopIssues.append(QStringLiteral("RECOVERY_CONNECTION_JOURNAL_GAP"));
+        if(s.durablePending)m_stopIssues.append(QStringLiteral("RECOVERY_CONNECTION_JOURNAL_PENDING_DELIVERY"));
         m_connectionJournal.reset();
     }
     stopHistoryBatches();
@@ -979,6 +1017,12 @@ void Application::stop()
                 << QStringLiteral("草稿工件工作线程停止失败：%1").arg(draftError);
         }
     }
+    if(m_runtimeAuditJournal){
+        m_runtimeAuditJournal->stop();const auto stats=m_runtimeAuditJournal->stats();
+        if(stats.failed||stats.rejected||stats.storageError||stats.conflicts)m_stopIssues.append(QStringLiteral("RUNTIME_AUDIT_GAP"));
+        if(stats.durablePending)m_stopIssues.append(QStringLiteral("RUNTIME_AUDIT_PENDING_DELIVERY"));
+        m_runtimeAuditJournal.reset();
+    }
     if (m_authentication) {
         QString authenticationError;
         if (!m_authentication->stop(&authenticationError)) {
@@ -987,6 +1031,13 @@ void Application::stop()
                 << QStringLiteral("认证工作线程停止失败：%1")
                        .arg(authenticationError);
         }
+    }
+    if(m_performanceJournal){
+        for(auto &event:m_httpPerformance->take(true))m_performanceJournal->append(std::move(event));
+        m_performanceJournal->stop();const auto stats=m_performanceJournal->stats();
+        if(stats.failed||stats.rejected||stats.storageError||stats.conflicts)m_stopIssues.append(QStringLiteral("PERFORMANCE_LOG_GAP"));
+        if(stats.durablePending)m_stopIssues.append(QStringLiteral("PERFORMANCE_LOG_PENDING_DELIVERY"));
+        m_performanceJournal.reset();
     }
     m_modules.stopAll();
     m_started = false;
@@ -1143,6 +1194,12 @@ void Application::registerRoutes()
             return HealthCheckResult{(stats.droppedBatches||stats.probeTimeouts)?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QStringLiteral("entries=%1; encodedBytes=%2; droppedBatches=%3; probeTimeouts=%4").arg(stats.entries).arg(stats.encodedBytes).arg(stats.droppedBatches).arg(stats.probeTimeouts)};
         });
+        if(m_config.identity.enabled)m_health.addCheck(QStringLiteral("network-log"),[this]{
+            if(!m_networkJournal||!m_networkObservations)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("网络记录器未运行")};
+            const auto journal=m_networkJournal->stats();const auto observed=m_networkObservations->stats();
+            return HealthCheckResult{journal.healthy()&&!observed.invalid&&!observed.capacityRejected&&!observed.recordRejected?QStringLiteral("ok"):QStringLiteral("degraded"),
+                journal.description()+QStringLiteral("; ")+observed.description()};
+        });
         m_health.addCheck(QStringLiteral("raw-observation-transport"), [this]() {
             if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("failed"),QStringLiteral("Forward入口不可用")};
             const auto s=m_forwardIngress->observationTransportStats();
@@ -1247,10 +1304,38 @@ void Application::registerRoutes()
         for (const QString &origin : m_config.identity.allowedOrigins)
             policy.allowedOrigins.insert(origin);
         const QSet<QString> allowedOrigins = policy.allowedOrigins;
+        if(m_config.auditJournal.directory.isEmpty())
+            m_runtimeAuditJournal=std::make_unique<AuditJournal>(createMySqlAuditSinkFactory(m_config.identity,m_secrets));
+        else m_runtimeAuditJournal=std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity,m_secrets),
+            AuditSpool::Options{m_config.auditJournal.directory+"/runtime",m_config.auditJournal.instanceId,"runtime",m_config.auditJournal.maximumBytes});
+        if(m_config.auditJournal.directory.isEmpty())m_performanceJournal=std::make_unique<AuditJournal>(
+            createMySqlAuditSinkFactory(m_config.identity,m_secrets),"performance","performance.journal");
+        else m_performanceJournal=std::make_unique<AuditJournal>(createMySqlReliableAuditSinkFactory(m_config.identity,m_secrets),
+            AuditSpool::Options{m_config.auditJournal.directory+"/performance",m_config.auditJournal.instanceId,"performance",m_config.auditJournal.maximumBytes},
+            "performance","performance.journal");
+        m_health.addCheck("performance-log",[this]{
+            if(!m_performanceJournal)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("性能记录器未运行")};
+            const auto stats=m_performanceJournal->stats();return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
+        });
+        m_performanceTimer.setInterval(1000);
+        QObject::disconnect(&m_performanceTimer,nullptr,this,nullptr);
+        connect(&m_performanceTimer,&QTimer::timeout,this,[this,ticks=0]() mutable {
+            const bool rotate=++ticks>=60;if(rotate)ticks=0;
+            if(m_performanceJournal)for(auto &event:m_httpPerformance->take(rotate))m_performanceJournal->append(std::move(event));
+        });
+        m_performanceTimer.start();
+        const identity::audit::AuditEventRecorder runtimeAudit=[this](identity::audit::AuditEvent event){
+            return m_runtimeAuditJournal && m_runtimeAuditJournal->append(std::move(event));
+        };
+        m_health.addCheck("runtime-audit",[this]{
+            if(!m_runtimeAuditJournal)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("日志记录器未运行")};
+            const auto stats=m_runtimeAuditJournal->stats();
+            return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
+        });
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
             *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
             m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
-            m_config.patrolUdpSimulation.simulatedInputDeclared);
+            m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit);
         if(m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty()) {
             m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate);
             m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
@@ -1437,7 +1522,7 @@ void Application::registerRoutes()
                 nodes.removeDuplicates();nodes.sort();return nodes;
             },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{},
             m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},m_config.businessPresentation,
-            [this]{return m_businessSelectionHttpApi?m_businessSelectionHttpApi->fixedBusiness():m_config.businessPresentation;});
+            [this]{return m_businessSelectionHttpApi?m_businessSelectionHttpApi->fixedBusiness():m_config.businessPresentation;},runtimeAudit);
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
@@ -1543,8 +1628,7 @@ void Application::registerRoutes()
             if (!m_config.forwardIngress.enabled) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward入口未启用")};
             if (!m_connectionJournal) return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("连接日志未运行")};
             const auto stats=m_connectionJournal->stats();
-            return HealthCheckResult{stats.failed || stats.rejected || stats.stopped ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("pending=%1; committed=%2; failed=%3; rejected=%4").arg(stats.pending).arg(stats.committed).arg(stats.failed).arg(stats.rejected)};
+            return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
         });
         m_health.addCheck(QStringLiteral("alarm-anchor-ingress"),[this] {
             if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward 入口未启用")};

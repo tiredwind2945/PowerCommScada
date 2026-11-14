@@ -46,12 +46,18 @@ public:
         const auto sequence=batch["sequence"].toString().toULongLong();
         if(sequence<=node->sequences.value(project))return false;
         QHash<QString,Entry> next;qsizetype addedBytes=0,removedBytes=0,removedCount=0;
+        // Optional diagnostics belong to the independent log pipeline. Keep
+        // the existing display/alarm cache budget and public runtime shape.
+        auto runtime=batch.value("runtimeStatistics");
+        if(hasNetworkDiagnostics(runtime)){
+            auto rows=runtime.toArray();for(qsizetype i=0;i<rows.size();++i){auto row=rows[i].toObject();row.remove("network");rows[i]=row;}runtime=rows;
+        }
         const auto now=tick();const auto received=instant(QDateTime::currentDateTimeUtc());
         for(const auto &v:batch["channels"].toArray()) {
             const auto row=v.toObject();const auto key=project+u'/' +row["channelId"].toString();
             const auto old=node->entries.constFind(key);const auto generation=row["generation"].toString().toULongLong();
             if(old!=node->entries.cend()&&old->evidence["configRevision"]==QJsonValue(revision)&&generation&&generation<old->generation)return false;
-            const auto evidence=channelEvidence(batch,row);const auto telemetry=next.isEmpty()?batch.value("runtimeStatistics"):QJsonValue();
+            const auto evidence=channelEvidence(batch,row);const auto telemetry=next.isEmpty()?runtime:QJsonValue();
             const auto bytes=QJsonDocument(evidence).toJson(QJsonDocument::Compact).size()+128+(telemetry.isArray()?QJsonDocument(telemetry.toArray()).toJson(QJsonDocument::Compact).size():0);
             next.insert(key,{evidence,received,now-qint64(roundTripMillis),bytes,generation?generation:old!=node->entries.cend()?old->generation:0,telemetry});addedBytes+=bytes;
         }

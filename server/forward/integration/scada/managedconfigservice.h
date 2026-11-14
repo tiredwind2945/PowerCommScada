@@ -53,7 +53,7 @@ public:
                  QString *error = nullptr);
     void revokeSession();
     bool derivedInputsAvailable()const{return ForwardRuntimeHost::externalInputsAvailable();}
-    QJsonArray runtimeStatistics(){return m_host.runtimeStatistics();}
+    QJsonArray runtimeStatistics(bool networkDiagnostics=false){return m_host.runtimeStatistics(networkDiagnostics);}
     QJsonObject acceptDerivedInput(const QJsonObject &input){return m_host.acceptDerivedInput(input);}
     void invalidateDerivedInputs(){m_host.invalidateDerivedInputs();}
     bool isApplying() const { return m_activating || m_restoring; }

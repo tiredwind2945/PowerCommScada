@@ -9,6 +9,7 @@
 #include <QMutexLocker>
 #include <QTest>
 #include <QThread>
+#include <QSemaphore>
 #include <atomic>
 #include <algorithm>
 using powercommscada::business::auxiliary::planAuxiliaryStructure;
@@ -153,6 +154,22 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+ void rejectedQueueRecordsSafeRequestAndCapacity(){
+    Harness h;QSemaphore entered,release;QVector<identity::audit::AuditEvent> events;
+    app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{
+        entered.release();release.tryAcquire(1,5000);return std::make_unique<Backend>(h.s);
+    },{}, {}, {}, {}, {},[&](identity::audit::AuditEvent event){events.push_back(std::move(event));return true;});
+    auto first=api.setup(h.request());QVERIFY(entered.tryAcquire(1,5000));
+    auto request=h.request();request.requestId="busy-request";request.peerAddress="192.0.2.1";
+    auto rejected=wait(api.setup(request));release.release();
+    QCOMPARE(rejected.status,503);QCOMPARE(events.size(),1);
+    QCOMPARE(events[0].context.requestId,QString("busy-request"));
+    QCOMPARE(events[0].context.reasonCode,QString("TASK_POOL_CAPACITY"));
+    QCOMPARE(events[0].details["capacity"].toInt(),1);QCOMPARE(events[0].details["inFlight"].toInt(),1);
+    QVERIFY(events[0].projectId.isEmpty());QVERIFY(!events[0].context.sourceId.contains("192.0.2.1"));
+    QCOMPARE(wait(first).status,200);api.stop();
+ }
+
     void stateDefaultsPagesAreBoundedFilteredVersionedAndReadOnly() {
         Harness h({}, {}, "forward");auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["scheme"]="forward";
         auto sources=input["sources"].toArray();auto source=sources.first().toObject();auto file=source["files"].toArray().first().toObject();

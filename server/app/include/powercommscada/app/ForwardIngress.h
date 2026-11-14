@@ -116,6 +116,8 @@ public:
                HistoryPoliciesLoader historyPoliciesLoader = {});
     void stop();
     void setChannelObserver(std::function<void(const QString &,const QString &,const QString &)> observer) { m_channelObserver=std::move(observer); }
+    void setNetworkObserver(std::function<void(const QJsonObject &,quint32)> observer,
+        std::function<void(const QString &,quint64)> unavailable={}){m_networkObserver=std::move(observer);m_networkUnavailable=std::move(unavailable);}
     ForwardNodeConnectionObservation nodeConnection(QStringView node) const { return m_connections.read(node); }
     QJsonObject channelState(QStringView node,QStringView project,QStringView revision,QStringView channel) const
     { return m_channelStates.read(node,project,revision,channel); }
@@ -191,6 +193,8 @@ private:
     ForwardNodeConnectionMonitor m_connections;
     ForwardChannelStateMonitor m_channelStates;
     std::function<void(const QString &,const QString &,const QString &)> m_channelObserver;
+    std::function<void(const QJsonObject &,quint32)> m_networkObserver;
+    std::function<void(const QString &,quint64)> m_networkUnavailable;
     ConnectionObserver m_connectionObserver;
     EventPersister m_eventPersister;
     ValidatedRecoveryObservationGroupPersister m_observationPersister;

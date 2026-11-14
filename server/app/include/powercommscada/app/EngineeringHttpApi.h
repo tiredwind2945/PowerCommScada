@@ -9,6 +9,7 @@
 #include "powercommscada/integration/cad/PdfUploadStore.h"
 #include <QMutex>
 #include <QThreadPool>
+#include "powercommscada/identity/audit/AuditEvent.h"
 
 namespace powercommscada::app {
 using EngineeringBackendFactory=std::function<std::unique_ptr<project::IEngineeringSetupRepository>()>;
@@ -18,7 +19,7 @@ public:
     static constexpr qsizetype MaximumInFlight=1;
     static constexpr qsizetype MaximumBodyBytes=project::MaximumEngineeringSetupBytes+8192;
     using NodesForProject=std::function<QStringList(QStringView)>;
-    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={},std::function<QString()> businessSelection={});
+    EngineeringHttpApi(identity::BoundedAuthenticationWorker &,AuthenticationHttpPolicy,EngineeringBackendFactory,NodesForProject={},integration::cad::DwgConverter={},integration::cad::PdfReader={},QString fixedBusiness={},std::function<QString()> businessSelection={},identity::audit::AuditEventRecorder auditRecorder={});
     ~EngineeringHttpApi();
     QFuture<transport::HttpResponse> setup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> publishedPage(const transport::HttpRequest &);
@@ -53,6 +54,7 @@ private:
     enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
+    identity::audit::AuditEventRecorder m_auditRecorder;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;
     integration::cad::DwgConverter m_dwgConverter;
     integration::cad::PdfReader m_pdfReader;

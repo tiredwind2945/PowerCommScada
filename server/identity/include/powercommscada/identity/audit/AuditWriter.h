@@ -12,6 +12,9 @@ public:
     static QByteArray canonicalPayload(const QString &stableId, const AuditEvent &event,
         QString *error = nullptr);
     static bool verify(const PreparedAuditEvent &record, QString *error = nullptr);
+    /// Strict canonical wire record used by the local delivery spool.
+    static bool decodeCanonical(QByteArrayView bytes, QByteArray digest,
+        PreparedAuditEvent *record, QString *error = nullptr);
     /// Projection must use the same safe metadata whitelist as audit details.
     static QByteArray safeProjectionDigest(const QJsonObject &projection, QString *error = nullptr);
 };

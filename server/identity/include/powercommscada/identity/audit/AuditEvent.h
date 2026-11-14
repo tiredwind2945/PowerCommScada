@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QJsonObject>
+#include <functional>
 
 namespace powercommscada::identity::audit {
 struct AuditEvent {
@@ -22,6 +23,7 @@ struct PreparedAuditEvent {
     AuditEvent event;
     QByteArray payloadSha256;
 };
+using AuditEventRecorder = std::function<bool(AuditEvent)>;
 struct StoredAuditEvent {
     quint64 sequence = 0;
     PreparedAuditEvent record;

@@ -1248,12 +1248,13 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         }
         m_channelStates.begin(nodeId,epoch);
         connect(session,&integration::forward_::ForwardTlsSession::channelStatesReceived,this,[this,session,nodeId](const QJsonObject &batch,quint32 roundTrip){
-            if(m_activeNodes.value(nodeId)==session && m_channelStates.accept(batch,roundTrip) && m_channelObserver)
-                m_channelObserver(batch["projectId"].toString(),batch["configRevision"].toString(),nodeId);
+            if(m_activeNodes.value(nodeId)!=session||!m_channelStates.accept(batch,roundTrip))return;
+            if(m_channelObserver)m_channelObserver(batch["projectId"].toString(),batch["configRevision"].toString(),nodeId);
+            if(m_networkObserver)m_networkObserver(batch,roundTrip);
         });
         connect(session,&integration::forward_::ForwardTlsSession::channelStateProbeExpired,this,[this,session,nodeId]{if(m_activeNodes.value(nodeId)==session)m_channelStates.probeExpired();});
         connect(session,&integration::forward_::ForwardTlsSession::channelStatesUnavailable,this,[this,session,nodeId,epoch]{
-            if(m_activeNodes.value(nodeId)==session)m_channelStates.invalidate(nodeId,epoch,true);
+            if(m_activeNodes.value(nodeId)==session){m_channelStates.invalidate(nodeId,epoch,true);if(m_networkUnavailable)m_networkUnavailable(nodeId,epoch);}
         });
         m_connections.observe(nodeId, epoch, true, QDateTime::currentDateTimeUtc());
         if (m_connectionObserver)

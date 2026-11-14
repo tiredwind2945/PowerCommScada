@@ -58,6 +58,22 @@ def _systemctl(*args: str) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
+def _provision_audit_directory(path: Path, uid: int, gid: int) -> None:
+    path.mkdir(mode=0o700, exist_ok=False)
+    os.chown(path, uid, gid)
+    os.chmod(path, 0o700)
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
 def _admin_session() -> tuple[str, str]:
     """Verify review identity and close the temporary loopback session."""
     origin = 'http://127.0.0.1:8000'
@@ -223,6 +239,9 @@ def install(args) -> dict:
     instance = 'instance-' + secrets.token_hex(16)
     _event(journal, 'business-store-attempt')
     business_init.provision_empty(selection, instance, uid=account.pw_uid, gid=account.pw_gid)
+    audit_directory = scada_data / 'audit-journal'
+    _event(journal, 'audit-directory-attempt')
+    _provision_audit_directory(audit_directory, account.pw_uid, account.pw_gid)
     proxy_dir = scada_data / 'https-proxy'
     _event(journal, 'https-prepare-attempt')
     info = https_proxy.prepare_https(proxy_dir, args.access_host, args.https_port,
@@ -231,11 +250,12 @@ def install(args) -> dict:
     _event(journal, 'configuration-attempt')
     config_file = Path(record['configRefs']['scada'])
     config = runtime.load_json_object(config_file)
-    if config.get('businessPresentation') is not None or config.get('businessSelection') is not None:
+    if any(config.get(key) is not None for key in ('businessPresentation', 'businessSelection', 'auditJournal')):
         raise InstallationError('新实例业务配置不为空，停止安装')
     if config.get('http', {}).get('listenAddress') != '127.0.0.1':
         raise InstallationError('平台服务不在回环监听，停止安装')
     config['businessSelection'] = {'directory': str(selection), 'instanceId': instance}
+    config['auditJournal'] = {'directory': str(audit_directory), 'instanceId': instance, 'maximumBytes': 64 * 1024 * 1024}
     config['identity']['allowedOrigins'].append(info['origin'])
     config['identity']['mysql']['port'] = args.mysql_port
     _replace_new_config(config_file, config, account.pw_uid, account.pw_gid)

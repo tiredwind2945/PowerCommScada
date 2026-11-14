@@ -1,5 +1,16 @@
 # 身份管理与审计 v1
 
+2026-11-14 增量：`section=audit` 增加可选 `auditScope=project|instance`，默认 `project`。
+
+| 范围 | 数据边界 | 读取与导出权限 |
+| --- | --- | --- |
+| `project` | 当前授权工程记录；兼容已有 `moduleId=identity` 的匿名认证记录 | `audit.read`；导出同时要求 `audit.export` |
+| `instance` | 仅 `project_id IS NULL` 的实例记录，包括系统生命周期和新增前置安全拒绝 | `audit.instance.read`；导出同时要求 `audit.instance.export` |
+
+`projectId` 仍必填，用于核验当前单工程实例中的明确角色绑定与工作区入口；实例权限必须显式授予，不由 `audit.read`、用户管理权或其他工程的绑定推导。读取和最终出站前均重新核验当前账号、会话、授权版本及相应动作，撤权使旧会话失效。`auditScope` 不允许用于其他 section 或写请求，未知值返回 400。新权限不自动回填既有角色；新实例默认管理员通过现有初始化流程取得当前权限字典。
+
+能力列表新增 `listInstanceAudit`、`exportInstanceAudit`，分别表示可读取及可导出实例日志。仅有实例读取能力的账号也可进入共享审计页，默认打开“系统与安全”。查询、关联筛选和固定高水位的逐页导出沿用原接口。导出审计本身在 `details.auditScope` 留下当次范围。
+
 `GET /api/v1/iam/administration` 与 `POST /api/v1/iam/administration` 使用当前 SCADA Cookie 会话。写请求还须精确 Origin、JSON Content-Type 与会话派生 `X-CSRF-Token`。每次请求按同一角色绑定校验动作及工程范围；菜单不构成授权。载荷 `schemaVersion` 为数字 `1`，版本号/审计序号用十进制字符串以保留 uint64 精度。服务端时间不接受客户端覆盖。
 
 GET 必填 `schemaVersion=1`、`projectId`、`section=users|roles|bindings|systems|audit|permissions`，可选 `limit=1..100`（默认 50）及 `after`。用户目录包括已停用与尚未绑定角色的工程成员；不得枚举其他工程用户。角色、绑定、系统主体逐工程查询。审计支持 `order=asc|desc`（默认 `asc`，保持兼容），按持久序号全局正序或倒序分页；倒序的 `after` 为上页最后一条序号，后续查询严格小于该序号，同一次查询保持排序方向；首页返回 `throughAuditId`，后续页必须携带该上界以保持同一次查询的有限历史范围；自身查询审计与后续新增记录不进入原上界，可选 `fromUtc`、`untilUtc`（UTC ISO8601，半开区间）、`actorId`、`action`、`outcome`、`subjectId`，无默认最近一天限制。`export=true` 仅用于 audit，独立要求 `audit.export`，每页重新鉴权。
@@ -44,3 +55,11 @@ role 兼容新增 `delegablePermissions` 数组（省略即空）；这是可授
 binding 可选 `scopeMatchPolicy=exact_v1|descendant_read_v1`，省略按 `exact_v1`。返回的绑定及有效权限预览带出实际策略；未知值或非字符串拒绝。`descendant_read_v1` 仅接受 station/area/equipment，须在同一管理事务内复核当前已提交安全图对象、同条委派绑定及工程安全版本；待安装期间不接受新增或启用继承，撤权仍可提交。它只扩大明确登记的运行读取，不授予配置、控制、导出或执行诊断资格；详见[设备安全契约](../../equipment/v2/README.md)。
 
 完整工程/备份中的 `identity.authorization` 参与器采用 [schema 3](../../package/v3/identity-authorization.schema.json)，绑定必须声明策略，旧消费者须拒绝必需版本 3。新消费者继续读取 schema 1/2，缺省为精确范围；sourceSchemaVersion<=36 的捕获仍声明并编码版本 2，sourceSchemaVersion>=37 声明并编码版本 3。普通跨身份域导入与克隆清除继承执行资格并停用绑定；恢复归档不构成目标授权。
+
+### 日志分类与等级
+
+`section=audit` 可附加 `category=operation|event|security|performance|network|system` 和 `level=info|warning|error`，空值、未知值和其他 section 使用这些字段均拒绝。其余时间、关联标识、范围、分页、导出和撤权规则不变。服务端在原范围内执行过滤；不能在前端全量扫描再过滤。
+
+返回审计条目可增加 `categories`（去重分类列表）和 `level`。当前服务端总是提供，旧消费者可忽略；旧记录的规范字节/摘要不含这些派生字段。规则见[单一分类目录](../../audit/v1/classification.json)，按完整动作代码/前缀多类匹配，未知动作在 system 中可见。分类与等级是查看和筛选信息，不代替 outcome 或设备实际生效状态；任务池拒绝属于 warning，但 outcome 仍为 failed。
+
+CSV 对应增加中文分类和等级列，遵循当前筛选、同一分页水位和逐次权限复核。页面最多累计读取 1000 条，截断明确提示；这不是全部在线记录或完整实例备份。

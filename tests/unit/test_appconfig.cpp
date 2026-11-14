@@ -41,6 +41,7 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void auditJournalRequiresExplicitBoundedInstance();
     void businessPresentationRequiresExplicitKnownValue();
     void protocolControlFailsClosed();
     void protocolControlExtensionsFailClosed();
@@ -66,6 +67,24 @@ private slots:
     void forwardIngressRequiresPinnedRegistration();
     void cadConversionRequiresExplicitInstalledPaths();
 };
+
+void TestAppConfig::auditJournalRequiresExplicitBoundedInstance()
+{
+    QTemporaryDir dir;
+    auto result=loadAppConfig(writeConfigFile(dir,R"({"schemaVersion":1,"auditJournal":{"directory":"/private/audit","instanceId":"instance-1","maximumBytes":65536}})"));
+#ifdef Q_OS_LINUX
+    QVERIFY(result.ok());QCOMPARE(result.config.auditJournal.maximumBytes,quint64(65536));
+#else
+    QVERIFY(!result.ok());return;
+#endif
+    for(const auto &value:{R"({"directory":"relative","instanceId":"instance-1"})",
+        R"({"directory":"/private/audit","instanceId":"bad\n"})",R"({"directory":"/private/audit","instanceId":"a","maximumBytes":65535})",
+        R"({"directory":"/private/audit","instanceId":"a","maximumBytes":1073741825})",R"({"directory":"/private/audit","instanceId":"a","extra":true})"}){
+        const auto input=QByteArray("{\"schemaVersion\":1,\"auditJournal\":")+value+"}";
+        QVERIFY(!loadAppConfig(writeConfigFile(dir,input)).ok());
+    }
+    QVERIFY(!loadAppConfig(writeConfigFile(dir,R"({"schemaVersion":1,"businessSelection":{"directory":"/private/business","instanceId":"other"},"auditJournal":{"directory":"/private/audit","instanceId":"instance-1"}})")).ok());
+}
 
 void TestAppConfig::businessPresentationRequiresExplicitKnownValue()
 {

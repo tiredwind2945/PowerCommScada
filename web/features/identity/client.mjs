@@ -1,3 +1,4 @@
+import {auditCategoryNames,auditLevelNames} from './audit-categories.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId, validVersion, validUnsigned, validText, validatePassword, validatePage, validateMutation, entityPayload, recordId, collectionKey} from './model.mjs';
 const operations = {users: ['createUser', 'updateUser', 'user'], roles: ['createRole', 'updateRole', 'role'], bindings: ['createBinding', 'updateBinding', 'binding'], systems: ['createSystem', 'updateSystem', 'system']};
@@ -14,11 +15,13 @@ export function createIdentityClient(context, fetcher = globalThis.fetch) {
       scope();
       if (!['users', 'roles', 'bindings', 'systems', 'audit', 'permissions', 'sessions', 'access', 'capabilities', 'memberCandidate'].includes(section) || after && !validId(after) || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new ScadaApiError(400, '查询范围或分页参数无效。');
       if (section === 'audit' && (after && !validUnsigned(after) || Object.hasOwn(filters, 'throughAuditId') && (!validUnsigned(filters.throughAuditId) || after && BigInt(after) > BigInt(filters.throughAuditId)) || after && !Object.hasOwn(filters, 'throughAuditId'))) throw new ScadaApiError(400, '审计分页序号或查询高水位无效。');
-      const keys = section === 'audit' ? ['order', 'fromUtc', 'untilUtc', 'actorId', 'action', 'outcome', 'subjectId', 'export', 'throughAuditId', 'relatedUserId', 'moduleId', 'requestId', 'taskId', 'commandId', 'reasonCode'] : section === 'users' ? ['search', 'userStatus'] : ['sessions', 'access', 'bindings'].includes(section) ? ['userId'] : section === 'memberCandidate' ? ['username'] : [];
+      const keys = section === 'audit' ? ['category','level','auditScope', 'order', 'fromUtc', 'untilUtc', 'actorId', 'action', 'outcome', 'subjectId', 'export', 'throughAuditId', 'relatedUserId', 'moduleId', 'requestId', 'taskId', 'commandId', 'reasonCode'] : section === 'users' ? ['search', 'userStatus'] : ['sessions', 'access', 'bindings'].includes(section) ? ['userId'] : section === 'memberCandidate' ? ['username'] : [];
       if (Object.keys(filters).some(key => !keys.includes(key))) throw new ScadaApiError(400, '查询筛选参数无效。');
       if (['sessions', 'access'].includes(section) && !validId(filters.userId) || filters.userId && !validId(filters.userId)) throw new ScadaApiError(400, '账号范围无效。');
       if (section === 'users' && (filters.search !== undefined && !validText(filters.search, 128) || filters.userStatus && !['all', 'enabled', 'disabled', 'unassigned'].includes(filters.userStatus))) throw new ScadaApiError(400, '账号查询条件无效。');
       if (section === 'memberCandidate' && (!validText(filters.username, 128) || !filters.username.trim() || after)) throw new ScadaApiError(400, '请填写精确用户名；候选查询不支持分页。');
+      if(section==='audit'&&(filters.category!==undefined&&!Object.hasOwn(auditCategoryNames,filters.category)||filters.level!==undefined&&!Object.hasOwn(auditLevelNames,filters.level)))throw new ScadaApiError(400,'日志分类或等级无效。');
+      if (section === 'audit' && filters.auditScope !== undefined && !['project', 'instance'].includes(filters.auditScope)) throw new ScadaApiError(400, '日志范围无效。');
       if (section === 'audit' && filters.order !== undefined && !['asc', 'desc'].includes(filters.order)) throw new ScadaApiError(400, '审计排序参数无效。');
       const query = new URLSearchParams({schemaVersion: '1', projectId: context.projectId, section, ...(section === 'memberCandidate' ? {} : {limit: String(limit), ...(after ? {after} : {})}), ...filters});
       const body = await request(`${endpoint}?${query}`, {signal});

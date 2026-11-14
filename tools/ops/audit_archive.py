@@ -8,8 +8,60 @@ MAX_BYTES = 16 * 1024 * 1024
 MAX_RECORDS = 1000
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
 HEX = re.compile(r'^[a-f0-9]{64}$')
-CREDENTIAL_KEYS = {'password', 'currentPassword', 'newPassword', 'token', 'rawToken', 'tokenHash', 'derivedKey', 'salt', 'secret', 'privateKey', 'headers', 'path'}
-ALLOWED_DETAILS = {'permissions','previousPermissions','delegablePermissions','previousDelegablePermissions','currentDisplayName','previousDisplayName','currentRoleName','previousRoleName','scopeId','previousScopeId','roleId','previousRoleId','subjectId','previousSubjectId','targetUserId','operationId','revisionId','nodeId','channelId','equipmentId','alarmId','transitionId','ruleId','pointId','enabled','previousEnabled','passwordChangeRequired','export','rowVersion','previousRowVersion','expectedRowVersion','authzVersion','permissionCount','resultCount','count','scopeType','previousScopeType','subjectType','previousSubjectType','validFrom','validUntil','previousValidFrom','previousValidUntil','trustMode','phase','taskState','fromState','toState','ruleRevision','availability','beforeDigest','afterDigest','changesDigest','changedFields'}
+_SCRIPT_PATH = pathlib.Path(__file__).resolve()
+SCHEMA_PATH = _SCRIPT_PATH.parent / 'audit-event.schema.json'
+if not SCHEMA_PATH.is_file():
+    SCHEMA_PATH = _SCRIPT_PATH.parents[2] / 'contracts/audit/v1/audit-event.schema.json'
+AUDIT_SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding='utf-8'))
+
+def contract_valid(value, rule):
+    """Validate the closed audit-contract subset without a third-party runtime."""
+    if 'anyOf' in rule:
+        if not any(contract_matches(value, candidate) for candidate in rule['anyOf']):
+            raise ValueError('audit contract alternatives rejected')
+        return
+    if 'const' in rule and (type(value) is not type(rule['const']) or value != rule['const']):
+        raise ValueError('audit contract constant mismatch')
+    if 'enum' in rule and (type(value) is not str or value not in rule['enum']):
+        raise ValueError('audit contract enum rejected')
+    kind = rule.get('type')
+    if kind == 'object':
+        properties = rule.get('properties', {})
+        if not isinstance(value, dict) or not set(rule.get('required', [])) <= set(value):
+            raise ValueError('audit contract object rejected')
+        if rule.get('additionalProperties') is False and not set(value) <= set(properties):
+            raise ValueError('unsafe details or unknown audit field')
+        for key, item in value.items(): contract_valid(item, properties[key])
+    elif kind == 'string':
+        if not isinstance(value, str) or not rule.get('minLength', 0) <= len(value) <= rule.get('maxLength', 256):
+            raise ValueError('audit contract text limit')
+        if 'pattern' in rule:
+            pattern=rule['pattern']; match=re.search(pattern, value)
+            if match is None or pattern.startswith('^') and pattern.endswith('$') and match.end()!=len(value):
+                raise ValueError('audit contract text rejected')
+        if rule.get('x-nonblank') and not value.strip(): raise ValueError('blank audit text')
+        if rule.get('x-uint64'): integer(value)
+        if rule.get('format') == 'date-time':
+            if not value.endswith('Z'): raise ValueError('audit timestamp must be UTC')
+            datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    elif kind == 'boolean':
+        if type(value) is not bool: raise ValueError('audit contract boolean rejected')
+    elif kind == 'integer':
+        if type(value) is not int or not rule.get('minimum', 0) <= value <= rule.get('maximum', 1000000):
+            raise ValueError('audit contract integer rejected')
+    elif kind == 'array':
+        if not isinstance(value, list) or len(value) > rule.get('maxItems', 100):
+            raise ValueError('audit contract array limit')
+        if rule.get('uniqueItems') and len({canonical(item) for item in value}) != len(value):
+            raise ValueError('audit contract duplicate items')
+        for item in value: contract_valid(item, rule['items'])
+    elif kind is not None or not ('enum' in rule or 'const' in rule):
+        raise ValueError('unsupported audit contract rule')
+
+def contract_matches(value, rule):
+    try: contract_valid(value, rule); return True
+    except (ValueError, TypeError, OverflowError): return False
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
 def integer(text):
@@ -31,15 +83,11 @@ def record_valid(row):
     for key in fields-{'authzVersion'}:
         if not isinstance(c[key],str) or (c[key] and not ID.fullmatch(c[key])): raise ValueError('invalid context identity')
     if c['sessionId'] and not re.fullmatch(r'[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}',c['sessionId']): raise ValueError('session is not UUID')
+    contract_valid(e, AUDIT_SCHEMA)
     d=e['details']
-    if not isinstance(d,dict) or not set(d)<=ALLOWED_DETAILS or set(d)&CREDENTIAL_KEYS or len(canonical(d))>8192: raise ValueError('unsafe details')
-    for key,value in d.items():
-        if isinstance(value,list):
-            if len(value)>100 or any(not isinstance(item,str) or not ID.fullmatch(item) for item in value) or len(set(value))!=len(value): raise ValueError('unsafe array')
-            d[key]=sorted(value)
-        elif isinstance(value,str):
-            if len(value)>256 or any(ord(char)<32 or ord(char)==127 for char in value): raise ValueError('unsafe text')
-        elif not isinstance(value,(bool,int,float)) or isinstance(value,float) and not value.is_integer(): raise ValueError('unsafe value')
+    if len(canonical(d))>8192: raise ValueError('unsafe details')
+    for key, value in d.items():
+        if isinstance(value, list): d[key] = sorted(value)
     payload=row['payloadSha256']
     if payload and (not HEX.fullmatch(payload) or hashlib.sha256(canonical(e)).hexdigest()!=payload): raise ValueError('event digest mismatch')
     if len(canonical(row))>16384: raise ValueError('record limit')

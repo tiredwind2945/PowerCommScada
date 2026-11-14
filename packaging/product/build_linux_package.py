@@ -218,7 +218,7 @@ def main(argv=None) -> int:
                         "bin/powercomm-product-runtime-probe", "plugins/sqldrivers/libqsqlite.so",
                         "plugins/tls/libqopensslbackend.so"],
             "Scada": ["bin/powercommscada-server", "bin/powercomm-scada-launch", "bin/powercomm-product-runtime-probe",
-                      "bin/powercommscada-migrate-mysql", "bin/powercommscada-package-capture",
+                      "bin/powercommscada-migrate-mysql", "bin/powercommscada-package-capture", "bin/powercommscada-audit-retention",
                       "plugins/sqldrivers/libqsqlmysql.so", "plugins/tls/libqopensslbackend.so"],
         }
         for names in required.values():
@@ -226,6 +226,8 @@ def main(argv=None) -> int:
         required["Scada"].extend("share/powercomm/product/" + name for name in
                                  ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
                                   "preflight.py", "prepare_mysql.py"))
+        required["Scada"].extend("share/powercomm/ops/" + name for name in
+                                 ("audit_archive.py", "audit_spool.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md"))
         web = json.loads((root / "web/package.json").read_text())
         manifest = {
             "schemaVersion": 2, "product": "PowerCommSCADA", "productVersion": versions["Scada"],

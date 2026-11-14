@@ -1,5 +1,15 @@
 powercommscada_add_module(powercommscada_identity identity)
 
+set(_audit_schema "${PROJECT_SOURCE_DIR}/contracts/audit/v1/audit-event.schema.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_audit_schema}")
+file(READ "${_audit_schema}" POWERCOMM_AUDIT_SCHEMA)
+configure_file(src/audit/AuditSchema.h.in generated/AuditSchema.h @ONLY)
+set(_audit_classification "${PROJECT_SOURCE_DIR}/contracts/audit/v1/classification.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_audit_classification}")
+file(READ "${_audit_classification}" POWERCOMM_AUDIT_CLASSIFICATION)
+configure_file(src/audit/AuditClassificationData.h.in generated/AuditClassificationData.h @ONLY)
+target_include_directories(powercommscada_identity PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/ForwardNodeTrust.h
     src/ForwardNodeTrust.cpp
@@ -36,6 +46,8 @@ target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/audit/AuditEvent.h
     include/powercommscada/identity/audit/AuditWriter.h
     src/audit/AuditWriter.cpp
+    src/audit/AuditClassification.cpp
+    src/audit/AuditRetention.cpp
     src/IdentityAdministration.cpp
     src/LoginAttemptLimiter.cpp
     src/PasswordHasher.cpp

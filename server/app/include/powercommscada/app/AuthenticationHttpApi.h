@@ -3,6 +3,7 @@
 #include "powercommscada/app/SessionHttpSecurity.h"
 #include "powercommscada/app/TrustedRequestSource.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
+#include "powercommscada/identity/audit/AuditEvent.h"
 
 namespace powercommscada::app {
 
@@ -15,7 +16,8 @@ public:
                           AuthenticationHttpPolicy policy,
                           TrustedRequestSource source = TrustedRequestSource{},
                           QString simulationProject = {}, QString simulationNode = {}, quint16 simulationPort = 9300,
-                          bool simulatedInputDeclared = false);
+                          bool simulatedInputDeclared = false,
+                          identity::audit::AuditEventRecorder auditRecorder = {});
 
     QFuture<transport::HttpResponse> login(
         const transport::HttpRequest &request);
@@ -42,6 +44,9 @@ private:
     QString m_simulationNode;
     quint16 m_simulationPort;
     bool m_simulatedInputDeclared;
+    identity::audit::AuditEventRecorder m_auditRecorder;
+    void recordLoginRejection(const transport::HttpRequest &,const QString &reason,
+        quint64 inFlight=0,quint64 capacity=0) const;
 };
 
 } // namespace powercommscada::app

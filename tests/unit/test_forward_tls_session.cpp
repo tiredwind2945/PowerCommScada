@@ -427,6 +427,7 @@ class TestForwardTlsSession : public QObject
     Q_OBJECT
 private slots:
     void partitionedChannelObservationsRequireExactPublishedChannels();
+    void partitionedChannelObservationsRequireExactPublishedChannels_data();
     void nodeTrustFencesTls_data();
     void nodeTrustFencesTls();
     void initTestCase();
@@ -798,18 +799,23 @@ void TestForwardTlsSession::knownOldRetryRetainsTokenAfterAuthenticatedRead()
     QVERIFY(authentication.stop());
 }
 
+void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedChannels_data(){
+    QTest::addColumn<int>("networkMode");QTest::newRow("legacy")<<0;QTest::newRow("negotiated-network")<<1;QTest::newRow("unsolicited-network")<<2;
+}
 void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedChannels()
 {
+    QFETCH(int,networkMode);
     const auto clientCert=cert(m_directory.path(),QStringLiteral("client"));
     const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
     QtTlsFrameServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),"localhost",{clientCert})));
     QPointer<ForwardTlsSession> session;int received=0;
     QObject::connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *connection){
-        session=new ForwardTlsSession(connection,[fingerprint](QByteArrayView actual)->std::optional<TrustedForwardPeer>{
+        session=new ForwardTlsSession(connection,[fingerprint,networkMode](QByteArrayView actual)->std::optional<TrustedForwardPeer>{
             if(actual!=fingerprint)return std::nullopt;
             auto peer=trustedPeer();peer.trustedConfigRevisions["project-a"]="revision-3";
             peer.supportedOptionalCapabilities={"channelStateV1","forwardingStateV1"};
+            if(networkMode==1)peer.supportedOptionalCapabilities.insert("networkDiagnosticsV1");
             peer.publishedChannelBindings.insert("project-a",{"channel-1"});return peer;
         },7,&server);
         QObject::connect(session,&ForwardTlsSession::channelStatesReceived,&server,[&](const QJsonObject &,quint32){++received;});
@@ -818,6 +824,7 @@ void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedC
     client.connectToHostEncrypted("127.0.0.1",server.serverPort(),"localhost");QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
     auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();
     caps.append("capabilityNegotiationV1");caps.append("channelStateV1");caps.append("forwardingStateV1");h["capabilities"]=caps;
+    if(networkMode==1){caps.append("networkDiagnosticsV1");h["capabilities"]=caps;}
     QVERIFY(client.write(frame(QJsonDocument(h).toJson(QJsonDocument::Compact)))>0);
     QByteArray buffer;QVERIFY(!takeFrame(&client,&buffer).isEmpty());QTRY_VERIFY(session&&session->welcome());
     auto request=QJsonDocument::fromJson(takeFrame(&client,&buffer)).object();
@@ -826,9 +833,19 @@ void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedC
         value["messageType"]="ChannelStateBatch";value["sequence"]=QString::number(sequence);
         value["sampledTime"]=PowerComm::ForwardWire::instant(QDateTime::currentDateTimeUtc());
         value["channels"]=QJsonArray{QJsonObject{{"channelId",channel},{"generation","1"},{"state","running"}}};
+        if(networkMode){
+            auto row=value["channels"].toArray()[0].toObject();
+            for(const auto key:{"receivedPoints","submittedRequests","completedRequests","failedRequests"})row[key]="0";
+            row["queuedRequests"]=0;row["lastReceiveTime"]=QJsonValue::Null;row["lastSubmitTime"]=QJsonValue::Null;row["udp"]=QJsonValue::Null;
+            row["network"]=QJsonObject{{"protocol","iec104"},{"role","client"},{"receivedBytes","0"},{"sentBytes","0"},{"reconnectCount","0"},
+                {"errorCount","0"},{"timedOutRequests","0"},{"cancelledRequests","0"},{"droppedRequests","0"},{"inFlightRequests",0},{"lastErrorCode","none"}};
+            value["runtimeStatistics"]=QJsonArray{row};
+        }
         return client.write(frame(QJsonDocument(value).toJson(QJsonDocument::Compact)))>0;
     };
-    QVERIFY(reply(request,"channel-1",1));QTRY_COMPARE_WITH_TIMEOUT(received,1,3000);
+    QVERIFY(reply(request,"channel-1",1));
+    if(networkMode==2){QTRY_COMPARE_WITH_TIMEOUT(client.state(),QAbstractSocket::UnconnectedState,3000);QCOMPARE(received,0);return;}
+    QTRY_COMPARE_WITH_TIMEOUT(received,1,3000);
     request=QJsonDocument::fromJson(takeFrame(&client,&buffer)).object();
     QCOMPARE(request["messageType"],QJsonValue("ChannelStateRequest"));
     QVERIFY(reply(request,"untrusted-channel",2));

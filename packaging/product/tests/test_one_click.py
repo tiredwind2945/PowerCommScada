@@ -55,6 +55,7 @@ class OneClickTests(unittest.TestCase):
         replace('one_click.pwd.getpwnam', SimpleNamespace(pw_uid=1001, pw_gid=1001))
         replace('one_click.secrets.token_hex', '1234567890abcdef')
         self.empty = replace('one_click.business_init.provision_empty', effect=lambda *_a, **_k: self.step('store'))
+        self.audit_directory = replace('one_click._provision_audit_directory', effect=lambda *_a: self.step('audit-directory'))
         replace('one_click.https_proxy.prepare_https', effect=lambda *_a, **_k: self.step('https', self.proxy))
         replace('one_click._give_proxy_to_service')
         replace('one_click.runtime.load_json_object', self.config)
@@ -98,6 +99,8 @@ class OneClickTests(unittest.TestCase):
         cfg = self.config_write.call_args.args[1]
         self.assertNotIn('businessPresentation', cfg)
         self.assertEqual(cfg['businessSelection'], {'directory': str(store), 'instanceId': instance})
+        self.assertEqual(cfg['auditJournal'], {'directory': '/var/lib/powercomm/scada/audit-journal', 'instanceId': instance, 'maximumBytes': 64 * 1024 * 1024})
+        self.audit_directory.assert_called_once_with(Path('/var/lib/powercomm/scada/audit-journal'), 1001, 1001)
         self.assertIn('https://192.0.2.10:8443', cfg['identity']['allowedOrigins'])
 
     def test_check_mode_is_read_only_and_stops_after_database_inspection(self):
@@ -110,6 +113,7 @@ class OneClickTests(unittest.TestCase):
         self.install.assert_not_called()
         self.event.assert_not_called()
         self.empty.assert_not_called()
+        self.audit_directory.assert_not_called()
         self.config_write.assert_not_called()
         self.db_prepare.assert_not_called()
         self.admin.assert_not_called()
@@ -321,6 +325,19 @@ class AdministratorCookieTests(unittest.TestCase):
             with self.assertRaises(one_click.InstallationError):
                 one_click._admin_session()
         self.assertEqual(opener.open.call_count, 1)
+
+
+class AuditDirectoryProvisionTests(unittest.TestCase):
+    def test_private_directory_is_owned_and_existing_content_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'audit'
+            one_click._provision_audit_directory(target, os.geteuid(), os.getegid())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(target.stat().st_uid, os.geteuid())
+            (target/'evidence').write_text('retained')
+            with self.assertRaises(FileExistsError):
+                one_click._provision_audit_directory(target, os.geteuid(), os.getegid())
+            self.assertEqual((target/'evidence').read_text(), 'retained')
 
 
 if __name__ == '__main__':

@@ -40,8 +40,11 @@ EXCLUSIVE_FILES = {
        for name in names - set.intersection(*MINIMUM_FILES.values())},
     "bin/powercomm-runtime-probe": "Forward",
     "bin/powercommscada-package-capture": "Scada",
+    "bin/powercommscada-audit-retention": "Scada",
     "share/powercomm/product/templates/powercomm-forwarder.service.in": "Forward",
     "share/powercomm/product/templates/powercomm-scada.service.in": "Scada",
+    **{"share/powercomm/ops/" + name: "Scada" for name in
+       ("audit_archive.py", "audit_spool.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md")},
 }
 SCADA_LIBRARY = re.compile(r"lib/(?:libQt6HttpServer|libmysqlclient|libmariadb)\.so(?:\.[A-Za-z0-9._-]+)?\Z")
 

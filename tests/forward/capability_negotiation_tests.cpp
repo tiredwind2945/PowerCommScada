@@ -174,6 +174,12 @@ private slots:
     void prepareRejectsAdvertisedButUnnegotiatedExtension_data();
     void prepareRejectsAdvertisedButUnnegotiatedExtension();
     void prepareKeepsLegacyBaseCapability();
+    void networkDiagnosticsRequireBothBaseObservers(){
+        auto hello=managedHello();hello.capabilities.unite({"capabilityNegotiationV1","channelStateV1","forwardingStateV1","networkDiagnosticsV1"});
+        auto welcome=welcomeFor(hello);welcome.negotiatedCapabilities={"capabilityNegotiationV1","networkDiagnosticsV1"};QVERIFY(!ForwardHandshakeCodec::matchesHello(hello,welcome));
+        welcome.negotiatedCapabilities.insert("channelStateV1");QVERIFY(!ForwardHandshakeCodec::matchesHello(hello,welcome));
+        welcome.negotiatedCapabilities.insert("forwardingStateV1");QVERIFY(ForwardHandshakeCodec::matchesHello(hello,welcome));
+    }
 };
 
 void CapabilityNegotiationTests::explicitNegotiationRequiresBothMarkers_data()
@@ -189,7 +195,7 @@ void CapabilityNegotiationTests::explicitNegotiationRequiresBothMarkers_data()
              QStringLiteral("iec61850ResourcesV1"),
              QStringLiteral("iec61850DataV1"),
              QStringLiteral("alarmRecoveryAnchorV1"),
-             QStringLiteral("controlSimulationV1")}) {
+             QStringLiteral("controlSimulationV1"),QStringLiteral("networkDiagnosticsV1")}) {
         const QByteArray name = extension.toUtf8();
         QTest::newRow((name + "-both-opt-in").constData())
             << QSet<QString>{marker, extension}
@@ -226,6 +232,10 @@ void CapabilityNegotiationTests::explicitNegotiationRequiresBothMarkers()
     hello.capabilities.unite(advertised);
     auto welcome = welcomeFor(hello);
     welcome.negotiatedCapabilities = negotiated;
+    if (advertised.contains("networkDiagnosticsV1") || negotiated.contains("networkDiagnosticsV1")) {
+        hello.capabilities.unite({"channelStateV1", "forwardingStateV1"});
+        welcome.negotiatedCapabilities.unite({"channelStateV1", "forwardingStateV1"});
+    }
     QCOMPARE(ForwardHandshakeCodec::matchesHello(hello, welcome), accepted);
 }
 
@@ -379,7 +389,7 @@ void CapabilityNegotiationTests::prepareRejectsAdvertisedButUnnegotiatedExtensio
              QStringLiteral("iec61850ResourcesV1"),
              QStringLiteral("iec61850DataV1"),
              QStringLiteral("alarmRecoveryAnchorV1"),
-             QStringLiteral("controlSimulationV1")}) {
+             QStringLiteral("controlSimulationV1"), QStringLiteral("networkDiagnosticsV1")}) {
         const QByteArray name = extension.toUtf8();
         QTest::newRow((name + "-legacy-welcome").constData()) << extension << false;
         QTest::newRow((name + "-marker-only-welcome").constData()) << extension << true;

@@ -42,6 +42,16 @@ private slots:
         r.query+="&after=other";QCOMPARE(finish(api.read(r)).status,400);
         r=request();r.requestId="server-request";r.query="schemaVersion=1&projectId=project-1&section=audit&requestId=filter-request&moduleId=equipment&relatedUserId=target";
         QCOMPARE(finish(api.read(r)).status,200);QCOMPARE(state->request.auditContext.requestId,QString("server-request"));QCOMPARE(state->request.auditRequestId,QString("filter-request"));QCOMPARE(state->request.auditModuleId,QString("equipment"));
+        r=request();r.query="schemaVersion=1&projectId=project-1&section=audit&auditScope=instance";
+        QCOMPARE(finish(api.read(r)).status,200);QCOMPARE(state->request.auditScope,QString("instance"));
+        r.query="schemaVersion=1&projectId=project-1&section=audit&category=performance&level=warning";
+        QCOMPARE(finish(api.read(r)).status,200);QCOMPARE(state->request.auditCategory,QString("performance"));QCOMPARE(state->request.auditLevel,QString("warning"));
+        r.query="schemaVersion=1&projectId=project-1&section=audit&category=unknown";QCOMPARE(finish(api.read(r)).status,400);
+        r.query="schemaVersion=1&projectId=project-1&section=audit&category=";QCOMPARE(finish(api.read(r)).status,400);
+        r.query="schemaVersion=1&projectId=project-1&section=audit&level=debug";QCOMPARE(finish(api.read(r)).status,400);
+        r.query="schemaVersion=1&projectId=project-1&section=users&category=performance";QCOMPARE(finish(api.read(r)).status,400);
+        r.query="schemaVersion=1&projectId=project-1&section=users&auditScope=instance";QCOMPARE(finish(api.read(r)).status,400);
+        r.query="schemaVersion=1&projectId=project-1&section=audit&auditScope=all";QCOMPARE(finish(api.read(r)).status,400);
         r=request(true);QJsonObject body{{"schemaVersion",1},{"projectId","project-1"},{"operation","resetPassword"},{"targetUserId","target"},{"expectedRowVersion","9007199254740993"},{"password","a station temporary passphrase"}};
         r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,200);QCOMPARE(state->request.operation,identity::AdministrationOperation::ResetPassword);QCOMPARE(state->request.expectedRowVersion,quint64(9007199254740993ULL));
         body["user"]=QJsonObject{{"userId","target"}};r.body=QJsonDocument(body).toJson();QCOMPARE(finish(api.mutate(r)).status,400);body.remove("user");

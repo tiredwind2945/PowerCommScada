@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "id": "operation",
+      "label": "操作",
+      "actionPrefixes": [
+        "iam.",
+        "identity.",
+        "project.",
+        "engineering.",
+        "publication.",
+        "control.",
+        "package.",
+        "equipment.",
+        "audit.retention."
+      ],
+      "actions": [
+        "alarm.acknowledge",
+        "alarm.shelve",
+        "alarm.unshelve",
+        "audit.query",
+        "audit.export",
+        "alarm.ack"
+      ]
+    },
+    {
+      "id": "event",
+      "label": "事件",
+      "actionPrefixes": [
+        "alarm.",
+        "event."
+      ],
+      "actions": []
+    },
+    {
+      "id": "security",
+      "label": "权限与安全",
+      "actionPrefixes": [
+        "iam.",
+        "identity.",
+        "security."
+      ],
+      "actions": []
+    },
+    {
+      "id": "performance",
+      "label": "性能",
+      "actionPrefixes": [
+        "performance."
+      ],
+      "actions": [
+        "task.queue.rejected",
+        "network.channel.window",
+        "network.channel.window.warning"
+      ]
+    },
+    {
+      "id": "network",
+      "label": "网络与协议",
+      "actionPrefixes": [
+        "forward.connection.",
+        "network.",
+        "protocol."
+      ],
+      "actions": []
+    },
+    {
+      "id": "system",
+      "label": "系统与服务",
+      "actionPrefixes": [
+        "system.",
+        "service.",
+        "runtime.",
+        "audit.retention."
+      ],
+      "actions": [
+        "audit.journal",
+        "forward.connection.journal",
+        "performance.journal",
+        "network.journal"
+      ]
+    }
+  ],
+  "fallbackCategory": "system",
+  "levels": [
+    "info",
+    "warning",
+    "error"
+  ],
+  "warningActions": [
+    "task.queue.rejected",
+    "performance.http.slow",
+    "network.channel.problem",
+    "network.channel.unavailable",
+    "network.channel.counter_reset",
+    "network.channel.window.warning",
+    "network.observation.gap"
+  ]
+}

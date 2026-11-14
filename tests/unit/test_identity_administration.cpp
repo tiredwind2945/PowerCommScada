@@ -112,6 +112,7 @@ private slots:
     void rechecksSessionAfterHashing();
     void forwardsFreshContextAndMapsConflict();
     void exportRequiresReadAndExportPermissions();
+    void instanceAuditRequiresSeparateScopedPermissions();
     void workspaceEntryIsAnAdditionalScopedRequirement();
     void legacyUserDirectoryRequiresEntryInTheSameProject();
     void rejectsUnsafeAuditAndInvalidSystems();
@@ -231,7 +232,7 @@ void TestIdentityAdministration::rechecksSessionAfterHashing()
 void TestIdentityAdministration::forwardsFreshContextAndMapsConflict()
 {
     Fixture f; auto created = f.service.execute(f.createUser()); QVERIFY(created.succeeded());
-    QCOMPARE(f.repository.saved.user.passwordChangeRequired,true); QCOMPARE(f.repository.saved.user.normalizedUsername,QStringLiteral("newuser"));
+    QCOMPARE(f.repository.saved.user.passwordChangeRequired,false); QCOMPARE(f.repository.saved.user.normalizedUsername,QStringLiteral("newuser"));
     QVERIFY(f.repository.saved.password.isEmpty()); QCOMPARE(f.repository.captured.actorUserId,QStringLiteral("admin"));
     QCOMPARE(f.repository.captured.actorAuthzVersion,quint64(1)); QCOMPARE(f.repository.captured.sessionId,f.issued.record.sessionId);
     f.repository.error = persistence::DbError{persistence::DbErrorCode::Conflict,{},QStringLiteral("IAM_ROW_VERSION_CONFLICT"),false};
@@ -250,6 +251,22 @@ void TestIdentityAdministration::exportRequiresReadAndExportPermissions()
     QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::Forbidden);
     f.authorizations.snapshot.bindings[0].permissions.insert(QStringLiteral("audit.export"));
     QVERIFY(f.service.execute(request).succeeded()); QCOMPARE(f.repository.reads,1);
+}
+void TestIdentityAdministration::instanceAuditRequiresSeparateScopedPermissions()
+{
+    Fixture f;auto request=f.request(AdministrationOperation::ListAudit);request.auditScope="instance";
+    QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::Forbidden);QCOMPARE(f.repository.reads,0);
+    auto &permissions=f.authorizations.snapshot.bindings[0].permissions;
+    permissions.insert("audit.instance.read");
+    auto result=f.service.execute(request);QVERIFY(result.succeeded());QVERIFY(result.availableActions.contains("listInstanceAudit"));
+    QVERIFY(!result.availableActions.contains("exportInstanceAudit"));
+    request.exportAudit=true;QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::Forbidden);
+    permissions.insert("audit.instance.export");QVERIFY(f.service.execute(request).succeeded());
+    permissions.remove("audit.instance.read");QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::Forbidden);
+    auto other=grant({"audit.instance.read"});other.projectId=other.scopeId="other-project";
+    f.authorizations.snapshot.bindings.push_back(other);QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::Forbidden);
+    request=f.request(AdministrationOperation::ListUsers);request.auditScope="instance";
+    QCOMPARE(f.service.execute(request).outcome,AdministrationOutcome::InvalidRequest);
 }
 void TestIdentityAdministration::workspaceEntryIsAnAdditionalScopedRequirement()
 {

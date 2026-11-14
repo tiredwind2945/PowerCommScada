@@ -544,6 +544,22 @@ AppConfigLoadResult loadAppConfig(const QString &path)
         else result.config.businessSelection={directory,instanceId};
     }
     readHttpSettings(root, &result.config, &result.errors);
+    if(root.contains("auditJournal")){
+        const auto value=root["auditJournal"];const auto j=value.toObject();
+        rejectUnknownFields(j,{"directory","instanceId","maximumBytes"},u"auditJournal",&result.errors);
+        const auto directory=j["directory"].toString(),instance=j["instanceId"].toString();
+        const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+        int bytes=64*1024*1024;
+        readBoundedInteger(j,QStringLiteral("maximumBytes"),QStringLiteral("auditJournal"),65536,1024*1024*1024,&bytes,&result.errors);
+        if(!value.isObject()||!QFileInfo(directory).isAbsolute()||directory.contains(QChar::Null)||!id.match(instance).hasMatch())
+            result.errors.append(QStringLiteral("auditJournal 必须指定绝对 directory 和有效 instanceId"));
+        else result.config.auditJournal={directory,instance,quint64(bytes)};
+#ifndef Q_OS_LINUX
+        result.errors.append(QStringLiteral("当前平台未装配审计缓冲的文件持久化"));
+#endif
+        if(!result.config.businessSelection.instanceId.isEmpty()&&instance!=result.config.businessSelection.instanceId)
+            result.errors.append(QStringLiteral("auditJournal 与业务授权必须属于同一实例"));
+    }
     readIdentitySettings(root, &result.config, &result.errors);
     readForwardIngressSettings(root, &result.config, &result.errors);
     const auto simulation = root.value(QStringLiteral("patrolUdpSimulation"));

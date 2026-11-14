@@ -299,6 +299,14 @@ void TestForwardSessionGuard::optionalCapabilitiesUseTheHostAndPeerIntersection_
         << QStringList{"capabilityNegotiationV1", "ev8000PointOutputV1"}
         << QStringList{"ev8000PointOutputV1"}
         << QStringList{"capabilityNegotiationV1", "ev8000PointOutputV1"} << true;
+    QTest::newRow("network-requires-both-base-observers")
+        << QStringList{"capabilityNegotiationV1","networkDiagnosticsV1"}
+        << QStringList{"networkDiagnosticsV1"}
+        << QStringList{"capabilityNegotiationV1"} << true;
+    QTest::newRow("network-bases-negotiated")
+        << QStringList{"capabilityNegotiationV1","channelStateV1","forwardingStateV1","networkDiagnosticsV1"}
+        << QStringList{"channelStateV1","forwardingStateV1","networkDiagnosticsV1"}
+        << QStringList{"capabilityNegotiationV1","channelStateV1","forwardingStateV1","networkDiagnosticsV1"} << true;
     QTest::newRow("explicit-derived-point-input")
         << QStringList{"capabilityNegotiationV1", "derivedPointInputV1"}
         << QStringList{"derivedPointInputV1"}

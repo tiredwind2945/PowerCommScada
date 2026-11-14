@@ -1,0 +1,3 @@
+#pragma once
+// Embedded at configure time; runtime and offline archives use this contract.
+inline constexpr char PowerCommAuditSchema[] = R"AuditSchema(@POWERCOMM_AUDIT_SCHEMA@)AuditSchema";

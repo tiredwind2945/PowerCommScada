@@ -63,13 +63,21 @@
                 "control.edit",
                 "control.approve",
                 "control.cancel",
+                "control.release",
+                "control.release.approve",
                 "project.read",
                 "project.edit",
                 "equipment.read",
                 "equipment.edit",
+                "equipment.template.read",
+                "equipment.template.edit",
+                "alarm.recovery.install",
+                "history.retention.manage",
+                "history.retention.execute",
                 "project.structure.edit",
                 "channel.edit",
                 "point.edit",
+                "forwarding.read",
                 "forwarding.edit",
                 "screen.edit",
                 "rule.edit",
@@ -83,10 +91,16 @@
                 "iam.user.read",
                 "identity.password.change_self",
                 "iam.user.manage",
+                "iam.user.reset_password",
+                "iam.member.manage",
+                "iam.session.read",
+                "iam.session.revoke",
+                "iam.role.read",
                 "iam.role.manage",
                 "iam.import",
                 "iam.export",
                 "iam.system.manage",
+                "iam.system.read",
                 "secret.use",
                 "secret.import",
                 "secret.export",
@@ -102,10 +116,12 @@
                 "project.activate",
                 "database.configure",
                 "audit.read",
-                "audit.export"
+                "audit.export",
+                "audit.instance.read",
+                "audit.instance.export"
               ]
             },
-            "maxItems": 56
+            "maxItems": 100
           },
           "enabled": {
             "type": "boolean"

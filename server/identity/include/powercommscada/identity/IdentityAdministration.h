@@ -102,6 +102,8 @@ struct AdministrationRequest {
     QString auditCommandId;
     QString auditReasonCode;
     QString relatedUserId;
+    QString auditScope = QStringLiteral("project");
+    QString auditCategory,auditLevel;
 };
 
 enum class AdministrationOutcome {

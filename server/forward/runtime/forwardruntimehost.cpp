@@ -101,7 +101,7 @@ bool patrolConfigs(const QJsonValue &extension, const ProjectModel &model, Endpo
 }
 }
 
-QJsonArray ForwardRuntimeHost::runtimeStatistics()
+QJsonArray ForwardRuntimeHost::runtimeStatistics(bool networkDiagnostics)
 {
     QJsonArray rows;
     for (const auto &channel : m_runtime.project().channels) {
@@ -117,10 +117,32 @@ QJsonArray ForwardRuntimeHost::runtimeStatistics()
             udp=QJsonObject{{"sentDatagrams",QString::number(stats->sentDatagrams)},{"rejectedRequests",QString::number(stats->rejectedRequests)},
                 {"lastSendTime",stats->lastSendTime.isValid()?QJsonValue(stats->lastSendTime.toString(Qt::ISODateWithMs)):QJsonValue(QJsonValue::Null)}};
         }
-        rows.append(QJsonObject{{"channelId",channel.id.value},{"generation",QString::number(v.generation)},{"state",states.value(v.state,"unavailable")},
+        QJsonObject row{{"channelId",channel.id.value},{"generation",QString::number(v.generation)},{"state",states.value(v.state,"unavailable")},
             {"receivedPoints",QString::number(v.receivedPointCount)},{"submittedRequests",QString::number(v.submittedRequestCount)},
             {"completedRequests",QString::number(v.completedRequestCount)},{"failedRequests",QString::number(v.failedRequestCount)},
-            {"queuedRequests",qMax(0,v.queuedRequestCount)},{"lastReceiveTime",time(v.lastReceiveTime)},{"lastSubmitTime",time(v.lastSubmitTime)},{"udp",udp}});
+            {"queuedRequests",qMax(0,v.queuedRequestCount)},{"lastReceiveTime",time(v.lastReceiveTime)},{"lastSubmitTime",time(v.lastSubmitTime)},{"udp",udp}};
+        if(networkDiagnostics&&v.inFlightRequestCount>=0&&v.inFlightRequestCount<=1000000){
+            const auto &c=channel.config;QString protocol="other",role="other";
+            if(std::holds_alternative<Iec104ClientConfig>(c)||std::holds_alternative<Iec104ServerConfig>(c))protocol="iec104";
+            if(std::holds_alternative<Iec61850ClientConfig>(c)||std::holds_alternative<Iec61850ServerConfig>(c))protocol="iec61850";
+            if(std::holds_alternative<ModbusTcpClientConfig>(c)||std::holds_alternative<ModbusTcpServerConfig>(c))protocol="modbus";
+            if(std::holds_alternative<UdpSenderConfig>(c)||std::holds_alternative<UdpReceiverConfig>(c))protocol="udp";
+            if(std::holds_alternative<Iec104ClientConfig>(c)||std::holds_alternative<Iec61850ClientConfig>(c)||std::holds_alternative<ModbusTcpClientConfig>(c))role="client";
+            if(std::holds_alternative<Iec104ServerConfig>(c)||std::holds_alternative<Iec61850ServerConfig>(c)||std::holds_alternative<ModbusTcpServerConfig>(c))role="server";
+            if(std::holds_alternative<UdpSenderConfig>(c))role="sender";if(std::holds_alternative<UdpReceiverConfig>(c))role="receiver";
+            static const QHash<AppErrorCode,QString> errors{{AppErrorCode::None,"none"},{AppErrorCode::InvalidArgument,"invalid_argument"},
+                {AppErrorCode::InvalidProject,"invalid_project"},{AppErrorCode::DuplicateId,"duplicate_id"},{AppErrorCode::ReferenceNotFound,"reference_not_found"},
+                {AppErrorCode::AddressConflict,"address_conflict"},{AppErrorCode::TypeMismatch,"type_mismatch"},{AppErrorCode::MappingCycle,"mapping_cycle"},
+                {AppErrorCode::InvalidState,"invalid_state"},{AppErrorCode::QueueFull,"queue_full"},{AppErrorCode::Timeout,"timeout"},
+                {AppErrorCode::Cancelled,"cancelled"},{AppErrorCode::Unsupported,"unsupported"},{AppErrorCode::ProtocolFailure,"protocol_failure"},
+                {AppErrorCode::ResourceFailure,"resource_failure"},{AppErrorCode::InternalError,"internal_error"}};
+            row["network"]=QJsonObject{{"protocol",protocol},{"role",role},{"receivedBytes",QString::number(v.receivedByteCount)},
+                {"sentBytes",QString::number(v.transmittedByteCount)},{"reconnectCount",QString::number(v.reconnectCount)},
+                {"errorCount",QString::number(v.errorCount)},{"timedOutRequests",QString::number(v.timedOutRequestCount)},
+                {"cancelledRequests",QString::number(v.cancelledRequestCount)},{"droppedRequests",QString::number(v.droppedRequestCount)},
+                {"inFlightRequests",v.inFlightRequestCount},{"lastErrorCode",errors.value(v.lastError.code,"other")}};
+        }
+        rows.append(row);
     }
     return rows;
 }

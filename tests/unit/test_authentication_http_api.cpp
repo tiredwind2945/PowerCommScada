@@ -1161,10 +1161,13 @@ void TestAuthenticationHttpApi::rejectsUntrustedOriginAndMalformedLogin()
     QVERIFY(worker.start());
     app::AuthenticationHttpPolicy policy;
     policy.allowedOrigins = {QStringLiteral("https://scada.example.com")};
-    app::AuthenticationHttpApi api(worker, policy);
+    QVector<identity::audit::AuditEvent> events;
+    app::AuthenticationHttpApi api(worker,policy,app::TrustedRequestSource{}, {},{},9300,false,
+        [&](identity::audit::AuditEvent event){events.push_back(std::move(event));return true;});
 
     auto untrusted = request(QStringLiteral("POST"),
                              QStringLiteral("/api/v1/auth/login"));
+    untrusted.requestId="origin-request";untrusted.peerAddress="192.0.2.4";
     untrusted.headers.remove(QStringLiteral("origin"));
     QCOMPARE(waitFor(api.login(untrusted)).status, 403);
 
@@ -1179,6 +1182,12 @@ void TestAuthenticationHttpApi::rejectsUntrustedOriginAndMalformedLogin()
     QCOMPARE(QJsonDocument::fromJson(malformedResponse.body).object()
                  .value(QStringLiteral("code")).toString(),
              QStringLiteral("AUTH_REQUEST_INVALID"));
+    QCOMPARE(events.size(),2);QCOMPARE(events[0].context.requestId,QString("origin-request"));
+    QCOMPARE(events[0].context.reasonCode,QString("AUTH_ORIGIN_REJECTED"));
+    QCOMPARE(events[1].context.reasonCode,QString("AUTH_REQUEST_INVALID"));
+    QVERIFY(events[0].projectId.isEmpty());QCOMPARE(events[0].actorId,QString("anonymous"));
+    QVERIFY(!events[0].context.sourceId.contains("192.0.2.4"));
+    QVERIFY(!events[1].details.contains("password"));QVERIFY(!events[1].details.contains("username"));
     QVERIFY(worker.stop());
 }
 

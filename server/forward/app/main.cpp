@@ -470,7 +470,7 @@ int main(int argc, char *argv[])
                 hello.capabilities.insert(QStringLiteral("controlContextV1"));
                 QSet<QString> observedChannels;
                 for(const auto &binding:managedService->pointSource()->bindings())observedChannels.insert(binding.channelId.value);
-                if(!observedChannels.isEmpty()&&observedChannels.size()<=1024)hello.capabilities.unite({QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1")});
+                if(!observedChannels.isEmpty()&&observedChannels.size()<=1024)hello.capabilities.unite({QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("networkDiagnosticsV1")});
                 hello.capabilities.insert(QStringLiteral("pointUpdateBatch"));
                 hello.capabilities.insert(QStringLiteral("pointSnapshotCursor"));
                 if (managedService->canRecoveryAnchor())
@@ -492,6 +492,8 @@ int main(int argc, char *argv[])
             if(parser.isSet("control-protocol-journal"))hello.capabilities.insert("controlProtocolJournalQueryV1");
             if(parser.isSet("control-protocol-automatic")&&hello.capabilities.contains("controlProtocolSceneV1"))hello.capabilities.insert("controlAutomaticProtocolV1");
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
+            // Preserve the v1 hello bound and all existing control capabilities.
+            if(hello.capabilities.size()>32)hello.capabilities.remove("networkDiagnosticsV1");
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
             scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"));

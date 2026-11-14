@@ -1,7 +1,7 @@
 export const permissionNames = {
   'workspace.ops.enter': '进入运行监控', 'workspace.engineering.enter': '进入工程配置', 'workspace.diagnostics.enter': '进入调试维护',
   'iam.user.reset_password': '重置临时口令', 'iam.member.manage': '管理工程成员', 'iam.session.read': '查看登录会话', 'iam.session.revoke': '退出登录会话', 'iam.role.read': '查看角色与范围', 'iam.system.read': '查看系统主体', 'iam.user.read': '查询用户', 'iam.user.manage': '管理用户', 'iam.role.manage': '管理角色与范围', 'iam.system.manage': '管理系统主体', 'iam.import': '导入身份', 'iam.export': '导出身份',
-  'identity.password.change_self': '修改自己的密码', 'audit.read': '查询审计', 'audit.export': '导出审计',
+  'identity.password.change_self': '修改自己的密码', 'audit.read': '查询审计', 'audit.export': '导出审计', 'audit.instance.read': '查询系统与安全日志', 'audit.instance.export': '导出系统与安全日志',
   'equipment.read': '查看设备', 'equipment.edit': '编辑设备', 'project.structure.edit': '编辑工程结构', 'project.read': '查询工程', 'project.edit': '编辑工程', 'project.validate': '校验工程', 'project.publish': '发布工程', 'project.rollback': '回滚工程', 'project.activate': '激活工程', 'project.import': '导入工程', 'project.export': '导出工程',
   'point.read': '读取点值', 'point.edit': '编辑点表', 'channel.edit': '编辑通道', 'forwarding.read': '查看转发', 'forwarding.edit': '编辑转发', 'screen.view': '查看画面', 'screen.edit': '编辑画面', 'rule.edit': '编辑规则',
   'equipment.template.read': '读取设备模板', 'equipment.template.edit': '编辑设备模板',
@@ -32,7 +32,7 @@ export function groupedPermissions(keys, search = '') {
   return groups.map(([id, name]) => ({id, name, permissions: keys.filter(key => permissionGroup(key) === id && (!query || `${name} ${permissionLabel(key)} ${key}`.toLocaleLowerCase().includes(query)))})).filter(group => group.permissions.length);
 }
 
-export const auditActions = {
+export const auditActions = {'network.channel.observed':'通道状态采样','network.channel.problem':'通道异常采样','network.channel.unavailable':'通道观测不可用','network.channel.counter_reset':'通道计数重置','network.channel.window':'通道统计窗口','network.channel.window.warning':'通道异常统计窗口','network.observation.gap':'网络日志缺口','network.journal':'网络记录器生命周期','audit.retention.record':'日志已归档并清理原载荷','performance.http.window':'HTTP 性能窗口','performance.http.slow':'HTTP 慢请求','performance.journal':'性能记录器生命周期','identity.login.rejected':'登录请求被拒绝', 'task.queue.rejected':'任务未受理', 'audit.journal':'日志服务状态',
   'forward.connection.observed':'节点连接观测',
   'project.engineering.initialize':'初始化工程',
   'project.engineering.save':'保存工程资料',
@@ -44,7 +44,7 @@ export const auditActions = {
     'iam.role.create': '创建角色', 'iam.role.update': '修改角色',
     'iam.binding.create': '分配角色与范围', 'iam.binding.update': '修改角色与范围',
     'iam.system.create': '登记系统主体', 'iam.system.update': '修改系统主体',
-    'audit.read': '查询审计', 'audit.export': '导出审计',
+    'audit.read': '查询审计', 'audit.export': '导出审计', 'audit.instance.read': '查询系统与安全日志', 'audit.instance.export': '导出系统与安全日志',
     'iam.user.reset_password': '重置临时口令', 'iam.session.revoke': '管理员退出会话', 'iam.session.list': '查询会话', 'iam.member.add': '加入工程', 'iam.member.remove': '移出工程', 'iam.member.lookup': '核对成员候选', 'iam.access.read': '核验角色与范围'
 };
 export function auditActionLabel(action) { return auditActions[action] || action; }

@@ -13,3 +13,5 @@
 告警当前状态API为授权规则的锚点通道增加可选 channelState。只投影该规则已授权的工程/节点/版本/通道，不返回整批其他通道。current含可信证据、中心receivedTime及剩余单调有效期validForMillis（1～6000ms）；浏览器从请求开始计时扣除传输/展示耗时，到期立即转未知，不依赖轮询刷新。stale保留最近证据并标注expired/session_unavailable/configuration_changed；unknown无证据。该诊断不改变告警判定状态、点质量或控制链路。
 
 2026-11-01：协商 `forwardingStateV1` 后可携带 `runtimeStatistics`，具体字段、权限及容量见 [运行状态与空配置核验](../runtime/v1/运行状态与空配置核验.md)。旧告警通道证据继续剥离统计扩展，未协商时拒绝扩展。
+
+2026-11-14：新增可选 `networkDiagnosticsV1`，须同时协商 `channelStateV1` 和 `forwardingStateV1`。仅扩展每行统计中的封闭 `network` 对象：协议/角色、字节、重连、超时、取消、丢弃、错误计数及固定错误码；不携带地址、报文或自由错误文本。状态和统计来自同次采样；帧超限先省略网络扩展，再沿用统计降级。旧端不接收扩展，未协商扩展仍拒绝。公开运行响应及告警证据剥离该对象，中心独立观察器将已验证样本投影到共用日志。原观测缓存仍不持久化，不新增 Forward 事件 ACK 或离线补发；持久化的是已进入中心日志队列的观测事实。详见[采样网络日志](../../audit/v1/network-observations.md)。

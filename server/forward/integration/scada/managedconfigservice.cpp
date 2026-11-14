@@ -460,7 +460,7 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
             || capability == QStringLiteral("pointSnapshotCompactV2")
-            || capability == QStringLiteral("derivedPointInputV1")
+            || capability == QStringLiteral("derivedPointInputV1") || capability == QStringLiteral("networkDiagnosticsV1")
             || capability == QStringLiteral("ev8000PointOutputV1")
             || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
             || capability == QStringLiteral("controlProtocolSceneV1") || capability == QStringLiteral("controlAutomaticProtocolV1")

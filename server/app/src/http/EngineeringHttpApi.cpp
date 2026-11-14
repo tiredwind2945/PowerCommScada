@@ -117,8 +117,8 @@ EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::Identi
         auto connected=persistence::mysql::MySqlEngineeringSetupRepository::connect(config,password);return connected?connected.takeValue():nullptr;
     };
 }
-EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,std::function<QString()> businessSelection)
-    :m_auth(auth),m_policy(std::move(policy)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)),m_businessSelection(std::move(businessSelection)) {
+EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,EngineeringBackendFactory backend,NodesForProject nodes,integration::cad::DwgConverter dwgConverter,integration::cad::PdfReader pdfReader,QString fixedBusiness,std::function<QString()> businessSelection,identity::audit::AuditEventRecorder auditRecorder)
+    :m_auth(auth),m_policy(std::move(policy)),m_auditRecorder(std::move(auditRecorder)),m_backend(std::move(backend)),m_nodes(std::move(nodes)),m_dwgConverter(std::move(dwgConverter)),m_pdfReader(std::move(pdfReader)),m_fixedBusiness(std::move(fixedBusiness)),m_businessSelection(std::move(businessSelection)) {
     m_pool.setMaxThreadCount(2);for(int i=0;i<8;++i){const auto random=QRandomGenerator::system()->generate();for(int j=0;j<4;++j)m_planKey.append(char((random>>(j*8))&255));}
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
@@ -160,6 +160,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
     const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
     const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf;
+    QElapsedTimer requestElapsed;requestElapsed.start();
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto raw=cookie(request,kSessionCookieName);
@@ -190,7 +191,24 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
-    {QMutexLocker lock(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(raw.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
+    bool rejected=false,stopping=false;qsizetype occupied=0;
+    {QMutexLocker lock(&m_mutex);stopping=m_stopping;occupied=m_inFlight;
+        rejected=stopping||occupied>=MaximumInFlight;if(rejected)++m_rejected;else ++m_inFlight;}
+    if(rejected){
+        wipe(raw.value);
+        if(m_auditRecorder){
+            identity::audit::AuditEvent event;event.actorId="anonymous";event.moduleId="engineering";
+            event.action="task.queue.rejected";event.subjectType="audit";event.subjectId="engineering";
+            event.outcome="failed";event.occurredAtUtc=QDateTime::currentDateTimeUtc();
+            event.context.requestId=context.requestId;event.context.reasonCode=stopping?"TASK_POOL_STOPPING":"TASK_POOL_CAPACITY";
+            event.context.sourceId="peer:"+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
+            event.details={{"poolId","engineering"},{"capacity",int(MaximumInFlight)},{"inFlight",int(occupied)},
+                {"requestMethod",write?"POST":"GET"},{"requestRoute",request.path.isEmpty()?QStringLiteral("/api/v1/engineering"):request.path},
+                {"rejectionReason",stopping?"stopping":"capacity"},{"elapsedMs",int(qMin<qint64>(requestElapsed.elapsed(),1000000))}};
+            try{m_auditRecorder(std::move(event));}catch(...){}
+        }
+        return ready(unavailableResponse(context,!stopping));
+    }
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
     m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{

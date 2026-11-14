@@ -1,4 +1,5 @@
 #include "../infrastructure/MySqlDriverRegistration.h"
+#include "powercommscada/identity/audit/AuditClassification.h"
 #include "../infrastructure/MySqlScopeBindingValidation.h"
 #include "powercommscada/persistence/mysql/MySqlIdentityAdministrationRepository.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -38,6 +39,34 @@ QSqlQuery query(QSqlDatabase &database, const QString &sql, const QVariantList &
     for (const auto &value : values) result.addBindValue(value);
     if (!result.exec()) throw Failure{sqlError(result.lastError())};
     return result;
+}
+QString categoryPredicate(const QString &category,QVariantList *values) {
+    auto clause=[&](const identity::audit::AuditCategoryRule &rule){
+        QStringList terms;
+        for(auto prefix:rule.actionPrefixes){
+            prefix.replace("!","!!").replace("%","!%").replace("_","!_");
+            terms.push_back(QStringLiteral("action LIKE ? ESCAPE '!'"));values->push_back(prefix+'%');
+        }
+        for(const auto &action:rule.actions){terms.push_back(QStringLiteral("action=?"));values->push_back(action);}
+        return terms.isEmpty()?QStringLiteral("0=1"):'('+terms.join(QStringLiteral(" OR "))+')';
+    };
+    QString selected;for(const auto &rule:identity::audit::auditCategoryRules())if(rule.id==category)selected=clause(rule);
+    if(selected.isEmpty())fail(DbErrorCode::InvalidData,"IAM_AUDIT_CATEGORY_INVALID");
+    if(category==u"system"){
+        QStringList all;for(const auto &rule:identity::audit::auditCategoryRules())all.push_back(clause(rule));
+        selected='('+selected+QStringLiteral(" OR NOT (")+all.join(QStringLiteral(" OR "))+"))";
+    }
+    return selected;
+}
+QString levelPredicate(const QString &level,QVariantList *values){
+    if(!identity::audit::validAuditLevel(level))fail(DbErrorCode::InvalidData,"IAM_AUDIT_LEVEL_INVALID");
+    QStringList marks;
+    for(const auto &action:identity::audit::auditWarningActions()){marks.push_back("?");values->push_back(action);}
+    const auto warnings=QStringLiteral("action IN (")+marks.join(',')+')';
+    // Same ordered rules as auditLevel(); only catalog-owned parameters enter SQL.
+    values->push_back(level);
+    return QStringLiteral("(CASE WHEN outcome='conflict' OR (outcome='failed' AND action<>'task.queue.rejected') THEN 'error' WHEN outcome='denied' OR ")
+        +warnings+QStringLiteral(" THEN 'warning' ELSE 'info' END)=?");
 }
 QDateTime utc(const QVariant &value)
 { if (value.isNull()) return {}; auto time = value.toDateTime(); time.setTimeZone(QTimeZone::UTC); return time; }
@@ -104,14 +133,17 @@ SystemSubject systemRow(const QSqlQuery &row)
     if (!validateSystemSubject(result)) fail(DbErrorCode::InvalidData, "IAM_SYSTEM_RECORD_INVALID");
     return result;
 }
-QString readPermission(AdministrationOperation operation, bool exportAudit)
+QString readPermission(AdministrationOperation operation, bool exportAudit, bool instanceAudit = false)
 {
     if (operation == AdministrationOperation::ListUsers) return QStringLiteral("iam.user.read");
     if (operation == AdministrationOperation::ListCapabilities) return {};
     if (operation == AdministrationOperation::ListMemberCandidate) return QStringLiteral("iam.member.manage");
     if (operation == AdministrationOperation::ListSessions) return QStringLiteral("iam.session.read");
     if (operation == AdministrationOperation::GetEffectiveAccess) return QStringLiteral("iam.user.read");
-    if (operation == AdministrationOperation::ListAudit) return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
+    if (operation == AdministrationOperation::ListAudit) {
+        if(instanceAudit)return exportAudit ? QStringLiteral("audit.instance.export") : QStringLiteral("audit.instance.read");
+        return exportAudit ? QStringLiteral("audit.export") : QStringLiteral("audit.read");
+    }
     if (operation == AdministrationOperation::ListSystems) return QStringLiteral("iam.system.read");
     return QStringLiteral("iam.role.read");
 }
@@ -200,6 +232,11 @@ public:
     }
     void audit(const AdministrationContext &context, const AdministrationRequest &request, QStringView outcome) {
         QString subjectId = context.projectId; QString subjectType = QStringLiteral("project"); QJsonObject details = previousDetails;
+        if(request.operation==AdministrationOperation::ListAudit){
+            details.insert(QStringLiteral("auditScope"),request.auditScope);
+            if(!request.auditCategory.isEmpty())details.insert(QStringLiteral("logCategory"),request.auditCategory);
+            if(!request.auditLevel.isEmpty())details.insert(QStringLiteral("logLevel"),request.auditLevel);
+        }
         if (request.operation >= AdministrationOperation::CreateUser)
             details.insert(QStringLiteral("expectedRowVersion"),QString::number(request.expectedRowVersion));
         switch (request.operation) {
@@ -320,10 +357,13 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
 {
     AdministrationContext context = originalContext;
     try {
-        m_impl->begin(); m_impl->guard(context); m_impl->requirePermission(context, readPermission(request.operation,request.exportAudit),request.operation != AdministrationOperation::ListMemberCandidate);
+        if ((request.auditScope!=u"project"&&request.auditScope!=u"instance")
+            ||(request.auditScope==u"instance"&&request.operation!=AdministrationOperation::ListAudit))
+            fail(DbErrorCode::InvalidData,"IAM_AUDIT_SCOPE_INVALID");
+        m_impl->begin(); m_impl->guard(context); m_impl->requirePermission(context, readPermission(request.operation,request.exportAudit,request.auditScope==u"instance"),request.operation != AdministrationOperation::ListMemberCandidate);
         context.nowUtc = currentTime(context);
         if (request.operation == AdministrationOperation::ListAudit && request.exportAudit)
-            m_impl->requirePermission(context,QStringLiteral("audit.read"));
+            m_impl->requirePermission(context,readPermission(AdministrationOperation::ListAudit,false,request.auditScope==u"instance"),true);
         auto &db = m_impl->database; AdministrationResult result; result.outcome = AdministrationOutcome::Success;
         switch (request.operation) {
         case AdministrationOperation::ListUsers: {
@@ -400,7 +440,11 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             if (!cursorOk || (!request.after.isEmpty() && QString::number(cursor) != request.after)
                 || (!request.after.isEmpty() && request.throughAuditId.isEmpty()))
                 fail(DbErrorCode::InvalidData,"IAM_AUDIT_CURSOR_INVALID");
-            auto highWater = query(db,QStringLiteral("SELECT COALESCE(MAX(audit_sequence),0) FROM iam_administration_audit WHERE project_id=? OR (project_id IS NULL AND actor_id='anonymous')"),{context.projectId});
+            const bool instance = request.auditScope==u"instance";
+            const auto scopeSql=instance ? QStringLiteral("project_id IS NULL")
+                : QStringLiteral("(project_id=? OR (project_id IS NULL AND actor_id='anonymous' AND module_id='identity'))");
+            const QVariantList scopeValues=instance ? QVariantList{} : QVariantList{context.projectId};
+            auto highWater = query(db,QStringLiteral("SELECT COALESCE(MAX(audit_sequence),0) FROM iam_administration_audit WHERE ")+scopeSql,scopeValues);
             highWater.next(); quint64 through = highWater.value(0).toULongLong();
             if (!request.throughAuditId.isEmpty()) {
                 bool throughOk = false; const quint64 requested = request.throughAuditId.toULongLong(&throughOk);
@@ -410,8 +454,8 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             }
             if (cursor > through) fail(DbErrorCode::InvalidData,"IAM_AUDIT_CURSOR_INVALID");
             result.throughAuditId = QString::number(through);
-            QString sql = QStringLiteral("SELECT audit_sequence,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256,audit_id FROM iam_administration_audit WHERE (project_id=? OR (project_id IS NULL AND actor_id='anonymous')) AND audit_sequence<=?");
-            QVariantList values{context.projectId,version(through)};
+            QString sql = QStringLiteral("SELECT audit_sequence,project_id,actor_id,action,subject_type,subject_id,outcome,occurred_at,detail_json,module_id,request_id,session_id,source_id,reason_code,task_id,command_id,config_revision,authz_version,payload_sha256,audit_id FROM iam_administration_audit WHERE ")+scopeSql+QStringLiteral(" AND audit_sequence<=?");
+            QVariantList values=scopeValues;values.push_back(version(through));
             if (!request.after.isEmpty()) {
                 sql += request.auditDescending ? QStringLiteral(" AND audit_sequence<?") : QStringLiteral(" AND audit_sequence>?");
                 values.push_back(version(cursor));
@@ -422,6 +466,8 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             add(QStringLiteral("actor_id"),request.actorId); add(QStringLiteral("action"),request.action); add(QStringLiteral("outcome"),request.outcome); add(QStringLiteral("subject_id"),request.subjectId);
             add(QStringLiteral("module_id"),request.auditModuleId); add(QStringLiteral("request_id"),request.auditRequestId);
             add(QStringLiteral("task_id"),request.auditTaskId); add(QStringLiteral("command_id"),request.auditCommandId); add(QStringLiteral("reason_code"),request.auditReasonCode);
+            if(!request.auditCategory.isEmpty())sql+=QStringLiteral(" AND ")+categoryPredicate(request.auditCategory,&values);
+            if(!request.auditLevel.isEmpty())sql+=QStringLiteral(" AND ")+levelPredicate(request.auditLevel,&values);
             if (!request.relatedUserId.isEmpty()) {
                 sql += QStringLiteral(" AND (actor_id=? OR (subject_type='human_user' AND subject_id=?) OR JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.subjectId'))=? OR JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.targetUserId'))=?)");
                 values << request.relatedUserId << request.relatedUserId << request.relatedUserId << request.relatedUserId;
@@ -446,13 +492,13 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
         }
         default: fail(DbErrorCode::InvalidData,"IAM_READ_OPERATION_INVALID");
         }
-        m_impl->guard(context); m_impl->requirePermission(context,readPermission(request.operation,request.exportAudit),request.operation != AdministrationOperation::ListMemberCandidate);
+        m_impl->guard(context); m_impl->requirePermission(context,readPermission(request.operation,request.exportAudit,request.auditScope==u"instance"),request.operation != AdministrationOperation::ListMemberCandidate);
         if (request.operation == AdministrationOperation::ListSessions)
             m_impl->authorizeGlobalAccount(context,request.targetUserId,QStringLiteral("iam.session.read"),true);
         if (request.operation == AdministrationOperation::GetEffectiveAccess)
             m_impl->requirePermission(context,QStringLiteral("iam.role.read"),true);
         if (request.operation == AdministrationOperation::ListAudit && request.exportAudit)
-            m_impl->requirePermission(context,QStringLiteral("audit.read"));
+            m_impl->requirePermission(context,readPermission(AdministrationOperation::ListAudit,false,request.auditScope==u"instance"),true);
         m_impl->commit(); return DbResult<AdministrationResult>::success(std::move(result));
     } catch (const Failure &error) { m_impl->database.rollback(); return DbResult<AdministrationResult>::failure(error.error); }
 }
