@@ -38,7 +38,7 @@ export function diagnosticErrorMessage(error) {
   if (error?.status === 401) return '会话已失效，请重新登录。';
   if (error?.status === 403) return '当前会话没有此工程或点位的诊断读取权限。';
   if (error?.status === 404) return '当前已发布工程或逻辑点不存在。';
-  if (error?.status === 409) return '查询期间已发布版本发生变化，请重新查询。';
+  if (error?.status === 409) return '查询期间已发布版本发生变化，请重新读取点表后诊断。';
   if (error?.status === 0) return '诊断查询未完成，请重新查询。';
   return error?.message || '诊断查询暂不可用，请重新查询。';
 }

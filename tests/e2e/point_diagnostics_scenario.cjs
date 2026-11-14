@@ -25,15 +25,15 @@ async function read(context, origin) {
   return response.json();
 }
 exports.verifyPublished = async ({page, context, origin, clickApi, until}) => {
-  await page.goto(`${origin}/diagnostics`);
-  await page.waitForURL(url=>url.pathname==="/workspaces");
-  await page.locator('#workspace-list a[href="/diagnostics"]').click();
-  await page.waitForURL(url=>url.pathname==="/diagnostics");
-  const panel = page.locator("#point-diagnostics-root");
-  await panel.getByLabel("诊断工程 ID", {exact: true}).fill("default-project");
-  await panel.getByLabel("诊断逻辑点 ID", {exact: true}).fill("loop-point");
-  const report = await clickApi('#point-diagnostics-root button:text-is("查询 / 重新核对")',
-    "/api/v1/diagnostics/point", "GET");
+  await page.goto(`${origin}/ops`);
+  if (new URL(page.url()).pathname === '/workspaces') await page.locator('#workspace-list a[href="/ops"]').click();
+  await page.waitForURL(url=>url.pathname==="/ops");
+  await page.locator('.pc-data-point-name').filter({hasText:'模拟开关'}).click();
+  const panel = page.getByRole('dialog', {name:'点位详情侧栏'});
+  const response = page.waitForResponse(response=>response.url().includes('/api/v1/diagnostics/point')&&response.request().method()==='GET');
+  await panel.getByRole('tab', {name:'诊断',exact:true}).click();
+  const report = await (await response).json();
+  await panel.getByText('技术详情与完整标识', {exact:true}).click();
   verifyReport(report, "loop-revision");
   assert.equal(report.availability, "current");
   assert.equal(report.runtime.projectRegistered, true);
@@ -45,23 +45,17 @@ exports.verifyPublished = async ({page, context, origin, clickApi, until}) => {
   const directory = process.env.POWERCOMMSCADA_DIAGNOSTICS_ARTIFACT_DIR || "/tmp/powercommscada-diagnostics-browser";
   fs.mkdirSync(directory, {recursive: true});
   await panel.screenshot({path: path.join(directory, "current.png")});
-  await panel.getByLabel("诊断逻辑点 ID", {exact: true}).fill("missing-point");
-  const unknownPoint = await clickApi('#point-diagnostics-root button:text-is("查询 / 重新核对")',
-    "/api/v1/diagnostics/point", "GET", [403]);
+  const denied = await context.request.get(origin + endpoint.replace('pointId=loop-point', 'pointId=missing-point'));
+  assert.equal(denied.status(), 403);
+  const unknownPoint = await denied.json();
   assert.equal(unknownPoint.code, "DIAGNOSTICS_ACCESS_DENIED");
   for (const key of ["pointId", "published", "runtime", "issues", "availability"])
     assert.equal(key in unknownPoint, false, "unknown trusted scope exposes no diagnostic business payload");
-  await until(async () => ({text: await panel.textContent(), results: await panel.locator(".pc-diag-result").count(),
-    error: await panel.locator('.pc-diag-message[data-error="true"]').textContent()}),
-    value => value.results === 0 && !value.text.includes("本次连接声明版本")
-      && value.error === "当前会话没有此工程或点位的诊断读取权限。",
-    "unknown scope removes previous diagnostic report and shows the current permission error");
-  evidence.unknownPoint = {status: 403, code: unknownPoint.code, businessPayloadAbsent: true, previousReportRemoved: true};
-  await page.goto(`${origin}/ops`);
-  await page.waitForURL(url=>url.pathname==="/workspaces");
-  await page.locator('#workspace-list a[href="/ops"]').click();
-  await page.waitForURL(url=>url.pathname==="/ops");
-  console.log("PASS: shipped diagnostics page → same-origin published source/version/quality/time → no value → missing point clears old result");
+  await panel.getByRole('button', {name:'关闭点位详情',exact:true}).click();
+  assert.equal(await page.locator('.pc-diag-result').count(),0);
+  assert.equal(new URL(page.url()).pathname,'/ops');
+  evidence.unknownPoint = {status:403,code:unknownPoint.code,businessPayloadAbsent:true,previousReportRemoved:true};
+  console.log("PASS: point details → diagnosis of the same point → source/version/quality/time → no value → close returns to point table");
 };
 exports.verifyOffline = async ({context, origin, until}) => {
   const report = await until(() => read(context, origin), report => report.availability === "offline", "diagnostics sees disconnected Forward");

@@ -1,0 +1,50 @@
+[
+  {
+    "business": "forward",
+    "size": "390",
+    "drawerScroll": 389,
+    "drawerWidth": 390,
+    "duplicatePicker": false,
+    "pageScroll": 390,
+    "pageWidth": 390,
+    "point": "备用开关 · 点位详情",
+    "refreshHeight": 34,
+    "result": true
+  },
+  {
+    "business": "auxiliary",
+    "size": "390",
+    "drawerScroll": 389,
+    "drawerWidth": 390,
+    "duplicatePicker": false,
+    "pageScroll": 390,
+    "pageWidth": 390,
+    "point": "备用开关 · 点位详情",
+    "refreshHeight": 34,
+    "result": true
+  },
+  {
+    "business": "central",
+    "size": "390",
+    "drawerScroll": 389,
+    "drawerWidth": 390,
+    "duplicatePicker": false,
+    "pageScroll": 390,
+    "pageWidth": 390,
+    "point": "备用开关 · 点位详情",
+    "refreshHeight": 34,
+    "result": true
+  },
+  {
+    "business": "central",
+    "size": "CSS200",
+    "drawerScroll": 472,
+    "drawerWidth": 960,
+    "duplicatePicker": false,
+    "pageScroll": 1265,
+    "pageWidth": 1265,
+    "point": "备用开关 · 点位详情",
+    "refreshHeight": 68,
+    "result": true
+  }
+]

@@ -3,8 +3,6 @@
 .pc-diag-panel h3 {margin:0 0 12px;font-size:16px;font-weight:600}
 .pc-diag-panel button:disabled {opacity:.5;cursor:default}
 .pc-diag-panel summary:focus-visible,.pc-diag-candidates:focus-visible {outline:2px solid var(--pc-focus);outline-offset:2px}
-.pc-diag-form {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:start;gap:12px;margin-top:12px}
-.pc-diag-form label {display:flex;flex-direction:column;gap:6px;color:var(--pc-muted);font-weight:400}
 
 .pc-diag-picker {container:diagnostic-picker / inline-size;min-width:0}
 .pc-diag-picker-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(120px,.6fr) minmax(0,1.25fr);gap:12px;align-items:end}

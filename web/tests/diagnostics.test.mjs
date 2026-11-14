@@ -64,3 +64,11 @@ test('authorization and baseline errors stay observable and require a manual req
   }
   assert.match(diagnosticErrorMessage({status: 403}), /诊断读取权限/);assert.match(diagnosticErrorMessage({status: 409}), /版本发生变化/);assert.doesNotMatch(diagnosticErrorMessage({status: 0}), /保存结果/);
 });
+
+test('detail diagnosis refuses a different published version without changing the request scope', async () => {
+  const calls = [];
+  const client = createDiagnosticsClient(async url => {calls.push(url);return response(report());});
+  await assert.rejects(client.point({projectId:'project', pointId:'point', expectedRevisionId:'previous'}), error => error.status === 409);
+  assert.equal(calls[0], '/api/v1/diagnostics/point?projectId=project&pointId=point');
+  assert.equal((await client.point({projectId:'project',pointId:'point',expectedRevisionId:'published-1'})).pointId,'point');
+});

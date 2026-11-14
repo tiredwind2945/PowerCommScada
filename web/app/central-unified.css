@@ -41,11 +41,11 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment>header,.pc-equipment-panel:not(.pc-central-equipment)>header,.pc-alarm-heading,.pc-control-heading) > :last-child {
   margin-left:auto;
 }
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment-toolbar,.central-engineering-toolbar,.pc-diag-picker,.pc-diag-form,.sc-runtime-toolbar,.pc-control-query,.pc-alarm-query,.pc-central-history-lookup form,.pc-central-history-lookup>div) {
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment-toolbar,.central-engineering-toolbar,.pc-diag-picker,.sc-runtime-toolbar,.pc-control-query,.pc-alarm-query,.pc-central-history-lookup form,.pc-central-history-lookup>div) {
   gap:8px;
   align-items:center;
 }
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment-toolbar,.central-engineering-toolbar,.pc-diag-picker,.pc-diag-form,.sc-runtime-toolbar,.pc-control-query,.pc-alarm-query,.pc-central-history-lookup form,.pc-central-history-lookup>div) :is(button,input:not([type='checkbox']):not([type='radio']),select) {
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-central-equipment-toolbar,.central-engineering-toolbar,.pc-diag-picker,.sc-runtime-toolbar,.pc-control-query,.pc-alarm-query,.pc-central-history-lookup form,.pc-central-history-lookup>div) :is(button,input:not([type='checkbox']):not([type='radio']),select) {
   box-sizing:border-box;
   height:var(--pc-compact-size);
   min-height:var(--pc-compact-size);
@@ -117,7 +117,6 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-publication-view .central-publication-heading {display:none}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-publication-view .publication-flow-panel {border-color:var(--pc-border)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-maintenance .pc-diag-panel {padding:0}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-maintenance .pc-diag-panel .pc-diag-form {margin:8px 0 12px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-project-empty {max-width:none;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-project-empty h2 {margin:0 0 8px;color:var(--pc-ink);font-size:16px;line-height:24px;font-weight:600}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-project-empty p {margin:0 0 12px;color:var(--pc-muted);font-size:13px}

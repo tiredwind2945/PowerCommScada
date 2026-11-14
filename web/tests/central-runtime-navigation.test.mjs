@@ -85,7 +85,7 @@ test('central runtime group is used for ungrouped host navigation without changi
 
 test('system maintenance uses the same users and diagnostics grouping for every business',()=>{
  for(const business of ['forward','auxiliary','central']){
-  const html=renderToStaticMarkup(React.createElement(WorkspaceNavigation,{business,items:[...items,{id:'centralDiagnostics',label:'日志与诊断',path:'/diagnostics',group:'maintenance'}],modules:['identity'],path:'/ops',centralCanOpenUsers:true,onNavigate(){}}));
-  assert.match(html,/aria-label="系统维护"/);assert.match(html,/id="central-maintenance-users-slot"/);assert.match(html,/日志与诊断/);
+  const html=renderToStaticMarkup(React.createElement(WorkspaceNavigation,{business,items:[...items,{id:'centralDiagnostics',label:'日志与事件',path:'/diagnostics',group:'maintenance'}],modules:['identity'],path:'/ops',centralCanOpenUsers:true,onNavigate(){}}));
+  assert.match(html,/aria-label="系统维护"/);assert.match(html,/id="central-maintenance-users-slot"/);assert.match(html,/日志与事件/);
  }
 });

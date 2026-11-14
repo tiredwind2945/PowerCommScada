@@ -131,7 +131,7 @@ function BusinessIcon({kind}) {
 }
 
 export function WorkspaceSelector({workspaces, onSelect, business, modules = []}) {
-  const items = workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath}));
+  const items = workspaces.filter(item => item.entryPath !== '/diagnostics' || modules.includes('identity')).map(item => ({id: item.id, label: item.entryPath === '/diagnostics' ? '日志与事件' : item.name, path: item.entryPath}));
   const quickSetup = ['forward', 'auxiliary', 'central'].includes(business) && modules.includes('configuration')
     ? workspaces.find(item => item.id === 'engineering' && item.entryPath === '/engineering') : null;
   return <div className={workspaces.length ? 'pc-workspace-layout' : ''}>
@@ -172,7 +172,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const stateRef = useRef(state); stateRef.current = state;
   const [path, setPath] = useState(browser.location.pathname);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(null);
-  const [maintenanceTab, setMaintenanceTab] = useState('point');
+  const [maintenanceTab, setMaintenanceTab] = useState('audit');
   const [lastWorkspace, setLastWorkspace] = useState(null);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
   const [businessSetting, setBusinessSetting] = useState(null);
@@ -379,14 +379,13 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const centralNavigation = ['forward','auxiliary','central'].includes(selectedBusiness);
   const diagnosticsEntry = maintenanceEntries.find(item => item.path === '/diagnostics');
   const navigation = centralNavigation
-    ? rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(diagnosticsEntry && ['pointDiagnostics','identity'].some(module => workspaceContext?.modules.includes(module)) ? [
-      {...diagnosticsEntry, id:'centralDiagnostics', label:'日志与诊断', group:'maintenance', active:path === '/diagnostics'}
+    ? rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(diagnosticsEntry && workspaceContext?.modules.includes('identity') ? [
+      {...diagnosticsEntry, id:'centralDiagnostics', label:'日志与事件', group:'maintenance', active:path === '/diagnostics'}
     ] : [])
     : rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : []);
   const inMaintenance = ['/engineering','/diagnostics'].includes(path);
   const maintenanceTabs = [
     ...(maintenanceEntries.some(item=>item.path==='/engineering') ? [['engineering','工程配置','/engineering']] : []),
-    ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('pointDiagnostics') ? [['point','点位诊断','/diagnostics']] : []),
     ...(maintenanceEntries.some(item=>item.path==='/diagnostics') && workspaceContext?.modules.includes('identity') ? [['audit','操作与事件','/diagnostics']] : [])
   ];
   const currentWorkspace = state.context?.workspaces.find(item => item.id === route.workspace);
@@ -410,7 +409,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation id="workspace-navigation" items={navigation || []} modules={workspaceContext.modules} path={centralNavigation ? path : inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness} mobileOpen={centralMenuOpen} onMobileNavigate={closeCentralMenu} centralCanOpenUsers={maintenanceEntries.some(item=>item.path==='/engineering') && workspaceContext.modules.includes('configuration') && workspaceContext.modules.includes('identity')}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'point' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">工程安全范围已变化，旧数据已清除。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并读取'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

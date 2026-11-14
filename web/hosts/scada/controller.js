@@ -184,7 +184,7 @@ const publicationStatusNames = Object.freeze({
 });
 
 const state = { session: null, csrfToken: "", engineering: emptyEngineering(), epoch: 0,
-  opsView: (initial.context?.business === 'central' ? centralRuntimeDefault(new Set(initial.context?.modules || [])) : runtimeEntry(initial.context?.business, new Set(Array.isArray(initial.context?.modules) ? initial.context.modules : []))?.view) || "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, diagnosticsOpenPoint: null, opsReturnReference: null,
+  opsView: (initial.context?.business === 'central' ? centralRuntimeDefault(new Set(initial.context?.modules || [])) : runtimeEntry(initial.context?.business, new Set(Array.isArray(initial.context?.modules) ? initial.context.modules : []))?.view) || "screen", opsProjectId: "", opsAutoSelectScreen: false, opsOpenPoint: null, opsOpenNonce: 0, opsReturnReference: null,
   ops: { active: false, generation: 0, key: null, socket: null, retryTimer: null,
     retries: 0, last: null, confirmed: false,
     historyLoading: false, historySamples: [], historyMessage: "",
@@ -2704,7 +2704,7 @@ function openOpsHistory(reference) {
 function selectOpsProject(projectId) {
   if (state.opsProjectId === projectId) return;
   state.opsProjectId = projectId;
-  state.opsOpenPoint = null;state.opsReturnReference=null;state.diagnosticsOpenPoint=null;
+  state.opsOpenPoint = null;state.opsReturnReference=null;
   renderRoute();
 }
 
@@ -2735,7 +2735,7 @@ function renderOpsViews() {
   ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, epoch: state.epoch, visible: visible && !data?.hidden,
     refreshVersion:state.opsRuntimeRefreshVersion||0,
     overviewRequest:state.opsRealtimeOverviewRequest||0,
-    actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken,
+    actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken, canDiagnose:activeModules.has("pointDiagnostics"),
     patrolUdpSimulation: callbacks.context?.patrolUdpSimulation,
     mode: state.opsView === "history" ? "history" : "realtime", openPoint: state.opsOpenPoint,
     runtimeReference:state.opsRuntimeReference,onConfigureRuntime:workspaces().some(w=>w.entryPath==='/engineering')?openRuntimeEngineering:undefined,
@@ -2781,7 +2781,7 @@ function renderRoute() {
   if (disposed) return;
   const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
     : currentPath === '/ops' ? ['monitoring','equipment','screens','alarms','history','control'].some(name=>activeModules.has(name))
-      : currentPath === '/diagnostics' && ['identity','pointDiagnostics'].some(name=>activeModules.has(name));
+      : currentPath === '/diagnostics' && activeModules.has('identity');
   if (navigationSlot && engineeringSidebar) engineeringSidebar.hidden = unifiedNavigation
     ? !activeModules.has('configuration') || !workspaces().some(workspace => workspace.entryPath === '/engineering')
     : currentPath !== '/engineering' || !workspaceAllowed || (callbacks.context?.business!=='forward' && singlePageEngineering() && singlePageSections.has(state.engineering.view));
@@ -2791,7 +2791,7 @@ function renderRoute() {
   if (currentPath !== "/engineering") ui?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
     csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
   ui?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession});
-  ui?.updatePointDiagnostics?.({business:callbacks.context?.business,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, maintenanceTab:unifiedNavigation ? undefined : callbacks.context?.maintenanceTab, onMaintenanceTabChanged:callbacks.context?.onMaintenanceTabChanged, csrfToken:state.csrfToken, projectId:state.opsProjectId || state.engineering.selectedProjectId, canDiagnose:activeModules.has("pointDiagnostics"), canAudit:activeModules.has("identity"), visible: currentPath === "/diagnostics" && !!state.session,openPoint:state.diagnosticsOpenPoint,onReturn:()=>returnToAuxiliaryDevice(state.diagnosticsOpenPoint), onSessionExpired: expireSession});
+  ui?.updatePointDiagnostics?.({business:callbacks.context?.business,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, maintenanceTab:unifiedNavigation ? undefined : callbacks.context?.maintenanceTab, onMaintenanceTabChanged:callbacks.context?.onMaintenanceTabChanged, csrfToken:state.csrfToken, projectId:state.opsProjectId || state.engineering.selectedProjectId, canAudit:activeModules.has("identity"), visible: currentPath === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
   renderOpsViews();
   ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
@@ -2809,7 +2809,7 @@ function renderRoute() {
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
     userName:state.session?.user?.displayName||state.session?.user?.username||'',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,
     onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment"].includes(view)){state.opsView=view;renderRoute();}},
-    onOpenDiagnostics:workspaces().some(workspace=>workspace.entryPath==='/diagnostics')?reference=>{state.diagnosticsOpenPoint=reference?.pointId?{...reference,nonce:++state.opsOpenNonce}:null;state.opsReturnReference=state.diagnosticsOpenPoint;callbacks.context?.onMaintenanceTabChanged?.('point');void navigate('/diagnostics');}:undefined,
+    onOpenDiagnostics:activeModules.has('pointDiagnostics')?reference=>{if(!reference?.pointId)return;state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,diagnostics:true,history:false,nonce:++state.opsOpenNonce};state.opsView='realtime';renderRoute();}:undefined,
     onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? openAuxiliaryEngineering : undefined});
   if (currentPath !== "/ops" && state.ops.active) stopOpsMonitor();

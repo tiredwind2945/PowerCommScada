@@ -1,0 +1,22 @@
+.pc-point-detail-tabs {margin:16px 0;max-width:100%}
+.pc-data-detail-drawer .pc-point-detail-tabs .pc-tab {height:34px;min-height:34px;font-size:13px}
+.pc-data-detail-drawer .pc-diag-panel {margin:0;font-size:13px;--pc-field-size:34px}
+.pc-data-detail-drawer .pc-diag-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.pc-data-detail-drawer .pc-diag-toolbar h4 {margin:0;font-size:15px}
+.pc-data-detail-drawer .pc-diag-toolbar button {flex:none;width:34px;height:34px;min-height:34px;padding:0}
+.pc-data-detail-drawer .pc-diag-result {margin:0}
+.pc-data-detail-drawer .pc-diag-summary strong {display:none}
+.pc-data-detail-drawer .pc-diag-readings {grid-template-columns:minmax(0,1fr);gap:12px}
+.pc-data-detail-drawer .pc-diag-readings>div {display:grid;grid-template-columns:minmax(100px,.8fr) minmax(0,1fr);gap:8px}
+.pc-data-detail-drawer .pc-diag-readings dt {margin:0}
+.pc-data-detail-drawer .pc-diag-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+.pc-data-detail-drawer .pc-diag-card {padding:12px}
+.pc-data-detail-drawer .pc-diag-card dl {display:block;margin:0}
+.pc-data-detail-drawer .pc-diag-card dl>div {grid-template-columns:minmax(100px,.8fr) minmax(0,1fr);gap:8px}
+.pc-data-detail-drawer .pc-diag-panel details {margin-top:16px}
+.pc-data-detail-drawer .pc-diag-identity label {display:flex;flex:1;flex-direction:column;gap:6px;min-width:0}
+.pc-data-detail-drawer .pc-diag-identity input {width:100%;min-width:0}
+.pc-data-detail-drawer .pc-diag-panel :is(h3,dt,dd,summary,p) {font-size:13px}
+.pc-data-detail-drawer .pc-diag-panel .pc-diag-message[data-error=true] {color:#aa293d}
+.pc-data-detail-drawer .pc-diag-sources table {min-width:600px}
+@media(max-width:480px) {.pc-data-detail-drawer {padding:16px}.pc-data-detail-drawer .pc-diag-readings>div {grid-template-columns:minmax(0,1fr)}}

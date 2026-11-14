@@ -4,8 +4,6 @@
 .pc-maintenance h2 {font-size:18px;margin:0 0 8px}
 .pc-maintenance .pc-diag-panel label {margin:0!important;display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:400;color:#5e7088;min-width:0}
 .pc-maintenance input,.pc-maintenance select {box-sizing:border-box;width:100%;min-width:0}
-.pc-maintenance .pc-diag-form {display:flex;justify-content:space-between;align-items:start;background:transparent;border:0;padding:16px 0 0}
-.pc-diag-manual {flex:1;max-width:75%}.pc-diag-manual summary {cursor:pointer;color:#657a95;padding:10px 0}.pc-diag-manual-fields {padding:12px 12px 12px 0}
 .pc-maintenance .pc-diag-grid {gap:16px}.pc-maintenance .pc-diag-card {border-radius:9px;background:#fafcfe}
 .pc-maintenance .pc-diag-message {font-size:13px;color:#73839a}
 .pc-diag-sources table {width:100%;border-collapse:collapse;font-size:13px}
@@ -13,4 +11,4 @@
 .pc-diag-sources table th {background:#f8fafd;color:#64758c;font-weight:500;white-space:nowrap}.pc-diag-sources table td:first-child {white-space:nowrap;font-variant-numeric:tabular-nums}
 .pc-diag-sources table small {display:block;color:#7b8ba0;font-size:12px}.pc-diag-sources table summary {color:#4a74ac;cursor:pointer;font-size:12px}
 .pc-diag-sources table pre {max-width:450px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-@media(max-width:700px) {.pc-maintenance .pc-diag-panel,.pc-maintenance .pc-iam-audit-workspace {padding:16px}.pc-diag-manual {max-width:100%}.pc-maintenance .pc-diag-form {flex-wrap:wrap}}
+@media(max-width:700px) {.pc-maintenance .pc-diag-panel,.pc-maintenance .pc-iam-audit-workspace {padding:16px}}

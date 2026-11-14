@@ -1,0 +1,56 @@
+[
+  {
+    "business": "forward",
+    "documentWidth": 1400,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 1400
+  },
+  {
+    "business": "auxiliary",
+    "documentWidth": 1400,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 1400
+  },
+  {
+    "business": "central",
+    "documentWidth": 1400,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 1400
+  },
+  {
+    "business": "forward",
+    "documentWidth": 375,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 390
+  },
+  {
+    "business": "auxiliary",
+    "documentWidth": 375,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 390
+  },
+  {
+    "business": "central",
+    "documentWidth": 375,
+    "manualForm": false,
+    "manualInput": false,
+    "refreshHeight": 34,
+    "result": "诊断点00070本次观测已同步唯一启用来源遥信 · 单点",
+    "viewport": 390
+  }
+]

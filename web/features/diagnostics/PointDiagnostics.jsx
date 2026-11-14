@@ -1,9 +1,9 @@
-import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useLayoutEffect, useRef, useState} from 'react';
 import {createDiagnosticsClient} from './client.mjs';
 import {createDiagnosticQuery} from './query.mjs';
 import {availabilityLabels, sourceStatusLabels, availabilityTone, diagnosticErrorMessage, issueDescription, exactPointTime, qualityLabel} from './model.mjs';
 import './diagnostics.css';
-import {PointPicker} from './PointPicker.jsx';
+import {Icon} from '../screens/ScreenUI.jsx';
 import {DiagnosticIdentity} from './DiagnosticIdentity.jsx';
 import {channelDisplayName} from '../data/directory-labels.mjs';
 import {compactDiagnosticTime, diagnosticQueryTime, diagnosticVersionSummary, diagnosticQualityTone, kindLabel, formatBeijingPointTime} from './presentation.mjs';
@@ -54,27 +54,25 @@ export function DiagnosticReport({report, queriedAt}) {
 }
 
 export function PointDiagnostics({context}) {
-  const [projectId, setProjectId] = useState(context.projectId || ''), [pointId, setPointId] = useState('');
+  const {projectId, pointId, activeRevisionId} = context;
   const [state, setState] = useState({busy: false, result: null, error: null}), [queriedAt, setQueriedAt] = useState('');
-  const callbacks = useRef(context);callbacks.current = context;
-  const client = useMemo(() => createDiagnosticsClient(), []);
-  const query = useMemo(() => createDiagnosticQuery({read: (scope, signal) => client.point(scope, signal), onState: value => {
-    setState(value);if (value.result) setQueriedAt(new Date().toISOString());else setQueriedAt('');
-  }, onSessionExpired: () => callbacks.current.onSessionExpired?.()}), [client, context.epoch]);
-  useLayoutEffect(() => {query.clear();return () => query.cancel();}, [query, context.visible]);
-  useLayoutEffect(() => () => query.dispose(), [query]);
-  useLayoutEffect(()=>{const reference=context.openPoint;if(!context.visible||!reference)return;query.clear();setProjectId(reference.projectId);setPointId(reference.pointId);if(!context.preview)void query.run({projectId:reference.projectId,pointId:reference.pointId});},[query,context.visible,context.openPoint?.nonce]);
-  function change(setValue, value) {query.clear();setValue(value);}
+  const callbacks = useRef(context), query = useRef(null);
+  callbacks.current = context;
+  useLayoutEffect(() => {
+    setState({busy: false, result: null, error: null});setQueriedAt('');
+    if (!context.visible || context.preview || !projectId || !pointId || !activeRevisionId) return;
+    const client = createDiagnosticsClient();
+    const current = createDiagnosticQuery({read: (scope, signal) => client.point({...scope, expectedRevisionId: activeRevisionId}, signal), onState: value => {
+      setState(value);setQueriedAt(value.result ? new Date().toISOString() : '');
+    }, onSessionExpired: () => callbacks.current.onSessionExpired?.()});
+    query.current = current;
+    void current.run({projectId, pointId});
+    return () => {current.dispose();if (query.current === current) query.current = null;};
+  }, [projectId, pointId, activeRevisionId, context.epoch, context.visible, context.preview]);
   if (!context.visible) return null;
-  return <section className="pc-diag-panel" aria-label="单点来源与版本诊断">
-    {context.openPoint&&<p className="pc-diag-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button className="pc-control" type="button" onClick={()=>context.onReturn?.()}>返回设备详情</button></p>}
-    <PointPicker key={`${projectId}:${context.epoch}`} projectId={projectId} revisionId={context.activeRevisionId} pointId={pointId} pointName={state.result?.published.name} onPoint={value=>change(setPointId,value)} onSessionExpired={context.onSessionExpired}/>
-    <form className="pc-diag-form" onSubmit={event => {event.preventDefault();if (context.visible && !context.preview) void query.run({projectId: projectId.trim(), pointId: pointId.trim()});}}>
-      <details className="pc-diag-manual"><summary>高级：按 ID 查询</summary><div className="pc-diag-manual-fields">
-      <label><span>逻辑点 ID</span><input className="pc-control" aria-label="诊断逻辑点 ID" autoComplete="off" maxLength={64} value={pointId} placeholder="稳定逻辑点 ID" onChange={event => change(setPointId, event.target.value)}/></label>
-      </div></details><button className="pc-control pc-control--primary" type="submit" disabled={state.busy || !!context.preview || !projectId.trim() || !pointId.trim()}>查询 / 重新核对</button>
-    </form>
-    {(context.preview || state.error || state.busy) && <p className="pc-diag-message" role="status" aria-live="polite" data-error={!!state.error}>{context.preview ? '页面预览：查询已禁用。' : state.error ? diagnosticErrorMessage(state.error) : '正在核对此点的已发布来源和观测…'}</p>}
+  return <section className="pc-diag-panel" aria-label="当前点位诊断">
+    <div className="pc-diag-toolbar"><h4>来源与同步检查</h4><button className="pc-control pc-control--compact" type="button" aria-label="重新诊断" title="重新诊断" disabled={state.busy || !!context.preview || !projectId || !pointId || !activeRevisionId} onClick={() => void query.current?.run({projectId, pointId})}><Icon name="refresh" size={18}/></button></div>
+    {(context.preview || state.error || state.busy) && <p className="pc-diag-message" role="status" aria-live="polite" data-error={!!state.error}>{context.preview ? '页面预览：查询已禁用。' : state.error ? diagnosticErrorMessage(state.error) : '正在检查当前点位…'}</p>}
     {state.result && <DiagnosticReport report={state.result} queriedAt={queriedAt}/>}
   </section>;
 }

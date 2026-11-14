@@ -252,10 +252,15 @@
   min-height: 0;
   width: 100%;
   margin: 0;
-  padding: 24px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
+  padding: var(--eg-main-padding,24px);
+  overflow-y: var(--eg-main-overflow,auto);
+  overflow-x: var(--eg-main-overflow,hidden);
+  scrollbar-gutter: var(--eg-main-gutter,stable);
+}
+.eg-config-main[data-identity-view="true"] {
+  --eg-main-padding: 0px;
+  --eg-main-overflow: visible;
+  --eg-main-gutter: auto;
 }
 .scada-workspace #engineering-panel .eg-nav-item[aria-current="page"] { background: #eaf2ff; color: #1768e8; font-weight: 600; }
 .scada-workspace #engineering-back-button { border: 0; border-radius: 0; background: transparent; text-align: left; cursor: pointer; }
@@ -395,7 +400,7 @@
   .scada-workspace #engineering-panel .eg-draft-popover { right: auto; left: 0; }
 }
 @media (max-width: 600px) {
-  .scada-workspace #engineering-panel .eg-config-main { flex: 1 1 auto; padding: 16px; scrollbar-gutter: auto; }
+  .scada-workspace #engineering-panel .eg-config-main { flex: 1 1 auto; padding: var(--eg-main-padding,16px); scrollbar-gutter: auto; }
   .scada-workspace #engineering-panel .eg-draft-popover { position: fixed; top: 132px; right: 16px; left: 16px; width: auto; max-height: calc(100dvh - 192px); padding: 16px; }
   .scada-workspace #engineering-panel .publication-create-form { grid-template-columns: minmax(0, 1fr); }
   .scada-workspace #engineering-panel :is(.pc-channel-fields, .pc-point-fields, .pc-binding-fields):not(.eg-form-grid) { grid-template-columns: minmax(0, 1fr); }
