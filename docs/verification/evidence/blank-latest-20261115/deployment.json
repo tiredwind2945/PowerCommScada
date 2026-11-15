@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "deployment": {
+    "root": "/home/epacs/powercommscada-blank-review-20261115",
+    "oldRoot": "/home/epacs/powercommscada-novice-review-20261114",
+    "packageId": "0.1.0-50bad1d4b9e4-20261115T025007Z",
+    "packageSha256": "58ed9431eca73c9611372179a85a48df30af002aae84458300248d128dddacdf",
+    "scenario": "unconfigured",
+    "releaseEligible": false,
+    "freshIdentityAndNodeKeys": true,
+    "noOldBusinessDataCopied": true,
+    "durableAuditPrepared": true,
+    "oldServiceUnchanged": false,
+    "oldDirectoryDeleted": true,
+    "databaseServerIdentityVerified": true,
+    "oldDatabaseRecreated": true,
+    "migrations": 57,
+    "noOldBusinessBackup": true,
+    "health": "ok",
+    "healthChecks": 40,
+    "processes": {
+      "Forward": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "pending-first-activation"
+      },
+      "Scada": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      }
+    }
+  },
+  "afterServiceRestart": {
+    "packageId": "0.1.0-50bad1d4b9e4-20261115T025007Z",
+    "root": "/home/epacs/powercommscada-blank-review-20261115",
+    "health": "ok",
+    "healthChecks": 40,
+    "business": {
+      "business": null,
+      "schemaVersion": "1",
+      "state": "unconfigured",
+      "version": "0",
+      "writable": true
+    },
+    "adminLogin": true,
+    "adminExistingFullScopeAuthorizationVerified": true,
+    "passwordChangeRequired": false,
+    "temporarySessionRevoked": true,
+    "activeSessions": 0,
+    "onlyInitialAdminAccount": true,
+    "project": {
+      "id": "default-project",
+      "status": "pending_activation",
+      "activeRevisionId": null
+    },
+    "emptyBusinessTableCounts": {
+      "project_revisions": 0,
+      "logical_points": 0,
+      "project_publication_tasks": 0,
+      "project_publication_batches": 0,
+      "project_channels": 0,
+      "project_engineering_setups": 0,
+      "project_forwarding_configs": 0
+    },
+    "processes": {
+      "Forward": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "pending-first-activation"
+      },
+      "Scada": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      }
+    },
+    "durableAuditEnabled": true,
+    "oldDirectoryDeleted": true,
+    "engineeringPublished": false,
+    "noExtraFirstBusinessGrantFile": true
+  },
+  "browser": {
+    "noBusinessSelected": true,
+    "noLoginOrMutationFromBrowser": true,
+    "results": [
+      {
+        "name": "desktop",
+        "width": 1920,
+        "height": 1080,
+        "threeOptionsUnselected": true,
+        "loginRequiresChoice": true,
+        "noPageOverflow": true,
+        "noBrowserErrors": true
+      },
+      {
+        "name": "narrow",
+        "width": 390,
+        "height": 844,
+        "threeOptionsUnselected": true,
+        "loginRequiresChoice": true,
+        "noPageOverflow": true,
+        "noBrowserErrors": true
+      }
+    ]
+  }
+}
