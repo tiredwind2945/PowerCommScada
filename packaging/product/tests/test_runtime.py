@@ -29,10 +29,21 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(runtime.validate_scada_health(valid,'0.1.0',False))
         self.assertFalse(runtime.validate_scada_health(valid,'0.1.0',True))
         self.assertFalse(runtime.validate_scada_health(valid,'0.2.0',False))
-        for change in ({'status':'degraded'},{'service':'another-service'},
+        for change in ({'status':'failed'},{'service':'another-service'},
                        {'checks':[{'name':'transport','status':'ok'}]},
                        {'checks':[{'name':'module-lifecycle','status':'failed'},{'name':'transport','status':'ok'}]}):
             self.assertFalse(runtime.validate_scada_health({**valid,**change},'0.1.0',False))
+
+    def test_retained_business_incident_does_not_block_process_readiness(self):
+        checks=[{'name':name,'status':'ok'} for name in ('module-lifecycle','transport','forward-ingress')]
+        checks.append({'name':'calculation-history','status':'degraded','detail':'CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED'})
+        report={'service':'powercommscada-server','version':'0.1.0','status':'degraded','checks':checks}
+        self.assertTrue(runtime.validate_scada_health(report,'0.1.0',True))
+        for critical in ('module-lifecycle','transport','forward-ingress'):
+            broken=json.loads(json.dumps(report))
+            next(item for item in broken['checks'] if item['name']==critical)['status']='degraded'
+            self.assertFalse(runtime.validate_scada_health(broken,'0.1.0',True))
+        self.assertEqual(report['checks'][-1]['detail'],'CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED')
 
     def test_secret_assignments_are_not_shell_commands_and_require_private_modes(self):
         secret=self.directory/'secrets.env'
@@ -63,6 +74,28 @@ class RuntimeTests(unittest.TestCase):
         finally:
             report=runtime.stop(record)
         self.assertFalse(report['components']['Scada']['processRunning'])
+
+    def test_real_combined_start_keeps_degraded_business_health_visible(self):
+        record,release=install_fixture(self.directory,'forward','combined')
+        scada=Path(record['configRefs']['scada']);config=json.loads(scada.read_text())
+        config['http']['port']=unused_port();config['identity']['enabled']=False
+        for key in ('caCertificatePath','serverCertificatePath','serverPrivateKeyPath'):
+            path=self.directory/(key+'.pem');path.write_text('fixture credential');path.chmod(0o600);config['forwardIngress'][key]=str(path)
+        scada.write_text(json.dumps(config))
+        forward=json.loads(Path(record['configRefs']['forward']).read_text())
+        for key in ('caFile','certificateFile','privateKeyFile'):
+            path=Path(forward['scada'][key]);path.write_text('fixture credential');path.chmod(0o600)
+        report={'service':'powercommscada-server','version':record['productVersion'],'status':'degraded',
+                'checks':[{'name':name,'status':'ok'} for name in ('module-lifecycle','transport','forward-ingress')]+
+                         [{'name':'calculation-history','status':'degraded','detail':'CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED'}]}
+        try:
+            with patch.object(runtime,'http_json',return_value=report):
+                result=runtime.start(record,release,timeout=5)
+                self.assertTrue(result['components']['Scada']['processReady'])
+                self.assertTrue(result['components']['Forward']['processReady'])
+                self.assertEqual(result['components']['Scada']['businessState'],'not-assessed')
+                self.assertEqual(report['status'],'degraded')
+        finally:runtime.stop(record)
 
     def test_forward_combined_uses_managed_command_without_local_web(self):
         record,release=install_fixture(self.directory,'forward','combined')

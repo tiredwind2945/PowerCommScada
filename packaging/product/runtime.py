@@ -307,8 +307,13 @@ def health_url(config: dict, component: str) -> str:
 
 
 def validate_scada_health(report: dict, version: str, ingress_enabled: bool) -> bool:
+    """Process readiness; business degradation stays in the public health report.
+
+    A retained incident must not prevent starting the managed Forward peer or
+    the diagnostic UI. Required lifecycle/listener checks still fail closed.
+    """
     if (not isinstance(report, dict) or report.get("service") != "powercommscada-server"
-            or report.get("version") != version or report.get("status") != "ok"):
+            or report.get("version") != version or report.get("status") not in {"ok", "degraded"}):
         return False
     checks = report.get("checks")
     if not isinstance(checks, list) or any(not isinstance(item, dict) for item in checks):

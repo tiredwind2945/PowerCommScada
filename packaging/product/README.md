@@ -114,3 +114,6 @@ python3 tests/tools/template-cross-project/run.py --package /absolute/path/to/pa
 ```
 
 全实例备份捕获可单独使用`run_package_snapshot_mysql.py --capture-only`，该入口验证当前schema45、55参与器、SELECT-only捕获及独立认证，不运行或授予全实例恢复/激活。现有完整恢复事务的独立版本门禁仍保持；安装和包认证成功均不能替代恢复资格。具体范围与实际结果见[辅控安装包联合验收记录](../../docs/verification/辅控开发安装包联合验收-2026-10-24.md)。
+
+
+2026-11-15：平台进程就绪按同版本服务身份及 `module-lifecycle`、`transport`、启用时的 `forward-ingress` 必需检查确认。业务健康仍可为 degraded：保留的事故、离线来源或待恢复业务不能阻止纳管 Forward 和诊断页面启动；必需检查缺失/异常或整体 failed 仍拒绝就绪。`processReady` 不代表全部业务健康，原健康报告和 `businessState=not-assessed` 保持，不重置未封口历史或自动关闭根因。
