@@ -680,6 +680,7 @@ class TestAuthenticationHttpApi : public QObject
 
 private slots:
     void businessSelectionIsAuthorizedDurableAndOneTime();
+    void builtinAdministratorInitializesWithoutBootstrapFile();
     void webHostContextUsesCurrentScopedWorkspaces();
     void webBuildManifestRestrictsExactRoutesAndVerifiedAssets();
     void rejectsUntrustedOriginAndMalformedLogin();
@@ -700,6 +701,35 @@ private slots:
     void historyTrendsAuthorizeEntirePointSetBeforeReading();
     void realtimeWebSocketChecksOriginAndRevokesSubscription();
 };
+
+void TestAuthenticationHttpApi::builtinAdministratorInitializesWithoutBootstrapFile()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("Unix-only deployment storage");
+#else
+    QTemporaryDir dir("/tmp/admin-business-http-XXXXXX"); QVERIFY(dir.isValid());
+    auto file=[&](const QString &name,const QByteArray &data){QFile f(dir.path()+"/"+name);return f.open(QIODevice::WriteOnly|QIODevice::Truncate)&&f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)&&f.write(data)==data.size();};
+    QVERIFY(file("state.lock",{}));
+    QVERIFY(file("state.json",R"({"schemaVersion":1,"instanceId":"instance-1","business":"","version":"0","operations":[]})"));
+    auto backend=state(); backend->user.userId="builtin-admin"; backend->loggedIn=true;
+    identity::RoleBinding binding; binding.subjectId="builtin-admin"; binding.roleId="builtin-administrator";
+    binding.projectId="default-project"; binding.scopeId="default-project"; binding.permissions={"deployment.manage"};
+    backend->authorization.bindings={binding};
+    const auto issued=identity::SessionTokenService{}.issue(backend->user,QDateTime::currentDateTimeUtc()); QVERIFY(issued); backend->issued=*issued;
+    identity::BoundedAuthenticationWorker worker([backend](QString*){return std::make_unique<FakeIdentityBackend>(backend);}); QVERIFY(worker.start());
+    app::BusinessSelectionHttpApi api(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",std::make_shared<std::mutex>());
+    auto post=request("POST","/api/v1/web/business"); post.headers["content-type"]="application/json";
+    post.body=R"({"schemaVersion":"1","business":"forward","expectedVersion":"0","operationId":"admin-op"})";
+    post.headers["cookie"]=QString::fromLatin1(app::AuthenticationHttpApi::sessionCookieName())+"="+issued->rawToken;
+    QCOMPARE(waitFor(api.initialize(post)).status,403);
+    post.headers["x-csrf-token"]=QString::fromLatin1(app::session_http::csrfToken(issued->rawToken.toLatin1()));
+    QCOMPARE(waitFor(api.initialize(post)).status,200);
+    QVERIFY(!QFile::exists(dir.path()+"/grants.json"));
+    auto other=post; other.body.replace("forward","central"); QCOMPARE(waitFor(api.initialize(other)).status,409);
+    backend->authorization.bindings.clear(); QCOMPARE(waitFor(api.initialize(post)).status,403);
+    api.stop(); QVERIFY(worker.stop());
+#endif
+}
 
 void TestAuthenticationHttpApi::businessSelectionIsAuthorizedDurableAndOneTime()
 {

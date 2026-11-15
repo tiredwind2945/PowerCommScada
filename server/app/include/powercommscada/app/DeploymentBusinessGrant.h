@@ -8,6 +8,7 @@
 
 namespace powercommscada::app {
 
+/// Accepts the live built-in administrator IAM binding, or a protected explicit grant.
 /// Internal policy primitive only: callers must obtain bytes from a protected
 /// deployment-owned path and the session from the identity owner thread. A
 /// positive result is not a reusable permit: verify again before committing,

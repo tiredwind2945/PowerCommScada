@@ -35,6 +35,7 @@ class TestDeploymentBusinessGrant : public QObject {
     Q_OBJECT
 private slots:
     void requiresCurrentSessionAndExactInstanceGrant();
+    void builtInAdministratorUsesLiveIamPermission();
     void rejectsMalformedOrAmbiguousConfiguration();
 };
 
@@ -70,6 +71,34 @@ void TestDeploymentBusinessGrant::rejectsMalformedOrAmbiguousConfiguration() {
     auto noncanonical = grant(); noncanonical["authzVersion"] = "07";
     QVERIFY(!app::authorizeDeploymentBusinessGrant(encode({noncanonical}), u"instance-1", current, now));
     QVERIFY(!app::authorizeDeploymentBusinessGrant("{", u"instance-1", current, now));
+}
+
+void TestDeploymentBusinessGrant::builtInAdministratorUsesLiveIamPermission() {
+    auto current = session();
+    current.success->user.userId = "builtin-admin";
+    current.success->session.userId = "builtin-admin";
+    identity::RoleBinding binding;
+    binding.subjectId = "builtin-admin"; binding.roleId = "builtin-administrator";
+    binding.projectId = "default-project"; binding.scopeId = "default-project";
+    binding.permissions.insert("deployment.manage");
+    current.success->authorization.bindings = {binding};
+    const auto authorized = current;
+    QVERIFY(app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current.success->authorization.bindings[0].enabled = false;
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = authorized; current.success->authorization.bindings[0].permissions.clear();
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = authorized; current.success->authorization.bindings[0].validUntil = now;
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = authorized; current.success->authorization.bindings[0].scopeType = identity::ScopeType::Station;
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = authorized; current.success->session.revokedAtUtc = now;
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = authorized; current.evaluatedAtUtc = now.addSecs(-3);
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
+    current = session(); current.success->user.username = "admin";
+    current.success->authorization.bindings = {binding};
+    QVERIFY(!app::authorizeDeploymentBusinessGrant({}, u"instance-1", current, now));
 }
 
 QTEST_MAIN(TestDeploymentBusinessGrant)

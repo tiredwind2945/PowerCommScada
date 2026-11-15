@@ -30,7 +30,7 @@ std::optional<QString> authorizeDeploymentBusinessGrant(
     QByteArrayView bytes, QStringView expectedInstanceId,
     const identity::CurrentSessionResult &current, const QDateTime &now)
 {
-    if (!identifier(expectedInstanceId) || bytes.isEmpty() || bytes.size() > 256 * 1024
+    if (!identifier(expectedInstanceId)
         || !now.isValid() || now.timeSpec() != Qt::UTC || !current.succeeded()
         || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec() != Qt::UTC
         || current.evaluatedAtUtc.msecsTo(now) < 0 || current.evaluatedAtUtc.msecsTo(now) > 2000)
@@ -39,6 +39,21 @@ std::optional<QString> authorizeDeploymentBusinessGrant(
     if (!session.user.enabled || session.authorization.authzVersion != session.user.authzVersion
         || identity::SessionTokenService{}.evaluate(session.session, session.user, now) != identity::SessionState::Active)
         return std::nullopt;
+    // The built-in administrator already owns deployment.manage through IAM.
+    // Reuse that live binding rather than requiring a second expiring bootstrap grant.
+    // Never authorize by the editable login name alone.
+    if (session.user.userId == u"builtin-admin") {
+        for (const auto &binding : session.authorization.bindings) {
+            if (binding.roleId != u"builtin-administrator"
+                || binding.projectId != u"default-project"
+                || binding.scopeType != identity::ScopeType::Project
+                || binding.scopeId != u"default-project") continue;
+            if (identity::AuthorizationEvaluator{}.allowsInAnyScope(session.user.userId,
+                    {binding}, u"deployment.manage", now))
+                return QStringLiteral("iam-builtin-administrator");
+        }
+    }
+    if (bytes.isEmpty() || bytes.size() > 256 * 1024) return std::nullopt;
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(bytes.toByteArray(), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) return std::nullopt;
