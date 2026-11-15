@@ -1,4 +1,5 @@
 #include <powercomm/forwardwire/ChannelState.h>
+#include <powercomm/forwardwire/ProtocolEvents.h>
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <powercomm/forwardwire/DerivedPoint.h>
 #include <powercomm/forwardwire/RuntimeBundleTransfer.h>
@@ -376,6 +377,7 @@ private slots:
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls_data();
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls();
     void invalidatedV2BacklogDoesNotBreakFreshTlsPointStream();
+    void managedProtocolEventsPersistOfflineAndAcknowledgeExactBatch();
     void managedChannelStateObservesRealIec104AndHonorsNegotiation_data();
     void managedChannelStateObservesRealIec104AndHonorsNegotiation();
     void activationTimeoutDoesNotClaimApplied();
@@ -3034,6 +3036,32 @@ void RuntimeTests::observationMonoKeepsProducerAliveDuringRealChannelDisconnect(
     QVERIFY(service.runtime().pointStore()->update(unsupported,provenance));QTRY_VERIFY(!service.observationMonoAvailable());QVERIFY(!service.canRecoveryAnchor());QVERIFY(service.runtime().stop());
 }
 
+
+void RuntimeTests::managedProtocolEventsPersistOfflineAndAcknowledgeExactBatch(){
+    namespace P=PowerComm::ForwardWire::ProtocolEvents;
+    if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
+    QTemporaryDir directory;QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
+    QTcpServer probe;QVERIFY(probe.listen(QHostAddress::LocalHost,0));const auto port=probe.serverPort();probe.close();
+    PowerComm::Iec104::Iec104Server device;device.setPointValue(200,1,false,0);device.start("127.0.0.1",port);QTRY_VERIFY_WITH_TIMEOUT(device.isRunning(),3000);
+    auto model=project();auto &config=std::get<Iec104ClientConfig>(model.channels[0].config);config.port=port;config.automaticGeneralInterrogation=true;config.autoReconnect=false;
+    auto binding=streamBinding(1);binding.channelId={"input"};binding.address=Iec104Address{200,1};PointDefinition point;point.id=binding.pointId;point.name="protocol-source";point.kind=PointKind::Status;point.valueType=ValueType::Boolean;model.points={point};model.bindings={binding};
+    const auto encoded=ProjectModelJsonCodec::encode(model);QVERIFY(encoded);Scada::PrepareConfig prepared;QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()),&prepared));const auto path=directory.filePath("applied.json");QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    PowerCommForwarder::DurableProtocolQueue queue;QSignalSpy ready(&queue,&PowerCommForwarder::DurableProtocolQueue::ready);queue.open(directory.filePath("protocol.db"));QTRY_COMPARE(ready.size(),1);QVERIFY(ready[0][0].toBool());
+    Scada::ManagedConfigService service(5000,path);service.setProtocolQueue(&queue);QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);QVERIFY(service.restore(u"node-1"));QTRY_COMPARE_WITH_TIMEOUT(restored.size(),1,5000);QTRY_COMPARE_WITH_TIMEOUT(service.runtime().channelManager()->state({"input"}),ChannelState::Running,5000);
+    device.stop();QTRY_COMPARE_WITH_TIMEOUT(service.runtime().channelManager()->state({"input"}),ChannelState::Disconnected,3000);QTRY_VERIFY(queue.status()["count"].toString().toInt()>=5);
+    QSslServer server;server.setSslConfiguration(testTlsConfiguration(directory.path(),"localhost","client"));QVERIFY(server.listen(QHostAddress::LocalHost,0));QPointer<QSslSocket> socket;connect(&server,&QTcpServer::pendingConnectionAvailable,&server,[&]{socket=qobject_cast<QSslSocket*>(server.nextPendingConnection());});
+    Scada::ManagedScadaTlsClient client;auto h=handshakeHello();h.appliedConfigRevision="revision-4";h.maxBatchBytes=65536;h.capabilities={"capabilityNegotiationV1",P::Capability};
+    QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",testTlsConfiguration(directory.path(),"client","localhost"),h,&service));QTRY_VERIFY_WITH_TIMEOUT(socket,5000);QByteArray buffer;QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
+    auto welcome=QJsonDocument::fromJson(encodedWelcome()).object();welcome["maxBatchBytes"]=65536;welcome["projects"]=QJsonArray{QJsonObject{{"projectId","project-a"},{"expectedConfigRevision","revision-4"}}};welcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1",P::Capability};socket->write(tlsFrame(P::bytes(welcome)));QTRY_VERIFY_WITH_TIMEOUT(client.isReady(),2000);
+    auto first=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QVERIFY(P::batch(first));bool initialized=false,disconnected=false;
+    for(const auto &v:first["events"].toArray()){const auto e=v.toObject();initialized|=e["kind"]==QJsonValue("initialization");disconnected|=e["phase"]==QJsonValue("disconnected");}
+    QVERIFY(initialized);QVERIFY(disconnected);const auto before=queue.status()["count"].toString().toInt();
+    auto retry=P::acknowledgement(first);retry["status"]="retry";socket->write(tlsFrame(P::bytes(retry)));
+    const auto second=QJsonDocument::fromJson(takeTlsFrame(socket,&buffer)).object();QCOMPARE(second["events"],first["events"]);QVERIFY(queue.status()["count"].toString().toInt()>=before);
+    socket->write(tlsFrame(P::bytes(P::acknowledgement(second))));QTRY_VERIFY(queue.status()["count"].toString().toInt()<before);
+    client.disconnectFromScada();QVERIFY(service.runtime().stop());device.stop();
+}
+
 void RuntimeTests::managedChannelStateObservesRealIec104AndHonorsNegotiation_data(){
     QTest::addColumn<bool>("negotiated");QTest::addColumn<bool>("diagnostics");
     QTest::newRow("real-iec104-ready-disconnect-stop-restart")<<true<<false;
@@ -3112,7 +3140,8 @@ void RuntimeTests::managedTlsRecoverySessionOnlyAnswersStateQueries()
     QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(),&prepared));
     const QString path=directory.filePath("applied.json");
     QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
-    Scada::ManagedConfigService service(1000,path);
+    PowerCommForwarder::DurableProtocolQueue protocolQueue;QSignalSpy protocolReady(&protocolQueue,&PowerCommForwarder::DurableProtocolQueue::ready);protocolQueue.open(directory.filePath("protocol.db"));QTRY_COMPARE(protocolReady.size(),1);QVERIFY(protocolReady[0][0].toBool());
+    Scada::ManagedConfigService service(1000,path);service.setProtocolQueue(&protocolQueue);
     QVERIFY(service.restore(u"node-1",std::make_shared<SimulatedFactory>()));
     QTRY_COMPARE_WITH_TIMEOUT(service.actualRevision(),QStringLiteral("revision-4"),2000);
     QSslServer server;
@@ -3123,16 +3152,17 @@ void RuntimeTests::managedTlsRecoverySessionOnlyAnswersStateQueries()
         socket=qobject_cast<QSslSocket *>(server.nextPendingConnection());
     });
     Scada::ManagedScadaTlsClient client;
-    auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";hello.capabilities.insert("configStateQuery");
+    auto hello=handshakeHello();hello.appliedConfigRevision="revision-4";hello.capabilities.unite({"configStateQuery","capabilityNegotiationV1","protocolEventsV1"});
     QSignalSpy admitted(&client,&Scada::ManagedScadaTlsClient::admitted);
     QSignalSpy disconnected(&client,&Scada::ManagedScadaTlsClient::disconnected);
     QVERIFY(client.connectToScada("127.0.0.1",server.serverPort(),"localhost",
         testTlsConfiguration(directory.path(),"client","localhost"),hello,&service));
     QTRY_VERIFY_WITH_TIMEOUT(socket,5000);
     QByteArray buffer;QVERIFY(!takeTlsFrame(socket,&buffer).isEmpty());
-    socket->write(tlsFrame(encodedWelcome())); // SCADA has no committed baseline, runtime already has revision-4.
+    auto recoveryWelcome=QJsonDocument::fromJson(encodedWelcome()).object();recoveryWelcome["negotiatedCapabilities"]=QJsonArray{"capabilityNegotiationV1","protocolEventsV1"};
+    socket->write(tlsFrame(QJsonDocument(recoveryWelcome).toJson(QJsonDocument::Compact))); // No committed baseline: protocol diagnostics also stay queued.
     QTRY_COMPARE_WITH_TIMEOUT(admitted.size(),1,2000);
-    QTest::qWait(60);
+    QTest::qWait(600);
     buffer+=socket->readAll();QVERIFY(buffer.isEmpty()); // No data snapshot is allowed in recovery mode.
     const QJsonObject query{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","QueryConfigState"},
         {"requestId","query-1"},{"projectId","project-a"},{"nodeId","node-1"},

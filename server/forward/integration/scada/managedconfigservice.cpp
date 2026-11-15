@@ -203,7 +203,16 @@ bool ManagedConfigService::runtimeReadyForActivation()
     return true;
 }
 
-ManagedConfigService::~ManagedConfigService(){m_bundleIo.waitForDone();m_pointSource.detach();(void)flushObservations();}
+ManagedConfigService::~ManagedConfigService(){
+    m_activationDeadline.stop();m_observationTimer.stop();m_observationFlushTimer.stop();
+    m_activating=false;m_restoring=false;
+    m_bundleIo.waitForDone();m_pointSource.detach();m_eventCollector.detach();
+    // Stop while every state/capture member still exists. ProjectRuntime's
+    // destructor can otherwise emit back into a partially destroyed owner.
+    QObject::disconnect(&m_host.runtime(),nullptr,this,nullptr);
+    QObject::disconnect(m_host.runtime().channelManager(),nullptr,this,nullptr);
+    (void)m_host.stop();(void)flushObservations();
+}
 bool ManagedConfigService::flushObservations(){
     m_observationFlushTimer.stop();
     if(m_pendingObservations.isEmpty())return true;
@@ -327,6 +336,7 @@ bool ManagedConfigService::canRecoveryAnchor() const
 bool ManagedConfigService::attachCapture(const QString &projectId,
     const QString &nodeId, const QString &revision)
 {
+    m_protocolEvents.setContext(projectId,nodeId,revision);
     invalidateCapture();
     m_captureId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if(m_observationQueue){
@@ -460,7 +470,7 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
             || capability == QStringLiteral("pointSnapshotCompactV2")
-            || capability == QStringLiteral("derivedPointInputV1") || capability == QStringLiteral("networkDiagnosticsV1")
+            || capability == QStringLiteral("derivedPointInputV1") || capability == QStringLiteral("networkDiagnosticsV1") || capability == QStringLiteral("protocolEventsV1")
             || capability == QStringLiteral("ev8000PointOutputV1")
             || capability == QStringLiteral("controlProtocolV1") || capability == QStringLiteral("controlProtocolFeedbackV1")
             || capability == QStringLiteral("controlProtocolSceneV1") || capability == QStringLiteral("controlAutomaticProtocolV1")

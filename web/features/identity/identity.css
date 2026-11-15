@@ -131,3 +131,8 @@
 .pc-audit-chart-legend { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:12px; }
 .pc-audit-chart-legend > span:first-child { color:#2878b8; }.pc-audit-chart-legend > span:nth-child(2) { color:#91651f; }
 @container (max-width:600px) { .pc-audit-performance-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.pc-iam-protocol-incident { margin-block:12px; font-size:13px; }
+.pc-iam-protocol-incident ol { margin:8px 0; padding-inline-start:24px; max-height:18rem; overflow:auto; }
+.pc-iam-protocol-incident li { padding-block:4px; overflow-wrap:anywhere; }
+.pc-iam-protocol-incident small { display:block; color:var(--pc-muted,#60718a); }

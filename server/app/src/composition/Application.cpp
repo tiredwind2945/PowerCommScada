@@ -8,6 +8,7 @@
 #include "powercommscada/app/CalculatedPointWebSocketApi.h"
 #include "powercommscada/app/ForwardConnectionJournal.h"
 #include "powercommscada/app/ForwardNetworkJournal.h"
+#include "powercommscada/app/ProtocolEventAudit.h"
 #include "powercommscada/app/AuditJournal.h"
 #include "powercommscada/app/AuditArchiveHttpApi.h"
 #include "powercommscada/persistence/mysql/MySqlAuditRepository.h"
@@ -466,12 +467,18 @@ bool Application::start(QString *error)
             [this](const QString &project,const QString &revision,bool ready){if(m_scopeRuntime&&ready)m_scopeRuntime->reload(project,true,revision);});
         if (m_config.identity.enabled && !m_connectionJournal)
             m_connectionJournal=createForwardConnectionJournal(m_config.identity,m_secrets,m_config.auditJournal);
+        m_health.addCheck("protocol-events",[this]{
+            if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("协议事件入口未运行")};
+            const auto s=m_forwardIngress->protocolEventStats();
+            return HealthCheckResult{s["failed"].toString()=="0"&&s["capacityRejected"].toString()=="0"?QStringLiteral("ok"):QStringLiteral("degraded"),QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
+        });
         if(m_config.identity.enabled&&!m_networkJournal){
             m_networkJournal=createForwardNetworkJournal(m_config.identity,m_secrets,m_config.auditJournal);
             m_networkObservations=std::make_unique<ForwardNetworkObservations>([this](identity::audit::AuditEvent e){return m_networkJournal&&m_networkJournal->append(std::move(e));},std::function<qint64()>{},m_networkJournal->generation());
             QObject::disconnect(&m_networkTimer,nullptr,this,nullptr);m_networkTimer.setInterval(1000);
             connect(&m_networkTimer,&QTimer::timeout,this,[this]{if(m_networkObservations)m_networkObservations->expire();});m_networkTimer.start();
         }
+        if(m_config.identity.enabled)m_forwardIngress->setProtocolEventPersister(createProtocolEventPersister(createMySqlReliableAuditSinkFactory(m_config.identity,m_secrets)));
         m_forwardIngress->setNetworkObserver([this](const QJsonObject &batch,quint32 roundTrip){if(m_networkObservations)m_networkObservations->observe(batch,roundTrip);},
             [this](const QString &node,quint64 epoch){if(m_networkObservations)m_networkObservations->invalidate(node,epoch,u"configuration_changed");});
         m_forwardIngress->setChannelObserver([this](const QString &project,const QString &revision,const QString &node){

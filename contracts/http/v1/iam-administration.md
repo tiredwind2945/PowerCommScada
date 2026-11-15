@@ -48,7 +48,7 @@ role 兼容新增 `delegablePermissions` 数组（省略即空）；这是可授
 
 审计响应兼容新增 moduleId、stableId、context（requestId/sessionId/sourceId/reasonCode/taskId/commandId/configRevision/authzVersion）、payloadSha256。时标和上下文由服务端生成；sessionId是稳定会话UUID，绝非会话令牌。新增业务subjectType为membership/equipment/alarm/publication_task/package_job/point/node/channel/audit；package_job关联任务、操作、状态和报告摘要，不记录密钥或文件路径。新记录摘要用于归档完整性校验，旧记录空摘要明确标为未验证，不能声称数据库管理员不可篡改。默认新口令策略至少15个Unicode字符，部署可提高最低长度，允许长口令与空格，不强制字符种类组合。
 
-审计可按 moduleId/requestId/taskId/commandId/reasonCode 精确关联筛选；relatedUserId 匹配操作者、human_user直接对象及已持久记录的subjectId/targetUserId关联，保持相同高水位。不能用今天的角色绑定反推出过去每次角色修改的受影响用户；页面须明确关联范围。
+审计可按 moduleId/requestId/taskId/commandId/reasonCode/sourceId/configRevision 精确关联筛选；relatedUserId 匹配操作者、human_user直接对象及已持久记录的subjectId/targetUserId关联，保持相同高水位。不能用今天的角色绑定反推出过去每次角色修改的受影响用户；页面须明确关联范围。
 
 ## 4.6 可信范围兼容增量
 
@@ -69,3 +69,5 @@ CSV 对应增加中文分类和等级列，遵循当前筛选、同一分页水�
 2026-11-15 成功响应兼容新增可选布尔 `auditArchiveReadEnabled`，表示部署显式配置了归档读取，不表示任何用户获权或归档当前健康。共享日志页仅在其为 true 且当前有相应读取动作时提供回执原文入口；旧服务省略时隐藏。
 
 `GET /api/v1/iam/audit-archive` 是既有权限字典 `audit.read` / `audit.instance.read` 的冷数据读取路径，仅定位当前数据库的准确归档回执，无新角色授权、导出权或公开路径输入。工程与实例边界独立，读取后再次授权；最终核验与 `audit.archive.read` 访问审计同事务，失败不回原文。准备/完成为内部类型化操作，不增加到 administration 的公开 section/operation。完整参数、响应及边界见[回执授权回查](../../audit/v1/archived-receipt-read.md)与[响应 schema](../../audit/v1/archived-receipt-read-response.schema.json)。
+
+协议事件的 sourceId 为同一源端启动、通道及运行代次的关联 UUID；configRevision 为原发生修订。两者均在 SQL LIMIT 前精确筛选，沿当前工程/实例读取或导出授权，不授予新权限。历史协议事件不更新当前运行状态，状态恢复不自动关闭根因问题。

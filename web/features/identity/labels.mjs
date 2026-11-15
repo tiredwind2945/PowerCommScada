@@ -32,7 +32,7 @@ export function groupedPermissions(keys, search = '') {
   return groups.map(([id, name]) => ({id, name, permissions: keys.filter(key => permissionGroup(key) === id && (!query || `${name} ${permissionLabel(key)} ${key}`.toLocaleLowerCase().includes(query)))})).filter(group => group.permissions.length);
 }
 
-export const auditActions = {'network.channel.observed':'通道状态采样','network.channel.problem':'通道异常采样','network.channel.unavailable':'通道观测不可用','network.channel.counter_reset':'通道计数重置','network.channel.window':'通道统计窗口','network.channel.window.warning':'通道异常统计窗口','network.observation.gap':'网络日志缺口','network.journal':'网络记录器生命周期','audit.retention.record':'日志已归档并清理原载荷','performance.http.window':'HTTP 性能窗口','performance.http.slow':'HTTP 慢请求','performance.journal':'性能记录器生命周期','identity.login.rejected':'登录请求被拒绝', 'task.queue.rejected':'任务未受理', 'audit.journal':'日志服务状态',
+export const auditActions = {'protocol.event.observed':'协议阶段事件','protocol.event.problem':'协议异常事件','protocol.event.gap':'协议事件缺口','network.channel.observed':'通道状态采样','network.channel.problem':'通道异常采样','network.channel.unavailable':'通道观测不可用','network.channel.counter_reset':'通道计数重置','network.channel.window':'通道统计窗口','network.channel.window.warning':'通道异常统计窗口','network.observation.gap':'网络日志缺口','network.journal':'网络记录器生命周期','audit.retention.record':'日志已归档并清理原载荷','performance.http.window':'HTTP 性能窗口','performance.http.slow':'HTTP 慢请求','performance.journal':'性能记录器生命周期','identity.login.rejected':'登录请求被拒绝', 'task.queue.rejected':'任务未受理', 'audit.journal':'日志服务状态',
   'forward.connection.observed':'节点连接观测',
   'project.engineering.initialize':'初始化工程',
   'project.engineering.save':'保存工程资料',

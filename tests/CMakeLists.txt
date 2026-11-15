@@ -275,3 +275,8 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercomm_web_host_resource_closure
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/web/scripts/verify-host-builds.mjs" "${POWERCOMM_WEB_OUTPUT}")
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_contracts_protocol_events COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/contracts/test_protocol_events.py" "$<TARGET_FILE:powercommscada_unit_protocol_event_pipeline>")
+    set_tests_properties(powercommscada_contracts_protocol_events PROPERTIES TIMEOUT 30 LABELS "protocol;contract")
+endif()

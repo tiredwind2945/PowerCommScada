@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "protocol-event.schema.json",
+  "title": "Protocol lifecycle event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "sourceId",
+    "incidentId",
+    "sourceSequence",
+    "projectId",
+    "nodeId",
+    "configRevision",
+    "channelId",
+    "channelGeneration",
+    "lostRecords",
+    "occurredTime",
+    "protocol",
+    "kind",
+    "phase",
+    "reasonCode",
+    "requestId",
+    "effect",
+    "evidence",
+    "commandId"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "eventId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "incidentId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "sourceSequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "nodeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "configRevision": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "channelId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "channelGeneration": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "lostRecords": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "occurredTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "nanos"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "string",
+          "pattern": "^-?(0|[1-9][0-9]{0,18})$"
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        }
+      }
+    },
+    "protocol": {
+      "type": "string",
+      "enum": [
+        "iec104",
+        "iec61850",
+        "modbus",
+        "udp",
+        "tls",
+        "other"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "channel",
+        "initialization",
+        "session",
+        "subscription",
+        "request",
+        "diagnostic",
+        "transport",
+        "capture",
+        "gap"
+      ]
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "stopped",
+        "starting",
+        "connecting",
+        "initializing",
+        "running",
+        "disconnected",
+        "stopping",
+        "error",
+        "opened",
+        "closed",
+        "active",
+        "inactive",
+        "enabled",
+        "enabling",
+        "disabled",
+        "gi_in_progress",
+        "accepted",
+        "submitted",
+        "delayed",
+        "completed",
+        "failed",
+        "timed_out",
+        "cancelled",
+        "encrypted",
+        "admitted",
+        "capture_started",
+        "admission_gap"
+      ]
+    },
+    "reasonCode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "invalid_argument",
+        "invalid_project",
+        "duplicate_id",
+        "reference_not_found",
+        "address_conflict",
+        "type_mismatch",
+        "mapping_cycle",
+        "invalid_state",
+        "queue_full",
+        "timeout",
+        "cancelled",
+        "unsupported",
+        "protocol_failure",
+        "resource_failure",
+        "internal_error",
+        "other"
+      ]
+    },
+    "requestId": {
+      "oneOf": [
+        {
+          "const": ""
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        }
+      ]
+    },
+    "effect": {
+      "type": "string",
+      "enum": [
+        "none",
+        "not_applied",
+        "may_have_applied",
+        "effect_observed"
+      ]
+    },
+    "evidence": {
+      "type": "string",
+      "enum": [
+        "none",
+        "state_observed",
+        "read_value_returned",
+        "local_model_updated",
+        "protocol_submitted",
+        "protocol_confirmed",
+        "report_control_applied"
+      ]
+    },
+    "commandId": {
+      "type": "string",
+      "pattern": "^(|[A-Za-z0-9][A-Za-z0-9_.:-]{0,63})$"
+    }
+  }
+}

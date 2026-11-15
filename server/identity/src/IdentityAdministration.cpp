@@ -207,6 +207,7 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         ||(!request.auditLevel.isEmpty()&&!audit::validAuditLevel(request.auditLevel))
         ||(request.operation!=AdministrationOperation::ListAudit&&(!request.auditCategory.isEmpty()||!request.auditLevel.isEmpty())))
         return {AdministrationOutcome::InvalidRequest};
+    if(request.operation!=AdministrationOperation::ListAudit&&(!request.auditSourceId.isEmpty()||!request.auditConfigRevision.isEmpty()))return {AdministrationOutcome::InvalidRequest};
     if ((request.auditScope != u"project" && request.auditScope != u"instance")
         || (request.auditScope == u"instance" && request.operation != AdministrationOperation::ListAudit && !archiveRead)
         || !stableId(request.projectId) || !request.nowUtc.isValid() || request.nowUtc.timeSpec() != Qt::UTC
@@ -217,6 +218,8 @@ AdministrationResult IdentityAdministrationService::execute(AdministrationReques
         || (!request.auditRequestId.isEmpty() && !stableId(request.auditRequestId,128))
         || (!request.auditTaskId.isEmpty() && !stableId(request.auditTaskId))
         || (!request.auditCommandId.isEmpty() && !stableId(request.auditCommandId))
+        || (!request.auditSourceId.isEmpty() && !stableId(request.auditSourceId,128))
+        || (!request.auditConfigRevision.isEmpty() && !stableId(request.auditConfigRevision))
         || (!request.auditReasonCode.isEmpty() && !stableId(request.auditReasonCode,128))
         || (!request.relatedUserId.isEmpty() && !stableId(request.relatedUserId))
         || (request.userStatus != u"all" && request.userStatus != u"enabled" && request.userStatus != u"disabled" && request.userStatus != u"unassigned")

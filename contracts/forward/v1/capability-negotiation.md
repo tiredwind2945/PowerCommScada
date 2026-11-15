@@ -39,3 +39,6 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 中心部署字段为`control.enabled`、`protocolEnabled`、`automaticProtocolEnabled`、`protocolReleaseEnabled`，全部默认false。后两项要求protocolEnabled=true，协议开关要求enabled=true，控制基础还要求身份服务和受管Forward入口；字段必须为bool，未知字段或依赖缺失拒绝启动，不返回部分启用配置。Forward协议日志路径必须显式给定，`--control-protocol-automatic`和`--control-protocol-release`为额外默认关闭的布尔选项，均要求受管模式及独立绝对路径协议日志，不能由中心Welcome、工程导入或浏览器请求开启。只读JournalQuery和HTTP查证GET不改日志或中心占用；每次双人解除审批120秒有效，节点短grant至多2秒，证据变化、超时或撤权须重查重批。节点先解除而中心未提交时中心继续封锁；同releaseId新review只查原节点回执后再经最新双人授权收口。
 
 2026-10-21：新增可选channelStateV1。实际宿主使用中心限时只读探测，原Framework/app通道统计经认证会话返回；按已发布工程/修订/输入通道集合校验，迟到旧响应不刷新缓存。单节点总通道超过1024不协商，旧端保持原链路。[契约](channel-state.md)、[接口](../../../docs/interfaces/采集通道当前状态观测.md)。不提供通信事件持久化或通道离线告警。
+
+
+2026-11-15：新增独立可选 `protocolEventsV1`，只有中心实际装配有界持久写入器、Forward 有可用专用队列时协商。旧端不收新帧。Hello 超过32项时依次省略新网络统计、协议事件能力，保留原控制与数据能力。它不扩权、不确认业务数据，也不暗示设备对时或完整协议报文跟踪。见[协议生命周期事件](protocol-events.md)。

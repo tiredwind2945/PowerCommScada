@@ -761,6 +761,7 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         m_observationPending.append({R::receipt(object,"pending",end),context,payload.size()});
         m_observationPendingBytes+=payload.size();emit recoveryObservationBatchReceived(*validated,payload.size());return;
     }
+    if(type=="ProtocolEventBatch"){receiveProtocolEvents(object);return;}
     if(type=="ChannelStateBatch"){if(payload.size()>PowerComm::ForwardWire::MaximumChannelStateBytes){closeWithReason(ForwardSessionCloseReason::ProtocolRejected);return;}receiveChannelStates(object);return;}
     if(type=="ProtocolControlJournalResult"){
         if(m_stage!=Stage::Ready||m_journalQuery.isEmpty()||!m_recoveryElapsed.isValid()||m_recoveryElapsed.elapsed()>=4000

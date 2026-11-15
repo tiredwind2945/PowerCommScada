@@ -482,6 +482,7 @@ DbResult<AdministrationResult> MySqlIdentityAdministrationRepository::read(const
             add(QStringLiteral("actor_id"),request.actorId); add(QStringLiteral("action"),request.action); add(QStringLiteral("outcome"),request.outcome); add(QStringLiteral("subject_id"),request.subjectId);
             add(QStringLiteral("module_id"),request.auditModuleId); add(QStringLiteral("request_id"),request.auditRequestId);
             add(QStringLiteral("task_id"),request.auditTaskId); add(QStringLiteral("command_id"),request.auditCommandId); add(QStringLiteral("reason_code"),request.auditReasonCode);
+            add(QStringLiteral("source_id"),request.auditSourceId);add(QStringLiteral("config_revision"),request.auditConfigRevision);
             if(!request.auditCategory.isEmpty())sql+=QStringLiteral(" AND ")+categoryPredicate(request.auditCategory,&values);
             if(!request.auditLevel.isEmpty())sql+=QStringLiteral(" AND ")+levelPredicate(request.auditLevel,&values);
             if (!request.relatedUserId.isEmpty()) {

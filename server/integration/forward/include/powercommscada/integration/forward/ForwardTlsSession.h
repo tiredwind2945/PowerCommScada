@@ -92,6 +92,7 @@ public:
     { closeWithReason(reason == ForwardSessionCloseReason::None ? ForwardSessionCloseReason::CenterRevoked : reason); }
     ForwardSessionCloseReason closeReason() const { return m_closeReason; }
     bool completeEventInput(QString checkpointId, quint64 nextSequence);
+    bool completeProtocolEventInput(const QJsonObject &batch,bool committed);
     bool completeRecoveryObservationInput(QString checkpointId,quint64 nextSequence);
     bool deferRecoveryObservationInput(QStringView streamId);
     qsizetype deferredObservationStreams()const{return m_observationDeferred.size();}
@@ -100,6 +101,7 @@ public:
 
 signals:
     void derivedPointResultReceived(const QJsonObject &result);
+    void protocolEventsReceived(const QJsonObject &batch);
     void channelStatesReceived(const QJsonObject &batch, quint32 roundTripMillis);
     void channelStateProbeExpired();
     void channelStatesUnavailable();
@@ -147,6 +149,8 @@ private:
     bool withNodeTrust(const std::function<void()> &);
     bool sendTrusted(QByteArrayView);
     transport::QtTlsFrameConnection::SendResult trySendTrusted(QByteArrayView);
+    QJsonObject m_protocolEventPending;
+    void receiveProtocolEvents(const QJsonObject &);
     void receiveChannelStates(const QJsonObject &object);
     void probeChannelStates();
     void close();

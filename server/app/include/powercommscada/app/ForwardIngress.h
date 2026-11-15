@@ -51,6 +51,9 @@ public:
         QHash<QString, history::HistoryRecordPolicy>>(
             QStringView projectId, QStringView nodeId,
             QStringView revisionId, QString *error)>;
+    using ProtocolEventPersister=std::function<bool(const QJsonObject &)>;
+    void setProtocolEventPersister(ProtocolEventPersister p){m_protocolEventPersister=std::move(p);}
+    QJsonObject protocolEventStats()const{return {{"pending",m_pendingProtocolEvents},{"committed",QString::number(m_protocolCommitted)},{"failed",QString::number(m_protocolFailed)},{"capacityRejected",QString::number(m_protocolRejected)}};}
     using EventPersister = std::function<std::optional<event::EventReceipt>(const QByteArray &)>;
     void setEventPersister(EventPersister persist) { m_eventPersister = std::move(persist); }
     using RecoveryObservationPersister=std::function<RecoveryObservationInputResult(const QByteArray &)>;
@@ -107,6 +110,7 @@ public:
     using ConnectionObserver = std::function<void(const QString &, const QString &, const QString &, const ForwardNodeConnectionObservation &)>;
     bool setConnectionObserver(ConnectionObserver observer);
     explicit ForwardIngress(QObject *parent = nullptr);
+    ~ForwardIngress() override;
     bool start(const AppConfig::ForwardIngressSettings &settings,
                const QHash<QString, QString> &activeRevisions,
                QString *error,
@@ -196,6 +200,10 @@ private:
     std::function<void(const QJsonObject &,quint32)> m_networkObserver;
     std::function<void(const QString &,quint64)> m_networkUnavailable;
     ConnectionObserver m_connectionObserver;
+    ProtocolEventPersister m_protocolEventPersister;
+    QThreadPool m_protocolEventPool;
+    int m_pendingProtocolEvents=0;
+    quint64 m_protocolCommitted=0,m_protocolFailed=0,m_protocolRejected=0;
     EventPersister m_eventPersister;
     ValidatedRecoveryObservationGroupPersister m_observationPersister;
     bool m_groupedObservationPersistence=false;

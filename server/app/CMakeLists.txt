@@ -68,6 +68,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ForwardingHttpApi.h
     src/http/AlarmHttpApi.cpp
     src/runtime/ForwardConnectionJournal.cpp
+    src/runtime/ProtocolEventAudit.cpp
     src/runtime/ForwardNetworkJournal.cpp
     src/runtime/AuditJournal.cpp
     src/runtime/AuditSpool.cpp

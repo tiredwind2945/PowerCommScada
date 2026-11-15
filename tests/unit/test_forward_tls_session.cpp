@@ -15,6 +15,7 @@
 
 #include <powercomm/controlwire/ProtocolContext.h>
 #include <powercomm/forwardwire/DerivedPoint.h>
+#include "../support/ProtocolEventFixture.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
 #include <powercomm/controlwire/ProtocolCommand.h>
 #include <powercomm/controlwire/ProtocolRecovery.h>
@@ -427,6 +428,8 @@ class TestForwardTlsSession : public QObject
     Q_OBJECT
 private slots:
     void partitionedChannelObservationsRequireExactPublishedChannels();
+    void protocolEventsRequireNegotiationAndExactCommittedBatch_data();
+    void protocolEventsRequireNegotiationAndExactCommittedBatch();
     void partitionedChannelObservationsRequireExactPublishedChannels_data();
     void nodeTrustFencesTls_data();
     void nodeTrustFencesTls();
@@ -797,6 +800,36 @@ void TestForwardTlsSession::knownOldRetryRetainsTokenAfterAuthenticatedRead()
     // dispatching, changing SQL state, or making up a known-old receipt.
     service.stop();dispatch.stop();
     QVERIFY(authentication.stop());
+}
+
+
+void TestForwardTlsSession::protocolEventsRequireNegotiationAndExactCommittedBatch_data(){
+    QTest::addColumn<int>("mode");QTest::newRow("exact-ack-and-retry")<<0;QTest::newRow("unnegotiated-rejected")<<1;QTest::newRow("other-project-rejected")<<2;QTest::newRow("other-epoch-rejected")<<3;QTest::newRow("historical-revision-keeps-original")<<4;
+}
+void TestForwardTlsSession::protocolEventsRequireNegotiationAndExactCommittedBatch(){
+    namespace P=PowerComm::ForwardWire::ProtocolEvents;QFETCH(int,mode);
+    const auto clientCert=cert(m_directory.path(),"client"),serverCert=cert(m_directory.path(),"localhost");
+    const auto fingerprint=QCryptographicHash::hash(clientCert.toDer(),QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;QVERIFY(server.listen(QHostAddress::LocalHost,0,configuration(m_directory.path(),"localhost",{clientCert})));
+    QPointer<ForwardTlsSession> session;QJsonObject received;int count=0;
+    connect(&server,&QtTlsFrameServer::peerConnected,&server,[&](auto *connection){
+        session=new ForwardTlsSession(connection,[fingerprint,mode](QByteArrayView actual)->std::optional<TrustedForwardPeer>{
+            if(actual!=fingerprint)return std::nullopt;auto peer=trustedPeer();peer.trustedConfigRevisions["project-a"]="revision-3";
+            if(mode!=1)peer.supportedOptionalCapabilities.insert(P::Capability);return peer;
+        },7,&server);
+        connect(session,&ForwardTlsSession::protocolEventsReceived,&server,[&](const QJsonObject &b){received=b;++count;});
+    });
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),"client",{serverCert}));client.connectToHostEncrypted("127.0.0.1",server.serverPort(),"localhost");QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
+    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();caps.append("capabilityNegotiationV1");caps.append(P::Capability);h["capabilities"]=caps;
+    QVERIFY(client.write(frame(QJsonDocument(h).toJson(QJsonDocument::Compact)))>0);QByteArray buffer;QVERIFY(!takeFrame(&client,&buffer).isEmpty());QTRY_VERIFY(session&&session->welcome());
+    auto e=protocolEventFixture();if(mode==2)e["projectId"]="other-project";if(mode==4)e["configRevision"]="retired-revision";e["incidentId"]=P::incident(e);
+    const auto batch=protocolBatchFixture({e},"instance-1",mode==3?"8":"7");QVERIFY(client.write(frame(P::bytes(batch)))>0);
+    if(mode==1||mode==2||mode==3){QTRY_COMPARE_WITH_TIMEOUT(client.state(),QAbstractSocket::UnconnectedState,3000);QCOMPARE(count,0);return;}
+    QTRY_COMPARE(count,1);QTest::qWait(30);buffer+=client.readAll();QVERIFY(buffer.isEmpty()); // No memory admission ACK.
+    auto changed=batch;changed["events"]=QJsonArray{protocolEventFixture()};QVERIFY(!session->completeProtocolEventInput(changed,true));
+    QVERIFY(session->completeProtocolEventInput(batch,false));auto retry=QJsonDocument::fromJson(takeFrame(&client,&buffer)).object();auto expected=P::acknowledgement(batch);expected["status"]="retry";QCOMPARE(retry,expected);
+    QVERIFY(client.write(frame(P::bytes(batch)))>0);QTRY_COMPARE(count,2);QVERIFY(session->completeProtocolEventInput(batch,true));QCOMPARE(QJsonDocument::fromJson(takeFrame(&client,&buffer)).object(),P::acknowledgement(batch));
+    QVERIFY(!session->completeProtocolEventInput(batch,true));session->revoke();QVERIFY(!session->completeProtocolEventInput(batch,true));
 }
 
 void TestForwardTlsSession::partitionedChannelObservationsRequireExactPublishedChannels_data(){

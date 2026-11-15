@@ -49,7 +49,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     if (http.query.size() > 4096) return false;
     const QUrlQuery query(http.query);
     QHash<QString, QString> values;
-    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("order"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("relatedUserId"),QStringLiteral("auditScope"),QStringLiteral("category"),QStringLiteral("level")};
+    const QSet<QString> allowed{QStringLiteral("schemaVersion"),QStringLiteral("projectId"),QStringLiteral("section"),QStringLiteral("limit"),QStringLiteral("after"),QStringLiteral("fromUtc"),QStringLiteral("untilUtc"),QStringLiteral("actorId"),QStringLiteral("action"),QStringLiteral("outcome"),QStringLiteral("subjectId"),QStringLiteral("export"),QStringLiteral("throughAuditId"),QStringLiteral("order"),QStringLiteral("userId"),QStringLiteral("search"),QStringLiteral("userStatus"),QStringLiteral("username"),QStringLiteral("moduleId"),QStringLiteral("requestId"),QStringLiteral("taskId"),QStringLiteral("commandId"),QStringLiteral("reasonCode"),QStringLiteral("sourceId"),QStringLiteral("configRevision"),QStringLiteral("relatedUserId"),QStringLiteral("auditScope"),QStringLiteral("category"),QStringLiteral("level")};
     for (const auto &pair : query.queryItems(QUrl::FullyDecoded)) {
         if (!allowed.contains(pair.first) || values.contains(pair.first) || pair.second.size() > 1024) return false;
         values.insert(pair.first,pair.second);
@@ -90,6 +90,8 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
     out->auditTaskId=values.value(QStringLiteral("taskId"));
     out->auditCommandId=values.value(QStringLiteral("commandId"));
     out->auditReasonCode=values.value(QStringLiteral("reasonCode"));
+    out->auditSourceId=values.value(QStringLiteral("sourceId"));
+    out->auditConfigRevision=values.value(QStringLiteral("configRevision"));
     out->relatedUserId=values.value(QStringLiteral("relatedUserId"));
     out->auditCategory=values.value(QStringLiteral("category"));out->auditLevel=values.value(QStringLiteral("level"));
     if((values.contains("category")&&!identity::audit::validAuditCategory(out->auditCategory))
@@ -103,7 +105,7 @@ bool parseRead(const transport::HttpRequest &http, AdministrationRequest *out) {
         out->exportAudit=true;
     }
     if (section != QStringLiteral("audit")) {
-        for (const auto &key : {"fromUtc","untilUtc","actorId","action","outcome","subjectId","throughAuditId","moduleId","requestId","taskId","commandId","reasonCode","relatedUserId","auditScope","category","level"})
+        for (const auto &key : {"fromUtc","untilUtc","actorId","action","outcome","subjectId","throughAuditId","moduleId","requestId","taskId","commandId","reasonCode","sourceId","configRevision","relatedUserId","auditScope","category","level"})
             if (values.contains(QLatin1String(key))) return false;
     }
     return true;

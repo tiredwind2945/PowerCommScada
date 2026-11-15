@@ -293,6 +293,7 @@ int main(int argc, char *argv[])
             return 2;
         }
     }
+    std::unique_ptr<PowerCommForwarder::DurableProtocolQueue> protocolQueue;
     std::unique_ptr<PowerCommForwarder::DurableEventQueue> eventQueue;
     std::unique_ptr<PowerCommForwarder::DurableObservationQueue> observationQueue;
     std::shared_ptr<PowerCommForwarder::DurableForwardQueue> forwardQueue;
@@ -317,6 +318,11 @@ int main(int argc, char *argv[])
         eventQueue->open(QDir(dataDirectory).filePath(authority.eventDatabase));deadline.start(10000);readyLoop.exec();
         QObject::disconnect(connection);
         if (!ready) {qCritical()<<"Managed durable event queue unavailable";return 3;}
+        protocolQueue=std::make_unique<PowerCommForwarder::DurableProtocolQueue>();
+        ready=false;const auto protocolReady=QObject::connect(protocolQueue.get(),&PowerCommForwarder::DurableProtocolQueue::ready,&readyLoop,[&](bool ok){ready=ok;readyLoop.quit();});
+        protocolQueue->open(QDir(dataDirectory).filePath(QString("protocol-authority-%1.db").arg(authority.generation)));deadline.start(10000);readyLoop.exec();QObject::disconnect(protocolReady);
+        if(!ready){qWarning()<<"PROTOCOL_EVIDENCE_QUEUE_UNAVAILABLE";protocolQueue.reset();}
+        else QObject::connect(protocolQueue.get(),&PowerCommForwarder::DurableProtocolQueue::failed,&app,[]{qWarning()<<"PROTOCOL_EVIDENCE_QUEUE_DEGRADED";});
         observationQueue=std::make_unique<PowerCommForwarder::DurableObservationQueue>(observationLimits);
         ready=false;const auto observationReady=QObject::connect(observationQueue.get(),&PowerCommForwarder::DurableObservationQueue::ready,&readyLoop,[&](bool ok){ready=ok;readyLoop.quit();});
         observationQueue->open(QDir(dataDirectory).filePath(QString("observations-authority-%1.db").arg(authority.generation)));deadline.start(10000);readyLoop.exec();QObject::disconnect(observationReady);
@@ -368,6 +374,7 @@ int main(int argc, char *argv[])
     } else {
         managedService = std::make_unique<PowerCommForwarder::Scada::ManagedConfigService>(
             10000, parser.value(managedSnapshotOption));
+        managedService->setProtocolQueue(protocolQueue.get());
         managedService->setEventQueue(eventQueue.get());
         managedService->setObservationQueue(observationQueue.get());
         managedService->setForwardQueue(forwardQueue);
@@ -493,7 +500,9 @@ int main(int argc, char *argv[])
             if(parser.isSet("control-protocol-automatic")&&hello.capabilities.contains("controlProtocolSceneV1"))hello.capabilities.insert("controlAutomaticProtocolV1");
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
             // Preserve the v1 hello bound and all existing control capabilities.
+            if(protocolQueue&&protocolQueue->status()["ready"].toBool())hello.capabilities.insert("protocolEventsV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("networkDiagnosticsV1");
+            if(hello.capabilities.size()>32)hello.capabilities.remove("protocolEventsV1");
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();
             if(parser.isSet("control-protocol-journal"))scadaClient->setProtocolControlJournal(parser.value("control-protocol-journal"));
             scadaClient->setProtocolControlOptions(parser.isSet("control-protocol-automatic"),parser.isSet("control-protocol-release"));

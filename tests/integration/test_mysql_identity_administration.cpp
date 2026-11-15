@@ -1,6 +1,8 @@
 #include <algorithm>
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/AuditArchiveHttpApi.h"
+#include "powercommscada/app/ProtocolEventAudit.h"
+#include "../support/ProtocolEventFixture.h"
 #include <QTemporaryDir>
 #include <QFile>
 #include <QCryptographicHash>
@@ -30,8 +32,33 @@ class MySqlIdentityAdministrationTest:public QObject {
     Q_OBJECT
 private slots:void managementRevocationIsolationAndAuditFailure();
     void unifiedInstanceAuditPermissionsAndRevocation();
+    void protocolEventPersistenceAssociationAndRevocation();
     void archivedOriginalReadAuthorizationAndRevocation();
 };
+
+void MySqlIdentityAdministrationTest::protocolEventPersistenceAssociationAndRevocation(){
+    using namespace persistence::mysql;using namespace identity::audit;namespace P=PowerComm::ForwardWire::ProtocolEvents;
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_identity_admin_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="protocol-event-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.bootstrapDefaultAdministrator=true;settings.bootstrapInitialPasswordSecretRef="env:IDENTITY_TEST_BOOTSTRAP";settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;settings.passwordPepperSecretRefs.insert("identity.password.pepper.v1","test:pepper");
+    auto worker=app::createMySqlAuthenticationWorker(settings,std::make_shared<Secrets>());QString error;QVERIFY(worker&&worker->start(&error));auto login=worker->submit(identity::AuthenticationRequest{"admin","Bootstrap-Identity-Password!2026","loopback",{}, {}});login.result.waitForFinished();QVERIFY(login.result.result().succeeded());const auto token=login.result.result().success->issuedSession.rawToken;
+    auto persist=app::createProtocolEventPersister(app::createMySqlReliableAuditSinkFactory(settings,std::make_shared<Secrets>()));
+    auto a=protocolEventFixture("default-project"),b=protocolEventFixture("default-project","node-1",2);b["phase"]="running";const auto batch=protocolBatchFixture({a,b});QVERIFY(persist(batch));QVERIFY(persist(batch));
+    auto conflicting=a;conflicting["phase"]="error";QVERIFY(!persist(protocolBatchFixture({conflicting})));
+    auto db=QSqlDatabase::addDatabase("QMYSQL","protocol-evidence-proof");db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());
+    auto execute=[&](const QString &sql){QSqlQuery q(db);return q.exec(sql);};
+    QVERIFY(execute("CREATE TRIGGER reject_protocol_log BEFORE INSERT ON iam_administration_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='protocol-test-reject'"));
+    auto c=protocolEventFixture("default-project","node-1",3);QVERIFY(!persist(protocolBatchFixture({c})));QVERIFY(execute("DROP TRIGGER reject_protocol_log"));QVERIFY(persist(protocolBatchFixture({c})));
+    app::IdentityAdministrationHttpApi api(*worker,{});auto request=[&]{transport::HttpRequest r;r.method="GET";r.path="/api/v1/iam/administration";r.headers={{"cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+token}};r.query="schemaVersion=1&projectId=default-project&section=audit&moduleId=integration.forward.protocol&sourceId="+a["incidentId"].toString()+"&configRevision=revision-3&subjectId=channel-1";return r;};
+    const auto response=finish(api.read(request()));QCOMPARE(response.status,200);const auto rows=json(response)["audit"].toArray();QCOMPARE(rows.size(),3);QSet<QString> ids;
+    for(const auto &v:rows){const auto r=v.toObject();QCOMPARE(r["details"].toObject()["sampledNanos"],QJsonValue(999999999));QCOMPARE(r["context"].toObject()["sourceId"],a["incidentId"]);ids.insert(r["stableId"].toString());}QCOMPARE(ids.size(),3);
+    auto wrong=request();wrong.query.replace("revision-3","other-revision");QCOMPARE(json(finish(api.read(wrong)))["audit"].toArray().size(),0);
+    auto logout=worker->submit(identity::LogoutRequest{token,{}, {}});logout.result.waitForFinished();QCOMPARE(finish(api.read(request())).status,401);
+    db.close();db={};QSqlDatabase::removeDatabase("protocol-evidence-proof");worker->stop();
+}
+
 void MySqlIdentityAdministrationTest::archivedOriginalReadAuthorizationAndRevocation(){
     using namespace persistence::mysql;using namespace identity::audit;
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

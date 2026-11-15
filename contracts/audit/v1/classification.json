@@ -98,6 +98,8 @@
     "network.channel.unavailable",
     "network.channel.counter_reset",
     "network.channel.window.warning",
-    "network.observation.gap"
+    "network.observation.gap",
+    "protocol.event.problem",
+    "protocol.event.gap"
   ]
 }

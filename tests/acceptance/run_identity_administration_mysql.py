@@ -494,7 +494,7 @@ if __name__ == "__main__":
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")
-    parser.add_argument("--case", choices=["unifiedInstanceAuditPermissionsAndRevocation","archivedOriginalReadAuthorizationAndRevocation"], help="Run the unified audit scope case and existing shared-audit regressions")
+    parser.add_argument("--case", choices=["unifiedInstanceAuditPermissionsAndRevocation","archivedOriginalReadAuthorizationAndRevocation","protocolEventPersistenceAssociationAndRevocation"], help="Run the unified audit scope case and existing shared-audit regressions")
     parser.add_argument("--verify-audit-runtime", action="store_true", help="Verify the actual service durable audit health and SIGKILL recovery")
     parser.add_argument("--verify-audit-retention", action="store_true", help="Verify local retention CLI, transactional cleanup, replay and private files")
     parser.add_argument("--retention-only", action="store_true", help="Run only the isolated retention repository and CLI acceptance")

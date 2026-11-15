@@ -103,6 +103,8 @@ struct AdministrationRequest {
     QString auditTaskId;
     QString auditCommandId;
     QString auditReasonCode;
+    QString auditSourceId;
+    QString auditConfigRevision;
     QString relatedUserId;
     QString auditScope = QStringLiteral("project");
     QString auditCategory,auditLevel;

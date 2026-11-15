@@ -4,6 +4,7 @@
 #include "managedconfigsnapshot.h"
 #include "runtimebundlestore.h"
 #include "managedpointsource.h"
+#include "protocoleventcollector.h"
 #include "soeeventcollector.h"
 #include "../../infrastructure/durableobservationqueue.h"
 #include <QElapsedTimer>
@@ -59,6 +60,9 @@ public:
     bool isApplying() const { return m_activating || m_restoring; }
     DurableEventQueue *eventQueue() const { return m_eventQueue; }
     void setEventQueue(DurableEventQueue *queue);
+    void setProtocolQueue(DurableProtocolQueue *queue){m_protocolQueue=queue;m_protocolEvents.setQueue(queue);}
+    DurableProtocolQueue *protocolQueue()const{return m_protocolQueue;}
+    ProtocolEventCollector &protocolEvents(){return m_protocolEvents;}
     void setObservationQueue(DurableObservationQueue *queue);
     DurableObservationQueue *observationQueue()const{return m_observationQueue;}
     bool flushObservations();
@@ -97,6 +101,7 @@ signals:
 
 private:
     friend class ManagedScadaTlsClient;
+    DurableProtocolQueue *m_protocolQueue=nullptr;
     std::optional<QString> bundleStagingPath(const ConfigContext &,
         const PowerComm::ForwardWire::RuntimeBundleManifest &, const ForwardWelcome &) const;
     bool prepareStagedBundle(PrepareConfig, PowerComm::ForwardWire::RuntimeBundle,
@@ -139,6 +144,7 @@ private:
                      QString *error = nullptr) const;
 
     ForwardRuntimeHost m_host;
+    ProtocolEventCollector m_protocolEvents{&m_host.runtime()};
     bool m_restoreAttempted=false;
     std::shared_ptr<DurableForwardQueue> m_forwardQueue;
     std::optional<PrepareConfig> m_prepared;

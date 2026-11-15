@@ -59,6 +59,15 @@ signals:
     void pointStreamFailed(const QString &code);
 
 private:
+    void startProtocolEvents();
+    void pumpProtocolEvents();
+    bool acceptProtocolEventAck(const QJsonObject &);
+    QTimer m_protocolTimer;
+    QElapsedTimer m_protocolDeadline;
+    QJsonObject m_protocolBatch;
+    QString m_protocolTransportReason="none";
+    QString m_protocolPageId,m_protocolAckId;
+    bool m_protocolPagePending=false,m_protocolAckPending=false;
     struct BundleWorkState;
     struct BundleWorkItem { qsizetype index = -1; QByteArray bytes; };
     struct BundleBudget {

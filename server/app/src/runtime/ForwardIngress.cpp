@@ -109,6 +109,7 @@ ForwardIngress::ForwardIngress(QObject *parent) : QObject(parent)
     m_observationFlush.setSingleShot(true);
     m_observationFlush.setTimerType(Qt::PreciseTimer);
     connect(&m_observationFlush,&QTimer::timeout,this,&ForwardIngress::dispatchObservations);
+    m_protocolEventPool.setMaxThreadCount(1);m_protocolEventPool.setExpiryTimeout(-1);
     m_bindingPool.setMaxThreadCount(1);
     m_bindingPool.setExpiryTimeout(-1);
     connect(&m_server, &transport::QtTlsFrameServer::peerConnected,
@@ -755,6 +756,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         }
         integration::forward_::TrustedForwardPeer peer;
         peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
+        if(m_protocolEventPersister)peer.supportedOptionalCapabilities.insert("protocolEventsV1");else peer.supportedOptionalCapabilities.remove("protocolEventsV1");
         peer.supportedOptionalCapabilities.insert(QStringLiteral("publicationQuiesceV1"));
         // Transport support belongs to this binary even without a raw writer.
         // The durable-input capabilities still require their actual persisters.
@@ -892,11 +894,13 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
     return true;
 }
 
+ForwardIngress::~ForwardIngress(){stop();}
 void ForwardIngress::stop()
 {
     m_partitionAssemblyTimer.stop();m_partitionPending.clear();m_partitionStartup.clear();m_partitionRuntime=false;
     m_isolatedPartitionDrain.stop();
     ++m_bindingGeneration;
+    m_protocolEventPool.clear();
     m_isolatedNodeTrustLoading=false;
     if(m_isolatedNodeTrustProof) {
         m_isolatedNodeTrustProof.reset();
@@ -920,6 +924,7 @@ void ForwardIngress::stop()
     m_checkpointLoader = {};
     m_historyPoliciesLoader = {};
     m_checkpointService = nullptr;
+    m_protocolEventPool.waitForDone();m_pendingProtocolEvents=0;
     m_bindingPool.waitForDone();
     m_isolatedCommittedBundleLoading = false;
     m_isolatedStartupRoute.reset();
@@ -1246,6 +1251,21 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 return;
             }
         }
+        connect(session,&integration::forward_::ForwardTlsSession::protocolEventsReceived,this,[this,session,nodeId](const QJsonObject &batch){
+            if(m_activeNodes.value(nodeId)!=session)return;
+            if(!m_protocolEventPersister||m_pendingProtocolEvents>=16){++m_protocolRejected;session->completeProtocolEventInput(batch,false);return;}
+            ++m_pendingProtocolEvents;const auto generation=m_bindingGeneration;const auto persist=m_protocolEventPersister;
+            const QPointer<integration::forward_::ForwardTlsSession> target(session);
+            m_protocolEventPool.start([this,persist,batch,generation,target,nodeId]{
+                bool committed=false;try{committed=persist(batch);}catch(...){committed=false;}
+                QMetaObject::invokeMethod(this,[this,batch,generation,target,nodeId,committed]{
+                    if(generation!=m_bindingGeneration)return;--m_pendingProtocolEvents;
+                    if(committed)m_protocolCommitted+=quint64(batch["events"].toArray().size());else ++m_protocolFailed;
+                    if(!target||m_activeNodes.value(nodeId)!=target)return;
+                    target->completeProtocolEventInput(batch,committed);
+                },Qt::QueuedConnection);
+            });
+        });
         m_channelStates.begin(nodeId,epoch);
         connect(session,&integration::forward_::ForwardTlsSession::channelStatesReceived,this,[this,session,nodeId](const QJsonObject &batch,quint32 roundTrip){
             if(m_activeNodes.value(nodeId)!=session||!m_channelStates.accept(batch,roundTrip))return;

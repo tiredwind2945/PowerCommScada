@@ -101,7 +101,7 @@ export function fromUtc(utc, offset = '+08:00') {
   return new Date(Date.parse(utc) + (offset === '+08:00' ? 8 * 3600000 : 0)).toISOString().slice(0, 19);
 }
 export function defaultAuditFilters(now = Date.now()) {
-  return {category:'',level:'',auditScope: 'project', offset: '+08:00', from: fromUtc(new Date(now - 86400000).toISOString()), until: fromUtc(new Date(now).toISOString()), actorId: '', action: '', outcome: '', subjectId: '', relatedUserId: '', moduleId: '', requestId: '', taskId: '', commandId: '', reasonCode: ''};
+  return {category:'',level:'',auditScope: 'project', offset: '+08:00', from: fromUtc(new Date(now - 86400000).toISOString()), until: fromUtc(new Date(now).toISOString()), actorId: '', action: '', outcome: '', subjectId: '', relatedUserId: '', moduleId: '', requestId: '', taskId: '', commandId: '', reasonCode: '',sourceId:'',configRevision:''};
 }
 export function auditQuery(filters) {
   if (filters.auditScope && !['project', 'instance'].includes(filters.auditScope)) throw new Error('日志范围无效。');
@@ -109,8 +109,8 @@ export function auditQuery(filters) {
   const fromUtc = toUtc(filters.from, filters.offset), untilUtc = toUtc(filters.until, filters.offset);
   if (fromUtc && untilUtc && Date.parse(fromUtc) >= Date.parse(untilUtc)) throw new Error('开始须早于结束。');
   for (const key of ['actorId', 'subjectId', 'relatedUserId', 'moduleId']) if (filters[key] && !validId(filters[key])) throw new Error('主体 ID 格式无效。');
-  for (const key of ['action', 'outcome', 'requestId', 'taskId', 'commandId', 'reasonCode']) if (filters[key] && !validText(filters[key], 128)) throw new Error('审计筛选条件无效。');
-  return {...(filters.auditScope === 'instance' ? {auditScope: 'instance'} : {}), ...(fromUtc ? {fromUtc} : {}), ...(untilUtc ? {untilUtc} : {}), ...Object.fromEntries(['category','level','actorId', 'action', 'outcome', 'subjectId', 'relatedUserId', 'moduleId', 'requestId', 'taskId', 'commandId', 'reasonCode'].filter(key => filters[key]).map(key => [key, filters[key]]))};
+  for (const key of ['action', 'outcome', 'requestId', 'taskId', 'commandId', 'reasonCode','sourceId','configRevision']) if (filters[key] && !validText(filters[key], 128)) throw new Error('审计筛选条件无效。');
+  return {...(filters.auditScope === 'instance' ? {auditScope: 'instance'} : {}), ...(fromUtc ? {fromUtc} : {}), ...(untilUtc ? {untilUtc} : {}), ...Object.fromEntries(['category','level','actorId', 'action', 'outcome', 'subjectId', 'relatedUserId', 'moduleId', 'requestId', 'taskId', 'commandId', 'reasonCode','sourceId','configRevision'].filter(key => filters[key]).map(key => [key, filters[key]]))};
 }
 export function auditCsv(rows) {
   const escape = value => {

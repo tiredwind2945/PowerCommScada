@@ -74,6 +74,7 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
             close();
             return;
         }
+        if(m_configService)m_configService->protocolEvents().transport("encrypted");
         m_socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
         QByteArray helloPayload;
         if (!ForwardHandshakeCodec::encodeHello(m_hello, &helloPayload)
@@ -146,6 +147,7 @@ bool ManagedScadaTlsClient::connectToScada(
                 &&m_configService&&!m_configService->recoveryCaptureValid();
             if (m_recoveryFence.anchor.pending() || monoFailed) closeWithReason("CAPTURE_INVALIDATED");
         });
+    m_configService->protocolEvents().transport("connecting");
     m_welcomeDeadline.start();
     m_socket.connectToHostEncrypted(host, port, expectedPeerName);
     return true;
@@ -263,6 +265,8 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
                 m_configService->activeProjectId(),[this](QByteArrayView bytes){return send(bytes);},this);
             connect(m_observationSender,&ManagedObservationSender::failed,this,[this]{closeWithReason("OBSERVATION_SENDER_FAILED");});
         }
+        m_configService->protocolEvents().transport("admitted");
+        startProtocolEvents();
         emit admitted();
         return;
     }
@@ -286,6 +290,7 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
     }
     const QString messageType = document.object()
         .value(QStringLiteral("messageType")).toString();
+    if(messageType=="ProtocolEventAck"){if(!acceptProtocolEventAck(document.object()))closeWithReason("PROTOCOL_EVENT_ACK_REJECTED");return;}
     if (messageType == QStringLiteral("PublicationQuiesce")) {
         const auto request = document.object();
         if (!m_welcome->negotiatedCapabilities.contains("publicationQuiesceV1")
@@ -1172,12 +1177,17 @@ QJsonObject ManagedScadaTlsClient::partitionTransportStats() const
 void ManagedScadaTlsClient::closeWithReason(const char *reason)
 {
     if(!m_active)return;
+    m_protocolTransportReason=QByteArrayView(reason).endsWith("TIMEOUT")?"timeout":"protocol_failure";
     qWarning().noquote()<<"FORWARD_SCADA_CLOSE_REASON"<<reason;
     close();
 }
 
 void ManagedScadaTlsClient::close()
 {
+    m_protocolTimer.stop();
+    if(m_active&&m_configService)m_configService->protocolEvents().transport("disconnected",m_protocolTransportReason);
+    if(m_configService&&m_configService->protocolQueue())QObject::disconnect(m_configService->protocolQueue(),nullptr,this,nullptr);
+    m_protocolBatch={};m_protocolPagePending=false;m_protocolAckPending=false;
     if (!m_active) return;
     qWarning().noquote()<<"FORWARD_SCADA_SESSION_CLOSED"
         <<"capture_valid="<<(m_configService&&m_configService->recoveryCaptureValid())

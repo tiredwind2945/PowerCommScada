@@ -38,6 +38,8 @@ powercomm_forward_library(powercommforwarder_storage
     infrastructure/repositories/controlsimulationrepository.h
     infrastructure/configauthority.cpp
     infrastructure/configauthority.h
+    infrastructure/durableprotocolqueue.cpp
+    infrastructure/durableprotocolqueue.h
     infrastructure/durableeventqueue.cpp
     infrastructure/durableeventqueue.h
     infrastructure/durableobservationqueue.cpp
@@ -123,6 +125,9 @@ powercomm_forward_library(powercommforwarder_scada
     integration/scada/managedconfigservice.cpp
     integration/scada/managedconfigservice.h
     integration/scada/managedprotocolcontrol.cpp
+    integration/scada/protocoleventcollector.cpp
+    integration/scada/protocoleventcollector.h
+    integration/scada/managedprotocolsender.cpp
     integration/scada/managedchannelstates.cpp
     integration/scada/managedscadatlsclient.cpp
     integration/scada/managedscadatlsclient.h
