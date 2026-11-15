@@ -1,0 +1,68 @@
+{
+  "packageId": "0.1.0-abb5036cf73c-20261115T031054Z",
+  "releaseEligible": false,
+  "sha256": "c937e05b1dd9811533512fda7b2f291a7c1e4b2d2dd854f0db5ba1311034d6f3",
+  "healthChecks": 40,
+  "health": "ok",
+  "business": {
+    "business": "forward",
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "1",
+    "writable": false
+  },
+  "configurationUnchanged": true,
+  "configurationHashes": {
+    "/home/epacs/powercommscada-blank-review-20261115/config/scada/server.json": "8ebcad6dd923842be1eb204010c02b3b44d9a3610310bbddb44b16d0f8d60c6a",
+    "/home/epacs/powercommscada-blank-review-20261115/config/scada/secrets.env": "b1d46a7b64ee0d780f86e286bd08d339fe288a58331ac9305228bde6f194ff2b",
+    "/home/epacs/powercommscada-blank-review-20261115/config/forward/runtime.json": "37b621b43f85606cec1456e24874dd3464844509fb9fd0ba1470da807c47890a",
+    "/home/epacs/powercommscada-blank-review-20261115/data/scada/business-selection/state.json": "79787596cf912b5d8cd6cfb165ca8fe4c01ea00fc98bb8ceb005cba48bc3a869"
+  },
+  "databaseUnchanged": true,
+  "database": {
+    "projects": {
+      "count": 1,
+      "sha256": "4d24d15c450a0b224472d22f2e4cd12750ece71f42de32810afa24fcba67ed42"
+    },
+    "project_revisions": {
+      "count": 2,
+      "sha256": "84779a5e5403c8b04b66d02bce0f3aeed018ac90f88e776af1b669c27dc2a5a2"
+    },
+    "logical_points": {
+      "count": 30000,
+      "sha256": "9c66a848e0ddd3c3795344cc9861331c09cdc0c83ba7676779374ab489d1b9b7"
+    },
+    "project_channels": {
+      "count": 3,
+      "sha256": "4cb4654d3440e5bf21543e87d6cd2e9405e327a6384726d89c87789114638e69"
+    },
+    "project_engineering_setups": {
+      "count": 2,
+      "sha256": "f02b97cf5cb17232c38cd9bbfa4274061e16f80819727337b6480fa11d46da3a"
+    },
+    "project_forwarding_configs": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "project_publication_tasks": {
+      "count": 2,
+      "sha256": "4902e054753848ef41983b35b1b93462c35fca62a1dde4faa197957407295f06"
+    },
+    "project_publication_batches": {
+      "count": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "identityUnchanged": true,
+  "iamCounts": {
+    "iam_users": 1,
+    "iam_roles": 1,
+    "iam_project_users": 1,
+    "iam_project_roles": 1,
+    "iam_subject_role_scope_bindings": 1,
+    "iam_role_permissions": 74,
+    "iam_role_delegable_permissions": 74
+  },
+  "healthyChecks": 40,
+  "unhealthyChecks": []
+}

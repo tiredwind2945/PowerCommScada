@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>运行点表通道筛选移除与类型页签</title>
+<style>body{max-width:1000px;margin:32px auto;font:16px/1.7 sans-serif;color:#253549}code{background:#eef3f7}table{border-collapse:collapse}th,td{border:1px solid #d7e2f2;padding:6px 12px}img{max-width:100%}</style>
+<h1>运行点表通道筛选移除与类型页签 · 2026-11-15</h1>
+<p>按用户当前采集通道点表要求，删除表格上方重复的通道下拉框，继续通过左侧通道导航确定当前通道。类型下拉框改为“全部 / 遥信 / 遥测 / 其他”页签，复用已有共享页签样式与键盘方向键、Home/End、选中项和面板关联语义。三个业务共用实现，历史目录原页签复用同一组件。搜索、类型、稳定通道范围和服务端分页参数保持。</p>
+<h2>验证</h2><ul>
+<li>主工作区点表、目录、缓存、订阅、分页和导航等12个测试文件，加共享历史布局、模拟源声明、辅控及通道总览4个测试文件通过；独立部署基线11个相关文件通过。未新增只镜像实现的测试。</li>
+<li>主工作区生产构建589模块/40资源；独立部署基线586模块/40资源。独立基线原始两个文件与主工作区HEAD相同，只同步本次DataBrowser.jsx与central-prototype.css，未混入并行日志开发。</li>
+<li>原浏览器真实10000点：通道下拉框数量0，四个类型页签可见；遥信筛出5000点/50页，遥测显示PLANT_C_AI_00001并翻至第二页PLANT_C_AI_00101/序号101，其他0点。遥测与点名组合搜索返回1点，继续保持当前通道。方向键切到其他、Home返回全部通过，最终恢复全部10000点/100页。</li>
+<li>1920×1080、1366×768和390×844真实页面无整页横向溢出；窄屏搜索、页签及操作自然换行，表格局部横滚。683×384等效可用宽度重排通过；真实浏览器200%缩放未验证（快捷键未改变缩放），不计通过。</li>
+<li>本轮未注入后端失败/撤权，未做其他业务实例的真实联合或现场容量验收；原状态与授权逻辑未改动，历史任务拒绝根因未由本次证明修复。</li></ul>
+<h2>尺度核对</h2><table><tr><th>项目</th><th>实测或沿用范围</th></tr>
+<tr><td>外壳边距</td><td>沿用桌面24px、中屏16px、窄屏12px</td></tr>
+<tr><td>搜索/页签按钮/操作按钮</td><td>均34px；页签组含外围4px内边距</td></tr>
+<tr><td>字号</td><td>控件、正文表格13px；未新增标题或辅助说明</td></tr>
+<tr><td>表格行高</td><td>沿用44px</td></tr>
+<tr><td>圆角与颜色</td><td>共享控件6px/页签组8px；共享蓝灰、蓝色选中态，aria-selected提供非颜色语义</td></tr></table>
+<h2>部署</h2><p>独立开发包<code>0.1.0-dfcc63555445-20261114T164607Z</code>已切换当前本机实例，releaseEligible=false。切换前后配置摘要、业务选择、工程及修订版本、10000点和IAM逐项相同，35/35健康正常。本轮未发布工程。原页面已刷新并恢复默认视口、全部类型、空搜索及第1页。</p>
+<p><a href="evidence/channel-type-tabs-20261115/deployment.json">部署核验</a> · <a href="evidence/channel-type-tabs-20261115/narrow.jpg">窄屏截图</a> · <a href="evidence/channel-type-tabs-20261115/reflow-683.jpg">683px重排截图</a></p>
+<img src="evidence/channel-type-tabs-20261115/final.jpg" alt="更新后的当前通道点表">

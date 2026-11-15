@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>新实例重部署</title><style>body{max-width:960px;margin:40px auto;padding:24px;font:16px/1.7 sans-serif}img{max-width:100%}pre{white-space:pre-wrap}</style><h1>采集转发新实例重部署 · 2026-11-14</h1><p>用户明确要求删除当前实例并全新部署。已停止并删除旧目录 /home/epacs/powercommscada-shared-review-20261113，核对本机专用 MySQL 13316 的 UUID 60791335-dd21-11f1-938d-48ea624ba0e3、数据目录 /var/lib/mysql/powercommscada-review/ 后重建 powercommscada 库。未迁移或备份旧工程，仅沿用专用数据库连接凭据；节点身份及密钥全新生成。</p><p>新目录 /home/epacs/powercommscada-novice-review-20261114，服务 powercommscada-preview.service，入口 http://127.0.0.1:18080/。包为 0.1.0-dfcc63555445-20261114T152354Z，releaseEligible=false。因主工作区并行改动，两次主工作区打包被源码一致性检查拒绝；最终采用此前已部署独立基线，仅加入本轮网页优化，未混入并行日志开发。</p><p>独立基线1567项测试通过；586生产模块、40资源核验及打包运行库检查通过。主工作区部署工具127项、Web205文件通过；转发导航、运行入口和运行监控控制器专项通过。新空库执行57项初始化迁移，实际服务重启后35项健康正常，管理员登录退出通过，活动会话为零，业务尚未选择。未做现场通信、WSS、整机重启或长稳验证；服务重启健康不证明既有历史拒绝根因修复。</p><h2>待用户授权</h2><p>自动审批拒绝生成首次业务选择授权，理由为用户只明确要求重部署，这一步属于额外权限变更。已从验证脚本移除授权写入，其余验证完成。没有创建首次业务授权文件，也没有选择任何业务；待用户明确允许为 admin 生成24小时的首次业务选择授权。接口 writable=true 仅表示实例业务状态可初始化，不代替管理员授权。</p><h2>最终只读核验</h2><pre>{
+  "packageId": "0.1.0-dfcc63555445-20261114T152354Z",
+  "healthChecks": 35,
+  "health": "ok",
+  "adminLogin": true,
+  "passwordChangeRequired": false,
+  "logoutVerified": true,
+  "business": {
+    "business": null,
+    "schemaVersion": "1",
+    "state": "unconfigured",
+    "version": "0",
+    "writable": true
+  },
+  "afterRestartHealth": "ok",
+  "afterRestartBusiness": {
+    "business": null,
+    "schemaVersion": "1",
+    "state": "unconfigured",
+    "version": "0",
+    "writable": true
+  },
+  "httpStatus": 200,
+  "project": {
+    "id": "default-project",
+    "status": "pending_activation",
+    "activeRevisionId": null
+  },
+  "tableCounts": {
+    "project_revisions": 0,
+    "logical_points": 0,
+    "project_publication_tasks": 0,
+    "project_publication_batches": 0,
+    "project_channels": 0,
+    "project_engineering_setups": 0,
+    "project_forwarding_configs": 0
+  },
+  "activeSessions": 0,
+  "oldDirectoryDeleted": true,
+  "packageSha256": "e110ffe56b6b688b305da31120c4f5c1a9d2d0238aec57e87845baa21bcfdfe5",
+  "releaseEligible": false
+}</pre><img src="evidence/novice-redeploy-20261114/login.png" alt="新空白实例登录页，三个业务均未选中"></html>

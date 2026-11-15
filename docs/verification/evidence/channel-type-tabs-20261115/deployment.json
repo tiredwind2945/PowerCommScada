@@ -1,0 +1,47 @@
+{
+  "packageId": "0.1.0-dfcc63555445-20261114T164607Z",
+  "releaseEligible": false,
+  "sha256": "3daae405eed23d9e667bb7b54d24859cdb432db2911c288d28b1e14cad1e8086",
+  "healthChecks": 35,
+  "health": "ok",
+  "business": {
+    "business": "forward",
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "1",
+    "writable": false
+  },
+  "configurationUnchanged": true,
+  "configurationHashes": {
+    "/home/epacs/powercommscada-novice-review-20261114/config/scada/server.json": "64422202c0a75cc62f26b41c7b27bb2a86638f7749a3b744ad31bd79c6d148e7",
+    "/home/epacs/powercommscada-novice-review-20261114/config/scada/secrets.env": "2fa67156be81f78537400f77d9c7ff7760b3f6208bacad83171cb6ecb9c55662",
+    "/home/epacs/powercommscada-novice-review-20261114/config/forward/runtime.json": "a418494d549cc9668f88c734cf8641b1b6561be156e6f91cfac1119241c74ca6",
+    "/home/epacs/powercommscada-novice-review-20261114/data/scada/business-selection/state.json": "dccf06aeffa59517ed3ae82411988e780b875846fe034bd30e865bb0fc69f4b8"
+  },
+  "databaseUnchanged": true,
+  "database": {
+    "projects": "default-project\tactive\tdraft-c48ec207-4965-42c1-99c7-b5ae8d514b5b\t3",
+    "revisionVersions": "draft-c48ec207-4965-42c1-99c7-b5ae8d514b5b\tpublished\t4",
+    "counts": {
+      "project_revisions": 1,
+      "logical_points": 10000,
+      "project_channels": 1,
+      "project_engineering_setups": 1,
+      "project_forwarding_configs": 0,
+      "project_publication_tasks": 2,
+      "project_publication_batches": 0
+    }
+  },
+  "identityUnchanged": true,
+  "iamCounts": {
+    "iam_users": 1,
+    "iam_roles": 1,
+    "iam_project_users": 1,
+    "iam_project_roles": 1,
+    "iam_subject_role_scope_bindings": 1,
+    "iam_role_permissions": 72,
+    "iam_role_delegable_permissions": 72
+  },
+  "healthyChecks": 35,
+  "unhealthyChecks": []
+}
