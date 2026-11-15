@@ -1,0 +1,36 @@
+{
+  "candidate": "IEC104 batch short-test candidate",
+  "releaseEligible": false,
+  "fullAcceptancePassed": false,
+  "packageId": "0.1.0-f7a04adfa118-20261115T130017Z",
+  "scope": "isolated-short-tests",
+  "artifacts": [
+    {
+      "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/delivery/short-test-candidate-powercommscada-0.1.0-f7a04adfa118-20261115T130017Z-x86_64.tar.gz",
+      "sha256": "cb820e0076476f8812fc46f4fa49cfa325c47ea10abbfda93a2f7df1675f652c",
+      "bytes": 48741385
+    },
+    {
+      "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/delivery/short-test-candidate-powercommscada-installer-0.1.0-f7a04adfa118-20261115T130017Z-x86_64.pyz",
+      "sha256": "77cd2ea936a48971fce9aadcf3d567ef8010c1b26bf4a84a60fb815d536d09fc",
+      "bytes": 48470241
+    }
+  ],
+  "sourceEvidence": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/source-evidence",
+  "shortTests": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/short-test-summary.json",
+  "pending": [
+    "30-minute 2w/6w two-profile matrix",
+    "2-hour mixed load",
+    "72-hour stability",
+    "managed full-product 3-client performance acceptance"
+  ],
+  "switches": {
+    "POWERCOMM_IEC104_BATCH_INPUT": "1",
+    "POWERCOMM_IEC104_BATCH_OUTPUT": "1"
+  },
+  "rollbackSwitches": {
+    "POWERCOMM_IEC104_BATCH_INPUT": "0",
+    "POWERCOMM_IEC104_BATCH_OUTPUT": "0"
+  },
+  "deployedTo8760": false
+}

@@ -33,6 +33,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslKey>
 #include <QSslServer>
@@ -2540,11 +2541,18 @@ void RuntimeTests::rejectsMalformedAndUnsupportedModels()
 
 void RuntimeTests::startsAndStopsSimulatedRuntime()
 {
+    const auto oldBatch=qgetenv("POWERCOMM_IEC104_BATCH_OUTPUT");qputenv("POWERCOMM_IEC104_BATCH_OUTPUT","1");
+    const auto restoreBatch=qScopeGuard([oldBatch]{if(oldBatch.isNull())qunsetenv("POWERCOMM_IEC104_BATCH_OUTPUT");else qputenv("POWERCOMM_IEC104_BATCH_OUTPUT",oldBatch);});
     ForwardRuntimeHost host;
     QVERIFY(host.load(encodedProject(), std::make_shared<SimulatedFactory>()));
     QSignalSpy states(&host.runtime(), &ProjectRuntime::stateChanged);
     QVERIFY(host.start());
     QTRY_COMPARE_WITH_TIMEOUT(host.runtime().state(), ProjectRuntimeState::Running, 2000);
+#if defined(POWERCOMM_APP_PUBLISH_BATCH_V1)
+    QVERIFY(!host.runtime().channelManager()->outputStatistics(host.runtime().project().channels.first().id).isEmpty());
+#endif
+    // Local batch aggregates must never expand the strict center/node wire row.
+    QVERIFY(PowerComm::ForwardWire::runtimeStatistics(host.runtimeStatistics()));
     QVERIFY(host.stop());
     QTRY_COMPARE_WITH_TIMEOUT(host.runtime().state(), ProjectRuntimeState::Stopped, 2000);
     QVERIFY(host.stop());

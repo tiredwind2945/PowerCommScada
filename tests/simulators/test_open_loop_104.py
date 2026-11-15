@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
+from verify_104_journals import audit
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=pathlib.Path, required=True)
@@ -22,6 +23,35 @@ def free_port():
 
 
 class OpenLoopTest(unittest.TestCase):
+    def test_receive_journal_and_single_gi_attempt(self):
+        with tempfile.TemporaryDirectory(prefix='104-journal-loop-') as tmp:
+            directory = pathlib.Path(tmp)
+            port = free_port()
+            source = subprocess.Popen([str(args.source), '--channels', '1', '--points', '10',
+                '--port-base', str(port), '--period-ms', '1000', '--duration-ms', '2000',
+                '--output', str(directory / 'source.json'), '--journal', str(directory / 'source.jsonl')],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            receiver = subprocess.Popen([str(args.receiver), '--port', str(port),
+                '--state-dir', str(directory / 'receiver'), '--journal', str(directory / 'receiver.jsonl'),
+                '--gi-rounds', '1', '--expected-points', '11', '--run-for', '5'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.assertEqual(source.wait(timeout=15), 0)
+                self.assertEqual(receiver.wait(timeout=10), 0)
+                state = json.loads((directory / 'receiver/status.json').read_text())
+                attempts = state['giMeasurement']['attempts']
+                self.assertEqual(len(attempts), 1)
+                self.assertFalse(attempts[0]['passed'])  # Do not hide an incomplete GI by retrying.
+                result = audit(directory / 'source.jsonl', [directory / 'receiver.jsonl'],
+                               1, 10, directory / 'audit.json')
+                self.assertTrue(result['passed'], result)
+                self.assertEqual(result['sourceEvents'], 20)
+            finally:
+                for process in (source, receiver):
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+
     def run_source(self, points, maximum, with_receiver=True, extra=()):
         with tempfile.TemporaryDirectory(prefix='open-loop-104-') as tmp:
             directory = pathlib.Path(tmp)

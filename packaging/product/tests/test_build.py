@@ -88,6 +88,16 @@ class BuildOriginTests(unittest.TestCase):
                        "framework": {"revision": revision, "dirty": dirty}}
             self.assertFalse(builder.release_eligibility(lock, sources, "Release", True, False))
 
+    def test_development_framework_patch_is_pinned_to_base_and_content(self):
+        lock = dict(frameworkRevision='base', frameworkWorkingDiffSha256='a' * 64)
+        state = dict(revision='base', workingDiffSha256='a' * 64)
+        builder.validate_framework_working_input(lock, state)
+        for changed in (dict(state, revision='other'), dict(state, workingDiffSha256='b' * 64)):
+            with self.assertRaises(ValueError):
+                builder.validate_framework_working_input(lock, changed)
+        with self.assertRaises(ValueError):
+            builder.validate_framework_working_input(dict(lock, frameworkWorkingDiffSha256='invalid'), state)
+
 
 if __name__ == "__main__":
     unittest.main()

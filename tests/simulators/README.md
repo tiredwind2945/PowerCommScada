@@ -130,3 +130,73 @@ WantedBy=default.target
 文件边界、背压、退出码和完成语义见[接口](../../docs/interfaces/开发模拟装置接口.md)。本机双协议集成测试、短期进程验证与72小时长稳、真实装置互操作分别记录，不能互相替代。
 
 当前构建、回归、接收侧验证及本机数据源清单见[2026-10-17验证记录](../../docs/verification/开发模拟装置验证记录-2026-10-17.md)。
+# IEC 104 performance instrumentation (development)
+
+`powercomm_104_gateway_probe` runs the actual Framework `ProjectRuntime` between
+loopback source listeners and three receiving masters. It does **not** run the
+managed SCADA/Forward composition, TLS ingress, IAM or database services; its
+reports deliberately keep `systemAcceptance=false`.
+
+```sh
+python3 tests/simulators/run_104_probe.py \
+  --bin-dir .build/linux-package/tests/simulators \
+  --output .build/iec104-probe-new-run \
+  --channels 80 --points 60000 --period-ms 10000 --duration-ms 10000 \
+  --gi-rounds 10 --batch-input 0
+```
+
+The output directory must be new. The probe uses only loopback listeners, waits
+for all output bindings to finish initialization, then runs exactly the requested
+GI attempts per receiver. An incomplete or late attempt is a failure; another
+attempt cannot repair its result. Sources remain connected until receiver drain
+and evidence collection finish, so source shutdown invalidations do not pollute
+the measured load. All spawned processes are stopped on normal completion/failure.
+
+`--journal` enables a Linux-only, same-boot monotonic journal in the source and
+receiver. Each file is bounded at 512 MiB and each buffered write at about 64 KiB;
+overflow or I/O failure invalidates the run instead of sampling silently. The
+offline audit checks per-IOA ordered values/type/quality, duplicates, missing
+samples, and a conservative millisecond-bucket P99 against 100 ms. It does not
+assume local protocol acceptance means remote receipt. `--gi-rounds`,
+`--expected-points`, and `--gi-budget-ms` enable strict receiver GI measurements;
+legacy receiver retry behavior is retained only when strict measurement is absent.
+
+Current probe limitations: equally partitioned TI13 points only; no mixed Boolean
+or timestamped profiles, no continuous burst/recovery phase, no joined gateway
+stage-latency report, no product memory/CPU acceptance, and no multi-day journal
+rotation. The bounded journals may exhaust before a long run. This tool is for
+short diagnostics until those capabilities are implemented, not a 30-minute or
+72-hour acceptance runner. P99s measured while other load tests run are not a
+performance comparison.
+
+### 批量转发、混合点表与阶段账本
+
+`run_104_probe.py` 的 `--batch-input 1 --batch-output 1` 对所有子进程启用
+新路径；同一组二进制传0即可对照旧路径。`--profile analog-heavy`固定80%浮点
+遥测/20%单点遥信，`status-heavy`固定20%/80%，地址和类型由点序号确定。
+`--rate 6000 --burst-rate 18000`按每秒计划数产生负载，不依赖上一批完成。
+`--warmup-ms 120000 --duration-ms 1800000 --burst-ms 10000 --recovery-ms 30000`
+表示两分钟预热、30分钟稳态、10秒突发及30秒恢复；任何源端漏发、协议拒绝、账本
+失败、接收缺失/额外/错序/值或品质错误、最终值被总召覆盖，均不能通过。
+
+三端每轮从外部命令计数栅栏发起一次总召，全部完成后才进入下一轮。
+`--gi-during-load`在启动变化后追加一轮；不会以重试总召拼接完整结果。
+`--compressed-journals`启用约64KiB缓冲的有界无损压缩，每文件512MiB、最多64片
+（总32GiB）；保留完整逐项账本，片段缺口、截断、校验错误和超限均拒绝。
+该容量供30分钟与两小时计量，不能假定它足以记录72小时全部逐点事件。
+
+新账本可用`verify_104_journals.py --gateway gateway.jsonl`关联计划发送、实际发送、
+采集入站、转发提交及各端接收，分别报告源端迟发、各阶段P99和最终完整率。
+源端分别记录实际API提交与本地协议发送完成的回调观测；后者是发送时间上界，不能当作
+精确线缆时间。端到端P99从更早的API提交计起，保守包含源协议队列时延。
+资源曲线保存在`resources.jsonl`，网关状态包含输入轮转批次、输出批次等待和各会话
+积压/高水位。探针运行真实Framework协议和映射运行时，`systemAcceptance=false`
+始终保留；它不能替代真实产品配置下发、双进程恢复和长稳验收。
+
+`run_104_matrix.py --bin-dir <固定Release工具目录> --output <新目录> --include-72h`
+串行执行2万/6万点的两套混合表，各预热2分钟、稳态30分钟、突发10秒及恢复30秒，
+再执行两小时混合负载和72小时稳定性。每阶段末另静置60秒记录资源回收趋势。
+任一阶段失败即停止，固定二进制摘要，不重试、不换机、不拼接总召结果。
+72小时阶段用`--stability-only`明确关闭逐事件账本，仅核对源计划、三端总计数、队列
+和资源趋势；其报告明确`eventAuditPerformed=false`，不能替代前面完整账本的正确性验收。
+`suite-status.json`记录实际完成阶段；进程仍运行或未完成的阶段不得计通过。

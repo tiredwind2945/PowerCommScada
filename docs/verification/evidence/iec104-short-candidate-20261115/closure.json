@@ -1,0 +1,31 @@
+{
+  "status": "closed-at-user-request",
+  "frameworkCommit": "0c7b4330b6e74eb2c9e6e5c42e6fd7bf7f5fb91e",
+  "productBase": "f7a04adfa11871d93824c9557daa4df33c167e71",
+  "branch": "codex/iec104-batch-short-candidate",
+  "fullAcceptancePassed": false,
+  "releaseEligible": false,
+  "longTestsStarted": false,
+  "deployedTo8760": false,
+  "cancelledRemainingScope": [
+    "public receive-prefix acceptance API",
+    "batch point-store subscription notifications",
+    "strict concurrent-GI snapshot sharing during value changes",
+    "managed product three-client performance acceptance",
+    "four 30-minute load cases",
+    "two-hour mixed load",
+    "72-hour stability and automated memory trend gate"
+  ],
+  "binaryPackageSourceNote": "Existing short-test package retains its original base revisions and exact working-diff provenance; subsequent source commits do not rewrite the tested package.",
+  "closingChecks": {
+    "buildToolTests": {
+      "passed": 10,
+      "failed": 0
+    },
+    "runtimeTests": {
+      "passed": 15,
+      "failed": 0,
+      "sandboxFirstRun": "3 socket-permission errors; unchanged suite reran successfully with authorized loopback access"
+    }
+  }
+}

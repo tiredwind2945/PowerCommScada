@@ -41,6 +41,28 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void expandedV2ForwardingKeepsExistingBundleFormat()
+    {
+        auto values=source(2,1);
+        QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
+            {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+            {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+            {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},
+                {"maximumConnections",4},{"independentSessions",true},{"interrogationEnabled",true},
+                {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        QJsonObject configuration{{"schemaVersion",1},{"projectId","project"},
+            {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}};
+        for(int i=0;i<2;++i)values.points[i].rangeOutputs.append({QString("range-%1").arg(i),"upstream",quint32(i+1),1,true});
+        values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
+        QString error;const auto legacy=build(values,&error);QVERIFY2(legacy,qPrintable(error));
+        configuration["schemaVersion"]=2;configuration["iec104Ranges"]=QJsonArray{};
+        values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
+        const auto current=build(values,&error);QVERIFY2(current,qPrintable(error));
+        QCOMPARE(current->blocks,legacy->blocks); // Same committed schema-6 payloads and identities.
+        configuration["iec104Ranges"]=QJsonArray{QJsonObject{{"rangeId","not-expanded"}}};
+        values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
+        QVERIFY(!build(values,&error));QCOMPARE(error,QString("RUNTIME_BUNDLE_FORWARDING_INVALID"));
+    }
     void optInExtendedPartitionBundle()
     {
         QString error;

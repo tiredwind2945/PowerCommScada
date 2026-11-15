@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "apiVersion": "v1",
+  "qtSeries": "6.10",
+  "frameworkRevision": "e172533917145f378355fa9270315c947bb687aa",
+  "compatibility": {
+    "matrixId": "scada-0.1-forward-0.1-app-0.10-external-input1-model6",
+    "sharedWebVersion": "1.0.0",
+    "forwardContractSha256": "eb75c23077f8e20742ff509422429f46a5bfef69c8a85bbcb93745603876a546",
+    "sharedWebSha256": "9e5d276725f8d1f0453f21d5bed8412dfd62fdeed13aa642b52b473ecadd9678",
+    "sharedChannelUiVersion": "1.0.0",
+    "sharedChannelUiSha256": "6a9af184829e42e46622a79bcc49166df25ef5f8e496e5e4fa174e62814e026f",
+    "sharedPointUiVersion": "1.0.0",
+    "sharedPointUiSha256": "b92f432429bcaf89a7bfd96e5bfa18518d8506ac3626b2059dc953be50c0ccf3",
+    "sharedBindingUiVersion": "1.0.0",
+    "sharedBindingUiSha256": "8f4f67fa95cbb2953de935cb313960c5fd41045b11d1d83546a1ead941275f9c"
+  },
+  "releaseBaseline": "development-candidate",
+  "migrationSource": {
+    "repository": "powercommforwarder",
+    "revision": "01fb0ae142f85e3eac4d5ee7e2173e758a7418f4",
+    "purpose": "source provenance only; not a reviewed release baseline"
+  },
+  "frameworkWorkingDiffSha256": "acd25f1dbe067b308ab6d3dc4d75866b041a35e905b6aad18b0be3fa01bf02eb",
+  "frameworkCapabilities": [
+    "iec104-receive-batch-v1",
+    "iec104-publish-batch-v1",
+    "app-publish-batch-v1"
+  ],
+  "candidateValidation": "short-tests; full-product capacity and long stability pending"
+}

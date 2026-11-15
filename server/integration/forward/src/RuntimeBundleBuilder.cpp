@@ -78,7 +78,12 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
     if (!source.forwardingConfigurationJson.isEmpty()) {
         if (source.forwardingConfigurationJson.size()>2*1024*1024) return fail("RUNTIME_BUNDLE_FORWARDING_CAPACITY");
         forwarding=QJsonDocument::fromJson(source.forwardingConfigurationJson).object();
-        if(forwarding.size()!=4 || forwarding["schemaVersion"]!=QJsonValue(1)
+        const bool legacy=forwarding.size()==4 && forwarding["schemaVersion"]==QJsonValue(1);
+        // Domain v2 ranges have already been expanded into each point's
+        // rangeOutputs. Keep rejecting raw, unexpanded ranges here.
+        const bool expanded=forwarding.size()==5 && forwarding["schemaVersion"]==QJsonValue(2)
+            && forwarding["iec104Ranges"].isArray() && forwarding["iec104Ranges"].toArray().isEmpty();
+        if((!legacy && !expanded)
             ||forwarding["projectId"]!=QJsonValue(source.projectId)||!forwarding["destinations"].isArray()
             ||!forwarding["mappings"].isArray())return fail("RUNTIME_BUNDLE_FORWARDING_INVALID");
         for(const auto &v:forwarding["destinations"].toArray()) {

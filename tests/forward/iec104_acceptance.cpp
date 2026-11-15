@@ -200,6 +200,7 @@ private slots:
         receiver.terminate(); QVERIFY(receiver.waitForFinished(5000));
     }
     void twoChannelsTwoHundredPoints() {
+        sendRound(0,0,false); // The preceding UDP test changed two source values.
         auto config=request("/config").value("data").toObject(); QCOMPARE(status,200);
         QString csv="id,name,type,inputIoa,outputIoa\n";
         for(int i=1;i<=200;++i) csv+=QStringLiteral("p%1,point %1,%2,%1,%3\n").arg(i).arg(i<=100?1:13).arg(1000+i);
@@ -209,7 +210,7 @@ private slots:
         config=request("/config/draft","PUT",{{"expectedRevision",config.value("draftRevision")},{"project",preview.value("project")}}).value("data").toObject(); QCOMPARE(status,200);
         const auto revision=config.value("draftRevision");
         request("/config/validate","POST",{{"revision",revision}}); QCOMPARE(status,200);
-        const auto job=request("/config/apply","POST",{{"revision",revision},{"expectedActiveRevision",QJsonValue(QJsonValue::Null)}}).value("data").toObject(); QCOMPARE(status,202);
+        const auto job=request("/config/apply","POST",{{"revision",revision},{"expectedActiveRevision",config.value("activeRevision")}}).value("data").toObject(); QCOMPARE(status,202);
         QTRY_COMPARE_WITH_TIMEOUT(request("/operations/"+job.value("operationId").toString()).value("data").toObject().value("state").toString(),QStringLiteral("succeeded"),15000);
         observer.connectTo("127.0.0.1",outputPort);
         QTRY_VERIFY_WITH_TIMEOUT(observer.isConnected(),5000);

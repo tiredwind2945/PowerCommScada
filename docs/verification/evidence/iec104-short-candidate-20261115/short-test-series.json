@@ -1,0 +1,27 @@
+[
+  {
+    "name": "priority-old-analog",
+    "returnCode": 1,
+    "passed": false
+  },
+  {
+    "name": "priority-new-analog",
+    "returnCode": 0,
+    "passed": true
+  },
+  {
+    "name": "priority-new-status",
+    "returnCode": 0,
+    "passed": true
+  },
+  {
+    "name": "priority-new-20000-analog",
+    "returnCode": 0,
+    "passed": true
+  },
+  {
+    "name": "priority-new-20000-status",
+    "returnCode": 0,
+    "passed": true
+  }
+]

@@ -22,6 +22,13 @@ python3 packaging/product/deploy.py verify --package /absolute/path/to/package.t
 
 正式 `--release` 继续要求完整已提交、干净且稳定的产品与 Framework 源码、精确 Framework 锁、Release 构建、已评审发布基线以及实际兼容/依赖验证，并重新构建 Web 资源。只有显式 `--release` 完成这些检查且使用 Release 配置后，才可能生成 `releaseEligible=true`；普通打包始终为 false。`development-migration` / `development-candidate` 不等于正式发布。签名与可信分发属于部署环境，SHA-256 检查不独立证明发布者身份。
 
+104批处理候选默认保留旧路径。隔离运行时可向产品运行器显式传入
+`POWERCOMM_IEC104_BATCH_INPUT=1`、`POWERCOMM_IEC104_BATCH_OUTPUT=1`；运行器只接受0/1，
+并只透传这两个专用开关，不继承其他任意环境变量。systemd模式须在对应服务环境中设置。
+回退同一包的旧路径时设为0并按原配置重启；无需修改工程、数据库或协议参数。
+候选依赖锁可额外固定`frameworkWorkingDiffSha256`，构建器核对基础提交及补丁摘要，
+避免将未提交的新接口误记为旧SDK。短测候选与未完成长稳必须在交付说明中明确区分。
+
 当前评审阶段暂不按时间使登录会话失效。正式 `--release` 暂时被阻止，须先确定并实现正式版本的登录会话策略，再审查和移除此门禁；开发包不受该门禁影响。
 
 完整归档使用 [manifest v2](../../contracts/deployment/v2/README.md)，含产品版本、实际构建配置、两个组件、按组件必需文件、逐文件归属/摘要及 provenance。安装后的选定清单仅含所选组件和实际文件，保留完整来源清单摘要；共享运行库按归属并集保留。v2 软件包不能交给旧 `packaging/legacy/forward-v1/deploy.py` 当作 v1 Forward 包。

@@ -1,0 +1,1341 @@
+{
+  "complete": true,
+  "fixturePid": 43716,
+  "fixtureLogs": {
+    "scada": "/tmp/powercommscada_minimal_loop_fixture-zrehzk/scada.log",
+    "forward": "/tmp/powercommscada_minimal_loop_fixture-zrehzk/forward.log"
+  },
+  "fixedAdminLogin": true,
+  "scope": {
+    "scheme": "forward",
+    "pointCount": 60000,
+    "channels": 80
+  },
+  "progress": "P\nPowerComm\n采集 · 转发 · 监控\n采集转发\n系统管理员\n修改密码\n退出登录\n\n暂时无法重新核验工作区权限；所有操作仍由服务端逐次检查。\n\n当前业务\n采集转发\n运行监控\n系统维护\n日志与事件\n系统信息\n北京时间 · UTC+8\n2026/11/15\n20:09:22\n\n配置或权限已更新，请重新核验并刷新页面数据。\n\n重新核验并刷新",
+  "commitReceipt": {
+    "actorUserId": "builtin-admin",
+    "afterPointId": "",
+    "afterSourceRow": 0,
+    "commit": {
+      "committedAt": "2026-11-15T12:06:53.710Z",
+      "preparedSha256": "320e7501b9f50bd26479b563e3424e9a4b0c977ab0bbb01b7170617144faaf11",
+      "revisionRowVersion": "3",
+      "schemaVersion": 1,
+      "setupRowVersion": "3",
+      "taskRowVersion": "285"
+    },
+    "counts": {
+      "added": 60000,
+      "conflict": 0,
+      "modified": 0,
+      "source_removed": 0,
+      "unchanged": 0
+    },
+    "createdAt": "2026-11-15T12:05:13.199Z",
+    "fileIndex": 80,
+    "generationEligible": false,
+    "inputSha256": "b17ef9fbf1be2f192100b3238f4889c8f000bfc35d9bff3acef27bd5bd929d2f",
+    "inspectionId": "forward80-input-check",
+    "preparation": {
+      "afterRow": 60000,
+      "planContentSha256": "d663259d5507905db681dc994e0729b6633fec3611d047aac0c104a45bac0fdf",
+      "planTaskRowVersion": "163",
+      "pointCount": 60000,
+      "preparedSha256": "320e7501b9f50bd26479b563e3424e9a4b0c977ab0bbb01b7170617144faaf11",
+      "schemaVersion": 1,
+      "sourceSha256": "d663259d5507905db681dc994e0729b6633fec3611d047aac0c104a45bac0fdf",
+      "startedAt": "2026-11-15T12:05:54.983Z",
+      "state": "completed"
+    },
+    "projectId": "default-project",
+    "recordType": "engineeringStaging",
+    "reviewPlan": {
+      "blockerCount": 0,
+      "blockers": [],
+      "contentSha256": "d663259d5507905db681dc994e0729b6633fec3611d047aac0c104a45bac0fdf",
+      "counts": {
+        "added": 60000,
+        "deleted": 0,
+        "kept": 0,
+        "modified": 0,
+        "unresolved": 0
+      },
+      "createdAt": "2026-11-15T12:05:54.921Z",
+      "generationEligible": false,
+      "pointCount": 60000,
+      "readyForGeneration": true,
+      "schemaVersion": 1,
+      "taskRowVersion": "163"
+    },
+    "revisionId": "partition-history-draft",
+    "revisionRowVersion": "2",
+    "rowCount": 60000,
+    "rowVersion": "285",
+    "schemaVersion": 1,
+    "setupRowVersion": "2",
+    "state": "completed",
+    "taskId": "forward80-staging",
+    "updatedAt": "2026-11-15T12:06:53.710Z",
+    "verification": {
+      "assignmentsSha256": "20ad5f73967161351f63e96e0a8f3c2ba4b6b6ca9c5238d45eadaa2171b955a9",
+      "draftCommitted": false,
+      "planTaskRowVersion": "163",
+      "pointCount": 60000,
+      "preparedSha256": "320e7501b9f50bd26479b563e3424e9a4b0c977ab0bbb01b7170617144faaf11",
+      "rowCount": 60000,
+      "schemaVersion": 1,
+      "sourceSha256": "d663259d5507905db681dc994e0729b6633fec3611d047aac0c104a45bac0fdf",
+      "structureSha256": "bbfbadd894388ea7c650871d78dd46874519a65291a93dbe56cd354c940675cf",
+      "verifiedAt": "2026-11-15T12:06:24.967Z",
+      "verifiedTaskRowVersion": "284"
+    }
+  },
+  "importMs": 120779,
+  "beforePublication": {
+    "draftPoints": 60000,
+    "eventPoints": 0,
+    "eventRows": 0,
+    "ok": true,
+    "points": 0,
+    "policies": 0,
+    "rows": 0
+  },
+  "forwardingReceipt": {
+    "configurationRowVersion": "1",
+    "contentSha256": "4a44b426237d769cf2399a7a28d7e46c6c12a2f9165cdf2865137bae03cfe42f",
+    "operationId": "partition-output",
+    "projectId": "default-project",
+    "replayed": false,
+    "revisionId": "partition-history-draft",
+    "revisionRowVersion": "4",
+    "schemaVersion": 1
+  },
+  "forwardingSaveMs": 649,
+  "readyMs": 84738,
+  "batchId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+  "gi": {
+    "failures": 0,
+    "gi": 80,
+    "points": 60000
+  },
+  "afterSnapshot": {
+    "draftPoints": 60000,
+    "eventPoints": 0,
+    "eventRows": 0,
+    "ok": true,
+    "points": 0,
+    "policies": 0,
+    "rows": 0
+  },
+  "outputGi": {
+    "capacityProfile": {
+      "changed": 0,
+      "earlyAnalog": 0,
+      "finalAnalog": 0,
+      "initial": 60000,
+      "invalidLatest": 0,
+      "invalidReceived": "0",
+      "lastGiUnique": 60000,
+      "pointsPerChannel": 750,
+      "totalPoints": 60000,
+      "unique": 60000
+    },
+    "commonAddress": 1,
+    "connected": true,
+    "connections": "1",
+    "generalInterrogationsCompleted": "1",
+    "host": "127.0.0.1",
+    "journalHealthy": true,
+    "lastError": "",
+    "lastSample": {
+      "cause": 20,
+      "commonAddress": 1,
+      "ioa": 60000,
+      "negative": false,
+      "quality": 0,
+      "qualityPresent": true,
+      "receivedAt": "2026-11-15T12:08:22.075Z",
+      "sourceTime": {
+        "date": "",
+        "invalid": false,
+        "kind": 0,
+        "raw": "",
+        "summerTime": false,
+        "time": ""
+      },
+      "test": false,
+      "typeId": 13,
+      "value": 89
+    },
+    "pid": "46678",
+    "port": 33183,
+    "samplesDropped": "55939",
+    "samplesReceived": "60000",
+    "samplesWritten": "4061",
+    "schemaVersion": 1,
+    "startedAt": "2026-11-15T12:08:21.668Z",
+    "state": "connected",
+    "updatedAt": "2026-11-15T12:08:22.144Z"
+  },
+  "tail": {
+    "activeRevisionId": "partition-history-draft",
+    "nextAfterPointId": null,
+    "points": [
+      {
+        "canReadHistory": true,
+        "canReadRealtime": true,
+        "historyRecording": "unsupported",
+        "historySources": [],
+        "metadataRevisionId": "partition-history-draft",
+        "metadataUnavailable": false,
+        "name": "point-059999",
+        "pointId": "p-195d3fe81634de2d365d76bbe421f05a5dc32759",
+        "sourceStatus": "active",
+        "sources": [
+          {
+            "bindingId": "b-195d3fe81634de2d365d76bbe421f05a5dc32759",
+            "channelId": "source-79",
+            "enabled": true,
+            "nodeId": "loop-node"
+          }
+        ],
+        "stateSemantics": null,
+        "unit": "kV",
+        "valueKind": "analog"
+      }
+    ],
+    "projectId": "default-project",
+    "purpose": "realtime",
+    "schemaVersion": 1
+  },
+  "sourceSubmissions": {
+    "completed": 60000,
+    "queueFullRetries": 0
+  },
+  "noHistoryDuringChanges": {
+    "draftPoints": 60000,
+    "eventPoints": 0,
+    "eventRows": 0,
+    "ok": true,
+    "points": 0,
+    "policies": 0,
+    "rows": 0
+  },
+  "outputChanges": {
+    "capacityProfile": {
+      "changed": 60000,
+      "earlyAnalog": 0,
+      "finalAnalog": 0,
+      "initial": 0,
+      "invalidLatest": 0,
+      "invalidReceived": "0",
+      "lastGiUnique": 60000,
+      "pointsPerChannel": 750,
+      "totalPoints": 60000,
+      "unique": 60000
+    },
+    "commonAddress": 1,
+    "connected": true,
+    "connections": "1",
+    "generalInterrogationsCompleted": "1",
+    "host": "127.0.0.1",
+    "journalHealthy": true,
+    "lastError": "",
+    "lastSample": {
+      "cause": 3,
+      "commonAddress": 1,
+      "ioa": 58500,
+      "negative": false,
+      "quality": 0,
+      "qualityPresent": true,
+      "receivedAt": "2026-11-15T12:08:53.259Z",
+      "sourceTime": {
+        "date": "",
+        "invalid": false,
+        "kind": 0,
+        "raw": "",
+        "summerTime": false,
+        "time": ""
+      },
+      "test": false,
+      "typeId": 13,
+      "value": 88
+    },
+    "pid": "46678",
+    "port": 33183,
+    "samplesDropped": "55939",
+    "samplesReceived": "120000",
+    "samplesWritten": "64061",
+    "schemaVersion": 1,
+    "startedAt": "2026-11-15T12:08:21.668Z",
+    "state": "connected",
+    "updatedAt": "2026-11-15T12:08:53.350Z"
+  },
+  "outputFinal": {
+    "capacityProfile": {
+      "changed": 59920,
+      "earlyAnalog": 0,
+      "finalAnalog": 80,
+      "initial": 0,
+      "invalidLatest": 0,
+      "invalidReceived": "0",
+      "lastGiUnique": 60000,
+      "pointsPerChannel": 750,
+      "totalPoints": 60000,
+      "unique": 60000
+    },
+    "commonAddress": 1,
+    "connected": true,
+    "connections": "1",
+    "generalInterrogationsCompleted": "1",
+    "host": "127.0.0.1",
+    "journalHealthy": true,
+    "lastError": "",
+    "lastSample": {
+      "cause": 3,
+      "commonAddress": 1,
+      "ioa": 16500,
+      "negative": false,
+      "quality": 0,
+      "qualityPresent": true,
+      "receivedAt": "2026-11-15T12:08:53.388Z",
+      "sourceTime": {
+        "date": "",
+        "invalid": false,
+        "kind": 0,
+        "raw": "",
+        "summerTime": false,
+        "time": ""
+      },
+      "test": false,
+      "typeId": 13,
+      "value": 34
+    },
+    "pid": "46678",
+    "port": 33183,
+    "samplesDropped": "55939",
+    "samplesReceived": "120080",
+    "samplesWritten": "64141",
+    "schemaVersion": 1,
+    "startedAt": "2026-11-15T12:08:21.668Z",
+    "state": "connected",
+    "updatedAt": "2026-11-15T12:08:53.600Z"
+  },
+  "noHistoryAfterChanges": {
+    "draftPoints": 60000,
+    "eventPoints": 0,
+    "eventRows": 0,
+    "ok": true,
+    "points": 0,
+    "policies": 0,
+    "rows": 0
+  },
+  "tailRealtime": {
+    "availability": "current",
+    "configRevision": "partition-history-draft",
+    "instanceId": "401991bf-c36b-4dcf-93aa-6270f2430b2d",
+    "nextSequence": "752",
+    "nodeId": "loop-node",
+    "partition": {
+      "incarnation": "1",
+      "partitionId": "part-645016f8e108738caa28ed74-0",
+      "planSha256": "bc62f84ab764fe5b242f97a39ace17ba5ac856fcc09c7f73e29cad68af76b63d",
+      "sessionEpoch": "6"
+    },
+    "point": {
+      "bindingId": "b-195d3fe81634de2d365d76bbe421f05a5dc32759",
+      "channelId": "source-79",
+      "pointId": "p-195d3fe81634de2d365d76bbe421f05a5dc32759",
+      "quality": {
+        "freshness": "fresh",
+        "raw": {
+          "bits": "0",
+          "protocol": "iec104"
+        },
+        "substituted": false,
+        "test": false,
+        "validity": "good"
+      },
+      "receivedTime": {
+        "nanos": 382000000,
+        "seconds": "1794744533"
+      },
+      "sourceGeneration": "1",
+      "sourceTime": null,
+      "value": {
+        "kind": "float64",
+        "value": 92
+      }
+    },
+    "projectId": "default-project",
+    "schemaVersion": 1,
+    "sessionEpoch": "6",
+    "streamId": "4d98003c-6f4c-4a7f-bc2e-36c61487e323"
+  },
+  "health": {
+    "business": "forward",
+    "checks": [
+      {
+        "detail": "entries=0; chargedBytes=0; hits=0; misses=0; evictions=0",
+        "name": "input-binding-projections",
+        "status": "ok"
+      },
+      {
+        "detail": "分区历史：批次 0，样本 0，失败尝试 0",
+        "name": "partition-history",
+        "status": "ok"
+      },
+      {
+        "detail": "{\"capacityRejected\":\"0\",\"committed\":\"0\",\"failed\":\"0\",\"pending\":0}",
+        "name": "protocol-events",
+        "status": "ok"
+      },
+      {
+        "detail": "business=forward; modules=persistence,identity,project,integration.powercore,integration.forward,realtime,event,history,diagnostics",
+        "name": "business-runtime",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "name": "forward-ingress",
+        "status": "ok"
+      },
+      {
+        "detail": "entries=80; encodedBytes=59481; droppedBatches=0; probeTimeouts=0",
+        "name": "forward-channel-states",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=memory; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=82; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=81; batches=19; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+        "name": "network-log",
+        "status": "ok"
+      },
+      {
+        "detail": "residentRoots=0; residentPages=0; copiedPages=0; capacityRejections=0; materializations=0",
+        "name": "realtime-storage",
+        "status": "ok"
+      },
+      {
+        "detail": "routes=1; unloadedRoutes=0; partitions=80; current=80; stale=0; missing=0; points=60000; applied=60080; rejected=0; resynchronizations=0",
+        "name": "realtime-partitions",
+        "status": "ok"
+      },
+      {
+        "detail": "saved=0; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+        "name": "point-checkpoints",
+        "status": "ok"
+      },
+      {
+        "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+        "name": "history-batches",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; queued=0; processed=13; rejectedCapacity=0; rejectedShutdown=0",
+        "name": "draft-artifacts",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=memory; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=12; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=memory; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "point-diagnostics",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "runtime-catalog",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=1; rejected=0",
+        "name": "forwarding-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "engineering-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=memory; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=6; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "forward-connection-journal",
+        "status": "ok"
+      },
+      {
+        "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+        "name": "event-history-recovery",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "history-queries",
+        "status": "ok"
+      },
+      {
+        "detail": "active=1; resyncRequired=0",
+        "name": "realtime-point-sets",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-subscriptions",
+        "status": "ok"
+      },
+      {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=80; encodedBytes=59481; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=0; residentPages=0; copiedPages=0; capacityRejections=0; materializations=0} | point-checkpoints=ok{saved=0; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T12:04:48.680Z",
+    "status": "ok",
+    "uptimeSeconds": 245,
+    "version": "0.1.0"
+  },
+  "restartReconcile": {
+    "status": 503,
+    "body": {
+      "code": "SCOPE_RESULT_UNKNOWN",
+      "message": "操作结果暂不可披露，请按原操作 ID 核验",
+      "requestId": "4fb90395-aacb-410d-942b-5355b0e7da6f",
+      "resource": "/api/v1/publication-batches/reconcile"
+    }
+  },
+  "restartReceipt": {
+    "batchId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+    "createdAt": "2026-11-15T12:07:24.862Z",
+    "expectedActualRevision": "",
+    "initiatedBy": "builtin-admin",
+    "nodes": [
+      {
+        "appliedProof": {
+          "committed": true,
+          "configRevision": "partition-history-draft",
+          "instanceId": "351c5325-62ac-4543-a6d6-4594bafd48b2",
+          "kind": "appliedReceipt",
+          "modelSha256": "3e6220476ece3dcad910a30ffce24fa104602dfc83adb62a0c05ebedacabdc9b",
+          "nodeId": "loop-node",
+          "observedAt": "2026-11-15T12:07:49.513Z",
+          "projectId": "default-project",
+          "publicationId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+          "sessionEpoch": "1"
+        },
+        "artifactFormat": "bundle_v1",
+        "artifactRowVersion": "1",
+        "derived": false,
+        "inputCount": "60000",
+        "modelSha256": "3e6220476ece3dcad910a30ffce24fa104602dfc83adb62a0c05ebedacabdc9b",
+        "nodeId": "loop-node",
+        "publicationId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+        "readyProof": null,
+        "rowVersion": "4",
+        "taskRowVersion": "6",
+        "taskStatus": "completed"
+      }
+    ],
+    "operationId": "op-cef6d22b-d00a-4a57-9bf5-4944e33d8b43",
+    "operationReceipt": true,
+    "projectId": "default-project",
+    "projectRowVersion": "2",
+    "queriedOperationId": "history-restart-original-check",
+    "requestSha256": "0fb618d59783fe942a8454ec342a023be603c2e0bfbbe58d728cb66017cd5eed",
+    "revisionId": "partition-history-draft",
+    "rowVersion": "8",
+    "runtimeReady": false,
+    "schemaVersion": 2,
+    "sourceRowVersion": "4",
+    "status": "committed_waiting_ready",
+    "updatedAt": "2026-11-15T12:09:01.940Z"
+  },
+  "restartedBatch": {
+    "batchId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+    "createdAt": "2026-11-15T12:07:24.862Z",
+    "expectedActualRevision": "",
+    "initiatedBy": "builtin-admin",
+    "nodes": [
+      {
+        "appliedProof": {
+          "committed": true,
+          "configRevision": "partition-history-draft",
+          "instanceId": "351c5325-62ac-4543-a6d6-4594bafd48b2",
+          "kind": "appliedReceipt",
+          "modelSha256": "3e6220476ece3dcad910a30ffce24fa104602dfc83adb62a0c05ebedacabdc9b",
+          "nodeId": "loop-node",
+          "observedAt": "2026-11-15T12:07:49.513Z",
+          "projectId": "default-project",
+          "publicationId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+          "sessionEpoch": "1"
+        },
+        "artifactFormat": "bundle_v1",
+        "artifactRowVersion": "1",
+        "derived": false,
+        "inputCount": "60000",
+        "modelSha256": "3e6220476ece3dcad910a30ffce24fa104602dfc83adb62a0c05ebedacabdc9b",
+        "nodeId": "loop-node",
+        "publicationId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+        "readyProof": {
+          "committed": true,
+          "configRevision": "partition-history-draft",
+          "inputCount": "60000",
+          "instanceId": "b3714336-15f6-4035-ae5f-a14eb0a3e4d5",
+          "kind": "partitionVector",
+          "modelSha256": "3e6220476ece3dcad910a30ffce24fa104602dfc83adb62a0c05ebedacabdc9b",
+          "nodeId": "loop-node",
+          "observedAt": "2026-11-15T12:09:36.849Z",
+          "partitions": [
+            [
+              "part-01bc8bbc10701bb8b31a7da6-0",
+              "1",
+              "93ff8466-dc43-4f39-bacb-552dc9912033",
+              "a8fc08b5-c019-4d71-ac49-c649c3059d19",
+              "1",
+              "750"
+            ],
+            [
+              "part-0422b51c731ea4c9c74cb048-0",
+              "1",
+              "4774e3b0-4050-482f-82cd-66deaecda39e",
+              "901761e5-398d-4dbe-9bb6-62db7a7e035c",
+              "1",
+              "750"
+            ],
+            [
+              "part-062eeff86ceb42853ad88204-0",
+              "1",
+              "f3df0984-e4c5-4b20-bf8e-0cc0724c3c9d",
+              "2b81aa57-a811-4d11-95e8-62066f440c90",
+              "1",
+              "750"
+            ],
+            [
+              "part-0684c9766615986e64d7b1fd-0",
+              "1",
+              "8a215d20-6d40-4679-a834-7430fc43168b",
+              "bcbf187f-21d7-4e04-94b6-c166f5966379",
+              "1",
+              "750"
+            ],
+            [
+              "part-08942471bec83d84e32f2f4a-0",
+              "1",
+              "0bbce755-fead-4c90-9fd9-40d494fb3fd2",
+              "7486d3e6-745c-449e-9c31-2e741e26fe58",
+              "1",
+              "750"
+            ],
+            [
+              "part-0ce433ffe261084ed7b51eeb-0",
+              "1",
+              "3405ee1d-910d-4cc1-a7b0-c002da1cb121",
+              "2ede3c0e-e153-49e9-92ad-df680785156e",
+              "1",
+              "750"
+            ],
+            [
+              "part-0fdbd38ccc18e418396a8961-0",
+              "1",
+              "9ecd9895-1e21-4a0c-9be9-f2b3aca5ac98",
+              "351ee30a-c543-4943-a7e1-af8e415ba3ba",
+              "1",
+              "750"
+            ],
+            [
+              "part-15edd0251ecfd06be92ccd08-0",
+              "1",
+              "6fd3c829-6176-4b37-ac4a-c49a13c37001",
+              "4d81b2a0-7ffa-4af2-8243-7e55a0843102",
+              "1",
+              "750"
+            ],
+            [
+              "part-1d9b058ed72e56c12bb23199-0",
+              "1",
+              "2fed2559-4ca0-42f0-862f-1bcf3f922304",
+              "a994ebfc-5265-4689-ba63-8518d98b9daf",
+              "1",
+              "750"
+            ],
+            [
+              "part-1fda853f8203c3ad1f429f7b-0",
+              "1",
+              "3f84179e-2286-4bc2-b985-821e03c3164a",
+              "baf2ffe7-4cb2-492c-98d2-f4670cbb60b8",
+              "1",
+              "750"
+            ],
+            [
+              "part-2157f87f392780ead6528e73-0",
+              "1",
+              "0bb6e19f-85e1-4e0a-b165-4cc4c4d03906",
+              "9ff3a6eb-d3ab-495b-974f-0acd6f5774b0",
+              "1",
+              "750"
+            ],
+            [
+              "part-22bcf4ca7d4a304a6a136558-0",
+              "1",
+              "246a405d-54d7-42ad-9e7d-24c7ec649b90",
+              "9a685321-8c8e-48de-a775-200fea4dfafe",
+              "1",
+              "750"
+            ],
+            [
+              "part-2512f1bc3e74e446e010a347-0",
+              "1",
+              "98078ef8-76cd-412b-9160-f40eeb6ffa82",
+              "bb03740c-9742-4993-b539-2e7d6904d1ba",
+              "1",
+              "750"
+            ],
+            [
+              "part-273617d20d4539972d85799f-0",
+              "1",
+              "ffee3a29-4d06-49c4-95bf-2c14bc9fe28f",
+              "dd93d191-6adf-4831-a75d-d87026adb207",
+              "1",
+              "750"
+            ],
+            [
+              "part-2c4b303cdbaf0dd7def12775-0",
+              "1",
+              "b0833e48-8bd3-4448-aaac-ed2ce8f16699",
+              "ad5fe173-9eae-455f-9820-cfae341833a4",
+              "1",
+              "750"
+            ],
+            [
+              "part-35e5f25d8fe1159849dbb714-0",
+              "1",
+              "3230a0cf-c6a1-4e52-bd5c-5e8a866a7262",
+              "6a94e2a4-f6ed-4468-85b2-e753090d24dd",
+              "1",
+              "750"
+            ],
+            [
+              "part-3b6d178fca2401b86e876dc9-0",
+              "1",
+              "70748d9f-c9fb-42ab-b89f-9ee0258325cc",
+              "8271156e-678e-4f69-9fd3-1d06787fe666",
+              "1",
+              "750"
+            ],
+            [
+              "part-3cadcd1a029554b6f4fb8565-0",
+              "1",
+              "55401a16-6843-4ff1-81ad-e9e00dbc573e",
+              "6afa9933-28e7-412d-9826-1d1d3558d7fa",
+              "1",
+              "750"
+            ],
+            [
+              "part-3db727fda1041be2ffd4b7da-0",
+              "1",
+              "ff1e7d1a-e5ab-40ef-a105-c59152301bd8",
+              "8d97e6cf-1460-459a-9e73-88080b94a2e4",
+              "1",
+              "750"
+            ],
+            [
+              "part-3dca97a7bb9ec035728cf38b-0",
+              "1",
+              "406a32d0-aa7d-4630-afe8-c75e112cbff2",
+              "4ee48d6c-bd34-41d7-ac11-20f5b3ed7bb6",
+              "1",
+              "750"
+            ],
+            [
+              "part-3fa8f0a050e4cd708e4663ab-0",
+              "1",
+              "b687a467-9df1-43b0-94a5-208d522c941f",
+              "8a49e03e-299f-47ee-9f9c-78f4ac6b4d43",
+              "1",
+              "750"
+            ],
+            [
+              "part-43a6506875850e3538561fce-0",
+              "1",
+              "e7715025-22d3-44e5-a82c-05b9e9d710ee",
+              "4e8c6567-55d3-4a80-aef9-4cc4d9fb2625",
+              "1",
+              "750"
+            ],
+            [
+              "part-48973630ec8562483241b678-0",
+              "1",
+              "121bf18c-ff14-434d-821b-c7474a5ed788",
+              "b954b05c-fc35-4f38-98de-72fbf164918c",
+              "1",
+              "750"
+            ],
+            [
+              "part-49a49e0ee170a2921ba2b4d3-0",
+              "1",
+              "17c6da24-b8e5-4e9c-bd40-5ee6585e7176",
+              "58cfe4ea-7633-46ce-8255-5b2162b9cf69",
+              "1",
+              "750"
+            ],
+            [
+              "part-4a81437dc8650b7bd98859d7-0",
+              "1",
+              "be9c4869-a7ff-4550-a5c9-1329b4f1e20b",
+              "b7625049-9665-430c-bd0f-aa423d35d0f6",
+              "1",
+              "750"
+            ],
+            [
+              "part-53ae19c30641c3a8c0903045-0",
+              "1",
+              "aa5e4cca-7ff4-45cf-88c6-7b51f6709673",
+              "d1d25afe-e8b6-4a95-80c2-429520a95c46",
+              "1",
+              "750"
+            ],
+            [
+              "part-55f12008eb9854459a03a962-0",
+              "1",
+              "3f376dcc-14c8-459d-b68a-9c9200344091",
+              "a95fa8f2-3c39-4038-849c-07541d0a235b",
+              "1",
+              "750"
+            ],
+            [
+              "part-56568923561d68b1f343de8c-0",
+              "1",
+              "2d11cc53-d7e1-4b1e-b81e-d7ff1d5a1e5d",
+              "acb61686-400b-45e6-8a84-b684f57a5e4d",
+              "1",
+              "750"
+            ],
+            [
+              "part-597503dc9bac7417788519ad-0",
+              "1",
+              "bc1b8cdd-5df6-4269-9d5f-11ea1b396afa",
+              "6dc428a1-d935-4711-bb4e-e53283434a82",
+              "1",
+              "750"
+            ],
+            [
+              "part-5a163ef4e983f2ce1cdf11bb-0",
+              "1",
+              "8b36fddb-0a88-4119-ad56-a61543ae6dce",
+              "cd149511-263c-4389-ae5a-26054b87608e",
+              "1",
+              "750"
+            ],
+            [
+              "part-5cc63508f53c7a229330f000-0",
+              "1",
+              "4d1a6a2c-15bc-43c6-a739-6380620a10f0",
+              "6c40855e-76af-4d40-a794-d5364b3bfba3",
+              "1",
+              "750"
+            ],
+            [
+              "part-5e46c587b3f2d9647991b4e5-0",
+              "1",
+              "0f4bd916-965a-49d1-a29f-877e77302f93",
+              "e6b113c2-a22e-4b5d-93d4-06c7a9e2dea4",
+              "1",
+              "750"
+            ],
+            [
+              "part-5eb595adc35a67431461abb8-0",
+              "1",
+              "41bc33bb-6807-45b2-a388-2cfef2d505da",
+              "407a9040-8906-4216-993a-a167d59dd130",
+              "1",
+              "750"
+            ],
+            [
+              "part-6029f57e49816878117c8a0d-0",
+              "1",
+              "3078e0dc-a5ba-4a61-9fc9-8919cc8d18f8",
+              "2dd3e700-ca32-4fc8-948f-a79854b9b4f9",
+              "1",
+              "750"
+            ],
+            [
+              "part-6401dc7779ddf2550ec84324-0",
+              "1",
+              "d76e2cb7-fd6c-40a8-be77-e2b9fd60be17",
+              "68277dc3-39bf-4a1a-a3e4-ef6281013f81",
+              "1",
+              "750"
+            ],
+            [
+              "part-645016f8e108738caa28ed74-0",
+              "1",
+              "cc670e26-e51c-4b35-8de9-dbc208d57b99",
+              "059474e9-cbb3-433a-a2d5-528245a05b7a",
+              "1",
+              "750"
+            ],
+            [
+              "part-6df2a977dd1f2b33ee38d99c-0",
+              "1",
+              "723d2e95-e49d-4d41-9695-81581e233e3e",
+              "12b00d27-01c5-4b86-8a9b-a165d04069ff",
+              "1",
+              "750"
+            ],
+            [
+              "part-6e7ed894de3bccccfea75b0f-0",
+              "1",
+              "9483822d-8367-4f87-aec6-2105b3287275",
+              "adbe74d9-ccd1-4042-8afd-53a07251f391",
+              "1",
+              "750"
+            ],
+            [
+              "part-6f8452267bf1fcc65c7892ad-0",
+              "1",
+              "dce9d614-5431-4e66-b236-eb1e9e30e8f8",
+              "ff6c9931-c9ab-4654-9d05-1571b0516ca2",
+              "1",
+              "750"
+            ],
+            [
+              "part-6f92e62fa36b7cd069fdca53-0",
+              "1",
+              "01a8996b-a8ba-4c06-8e1b-fa8c605ef0a5",
+              "bf1dd397-864c-4974-ab78-f665ab2667d5",
+              "1",
+              "750"
+            ],
+            [
+              "part-778df04eedd9438e65c641f6-0",
+              "1",
+              "91dbc28e-aa67-4a99-bab4-8ca00ef63c1e",
+              "b16d10f7-7852-4175-85b1-e8de6c1fe5a3",
+              "1",
+              "750"
+            ],
+            [
+              "part-7d16a0d30c9bfa5b9e5b3023-0",
+              "1",
+              "8a71d2d7-73d0-4344-84bf-5aa1d042b1e5",
+              "469e55c3-f8c9-42bb-b5d2-edf2783ec8b9",
+              "1",
+              "750"
+            ],
+            [
+              "part-825ce99446199a9de1f19fba-0",
+              "1",
+              "2f555524-a81a-4856-9657-59bbe65218bd",
+              "0d9983d6-b8b6-4568-8038-5b0b22bb00c2",
+              "1",
+              "750"
+            ],
+            [
+              "part-8a3977c935b04c800640bc07-0",
+              "1",
+              "352cd0b6-0df8-49cb-af39-4484061376f0",
+              "9c2c6e42-6fc4-42a3-bc88-9e8355767e6b",
+              "1",
+              "750"
+            ],
+            [
+              "part-8e4437f0cdf303016581135c-0",
+              "1",
+              "8ed0901e-fd41-4152-868f-88f03157d154",
+              "ba505e00-d802-4e5c-a717-6b0bc761ec1a",
+              "1",
+              "750"
+            ],
+            [
+              "part-904a46431e163b0b2b77e65c-0",
+              "1",
+              "dffbff9a-5657-4473-9e94-1069fae39b55",
+              "5fe243d9-254c-443b-80b3-c18b4efaf1a1",
+              "1",
+              "750"
+            ],
+            [
+              "part-9cdbe4331192895c6fd42983-0",
+              "1",
+              "4b362c3f-2650-49ec-b8c7-125230af6533",
+              "aa5afcc8-c396-44aa-8cca-fe997a2d0c4d",
+              "1",
+              "750"
+            ],
+            [
+              "part-9e94cd40df81c50a1de9a249-0",
+              "1",
+              "35d11fb7-22a3-4bf7-a8b7-91d7b1a2cfe5",
+              "fd8a1e6a-1222-49d4-a3dc-574ea1db46e8",
+              "1",
+              "750"
+            ],
+            [
+              "part-a1cafcda4b147445547fae48-0",
+              "1",
+              "883105db-80b9-491f-97a9-32a53d35154b",
+              "ad7dddf6-7516-420d-a44f-027980789013",
+              "1",
+              "750"
+            ],
+            [
+              "part-a88e52f174f09a793d94fb95-0",
+              "1",
+              "1d1b6f5b-13c4-4914-a61b-f48ffbf51b08",
+              "1e9de7df-d26d-45d6-8541-b8247849c30d",
+              "1",
+              "750"
+            ],
+            [
+              "part-ac09a39aee1712f1599bf1e9-0",
+              "1",
+              "8f03040b-d603-4b9c-8731-e993621ae610",
+              "36c90506-054e-4b8d-886f-7eeb4aa948f2",
+              "1",
+              "750"
+            ],
+            [
+              "part-ada987408d4654e36fc691a5-0",
+              "1",
+              "952e2f79-0ed3-4274-ad8b-a910326d323f",
+              "6d9fb41e-0ebf-45c3-b2de-a338a3245b8a",
+              "1",
+              "750"
+            ],
+            [
+              "part-ade62ef234772807769946a1-0",
+              "1",
+              "a5c1a5b6-6682-46f6-aab7-cd1a25cfa69a",
+              "022b186c-54da-465a-abd8-9b8ca7d2d352",
+              "1",
+              "750"
+            ],
+            [
+              "part-af1cf28d2ae8a56a031344a2-0",
+              "1",
+              "cbab55e2-8022-46df-a87b-233c41f7857b",
+              "9a8029c8-b136-4934-94fd-d1c26e45a77e",
+              "1",
+              "750"
+            ],
+            [
+              "part-afd7b38a6bd8d468c6a16c11-0",
+              "1",
+              "0f58087f-2a83-4831-aeed-e7143a28acb1",
+              "41bc3d9f-4b89-45e3-8120-81f4ef06e97c",
+              "1",
+              "750"
+            ],
+            [
+              "part-b0f9752cafc4d22a19fd1edb-0",
+              "1",
+              "2fb49e1c-8530-4306-8351-893b1e3ba8d4",
+              "e2eb497b-0795-49b8-9cb9-59106d67f539",
+              "1",
+              "750"
+            ],
+            [
+              "part-b2779daa48202e25cecf575e-0",
+              "1",
+              "ed4666e0-c4f2-4f9b-8a83-35af89d6d0bc",
+              "bf973783-43e7-40f1-a874-4f5f891830d3",
+              "1",
+              "750"
+            ],
+            [
+              "part-b7219fbd607a22378753f186-0",
+              "1",
+              "a851d77e-3622-42c3-a60d-023e1a6afa9d",
+              "e7a1b71b-fe96-4564-83ba-021942454bd7",
+              "1",
+              "750"
+            ],
+            [
+              "part-b908d45a39d14eaf6bf1a913-0",
+              "1",
+              "d0d5243c-da8c-47e2-8dad-ff8bc5e3c7a0",
+              "86383e12-c021-454d-9115-f942c6643e26",
+              "1",
+              "750"
+            ],
+            [
+              "part-b9c635275602122526ae7a93-0",
+              "1",
+              "2209a83a-9ac0-4861-8ec4-3fb24f25619a",
+              "7c22fd44-2f14-4599-9bf9-812255b4de01",
+              "1",
+              "750"
+            ],
+            [
+              "part-bc87944340971eea62861d46-0",
+              "1",
+              "74237b5b-cf0a-4cfb-a308-bdb232af1da1",
+              "30812d46-6ae4-4156-bb5e-aa4f4dbca748",
+              "1",
+              "750"
+            ],
+            [
+              "part-bd4193407a9cb5c79ad17f6f-0",
+              "1",
+              "d59e4c39-f708-4c82-a0d2-1e7fda76c4d2",
+              "a0431d29-2d58-476e-ae92-bc340158a0b9",
+              "1",
+              "750"
+            ],
+            [
+              "part-c212b3ffca5edfa74e06c284-0",
+              "1",
+              "93e98b59-5f0d-4ee7-ae15-094999a76d0d",
+              "23395ce5-0ced-4770-9443-894eb8381873",
+              "1",
+              "750"
+            ],
+            [
+              "part-d072837d2c120a49547f2b35-0",
+              "1",
+              "ffb7a714-a113-4d56-913b-5990e8f6b0cd",
+              "d5394b82-b9f4-4757-89cf-5892a9310978",
+              "1",
+              "750"
+            ],
+            [
+              "part-d14e30be4c59cc165cf19aee-0",
+              "1",
+              "57af6830-136a-41b9-b160-ffd16c3452e9",
+              "735b17a9-0d21-4516-a3e9-c9a859b28a6a",
+              "1",
+              "750"
+            ],
+            [
+              "part-d895c511747bbd22b5c14754-0",
+              "1",
+              "f2508def-6639-4cd7-81f1-9aa825837102",
+              "f2d6a65d-80db-43fa-ae80-05e2d07d3005",
+              "1",
+              "750"
+            ],
+            [
+              "part-dcab1d3af205fd866dc390f7-0",
+              "1",
+              "d359d478-354b-4656-8201-de2d5e6acc93",
+              "90e4578c-8caf-4a68-8d51-0c77dd976f10",
+              "1",
+              "750"
+            ],
+            [
+              "part-df5c11a16f206859b857ca56-0",
+              "1",
+              "f849d03e-2fb8-47ce-bc43-2575b585eca9",
+              "a61bb21c-34a9-4ab8-9ae5-50e2684bf5b9",
+              "1",
+              "750"
+            ],
+            [
+              "part-e48888a1b52afd7eb75fe6e0-0",
+              "1",
+              "1fe0566a-af72-4427-82b3-a4a27147318a",
+              "491d4724-f622-4e69-bc2c-f46ed6a4cd79",
+              "1",
+              "750"
+            ],
+            [
+              "part-e4a712aefc148229b32cdea0-0",
+              "1",
+              "f9aba972-2fb1-4885-a3ef-656369a44d62",
+              "072e2652-0363-4b25-bde1-b569d7500439",
+              "1",
+              "750"
+            ],
+            [
+              "part-e63282da12a71e5bf49940f7-0",
+              "1",
+              "5f6a57cf-a5d2-42fb-94fd-33165cf3b998",
+              "bcb86852-0ac2-444e-945c-4670a1d58fc5",
+              "1",
+              "750"
+            ],
+            [
+              "part-ea6c847d0645e7050aa9f258-0",
+              "1",
+              "92df3911-8e86-4913-84c5-b24788c257f4",
+              "4943fea4-ecd2-44c4-8e09-1d8a0e4b1a20",
+              "1",
+              "750"
+            ],
+            [
+              "part-ec99e061e271674229e6e530-0",
+              "1",
+              "076f1b09-714e-4632-bf6f-7290470c4e50",
+              "acd3aae7-f718-4de6-ac69-a4f518acea32",
+              "1",
+              "750"
+            ],
+            [
+              "part-eeae8fe6fd43ad316fc38ee5-0",
+              "1",
+              "bd5f9947-99fa-44ef-a11a-2e567ecb5e8e",
+              "2d5737ed-cad2-4331-b13d-1396d4408482",
+              "1",
+              "750"
+            ],
+            [
+              "part-f264891f628654aeb6204880-0",
+              "1",
+              "9395077e-b92b-446e-b474-6ffb565ea5c5",
+              "3b556e9a-a4c9-4085-95c2-fc0184943b7a",
+              "1",
+              "750"
+            ],
+            [
+              "part-f2d81944c33e0b59e590f3b2-0",
+              "1",
+              "46d2ce3b-32a0-419d-b569-5388241740f8",
+              "02d8e695-a89c-4acb-aa64-f9ebcc517cfb",
+              "1",
+              "750"
+            ],
+            [
+              "part-fb3e2fa091316b9ee1147a95-0",
+              "1",
+              "1a092542-dc51-4113-a922-1cd8dbf0a7e1",
+              "a684354d-4d48-4b1d-b8f0-7566577c43dd",
+              "1",
+              "750"
+            ],
+            [
+              "part-fb6efa5718ccc74acf747083-0",
+              "1",
+              "83945e7b-232a-4d87-bb56-a331e251a2c6",
+              "697550cc-a5cb-4ace-b030-ac5ef668510f",
+              "1",
+              "750"
+            ],
+            [
+              "part-fe4062169952ffef94bd653f-0",
+              "1",
+              "32045691-bb40-4dd0-b71f-5d65345e89ef",
+              "137bcaea-b8cd-402e-97a9-2550ec660e70",
+              "1",
+              "750"
+            ],
+            [
+              "part-ffa6a744d78d28386438b4a8-0",
+              "1",
+              "88bcd377-49f1-45c2-a1fa-066a1ba4c0a5",
+              "d05e11ea-f55d-498b-9c35-aceb79074a13",
+              "1",
+              "750"
+            ]
+          ],
+          "planSha256": "bc62f84ab764fe5b242f97a39ace17ba5ac856fcc09c7f73e29cad68af76b63d",
+          "projectId": "default-project",
+          "publicationId": "batch-10580d64-7c11-4da8-a965-55497c31c1a0",
+          "sessionEpoch": "6"
+        },
+        "rowVersion": "5",
+        "taskRowVersion": "6",
+        "taskStatus": "completed"
+      }
+    ],
+    "operationId": "op-cef6d22b-d00a-4a57-9bf5-4944e33d8b43",
+    "operationReceipt": false,
+    "projectId": "default-project",
+    "projectRowVersion": "2",
+    "requestSha256": "0fb618d59783fe942a8454ec342a023be603c2e0bfbbe58d728cb66017cd5eed",
+    "revisionId": "partition-history-draft",
+    "rowVersion": "10",
+    "runtimeReady": true,
+    "schemaVersion": 2,
+    "sourceRowVersion": "4",
+    "status": "ready",
+    "updatedAt": "2026-11-15T12:09:37.106Z"
+  },
+  "restartNoHistory": {
+    "draftPoints": 60000,
+    "eventPoints": 0,
+    "eventRows": 0,
+    "ok": true,
+    "points": 0,
+    "policies": 0,
+    "rows": 0
+  },
+  "outputRestart": {
+    "capacityProfile": {
+      "changed": 59920,
+      "earlyAnalog": 0,
+      "finalAnalog": 80,
+      "initial": 0,
+      "invalidLatest": 0,
+      "invalidReceived": "0",
+      "lastGiUnique": 60000,
+      "pointsPerChannel": 750,
+      "totalPoints": 60000,
+      "unique": 60000
+    },
+    "commonAddress": 1,
+    "connected": true,
+    "connections": "2",
+    "generalInterrogationsCompleted": "2",
+    "host": "127.0.0.1",
+    "journalHealthy": true,
+    "lastError": "",
+    "lastSample": {
+      "cause": 20,
+      "commonAddress": 1,
+      "ioa": 60000,
+      "negative": false,
+      "quality": 0,
+      "qualityPresent": true,
+      "receivedAt": "2026-11-15T12:09:07.258Z",
+      "sourceTime": {
+        "date": "",
+        "invalid": false,
+        "kind": 0,
+        "raw": "",
+        "summerTime": false,
+        "time": ""
+      },
+      "test": false,
+      "typeId": 13,
+      "value": 92
+    },
+    "pid": "46678",
+    "port": 33183,
+    "samplesDropped": "131878",
+    "samplesReceived": "240080",
+    "samplesWritten": "108202",
+    "schemaVersion": 1,
+    "startedAt": "2026-11-15T12:08:21.668Z",
+    "state": "connected",
+    "updatedAt": "2026-11-15T12:09:38.350Z"
+  },
+  "runtimeText": "全部\n遥信\n遥测\n其他\n统计\n⌄\n重新同步\n序号\n↑\n\t点位名称\n↕\n\t采集通道\t类型\t当前值\t质量\t接收时间\t采集状态\t操作\n1\tpoint-059999\t采集通道\t遥测\t92\t良好\t20:09:02.187\t当前有效\t详情\n第 1 页 / 共 1 页 · 1 点\n上一页\n下一页\n跳至\n页\n跳转",
+  "boundedPaging": true,
+  "errors": [],
+  "historyMode": "disabled",
+  "evidenceNote": "HTTP响应原件较大，未复制到Git；其余原始结果保留在下列原件路径，不删除或改变原始账本。",
+  "originalResult": {
+    "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/native-forward-80-r7/result.json",
+    "sha256": "88967ce033f424c8933656d4e73b2b1cc1e884d729f9d4f2a261d098757642e0"
+  }
+}

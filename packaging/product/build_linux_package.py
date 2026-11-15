@@ -45,6 +45,18 @@ def release_eligibility(lock: dict, sources: dict, configuration: str,
             and build_support.release_eligibility(lock, sources))
 
 
+def validate_framework_working_input(lock: dict, state: dict) -> None:
+    """A development lock may pin an uncommitted, reproducible Framework patch."""
+    expected = lock.get("frameworkWorkingDiffSha256")
+    if expected is None:
+        return
+    if (not isinstance(expected, str) or len(expected) != 64
+            or any(char not in "0123456789abcdef" for char in expected)
+            or state.get("revision") != lock.get("frameworkRevision")
+            or state.get("workingDiffSha256") != expected):
+        raise ValueError("Framework working input does not match the locked development patch")
+
+
 def validate_build_origin(root: Path, build: Path, release: bool = False) -> None:
     if Path(build_support.cmake_cache(build, "CMAKE_HOME_DIRECTORY")).resolve() != root.resolve():
         raise ValueError("Build directory belongs to another product checkout")
@@ -179,6 +191,7 @@ def main(argv=None) -> int:
         validate_committed_sources(root)
     directories = {"product": root, "framework": framework}
     sources = {name: build_support.source_state(path) for name, path in directories.items()}
+    validate_framework_working_input(lock, sources["framework"])
     eligible = release_eligibility(lock, sources, build_support.cmake_cache(build, "CMAKE_BUILD_TYPE"),
                                    args.release, args.development_evidence)
     if args.release and not eligible:

@@ -113,6 +113,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('--web-root',command)
         self.assertNotIn('--management-token-file',command)
 
+    def test_batch_switches_reach_packaged_process_without_general_env_inheritance(self):
+        record,release=install_fixture(self.directory,'forward','combined')
+        with patch.dict(os.environ, {'POWERCOMM_IEC104_BATCH_INPUT':'1',
+                                    'POWERCOMM_IEC104_BATCH_OUTPUT':'0', 'LD_PRELOAD':'not-inherited'}, clear=True):
+            _,env=runtime.command_environment(record,release,'Forward')
+            self.assertEqual(env['POWERCOMM_IEC104_BATCH_INPUT'],'1')
+            self.assertEqual(env['POWERCOMM_IEC104_BATCH_OUTPUT'],'0')
+            self.assertNotIn('LD_PRELOAD',env)
+        with patch.dict(os.environ, {'POWERCOMM_IEC104_BATCH_INPUT':'yes'}, clear=True):
+            with self.assertRaises(ValueError):runtime.command_environment(record,release,'Forward')
+
     def test_real_managed_forward_reports_pending_activation_separately(self):
         record,release=install_fixture(self.directory,'central','node')
         path=Path(record['configRefs']['forward'])

@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "scope": "framework-runtime-probe",
+  "systemAcceptance": false,
+  "stability": null,
+  "eventAuditPerformed": false,
+  "gatewayBeforeStop": {
+    "errors": "60000",
+    "initializedOutputPoints": 60000,
+    "inputBatch": {
+      "drainTurns": "0",
+      "drainedSamples": "0",
+      "largestDrainTurn": 0,
+      "largestReceiveBatch": 0,
+      "maximumDrainNanoseconds": "0",
+      "receiveCalls": "0"
+    },
+    "inputDiscarded": "0",
+    "inputHighWater": 57888,
+    "inputOverflows": "0",
+    "inputPending": 0,
+    "journalHealthy": true,
+    "lastError": "Channel \u8bf7\u6c42\u961f\u5217\u5df2\u6ee1",
+    "outputBatch": {},
+    "outputPending": 0,
+    "outputRejected": "46473",
+    "outputRetrying": 0,
+    "ready": true,
+    "schemaVersion": 1,
+    "scope": "framework-runtime-probe",
+    "state": 3,
+    "systemAcceptance": false
+  },
+  "parameters": {
+    "bin_dir": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/frozen-priority-tools",
+    "output": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/priority-old-analog",
+    "channels": 80,
+    "points": 60000,
+    "port_base": 36600,
+    "output_port": 36700,
+    "period_ms": 10000,
+    "gi_during_load": true,
+    "stability_only": false,
+    "settle_ms": 1000,
+    "compressed_journals": true,
+    "profile": "analog-heavy",
+    "rate": 6000,
+    "warmup_ms": 2000,
+    "burst_ms": 10000,
+    "burst_rate": 18000,
+    "recovery_ms": 30000,
+    "duration_ms": 10000,
+    "gi_rounds": 10,
+    "batch_output": 0,
+    "batch_input": 0
+  },
+  "failure": "Single-attempt GI failed; load was not started; Evidence rejected: Incomplete journal",
+  "giRoundStartSkewMs": [
+    3.947561
+  ],
+  "receiveAudit": null,
+  "resources": {
+    "source": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797536.457695985,
+      "peakRssBytes": 41549824,
+      "firstRssBytes": 655360,
+      "lastCpuSeconds": 7.62,
+      "lastTime": 797563.63493932,
+      "lastRssBytes": 41549824
+    },
+    "gateway": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797536.457695985,
+      "peakRssBytes": 559960064,
+      "firstRssBytes": 262144,
+      "lastCpuSeconds": 13.1,
+      "lastTime": 797563.63493932,
+      "lastRssBytes": 559960064
+    },
+    "receiver-0": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797545.502716263,
+      "peakRssBytes": 13123584,
+      "firstRssBytes": 11141120,
+      "lastCpuSeconds": 2.58,
+      "lastTime": 797563.63493932,
+      "lastRssBytes": 13123584
+    },
+    "receiver-1": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797545.502716263,
+      "peakRssBytes": 12775424,
+      "firstRssBytes": 11272192,
+      "lastCpuSeconds": 2.62,
+      "lastTime": 797563.63493932,
+      "lastRssBytes": 12107776
+    },
+    "receiver-2": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797545.502716263,
+      "peakRssBytes": 12779520,
+      "firstRssBytes": 11534336,
+      "lastCpuSeconds": 2.78,
+      "lastTime": 797563.63493932,
+      "lastRssBytes": 12279808
+    }
+  },
+  "passed": false
+}

@@ -13,6 +13,8 @@ target_link_libraries(powercomm_104_receiver PRIVATE Qt6::Core Qt6::Network Powe
 # Isolated open-loop load source. This is never installed with the product.
 add_executable(powercomm_104_open_loop open_loop_104.cpp)
 target_link_libraries(powercomm_104_open_loop PRIVATE Qt6::Core Qt6::Network PowerComm::IEC104)
+add_executable(powercomm_104_gateway_probe gateway104.cpp)
+target_link_libraries(powercomm_104_gateway_probe PRIVATE Qt6::Core PowerComm::App)
 
 if(POWERCOMMSCADA_BUILD_TESTS)
     find_package(Python3 QUIET COMPONENTS Interpreter)
@@ -38,5 +40,8 @@ if(POWERCOMMSCADA_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/test_open_loop_104.py"
             --source "$<TARGET_FILE:powercomm_104_open_loop>" --receiver "$<TARGET_FILE:powercomm_104_receiver>")
         set_tests_properties(powercomm_104_open_loop_tests PROPERTIES TIMEOUT 60 LABELS "simulation;integration;iec104")
+        add_test(NAME powercomm_104_journal_audit_tests COMMAND "${_simulator_test_python}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_104_journals.py")
+        set_tests_properties(powercomm_104_journal_audit_tests PROPERTIES TIMEOUT 30 LABELS "simulation;iec104")
     endif()
 endif()

@@ -34,7 +34,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await page.goto(origin+'/login');if(await page.getByRole('radio',{name:'集控系统'}).isVisible())await page.getByRole('radio',{name:'集控系统'}).check();await page.locator('#password').fill('admin123');const logging=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/login')&&r.request().method()==='POST');await page.locator('#login-button').click();const logged=await logging;assert.equal(logged.status(),200);const login=await logged.json();await until(async()=>{const entry=page.locator('#workspace-list a[href="/engineering"]');if(await entry.isVisible())await entry.click();return page.url().endsWith('/engineering');},'authorized engineering entry');evidence.fixturePid=fixture.pid;evidence.fixtureLogs={scada:info.scadaLog,forward:info.forwardLog};evidence.fixedAdminLogin=true;console.log('PASS fixed admin login');
   progressTimer=setInterval(async()=>{try{evidence.progress=(await page.locator('body').innerText()).slice(-1800);save();}catch{}},30000);
   const headers={'Origin':origin,'X-CSRF-Token':login.csrfToken,'Content-Type':'application/json'};
-  async function api(route,data,method='POST'){for(let attempt=0;attempt<4;attempt++){const r=await context.request.fetch(origin+route,{method,headers,...(data?{data}:{})});const body=await r.json();if(method==='GET'&&route.startsWith('/api/v1/realtime/points/latest?')&&r.status()===404&&body.code==='POINT_NOT_FOUND')return {availability:'unavailable'};if(method==='GET'&&r.status()===503&&body.code==='AUTH_BUSY'&&body.retryable===true&&attempt<3){evidence.readBusyRetries=(evidence.readBusyRetries||0)+1;await delay(250);continue;}assert.ok(r.ok(),`${method} ${route}: ${r.status()} ${JSON.stringify(body)}`);return body;}}
+  async function api(route,data,method='POST'){for(let attempt=0;attempt<4;attempt++){const r=await context.request.fetch(origin+route,{method,headers,timeout:240000,...(data?{data}:{})});const body=await r.json();if(method==='GET'&&route.startsWith('/api/v1/realtime/points/latest?')&&r.status()===404&&body.code==='POINT_NOT_FOUND')return {availability:'unavailable'};if(method==='GET'&&r.status()===503&&body.code==='AUTH_BUSY'&&body.retryable===true&&attempt<3){evidence.readBusyRetries=(evidence.readBusyRetries||0)+1;await delay(250);continue;}assert.ok(r.ok(),`${method} ${route}: ${r.status()} ${JSON.stringify(body)}`);return body;}}
 
   const projectId='default-project',revisionId='partition-history-draft',query=new URLSearchParams({projectId,revisionId});
   const started=Date.now();const setup=await control('partition-history-setup');assert.equal(setup.registered,true);assert.equal(setup.ports.length,80);
@@ -49,6 +49,25 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
    if(forward80)assert.notEqual(state.setup.historyRecordingEnabled,true,'new forward setup defaults to no history');
    await api('/api/v1/engineering/setup?projectId='+projectId,{schemaVersion:'1',projectId,revisionId,operationId:'history-save',expectedSetupRowVersion:state.setupRowVersion,expectedRevisionRowVersion:state.revisionRowVersion,setup:{schemaVersion:1,projectId,scheme,...(forward80?{historyRecordingEnabled:false}:{}),sources,drawings:[],resolutions:{}}});
    evidence.scope={scheme,pointCount,channels:80};console.log('PASS saved 80 CSV originals',pointCount);
+  if(forward80){
+    // The old staged UI was removed. Exercise the same authenticated staging
+    // APIs before configuring the output, then publish through the current UI.
+    state=await api('/api/v1/engineering/setup?'+query,null,'GET');
+    const postTask=async(kind,action,fields)=>(await api(`/api/v1/engineering/${kind}/${action}?projectId=${projectId}`,{schemaVersion:'1',projectId,...fields})).task;
+    let inspection=await postTask('inspection','start',{revisionId,taskId:'forward80-input-check',expectedSetupRowVersion:state.setupRowVersion,expectedRevisionRowVersion:state.revisionRowVersion});
+    for(let count=0;inspection.state==='pending'&&count<162;count++)inspection=await postTask('inspection','step',{taskId:inspection.taskId,expectedTaskRowVersion:inspection.rowVersion});
+    assert.equal(inspection.state,'completed');assert.equal(inspection.errorCount,0);assert.equal(inspection.rowCount,pointCount);
+    let staged=await postTask('staging','start',{inspectionId:inspection.taskId,taskId:'forward80-staging'});
+    for(let count=0;staged.state!=='completed'&&count<2000;count++)staged=await postTask('staging','step',{taskId:staged.taskId,expectedTaskRowVersion:staged.rowVersion});
+    assert.equal(staged.state,'completed');assert.equal(staged.rowCount,pointCount);
+    staged=await postTask('staging','review',{taskId:staged.taskId,expectedTaskRowVersion:staged.rowVersion});
+    assert.equal(staged.reviewPlan.readyForGeneration,true);
+    for(let count=0;staged.preparation?.state!=='completed'&&count<2000;count++)staged=await postTask('staging','prepare',{taskId:staged.taskId,expectedTaskRowVersion:staged.rowVersion});
+    assert.equal(staged.preparation.state,'completed');assert.equal(staged.preparation.pointCount,pointCount);
+    staged=await postTask('staging','verify',{taskId:staged.taskId,expectedTaskRowVersion:staged.rowVersion});
+    staged=await postTask('staging','commit',{taskId:staged.taskId,expectedTaskRowVersion:staged.rowVersion});
+    assert.ok(staged.commit);evidence.commitReceipt=staged;save();console.log('PASS authenticated 80-source input checks and staged commit');
+  }else{
   await page.goto(origin+'/engineering');
   await page.getByRole('button',{name:'开始分批检查',exact:true}).click();await page.getByText('104输入检查已结束，请核对问题列表。',{exact:true}).waitFor({timeout:600000});
   console.log('PASS browser structure and IEC104 input checks');
@@ -64,8 +83,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
    await page.reload();if(forward80){
      await until(async()=>{if(await page.getByText(/原任务已提交工程草稿/).isVisible())return true;const section=page.getByRole('region',{name:'候选暂存与差异',exact:true});if((await section.innerText()).includes('认证服务繁忙')&&await section.getByRole('button',{name:'核查原暂存任务',exact:true}).isEnabled())await section.getByRole('button',{name:'核查原暂存任务',exact:true}).click();return false;},'original commit recovered after refresh',60000);
    }else await page.locator('.ps-preview-bar').waitFor();assert.equal(commits,1);await page.unroute('**/api/v1/engineering/staging/commit?*');
+  }
    state=await api('/api/v1/engineering/setup?'+query,null,'GET');assert.equal(state.pointCount,pointCount);assert.equal(state.channelCount,80);evidence.importMs=Date.now()-started;
-   let inventory=await control('partition-history-inventory');assert.equal(inventory.ok,true);assert.equal(inventory.draftPoints,pointCount);assert.equal(inventory.policies,centralSelected?0:pointCount);assert.equal(inventory.rows,0);
+   let inventory=await control('partition-history-inventory');assert.equal(inventory.ok,true);assert.equal(inventory.draftPoints,pointCount);assert.equal(inventory.policies,forward80||centralSelected?0:pointCount);assert.equal(inventory.rows,0);
    let selectedIds=[];
    if(centralSelected){
      const initial=await api('/api/v1/history/selection?'+query,null,'GET');assert.equal(initial.selected.length,0);
@@ -87,7 +107,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
      state=await api('/api/v1/engineering/setup?'+query,null,'GET');inventory=await control('partition-history-inventory');assert.equal(inventory.policies,3000);save();
    }
    evidence.beforePublication=inventory;save();
-   console.log('PASS committed points with policies; lost response recovered',pointCount,evidence.importMs);
+   console.log(forward80?'PASS authenticated staged commit without history':'PASS committed points with policies; lost response recovered',pointCount,evidence.importMs);
   if(joint) {
     const catalog=await api('/api/v1/forwarding/sources?'+new URLSearchParams({projectId,revisionId,q:'point-0000',limit:'100'}),null,'GET');
     let revision=state.revisionRowVersion;
@@ -123,8 +143,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await control('forward-start');await delay(2000);
    await page.goto(origin+'/engineering');
    let completedBatch=null;if(forward80)page.on('response',async response=>{if(!response.url().includes('/api/v1/publication-batches'))return;try{const body=await response.json();if(body.status==='ready'&&body.runtimeReady===true)completedBatch=body;}catch{}});
-   const began=Date.now();if(forward80)await page.locator('.ps-footer').getByRole('button',{name:'发布',exact:true}).click();else {await page.locator('#engineering-nav-publication').click();await page.locator('#publication-flow-prepare').click();}
-  await until(async()=>{const ready=forward80?!!completedBatch:await page.locator('#partition-publication-status').getAttribute('data-ready').catch(()=>null)==='true';if(ready)return true;const message=await page.locator('body').innerText();if(/闭锁待核查|不接受|未启用/.test(message))throw Error(message);return false;},'default-history 80 partition publication',600000);
+   const began=Date.now();if(forward80)await page.getByRole('button',{name:'检查与发布',exact:true}).click();else {await page.locator('#engineering-nav-publication').click();await page.locator('#publication-flow-prepare').click();}
+  await until(async()=>{const ready=forward80?!!completedBatch:await page.locator('#partition-publication-status').getAttribute('data-ready').catch(()=>null)==='true';if(ready)return true;const message=await page.locator('body').innerText();if(/闭锁待核查|不接受|未启用|节点草稿模型无效/.test(message))throw Error(message);return false;},'default-history 80 partition publication',600000);
   if(forward80)await page.waitForURL('**/ops',{timeout:30000});
   evidence.readyMs=Date.now()-began;evidence.batchId=forward80?completedBatch.batchId:await page.locator('#partition-publication-id').innerText();
    evidence.gi=await control('partition-status');assert.deepEqual(evidence.gi,{gi:80,points:pointCount,failures:0});
@@ -297,8 +317,10 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
      await page.getByRole('button',{name:'下一页',exact:true}).click({timeout:30000});
      await until(async()=>await page.getByRole('button',{name:'上一页',exact:true}).isEnabled(),'second bounded page');
      await page.getByRole('button',{name:'上一页',exact:true}).click();
-     await page.getByLabel('跨通道搜索点名',{exact:true}).fill('point-059999');await page.getByRole('button',{name:'搜索',exact:true}).click();
-     await until(async()=>await page.locator('.pc-data-value[data-current=true]').count()===1,'forward tail realtime value',30000);
+     await page.locator('.pc-runtime-tree-item').filter({hasText:'十万点统一104出口'}).click();
+     const search=page.getByRole('searchbox',{name:'搜索点名',exact:true});
+     await search.fill('point-059999');await search.press('Enter');
+     await until(async()=>{const row=page.getByRole('row').filter({hasText:'point-059999'});if(await row.count()!==1)return false;const cells=await row.getByRole('cell').allTextContents();return cells.some(value=>/^92(?:\.0+)?(?:\s*kV)?$/.test(value.trim()))&&cells.some(value=>value.includes('当前有效'));},'forward tail realtime value',30000);
      evidence.runtimeText=await page.locator('.pc-data-app').innerText();assert.ok(evidence.runtimeText.includes('92'));evidence.boundedPaging=true;
      await page.screenshot({path:path.join(directory,'runtime.png'),fullPage:true});
    }

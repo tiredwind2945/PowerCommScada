@@ -1,0 +1,16 @@
+{
+  "tested-input-selection.json": "0edf0366ebb428c7a982acd40bc0c30b20e1e0efc10781c02472659f0c8c39e7",
+  "candidate.json": "8447832da741948fd70abd758b6b6b9a8ebec6a24650c8623ba495d1f4519849",
+  "product-80-channel-correctness.json": "34865acb7656d1b378f58d5f5fceb1dcfbf5e5620ce63db3ccb01bc40d992f1d",
+  "tested-sources.json": "ad1aa084d300e4392d1494f4c8549053393ed1e9c63d3c291e92f82fe39ea200",
+  "closure.json": "88674d7a2bb9e8acb5b5f49426110a328d40ac7438c57cc15e08a071001553e8",
+  "baseline-hardware.json": "147b96c0f563172691c227d6119055d82ca3502348d2067466cfcc698228b003",
+  "short-test-series.json": "45ecdf693c4dfa409b50fd9072a667e42ffa2cec6fd6be0fa2955e3c017c6f32",
+  "tested-dependencies.lock.json": "92bc1f209b65d679181b9e06669aef23eac65cad5cf422aa2c2cd48cda46d137",
+  "short-test-summary.json": "c35e5b953bd35f448f6de28f67a18fc92b309b08b22ecef1b0c3503973d8c96a",
+  "priority-new-20000-status/result.json": "f6268ae5d0f142805fad72424da92d7e635cebcf836ea288ca31ffe91dd3a794",
+  "priority-new-status/result.json": "59f267f847edee2df8fa2a560300a7a2cb22bca3eefb1eb55d28def0fbac4307",
+  "priority-new-20000-analog/result.json": "537519a9fe29699a425000d94759240857d6aaa0e6cb38645138b232ba3f996b",
+  "priority-old-analog/result.json": "d95a294c971bf6b114d982ce99bd28e12b2c0a9c748033fb8583fa5b3b996179",
+  "priority-new-analog/result.json": "f5b6abc2ae56634c8b3a4e3f454bc35efd8d391db8753cf49b348b50cd1c0070"
+}

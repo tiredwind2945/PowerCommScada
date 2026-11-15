@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <array>
 #include <cmath>
+#include "measurement104.h"
 
 namespace {
 volatile std::sig_atomic_t stopping = 0;
@@ -38,6 +39,13 @@ int main(int argc, char **argv)
         {"points-per-channel", "Output points in each of the 80 channel blocks", "points", "1250"},
         {"state-dir", "Private directory for status and bounded received samples", "directory"},
         {"run-for", "Stop after this many seconds (0 means persistent)", "seconds", "0"}});
+    parser.addOptions({{"journal", "New bounded receive evidence journal (Linux only)", "file"},
+        {"gi-rounds", "Exact GI attempts per connection; disables automatic incomplete-GI retry", "rounds"},
+        {"gi-budget-ms", "Hard per-attempt GI deadline", "milliseconds", "10000"},
+        {"expected-points", "Exact unique IOA count required in every measured GI", "points"}});
+    parser.addOption(QCommandLineOption("journal-zlib", "Use bounded lossless compressed evidence blocks"));
+    parser.addOption(QCommandLineOption("gi-command-file", "Read a monotonic positive test command counter for extra measured GI", "file"));
+    parser.addOption(QCommandLineOption("gi-command-only", "Issue measured GI only at the external round barrier"));
     parser.process(app);
     bool portOk = false, addressOk = false, durationOk = false, channelPointsOk = false, singleOk = false;
     const int port = parser.value("port").toInt(&portOk);
@@ -56,6 +64,17 @@ int main(int argc, char **argv)
         QTextStream(stderr) << "Invalid port, common address, points-per-channel, duration or state directory\n";
         return 2;
     }
+    bool roundsOk=false, budgetOk=false, expectedOk=false;
+    const bool measuredGi=parser.isSet("gi-rounds");
+    const int giRounds=parser.value("gi-rounds").toInt(&roundsOk);
+    const int giBudget=parser.value("gi-budget-ms").toInt(&budgetOk);
+    const int expectedPoints=parser.value("expected-points").toInt(&expectedOk);
+    if ((measuredGi && (!roundsOk || giRounds<1 || giRounds>100 || !budgetOk || giBudget<1 || giBudget>180000
+        || !expectedOk || expectedPoints<1 || expectedPoints>100000))
+        || (!measuredGi && (parser.isSet("expected-points") || parser.isSet("gi-budget-ms")))
+        || (parser.isSet("gi-command-only") && (!measuredGi || !parser.isSet("gi-command-file")))) return 2;
+    Measurement104::Journal journal;
+    if (!journal.open(parser.value("journal"), "receiver",parser.isSet("journal-zlib"))) return 3;
     QDir dir(parser.value("state-dir"));
     if (!dir.mkpath(".")) return 3;
     QLockFile lock(dir.filePath("receiver.lock"));
@@ -81,8 +100,44 @@ int main(int argc, char **argv)
     QString lastError;
     bool ioFailure = false;
     const QString startedAt = now();
+    QJsonArray giAttempts;
+    int giAttempt=0;
+    quint64 giRequest=0;
+    qint64 giStartedNs=0;
+    bool giTimedOut=false;
+    quint64 lastGiCommand=0;
+    int giInvalid=0;
+    QTimer giDeadline;
+    giDeadline.setSingleShot(true);
+    auto startGi = [&] {
+        interrogationPoints.clear();
+        giInvalid=0; ++giAttempt; giStartedNs=Measurement104::monotonicNs(); giTimedOut=false;
+        giRequest=client.requestGeneralInterrogation();
+        if (!giRequest) {
+            giAttempts.append(QJsonObject{{"attempt",giAttempt},{"passed",false},{"reason","submission_rejected"}});
+            return;
+        }
+        if (measuredGi) giDeadline.start(giBudget);
+    };
+    QObject::connect(&giDeadline, &QTimer::timeout, &app, [&] {
+        giTimedOut=true;
+        giAttempts.append(QJsonObject{{"attempt",giAttempt},{"passed",false},{"reason","deadline"},
+            {"unique",interrogationPoints.size()}});
+        // Do not issue another GI while the original request is unresolved.
+    });
     QObject::connect(&client, &Iec104Client::pointSampleReceived, &app, [&](const auto &point) {
         ++received;
+        if (measuredGi && point.causeOfTransmission==20 && giRequest) {
+            if (point.ioa<1 || point.ioa>quint32(expectedPoints) || interrogationPoints.contains(point.ioa)
+                || point.negative || point.test) ++giInvalid;
+            interrogationPoints.insert(point.ioa);
+        }
+        if (journal.active() && !journal.append({{"kind","sample"},{"receivedNs",QString::number(Measurement104::monotonicNs())},
+            {"connection",QString::number(connections)}, {"ioa",int(point.ioa)}, {"typeId",int(point.typeId)},
+            {"cause",int(point.causeOfTransmission)}, {"value",QJsonValue::fromVariant(point.value)},
+            {"quality",int(point.quality)}, {"qualityPresent",point.qualityPresent},
+            {"test",point.test}, {"negative",point.negative},
+            {"sourceTimeRaw",QString::fromLatin1(point.timestamp.raw.toHex())}})) ioFailure=true;
         if(capacityProfile) {
             if(point.causeOfTransmission==20)interrogationPoints.insert(point.ioa);
             int phase=4;
@@ -119,19 +174,49 @@ int main(int argc, char **argv)
         if (state == Iec104Client::Connected) {
             ++connections; lastError.clear();
             latestPhase.clear(); phases.fill(0); interrogationPoints.clear(); lastInterrogationPoints=0;
-            client.sendGeneralInterrogation();
+            if (measuredGi) {
+                if (connections==1) { giAttempt=0; if(!parser.isSet("gi-command-only"))startGi(); }
+                else if (connections==2) giAttempts.append(QJsonObject{{"passed",false},{"reason","reconnected"}});
+            } else client.sendGeneralInterrogation();
         }
     });
-    QObject::connect(&client, &Iec104Client::generalInterrogationFinished, &app, [&](quint64, const PowerComm::Error &error) {
+    QObject::connect(&client, &Iec104Client::generalInterrogationFinished, &app, [&](quint64 request, const PowerComm::Error &error) {
+        if (measuredGi && request == giRequest) {
+            giDeadline.stop();
+            const double elapsedMs=double(Measurement104::monotonicNs()-giStartedNs)/1000000;
+            if (!giTimedOut) giAttempts.append(QJsonObject{{"attempt",giAttempt},{"startedNs",QString::number(giStartedNs)},{"elapsedMs",elapsedMs},
+                {"unique",interrogationPoints.size()}, {"invalid",giInvalid}, {"passed",!error && !giInvalid && elapsedMs<=giBudget && interrogationPoints.size()==expectedPoints}});
+            giRequest=0;
+            if (!parser.isSet("gi-command-only") && !error && !giTimedOut && client.isConnected() && giAttempt<giRounds) QTimer::singleShot(0,&app,startGi);
+        }
         if(!error)++giComplete;
         lastInterrogationPoints=error?0:interrogationPoints.size();
         const auto connection=connections;
-        if(capacityProfile&&lastInterrogationPoints<totalPoints)QTimer::singleShot(5000,&app,[&,connection]{
+        if(!measuredGi&&capacityProfile&&lastInterrogationPoints<totalPoints)QTimer::singleShot(5000,&app,[&,connection]{
             if(client.isConnected()&&connections==connection){interrogationPoints.clear();client.sendGeneralInterrogation();}
         });
     });
     QObject::connect(&client, &Iec104Client::errorOccurred, &app, [&](const auto &error) { lastError = error.message.left(512); });
+    auto pollGiCommand = [&] {
+        if (measuredGi && parser.isSet("gi-command-file")) {
+            QFile command(parser.value("gi-command-file"));
+            if (command.open(QIODevice::ReadOnly)) {
+                bool valid=false;const auto bytes=command.read(32);const auto counter=bytes.trimmed().toULongLong(&valid);
+                if (!valid || bytes.size()>24 || counter<lastGiCommand) ioFailure=true;
+                else if (counter>lastGiCommand) {
+                    lastGiCommand=counter;
+                    if (giRequest || !client.isConnected()) giAttempts.append(QJsonObject{{"passed",false},{"reason","extra_gi_busy_or_disconnected"}});
+                    else startGi();
+                }
+            }
+        }
+    };
+    QTimer commandTimer;
+    commandTimer.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&commandTimer,&QTimer::timeout,&app,pollGiCommand);
+    if(parser.isSet("gi-command-file"))commandTimer.start(10);
     auto flush = [&] {
+        if (!journal.flush()) ioFailure=true;
         if (!pending.isEmpty()) {
             if (samples.size() + pending.size() > fileLimit) {
                 samples.close();
@@ -152,6 +237,9 @@ int main(int argc, char **argv)
             {"connections", QString::number(connections)}, {"samplesReceived", QString::number(received)},
             {"samplesWritten", QString::number(written)}, {"samplesDropped", QString::number(dropped)},
             {"generalInterrogationsCompleted", QString::number(giComplete)}, {"lastSample", last}, {"lastError", lastError}};
+        if(measuredGi) status["giMeasurement"]=QJsonObject{{"requiredRounds",giRounds},{"budgetMs",giBudget},
+            {"expectedPoints",expectedPoints},{"attempts",giAttempts},{"pending",giRequest!=0}, {"automaticRetry",false}};
+        status["journalHealthy"]=journal.healthy();
         if(capacityProfile)status["capacityProfile"]=QJsonObject{{"pointsPerChannel",pointsPerChannel},
             {"totalPoints",totalPoints},{"unique",latestPhase.size()},
             {"lastGiUnique",lastInterrogationPoints},
@@ -164,7 +252,7 @@ int main(int argc, char **argv)
     };
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, &app, [&] { flush(); if (stopping) app.quit(); });
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] { stopping = 1; client.disconnect(); flush(); });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] { stopping = 1; journal.append({{"kind","end"},{"success",!ioFailure}}); client.disconnect(); flush(); });
     std::signal(SIGTERM, stop); std::signal(SIGINT, stop);
     timer.start(250);
     if (duration) QTimer::singleShot(duration * 1000, &app, &QCoreApplication::quit);

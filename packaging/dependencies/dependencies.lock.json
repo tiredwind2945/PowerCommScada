@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "apiVersion": "v1",
   "qtSeries": "6.10",
-  "frameworkRevision": "44c4338d4357baf39f726b156a96f42a11133de5",
+  "frameworkRevision": "0c7b4330b6e74eb2c9e6e5c42e6fd7bf7f5fb91e",
   "compatibility": {
     "matrixId": "scada-0.1-forward-0.1-app-0.10-external-input1-model6",
     "sharedWebVersion": "1.0.0",
@@ -15,10 +15,16 @@
     "sharedBindingUiVersion": "1.0.0",
     "sharedBindingUiSha256": "8f4f67fa95cbb2953de935cb313960c5fd41045b11d1d83546a1ead941275f9c"
   },
-  "releaseBaseline": "development-migration",
+  "releaseBaseline": "development-candidate",
   "migrationSource": {
     "repository": "powercommforwarder",
     "revision": "01fb0ae142f85e3eac4d5ee7e2173e758a7418f4",
     "purpose": "source provenance only; not a reviewed release baseline"
-  }
+  },
+  "frameworkCapabilities": [
+    "iec104-receive-batch-v1",
+    "iec104-publish-batch-v1",
+    "app-publish-batch-v1"
+  ],
+  "candidateValidation": "short-tests-only; remaining features and extended acceptance excluded at user request"
 }

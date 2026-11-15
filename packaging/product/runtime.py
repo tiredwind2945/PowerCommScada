@@ -226,12 +226,27 @@ def require_text(value, name: str) -> str:
     return value
 
 
+def iec104_batch_environment(values=None) -> dict[str, str]:
+    values = os.environ if values is None else values
+    result = {}
+    for name in ("POWERCOMM_IEC104_BATCH_INPUT", "POWERCOMM_IEC104_BATCH_OUTPUT"):
+        value = values.get(name)
+        if value is not None:
+            if value not in {"0", "1"}:
+                raise ValueError("IEC104 batch flag must be 0 or 1: " + name)
+            result[name] = value
+    return result
+
+
 def command_environment(record: dict, release: Path, component: str) -> tuple[list[str], dict]:
     config = configuration(record, component)
     env = runtime_environment(release)
+    env.update(iec104_batch_environment())
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if component == "Scada":
         env.update(secrets_environment(Path(record["configRefs"]["scadaSecrets"])))
+        env.update(iec104_batch_environment(env))
+        env.update(iec104_batch_environment())
         identity = config.get("identity", {})
         if identity.get("enabled"):
             refs = list(identity.get("passwordPepperSecretRefs", {}).values())

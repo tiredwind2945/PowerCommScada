@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "scope": "framework-runtime-probe",
+  "systemAcceptance": false,
+  "stability": null,
+  "eventAuditPerformed": true,
+  "gatewayBeforeStop": {
+    "errors": "59491",
+    "initializedOutputPoints": 60000,
+    "inputBatch": {
+      "drainTurns": "16454",
+      "drainedSamples": "492000",
+      "largestDrainTurn": 228,
+      "largestReceiveBatch": 8,
+      "maximumDrainNanoseconds": "12729766",
+      "receiveCalls": "444000"
+    },
+    "inputDiscarded": "0",
+    "inputHighWater": 59491,
+    "inputOverflows": "0",
+    "inputPending": 0,
+    "journalHealthy": true,
+    "lastError": "\u8f93\u51fa\u6062\u590d\u5feb\u7167\u7f3a\u5c11 Point \u5f53\u524d\u503c\uff0c\u5df2\u8df3\u8fc7",
+    "outputBatch": {
+      "batchCount": "14440",
+      "largestBatch": 128,
+      "managerBatchCalls": "14440",
+      "managerBatchItems": "492179",
+      "maximumBatchQueueWaitMs": 414,
+      "maximumSessionFrames": 100,
+      "objects": "492179",
+      "pendingRequests": 0,
+      "queueDisconnects": "0",
+      "sampledMonotonicMs": "64019",
+      "sessions": [
+        {
+          "closing": false,
+          "highWaterFrames": 40,
+          "queuedBytes": 0,
+          "queuedFrames": 0,
+          "sessionId": "1"
+        },
+        {
+          "closing": false,
+          "highWaterFrames": 40,
+          "queuedBytes": 0,
+          "queuedFrames": 0,
+          "sessionId": "3"
+        },
+        {
+          "closing": false,
+          "highWaterFrames": 40,
+          "queuedBytes": 0,
+          "queuedFrames": 0,
+          "sessionId": "2"
+        }
+      ],
+      "unacceptedPublishes": "0",
+      "unknownPublishes": "0"
+    },
+    "outputPending": 0,
+    "outputRejected": "0",
+    "outputRetrying": 0,
+    "ready": true,
+    "schemaVersion": 1,
+    "scope": "framework-runtime-probe",
+    "state": 3,
+    "systemAcceptance": false
+  },
+  "parameters": {
+    "bin_dir": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/frozen-priority-tools",
+    "output": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/priority-new-analog",
+    "channels": 80,
+    "points": 60000,
+    "port_base": 36600,
+    "output_port": 36700,
+    "period_ms": 10000,
+    "gi_during_load": true,
+    "stability_only": false,
+    "settle_ms": 1000,
+    "compressed_journals": true,
+    "profile": "analog-heavy",
+    "rate": 6000,
+    "warmup_ms": 2000,
+    "burst_ms": 10000,
+    "burst_rate": 18000,
+    "recovery_ms": 30000,
+    "duration_ms": 10000,
+    "gi_rounds": 10,
+    "batch_output": 1,
+    "batch_input": 1
+  },
+  "failure": "",
+  "giRoundStartSkewMs": [
+    3.99783,
+    7.236395,
+    7.652597,
+    5.687437,
+    5.377982,
+    8.472911,
+    6.452361,
+    8.453151,
+    8.03864,
+    4.788405
+  ],
+  "receiveAudit": {
+    "schemaVersion": 1,
+    "kind": "iec104-receive-audit",
+    "systemAcceptance": false,
+    "sourceEvents": 432000,
+    "pipeline": {
+      "sourceSubmitToSendCallbackP99Ms": 2,
+      "sourcePlannedToSendCallbackP99UpperBoundMs": 8,
+      "sourceLatenessP99Ms": 6,
+      "sourceToInputP99Ms": 16,
+      "inputToSubmitP99Ms": 139
+    },
+    "failures": [],
+    "receivers": [
+      {
+        "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/priority-new-analog/receiver-0.jsonl",
+        "missing": 0,
+        "extra": 0,
+        "violations": 0,
+        "steadySamples": 60000,
+        "p99CeilingMs": 17,
+        "submitToReceiveP99Ms": 36,
+        "burstDrainAfterOfferedEndMs": 16,
+        "burstDrainPassed": true,
+        "passed": true
+      },
+      {
+        "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/priority-new-analog/receiver-1.jsonl",
+        "missing": 0,
+        "extra": 0,
+        "violations": 0,
+        "steadySamples": 60000,
+        "p99CeilingMs": 17,
+        "submitToReceiveP99Ms": 23,
+        "burstDrainAfterOfferedEndMs": 16,
+        "burstDrainPassed": true,
+        "passed": true
+      },
+      {
+        "path": "/home/epacs/Code/powercommscada/.build/iec104-performance-20261115/priority-new-analog/receiver-2.jsonl",
+        "missing": 0,
+        "extra": 0,
+        "violations": 0,
+        "steadySamples": 60000,
+        "p99CeilingMs": 17,
+        "submitToReceiveP99Ms": 31,
+        "burstDrainAfterOfferedEndMs": 16,
+        "burstDrainPassed": true,
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "resources": {
+    "source": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797566.105547681,
+      "peakRssBytes": 42205184,
+      "firstRssBytes": 655360,
+      "lastCpuSeconds": 37.07,
+      "lastTime": 797631.563799631,
+      "lastRssBytes": 42205184,
+      "quietFirstRssBytes": 42205184,
+      "quietLastRssBytes": 42205184
+    },
+    "gateway": {
+      "firstCpuSeconds": 0.0,
+      "firstTime": 797566.105547681,
+      "peakRssBytes": 531480576,
+      "firstRssBytes": 262144,
+      "lastCpuSeconds": 70.67,
+      "lastTime": 797631.563799631,
+      "lastRssBytes": 531480576,
+      "quietFirstRssBytes": 531480576,
+      "quietLastRssBytes": 531480576
+    },
+    "receiver-0": {
+      "firstCpuSeconds": 0.28,
+      "firstTime": 797571.132296105,
+      "peakRssBytes": 23072768,
+      "firstRssBytes": 20004864,
+      "lastCpuSeconds": 15.81,
+      "lastTime": 797631.563799631,
+      "lastRssBytes": 23072768,
+      "quietFirstRssBytes": 23072768,
+      "quietLastRssBytes": 23072768
+    },
+    "receiver-1": {
+      "firstCpuSeconds": 0.29,
+      "firstTime": 797571.132296105,
+      "peakRssBytes": 24399872,
+      "firstRssBytes": 21868544,
+      "lastCpuSeconds": 15.55,
+      "lastTime": 797631.563799631,
+      "lastRssBytes": 24166400,
+      "quietFirstRssBytes": 24166400,
+      "quietLastRssBytes": 24166400
+    },
+    "receiver-2": {
+      "firstCpuSeconds": 0.29,
+      "firstTime": 797571.132296105,
+      "peakRssBytes": 24064000,
+      "firstRssBytes": 20729856,
+      "lastCpuSeconds": 15.71,
+      "lastTime": 797631.563799631,
+      "lastRssBytes": 24064000,
+      "quietFirstRssBytes": 24064000,
+      "quietLastRssBytes": 24064000
+    }
+  },
+  "passed": true
+}
