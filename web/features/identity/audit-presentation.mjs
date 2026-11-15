@@ -18,7 +18,7 @@ export const auditModuleLabel = code => ({'integration.forward.protocol':'协议
 
 // Connection observations describe an event, not a successful user operation.
 export function auditOutcome(row) {
-  if(row.moduleId==='integration.forward.protocol')return {label:protocolPhaseLabel(row.details?.phase)||'协议事件',tone:row.action==='protocol.event.problem'||row.action==='protocol.event.gap'?'warning':'event'};
+  if(row.moduleId==='integration.forward.protocol'){const phase=protocolPhaseLabel(row.details?.phase)||'协议事件';return {label:row.details?.effectCertainty==='may_have_applied'?`${phase}（作用结果待核验）`:phase,tone:row.details?.effectCertainty==='may_have_applied'||row.action==='protocol.event.problem'||row.action==='protocol.event.gap'?'warning':'event'};}
   if(row.action==='network.channel.unavailable')return {label:'观测不可用',tone:'warning'};
   if(row.action==='network.channel.problem')return {label:'通道观测异常',tone:'warning'};
   if(row.action==='network.channel.counter_reset')return {label:'计数器重置（采样）',tone:'warning'};
