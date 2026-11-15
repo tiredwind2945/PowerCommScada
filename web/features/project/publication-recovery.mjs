@@ -5,7 +5,7 @@ export function publicationRestoreDenied(error, {dispatchAttempted = false} = {}
 }
 
 export function publicationEditingLocked(flow) {
-  return ['restoring', 'restore_error', 'preparing', 'review', 'submitting', 'publishing', 'waiting', 'unknown'].includes(flow.phase);
+  return ['cancelling', 'restoring', 'restore_error', 'preparing', 'review', 'submitting', 'publishing', 'waiting', 'unknown'].includes(flow.phase);
 }
 
 // These responses are emitted before this request can start a coordinator.
@@ -32,7 +32,7 @@ export function pendingPublicationState({dispatchAttempted, dispatchRejection, d
   };
   return {phase:dispatchAttempted ? 'publishing' : 'pending', dispatchAttempted:!!dispatchAttempted,
     message:dispatchAttempted ? '发布请求已受理，正在查询任务进度；系统不会重复下发。'
-      : '原任务尚未下发。点击发布会自动核对已保存配置并下发；也可先修改草稿。'};
+      : '原任务尚未下发。点击“检查与发布”即可继续，完成后自动进入实时数据。'};
 }
 
 function configurationFailure(error) {

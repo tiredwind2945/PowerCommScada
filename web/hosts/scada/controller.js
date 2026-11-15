@@ -257,13 +257,14 @@ function availableRuntimeEntry() {
   return workspaces().some(workspace=>workspace.entryPath==='/ops')
     ? runtimeEntry(callbacks.context?.business, activeModules) : null;
 }
-function openProjectRuntime(projectId, {realtime = false} = {}) {
+function openProjectRuntime(projectId, {realtime = false, overview = false} = {}) {
   const entry=availableRuntimeEntry();
   if(!entry||!projectId)return;
   const view=realtime&&activeModules.has('monitoring')?'realtime':entry.view;
   state.opsProjectId=projectId;
   state.opsOpenPoint=null;state.opsReturnReference=null;state.opsRuntimeReference=null;
   state.opsAutoSelectScreen=view==='screen';state.opsView=view;
+  if(overview)state.opsRealtimeOverviewRequest=(state.opsRealtimeOverviewRequest||0)+1;
   if(realtime){state.opsRuntimeRefreshVersion=(state.opsRuntimeRefreshVersion||0)+1;state.opsRealtimeOverviewRequest=0;}
   void navigate('/ops');
 }
@@ -283,7 +284,7 @@ function canSelectEngineeringView(next) {
   if (callbacks.context?.business === 'central' && next === 'screens' && !activeModules.has('configuration')) return false;
   if (callbacks.context?.business === 'central' && next === 'placement') return false;
   if (callbacks.context?.business === 'central' && next === 'acquisition' && (data.browsingPublished || !data.pointRevisionId)) return false;
-  if (callbacks.context?.business === 'forward' && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
+  if (currentPath === '/engineering' && callbacks.context?.business === 'forward' && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
   if (firstSetupLocked() && next !== 'setup' && !(next === 'publication' && data.flow.phase === 'unknown' && data.flow.task)) return false;
   if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next)
       && !(singlePageEngineering() && ['setup','forwarding'].includes(next))
@@ -295,6 +296,14 @@ function canSelectEngineeringView(next) {
     busy: simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts || legacyPublicationBusy(data),
     recoverySection: ['review', 'publishing', 'waiting', 'unknown'].includes(data.flow.phase) ? 'publication' : undefined,
   });
+}
+function renderForwardingEntryReason(nav) {
+  const note=dom.querySelector('#forwarding-entry-reason');
+  const data=state.engineering;
+  const blocked=nav.disabled&&!nav.hidden&&callbacks.context?.business==='forward';
+  note.hidden=!blocked;
+  note.textContent=!blocked?'':simpleFlowLocked(data)?'发布尚未结束，请在发布状态中核查原任务。':data.pendingEdits?'请先保存当前修改，再进入转发配置。':!data.projects.find(p=>p.projectId===data.selectedProjectId)?.activeRevisionId?'请先完成采集配置并发布，再配置转发。':'当前配置尚未就绪，请等待读取完成后重试。';
+  if(blocked)nav.setAttribute('aria-describedby',note.id);else nav.removeAttribute('aria-describedby');
 }
 const singlePageEngineering = () => ["forward", "auxiliary", "central"].includes(callbacks.context?.business);
 const singlePageSections = new Set(["overview", "setup", "acquisition", "forwarding", "publication"]);
@@ -370,6 +379,7 @@ function renderEngineeringView() {
     const nav = dom.querySelector(`#engineering-nav-${id}`);
     if (!activeModules.has(capability)) nav.hidden = true;
     nav.disabled = !canSelectEngineeringView(id);
+    if(id==='forwarding')renderForwardingEntryReason(nav);
   }
   if (callbacks.context?.business === 'central' && !activeModules.has('configuration')) dom.querySelector('#engineering-nav-screens').hidden = true;
   dom.querySelector('#engineering-nav-placement').hidden=callbacks.context?.business==='central'||!activeModules.has('equipment');
@@ -400,8 +410,9 @@ function renderEngineeringView() {
     dom.querySelector('#engineering-forward-details').hidden = true;
     if(separateForwarding){setupRoot.hidden=true;forwardingView.hidden=false;}
     const presentation=publicationPresentation(state.engineering.flow,{view:state.engineering.view,showOriginal:state.engineering.showOriginalPublication,showCompleted:state.engineering.showCompletedPublication});
-    const showPublication=presentation.visible;
-    const focusPublication=callbacks.context?.business==='forward'&&presentation.focused;
+    const automaticPublish=['preparing','review','submitting','publishing','completed'].includes(state.engineering.flow.phase)&&!!state.engineering.flow.publishClick||state.engineering.flow.enterRuntimeOnComplete&&['publishing','completed'].includes(state.engineering.flow.phase);
+    const showPublication=(presentation.visible&&!automaticPublish)||(state.engineering.partitionPublication&&state.engineering.view==='publication');
+    const focusPublication=showPublication&&callbacks.context?.business==='forward'&&presentation.focused;
     setupRoot.hidden=focusPublication||separateForwarding;
     dom.querySelector('#engineering-advanced-details').hidden=true;
     if(callbacks.context?.business==='forward'){
@@ -536,6 +547,7 @@ function renderEngineering() {
     publicationRecovery:(data.flow.task && data.flow.phase!=='completed') || data.flow.publishDenied || ['restoring','restore_error'].includes(data.flow.phase)
       ? {publicationId:data.flow.task?.publicationId, message:data.flow.publishDenied ? publicationDeniedMessage : data.flow.message, phase:data.flow.publishDenied ? 'read_denied' : data.flow.phase,
           revisionId:data.flow.task?.revisionId, nodeId:data.flow.task?.nodeId, nodeOffline:!!data.flow.nodeOffline,
+          canCancel:data.flow.task?.status==='pending_authorization'&&!data.flow.dispatchAttempted&&!data.flow.publishDenied&&!['restoring','cancelling','preparing','submitting','publishing','waiting','unknown'].includes(data.flow.phase),
           status:publicationStatusNames[data.flow.task?.status] || '待核验'} : null,
     onSessionExpired:commonExpired,onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'setup');},
     onSetupRead:result=>{if(!current()||result.revisionId!==data.channelRevisionId)return;const next=!!result.generated;if(data.setupGeneration?.projectId===projectId&&data.setupGeneration?.revisionId===result.revisionId&&data.setupGeneration.generated===next)return;data.setupGeneration={projectId,revisionId:result.revisionId,generated:next};renderEngineering();},
@@ -552,6 +564,7 @@ function renderEngineering() {
       data.flow.phase='idle';if(!data.flow.publishDenied)data.flow.message='';data.flow.review=null;clearPublicationSource();renderEngineering();
     },
     onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();if(singlePageEngineering())openInlineSection(view);},
+    onCancelPublication:()=>{if(current())void cancelPendingPublication();},
     onPublicationRecovery:()=>{if(!current())return;if(data.flow.phase==='restore_error'||data.flow.publishDenied){void restoreSimplePublication();return;}data.showOriginalPublication=true;data.showCompletedPublication=true;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');if(['pending','review'].includes(data.flow.phase))void publishSimpleConfiguration();},
     onPublish:()=>{if(current())void publishSimpleConfiguration();},
     onGenerateAndRun:revisionId=>{
@@ -585,8 +598,9 @@ function renderEngineering() {
     partitioned,publishRequest:data.partitionPublishRequest||0,
     visible:partitioned&&currentPath==='/engineering'||data.view==='publication'&&currentPath==='/engineering',
     hidden:partitioned&&data.view!=='publication',
+    onAttention:()=>{if(current()){data.view='publication';renderEngineering();}},
     onReturn:()=>{data.partitionPublication=false;data.partitionPublishRequest=0;data.view='setup';renderEngineering();},
-    onRuntime:()=>openProjectRuntime(projectId),
+    onRuntime:()=>openProjectRuntime(projectId,{overview:true}),
     locked:Object.entries(data.pendingSources).some(([source,pending])=>source!=='publication'&&pending)||data.creatingDraft||data.discoveringDrafts,
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
     onCommitted:(value,{autoEnter=false}={})=>{if(current()&&value.status==='ready'&&value.runtimeReady){
@@ -1801,6 +1815,23 @@ async function recoverRelatedPublication() {
   }
 }
 
+async function cancelPendingPublication() {
+  const data=state.engineering,flow=data.flow,task=flow.task;
+  if(!task||task.status!=='pending_authorization'||flow.dispatchAttempted||flow.publishDenied||flow.publishClick||(simpleFlowLocked(data)&&flow.phase!=='review'))return;
+  const client=flow.client||simpleClient();if(!client)return;
+  flow.phase='cancelling';flow.message='正在取消未发布任务…';renderEngineering();
+  try {
+    const result=await client.cancel(task);
+    if(disposed||data!==state.engineering)return;
+    applySimpleTask(result);
+  } catch(error) {
+    if(disposed||data!==state.engineering)return;
+    if(error.status===401){expireSession();return;}
+    flow.phase='waiting';flow.message=error.message||'取消结果待核验，请查询原任务。';
+    flow.client=client;renderEngineering();
+  }
+}
+
 async function publishSimpleConfiguration(requestedRevision) {
   const data = state.engineering, flow = data.flow;
   const revisionId = requestedRevision || (flow.phase==='pending' ? flow.task?.revisionId : data.channelRevisionId);
@@ -1809,7 +1840,7 @@ async function publishSimpleConfiguration(requestedRevision) {
       || (flow.dispatchAttempted && flow.task && !['failed','rejected','expired'].includes(flow.task.status))) return;
   if (flow.publishClick || !revisionId || (revisionId !== data.channelRevisionId && !originalPending()) || data.pendingEdits) return;
   flow.publishClick = true;
-  data.view = 'publication'; renderEngineering();
+  renderEngineering();
   try {
     await publishFromExplicitClick({
       current:()=>!disposed && data===state.engineering && (revisionId===data.channelRevisionId || originalPending()) && !data.pendingEdits && !flow.publishDenied,
@@ -1829,7 +1860,8 @@ async function confirmSimplePublication() {
   if (flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId) return;
   const review = flow.review;
   flow.dispatchFailure = ''; flow.dispatchRejection = null; flow.nodeOffline = false;
-  flow.enterRuntimeOnComplete = !!flow.publishClick || singlePageEngineering();
+  flow.enterRuntimeOnComplete = true;
+  data.showCompletedPublication = false;
   flow.dispatchAttempted = true;
   rememberSimplePublication({...review.task, projectId: data.selectedProjectId});
   flow.phase = "submitting"; flow.message = "正在受理发布…"; renderEngineering();
@@ -1855,6 +1887,12 @@ function projectActiveMessage(data) {
 function applySimpleTask(task) {
   const data = state.engineering;
   const flow = data.flow;
+  if(task.status==='expired') {
+    flow.task=null;flow.review=null;flow.phase='idle';flow.dispatchAttempted=false;flow.enterRuntimeOnComplete=false;
+    flow.message='未发布任务已取消，已保存配置保持不变。';data.publication=null;data.showOriginalPublication=false;data.showCompletedPublication=false;
+    try {window.sessionStorage?.removeItem(`powercomm-publication:${state.session.user.userId}:${data.selectedProjectId}`);} catch (_) {}
+    data.editingMessage=flow.message;data.view='setup';renderEngineering();return;
+  }
   flow.task = task; data.publication = task;
   flow.nodeId = task.nodeId; flow.nodes = [task.nodeId];
   dom.querySelector("#publication-task-id").value = task.publicationId;
@@ -1863,7 +1901,6 @@ function applySimpleTask(task) {
       : task.status === "pending_authorization" ? pendingPublicationState(flow).message
         : `发布状态：${publicationStatusNames[task.status] || task.status}`;
   if (task.status === "completed") {
-    if (flow.enterRuntimeOnComplete && singlePageEngineering() && callbacks.context?.business === 'forward') {data.showCompletedPublication = true; data.view = 'publication';}
     flow.phase = "completed";
     if (task.revisionId === data.channelRevisionId) {data.sealedRevisionId = task.revisionId; retirePublishedDraft();}
     data.editingMessage = flow.message;
@@ -1997,7 +2034,7 @@ function renderSimpleEngineering() {
     more.disabled = locked || data.pendingEdits;
     more.addEventListener("click", () => void discoverEngineeringDrafts(true)); choices.append(more);
   }
-  dom.querySelector("#publication-flow-status").textContent = flow.message || "点击发布，系统会自动检查配置并下发运行。";
+  dom.querySelector("#publication-flow-status").textContent = flow.message || "检查通过后自动发布，完成后进入实时数据。";
   const flowStatus = dom.querySelector("#publication-flow-status");
   const needsAttention = flow.nodeOffline || ["error", "review_error", "waiting", "unknown"].includes(flow.phase);
   flowStatus.hidden = callbacks.context?.business === 'central' && !flow.message && !needsAttention;
@@ -2022,14 +2059,14 @@ function renderSimpleEngineering() {
   const runtime=dom.querySelector('#publication-flow-runtime');
   const runtimeTarget=availableRuntimeEntry();
   runtime.hidden=!(runtimeTarget&&flow.phase==='completed'&&flow.task?.status==='completed'&&project?.activeRevisionId===flow.task.revisionId);
-  runtime.textContent=runtimeTarget?.label||'进入运行监控';
+  runtime.textContent='检查采集与转发';
   runtime.disabled=data.pendingEdits||locked;
   const review = dom.querySelector("#publication-flow-review");
   review.hidden = !flow.review;
   const confirm = dom.querySelector("#publication-flow-confirm");
   confirm.hidden = flow.phase !== "review" || flow.publishClick;
   confirm.disabled = flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId;
-  confirm.textContent = "发布";
+  confirm.textContent = "检查与发布";
   const cancel=dom.querySelector("#publication-flow-cancel");
   cancel.hidden=singlePageEngineering()&&["preparing","submitting","publishing","waiting","unknown"].includes(flow.phase);
   cancel.disabled = ["preparing", "submitting"].includes(flow.phase);
@@ -2058,6 +2095,7 @@ function renderSimpleEngineering() {
   }
   for (const id of [...engineeringViews, 'setup'])
     dom.querySelector(`#engineering-nav-${id}`).disabled = !canSelectEngineeringView(id);
+  renderForwardingEntryReason(dom.querySelector('#engineering-nav-forwarding'));
 }
 
 const pointIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -2960,7 +2998,7 @@ dom.querySelector("#publication-flow-prepare").addEventListener("click", () => {
 dom.querySelector('#publication-flow-runtime').addEventListener('click',()=>{
   const data=state.engineering,project=data.projects.find(p=>p.projectId===data.selectedProjectId),flow=data.flow;
   if(data.pendingEdits||flow.phase!=='completed'||flow.task?.status!=='completed'||project?.activeRevisionId!==flow.task.revisionId)return;
-  openProjectRuntime(project.projectId);
+  openProjectRuntime(project.projectId,{overview:true});
 });
 dom.querySelector("#publication-flow-confirm").addEventListener("click", () => void publishSimpleConfiguration());
 dom.querySelector("#publication-flow-cancel").addEventListener("click", () => cancelSimpleReview());

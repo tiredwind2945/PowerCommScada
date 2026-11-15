@@ -107,6 +107,13 @@ public:
     persistence::DbResult<std::optional<project::PublicationTask>> find(
         QStringView) override
     { return persistence::DbResult<std::optional<project::PublicationTask>>::failure({}); }
+    persistence::DbResult<project::PublicationTask> cancelPendingAuthorized(
+        const project::PublicationTaskCreationRequest &request, const identity::CurrentSessionResult &actor) override
+    {
+        if(!actor.succeeded())return persistence::DbResult<project::PublicationTask>::failure({});
+        return transition(request.publicationId,project::PublicationTaskStatus::PendingAuthorization,
+            project::PublicationTaskStatus::Expired,current.task.rowVersion);
+    }
     persistence::DbResult<project::PublicationTask> expire(
         QStringView, quint64) override
     { return persistence::DbResult<project::PublicationTask>::failure({}); }
@@ -225,6 +232,7 @@ class TestPublicationPreparationWorker : public QObject
     Q_OBJECT
 private slots:
     void boundsRequestsAndOwnsRepositoryThread();
+    void cancellationRunsOnRepositoryThread();
     void boundedCreationRequiresBudgetAndNoFallback();
     void recoveryFailurePreventsWorkerStartup();
     void revisionReadFailurePreventsWorkerStartup();
@@ -261,6 +269,18 @@ void TestPublicationPreparationWorker::boundedCreationRequiresBudgetAndNoFallbac
     const auto result=submitted.result.result();QVERIFY(!result);
     QCOMPARE(result.error().diagnosticCode,QString("PUBLICATION_BOUNDED_CREATE_UNAVAILABLE"));
     QCOMPARE(activity->creations.load(),0);
+    QVERIFY(worker.stop());
+}
+
+void TestPublicationPreparationWorker::cancellationRunsOnRepositoryThread()
+{
+    auto activity=std::make_shared<Activity>();const auto now=QDateTime::currentDateTimeUtc();
+    project::BoundedPublicationPreparationWorker worker([activity,now](QString *)->std::unique_ptr<project::IPublicationTaskRepository>{return std::make_unique<FakeTasks>(activity,now);});
+    QVERIFY(worker.start());project::PublicationTaskCreationRequest request;request.publicationId="publication-1";
+    auto cancel=worker.submitCancelPending(request,session(now));QVERIFY(cancel.accepted());cancel.result.waitForFinished();
+    QVERIFY(cancel.result.result());QCOMPARE(cancel.result.result().value().status,project::PublicationTaskStatus::Expired);
+    QCOMPARE(activity->transitionOn.load(),activity->createdOn.load());
+    QVERIFY(activity->transitionOn.load()!=reinterpret_cast<quintptr>(QThread::currentThreadId()));
     QVERIFY(worker.stop());
 }
 

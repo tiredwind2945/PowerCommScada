@@ -628,3 +628,19 @@ test('offline original task recheck is read-only and resumes the same task once 
   assert.ok(h.calls.every(call=>call.method==='GET'));
   h.done();
 });
+
+test('cancel pending task preserves configuration and posts once',async()=>{
+ const h=harness([endpoint('POST','/api/v1/publication-tasks/cancel',json(task({status:'expired',rowVersion:'2'})))]);
+ assert.equal((await h.workflow.cancel(task())).status,'expired');h.done();
+ assert.equal(h.calls[0].body.publicationId,publicationId);
+ assert.equal(h.calls[0].request.headers['X-CSRF-Token'],'csrf-current');
+});
+test('lost cancellation receipt queries original task without replaying cancellation',async()=>{
+ const h=harness([endpoint('POST','/api/v1/publication-tasks/cancel',null,{error:Error('lost')}),endpoint('GET','/api/v1/publication-tasks',json(task({status:'expired'})))]);
+ assert.equal((await h.workflow.cancel(task())).status,'expired');h.done();
+});
+test('active tasks cannot be cancelled and unknown cancellation stays unresolved',async()=>{
+ const h=harness([]);await assert.rejects(h.workflow.cancel(task({status:'activating'})));h.done();
+ const pending=harness([endpoint('POST','/api/v1/publication-tasks/cancel',null,{error:Error('lost')}),endpoint('GET','/api/v1/publication-tasks',json(task()))]);
+ await assert.rejects(pending.workflow.cancel(task()),/取消结果待核验/);pending.done();
+});

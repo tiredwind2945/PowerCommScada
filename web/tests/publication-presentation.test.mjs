@@ -4,7 +4,7 @@ import {publicationPresentation,canReviewSavedForwardSetup,singlePageView} from 
 
 test('review and a rejected pending task stay in the publication step until explicitly returning',()=>{
   const review=publicationPresentation({phase:'review'},{view:'publication',showOriginal:true});
-  assert.equal(review.focused,true);assert.match(review.description,/尚未下发/);assert.match(review.title,/检查通过/);
+  assert.equal(review.focused,true);assert.match(review.description,/正在发布/);assert.match(review.title,/检查通过/);
   const rejected=publicationPresentation({phase:'pending'},{view:singlePageView('publication','forward'),showOriginal:true});
   assert.equal(rejected.visible,true);assert.equal(rejected.focused,true);assert.match(rejected.title,/结果/);
   assert.equal(publicationPresentation({phase:'pending'},{view:'acquisition',showOriginal:false}).visible,false);

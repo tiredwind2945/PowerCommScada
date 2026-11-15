@@ -61,6 +61,8 @@ public:
         QStringView publicationId, const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
     DbResult<void> verifyBundleStamp(const project::PublicationBundleStamp &) override;
     DbResult<void> verifyCommittedBundleStamp(const project::PublicationCommittedBundleStamp &) override;
+    DbResult<project::PublicationTask> cancelPendingAuthorized(
+        const project::PublicationTaskCreationRequest &, const identity::CurrentSessionResult &) override;
     DbResult<project::PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) override;
     DbResult<project::PublicationTask> transition(

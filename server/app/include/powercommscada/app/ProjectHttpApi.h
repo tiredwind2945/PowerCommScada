@@ -73,6 +73,7 @@ public:
         const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> createActivationTask(
         const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> cancelPublicationTask(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> dispatchPublicationTask(
         const transport::HttpRequest &request);
 

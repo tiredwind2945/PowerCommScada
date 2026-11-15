@@ -91,6 +91,7 @@
                 <button id="engineering-nav-setup" class="eg-nav-item" type="button"><img id="engineering-icon-setup" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>工程资料与点表导入</span></button>
                 <button id="engineering-nav-acquisition" class="eg-nav-item" type="button" data-engineering-view="acquisition" aria-current="page"><img id="engineering-icon-acquisition" class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>采集配置</span></button>
                 <button id="engineering-nav-forwarding" class="eg-nav-item" type="button" data-engineering-view="forwarding"><img id="engineering-icon-forwarding" class="eg-icon" src="/assets/home/arrow-right.svg" alt="" width="18" height="18"><span>转发配置</span></button>
+                <p id="forwarding-entry-reason" class="eg-help" hidden></p>
                 <button id="engineering-nav-alarms" class="eg-nav-item" type="button" data-engineering-view="alarms"><img class="eg-icon" src="/assets/home/info.svg" alt="" width="18" height="18"><span>告警规则</span></button>
                 <button id="engineering-nav-control" class="eg-nav-item" type="button" data-engineering-view="control"><img class="eg-icon" src="/assets/home/gear.svg" alt="" width="18" height="18"><span>控制策略</span></button>
                 <button id="engineering-nav-equipment" class="eg-nav-item" type="button" data-engineering-view="equipment"><img class="eg-icon" src="/assets/home/buildings.svg" alt="" width="18" height="18"><span>站点与设备</span></button>
@@ -161,7 +162,7 @@
               <section id="engineering-screens-view" class="engineering-module-view" hidden aria-label="监控图与接线图"><div id="screen-management-root"></div></section>
               <section id="engineering-publication-view" class="engineering-module-view" hidden aria-label="检查与发布">
                 <div class="eg-page-heading">
-                  <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">点击发布，自动检查配置并下发到目标节点。</p></div>
+                  <div><h1 id="publication-flow-title">发布配置</h1><p id="publication-flow-description">检查通过后自动发布，完成后进入实时数据。</p></div>
                 </div>
                 <section id="publication-flow-panel" class="eg-check-panel publication-flow-panel" aria-labelledby="publication-flow-title">
                   <h2 class="central-publication-heading">发布与检查</h2>

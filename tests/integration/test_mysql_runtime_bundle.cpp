@@ -330,6 +330,31 @@ private slots:
         QVERIFY2(legacyTask,qPrintable(legacyTask?QString{}:legacyTask.error().diagnosticCode));
         QCOMPARE(legacyTask.value().artifactFormat,QString("legacy"));
         QCOMPARE(legacyTask.value().status,project::PublicationTaskStatus::PendingAuthorization);
+        auto staleCancel=publisher;staleCancel.evaluatedAtUtc=QDateTime::currentDateTimeUtc().addSecs(-3);
+        QVERIFY(!tasks.value()->cancelPendingAuthorized(legacyRequest,staleCancel));
+        publisher.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
+        auto wrongProject=legacyRequest;wrongProject.projectId="other-project";
+        QVERIFY(!tasks.value()->cancelPendingAuthorized(wrongProject,publisher));
+        QVERIFY(!tasks.value()->cancelPendingAuthorized(request,publisher)); // completed tasks stay intact
+        auto cancelDb=QSqlDatabase::addDatabase("QMYSQL","cancel-authority");
+        cancelDb.setHostName(config.host);cancelDb.setPort(config.port);cancelDb.setDatabaseName(database);cancelDb.setUserName(config.username);QVERIFY(cancelDb.open());
+        QSqlQuery cancelSql(cancelDb);
+        QVERIFY(cancelSql.exec("DELETE FROM iam_role_permissions WHERE role_id='test-actor-role' AND permission_key='project.publish'"));
+        publisher.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
+        QVERIFY(!tasks.value()->cancelPendingAuthorized(legacyRequest,publisher)); // SQL rechecks snapshot authorization
+        QVERIFY(cancelSql.exec("INSERT INTO iam_role_permissions VALUES('test-actor-role','project.publish',UTC_TIMESTAMP(6))"));
+        publisher.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
+        const auto cancelled=tasks.value()->cancelPendingAuthorized(legacyRequest,publisher);
+        QVERIFY2(cancelled,qPrintable(cancelled?QString{}:cancelled.error().diagnosticCode));
+        QCOMPARE(cancelled.value().status,project::PublicationTaskStatus::Expired);
+        QCOMPARE(cancelled.value().rowVersion,legacyTask.value().rowVersion+1);
+        const auto again=tasks.value()->cancelPendingAuthorized(legacyRequest,publisher);QVERIFY(again);
+        QCOMPARE(again.value().rowVersion,cancelled.value().rowVersion);
+        const auto afterCancel=revisions.value()->findById(legacyDraft.revisionId);QVERIFY(afterCancel&&afterCancel.value());
+        QCOMPARE(afterCancel.value()->rowVersion,draft.value().rowVersion);
+        QVERIFY(!tasks.value()->transition(legacyRequest.publicationId,project::PublicationTaskStatus::PendingAuthorization,project::PublicationTaskStatus::Preparing,legacyTask.value().rowVersion));
+        cancelSql.finish();cancelDb.close();cancelDb=QSqlDatabase();QSqlDatabase::removeDatabase("cancel-authority");
+
     }
     void pagedCapacitySourceAndPolicyIsolation()
     {

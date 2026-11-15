@@ -1,5 +1,4 @@
-// This orchestration is invoked only by an explicit Publish click, never restore/poll.
-// Preparation may stop on missing inputs, conflicts or an unsettled original task.
+// Only an explicit user action starts this sequence. Restore and polling never dispatch.
 export async function publishFromExplicitClick({current, prepare, ready, dispatch}) {
   if (!current()) return false;
   await prepare();

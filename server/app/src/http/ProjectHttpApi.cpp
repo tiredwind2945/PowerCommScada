@@ -2683,6 +2683,56 @@ QFuture<transport::HttpResponse> ProjectHttpApi::createPublicationTaskWithScope(
         }).unwrap();
 }
 
+QFuture<transport::HttpResponse> ProjectHttpApi::cancelPublicationTask(const transport::HttpRequest &request)
+{
+    const transport::HttpRequest context = responseContext(request);
+    if (!originAllowed(request, m_policy))
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_ORIGIN_REJECTED"),
+            QStringLiteral("请求来源不受信任")));
+    CookieResult session = cookie(request, kSessionCookieName);
+    QByteArray csrfHeader = request.headers.value(
+        QStringLiteral("x-csrf-token")).toLatin1();
+    if (session.state != CookieState::Found || !canonicalToken(session.value)) {
+        wipe(session.value);
+        wipe(csrfHeader);
+        auto response = publicError(context, 401,
+            QStringLiteral("AUTH_SESSION_INVALID"),
+            QStringLiteral("登录会话无效或已过期"));
+        addClearedCookies(&response);
+        return ready(std::move(response));
+    }
+    QByteArray expected = csrfToken(session.value);
+    const bool csrfAccepted = canonicalToken(csrfHeader)
+        && constantTimeEqual(expected, csrfHeader);
+    wipe(expected);
+    wipe(csrfHeader);
+    if (!csrfAccepted) {
+        wipe(session.value);
+        return ready(publicError(context, 403,
+            QStringLiteral("AUTH_CSRF_REJECTED"),
+            QStringLiteral("请求安全校验失败")));
+    }
+    const auto parsed=parsePublicationDispatch(request,m_policy.maximumLoginBodyBytes);
+    if(!parsed){wipe(session.value);return ready(publicError(context,400,QStringLiteral("PUBLICATION_CANCEL_INVALID"),QStringLiteral("取消任务参数无效")));}
+    project::PublicationTaskCreationRequest data;data.projectId=parsed->projectId;data.publicationId=parsed->publicationId;data.nodeId=parsed->nodeId;
+    data.auditContext.requestId=request.requestId;
+    auto current=m_worker.submit(identity::CurrentSessionRequest{QString::fromLatin1(session.value),{},false});wipe(session.value);
+    if(!current.accepted())return ready(unavailableResponse(context,false));
+    return current.result.then(QtFuture::Launch::Sync,[context,data,publications=m_publications](identity::CurrentSessionResult actor)->QFuture<transport::HttpResponse>{
+        if(actor.outcome==identity::CurrentSessionOutcome::InvalidSession)return ready(publicError(context,401,QStringLiteral("AUTH_SESSION_INVALID"),QStringLiteral("登录会话已过期")));
+        if(!actor.succeeded()||!publications)return ready(unavailableResponse(context,false));
+        auto cancelled=publications->submitCancelPending(data,std::move(actor));
+        if(!cancelled.accepted())return ready(unavailableResponse(context,false));
+        return cancelled.result.then(QtFuture::Launch::Sync,[context](persistence::DbResult<project::PublicationTask> result){
+            if(result)return publicationTaskResponse(result.value());
+            const auto code=result.error().code;
+            const int status=code==persistence::DbErrorCode::PermissionDenied?403:code==persistence::DbErrorCode::NotFound?404:code==persistence::DbErrorCode::Conflict?409:503;
+            return publicError(context,status,QStringLiteral("PUBLICATION_CANCEL_FAILED"),status==409?QStringLiteral("任务已开始下发或属于分区批次，不能取消，请查询原任务"):status==403?QStringLiteral("无权取消该发布任务"):status==404?QStringLiteral("发布任务不存在"):QStringLiteral("取消结果待核验，请查询原任务"));
+        });
+    }).unwrap();
+}
+
 QFuture<transport::HttpResponse> ProjectHttpApi::dispatchPublicationTask(
     const transport::HttpRequest &request)
 {

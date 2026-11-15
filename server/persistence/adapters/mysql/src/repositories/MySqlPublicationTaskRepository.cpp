@@ -1142,6 +1142,55 @@ DbResult<void> MySqlPublicationTaskRepository::verifyBundleStamp(const project::
     return Result::success();
 }
 
+DbResult<project::PublicationTask> MySqlPublicationTaskRepository::cancelPendingAuthorized(
+    const project::PublicationTaskCreationRequest &request, const identity::CurrentSessionResult &session)
+{
+    using Result = DbResult<project::PublicationTask>;
+    const auto thread=m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));
+    if(!thread)return Result::failure(thread.error());
+    if(!validId(request.projectId)||!validId(request.publicationId)||!validId(request.nodeId))
+        return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("取消任务参数无效"),QStringLiteral("PUBLICATION_CANCEL_INVALID")));
+    if(!project::publicationBatchAuthorized(session,request.projectId,false))
+        return Result::failure(error(DbErrorCode::PermissionDenied,QStringLiteral("无权取消任务"),QStringLiteral("PUBLICATION_CANCEL_DENIED")));
+    equipment::ScopeAuthorization actor;
+    actor.actorUserId=session.success->user.userId;actor.sessionId=session.success->session.sessionId;
+    actor.authzVersion=session.success->user.authzVersion;actor.publicationAllowed=true;
+    if(!m_impl->database.transaction())return Result::failure(error(DbErrorCode::Unavailable,QStringLiteral("取消任务不可用"),QStringLiteral("PUBLICATION_CANCEL_BEGIN")));
+    const auto fail=[this](DbError e){m_impl->database.rollback();return Result::failure(e);};
+    const auto head=MySqlEquipmentScopeRepository::lockHeadInTransaction(m_impl->database,request.projectId);
+    if(!head)return fail(head.error());
+    auto auth=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(m_impl->database,request.projectId,actor,false);
+    if(!auth)return fail(auth.error());
+    const auto found=find(request.publicationId);
+    if(!found)return fail(found.error());
+    if(!found.value()||found.value()->projectId!=request.projectId||found.value()->nodeId!=request.nodeId)
+        return fail(error(DbErrorCode::NotFound,QStringLiteral("发布任务不存在"),QStringLiteral("PUBLICATION_TASK_NOT_FOUND")));
+    const auto task=*found.value();
+    // A batch owns its member tasks; never cancel one node out of an aggregate.
+    QSqlQuery membership(m_impl->database);membership.prepare(QStringLiteral("SELECT 1 FROM project_publication_batch_nodes WHERE publication_id=? LIMIT 1"));membership.addBindValue(request.publicationId);
+    if(!membership.exec())return fail(sqlError(QStringLiteral("无法核查任务归属"),membership.lastError(),QStringLiteral("PUBLICATION_CANCEL_BATCH_READ")));
+    if(membership.next())return fail(error(DbErrorCode::Conflict,QStringLiteral("分区批次任务不能单独取消"),QStringLiteral("PUBLICATION_CANCEL_BATCH_MEMBER")));
+    membership.finish();
+    if(task.status!=project::PublicationTaskStatus::PendingAuthorization&&task.status!=project::PublicationTaskStatus::Expired)
+        return fail(error(DbErrorCode::Conflict,QStringLiteral("任务已开始下发，不能取消，请查询原任务"),QStringLiteral("PUBLICATION_CANCEL_STARTED")));
+    if(task.status==project::PublicationTaskStatus::PendingAuthorization){
+        QSqlQuery update(m_impl->database);update.prepare(QStringLiteral("UPDATE project_publication_tasks SET task_status='expired',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE publication_id=? AND task_status='pending_authorization' AND row_version=?"));
+        update.addBindValue(request.publicationId);update.addBindValue(QVariant::fromValue(task.rowVersion));
+        if(!update.exec())return fail(sqlError(QStringLiteral("无法取消任务"),update.lastError(),QStringLiteral("PUBLICATION_CANCEL_WRITE")));
+        if(update.numRowsAffected()!=1)return fail(error(DbErrorCode::Conflict,QStringLiteral("任务状态已变化，请重新查询"),QStringLiteral("PUBLICATION_CANCEL_CONFLICT")));
+        auto auditTask=task;auditTask.status=project::PublicationTaskStatus::Expired;auditTask.rowVersion++;auditTask.initiatedBy=actor.actorUserId;
+        auto context=request.auditContext;context.sessionId=actor.sessionId;context.authzVersion=actor.authzVersion;context.reasonCode=QStringLiteral("PUBLICATION_TASK_CANCELLED");
+        const auto audit=appendPublicationAudit(m_impl->database,auditTask,u"project.publication.transition",QStringLiteral("pending_authorization"),context);
+        if(!audit)return fail(audit.error());
+    }
+    auth=MySqlEquipmentScopeRepository::validatePublicationAuthorizationInTransaction(m_impl->database,request.projectId,actor,false);
+    if(!auth)return fail(auth.error());
+    if(!m_impl->database.commit()){m_impl->database.close();return Result::failure(error(DbErrorCode::CommitResultUnknown,QStringLiteral("取消结果待核验，请查询原任务"),QStringLiteral("PUBLICATION_CANCEL_UNKNOWN")));}
+    const auto saved=find(request.publicationId);if(!saved)return Result::failure(saved.error());
+    if(!saved.value())return Result::failure(error(DbErrorCode::CommitResultUnknown,QStringLiteral("取消结果待核验"),QStringLiteral("PUBLICATION_CANCEL_UNKNOWN")));
+    return Result::success(*saved.value());
+}
+
 DbResult<project::PublicationTask> MySqlPublicationTaskRepository::expire(
     QStringView publicationId, quint64 expectedTaskRowVersion)
 {

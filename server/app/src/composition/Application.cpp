@@ -1994,6 +1994,8 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) {
                 return m_projectHttpApi->createActivationTask(request);
             });
+        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/publication-tasks/cancel"),
+            [this](const transport::HttpRequest &request){return m_projectHttpApi->cancelPublicationTask(request);});
         m_transport->addAsyncRoute(
             QStringLiteral("POST"), kPublicationDispatchPath,
             [this](const transport::HttpRequest &request) {

@@ -1618,6 +1618,17 @@ void TestAuthenticationHttpApi::publicationTaskCreationRequiresCsrfAndCurrentAut
         .value(QStringLiteral("csrfToken")).toString();
     QVERIFY(!csrf.isEmpty());
 
+    auto cancel=request(QStringLiteral("POST"),QStringLiteral("/api/v1/publication-tasks/cancel"));
+    cancel.headers.insert(QStringLiteral("content-type"),QStringLiteral("application/json"));
+    cancel.headers.insert(QStringLiteral("cookie"),cookieValue);
+    cancel.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"publicationId","publication-1"},{"nodeId","node-1"}}).toJson();
+    QCOMPARE(waitFor(api.cancelPublicationTask(cancel)).status,403); // CSRF is mandatory
+    cancel.headers.insert(QStringLiteral("x-csrf-token"),csrf);
+    cancel.headers.insert(QStringLiteral("origin"),QStringLiteral("https://untrusted.example"));
+    QCOMPARE(waitFor(api.cancelPublicationTask(cancel)).status,403);
+    cancel.headers.insert(QStringLiteral("origin"),QStringLiteral("https://scada.example.com"));
+    cancel.body="{}";QCOMPARE(waitFor(api.cancelPublicationTask(cancel)).status,400);
+
     auto create = request(QStringLiteral("POST"),
                           QStringLiteral("/api/v1/publication-tasks"));
     create.headers.insert(QStringLiteral("content-type"),

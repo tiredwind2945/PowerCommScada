@@ -17,6 +17,7 @@ export function ForwardRuntimeOverview({channels, configuration, runtime, inputs
   return <div className="pc-forward-overview" aria-label="运行总览">
     {error&&<p className="pc-forward-overview-notice" role="alert">采集通道目录读取失败：{error}</p>}
     {partial&&<p className="pc-forward-overview-notice" role="status">采集通道目录尚未读取完整，统计仅包含已读取通道。</p>}
+    <details className="pc-forward-overview-check"><summary>如何确认业务已运行</summary><ol><li>采集：查看通道状态和最近接收时间，打开“点表”核对点名、数值与质量；异常时打开“详情”检查连接。</li><li>转发：查看转发通道状态和最近发送时间，打开“点表”核对输出地址；暂无目标时，进入“转发配置”添加并发布。</li><li>接收端：在接收设备上核对地址、类型与数值。节点确认发布和本机发送成功均不能证明对端已收到。</li></ol></details>
     <div className="pc-forward-overview-grid">{summary('采集通道',sources,!!channels)}{summary('转发通道',outputs,!!configuration)}</div>
     <section className="pc-forward-channel-section" aria-label="全部通道详情">
       <div className="pc-forward-channel-heading"><h3>通道详情 <span>{rows.length}{partial||!channels||!configuration?' 个已读取通道':' 个通道'}</span></h3></div>

@@ -21,7 +21,7 @@ function fixture({lostArtifact=false,lostDispatch=false,disabled=false,eventHist
   };
   return {storage,calls,fetcher,makeId:p=>p+'-'+(++index)};
 }
-test('one click prepares, creates and dispatches a complete 100k bundle; lost artifact reply only reads original versions',async()=>{
+test('one click prepares a 100k bundle and dispatches the original batch',async()=>{
   const f=fixture({lostArtifact:true}),w=createBundlePublicationWorkflow(c,f);await w.publish('draft');
   assert.deepEqual(f.calls.filter(x=>x.write).map(x=>x.path),['/api/v1/draft-artifacts','/api/v1/publication-batches','/api/v1/publication-batches/dispatch']);
   assert.equal(w.journal.batch.status,'applying');assert.ok(readBundlePublication(c,f.storage));
@@ -37,4 +37,11 @@ test('disabled deployment and event history policies stop before batch creation 
 });
 test('unavailable local journal blocks all network writes',async()=>{
   const f=fixture();f.storage.setItem=()=>{throw Error('quota');};const w=createBundlePublicationWorkflow(c,f);await assert.rejects(w.publish('draft'));assert.equal(f.calls.length,0);
+});
+test('restoring an applying batch only reads without repeating dispatch',async()=>{
+  const f=fixture(),w=createBundlePublicationWorkflow(c,f);await w.publish('draft');
+  const writes=f.calls.filter(x=>x.write).length;
+  const restored=createBundlePublicationWorkflow(c,f);await restored.check();
+  assert.equal(restored.journal.batch.status,'applying');
+  assert.equal(f.calls.filter(x=>x.write).length,writes);
 });

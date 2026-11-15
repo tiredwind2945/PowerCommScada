@@ -206,6 +206,12 @@ public:
         return persistence::DbResult<void>::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("已发布工件版本核查不可用"),QStringLiteral("PUBLICATION_COMMITTED_STAMP_UNAVAILABLE"),false});
     }
+    virtual persistence::DbResult<PublicationTask> cancelPendingAuthorized(
+        const PublicationTaskCreationRequest &, const identity::CurrentSessionResult &)
+    {
+        return persistence::DbResult<PublicationTask>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("取消任务不可用"), QStringLiteral("PUBLICATION_CANCEL_UNAVAILABLE"), false});
+    }
     virtual persistence::DbResult<PublicationTask> expire(
         QStringView publicationId, quint64 expectedTaskRowVersion) = 0;
     // CAS transition; the caller owns authorization and must supply the

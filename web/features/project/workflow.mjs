@@ -217,10 +217,22 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
     return task;
   }
+  async function cancel(task) {
+    if (task.status !== 'pending_authorization') throw new EngineeringFlowError('任务已开始下发，不能取消。',409);
+    try {
+      const result=taskValid(await post('/api/v1/publication-tasks/cancel',{publicationId:task.publicationId,nodeId:task.nodeId}),task);
+      requireValid(result.status==='expired');return result;
+    } catch(error) {
+      if(error.stale||![0,502,503].includes(error.status))throw error;
+      const result=await query(task);
+      if(result.status==='expired')return result;
+      throw new EngineeringFlowError('取消结果待核验，请查询原任务；不会自动重试取消。',503,{task});
+    }
+  }
   async function reconcile(task) {
     if (task.status !== 'actual_unknown') throw new EngineeringFlowError('此状态不能执行节点实际配置核查。', 409);
     const accepted = await post('/api/v1/publication-tasks/reconcile', {publicationId: task.publicationId, nodeId: task.nodeId});
     requireValid(accepted.accepted === true && accepted.publicationId === task.publicationId);
   }
-  return {artifactVersions:(revisionId,nodeId)=>get('/api/v1/draft-artifacts',{revisionId,nodeId}), listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, query, queryById, reconcile};
+  return {artifactVersions:(revisionId,nodeId)=>get('/api/v1/draft-artifacts',{revisionId,nodeId}), listDrafts, readDraft, createDraft, targets, prepare, reviewExisting, currentTask, restoreTask, dispatch, cancel, query, queryById, reconcile};
 }

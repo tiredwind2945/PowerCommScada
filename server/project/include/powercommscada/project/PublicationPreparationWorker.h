@@ -122,6 +122,8 @@ public:
     PublicationTaskTransitionSubmission submitTransition(
         QString publicationId, PublicationTaskStatus expectedStatus,
         PublicationTaskStatus nextStatus, quint64 expectedTaskRowVersion);
+    PublicationTaskTransitionSubmission submitCancelPending(
+        PublicationTaskCreationRequest request, identity::CurrentSessionResult session);
     PublicationTaskTransitionSubmission submitCreatePending(
         PublicationTaskCreationRequest request,
         identity::CurrentSessionResult session);
