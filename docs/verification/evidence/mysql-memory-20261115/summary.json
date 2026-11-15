@@ -1,0 +1,44 @@
+{
+  "beforeRssMib": 5314.45703125,
+  "actualJsonReadBefore": {
+    "phase": "before",
+    "readOnly": true,
+    "tlsClients": 4,
+    "connections": 12,
+    "jsonScans": 48,
+    "beforeMib": 5315.812,
+    "peakMib": 5316.762,
+    "afterMib": 5316.371,
+    "workSeconds": 5.623,
+    "mysqlPid": 3516342
+  },
+  "actualJsonReadAfter": {
+    "phase": "after-jemalloc",
+    "readOnly": true,
+    "tlsClients": 4,
+    "connections": 12,
+    "jsonScans": 48,
+    "beforeMib": 577.344,
+    "peakMib": 1526.742,
+    "afterMib": 584.727,
+    "workSeconds": 4.967,
+    "mysqlPid": 3828836
+  },
+  "ownPackageId": "0.1.0-7a2a08eb3213-20261115T043527Z",
+  "currentPackageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+  "preservationAtMemoryUpdate": {
+    "tables": true,
+    "checksums": true,
+    "configSha256": true,
+    "history": true,
+    "instance": true
+  },
+  "idleObservationSeconds": 120.01,
+  "idleNewConnectionsPerSecond": 0.0167,
+  "currentObservationSeconds": 180.01,
+  "currentMinRssMib": 601.898,
+  "currentMaxRssMib": 774.164,
+  "jemallocLoaded": true,
+  "otherUpdatesDuringVerification": true,
+  "longDurationSoakPassed": false
+}

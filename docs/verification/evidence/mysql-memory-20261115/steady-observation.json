@@ -1,0 +1,168 @@
+{
+  "mysqlPid": 3828836,
+  "seconds": 180.01,
+  "samples": [
+    {
+      "seconds": 0.01,
+      "rssMib": 635.566,
+      "appConnections": 1550,
+      "instrumentedMib": 507.392,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044027Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 15.01,
+      "rssMib": 613.297,
+      "appConnections": 1609,
+      "instrumentedMib": 507.394,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044027Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 30.01,
+      "rssMib": 646.609,
+      "appConnections": 1668,
+      "instrumentedMib": 507.42,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044027Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 45.01,
+      "rssMib": 613.07,
+      "appConnections": 1725,
+      "instrumentedMib": 507.421,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044027Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 60.01,
+      "rssMib": 601.898,
+      "appConnections": 1894,
+      "instrumentedMib": 498.858,
+      "health": "temporarily-unavailable",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": []
+    },
+    {
+      "seconds": 75.01,
+      "rssMib": 613.402,
+      "appConnections": 2020,
+      "instrumentedMib": 508.314,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 90.01,
+      "rssMib": 717.473,
+      "appConnections": 2052,
+      "instrumentedMib": 508.792,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 105.01,
+      "rssMib": 673.062,
+      "appConnections": 2121,
+      "instrumentedMib": 508.436,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 120.01,
+      "rssMib": 774.164,
+      "appConnections": 2193,
+      "instrumentedMib": 628.023,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 135.01,
+      "rssMib": 618.426,
+      "appConnections": 2228,
+      "instrumentedMib": 508.424,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 150.01,
+      "rssMib": 618.344,
+      "appConnections": 2228,
+      "instrumentedMib": 508.45,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 165.01,
+      "rssMib": 618.344,
+      "appConnections": 2228,
+      "instrumentedMib": 508.451,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 180.01,
+      "rssMib": 618.461,
+      "appConnections": 2228,
+      "instrumentedMib": 508.451,
+      "health": "degraded",
+      "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    }
+  ],
+  "minRssMib": 601.898,
+  "maxRssMib": 774.164,
+  "appNewConnectionsPerSecond": 3.7667,
+  "allocatorSettings": {
+    "GLIBC_TUNABLES": null,
+    "MALLOC_CONF": "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000,narenas:8",
+    "LD_PRELOAD": "/lib/x86_64-linux-gnu/libjemalloc.so.2"
+  },
+  "jemallocLoaded": true
+}

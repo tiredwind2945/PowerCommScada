@@ -45,9 +45,10 @@ struct RuntimeModelValidation
     QString diagnosticCode;
 };
 
-struct InputBindingProjectionCacheMetrics {
+struct RuntimeModelProjectionCacheMetrics {
     quint64 entries=0, chargedBytes=0, hits=0, misses=0, evictions=0;
 };
+using InputBindingProjectionCacheMetrics = RuntimeModelProjectionCacheMetrics;
 
 class IRuntimeModelValidator
 {
@@ -68,6 +69,7 @@ public:
     bool inputBindings(QByteArrayView input, QHash<QString, PublishedInputBinding> *output,
                        QString *error = nullptr) const;
     static InputBindingProjectionCacheMetrics inputBindingCacheMetrics();
+    static RuntimeModelProjectionCacheMetrics catalogMetadataCacheMetrics();
     bool catalogMetadata(QByteArrayView input, RuntimeCatalogModelMetadata *output,
                          QString *error = nullptr) const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;

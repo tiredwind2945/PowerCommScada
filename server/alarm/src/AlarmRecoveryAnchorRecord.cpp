@@ -5,7 +5,9 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
+#include <QtEndian>
 #include <type_traits>
+#include <zlib.h>
 
 namespace powercommscada::alarm {
 namespace {
@@ -56,6 +58,33 @@ bool integer(const QJsonValue &v,quint64 *out) {
     if(!v.isString() || !p.match(v.toString()).hasMatch()) return false;
     bool ok=false; *out=v.toString().toULongLong(&ok); return ok;
 }
+QByteArray storedSnapshot(QByteArray bytes,int *version) {
+    *version=1;
+    if(bytes.size()<=MaximumAlarmAnchorSnapshotBytes)return bytes;
+    if(bytes.size()>MaximumAlarmAnchorDecodedSnapshotBytes)return {};
+    // Keep the durable byte budget. Large admitted point directories use a
+    // lossless envelope, while small existing records retain their exact bytes.
+    *version=2;auto compressed=qCompress(bytes,3);
+    return compressed.size()<=MaximumAlarmAnchorSnapshotBytes?compressed:QByteArray{};
+}
+bool expandSnapshot(const QByteArray &bytes,QByteArray *out) {
+    if(bytes.size()<=4||bytes.size()>MaximumAlarmAnchorSnapshotBytes)return false;
+    const auto size=qFromBigEndian<quint32>(bytes.constData());
+    if(!size||size>MaximumAlarmAnchorDecodedSnapshotBytes)return false;
+    // qUncompress can grow beyond its length hint. Use a fixed output buffer
+    // and require an exact complete stream, including no trailing bytes.
+    QByteArray expanded(qsizetype(size),Qt::Uninitialized);
+    z_stream stream{};
+    stream.next_in=reinterpret_cast<Bytef *>(const_cast<char *>(bytes.constData()+4));
+    stream.avail_in=uInt(bytes.size()-4);
+    stream.next_out=reinterpret_cast<Bytef *>(expanded.data());stream.avail_out=size;
+    if(inflateInit(&stream)!=Z_OK)return false;
+    const auto status=inflate(&stream,Z_FINISH);
+    const bool valid=status==Z_STREAM_END&&stream.total_out==size&&stream.avail_in==0;
+    inflateEnd(&stream);
+    if(valid)*out=std::move(expanded);
+    return valid;
+}
 }
 QByteArray encodeAlarmAnchorPoint(const integration::forward_::AlarmRecoveryAnchor &a,const realtime::PointState &p) {
     if(const auto *dp=std::get_if<realtime::DoublePointState>(&p.value); dp && (int(*dp)<0 || int(*dp)>3)) return {};
@@ -73,7 +102,8 @@ bool decodeAlarmAnchorPoint(const integration::forward_::AlarmRecoveryAnchor &a,
 bool validateAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
     auto s=r.snapshot; s.availability=realtime::PartitionAvailability::Current;
     if(!Codec::matchesSnapshot(r.anchor,s,r.anchor.chunksSha256) || r.rules.size()>MaximumAlarmAnchorRules) return false;
-    QByteArray b; if(!realtime::PointPartitionCheckpointCodec::encode(r.snapshot,&b) || b.size()>MaximumAlarmAnchorSnapshotBytes) return false;
+    QByteArray b;int version=1;
+    if(!realtime::PointPartitionCheckpointCodec::encode(r.snapshot,&b)||storedSnapshot(std::move(b),&version).isEmpty())return false;
     for(const auto &p:r.snapshot.points) if(!p.sourceGeneration || encodeAlarmAnchorPoint(r.anchor,p).isEmpty()) return false;
     for(auto it=r.snapshot.sourceGenerations.cbegin();it!=r.snapshot.sourceGenerations.cend();++it) if(!it.value()) return false;
     QSet<QString> ids;
@@ -89,20 +119,22 @@ QByteArray encodeAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
     // Persist only archival availability. Session identity is retained as evidence.
     auto s=r.snapshot; s.availability=realtime::PartitionAvailability::Stale; QByteArray b;
     if(!realtime::PointPartitionCheckpointCodec::encode(s,&b)) return {};
+    int version=1;b=storedSnapshot(std::move(b),&version);if(b.isEmpty())return {};
     QJsonArray rules; for(const auto &rule:r.rules) rules.append(QJsonDocument::fromJson(encodeAlarmRule(rule)).object());
-    auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"ordinal",QString::number(r.ordinal)},
+    auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",version},{"ordinal",QString::number(r.ordinal)},
         {"anchor",Codec::json(r.anchor)},{"snapshot",QString::fromLatin1(b.toBase64())},{"rules",rules}}).toJson(QJsonDocument::Compact);
     return bytes.size()<=MaximumAlarmAnchorRecordBytes?bytes:QByteArray{};
 }
 bool decodeAlarmRecoveryAnchorRecord(QByteArrayView b,AlarmRecoveryAnchorRecord *out) {
     if(!out || b.isEmpty() || b.size()>MaximumAlarmAnchorRecordBytes) return false;
     QJsonParseError parse; auto d=QJsonDocument::fromJson(b.toByteArray(),&parse); auto o=d.object(); AlarmRecoveryAnchorRecord r;
-    if(parse.error!=QJsonParseError::NoError || !d.isObject() || o.size()!=5 || o["schemaVersion"]!=1
+    if(parse.error!=QJsonParseError::NoError || !d.isObject() || o.size()!=5 || (o["schemaVersion"]!=1&&o["schemaVersion"]!=2)
         || !integer(o["ordinal"],&r.ordinal) || !o["anchor"].isObject() || !o["snapshot"].isString()
         || !o["rules"].isArray() || !Codec::decode(QJsonDocument(o["anchor"].toObject()).toJson(QJsonDocument::Compact),&r.anchor)) return false;
-    const auto encoded=o["snapshot"].toString().toLatin1(); const auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
-    if(bytes.toBase64()!=encoded || bytes.size()>MaximumAlarmAnchorSnapshotBytes
-        || !realtime::PointPartitionCheckpointCodec::decode(bytes,&r.snapshot)) return false;
+    const auto encoded=o["snapshot"].toString().toLatin1(); auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
+    if(bytes.toBase64()!=encoded||bytes.size()>MaximumAlarmAnchorSnapshotBytes)return false;
+    if(o["schemaVersion"]==2){QByteArray expanded;if(!expandSnapshot(bytes,&expanded))return false;bytes=std::move(expanded);}
+    if(!realtime::PointPartitionCheckpointCodec::decode(bytes,&r.snapshot))return false;
     const auto rules=o["rules"].toArray(); if(rules.size()>MaximumAlarmAnchorRules) return false;
     for(const auto &v:rules) { AlarmRule rule; if(!v.isObject() || !decodeAlarmRule(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact),&rule)) return false; r.rules.append(rule); }
     if(!validateAlarmRecoveryAnchorRecord(r)) return false;

@@ -12,6 +12,7 @@ struct Backend {
     QMutex mutex;
     identity::ForwardNodeCredential credential;
     bool fail=false, block=false;
+    std::atomic_int created{0},destroyed{0};std::atomic_bool wrongOwner{false};
     QSemaphore entered, proceed;
     Backend() {
         credential.nodeId="node-1"; credential.machineIdentityId="machine-1";
@@ -21,7 +22,8 @@ struct Backend {
 };
 class Repository final : public identity::IForwardNodeTrustRepository {
 public:
-    explicit Repository(std::shared_ptr<Backend> b):backend(std::move(b)){}
+    explicit Repository(std::shared_ptr<Backend> b):backend(std::move(b)),owner(QThread::currentThread()){++backend->created;}
+    ~Repository() override {if(owner!=QThread::currentThread())backend->wrongOwner=true;++backend->destroyed;}
     persistence::DbResult<std::optional<identity::ForwardNodeCredential>> find(QStringView) override {
         using Result=persistence::DbResult<std::optional<identity::ForwardNodeCredential>>;
         QMutexLocker lock(&backend->mutex);
@@ -38,6 +40,7 @@ public:
         return persistence::DbResult<identity::ForwardNodeCredential>::success(m.desired);
     }
     std::shared_ptr<Backend> backend;
+    QThread *owner;
 };
 struct Fixture {
     std::shared_ptr<Backend> backend=std::make_shared<Backend>();
@@ -55,6 +58,14 @@ struct Fixture {
 class Test : public QObject {
     Q_OBJECT
 private slots:
+    void keepsOneWorkerConnectionWhileReadingFreshTrust() {
+        Fixture f;QVERIFY(f.runtime->start());QSignalSpy refreshed(f.runtime.get(),&app::ForwardNodeTrustRuntime::refreshed);
+        QTRY_VERIFY(refreshed.count()>=3);QCOMPARE(f.backend->created.load(),1);
+        {QMutexLocker lock(&f.backend->mutex);f.backend->credential.enabled=false;}
+        QTRY_VERIFY(!f.allowed(f.runtime->guard(u"node-1")));
+        QCOMPARE(f.backend->created.load(),1);f.runtime->stop();
+        QCOMPARE(f.backend->destroyed.load(),1);QVERIFY(!f.backend->wrongOwner.load());
+    }
     void renewRevokeAndRecover() {
         Fixture f; QVERIFY(f.runtime->start()); auto old=f.runtime->guard(u"node-1");
         QVERIFY(f.allowed(old)); QVERIFY(!f.allowed(f.runtime->guard(u"missing")));

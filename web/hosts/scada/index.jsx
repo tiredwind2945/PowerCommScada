@@ -6,6 +6,6 @@ export const modules = Object.freeze(['acquisition', 'points', 'forwarding', 'co
 export default Object.freeze({
   hostKind: 'scada', webContractVersion: '1', authKind: 'sessionCookie',
   Workspace: ScadaWorkspace, modules,
-  documentRoutes: ['/', '/login', '/workspaces', '/password', '/ops', '/engineering', '/diagnostics'],
-  workspacePaths: ['/ops', '/engineering', '/diagnostics'],
+  documentRoutes: ['/', '/login', '/workspaces', '/password', '/ops', '/engineering', '/diagnostics', '/system-info'],
+  workspacePaths: ['/ops', '/engineering', '/diagnostics', '/system-info'],
 });

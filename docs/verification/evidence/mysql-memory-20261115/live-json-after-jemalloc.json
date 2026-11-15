@@ -1,0 +1,12 @@
+{
+  "phase": "after-jemalloc",
+  "readOnly": true,
+  "tlsClients": 4,
+  "connections": 12,
+  "jsonScans": 48,
+  "beforeMib": 577.344,
+  "peakMib": 1526.742,
+  "afterMib": 584.727,
+  "workSeconds": 4.967,
+  "mysqlPid": 3828836
+}

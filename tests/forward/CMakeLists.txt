@@ -38,8 +38,9 @@ target_compile_definitions(powercommforwarder_runtime_tests PRIVATE
 add_dependencies(powercommforwarder_runtime_tests powercommforwarder)
 add_test(NAME powercommforwarder_runtime_tests COMMAND powercommforwarder_runtime_tests)
 # Includes independent TLS handshakes and bounded select/execute timeout cases,
-# now also exercising protocol feedback capability and expiry at the next phase.
-set_tests_properties(powercommforwarder_runtime_tests PROPERTIES TIMEOUT 90)
+# Full TLS/expiry coverage takes about 91 seconds on the review host. Keep
+# bounded scenario timeouts and allow headroom for the complete suite.
+set_tests_properties(powercommforwarder_runtime_tests PROPERTIES TIMEOUT 180)
 
 add_executable(powercommforwarder_durable_event_queue_tests durable_event_queue_tests.cpp)
 add_executable(powercommforwarder_durable_observation_queue_tests durable_observation_queue_tests.cpp)

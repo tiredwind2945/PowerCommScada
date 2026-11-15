@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/system-info-layout-final/powercommscada-0.1.0-7a2a08eb3213-20261115T044621Z-x86_64.tar.gz",
+  "sha256": "c812bd66dbbe4c169e59f6819e6c216e4a90a205bc43a6da7744b724a376051d",
+  "installer": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/system-info-layout-final/powercommscada-installer-0.1.0-7a2a08eb3213-20261115T044621Z-x86_64.pyz",
+  "installerSha256": "b5e94b475804df9b4cd428a0cd75ce3a059222d2940cb9e09269063b927a4418",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

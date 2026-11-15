@@ -38,6 +38,7 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime {margin:2px 0 0}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation .central-more-runtime summary {padding:6px 12px;color:#60718a;font-size:12px;cursor:pointer}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation #engineering-other-settings > summary {display:flex;align-items:center;gap:10px;padding:6px 12px;color:#60718a;font-size:12px;cursor:pointer}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-extra-navigation #engineering-other-settings {margin:0;padding:0;border-top:0}
 /* Explicit display rules above must never override capability-controlled hidden attributes. */
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-app-navigation [hidden] {display:none!important}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-maintenance-users-slot button {width:100%}

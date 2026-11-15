@@ -306,7 +306,8 @@ def health_url(config: dict, component: str) -> str:
     return f"http://{host}:{port}{path}"
 
 
-def validate_scada_health(report: dict, version: str, ingress_enabled: bool) -> bool:
+def validate_scada_health(report: dict, version: str, ingress_enabled: bool,
+                          expected_business: str | None = None) -> bool:
     """Process readiness; business degradation stays in the public health report.
 
     A retained incident must not prevent starting the managed Forward peer or
@@ -322,8 +323,12 @@ def validate_scada_health(report: dict, version: str, ingress_enabled: bool) -> 
     if len(names) != len(set(names)):
         return False
     indexed = {item.get("name"): item.get("status") for item in checks}
+    business = report.get("business")
+    if (business is not None and (not isinstance(business, str) or business not in {"unconfigured", "forward", "auxiliary", "central"})
+            or expected_business and business is not None and business != expected_business):
+        return False
     required = {"module-lifecycle", "transport"}
-    if ingress_enabled:
+    if ingress_enabled and not (business == "unconfigured" and not expected_business):
         required.add("forward-ingress")
     return all(indexed.get(name) == "ok" for name in required)
 
@@ -334,7 +339,8 @@ def probe_http(record: dict, component: str) -> bool:
         report = http_json(health_url(config, component))
         if component == "Scada":
             return validate_scada_health(report, record["productVersion"],
-                                         config.get("forwardIngress", {}).get("enabled", False))
+                                         config.get("forwardIngress", {}).get("enabled", False),
+                                         config.get("businessPresentation"))
         return isinstance(report, dict) and report.get("data", report).get("status") == "ready"
     except (OSError, ValueError, TypeError, AttributeError):
         return False

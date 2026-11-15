@@ -27,6 +27,12 @@
 #include <QTest>
 #include <QUuid>
 #include <algorithm>
+#include "powercommscada/app/CalculationComposition.h"
+#include "powercommscada/app/DerivedOutputCoordinator.h"
+#include "powercommscada/app/CalculationHistoryWriter.h"
+#include <QPromise>
+#include <QScopeGuard>
+#include <QThreadPool>
 
 using namespace powercommscada;
 using namespace persistence;
@@ -45,6 +51,8 @@ class MySqlCalculationTest final:public QObject {
     Q_OBJECT
 private slots:
     void initTestCase();
+    void pollingConnectionsAreBoundedAndReconnectAfterFailure();
+    void idleHistoryWatermarksReuseConnectionAndSealOnStop();
     void savesCasIdempotencyAuditAndUnknownCommit();
     void rejectsBadSourceCrossPointUnitsAndChannelMutation();
     void referencedCalculatedOutputCannotDisappear();
@@ -77,6 +85,58 @@ bool MySqlCalculationTest::base(const QString &prefix){
 }
 project::CalculationConfiguration MySqlCalculationTest::configuration()const{
     project::CalculationConfiguration c;c.projectId=m_project;c.revisionId=m_revision;rules::CalculationDefinition d;d.pointId=m_output;d.valueType=rules::CalculationValueType::Float64;d.unit="kV";d.maxSkewMillis=100;d.inputs.append({m_source,m_node,rules::CalculationValueType::Float64,"kV",1000});d.expression={{"op","ref"},{"pointId",m_source}};c.definitions.append(d);return c;
+}
+void MySqlCalculationTest::pollingConnectionsAreBoundedAndReconnectAfterFailure(){
+    Fixture fixture(m_config);QVERIFY(fixture.db.open());
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=m_config.host;
+    settings.mysql.port=m_config.port;settings.mysql.databaseName=m_config.databaseName;
+    settings.mysql.username=m_config.username;settings.mysql.allowEmptyPassword=true;
+    const auto secrets=std::make_shared<app::EnvironmentSecretProvider>();
+    auto calculations=app::createMySqlCalculationLoader(settings,secrets);
+    auto derived=app::createMySqlDerivedOutputLoader(settings,secrets);
+    QThreadPool pool;pool.setMaxThreadCount(1);pool.setExpiryTimeout(-1);
+    const auto cleanup=qScopeGuard([&]{pool.start([&]{calculations.resetWorkerState();derived.resetWorkerState();});pool.waitForDone();});
+    const auto invoke=[&](auto &loader){
+        using Result=decltype(loader());auto promise=std::make_shared<QPromise<Result>>();promise->start();auto future=promise->future();
+        pool.start([promise,&loader]{promise->addResult(loader());promise->finish();});future.waitForFinished();return future.result();};
+    const auto counter=[&](const QString &name){QSqlQuery query(fixture.db);
+        if(!query.exec("SHOW GLOBAL STATUS LIKE '"+name+"'")||!query.next())return quint64(0);
+        return query.value(1).toULongLong();};
+    const auto before=counter("Connections");
+    for(int i=0;i<12;++i){auto loaded=invoke(calculations);QVERIFY(loaded);QVERIFY(loaded.value().isEmpty());
+        auto outputs=invoke(derived);QVERIFY(outputs);QVERIFY(outputs.value().isEmpty());}
+    // No configurations: one connection per loader; no IAM connections needed.
+    QCOMPARE(counter("Connections")-before,quint64(2));
+    QVector<quint64> ids;QSqlQuery connections(fixture.db);
+    QVERIFY(connections.exec("SELECT PROCESSLIST_ID FROM performance_schema.threads WHERE TYPE='FOREGROUND' AND PROCESSLIST_USER='root' AND PROCESSLIST_ID<>CONNECTION_ID()"));
+    while(connections.next())ids.append(connections.value(0).toULongLong());connections.finish();QCOMPARE(ids.size(),2);
+    for(auto id:ids){QSqlQuery kill(fixture.db);QVERIFY(kill.exec(QStringLiteral("KILL CONNECTION %1").arg(id)));}
+    QVERIFY(!invoke(calculations));QVERIFY(!invoke(derived));
+    QVERIFY(invoke(calculations));QVERIFY(invoke(derived));
+    QCOMPARE(counter("Connections")-before,quint64(4));
+    pool.start([&]{calculations.resetWorkerState();derived.resetWorkerState();});pool.waitForDone();
+    QCOMPARE(counter("Threads_connected"),quint64(1));
+}
+void MySqlCalculationTest::idleHistoryWatermarksReuseConnectionAndSealOnStop(){
+    Fixture fixture(m_config);QVERIFY(fixture.db.open());
+    app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=m_config.host;
+    settings.mysql.port=m_config.port;settings.mysql.databaseName=m_config.databaseName;
+    settings.mysql.username=m_config.username;settings.mysql.allowEmptyPassword=true;
+    const auto counter=[&](const QString &name){QSqlQuery query(fixture.db);
+        if(!query.exec("SHOW GLOBAL STATUS LIKE '"+name+"'")||!query.next())return quint64(0);return query.value(1).toULongLong();};
+    const auto before=counter("Connections");
+    app::CalculationHistoryWriter writer(settings,std::make_shared<app::EnvironmentSecretProvider>());
+    QTRY_VERIFY(writer.statistics()["durableStatusKnown"].toBool());QTest::qWait(2200);
+    QCOMPARE(counter("Connections")-before,quint64(1));
+    QSqlQuery connection(fixture.db);QVERIFY(connection.exec("SELECT PROCESSLIST_ID FROM performance_schema.threads WHERE TYPE='FOREGROUND' AND PROCESSLIST_USER='root' AND PROCESSLIST_ID<>CONNECTION_ID()"));
+    QVERIFY(connection.next());const auto id=connection.value(0).toULongLong();connection.finish();
+    QSqlQuery kill(fixture.db);QVERIFY(kill.exec(QStringLiteral("KILL CONNECTION %1").arg(id)));
+    QTRY_COMPARE(counter("Connections")-before,quint64(2));
+    QTRY_VERIFY(writer.statistics()["durableStatusKnown"].toBool());writer.stop();
+    QCOMPARE(counter("Threads_connected"),quint64(1));
+    QSqlQuery sealed(fixture.db);QVERIFY(sealed.exec("SELECT record_bytes FROM history_retention_producers"));QVERIFY(sealed.next());
+    const auto state=QJsonDocument::fromJson(sealed.value(0).toByteArray()).object()["payload"].toObject();
+    QCOMPARE(state["state"].toString(),QString("sealed"));QCOMPARE(state["pendingCount"].toString(),QString("0"));
 }
 void MySqlCalculationTest::savesCasIdempotencyAuditAndUnknownCommit(){
     QVERIFY2(base("atomic"),qPrintable(m_error));const auto initial=record(configuration());const auto originalVersion=m_version;auto saved=m_repository->saveDraft(initial,0,m_version,u"first",u"engineer",[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));++m_version;QCOMPARE(saved.value().configurationRowVersion,quint64(1));QCOMPARE(saved.value().revisionRowVersion,m_version);QVERIFY(!m_repository->findPublished(m_project).value());

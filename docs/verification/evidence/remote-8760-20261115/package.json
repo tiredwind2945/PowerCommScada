@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/remote-8760-20261115/powercommscada-0.1.0-7a2a08eb3213-20261115T072255Z-x86_64.tar.gz",
+  "sha256": "cc2cdc988b3e66bcaf2be089ac8bff873ae4bc63248f8b6a0e5ad9d21119263f",
+  "installer": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/remote-8760-20261115/powercommscada-installer-0.1.0-7a2a08eb3213-20261115T072255Z-x86_64.pyz",
+  "installerSha256": "35b14e9ab0f34c6a0f19a81c415e029fc688e55e8d37a0991ae7cc357bebfae5",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

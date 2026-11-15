@@ -1,0 +1,320 @@
+[
+  {
+    "cardColumns": "409px 409px 409px 409px",
+    "content": {
+      "height": 919,
+      "width": 1672,
+      "x": 224,
+      "y": 84
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 1012,
+      "width": 1720,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "24px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 44,
+      "width": 1672,
+      "x": 224,
+      "y": 84
+    },
+    "viewport": {
+      "height": 1080,
+      "width": 1920
+    }
+  },
+  {
+    "cardColumns": null,
+    "content": {
+      "height": 78,
+      "width": 1672,
+      "x": 224,
+      "y": 84
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 1012,
+      "width": 1720,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "24px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/diagnostics",
+    "toolbar": null,
+    "viewport": {
+      "height": 1080,
+      "width": 1920
+    }
+  },
+  {
+    "cardColumns": "270.75px 270.75px 270.75px 270.75px",
+    "content": {
+      "height": 919,
+      "width": 1119,
+      "x": 216,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 943,
+      "width": 1151,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "12px 16px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 44,
+      "width": 1119,
+      "x": 216,
+      "y": 72
+    },
+    "viewport": {
+      "height": 768,
+      "width": 1366
+    }
+  },
+  {
+    "cardColumns": null,
+    "content": {
+      "height": 22.09375,
+      "width": 1134,
+      "x": 216,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 700,
+      "width": 1166,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "12px 16px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/diagnostics",
+    "toolbar": null,
+    "viewport": {
+      "height": 768,
+      "width": 1366
+    }
+  },
+  {
+    "cardColumns": null,
+    "content": {
+      "height": 5231.5,
+      "width": 351,
+      "x": 12,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 5255.5,
+      "width": 375,
+      "x": 0,
+      "y": 60
+    },
+    "mainPadding": "12px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/diagnostics",
+    "toolbar": null,
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "cardColumns": "351px",
+    "content": {
+      "height": 1923,
+      "width": 351,
+      "x": 12,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 1947,
+      "width": 375,
+      "x": 0,
+      "y": 60
+    },
+    "mainPadding": "12px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 90,
+      "width": 351,
+      "x": 12,
+      "y": 72
+    },
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "cardColumns": "409px 409px 409px 409px",
+    "content": {
+      "height": 919,
+      "width": 1672,
+      "x": 224,
+      "y": 84
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 1012,
+      "width": 1720,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "24px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 44,
+      "width": 1672,
+      "x": 224,
+      "y": 84
+    },
+    "viewport": {
+      "height": 1080,
+      "width": 1920
+    }
+  },
+  {
+    "cardColumns": "270.75px 270.75px 270.75px 270.75px",
+    "content": {
+      "height": 919,
+      "width": 1119,
+      "x": 216,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 943,
+      "width": 1151,
+      "x": 200,
+      "y": 60
+    },
+    "mainPadding": "12px 16px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 44,
+      "width": 1119,
+      "x": 216,
+      "y": 72
+    },
+    "viewport": {
+      "height": 768,
+      "width": 1366
+    }
+  },
+  {
+    "cardColumns": "351px",
+    "content": {
+      "height": 1923,
+      "width": 351,
+      "x": 12,
+      "y": 72
+    },
+    "contentPadding": "0px",
+    "extraBorder": "0px",
+    "extraMargin": "0px",
+    "main": {
+      "height": 1947,
+      "width": 375,
+      "x": 0,
+      "y": 60
+    },
+    "mainPadding": "12px",
+    "maintenanceBorder": "1px",
+    "navigation": [
+      "用户与权限",
+      "日志与事件",
+      "系统信息"
+    ],
+    "overflow": false,
+    "path": "/system-info",
+    "toolbar": {
+      "height": 90,
+      "width": 351,
+      "x": 12,
+      "y": 72
+    },
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  }
+]

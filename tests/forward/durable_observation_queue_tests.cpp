@@ -42,6 +42,7 @@ QJsonArray page(DurableObservationQueue &q,const QString &id){
 class DurableObservationTests:public QObject{
     Q_OBJECT
 private slots:
+    void finishPreservesAlreadyAcceptedRowsWithoutReceipt();
     void durableIdentityTypesAndReceipt();
     void batchesCommitBeforeReceiptsAndFenceExactPrefixes();
     void invalidBatchHasNoPartialDurableObservations();
@@ -80,6 +81,19 @@ private slots:
     void newTransportArchivesV2BacklogWithoutEnablingLiveMono();
     void schema1DatabaseMigratesWithoutRelabeling();
 };
+void DurableObservationTests::finishPreservesAlreadyAcceptedRowsWithoutReceipt(){
+    QTemporaryDir dir;DurableObservationQueue queue;QVERIFY(open(queue,dir.filePath("finish.sqlite")));
+    const auto stream=begin(queue);QVERIFY(!stream.isEmpty());
+    QSignalSpy acknowledged(&queue,&DurableObservationQueue::acknowledged),failed(&queue,&DurableObservationQueue::failed);
+    auto first=point(),second=point();second["sequence"]="2";
+    QVERIFY(queue.observeBatch({{first,1,10},{second,2,20}}));
+    QVERIFY(queue.finishCapture());QTRY_VERIFY(!queue.status()["captureActive"].toBool());
+    const auto rows=page(queue,stream);QCOMPARE(rows.size(),4);
+    QCOMPARE(rows[1].toObject()["kind"],QJsonValue("observation"));QCOMPARE(rows[2].toObject()["kind"],QJsonValue("observation"));
+    QCOMPARE(rows.last().toObject()["reason"],QJsonValue("captureStopped"));
+    QCOMPARE(queue.status()["retainedCount"].toInt(),2);QCOMPARE(acknowledged.size(),0);QCOMPARE(failed.size(),0);
+}
+
 void DurableObservationTests::durableIdentityTypesAndReceipt(){
     QTemporaryDir dir;QString stream;{
         DurableObservationQueue q;QVERIFY(open(q,dir.filePath("observations.db")));stream=begin(q);QVERIFY(!stream.isEmpty());

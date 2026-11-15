@@ -2,10 +2,12 @@
 
 #include "powercommscada/alarm/AlarmRule.h"
 #include "powercommscada/integration/forward/AlarmRecoveryAnchor.h"
+#include "powercommscada/realtime/PointPartitionCheckpointCodec.h"
 #include <QByteArrayView>
 
 namespace powercommscada::alarm {
 inline constexpr qsizetype MaximumAlarmAnchorSnapshotBytes = 8 * 1024 * 1024;
+inline constexpr qsizetype MaximumAlarmAnchorDecodedSnapshotBytes = realtime::PointPartitionCheckpointCodec::MaximumBytes;
 inline constexpr qsizetype MaximumAlarmAnchorRecordBytes = 14 * 1024 * 1024;
 inline constexpr qsizetype MaximumAlarmAnchorRules = 256;
 struct AlarmRecoveryAnchorRecord {

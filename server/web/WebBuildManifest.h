@@ -71,7 +71,7 @@ public:
         if (routes.isEmpty() || routes.size() > 64) return fail();
         const QSet<QString> allowedDocuments = expectedHost == "forwardLocal"
             ? QSet<QString>{"/", "/login", "/workspaces", "/acquisition", "/points", "/forwarding", "/communication", "/logs", "/configuration"}
-            : QSet<QString>{"/", "/login", "/workspaces", "/ops", "/engineering", "/diagnostics", "/password"};
+            : QSet<QString>{"/", "/login", "/workspaces", "/ops", "/engineering", "/diagnostics", "/system-info", "/password"};
         for (const auto &value : routes) {
             if (!value.isString() || !safeUrl(value.toString()) || !allowedDocuments.contains(value.toString())
                 || m_documents.contains(value.toString())) return fail();

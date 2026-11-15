@@ -1,0 +1,8 @@
+# Optional systemd drop-in for a dedicated MySQL server on glibc Linux.
+# Apply to the database service, not to the SCADA/Forward service.
+# Keeps large, temporary engineering JSON allocations from being retained in
+# many allocator arenas. This is an allocator policy, not a hard memory limit.
+# Requires a controlled database restart. Do not apply to a shared DB without
+# measuring its own workload. See packaging/product/README.md.
+[Service]
+Environment="GLIBC_TUNABLES=glibc.malloc.arena_max=4:glibc.malloc.mmap_threshold=262144:glibc.malloc.trim_threshold=262144"

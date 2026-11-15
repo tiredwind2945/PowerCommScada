@@ -34,7 +34,7 @@ target_sources(powercommscada_alarm PRIVATE
 target_link_libraries(powercommscada_alarm PUBLIC powercommscada_realtime powercommscada_event powercommscada_integration_forward powercommscada_identity)
 
 target_sources(powercommscada_alarm PRIVATE src/ObservationRecovery.cpp)
-target_link_libraries(powercommscada_alarm PRIVATE powercomm_forwardwire)
+target_link_libraries(powercommscada_alarm PRIVATE powercomm_forwardwire ZLIB::ZLIB)
 
 target_sources(powercommscada_alarm PRIVATE src/CalculatedAlarmEvidence.cpp)
 target_sources(powercommscada_alarm PRIVATE src/ObservationMonoEvidence.cpp src/ObservationMonoCheckpoint.cpp src/ObservationMonoMachine.cpp)

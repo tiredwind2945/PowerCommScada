@@ -1,0 +1,24 @@
+{
+  "packageId": "0.1.0-7a2a08eb3213-20261115T044621Z",
+  "binaryPath": "/home/epacs/powercommscada-blank-review-20261115/install/releases/0.1.0-7a2a08eb3213-20261115T044621Z/bin/powercommscada-server",
+  "installedSha256": "36f3a85df0368260d4693a78393634f03f1ca977030cbe5da649583d34c9eadf",
+  "jemallocTemplatePresent": true,
+  "compiledPollingCleanupSymbols": true,
+  "compiledDerivedRepositoryReset": true,
+  "compiledHistoryProducerMember": true,
+  "fullBinaryComparisonNotApplicable": "A concurrent system-information update rebuilt the complete server after the independently verified memory-fix package; only memory-fix code presence and live behavior are asserted for this later package.",
+  "currentDataDeltaAfterConcurrentUpdate": {
+    "iam_users": {
+      "beforeCount": 1,
+      "afterCount": 1,
+      "checksumChanged": true
+    },
+    "iam_role_permissions": {
+      "beforeCount": 74,
+      "afterCount": 75,
+      "checksumChanged": true
+    }
+  },
+  "currentEngineeringPreserved": true,
+  "currentConfigPreserved": true
+}

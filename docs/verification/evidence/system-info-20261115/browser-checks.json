@@ -1,0 +1,97 @@
+[
+  {
+    "business": "forward",
+    "cards": [
+      {
+        "padding": "16px",
+        "x": 224,
+        "y": 168
+      },
+      {
+        "padding": "16px",
+        "x": 645,
+        "y": 168
+      },
+      {
+        "padding": "16px",
+        "x": 1066,
+        "y": 168
+      },
+      {
+        "padding": "16px",
+        "x": 1487,
+        "y": 168
+      }
+    ],
+    "refresh": 34,
+    "scroll": 1920,
+    "select": 150,
+    "width": 1920
+  },
+  {
+    "business": "forward",
+    "firstFilesystem": "/\n\t\n/dev/mapper/ubuntu--vg-ubuntu--lv\next4\n\t数据、日志\t935.3 GiB\t340.2 GiB\t556.1 GiB\t36.4%",
+    "scroll": 1351,
+    "tables": [
+      {
+        "scroll": 1117,
+        "width": 1117
+      },
+      {
+        "scroll": 1117,
+        "width": 1117
+      },
+      {
+        "scroll": 1117,
+        "width": 1117
+      }
+    ],
+    "width": 1366
+  },
+  {
+    "case": "leave-page-stops-polling",
+    "systemRequests": 0
+  },
+  {
+    "business": "auxiliary",
+    "refresh": 34,
+    "scroll": 1920,
+    "tab": "资源概况",
+    "width": 1920
+  },
+  {
+    "business": "auxiliary",
+    "refresh": 34,
+    "scroll": 1351,
+    "tab": "硬件与系统",
+    "width": 1366
+  },
+  {
+    "business": "auxiliary",
+    "refresh": 34,
+    "scroll": 375,
+    "tab": "磁盘与网络",
+    "width": 390
+  },
+  {
+    "business": "central",
+    "refresh": 34,
+    "scroll": 1920,
+    "tab": "资源概况",
+    "width": 1920
+  },
+  {
+    "business": "central",
+    "refresh": 34,
+    "scroll": 1351,
+    "tab": "硬件与系统",
+    "width": 1366
+  },
+  {
+    "business": "central",
+    "refresh": 34,
+    "scroll": 375,
+    "tab": "磁盘与网络",
+    "width": 390
+  }
+]

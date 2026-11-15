@@ -1,0 +1,7 @@
+{
+  "tables": true,
+  "checksums": true,
+  "configSha256": true,
+  "history": true,
+  "instance": true
+}

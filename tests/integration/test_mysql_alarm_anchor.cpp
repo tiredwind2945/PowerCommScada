@@ -12,6 +12,7 @@
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -63,7 +64,59 @@ class MySqlAlarmAnchorTest final:public QObject {
     Q_OBJECT
 private slots:
     void atomicTrustedEvidencePointScopeWatermarksAndArchive();
+    void largeTrustedSnapshotPersistsWithoutRules();
 };
+void MySqlAlarmAnchorTest::largeTrustedSnapshotPersistsWithoutRules()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_alarm_anchor_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+        QSKIP("A disposable alarm-anchor MySQL database is required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="large-anchor-test";options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    const QString connectionName="large-anchor-fixture";
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName);fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);QVERIFY(fixture.open("root",{}));QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES('large-anchor-project','large boundary','active','large-anchor-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('large-anchor-revision','large-anchor-project',1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";settings.stationTimeZone="UTC";
+        sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES('large-anchor-revision','channel-1','node-1','acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
+        sql.addBindValue(QString::fromUtf8(project::encodeIec104ClientSettings(settings)));QVERIFY(sql.exec());
+        alarm::AlarmRecoveryAnchorRecord candidate;auto &a=candidate.anchor;
+        a.anchorId="large-anchor";a.identity={"large-anchor-project","node-1","instance-1","large-anchor-revision","large-point-stream"};
+        a.sessionEpoch=1;a.snapshotId="large-snapshot";a.pointNextSequence=1;a.chunksSha256=QByteArray(32,'a');a.eventStreamId="large-event-stream";a.eventReplayFrom=a.eventNextSequence=1;a.captureId="large-capture";
+        auto &s=candidate.snapshot;s.identity={a.identity.projectId,a.identity.nodeId,a.identity.instanceId,a.identity.configRevision,a.identity.streamId};s.snapshotId=a.snapshotId;s.sessionEpoch=a.sessionEpoch;s.nextSequence=1;
+        for(int first=0;first<20000;first+=200){
+            QStringList placeholders;QVector<QVariant> values;
+            for(int i=first;i<first+200;++i){
+                realtime::PointState p;p.pointId=QString("point-%1").arg(i,58,10,QChar('0'));p.bindingId=QString("binding-%1").arg(i,56,10,QChar('0'));p.channelId="channel-1";p.sourceGeneration=1;p.value=false;p.receivedTime={100,0};
+                s.points.insert(p.pointId,p);s.sourceGenerations.insert(p.bindingId,1);
+                placeholders.append("('large-anchor-revision',?,'single_point',?,'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");
+                values.append(p.pointId);values.append(p.pointId);values.append(QString::fromUtf8(project::encodeIec104InputBindings({{p.bindingId,p.channelId,quint32(i+1),1,true}})));
+            }
+            sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES"+placeholders.join(','));
+            for(const auto &v:values)sql.addBindValue(v);QVERIFY2(sql.exec(),qPrintable(sql.lastError().text()));
+        }
+        QByteArray raw;QVERIFY(realtime::PointPartitionCheckpointCodec::encode(s,&raw));QVERIFY(raw.size()>alarm::MaximumAlarmAnchorSnapshotBytes);
+        auto connected=MySqlAlarmRecoveryAnchorRepository::connect(config,{});QVERIFY(connected);auto repository=connected.takeValue();
+        auto forged=candidate;const auto lastId=QString("point-%1").arg(19999,58,10,QChar('0'));auto &last=forged.snapshot.points[lastId];
+        forged.snapshot.sourceGenerations.remove(last.bindingId);last.bindingId="unknown-binding";forged.snapshot.sourceGenerations.insert(last.bindingId,1);
+        const auto rejected=repository->appendWithCheckpoints(forged,{}, {100,0});QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QString("ALARM_ANCHOR_BINDING_INVALID"));
+        QVERIFY(sql.exec("CREATE TRIGGER large_anchor_late_fault BEFORE INSERT ON alarm_recovery_anchor_points FOR EACH ROW BEGIN SET @anchor_fault_rows=COALESCE(@anchor_fault_rows,0)+1; IF @anchor_fault_rows>256 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected later batch fault'; END IF; END"));
+        QVERIFY(!repository->appendWithCheckpoints(candidate,{}, {100,0}));
+        QVERIFY(sql.exec("SELECT (SELECT COUNT(*) FROM alarm_recovery_anchors WHERE project_id='large-anchor-project'),(SELECT COUNT(*) FROM alarm_recovery_anchor_points WHERE project_id='large-anchor-project')"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);QCOMPARE(sql.value(1).toInt(),0);sql.finish();
+        QVERIFY(sql.exec("DROP TRIGGER large_anchor_late_fault"));QElapsedTimer clock;clock.start();
+        const auto persisted=repository->appendWithCheckpoints(candidate,{}, {100,0});QVERIFY2(persisted,persisted?"":qPrintable(persisted.error().diagnosticCode));
+        qInfo()<<"large-anchor points"<<s.points.size()<<"rawBytes"<<raw.size()<<"persistMilliseconds"<<clock.elapsed();
+        const auto duplicate=repository->appendWithCheckpoints(candidate,{}, {100,0});QVERIFY2(duplicate,duplicate?"":qPrintable(duplicate.error().diagnosticCode));QCOMPARE(duplicate.value().ordinal,persisted.value().ordinal);
+        QVERIFY(sql.exec("SELECT record_bytes FROM alarm_recovery_anchors WHERE anchor_id='large-anchor'"));QVERIFY(sql.next());const auto bytes=sql.value(0).toByteArray();sql.finish();
+        QCOMPARE(QJsonDocument::fromJson(bytes).object()["schemaVersion"],QJsonValue(2));alarm::AlarmRecoveryAnchorRecord restored;QVERIFY(alarm::decodeAlarmRecoveryAnchorRecord(bytes,&restored));QCOMPARE(restored.snapshot.points.size(),20000);QCOMPARE(restored.snapshot.availability,realtime::PartitionAvailability::Stale);
+        QVERIFY(sql.exec("SELECT COUNT(*) FROM alarm_recovery_anchor_points WHERE anchor_ordinal="+QString::number(persisted.value().ordinal)));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),20000);sql.finish();
+        const auto target=repository->find(u"large-anchor-project",s.points.cbegin()->pointId,persisted.value().ordinal);QVERIFY(target);QVERIFY(target.value());QCOMPARE(target.value()->point.pointId,s.points.cbegin()->pointId);
+        repository.reset();fixture.close();
+    }
+    QSqlDatabase::removeDatabase(connectionName);
+}
 void MySqlAlarmAnchorTest::atomicTrustedEvidencePointScopeWatermarksAndArchive() {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
     if(!database.startsWith("powercommscada_alarm_anchor_") || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)

@@ -9,7 +9,8 @@ namespace powercommscada::app {
 class BusinessSelectionHttpApi final {
 public:
     BusinessSelectionHttpApi(identity::BoundedAuthenticationWorker &, AuthenticationHttpPolicy,
-        QString directory, QString instanceId, std::shared_ptr<std::mutex> commitGate);
+        QString directory, QString instanceId, std::shared_ptr<std::mutex> commitGate,
+        QString runtimeBusiness = {}, std::function<void(const QString &)> activationRequested = {});
     ~BusinessSelectionHttpApi();
     QFuture<transport::HttpResponse> read(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
@@ -27,6 +28,8 @@ private:
     DeploymentBusinessStore m_store;
     QString m_instanceId;
     std::shared_ptr<std::mutex> m_commitGate;
+    QString m_runtimeBusiness;
+    std::function<void(const QString &)> m_activationRequested;
     QThreadPool m_pool;
     std::atomic<int> m_inFlight{0};
     std::atomic<quint64> m_rejected{0};

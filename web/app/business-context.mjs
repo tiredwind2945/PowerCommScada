@@ -1,5 +1,5 @@
-// The service may fix the presentation; otherwise the choice is session-local.
-// Neither case changes host capabilities or grants.
+// The service fixes the runtime business and returns its enabled modules.
+// A browser choice cannot enable backend capabilities or grant permissions.
 export const businessNames = Object.freeze({forward: '采集转发', auxiliary: '辅控系统', central: '集控系统'});
 // The setting can change while the login page is open. Always prefer the
 // setting just read from the service over the choice shown by an older page.

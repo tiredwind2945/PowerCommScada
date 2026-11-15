@@ -9,11 +9,12 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
+const compiled = await build({entryPoints: [new URL('../features/reports/Reports.jsx', import.meta.url).pathname, new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation;
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let Reports, LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation;
 try {
   for (const file of compiled.outputFiles) await writeFile(join(temporary, basename(file.path).replace(/\.js$/, '.mjs')), file.text);
+  ({Reports} = await import(pathToFileURL(join(temporary, 'Reports.mjs')).href));
   ({LoginForm, PasswordForm} = await import(pathToFileURL(join(temporary, 'AppShell.mjs')).href));
   ({WorkspaceNavigation} = await import(pathToFileURL(join(temporary, 'WorkspaceNavigation.mjs')).href));
   ({AcquisitionWorkbench} = await import(pathToFileURL(join(temporary, 'AcquisitionWorkbench.mjs')).href));
@@ -94,4 +95,21 @@ test('business navigation identifies the active business without revealing ungra
     const html=render(WorkspaceNavigation,{items,modules:['acquisition'],path:'/acquisition',business,onNavigate(){}});
     assert.match(html,new RegExp(label)); assert.match(html,/采集配置/); assert.doesNotMatch(html,/转发配置/); assert.match(html,/aria-current="page"/);
   }
+});
+
+test('system information remains reachable before publishing while navigation guards still own edits', () => {
+  const html=render(WorkspaceNavigation,{items:[{id:'systemInfo',label:'系统信息',path:'/system-info',group:'maintenance'},{id:'centralDiagnostics',label:'日志与事件',path:'/diagnostics',group:'maintenance'}],modules:[],path:'/engineering',business:'forward',locked:true,onNavigate(){}});
+  assert.match(html,/href="\/system-info"/);assert.doesNotMatch(html,/href="\/diagnostics"/);
+});
+
+ test('reports render for auxiliary and central only and do not mount hidden pages', () => {
+  for (const business of ['auxiliary','central']) {
+    const html=render(Reports,{context:{business,visible:true,projectId:'project-test'}});
+    assert.match(html,/aria-label="运行报表"/);
+    assert.match(html,/生成报表/);
+    assert.doesNotMatch(html,/集控运行报表/);
+    assert.equal(render(Reports,{context:{business,visible:false}}),'');
+  }
+  for (const business of ['forward',null,'unexpected'])
+    assert.equal(render(Reports,{context:{business,visible:true}}),'');
 });

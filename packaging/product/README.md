@@ -83,6 +83,16 @@ combined 新安装生成仅供本机互信的两张专用证书和私钥，私�
 
 `status` 分开报告 `processRunning`、`processReady` 与业务状态。尚无已应用配置的纳管节点显示 `pending-first-activation`；其他运行进程显示 `not-assessed`，表示部署器未获得完整业务链路证据，不能据此认定采集、转发、实时或历史正常。实际链路沿既有业务API与专项检查验证。用户态控制核对 PID 与启动标记，按安装记录选择组件；启动中后续组件失败会停止本次已启动组件。SCADA 停止不应自动停止独立 Forward 已运行链路。
 
+### Linux 专用 MySQL 内存回收
+
+采集转发不记录实时、事件或计算历史，工程、点表、权限和审计仍使用数据库。不能仅凭 mysqld 的常驻内存判断数据量；应同时读取 Performance Schema 当前分配和操作系统匿名内存。大工程 JSON 的临时分配可能已经释放给 glibc，但仍被多个内存区保留。
+
+包内 `templates/powercomm-mysql-memory.conf.example` 是 glibc Linux 的可选数据库服务 drop-in：限制 4 个 arena，并固定 256KiB 的 mmap/trim 阈值，使大块临时分配更及时归还系统。它不设置数据库容量上限，不关闭 Performance Schema 或修改 InnoDB 缓存，也不改变数据库持久性。安装器不自动修改现有 MySQL 服务；部署管理员核对专用实例后，通过受控数据库重启应用。共享数据库须按其实际工作负载单独验证。
+
+glibc 方案只能限制部分保留；真实大工程 JSON 必须另验回收和延迟。`templates/powercomm-mysql-jemalloc.conf.example` 提供 Linux amd64 的可选方案：部署管理员先安装、核验发行版 `libjemalloc2`，确认 root 所有且不可由普通账号写入的绝对库路径，再只给专用 MySQL 配置 `LD_PRELOAD` 与 1 秒 dirty/muzzy decay、8 arena、后台回收。不要同时启用两个分配器模板；安装器不会自动安装库或修改数据库服务。其他架构须调整为经核验的本机库路径。
+
+`tests/acceptance/run_mysql_allocator_memory.py --output /absolute/evidence.json` 使用独立临时 MySQL、合成万点 JSON 和 TLS 客户端对比默认与受限分配策略，不操作实际业务库；`--jemalloc /absolute/verified/libjemalloc.so.2` 额外验证已安装的替代分配器。后台计算、派生输出、节点信任和计算历史维护只复用各自固定工作线程的连接，每轮仍重新读取配置、授权并推进安全水位；查询失败丢弃连接，下一轮重建，停止时在拥有连接的线程封口、释放。
+
 ## 首轮边界
 
 默认 `--mode user`，可使用具有相应权限的私有用户目录或临时测试目录。systemd 模式保留 `ProtectHome` / `PrivateTmp` 隔离，因此安装、配置和数据目录均禁止位于 `/home`、`/root`、`/tmp`、`/var/tmp` 或 `/run/user` 下；不通过放松单元隔离绕过路径限制。`--mode systemd` 的安装需要显式 `--provision-system` 才能创建/复用服务账号与注册单元，安装不启动服务；实际主机注册、账号权限、启停与重启本轮仍单列待验证，不因单元文件生成而宣称通过。Windows 仅同步统一预设和角色规则，构建/运行库/安装与服务管理实际待验证。
@@ -117,3 +127,5 @@ python3 tests/tools/template-cross-project/run.py --package /absolute/path/to/pa
 
 
 2026-11-15：平台进程就绪按同版本服务身份及 `module-lifecycle`、`transport`、启用时的 `forward-ingress` 必需检查确认。业务健康仍可为 degraded：保留的事故、离线来源或待恢复业务不能阻止纳管 Forward 和诊断页面启动；必需检查缺失/异常或整体 failed 仍拒绝就绪。`processReady` 不代表全部业务健康，原健康报告和 `businessState=not-assessed` 保持，不重置未封口历史或自动关闭根因。
+
+2026-11-15：未选业务时平台不开放业务 TLS。显式 `allowFirstActivation=true` 且没有已应用快照的节点完成本机资源和凭据检查后即可报告进程就绪，等待用户选择业务及授权发布；`pending-first-activation` 保持，不能将该状态视为已接入中心或已运行工程。已有快照的恢复失败、缺少首次许可或无效凭据仍不就绪。

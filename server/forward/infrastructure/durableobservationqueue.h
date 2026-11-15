@@ -36,6 +36,9 @@ public:
     bool observeBatch(QVector<Observation> observations);
     bool fence(QJsonObject proof,quint64 storeSequence,quint64 monotonicNanos,bool sourceChanged=false);
     void invalidate(const QString &reason="sourceDiscontinuity");
+    // FIFO close after already accepted observations, without poisoning or
+    // acknowledging/deleting the retained backlog.
+    bool finishCapture();
     void requestPage(const QString &requestId,const QString &streamId,quint64 afterSequence=0,int limit=1024);
     void requestNextPage(const QString &requestId,int limit=1024,QStringList excludedStreams={});
     bool requestCursor(const QString &requestId,quint64 storeThroughSequence,quint64 monotonicNanos,QJsonObject finalFence={});

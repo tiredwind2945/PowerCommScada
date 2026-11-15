@@ -1,0 +1,143 @@
+{
+  "business": "forward",
+  "checks": [
+    {
+      "detail": "entries=1; chargedBytes=9939220; hits=2; misses=1; evictions=0",
+      "name": "input-binding-projections",
+      "status": "ok"
+    },
+    {
+      "detail": "{\"capacityRejected\":\"0\",\"committed\":\"15\",\"failed\":\"0\",\"pending\":0}",
+      "name": "protocol-events",
+      "status": "ok"
+    },
+    {
+      "detail": "business=forward; modules=persistence,identity,project,integration.powercore,integration.forward,realtime,event,history,diagnostics",
+      "name": "business-runtime",
+      "status": "ok"
+    },
+    {
+      "detail": "模块边界已装配；不表示对应业务能力已经实现",
+      "name": "module-lifecycle",
+      "status": "ok"
+    },
+    {
+      "name": "transport",
+      "status": "ok"
+    },
+    {
+      "name": "forward-ingress",
+      "status": "ok"
+    },
+    {
+      "detail": "entries=1; encodedBytes=829; droppedBatches=0; probeTimeouts=0",
+      "name": "forward-channel-states",
+      "status": "ok"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=5; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=1; batches=110; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+      "name": "network-log",
+      "status": "ok"
+    },
+    {
+      "detail": "residentRoots=1; residentPages=157; copiedPages=0; capacityRejections=0; materializations=2",
+      "name": "realtime-storage",
+      "status": "ok"
+    },
+    {
+      "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+      "name": "realtime-partitions",
+      "status": "ok"
+    },
+    {
+      "detail": "saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+      "name": "point-checkpoints",
+      "status": "ok"
+    },
+    {
+      "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+      "name": "history-batches",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; queued=0; processed=10; rejectedCapacity=0; rejectedShutdown=0",
+      "name": "draft-artifacts",
+      "status": "ok"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=32; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+      "name": "performance-log",
+      "status": "ok"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=3; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+      "name": "runtime-audit",
+      "status": "ok"
+    },
+    {
+      "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+      "name": "business-selection-worker",
+      "status": "ok"
+    },
+    {
+      "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+      "name": "audit-archive-read",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "point-diagnostics",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "runtime-catalog",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "forwarding-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=2",
+      "name": "engineering-tasks",
+      "status": "degraded"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=6; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+      "name": "forward-connection-journal",
+      "status": "ok"
+    },
+    {
+      "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+      "name": "event-history-recovery",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "history-queries",
+      "status": "ok"
+    },
+    {
+      "detail": "active=0; resyncRequired=0",
+      "name": "realtime-point-sets",
+      "status": "ok"
+    },
+    {
+      "detail": "active=0; resyncRequired=0",
+      "name": "realtime-subscriptions",
+      "status": "ok"
+    },
+    {
+      "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=1; encodedBytes=829; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=157; copiedPages=0; capacityRejections=0; materializations=2} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0}",
+      "name": "data-pipeline",
+      "status": "ok"
+    }
+  ],
+  "service": "powercommscada-server",
+  "startedAt": "2026-11-15T07:29:59.668Z",
+  "status": "degraded",
+  "uptimeSeconds": 335,
+  "version": "0.1.0"
+}

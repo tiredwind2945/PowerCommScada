@@ -43,6 +43,13 @@
 #include <QTemporaryFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_LINUX
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <cstring>
+#include <qscopeguard.h>
+#endif
 #include <QtEndian>
 
 #include <limits>
@@ -377,6 +384,7 @@ private slots:
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls_data();
     void observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls();
     void invalidatedV2BacklogDoesNotBreakFreshTlsPointStream();
+    void optionalObservationCaptureStopsWhileSoeContinues();
     void managedProtocolEventsPersistOfflineAndAcknowledgeExactBatch();
     void managedChannelStateObservesRealIec104AndHonorsNegotiation_data();
     void managedChannelStateObservesRealIec104AndHonorsNegotiation();
@@ -393,6 +401,7 @@ private slots:
     void managedTlsClientStagesBundleBeforeActivation();
     void managedTlsClientRejectsUntrustedWelcome();
     void managedProcessFirstActivationThroughTls();
+    void emptyManagedProcessIsReadyBeforeCenterBusinessSelection();
     void projectsTypedIec104ObservationWithoutLosingOriginOrTime();
     void projectsCountersWithBcrWithoutQdsCoercion();
     void projectsIec104SoeWithoutInventingNativeIdentity();
@@ -473,6 +482,9 @@ void RuntimeTests::managedTlsQuiesceAllowsReplacementWithoutOldValues()
     welcome["projects"] = QJsonArray{QJsonObject{{"projectId", "project-a"}, {"expectedConfigRevision", "revision-4"}}};
     welcome["negotiatedCapabilities"] = QJsonArray{"capabilityNegotiationV1", "publicationQuiesceV1"};
     socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact))); QTRY_VERIFY_WITH_TIMEOUT(client.isReady(), 5000);
+    // This Welcome did not negotiate recovery observations. It seals the old
+    // stream before quiescing; replacement must not reopen or rewrite it.
+    QTRY_VERIFY(!observations.status()["captureActive"].toBool());
     QJsonObject stop{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", "PublicationQuiesce"},
         {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", "instance-1"}, {"sessionEpoch", "7"},
         {"configRevision", "revision-4"}, {"publicationId", "publication-new"}};
@@ -494,7 +506,14 @@ void RuntimeTests::managedTlsQuiesceAllowsReplacementWithoutOldValues()
     observations.requestPage("old-capture", oldStream); QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 5000);
     const auto records = pages[0][1].toJsonObject()["records"].toArray();
     QVERIFY(records.size() >= 2); QCOMPARE(records.last().toObject()["kind"], QJsonValue("gap"));
-    QCOMPARE(records.last().toObject()["reason"], QJsonValue("sourceDiscontinuity"));
+    QCOMPARE(records.last().toObject()["reason"], QJsonValue("captureStopped"));
+    QVERIFY(!observations.status()["captureActive"].toBool());
+    QVERIFY(observations.status()["streamId"].toString().isEmpty());
+    QCOMPARE(pages[0][1].toJsonObject()["streamId"].toString(), oldStream);
+    for (const auto &record : records) {
+        QCOMPARE(record.toObject()["streamId"].toString(), oldStream);
+        QCOMPARE(record.toObject()["context"].toObject()["configRevision"].toString(), QString("revision-4"));
+    }
     client.disconnectFromScada(); QVERIFY(service.runtime().stop());
 }
 
@@ -939,6 +958,7 @@ void RuntimeTests::managedTlsPointSnapshotAndIncrementRespectAckBoundary()
     const QByteArray cursor = takeTlsFrame(serverSocket, &buffer);
     const QByteArray end = takeTlsFrame(serverSocket, &buffer);
     QVERIFY(!begin.isEmpty() && !chunk.isEmpty() && !cursor.isEmpty() && !end.isEmpty());
+    QVERIFY(!service.observationCaptureEnabled());
     QCOMPARE(QJsonDocument::fromJson(begin).object().value("schemaVersion").toInt(),compact?2:1);
     QCOMPARE(QJsonDocument::fromJson(cursor).object().value("sourceGenerations").toArray().size(),compact?0:1);
     QCOMPARE(QJsonDocument::fromJson(begin).object().value(QStringLiteral("messageType")),
@@ -2964,6 +2984,32 @@ void RuntimeTests::observationUpgradeSendsDistinctCapturesAndBindsAnchorOverTls(
     client.disconnectFromScada();QVERIFY(service.enableObservationMono());QCOMPARE(service.captureId(),capture2);QCOMPARE(observations.status()["streamId"],QJsonValue(stream2));QVERIFY(service.runtime().stop());
 }
 
+void RuntimeTests::optionalObservationCaptureStopsWhileSoeContinues(){
+    QTemporaryDir dir;QVERIFY(dir.isValid());
+    PowerCommForwarder::DurableEventQueue events;QSignalSpy eventReady(&events,&PowerCommForwarder::DurableEventQueue::ready);
+    QVERIFY(events.open(dir.filePath("events.sqlite")));QTRY_COMPARE(eventReady.size(),1);QVERIFY(eventReady[0][0].toBool());
+    PowerCommForwarder::DurableObservationQueue observations;QSignalSpy ready(&observations,&PowerCommForwarder::DurableObservationQueue::ready);
+    observations.open(dir.filePath("observations.sqlite"));QTRY_COMPARE(ready.size(),1);QVERIFY(ready[0][0].toBool());
+    auto model=project();auto binding=streamBinding(1);binding.channelId={"input"};
+    PointDefinition point;point.id=binding.pointId;point.name="shared-source";point.kind=PointKind::Status;point.valueType=ValueType::Boolean;model.points={point};model.bindings={binding};
+    const auto encoded=ProjectModelJsonCodec::encode(model);QVERIFY(encoded);Scada::PrepareConfig prepared;QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()),&prepared));
+    const auto path=dir.filePath("applied.json");QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    Scada::ManagedConfigService service(5000,path);service.setEventQueue(&events);service.setObservationQueue(&observations);
+    QSignalSpy restored(&service,&Scada::ManagedConfigService::restored);QVERIFY(service.restore(u"node-1",std::make_shared<SimulatedFactory>()));QTRY_COMPARE(restored.size(),1);QVERIFY(restored[0][0].toBool());
+    const auto generation=service.runtime().channelManager()->statistics(binding.channelId).value().generation;
+    auto event=streamEvent(binding,1,generation,true);event.current.eventKind=PointEventKind::SequenceOfEvents;
+    QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));QTRY_COMPARE(events.status()["count"].toInt(),1);QTRY_COMPARE(observations.status()["retainedCount"].toInt(),1);
+    const auto capture=service.captureId(),oldStream=observations.status()["streamId"].toString();
+    QVERIFY(service.setObservationCaptureEnabled(false));QTRY_VERIFY(!observations.status()["captureActive"].toBool());
+    QVERIFY(service.canRecoveryAnchor());QCOMPARE(service.captureId(),capture);QVERIFY(!service.enableObservationMono());
+    event.current.value=false;QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));QTRY_COMPARE(events.status()["count"].toInt(),2);
+    QCOMPARE(observations.status()["retainedCount"].toInt(),1);QCOMPARE(service.observationBufferStatus()["pending"].toInt(),0);
+    QVERIFY(service.setObservationCaptureEnabled(true));QTRY_VERIFY(observations.status()["captureActive"].toBool());
+    QVERIFY(service.captureId()!=capture);QVERIFY(observations.status()["streamId"].toString()!=oldStream);
+    event.current.value=true;QVERIFY(service.runtime().pointStore()->update(event.current,event.propagation));QTRY_COMPARE(events.status()["count"].toInt(),3);QTRY_COMPARE(observations.status()["retainedCount"].toInt(),2);
+    QVERIFY(service.runtime().stop());
+}
+
 void RuntimeTests::invalidatedV2BacklogDoesNotBreakFreshTlsPointStream(){
     if(!QSslSocket::supportsSsl()||QStandardPaths::findExecutable("openssl").isEmpty())QSKIP("TLS/OpenSSL unavailable");
     QTemporaryDir directory;QVERIFY(directory.isValid());QVERIFY(makeTestCertificate(directory.path(),"localhost"));QVERIFY(makeTestCertificate(directory.path(),"client"));
@@ -3878,6 +3924,44 @@ void RuntimeTests::managedTlsClientRejectsUntrustedWelcome()
     QVERIFY(!client.isReady());
     QCOMPARE(service.runtime().state(), ProjectRuntimeState::Empty);
     QVERIFY(service.actualRevision().isEmpty());
+}
+
+void RuntimeTests::emptyManagedProcessIsReadyBeforeCenterBusinessSelection()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("Readiness datagram check requires Linux");
+#else
+    if (!QSslSocket::supportsSsl() || QStandardPaths::findExecutable("openssl").isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory;QVERIFY(directory.isValid());
+    QVERIFY(makeTestCertificate(directory.path(), "localhost"));
+    QVERIFY(makeTestCertificate(directory.path(), "client"));
+    const auto path=directory.filePath("notify.sock").toLocal8Bit();
+    const int fd=::socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);QVERIFY(fd>=0);
+    const auto closeSocket=qScopeGuard([fd]{::close(fd);});
+    sockaddr_un address{};address.sun_family=AF_UNIX;QVERIFY(path.size()<sizeof(address.sun_path));
+    std::memcpy(address.sun_path,path.constData(),size_t(path.size()));
+    QVERIFY(::bind(fd,reinterpret_cast<sockaddr *>(&address),sizeof(address))==0);
+    QTcpServer portProbe;QVERIFY(portProbe.listen(QHostAddress::LocalHost,0));
+    const auto closedPort=portProbe.serverPort();portProbe.close();
+    const auto snapshot=directory.filePath("applied.json");
+    QStringList args{"--managed-snapshot",snapshot,"--managed-node-id","node-1",
+        "--managed-authority-id","scada-test","--managed-machine-id","machine-1",
+        "--scada-host","127.0.0.1","--scada-port",QString::number(closedPort),
+        "--scada-peer-name","localhost","--scada-client-cert",directory.filePath("client.crt"),
+        "--scada-client-key",directory.filePath("client.key"),"--scada-ca",directory.filePath("localhost.crt")};
+    auto environment=QProcessEnvironment::systemEnvironment();environment.insert("NOTIFY_SOCKET",QString::fromLocal8Bit(path));
+    QProcess denied;denied.setProcessEnvironment(environment);denied.start(FORWARDER_EXECUTABLE,args);
+    QVERIFY(denied.waitForFinished(5000));QCOMPARE(denied.exitCode(),2);
+    QByteArray message(8192,Qt::Uninitialized);QVERIFY(::recv(fd,message.data(),size_t(message.size()),MSG_DONTWAIT)<0);
+    QProcess process;process.setProcessEnvironment(environment);
+    args.append("--allow-first-activation");process.start(FORWARDER_EXECUTABLE,args);
+    QVERIFY(process.waitForStarted(5000));qint64 length=-1;
+    QTRY_VERIFY_WITH_TIMEOUT(length>0||(length=::recv(fd,message.data(),size_t(message.size()),MSG_DONTWAIT))>0,5000);
+    message.resize(length);QVERIFY(message.split('\n').contains("READY=1"));
+    QCOMPARE(process.state(),QProcess::Running);QVERIFY(!QFile::exists(snapshot));
+    process.terminate();QVERIFY(process.waitForFinished(5000));QCOMPARE(process.exitCode(),0);
+#endif
 }
 
 void RuntimeTests::managedProcessFirstActivationThroughTls()

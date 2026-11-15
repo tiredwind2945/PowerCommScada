@@ -4,6 +4,7 @@
 #include "powercommscada/persistence/mysql/MySqlProjectRevisionRepository.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
@@ -31,7 +32,42 @@ private slots:
     void readOnlySourceOrderExistingProject();
     void readOnlyDraftNumberedPages();
     void centralDiscretePointWriteRoundTrip();
+    void largeHistorySettingsFollowContentAcrossConnections();
 };
+void MySqlRuntimeCatalogTest::largeHistorySettingsFollowContentAcrossConnections()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_runtime_catalog_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable runtime-catalog MySQL required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto password=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
+    const auto name=QStringLiteral("catalog-settings-fixture");
+    {
+        auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);QVERIFY(db.open(config.username,password));QSqlQuery q(db);
+        QVERIFY(q.exec("INSERT INTO projects(project_id,name,project_status,active_revision_id,row_version,created_at,updated_at) VALUES('settings-project','Settings','pending_activation',NULL,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(q.exec("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('settings-live','settings-project',NULL,1,'published','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(q.exec("UPDATE projects SET project_status='active',active_revision_id='settings-live' WHERE project_id='settings-project'"));
+        q.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,iec104_inputs,history_policy,row_version,created_at,updated_at) VALUES('settings-live','settings-point','analog','Point','','[]',?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        q.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(q.exec());
+        QJsonObject setup{{"scheme","auxiliary"},{"historyRecordingEnabled",true},{"originalPointTable",QString(20*1024*1024,QLatin1Char('x'))}};
+        auto write=[&]{q.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('settings-live',1,?) ON DUPLICATE KEY UPDATE setup_json=VALUES(setup_json)");q.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));return q.exec();};
+        QVERIFY(write());auto connected=MySqlRuntimeCatalogRepository::connect(config,password);QVERIFY(connected);auto repository=connected.takeValue();
+        QElapsedTimer timer;timer.start();auto first=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));const auto cold=timer.elapsed();
+        QCOMPARE(first.value().points.size(),1);QCOMPARE(first.value().points.first().historyRecording,QString("realtime"));
+        timer.restart();auto warm=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(warm);const auto cached=timer.elapsed();
+        QCOMPARE(warm.value().points.first().historyRecording,QString("realtime"));qInfo()<<"20MiB settings cold/warm ms"<<cold<<cached;
+        // Deliberately retain row_version to prove the key is exact content,
+        // including when a different repository connection reads the next call.
+        setup["historyRecordingEnabled"]=false;QVERIFY(write());repository.reset();connected=MySqlRuntimeCatalogRepository::connect(config,password);QVERIFY(connected);repository=connected.takeValue();
+        auto changed=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(changed);QCOMPARE(changed.value().points.first().historyRecording,QString("disabled"));
+        setup["historyRecordingEnabled"]="invalid";QVERIFY(write());changed=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(!changed);QCOMPARE(changed.error().diagnosticCode,QString("HISTORY_SWITCH_INVALID"));
+        setup["scheme"]="forward";QVERIFY(write());changed=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(changed);QCOMPARE(changed.value().points.first().historyRecording,QString("unsupported"));
+        setup.remove("originalPointTable");setup.remove("historyRecordingEnabled");setup["scheme"]="central";QVERIFY(write());changed=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(changed);QCOMPARE(changed.value().points.first().historyRecording,QString("realtime"));
+        QVERIFY(q.exec("UPDATE projects SET active_revision_id=NULL,project_status='pending_activation',row_version=row_version+1 WHERE project_id='settings-project'"));
+        QVERIFY(!repository->verifyBaseline(first.value().project));changed=repository->snapshot(u"settings-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(changed);QVERIFY(changed.value().points.isEmpty());
+        repository.reset();q.finish();db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+}
 void MySqlRuntimeCatalogTest::readOnlyDraftNumberedPages()
 {
     if (qEnvironmentVariableIntValue("POWERCOMM_READONLY_POINT_PAGING") != 1) QSKIP("Explicit read-only draft paging fixture required");
@@ -136,6 +172,43 @@ void MySqlRuntimeCatalogTest::sourceOrderAcrossPagesForLegacyAndPartitioned()
             const auto mapped=repository->sourcePage(u"source-project",u"",u"",u"",u"",u"out-1");QVERIFY2(mapped,mapped?"":qPrintable(mapped.error().diagnosticCode));QCOMPARE(mapped.value().points.size(),500);QCOMPARE(mapped.value().points.first().pointId,QString("p-0505"));
             const auto mappedNext=repository->sourcePage(u"source-project",mapped.value().nextAfterPointId,u"",u"",u"",u"out-1");QVERIFY(mappedNext);QCOMPARE(mappedNext.value().points.size(),4);QCOMPARE(mappedNext.value().points.last().pointId,QString("p-0001"));
             const auto missing=repository->sourcePage(u"source-project",u"",u"",u"",u"",u"other");QVERIFY(!missing);
+        }
+        if(integration::forward_::FrameworkAppRuntimeModelValidator{}.available()) {
+            QVERIFY(q.exec("DELETE FROM project_runtime_bundles WHERE revision_id='source-revision'"));
+            // The builder intentionally omits disabled bindings; disabled
+            // configuration intent is retained in logical_points instead.
+            q.prepare("UPDATE logical_points SET iec104_inputs=? WHERE revision_id='source-revision' AND point_id='p-0503'");
+            q.addBindValue(QString::fromUtf8(QJsonDocument(QJsonArray{QJsonObject{{"bindingId","binding-503"},{"channelId","source-channel"},{"ioa",503},{"typeId",13},{"enabled",false}}}).toJson(QJsonDocument::Compact)));QVERIFY(q.exec());
+            using namespace integration::forward_;
+            RuntimeModelSource source;RuntimeIec104ChannelSource channel;
+            channel.channelId="source-channel";channel.nodeId="node-1";channel.name="已发布通道";channel.protocolId="iec104";
+            channel.enabled=true;channel.configured=true;channel.acquisitionRole=true;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";source.channels.append(channel);
+            for(int i=1;i<=503;++i){RuntimePointSource point;point.pointId=QString("p-%1").arg(i,4,10,QLatin1Char('0'));point.name="Native "+point.pointId;point.type=RuntimePointType::Analog;
+                point.inputs.append({QString("published-binding-%1").arg(i),channel.channelId,quint32(i),13,i!=503});source.points.append(point);}
+            const auto built=FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+            q.prepare("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('source-revision','node-1',1,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+            q.addBindValue(built.modelJson);q.addBindValue(QString::fromLatin1(QCryptographicHash::hash(built.modelJson,QCryptographicHash::Sha256).toHex()));QVERIFY(q.exec());
+            project::CalculationConfiguration config;config.projectId="source-project";config.revisionId="source-revision";
+            rules::CalculationDefinition definition;definition.pointId="p-0505";definition.unit="V";definition.maxSkewMillis=1000;
+            definition.inputs.append({"p-0001","node-1",rules::CalculationValueType::Float64,"V",1000});definition.expression={{"op","ref"},{"pointId","p-0001"}};config.definitions.append(definition);
+            const auto bytes=project::encodeCalculationConfiguration(config);project::CalculationConfiguration decoded;QVERIFY2(project::decodeCalculationConfiguration(bytes,&decoded),bytes.constData());
+            q.prepare("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES('source-revision',1,?)");q.addBindValue(bytes);QVERIFY2(q.exec(),qPrintable(q.lastError().text()));
+            const auto full=repository->snapshot(u"source-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(full);QCOMPARE(full.value().points.size(),505);
+            QHash<QString,project::RuntimeCatalogPoint> expected;for(const auto &point:full.value().points)expected.insert(point.pointId,point);
+            QString after;int count=0;
+            do {
+                const auto page=repository->sourcePage(u"source-project",after);QVERIFY2(page,page?"":qPrintable(page.error().diagnosticCode));
+                const auto index=repository->sourceIndexPage(u"source-project",after);QVERIFY(index);QCOMPARE(index.value().points.size(),page.value().points.size());
+                for(qsizetype i=0;i<page.value().points.size();++i){const auto &point=page.value().points[i];const auto original=expected.value(point.pointId);++count;
+                    QCOMPARE(point.name,original.name);QCOMPARE(point.unit,original.unit);QCOMPARE(point.valueKind,original.valueKind);QCOMPARE(point.sourceStatus,original.sourceStatus);QCOMPARE(point.historyRecording,original.historyRecording);
+                    QCOMPARE(point.channelKeys,original.channelKeys);QCOMPARE(point.calculated,original.calculated);QCOMPARE(point.calculationDependencies,original.calculationDependencies);QCOMPARE(index.value().points[i].calculationDependencies,point.calculationDependencies);QCOMPARE(point.sources.size(),original.sources.size());
+                    for(qsizetype j=0;j<point.sources.size();++j){QCOMPARE(point.sources[j].bindingId,original.sources[j].bindingId);QCOMPARE(point.sources[j].enabled,original.sources[j].enabled);}
+                }
+                after=page.value().nextAfterPointId;
+            }while(!after.isEmpty());
+            QCOMPARE(count,505);QVERIFY(expected["p-0505"].calculated);QVERIFY(expected["p-0505"].calculationDependencies.contains("p-0001"));QCOMPARE(expected["p-0503"].sourceStatus,QString("disabled"));
+            QVERIFY(q.exec("UPDATE project_node_runtime_artifacts SET model_json=CONCAT(model_json,' ') WHERE revision_id='source-revision'"));
+            const auto corrupt=repository->sourcePage(u"source-project",u"");QVERIFY(!corrupt);QCOMPARE(corrupt.error().diagnosticCode,QString("RUNTIME_CATALOG_ARTIFACT_INVALID"));
         }
         repository.reset();q.finish();db.close();
     }

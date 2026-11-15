@@ -395,7 +395,10 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0056_02_node_runtime_artifact_size.sql
 0056_03_revision_runtime_blob.sql
 0056_04_batch_legacy_input_count.sql
-0057_history_selection_operation.sql)
+0057_history_selection_operation.sql
+0058_01_system_info_permission.sql
+0058_02_system_info_delegation.sql
+0058_03_system_info_version.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()

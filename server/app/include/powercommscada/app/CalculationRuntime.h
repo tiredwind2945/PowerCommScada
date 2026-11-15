@@ -2,6 +2,7 @@
 #include "powercommscada/realtime/PointPartitionStore.h"
 #include "powercommscada/rules/Calculation.h"
 #include "powercommscada/persistence/DbContracts.h"
+#include "WorkerPollLoader.h"
 #include <QObject>
 #include <QElapsedTimer>
 #include <QQueue>
@@ -26,7 +27,7 @@ class CalculationRuntime final : public QObject {
 public:
     using Reader = std::function<realtime::PointPartitionView(QStringView,QStringView)>;
     using Admission = std::function<bool(QStringView,QStringView)>;
-    using Loader = std::function<persistence::DbResult<QVector<rules::CalculationConfiguration>>() >;
+    using Loader = WorkerPollLoader<persistence::DbResult<QVector<rules::CalculationConfiguration>>>;
     CalculationRuntime(Reader,Admission,Loader,QObject *parent=nullptr);
     ~CalculationRuntime() override;
     void start();
@@ -70,5 +71,6 @@ private:
     qsizetype m_pendingUpdates=0,m_pendingBytes=0;
     quint64 m_generation=0,m_rejected=0;
     bool m_running=false,m_loading=false,m_loaded=false,m_draining=false,m_overflow=false;
+    bool m_workerStateUsed=false;
 };
 }

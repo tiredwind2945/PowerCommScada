@@ -1,0 +1,16 @@
+{
+  "mode": "isolated production frontend with fixture APIs",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "auxiliaryReports": true,
+  "auxiliaryPointSelectionEnablesGenerate": true,
+  "centralReports": true,
+  "forwardHistoryEntry": false,
+  "forwardReportsEntry": false,
+  "forwardReportRequests": 0,
+  "overflow": false,
+  "narrowViewportVerified": false,
+  "liveProjectChanged": false
+}

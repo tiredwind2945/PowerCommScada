@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>业务后台按需装配与采集转发裁剪 · 2026-11-15</title>
+<style>body{max-width:1120px;margin:32px auto;padding:0 20px;font:15px/1.7 system-ui;color:#24364b;background:#f7f9fc}h1{font-size:25px}h2{font-size:19px;margin-top:28px}table{border-collapse:collapse;width:100%;background:white}td,th{border:1px solid #d6dfeb;padding:9px;text-align:left}code{background:#eaf0f7;padding:2px 4px}a{color:#245d9b}img{max-width:100%;border:1px solid #d6dfeb}small{color:#52657b}</style>
+<h1>业务后台按需装配与采集转发裁剪</h1>
+<p>本机实例已更新开发包 <code>0.1.0-7a2a08eb3213-20261115T060524Z</code>，<code>releaseEligible=false</code>。启用健康项由 40 项变为 27 项，最终 27 项正常。没有重新发布工程。</p>
+<h2>实施边界</h2>
+<table><tr><th>运行状态</th><th>实际装配</th></tr>
+<tr><td>尚未选业务</td><td>登录、权限、审计、性能、系统信息和首次业务选择；不启动业务 TLS 入口、领域轮询或业务消费者。</td></tr>
+<tr><td>采集转发</td><td>保留采集与发布、转发、点流、节点信任、诊断、原始 SOE、按点策略的原始历史。设备、画面、告警与恢复、计算与派生输出、报表、中心控制和自动场景不注册路由、不启动任务，不加入健康汇总。</td></tr>
+<tr><td>辅控、集控</td><td>保留当前两类业务使用的共享领域服务，现场控制仍受部署开关与原授权限制。本轮没有额外删减二者之间的领域能力。</td></tr></table>
+<p>业务权威来自固定部署配置或本机私有持久业务选择，浏览器和角色不能开启已裁剪领域。损坏或身份不匹配的业务状态拒绝启动。模块目录与当前角色可见模块取交集，工程、IAM、历史数据、迁移和完整备份范围保持。</p>
+<p>节点根据认证后的 Welcome 停止未协商的可选原始观测生产、时钟围栏和采样任务。已受理数据按 FIFO 写完，以 captureStopped 封口；不删旧数据、不伪造确认。原始 SOE 保持独立。启动首次握手前仍沿用保守捕获策略，因此升级过程中可能留下有限的待确认数据；不能据此声称磁盘队列已清空。EV8000 普通转发能力保留。</p>
+<p>首次选择只持久提交一次，后台在同一进程重建装配，保留原登录会话；Web 等待 runtimeReady，未知结果只查原操作，不重复提交。</p>
+<h2>验证</h2>
+<ul>
+<li>四个原生测试程序通过：业务策略、认证 HTTP、应用装配、健康契约。</li>
+<li>节点七组定向场景 17 项通过；可选观测停产与 SOE 继续、重新启用新捕获、普通点流与告警兼容均覆盖。持久观测队列整套复跑 40 项通过。</li>
+<li>前端宿主客户端 20 项、业务上下文 5 项、应用壳 10 项；Web 宿主契约 3 项、首次设置工具 6 项、部署运行器 14 项通过。</li>
+<li>隔离真实 MySQL 58 迁移、实际 HTTP 与 mTLS 四状态通过。每种状态检查九个领域路由；采集转发和未选状态均为 404，辅控与集控保留。完整领域启动瞬间存在异步初始化降级，已保留初始状态，不判其稳态或现场全绿。</li>
+<li>首次选择后原 PID、原登录会话和唯一持久操作保持，原操作查询返回 runtimeReady。</li>
+<li>正式构建 602 个生产模块、40 份资源及 Qt/MySQL/SQLite/TLS 包核验通过；最终包来源指纹稳定。</li>
+</ul>
+<h2>现有实例验收</h2>
+<p>更新前后 25 张工程/告警/恢复表的内容摘要及数量保持，原配置、MySQL 内存策略、IAM 权限与版本保持；没有迁移、重建数据库、删除记录或生成工程备份。跨两个修订共 30,000 条逻辑点记录，当前活动点表为两条通道共 20,000 点。保留 5 份告警边界、90,000 条边界点记录。</p>
+<p>当前九个裁剪接口均为 404；告警、计算、控制等健康项不存在，启用中的 27 项正常。60.2 秒两次只读复核：可选观测队列 0 个活动捕获，13,503 条 / 11,670,705 字节保持不变，既有告警证据数量不变。</p>
+<p>实际浏览器沿用原会话，两通道仍运行，点表每通道 10,000 点、100 页；已查看当前有效点位及第二通道诊断，结果为“本次观测已同步”。本轮未新增真实转发目标或验证外部接收。</p>
+<h2>未计通过及操作记录</h2>
+<ul>
+<li>队列首轮整套在既有 senderDeletesOnlyOnExactDurableReceipt 用例出现一次 SIGSEGV；该用例与新增用例单跑通过，随后完整 40 项通过。首轮根因尚未定位，不能以复跑关闭。<a href="evidence/business-runtime-20261115/queue-first-failure.log">首轮失败</a>、<a href="evidence/business-runtime-20261115/queue-focused.log">单跑结果</a>已保留。</li>
+<li>受限沙箱不允许回环监听/私有文件锁的运行未计通过；获得本机测试权限后四个原生程序及 14 项部署运行器通过。</li>
+<li>全仓 Python 登记检查仍有两项原有其他用例缺失登记：test_switch_state_semantics.py、test_forwarding_source_page.py，未计全仓检查通过。</li>
+<li>隔离脚本的目录、导入名和空修订握手夹具修正后重跑，只有最终四状态结果计通过。</li>
+<li>首次打包因验收文件在构建期间写入而被来源稳定性检查拒绝，该包未用于切换；最终稳定重建包用于部署。</li>
+<li>首次切换的数据核对通过，但保存验收文件时输出目录缺失，脚本自动恢复旧包。修正脚本后重试成功，保留原数据，没有用重启证明历史拒绝根因修复。</li>
+<li>本轮是运行时裁剪，二进制仍为统一交付包；未做按业务独立编译或数据库物理裁剪，未验证长期稳定性或整机正式上线。</li>
+</ul>
+<h2>证据与契约</h2>
+<p><a href="evidence/business-runtime-20261115/isolated.json">隔离 HTTP/TLS 四状态</a> · <a href="evidence/business-runtime-20261115/deployment.json">部署与 25 表摘要</a> · <a href="evidence/business-runtime-20261115/live-final.json">最终健康与路由</a> · <a href="evidence/business-runtime-20261115/observation-stability.json">观测停产复核</a> · <a href="evidence/business-runtime-20261115/native-tests.log">原生测试</a> · <a href="evidence/business-runtime-20261115/node-tests.log">节点场景</a> · <a href="evidence/business-runtime-20261115/queue-tests.log">队列复跑</a> · <a href="evidence/business-runtime-20261115/package-build.log">最终构建</a> · <a href="../../contracts/web-host/v1/business-runtime.md">服务端装配契约</a></p>
+<h2>实际点表与诊断</h2><img src="evidence/business-runtime-20261115/channel-2.jpg" alt="裁剪后第二通道当前有效点表"><img src="evidence/business-runtime-20261115/diagnostics.jpg" alt="裁剪后点位诊断本次观测已同步">
+</html>

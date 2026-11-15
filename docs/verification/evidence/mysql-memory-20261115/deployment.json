@@ -1,0 +1,31 @@
+{
+  "oldPackageId": "0.1.0-7a2a08eb3213-20261115T042054Z",
+  "packageId": "0.1.0-7a2a08eb3213-20261115T043527Z",
+  "archiveSha256": "c59177c72e52443399a4208ff903f56d4d87fa99f99a71af83360e2b6bcc0de5",
+  "releaseEligible": false,
+  "seconds": 10.24,
+  "dropIn": "/etc/systemd/system/powercommscada-review-mysql.service.d/30-powercomm-memory.conf",
+  "allocator": "jemalloc",
+  "deploymentStatus": {
+    "schemaVersion": 1,
+    "scenario": "unconfigured",
+    "role": "combined",
+    "mode": "user",
+    "packageId": "0.1.0-7a2a08eb3213-20261115T043527Z",
+    "components": {
+      "Forward": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      },
+      "Scada": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      }
+    }
+  },
+  "engineeringPublished": false,
+  "databaseRecreated": false,
+  "configurationRewritten": false
+}

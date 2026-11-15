@@ -225,7 +225,28 @@ bool ManagedConfigService::flushObservations(){
 void ManagedConfigService::setObservationQueue(DurableObservationQueue *queue){
  (void)flushObservations();
  QObject::disconnect(m_observationFailureConnection);m_observationQueue=queue;
- if(queue)m_observationFailureConnection=connect(queue,&DurableObservationQueue::failed,this,[this](const QString &code){if(m_captureValid||m_observationMonoEnabled){const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});qWarning().noquote()<<"FORWARD_RECOVERY_QUEUE_FAILED"<<(safe?code:QStringLiteral("UNAVAILABLE"));invalidateCapture("OBSERVATION_QUEUE_FAILED");}});
+ if(queue)m_observationFailureConnection=connect(queue,&DurableObservationQueue::failed,this,[this](const QString &code){if(m_observationCaptureEnabled&&(m_captureValid||m_observationMonoEnabled)){const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});qWarning().noquote()<<"FORWARD_RECOVERY_QUEUE_FAILED"<<(safe?code:QStringLiteral("UNAVAILABLE"));invalidateCapture("OBSERVATION_QUEUE_FAILED");}});
+}
+
+bool ManagedConfigService::setObservationCaptureEnabled(bool enabled)
+{
+    if(m_observationCaptureEnabled==enabled)return true;
+    if(enabled){
+        m_observationCaptureEnabled=true;
+        // A newly enabled producer starts a distinct capture with an explicit
+        // gap. An interval intentionally not captured never becomes continuous.
+        return !m_captureValid || m_activeProjectId.isEmpty() || m_actualRevision.isEmpty()
+            || !m_committed || attachCapture(m_activeProjectId,m_committed->context.nodeId,m_actualRevision);
+    }
+    m_observationCaptureEnabled=false;
+    const bool flushed=flushObservations();
+    m_observationTimer.stop();m_observationClock.invalidate();m_observationMonoEnabled=false;
+    m_observationSourceTimes.clear();m_lastObservedInputStoreSequence=0;
+    const bool finished=!m_observationQueue||m_observationQueue->finishCapture();
+    if(!flushed||!finished)qWarning()<<"FORWARD_OPTIONAL_OBSERVATION_SUSPEND_FAILED";
+    // No receipt is fabricated. A disabled optional recovery stream cannot
+    // invalidate the independent live point/SOE producer.
+    return true;
 }
 
 void ManagedConfigService::setEventQueue(DurableEventQueue *queue)
@@ -296,7 +317,7 @@ void ManagedConfigService::indexPendingOutputs()
 }
 
 bool ManagedConfigService::enableObservationMono(){
- if(m_observationMonoEnabled)return true;if(!observationMonoSupported()||!m_captureValid||m_captureId.isEmpty()||m_activeProjectId.isEmpty()||m_actualRevision.isEmpty())return false;
+ if(m_observationMonoEnabled)return true;if(!m_observationCaptureEnabled||!observationMonoSupported()||!m_captureValid||m_captureId.isEmpty()||m_activeProjectId.isEmpty()||m_actualRevision.isEmpty())return false;
  const auto capture=QUuid::createUuid().toString(QUuid::WithoutBraces),epoch=QUuid::createUuid().toString(QUuid::WithoutBraces);
  // A protocol upgrade starts a distinct durable stream. The previous schema-1
  // stream keeps its original identity and is closed by beginCapture's FIFO;
@@ -339,7 +360,7 @@ bool ManagedConfigService::attachCapture(const QString &projectId,
     m_protocolEvents.setContext(projectId,nodeId,revision);
     invalidateCapture();
     m_captureId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if(m_observationQueue){
+    if(m_observationQueue&&m_observationCaptureEnabled){
         m_monotonicEpoch=QUuid::createUuid().toString(QUuid::WithoutBraces);m_observationClock.start();
         const bool mono=false;
         if(!m_observationQueue->beginCapture({{"projectId",projectId},{"nodeId",nodeId},{"configRevision",revision},{"captureId",m_captureId},{"monotonicEpoch",m_monotonicEpoch}},mono?2:1))m_observationQueue->invalidate();

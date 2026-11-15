@@ -2,6 +2,7 @@ import {readMappingReview} from '../forwarding/forward-mapping-review.mjs';
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const versionPattern = /^[1-9][0-9]*$/;
 const statuses = new Set(['pending_authorization', 'preparing', 'prepared', 'activating', 'node_applied_pending_commit', 'completed', 'rejected', 'failed', 'actual_unknown', 'expired']);
+const temporaryStatuses = new Set([408, 429, 500, 502, 503, 504]);
 export class EngineeringFlowError extends Error {
   constructor(message, status = 0, details = {}) {super(message); this.status = status; Object.assign(this, details);}
 }
@@ -28,17 +29,18 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
         signal: controller.signal, ...(body ? {headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken}, body: JSON.stringify(body)} : {})});
       current();
       let payload;
-      try {payload = await response.json();} catch {throw new EngineeringFlowError('响应结果待核验，请重新读取。', response.ok ? 502 : response.status);}
+      try {payload = await response.json();} catch (error) {throw new EngineeringFlowError('响应结果待核验，请重新读取。', response.ok ? 502 : response.status,
+        {retryable: error?.name === 'AbortError' || (!response.ok && temporaryStatuses.has(response.status))});}
       current();
       if (!response.ok) throw new EngineeringFlowError(payload?.message || (response.status === 409
-        ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code,
+        ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code, retryable: temporaryStatuses.has(response.status),
           ...(response.status === 409 && ['PUBLICATION_UNSETTLED_TASK', 'NODE_ARTIFACT_PUBLICATION_UNSETTLED'].includes(payload?.code) && validId(payload.relatedPublicationId)
             ? {relatedPublicationId: payload.relatedPublicationId} : {})});
       requireValid(payload?.schemaVersion === '1' && payload.projectId === projectId);
       return payload;
     } catch (error) {
       if (error instanceof EngineeringFlowError) throw error;
-      throw new EngineeringFlowError('请求结果待核验，请重新读取；系统不会自动重复下发。', 0);
+      throw new EngineeringFlowError('请求结果待核验，请重新读取；系统不会自动重复下发。', 0, {retryable: true});
     } finally {clearTimeout(timer);}
   }
   function get(path, parameters) {return request(path + '?' + new URLSearchParams({projectId, ...parameters}));}

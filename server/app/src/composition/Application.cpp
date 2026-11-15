@@ -1,4 +1,7 @@
 #include "powercommscada/app/BusinessSelectionHttpApi.h"
+#include "powercommscada/app/SystemInfoService.h"
+#include "powercommscada/app/SystemInfoHttpApi.h"
+#include <QFileInfo>
 #include "powercommscada/app/CalculatedAlarmPipeline.h"
 #include "powercommscada/app/PublicationBatchService.h"
 #include "powercommscada/app/PublicationBatchHttpApi.h"
@@ -301,6 +304,14 @@ bool Application::start(QString *error)
         return false;
     }
 
+    const auto profile = loadBusinessRuntimeProfile(m_config, error);
+    if (!profile) return false;
+    if (m_modulesRegistered && profile->business != m_businessProfile.business) {
+        if (error) *error = QStringLiteral("业务变化需要重建服务装配");
+        return false;
+    }
+    m_businessProfile = *profile;
+
     if (!m_webShellHttpApi) m_webShellHttpApi = std::make_unique<WebShellHttpApi>();
     if (!m_webShellHttpApi->buildValid()) {
         if (error) *error = m_webShellHttpApi->buildError();
@@ -323,9 +334,10 @@ bool Application::start(QString *error)
             m_modules.stopAll();
             return false;
         }
+        if (m_businessProfile.selected()) {
         if (!m_publicationPreparation) {
             QSet<QString> startupProjectIds;
-            if (m_config.forwardIngress.enabled) {
+            if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
                 for (const auto &registration : m_config.forwardIngress.registrations)
                     for (const QString &projectId : registration.projectIds)
                         startupProjectIds.insert(projectId);
@@ -358,6 +370,7 @@ bool Application::start(QString *error)
             m_modules.stopAll();
             return false;
         }
+        }
     }
 
     if(m_config.identity.enabled){
@@ -388,7 +401,7 @@ bool Application::start(QString *error)
         });
     }
 
-    if (m_config.identity.enabled && !m_alarmPipeline) {
+    if (m_config.identity.enabled && m_businessProfile.fullScada() && !m_alarmPipeline) {
         m_alarmPipeline = std::make_unique<AlarmPipeline>(m_config.identity, m_secrets,
             [this](const QString &projectId, const QString &nodeId) {
                 qCWarning(lcApp).noquote() << QStringLiteral("告警处理已失同步：工程 %1，节点 %2").arg(projectId, nodeId);
@@ -396,7 +409,7 @@ bool Application::start(QString *error)
             }, nullptr, [this](const alarm::AlarmTransition &transition,quint64 epoch){ if(m_automaticScenes)m_automaticScenes->alarm(transition,epoch); },
             [this](const alarm::AlarmRule &rule){return m_forwardIngress?m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId):ForwardChannelStateMonitor::unknown();});
     }
-    if (m_config.forwardIngress.enabled) {
+    if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
         m_health.addCheck(QStringLiteral("input-binding-projections"), [] {
             const auto stats=integration::forward_::FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics();
             return HealthCheckResult{QStringLiteral("ok"),
@@ -427,7 +440,8 @@ bool Application::start(QString *error)
             auto *alarms=m_alarmPipeline.get();
             if (!m_forwardIngress->setPartitionHistoryFactory([historyFactory,alarms](const auto &plan)
                 -> std::optional<integration::forward_::PartitionFrameReceiver::DeltaConsumer> {
-                auto history=historyFactory(plan);if(!history||!alarms)return std::nullopt;
+                auto history=historyFactory(plan);if(!history)return std::nullopt;
+                if(!alarms)return history;
                 return integration::forward_::PartitionFrameReceiver::DeltaConsumer{
                     [history=*history,alarms](QStringView partition,const realtime::PointPartitionBatch &batch){
                         QElapsedTimer elapsed;elapsed.start();
@@ -445,7 +459,7 @@ bool Application::start(QString *error)
                         return result.result();
                     }};
             })) return false;
-            m_forwardIngress->setPartitionAlarmBoundary([alarms](QStringView,const realtime::PointPartitionSnapshot &snapshot){
+            if(alarms)m_forwardIngress->setPartitionAlarmBoundary([alarms](QStringView,const realtime::PointPartitionSnapshot &snapshot){
                 if(!alarms)return false;
                 auto result=alarms->partitionBoundary(snapshot);result.waitForFinished();return result.result();
             });
@@ -721,6 +735,7 @@ bool Application::start(QString *error)
         };
         m_forwardIngress->setEventPersister(
             createMySqlEventInputPersister(m_config.identity, m_secrets));
+        if (m_businessProfile.fullScada()) {
         if (!m_forwardIngress->setRecoveryObservationGroupPersister(
                 createMySqlRecoveryObservationGroupPersister(m_config.identity, m_secrets,
                     [this](const QJsonObject &batch) {
@@ -733,6 +748,7 @@ bool Application::start(QString *error)
                     }))) {
             if (error) *error = QStringLiteral("恢复观测持久化装配失败");
             return false;
+        }
         }
         ForwardIngress::AlarmAnchorPersister anchorPersister;
         if (m_alarmPipeline) anchorPersister =
@@ -758,20 +774,25 @@ bool Application::start(QString *error)
         // before this start call returns to the event loop. A failed start never
         // admits peers. Native route validation still requires the linked API.
         if (m_config.identity.enabled && m_authentication
-            && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
-            supportedOptionalCapabilities.unite({QStringLiteral("derivedPointInputV1"),QStringLiteral("ev8000PointOutputV1")});
+            && integration::forward_::FrameworkAppRuntimeModelValidator{}.available()) {
+            // EV8000 output is an ordinary forwarding protocol, independent of
+            // the optional central calculation/derived-input runtime.
+            supportedOptionalCapabilities.insert(QStringLiteral("ev8000PointOutputV1"));
+            if (m_businessProfile.fullScada())
+                supportedOptionalCapabilities.insert(QStringLiteral("derivedPointInputV1"));
+        }
         // The control HTTP service is assembled below before the event loop
         // accepts peers; a failed startup closes the ingress before serving.
-        if (m_config.controlEnabled && m_authentication)
+        if (m_businessProfile.fullScada() && m_config.controlEnabled && m_authentication)
             supportedOptionalCapabilities.insert(QStringLiteral("controlSimulationV1"));
-        if (m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlAutomaticSimulationV1"));
-        if (m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlContextV1"));
-        if (m_config.protocolControlEnabled && m_config.controlEnabled && m_authentication)
+        if (m_businessProfile.fullScada() && m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlAutomaticSimulationV1"));
+        if (m_businessProfile.fullScada() && m_config.controlEnabled && m_authentication) supportedOptionalCapabilities.insert(QStringLiteral("controlContextV1"));
+        if (m_businessProfile.fullScada() && m_config.protocolControlEnabled && m_config.controlEnabled && m_authentication)
             supportedOptionalCapabilities.unite({QStringLiteral("controlProtocolV1"), QStringLiteral("controlProtocolFeedbackV1"),QStringLiteral("controlProtocolSceneV1")});
         if(m_partitionBudget)supportedOptionalCapabilities.unite({"runtimeBundleV1","partitionedPointStreamV1"});
-        if(m_authentication)supportedOptionalCapabilities.insert("controlProtocolJournalQueryV1");
-        if(m_config.automaticProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlAutomaticProtocolV1");
-        if(m_config.protocolControlReleaseEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlProtocolReleaseV1");
+        if(m_businessProfile.fullScada() && m_authentication)supportedOptionalCapabilities.insert("controlProtocolJournalQueryV1");
+        if(m_businessProfile.fullScada() && m_config.automaticProtocolControlEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlAutomaticProtocolV1");
+        if(m_businessProfile.fullScada() && m_config.protocolControlReleaseEnabled&&m_config.protocolControlEnabled&&m_config.controlEnabled&&m_authentication)supportedOptionalCapabilities.insert("controlProtocolReleaseV1");
         if (!connectionObserverInstalled
             || !m_forwardIngress->setAlarmAnchorPersister(std::move(anchorPersister))
             || !m_forwardIngress->setSupportedOptionalCapabilities(std::move(supportedOptionalCapabilities))) {
@@ -855,6 +876,7 @@ bool Application::start(QString *error)
         m_routesRegistered = true;
     }
     if (m_historyQueryHttpApi) m_historyQueryHttpApi->resume();
+    if (m_systemInfoService) m_systemInfoService->start();
     if (m_reportHttpApi) m_reportHttpApi->resume();
     if (m_screenHttpApi) m_screenHttpApi->resume();
     if (m_equipmentHttpApi) m_equipmentHttpApi->resume();
@@ -893,6 +915,7 @@ bool Application::start(QString *error)
             m_publicationDispatch->stop();
         }
         if (m_forwardIngress) m_forwardIngress->stop();
+        if (m_systemInfoService) m_systemInfoService->stop();
         stopNetworkJournal();
         if (m_connectionJournal) { m_connectionJournal->stop(); m_connectionJournal.reset(); }
         stopHistoryBatches();
@@ -926,13 +949,15 @@ bool Application::start(QString *error)
         return false;
     }
 
-    if (m_config.identity.enabled) {
+    if (m_config.identity.enabled && m_businessProfile.selected()) {
         if (!m_eventHistoryRecovery)
             m_eventHistoryRecovery = createMySqlEventHistoryRecovery(m_config.identity, m_secrets);
         m_eventHistoryRecovery->start();
-        if (!m_alarmEventRecovery)
-            m_alarmEventRecovery = createMySqlAlarmEventRecovery(m_config.identity, m_secrets);
-        m_alarmEventRecovery->start();
+        if (m_businessProfile.fullScada()) {
+            if (!m_alarmEventRecovery)
+                m_alarmEventRecovery = createMySqlAlarmEventRecovery(m_config.identity, m_secrets);
+            m_alarmEventRecovery->start();
+        }
     }
     m_started = true;
 
@@ -966,6 +991,7 @@ void Application::stop()
     // 顺序要求：先停止接受外部请求，再停止内部模块，避免停机过程中继续受理新操作。
     qCInfo(lcApp) << "开始优雅停止";
     m_transport->stop();
+    if (m_systemInfoService) m_systemInfoService->stop();
     m_performanceTimer.stop();
     if(m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
     if(m_scopeRuntime)m_scopeRuntime->stop();
@@ -1135,6 +1161,7 @@ bool Application::registerModules(QString *error)
     };
 
     for (auto module : modules) {
+        if (!m_businessProfile.includesModule(module.id)) continue;
         if (!m_modules.add(std::move(module), error))
             return false;
     }
@@ -1177,6 +1204,12 @@ void Application::registerRoutes()
             return QtFuture::makeReadyValueFuture(std::move(response));
         });
 
+    m_health.addCheck(QStringLiteral("business-runtime"), [this] {
+        return HealthCheckResult{QStringLiteral("ok"), QStringLiteral("business=%1; modules=%2")
+            .arg(m_businessProfile.selected() ? m_businessProfile.business : QStringLiteral("unconfigured"),
+                 m_modules.startedModuleIds().join(u','))};
+    });
+
     m_health.addCheck(QStringLiteral("module-lifecycle"), [this]() {
         if (m_modules.isStarted()) {
             return HealthCheckResult{
@@ -1193,7 +1226,7 @@ void Application::registerRoutes()
         return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("HTTP 传输层未监听")};
     });
 
-    if (m_config.forwardIngress.enabled) {
+    if (m_config.forwardIngress.enabled && m_businessProfile.selected()) {
         m_health.addCheck(QStringLiteral("forward-ingress"), [this]() {
             return m_forwardIngress && m_forwardIngress->listeningPort() != 0
                 ? HealthCheckResult{}
@@ -1212,12 +1245,14 @@ void Application::registerRoutes()
             return HealthCheckResult{journal.healthy()&&!observed.invalid&&!observed.capacityRejected&&!observed.recordRejected?QStringLiteral("ok"):QStringLiteral("degraded"),
                 journal.description()+QStringLiteral("; ")+observed.description()};
         });
+        if (m_businessProfile.fullScada()) {
         m_health.addCheck(QStringLiteral("raw-observation-transport"), [this]() {
             if(!m_forwardIngress)return HealthCheckResult{QStringLiteral("failed"),QStringLiteral("Forward入口不可用")};
             const auto s=m_forwardIngress->observationTransportStats();
             return HealthCheckResult{s["failures"].toString()!=QStringLiteral("0")||s["overflows"].toString()!=QStringLiteral("0")||s["deferredGroups"].toString()!=QStringLiteral("0")?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
         });
+        }
         m_health.addCheck(QStringLiteral("realtime-storage"), [this]() {
             if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("Forward入口不可用")};
             const auto metrics = m_forwardIngress->pointStoreMetrics();
@@ -1278,7 +1313,7 @@ void Application::registerRoutes()
                            QStringLiteral("raw-observation-transport"),
                            QStringLiteral("point-checkpoints"),
                            QStringLiteral("history-batches")};
-        if (m_config.identity.enabled)
+        if (m_config.identity.enabled && m_businessProfile.fullScada())
             stages.append({QStringLiteral("alarm-anchor-ingress"),
                            QStringLiteral("alarm-pipeline"),
                            QStringLiteral("event-history-recovery"),
@@ -1287,10 +1322,13 @@ void Application::registerRoutes()
                            QStringLiteral("calculation-history"),
                            QStringLiteral("calculated-alarms"),
                            QStringLiteral("derived-outputs")});
+        if (!m_businessProfile.fullScada()) stages.removeAll(QStringLiteral("raw-observation-transport"));
+        if (m_config.identity.enabled && !m_businessProfile.fullScada())
+            stages.append(QStringLiteral("event-history-recovery"));
         m_health.addSummary(QStringLiteral("data-pipeline"), std::move(stages));
     }
 
-    if (m_config.identity.enabled) {
+    if (m_config.identity.enabled && m_businessProfile.selected()) {
         m_health.addCheck(QStringLiteral("draft-artifacts"), [this] {
             if (!m_draftArtifacts || !m_draftArtifacts->isRunning())
                 return HealthCheckResult{QStringLiteral("failed"),
@@ -1308,7 +1346,10 @@ void Application::registerRoutes()
 
     m_transport->addRoute(QStringLiteral("GET"), kHealthPath,
                           [this](const transport::HttpRequest &) {
-                              return transport::HttpResponse::json(m_health.buildReport());
+                              auto report = m_health.buildReport();
+                              report.insert(QStringLiteral("business"), m_businessProfile.selected()
+                                  ? m_businessProfile.business : QStringLiteral("unconfigured"));
+                              return transport::HttpResponse::json(report);
                           });
 
     if (m_config.identity.enabled && m_authentication) {
@@ -1347,9 +1388,16 @@ void Application::registerRoutes()
         m_authenticationHttpApi = std::make_unique<AuthenticationHttpApi>(
             *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
             m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
-            m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit);
+            m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit,m_businessProfile.webModules());
         if(m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty()) {
-            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate);
+            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate,m_businessProfile.business,
+                [this](const QString &) {
+                    QMetaObject::invokeMethod(this, [this] {
+                        if (!m_started || m_businessProfile.selected() || m_businessRestartRequested) return;
+                        m_businessRestartRequested = true;
+                        emit businessRuntimeRestartRequested();
+                    }, Qt::QueuedConnection);
+                });
             m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
                 m_businessSelectionHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QStringLiteral("capacity=4; workers=1; inFlight=%1; rejected=%2").arg(m_businessSelectionHttpApi->inFlight()).arg(m_businessSelectionHttpApi->rejectedCount())};});
@@ -1357,6 +1405,13 @@ void Application::registerRoutes()
             m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/web/business/operation"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->operation(r);});
         }
         m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy,!m_config.auditArchiveRead.manifestFile.isEmpty());
+        const auto systemDataDirectory = !m_config.businessSelection.directory.isEmpty()
+            ? QFileInfo(m_config.businessSelection.directory).absolutePath()
+            : (!m_config.auditJournal.directory.isEmpty() ? QFileInfo(m_config.auditJournal.directory).absolutePath() : QString{});
+        m_systemInfoService=std::make_unique<SystemInfoService>(systemDataDirectory,m_config.auditJournal.directory);
+        m_systemInfoHttpApi=std::make_unique<SystemInfoHttpApi>(*m_authentication,*m_systemInfoService);
+        m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/system/info"),[this](const transport::HttpRequest &r){return m_systemInfoHttpApi->read(r,false);});
+        m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/system/metrics"),[this](const transport::HttpRequest &r){return m_systemInfoHttpApi->read(r,true);});
         persistence::mysql::MySqlProbeConfig archiveTarget;archiveTarget.host=m_config.identity.mysql.host;archiveTarget.port=m_config.identity.mysql.port;archiveTarget.databaseName=m_config.identity.mysql.databaseName;
         m_auditArchiveHttpApi=std::make_unique<AuditArchiveHttpApi>(*m_authentication,createAuditArchiveReader(m_config.auditArchiveRead,persistence::mysql::MySqlAuditRepository::targetDigest(archiveTarget)));
         m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/iam/audit-archive"),[this](const transport::HttpRequest &r){return m_auditArchiveHttpApi->read(r);});
@@ -1366,6 +1421,38 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->read(request); });
         m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/iam/administration"),
             [this](const transport::HttpRequest &request) { return m_identityAdministrationHttpApi->mutate(request); });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kLoginPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->login(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kCurrentSessionPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->currentSession(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kLogoutPath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->logout(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("POST"), kPasswordChangePath,
+            [this](const transport::HttpRequest &request) {
+                return m_authenticationHttpApi->changePassword(request);
+            });
+        m_transport->addAsyncRoute(
+            QStringLiteral("GET"), kUserLookupPath,
+            [this](const transport::HttpRequest &request) {
+                const QStringList fields = request.query.split(u'&');
+                for (const QString &field : fields) {
+                    if (field.startsWith(QStringLiteral("userId=")))
+                        return m_authenticationHttpApi->lookupUser(request);
+                }
+                return m_authenticationHttpApi->listUsers(request);
+            });
+        if (!m_businessProfile.selected()) return;
+
         m_runtimeCatalogHttpApi = std::make_unique<RuntimeCatalogHttpApi>(
             *m_authentication, createMySqlRuntimeCatalogBackendFactory(m_config.identity, m_secrets));
         m_pointDiagnosticsHttpApi = std::make_unique<PointDiagnosticsHttpApi>(
@@ -1390,11 +1477,13 @@ void Application::registerRoutes()
             return HealthCheckResult{m_runtimeCatalogHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_runtimeCatalogHttpApi->inFlight()).arg(m_runtimeCatalogHttpApi->rejectedCount())};
         });
-        m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
-            createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
+        if (m_businessProfile.fullScada())
+            m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
+                createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
         m_forwardingHttpApi = std::make_unique<ForwardingHttpApi>(*m_authentication, policy,
             createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets),
             [this](QStringView node,QStringView project,QStringView revision){if(m_forwardIngress)return m_forwardIngress->forwardingState(node,project,revision);auto value=ForwardChannelStateMonitor::unknown();value["runtimeStatistics"]=QJsonArray{};return value;});
+        if (m_businessProfile.fullScada()) {
         m_observationRecoveryHttpApi=std::make_unique<ObservationRecoveryHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,
             [this](QString project,QString node,QString revision,QString operation,QString installation,std::function<bool()> authorized,QString actor,identity::audit::AuditContext audit){
                 using Result=persistence::DbResult<AlarmObservationInstallResult>;
@@ -1466,6 +1555,7 @@ void Application::registerRoutes()
             [this](const auto &request) { return m_calculationHttpApi->sources(request); });
         m_transport->addAsyncRoute("GET", "/api/v1/calculations/operations",
             [this](const auto &request) { return m_calculationHttpApi->operation(request); });
+        }
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/forwarding/draft"),
             [this](const transport::HttpRequest &request) { return m_forwardingHttpApi->draft(request); });
         m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/forwarding/draft"),
@@ -1485,6 +1575,7 @@ void Application::registerRoutes()
             return HealthCheckResult{m_forwardingHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_forwardingHttpApi->inFlight()).arg(m_forwardingHttpApi->rejectedCount())};
         });
+        if (m_businessProfile.fullScada()) {
         const auto controlRuntime=[this](QStringView project,const control::ControlTarget &target){
             auto state=readControlRuntime(m_forwardIngress.get(),project,target);
             if(m_scopeRuntime&&!m_scopeRuntime->isOpen(project))return decltype(state){};
@@ -1530,6 +1621,7 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/control/release-operation",[this](const auto&r){return m_controlHttpApi->releaseOperation(r);});
         m_health.addCheck("control-tasks",[this]{return HealthCheckResult{m_controlHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("enabled=%1; protocolEnabled=%2; inFlight=%3; rejected=%4").arg(m_config.controlEnabled).arg(m_config.protocolControlEnabled).arg(m_controlHttpApi->inFlight()).arg(m_controlHttpApi->rejectedCount())};});
+        }
         m_engineeringHttpApi = std::make_unique<EngineeringHttpApi>(*m_authentication, policy,
             createMySqlEngineeringBackendFactory(m_config.identity,m_secrets),
             [registrations=m_config.forwardIngress.registrations,enabled=m_config.forwardIngress.enabled](QStringView projectId) {
@@ -1570,6 +1662,13 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/engineering/file",[this](const auto &r){return m_engineeringHttpApi->file(r);});
         m_health.addCheck("engineering-tasks",[this]{return HealthCheckResult{m_engineeringHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("inFlight=%1; rejected=%2").arg(m_engineeringHttpApi->inFlight()).arg(m_engineeringHttpApi->rejectedCount())};});
+        m_health.addCheck(QStringLiteral("forward-connection-journal"),[this] {
+            if (!m_config.forwardIngress.enabled) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward入口未启用")};
+            if (!m_connectionJournal) return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("连接日志未运行")};
+            const auto stats=m_connectionJournal->stats();
+            return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
+        });
+        if (m_businessProfile.fullScada()) {
         m_equipmentScopeHttpApi=std::make_unique<EquipmentScopeHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,m_scopeRuntime,
             [this](const project::PublicationTask &task){return m_forwardIngress&&m_forwardIngress->adoptCommittedSingleNode(task);});
         for(const auto &path:QStringList{"catalog","detail","point-assignments","scope-change-plans","scope-installation","operations"})
@@ -1641,12 +1740,6 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->anchorReplay(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v2/alarms/anchor-replay"),
             [this](const transport::HttpRequest &request) { return m_alarmHttpApi->checkpointReplay(request); });
-        m_health.addCheck(QStringLiteral("forward-connection-journal"),[this] {
-            if (!m_config.forwardIngress.enabled) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward入口未启用")};
-            if (!m_connectionJournal) return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("连接日志未运行")};
-            const auto stats=m_connectionJournal->stats();
-            return HealthCheckResult{stats.healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),stats.description()};
-        });
         m_health.addCheck(QStringLiteral("alarm-anchor-ingress"),[this] {
             if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward 入口未启用")};
             return HealthCheckResult{m_forwardIngress->rejectedAlarmAnchors() || m_forwardIngress->failedAlarmAnchors()
@@ -1690,6 +1783,7 @@ void Application::registerRoutes()
             return HealthCheckResult{m_screenHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};
         });
+        }
         if(m_publicationBatches){
             m_publicationBatchHttpApi=std::make_unique<PublicationBatchHttpApi>(*m_publicationBatches,*m_authentication,policy);
             m_transport->addAsyncRoute("GET","/api/v1/publication-batches/sources",[this](const auto &r){return m_publicationBatchHttpApi->sources(r);});
@@ -1729,10 +1823,12 @@ void Application::registerRoutes()
                 return repository.value()->query(query.projectId, query.pointId,
                     query.from, query.through, query.limit, query.after);
             });
+        if (m_businessProfile.fullScada()) {
         m_reportHttpApi = std::make_unique<ReportHttpApi>(*m_authentication, AuthenticationHttpPolicy{allowedOrigins}, m_config.identity, m_secrets);
         for(const auto &path:{"/api/v1/reports","/api/v1/reports/task","/api/v1/reports/catalog","/api/v1/reports/catalog/projects","/api/v1/reports/rows","/api/v1/reports/download","/api/v1/reports/print"})
             m_transport->addAsyncRoute("GET",QString::fromLatin1(path),[this](const auto &request){return m_reportHttpApi->handle(request);});
         m_transport->addAsyncRoute("POST","/api/v1/reports",[this](const auto &request){return m_reportHttpApi->handle(request);});
+        }
         m_historyQueryHttpApi->setEventReader(createMySqlEventHistoryReader(m_config.identity, m_secrets));
         m_historyQueryHttpApi->setSnapshotReaders(
             createMySqlHistorySnapshotReader(m_config.identity, m_secrets),
@@ -1794,10 +1890,12 @@ void Application::registerRoutes()
                 return m_forwardIngress ? m_forwardIngress->partitionedPointRoute(node, project)
                     : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
             });
+        if (m_businessProfile.fullScada()) {
             m_screenWebSocketApi=std::make_unique<ScreenWebSocketApi>(*m_screenHttpApi,*m_realtimePointSetHttpApi,allowedOrigins);
             m_transport->addWebSocketRoute(QStringLiteral("/api/v1/screens/subscribe"),
                 [this](const transport::HttpRequest &r){return m_screenWebSocketApi->canAccept(r);},
                 [this](const transport::HttpRequest &r,transport::IWebSocketPeer *p){m_screenWebSocketApi->accept(r,p);});
+        }
             m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
                 *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
             m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),
@@ -1854,36 +1952,6 @@ void Application::registerRoutes()
                     m_realtimePointWebSocketApi->accept(request, peer);
                 });
         }
-        m_transport->addAsyncRoute(
-            QStringLiteral("POST"), kLoginPath,
-            [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->login(request);
-            });
-        m_transport->addAsyncRoute(
-            QStringLiteral("GET"), kCurrentSessionPath,
-            [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->currentSession(request);
-            });
-        m_transport->addAsyncRoute(
-            QStringLiteral("POST"), kLogoutPath,
-            [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->logout(request);
-            });
-        m_transport->addAsyncRoute(
-            QStringLiteral("POST"), kPasswordChangePath,
-            [this](const transport::HttpRequest &request) {
-                return m_authenticationHttpApi->changePassword(request);
-            });
-        m_transport->addAsyncRoute(
-            QStringLiteral("GET"), kUserLookupPath,
-            [this](const transport::HttpRequest &request) {
-                const QStringList fields = request.query.split(u'&');
-                for (const QString &field : fields) {
-                    if (field.startsWith(QStringLiteral("userId=")))
-                        return m_authenticationHttpApi->lookupUser(request);
-                }
-                return m_authenticationHttpApi->listUsers(request);
-            });
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kProjectDirectoryPath,
             [this](const transport::HttpRequest &request) {

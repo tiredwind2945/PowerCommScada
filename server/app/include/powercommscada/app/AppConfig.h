@@ -81,8 +81,8 @@ struct AppConfig
     };
 
     int schemaVersion = kSupportedSchemaVersion;
-    /// Optional, operator-provisioned fixed business. Engineering setup writes
-    /// must match it; it does not grant access or change installed components.
+    /// Optional, operator-provisioned fixed business. Constrains backend and Web
+    /// composition as well as engineering setup; never grants permissions.
     QString businessPresentation;
     struct BusinessSelectionSettings { QString directory, instanceId; } businessSelection;
     // Optional explicit persistent delivery copies; absence retains legacy memory mode.

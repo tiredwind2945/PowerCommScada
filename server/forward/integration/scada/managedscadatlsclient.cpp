@@ -244,6 +244,10 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             close();
             return;
         }
+        if(m_configService&&!m_configService->setObservationCaptureEnabled(
+            candidate.negotiatedCapabilities.contains("recoveryObservationsV1"))){
+            closeWithReason("OBSERVATION_CAPTURE_CONFIGURATION_FAILED");return;
+        }
         m_welcome = std::move(candidate);
         m_welcomeDeadline.stop();
         startPointStream();

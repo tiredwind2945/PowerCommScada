@@ -742,7 +742,9 @@ void TestAuthenticationHttpApi::businessSelectionIsAuthorizedDurableAndOneTime()
     auto backend=state();backend->loggedIn=true;const auto issued=identity::SessionTokenService{}.issue(backend->user,QDateTime::currentDateTimeUtc());QVERIFY(issued);backend->issued=*issued;
     identity::BoundedAuthenticationWorker worker([backend](QString*){return std::make_unique<FakeIdentityBackend>(backend);});QVERIFY(worker.start());
     const auto gate=std::make_shared<std::mutex>();
-    app::BusinessSelectionHttpApi api(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate);
+    std::atomic<int> activationRequests{0};
+    app::BusinessSelectionHttpApi api(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,{},
+        [&](const QString &business){if(business==u"forward")++activationRequests;});
     auto get=request("GET","/api/v1/web/business");
     QCOMPARE(QJsonDocument::fromJson(waitFor(api.read(get)).body).object().value("writable"),true);
     auto post=request("POST","/api/v1/web/business");post.headers["content-type"]="application/json";
@@ -760,12 +762,14 @@ void TestAuthenticationHttpApi::businessSelectionIsAuthorizedDurableAndOneTime()
     {std::lock_guard<std::mutex> held(*gate);QCOMPARE(waitFor(api.initialize(post)).status,503);}
     const auto selected=waitFor(api.initialize(post));QCOMPARE(selected.status,200);QCOMPARE(QJsonDocument::fromJson(selected.body).object().value("state"),"fixed");
     QVERIFY(!selected.body.contains("grant-1"));QVERIFY(!selected.body.contains(issued->rawToken.toLatin1()));
+    QCOMPARE(QJsonDocument::fromJson(selected.body).object().value("runtimeReady"),false);
+    QVERIFY(activationRequests.load()>0);
     QCOMPARE(waitFor(api.initialize(post)).status,200); // Idempotent original request only.
     bad=post;bad.body.replace("forward","auxiliary");QCOMPARE(waitFor(api.initialize(bad)).status,409);
     bad=post;bad.body.replace("op-1","op-2");QCOMPARE(waitFor(api.initialize(bad)).status,409);
-    app::BusinessSelectionHttpApi restarted(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate);
+    app::BusinessSelectionHttpApi restarted(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,"forward");
     QCOMPARE(restarted.fixedBusiness(),QString("forward"));
-    const auto restored=QJsonDocument::fromJson(waitFor(restarted.read(get)).body).object();QCOMPARE(restored.value("business"),"forward");QCOMPARE(restored.value("writable"),false);
+    const auto restored=QJsonDocument::fromJson(waitFor(restarted.read(get)).body).object();QCOMPARE(restored.value("business"),"forward");QCOMPARE(restored.value("writable"),false);QCOMPARE(restored.value("runtimeReady"),true);
     auto lookup=post;lookup.method="GET";lookup.path+="/operation";lookup.query="operationId=op-1";lookup.body.clear();QCOMPARE(waitFor(api.operation(lookup)).status,200);
     grant["enabled"]=false;QVERIFY(file("grants.json",grants()));QCOMPARE(waitFor(api.operation(lookup)).status,403);QCOMPARE(waitFor(api.initialize(post)).status,403);
     QVERIFY(file("state.json","{"));QCOMPARE(waitFor(api.read(get)).status,503);QCOMPARE(api.fixedBusiness(),QString("unavailable"));
@@ -850,6 +854,10 @@ void TestAuthenticationHttpApi::webHostContextUsesCurrentScopedWorkspaces()
     QCOMPARE(global.status, 200);
     QCOMPARE(QJsonDocument::fromJson(global.body).object().value("workspaces").toArray().size(), 2);
     QVERIFY(!QJsonDocument::fromJson(global.body).object().contains("patrolUdpSimulation"));
+    app::AuthenticationHttpApi limited(worker,policy,app::TrustedRequestSource{}, {},{},9300,false,{},QSet<QString>{"points","identity"});
+    const auto limitedContext=QJsonDocument::fromJson(waitFor(limited.webContext(query)).body).object();
+    QCOMPARE(limitedContext["workspaces"].toArray().size(),2);
+    QCOMPARE(limitedContext["modules"].toArray(),QJsonArray({"identity","points"}));
     app::AuthenticationHttpApi simulationApi(worker, policy, app::TrustedRequestSource{}, "project-b", "node-1");
     auto simulationResponse=waitFor(simulationApi.webContext(query));
     auto simulation=QJsonDocument::fromJson(simulationResponse.body).object().value("patrolUdpSimulation").toObject();

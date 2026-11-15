@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <QtEndian>
 #include <limits>
 
 using namespace powercommscada;
@@ -71,7 +72,41 @@ private slots:
     void archiveAndPackageRoundTripStayStaleAndEngineeringImportsDropThem();
     void rejectsCorruptSnapshotSourceOrOriginalRuleEvidence();
     void scopedViewKeepsOnlyTargetPointAndDistinctDurableProgress();
+    void largeSnapshotsUseBoundedLosslessArchiveAndStayStale();
 };
+
+void AlarmRecoveryAnchorTest::largeSnapshotsUseBoundedLosslessArchiveAndStayStale()
+{
+    auto original=record();original.snapshot.points.clear();original.snapshot.sourceGenerations.clear();original.rules.clear();
+    for(int i=0;i<20000;++i){
+        auto p=point(QString("point-%1").arg(i,58,10,QChar('0')),QString("binding-%1").arg(i,56,10,QChar('0')));
+        p.channelId=QString(64,'c');original.snapshot.points.insert(p.pointId,p);original.snapshot.sourceGenerations.insert(p.bindingId,p.sourceGeneration);
+    }
+    QByteArray raw;QVERIFY(realtime::PointPartitionCheckpointCodec::encode(original.snapshot,&raw));
+    QVERIFY(raw.size()>alarm::MaximumAlarmAnchorSnapshotBytes);
+    const auto encoded=alarm::encodeAlarmRecoveryAnchorRecord(original);QVERIFY(!encoded.isEmpty());
+    const auto object=QJsonDocument::fromJson(encoded).object();QCOMPARE(object["schemaVersion"],QJsonValue(2));
+    const auto compressed=QByteArray::fromBase64(object["snapshot"].toString().toLatin1());
+    QVERIFY(compressed.size()<alarm::MaximumAlarmAnchorSnapshotBytes);
+    alarm::AlarmRecoveryAnchorRecord restored;QVERIFY(alarm::decodeAlarmRecoveryAnchorRecord(encoded,&restored));
+    QCOMPARE(restored.snapshot.points.size(),20000);QCOMPARE(restored.snapshot.availability,realtime::PartitionAvailability::Stale);
+    auto archival=original.snapshot;archival.availability=realtime::PartitionAvailability::Stale;
+    QByteArray expected,actual;QVERIFY(realtime::PointPartitionCheckpointCodec::encode(archival,&expected));
+    QVERIFY(realtime::PointPartitionCheckpointCodec::encode(restored.snapshot,&actual));QCOMPARE(actual,expected);
+    const auto packaged=project::AlarmRecoveryAnchorPackageCodec::encode(original);std::optional<alarm::AlarmRecoveryAnchorRecord> imported;
+    QVERIFY(project::AlarmRecoveryAnchorPackageCodec::decode(packaged,project::ProjectPackageImportMode::BackupRestore,&imported));
+    QVERIFY(imported);QCOMPARE(imported->snapshot.availability,realtime::PartitionAvailability::Stale);
+    QVERIFY(project::AlarmRecoveryAnchorPackageCodec::decode(packaged,project::ProjectPackageImportMode::ProjectImport,&imported));QVERIFY(!imported);
+    const auto rejected=[&](QByteArray candidate){auto bad=object;bad["snapshot"]=QString::fromLatin1(candidate.toBase64());return !alarm::decodeAlarmRecoveryAnchorRecord(bytes(bad),&restored);};
+    auto bad=compressed;qToBigEndian<quint32>(quint32(alarm::MaximumAlarmAnchorDecodedSnapshotBytes+1),bad.data());QVERIFY(rejected(bad));
+    bad=compressed;qToBigEndian<quint32>(1,bad.data());QVERIFY(rejected(bad));
+    bad=compressed;qToBigEndian<quint32>(quint32(expected.size()+1),bad.data());QVERIFY(rejected(bad));
+    bad=compressed;bad.chop(1);QVERIFY(rejected(bad));
+    bad=compressed;bad.append('x');QVERIFY(rejected(bad));
+    bad=expected;bad[bad.size()-1]^=1;QVERIFY(rejected(qCompress(bad,3)));
+    auto unknown=object;unknown["schemaVersion"]=3;QVERIFY(!alarm::decodeAlarmRecoveryAnchorRecord(bytes(unknown),&restored));
+    auto small=QJsonDocument::fromJson(alarm::encodeAlarmRecoveryAnchorRecord(record())).object();QCOMPARE(small["schemaVersion"],QJsonValue(1));
+}
 
 void AlarmRecoveryAnchorTest::wireRoundTripPreservesSeparateSnapshotAndEventCursors()
 {

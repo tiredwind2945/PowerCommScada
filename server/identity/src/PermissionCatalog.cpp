@@ -78,6 +78,7 @@ constexpr std::array kPermissionKeys = {
     "protocol.timeSync",
     "simulation.manage",
     "deployment.manage",
+    "system.info.read",
     "project.activate",
     "database.configure",
     // Both online records and receipt-bound verified originals; instance scope

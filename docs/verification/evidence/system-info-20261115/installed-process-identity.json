@@ -1,0 +1,27 @@
+{
+  "observedAt": "2026-11-15T04:20:32.062Z",
+  "readOnly": true,
+  "existingDeploymentChanged": false,
+  "processes": [
+    {
+      "cpuTicks": "2059",
+      "id": "3800519",
+      "identity": "76671292",
+      "name": "Scada",
+      "rssBytes": "369586176",
+      "state": "S",
+      "uptimeSeconds": 85.28999999992084
+    },
+    {
+      "cpuTicks": "867",
+      "id": "3800607",
+      "identity": "76671807",
+      "name": "Forward",
+      "rssBytes": "286216192",
+      "state": "S",
+      "uptimeSeconds": 80.14000000001397
+    }
+  ],
+  "environment": "physical",
+  "generationSource": "standalone unprivileged read-only probe"
+}

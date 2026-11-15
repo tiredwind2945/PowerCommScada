@@ -67,6 +67,32 @@ struct InputBindingProjectionCache {
     }
 };
 InputBindingProjectionCache &inputBindingCache(){static InputBindingProjectionCache cache;return cache;}
+struct CatalogProjectionCache {
+    struct Entry { RuntimeCatalogModelMetadata metadata; quint64 charge=0; };
+    static constexpr quint64 MaximumEntries=16, MaximumChargedBytes=32*1024*1024;
+    QMutex mutex;
+    QHash<QByteArray,Entry> entries;
+    QList<QByteArray> order;
+    RuntimeModelProjectionCacheMetrics metrics;
+    bool find(const QByteArray &key,RuntimeCatalogModelMetadata *output) {
+        QMutexLocker lock(&mutex);const auto found=entries.constFind(key);
+        if(found==entries.cend()){++metrics.misses;return false;}
+        *output=found->metadata;order.removeAll(key);order.append(key);++metrics.hits;return true;
+    }
+    void insert(const QByteArray &key,qsizetype bytes,const RuntimeCatalogModelMetadata &metadata) {
+        quint64 charge=quint64(bytes)*2+quint64(metadata.points.size())*sizeof(RuntimeCatalogPointMetadata)
+            +quint64(metadata.channels.size())*sizeof(RuntimeCatalogChannelMetadata);
+        for(const auto &point:metadata.points)charge+=quint64(point.inputs.size())*sizeof(RuntimeCatalogBindingMetadata);
+        if(charge>MaximumChargedBytes)return;
+        QMutexLocker lock(&mutex);if(entries.contains(key))return;
+        while(!order.isEmpty()&&(entries.size()>=qsizetype(MaximumEntries)||metrics.chargedBytes+charge>MaximumChargedBytes)){
+            const auto oldest=order.takeFirst();metrics.chargedBytes-=entries.value(oldest).charge;
+            entries.remove(oldest);++metrics.evictions;
+        }
+        entries.insert(key,{metadata,charge});order.append(key);metrics.chargedBytes+=charge;metrics.entries=entries.size();
+    }
+};
+CatalogProjectionCache &catalogProjectionCache(){static CatalogProjectionCache cache;return cache;}
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 bool safeXml(const QByteArray &bytes)
 {
@@ -379,11 +405,16 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
 InputBindingProjectionCacheMetrics FrameworkAppRuntimeModelValidator::inputBindingCacheMetrics(){
     auto &cache=inputBindingCache();QMutexLocker lock(&cache.mutex);return cache.metrics;
 }
+RuntimeModelProjectionCacheMetrics FrameworkAppRuntimeModelValidator::catalogMetadataCacheMetrics(){
+    auto &cache=catalogProjectionCache();QMutexLocker lock(&cache.mutex);return cache.metrics;
+}
 bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
     RuntimeCatalogModelMetadata *output, QString *error) const
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
-    if (!output || input.size() > 64 * 1024 * 1024) return false;
+    if (!output || input.isEmpty() || input.size() > 64 * 1024 * 1024) return false;
+    const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
+    if(catalogProjectionCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
     if (!decoded || decoded.value().schemaVersion != 6) return false;
     using namespace PowerComm::App;
@@ -427,6 +458,7 @@ bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
         metadata.inputs.append({binding.channelId.value, binding.id.value,
             binding.enabled && channel->enabled && eligible});
     }
+    catalogProjectionCache().insert(key,input.size(),result);
     *output = std::move(result);
     if (error) error->clear();
     return true;

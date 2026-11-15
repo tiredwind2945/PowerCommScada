@@ -1,0 +1,39 @@
+{
+  "mysqlVersion": "/usr/sbin/mysqld  Ver 8.0.46-0ubuntu0.24.04.5 for Linux on x86_64 ((Ubuntu))",
+  "syntheticPoints": 10000,
+  "workers": 4,
+  "rounds": 6,
+  "queriesPerConnection": 4,
+  "runs": [
+    {
+      "policy": "default",
+      "tunables": "",
+      "beforeMib": 445.23,
+      "peakMib": 621.18,
+      "afterMib": 621.438,
+      "trackedMib": 443.843,
+      "seconds": 4.881
+    },
+    {
+      "policy": "bounded",
+      "tunables": "glibc.malloc.arena_max=4:glibc.malloc.mmap_threshold=262144:glibc.malloc.trim_threshold=262144",
+      "beforeMib": 383.168,
+      "peakMib": 576.801,
+      "afterMib": 419.344,
+      "trackedMib": 442.434,
+      "seconds": 5.229
+    },
+    {
+      "policy": "jemalloc",
+      "tunables": "",
+      "beforeMib": 385.309,
+      "peakMib": 720.113,
+      "afterMib": 405.832,
+      "trackedMib": 442.339,
+      "seconds": 4.981,
+      "library": "/lib/x86_64-linux-gnu/libjemalloc.so.2",
+      "mallocConf": "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000,narenas:8"
+    }
+  ],
+  "retainedReductionMib": 202.094
+}

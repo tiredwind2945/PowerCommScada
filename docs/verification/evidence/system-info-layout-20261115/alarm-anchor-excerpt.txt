@@ -1,0 +1,12 @@
+4768: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+4769: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED
+18079: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+18080: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED
+18744: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+18745: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED
+18812: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+18813: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED
+18829: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+18830: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED
+19178: 告警恢复边界未持久确认：ALARM_ANCHOR_RECORD_INVALID
+19179: scada.forward.ingress: Forward 持久交接失败：节点 node-1，阶段 alarm.anchor.persist，代码 ANCHOR_CAPTURE_REJECTED

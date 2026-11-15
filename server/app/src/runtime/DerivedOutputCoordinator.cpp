@@ -16,22 +16,40 @@ namespace {
 using Result=persistence::DbResult<QVector<DerivedOutputRoute>>;
 Result unavailable(){return Result::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("派生输出来源不可用"),"DERIVED_OUTPUT_UNAVAILABLE",false});}
 QString key(const DerivedOutputRoute &r){return r.projectId+QLatin1Char('/')+r.nodeId+QLatin1Char('/')+r.routeId;}
+struct WorkerRepositories {
+    std::unique_ptr<persistence::mysql::MySqlCalculationRepository> calculations;
+    std::unique_ptr<persistence::mysql::MySqlAuthorizationRepository> authorizations;
+    std::unique_ptr<persistence::mysql::MySqlIdentityRepository> identities;
+    void reset(){identities.reset();authorizations.reset();calculations.reset();}
+};
 }
 DerivedOutputCoordinator::Loader createMySqlDerivedOutputLoader(const AppConfig::IdentitySettings &settings,std::shared_ptr<const ISecretProvider> secrets){
-    return [settings,secrets=std::move(secrets)]()->Result{
+    auto repositories=std::make_shared<WorkerRepositories>();
+    return {[settings,secrets=std::move(secrets),repositories]()->Result{
+      auto result=[&]()->Result{
         if(!settings.enabled||!secrets)return unavailable();QString password;struct Wipe{QString&p;~Wipe(){p.fill(QChar{});}}wipe{password};
-        if(!settings.mysql.allowEmptyPassword){auto secret=secrets->resolve(settings.mysql.passwordSecretRef);if(!secret.succeeded())return unavailable();password=QString::fromUtf8(secret.value->bytes());}
+        bool resolved=false;
+        const auto resolvePassword=[&]{if(resolved)return true;resolved=true;
+            if(settings.mysql.allowEmptyPassword)return true;
+            auto secret=secrets->resolve(settings.mysql.passwordSecretRef);if(!secret.succeeded()||!secret.value)return false;
+            password=QString::fromUtf8(secret.value->bytes());return true;};
         persistence::mysql::MySqlProbeConfig connection;connection.host=settings.mysql.host;connection.port=settings.mysql.port;connection.databaseName=settings.mysql.databaseName;connection.username=settings.mysql.username;connection.connectOptions=settings.mysql.connectOptions;
-        auto calculations=persistence::mysql::MySqlCalculationRepository::connect(connection,password);
-        auto authorizations=persistence::mysql::MySqlAuthorizationRepository::connect(connection,password);
-        auto identities=persistence::mysql::MySqlIdentityRepository::connect(connection,password);
-        if(!calculations||!authorizations||!identities)return unavailable();const auto artifacts=calculations.value()->publishedDerivedArtifacts();if(!artifacts)return Result::failure(artifacts.error());
+        if(!repositories->calculations){if(!resolvePassword())return unavailable();
+            auto connected=persistence::mysql::MySqlCalculationRepository::connect(connection,password);
+            if(!connected)return Result::failure(connected.error());repositories->calculations=connected.takeValue();}
+        const auto artifacts=repositories->calculations->publishedDerivedArtifacts();if(!artifacts)return Result::failure(artifacts.error());
         QVector<DerivedOutputRoute>routes;QHash<QString,identity::AuthorizationSnapshot> grants;
         for(const auto &artifact:artifacts.value()){
         const QJsonValue extension=QJsonDocument::fromJson(artifact.modelJson).object().value("scadaDerivedInputs");
             if(!PowerComm::ForwardWire::derivedModelEnvelope(extension))return unavailable();
+            if(extension.toObject()["routes"].toArray().isEmpty())continue;
+            if(!repositories->authorizations||!repositories->identities){if(!resolvePassword())return unavailable();
+                auto authorizations=persistence::mysql::MySqlAuthorizationRepository::connect(connection,password);
+                auto identities=persistence::mysql::MySqlIdentityRepository::connect(connection,password);
+                if(!authorizations||!identities)return unavailable();
+                repositories->authorizations=authorizations.takeValue();repositories->identities=identities.takeValue();}
             if(!grants.contains(artifact.actorUserId)){
-                auto user=identities.value()->findById(artifact.actorUserId);auto auth=authorizations.value()->loadForHumanUser(artifact.actorUserId);
+                auto user=repositories->identities->findById(artifact.actorUserId);auto auth=repositories->authorizations->loadForHumanUser(artifact.actorUserId);
                 if(!user||!auth)return unavailable();
                 if(!user.value()||!user.value()->user.enabled||user.value()->user.authzVersion!=auth.value().authzVersion)continue;
                 grants.insert(artifact.actorUserId,auth.takeValue());
@@ -40,7 +58,10 @@ DerivedOutputCoordinator::Loader createMySqlDerivedOutputLoader(const AppConfig:
                 if(routes.size()>=128)return unavailable();const auto object=entry.toObject();routes.append({artifact.projectId,artifact.revisionId,artifact.nodeId,object["routeId"].toString(),object["pointId"].toString(),object["definitionSha256"].toString(),artifact.publicationId,artifact.actorUserId,grants.value(artifact.actorUserId)});
             }
         }return Result::success(std::move(routes));
-    };
+      }();
+      if(!result)repositories->reset();
+      return result;
+    },[repositories]{repositories->reset();}};
 }
 DerivedOutputCoordinator::DerivedOutputCoordinator(CalculationRuntime &runtime,ForwardIngress *ingress,std::shared_ptr<ScopeRuntime>scopes,Loader loader,QObject *parent)
     :QObject(parent),m_runtime(runtime),m_ingress(ingress),m_scopes(std::move(scopes)),m_loader(std::move(loader)){
@@ -49,7 +70,10 @@ DerivedOutputCoordinator::DerivedOutputCoordinator(CalculationRuntime &runtime,F
 }
 DerivedOutputCoordinator::~DerivedOutputCoordinator(){stop();m_pool.waitForDone();}
 void DerivedOutputCoordinator::start(){if(m_running)return;m_running=true;m_loaded=false;++m_generation;m_reload.start();m_tick.start();reload();}
-void DerivedOutputCoordinator::stop(){m_running=false;m_loaded=false;++m_generation;m_reload.stop();m_tick.stop();invalidate();m_routes.clear();}
+void DerivedOutputCoordinator::stop(){m_running=false;m_loaded=false;++m_generation;m_reload.stop();m_tick.stop();invalidate();m_routes.clear();
+    if(m_workerStateUsed)m_pool.start([loader=m_loader]{loader.resetWorkerState();});
+    m_pool.waitForDone();m_workerStateUsed=false;m_loading=false;
+}
 void DerivedOutputCoordinator::invalidate(QStringView project){
     for(auto it=m_streams.begin();it!=m_streams.end();++it){if(!project.isEmpty()&&!it.key().startsWith(project.toString()+QLatin1Char('/')))continue;
         // Explicit invalidation is always allowed to remove an old value; a
@@ -66,13 +90,13 @@ void DerivedOutputCoordinator::reload(){
     if(!m_running||m_loading||!m_scopes)return;m_loading=true;const auto generation=m_generation,scopeGeneration=m_scopes->generation();
     auto promise=std::make_shared<QPromise<Result>>();promise->start();auto *watcher=new QFutureWatcher<Result>(this);
     connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher,generation,scopeGeneration]{
-        auto result=watcher->result();watcher->deleteLater();m_loading=false;if(!m_running||generation!=m_generation)return;
+        auto result=watcher->result();watcher->deleteLater();if(!m_running||generation!=m_generation)return;m_loading=false;
         if(!result||!m_scopes||m_scopes->generation()!=scopeGeneration){m_loaded=false;invalidate();return;}
         QSet<QString> keys;for(const auto &route:result.value())keys.insert(key(route));
         for(auto it=m_streams.begin();it!=m_streams.end();)if(!keys.contains(it.key())){if(it->session&&!it->pending&&!it->last.isEmpty()){
             auto invalid=it->last;invalid["value"]=QJsonValue::Null;invalid["sequence"]=QString::number(it->sequence+1);it->session->sendDerivedPoint(invalid);}it=m_streams.erase(it);}else ++it;
         m_routes=result.takeValue();m_scopeGeneration=scopeGeneration;m_loadedAt.restart();m_loaded=true;++m_authorizationRound;tick();
-    });watcher->setFuture(promise->future());m_pool.start(QRunnable::create([promise,loader=m_loader]{promise->addResult(loader?loader():unavailable());promise->finish();}));
+    });watcher->setFuture(promise->future());m_workerStateUsed=true;m_pool.start(QRunnable::create([promise,loader=m_loader]{promise->addResult(loader?loader():unavailable());promise->finish();}));
 }
 void DerivedOutputCoordinator::tick(){
     if(!m_running)return;if(!m_loaded||!m_loadedAt.isValid()||m_loadedAt.elapsed()>=1000||!m_scopes||m_scopes->generation()!=m_scopeGeneration){invalidate();return;}

@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QThread>
+#include <QPromise>
 #include <algorithm>
 
 namespace powercommscada::app {
@@ -64,10 +65,12 @@ ForwardNodeTrustRuntime::ForwardNodeTrustRuntime(RepositoryFactory factory,
     connect(&m_timer,&QTimer::timeout,this,&ForwardNodeTrustRuntime::reload);
 }
 ForwardNodeTrustRuntime::~ForwardNodeTrustRuntime() { stop(); }
-ForwardNodeTrustRuntime::Loaded ForwardNodeTrustRuntime::load() const {
+ForwardNodeTrustRuntime::Loaded ForwardNodeTrustRuntime::load() {
     Loaded result;
+    const auto discardFailed=qScopeGuard([&]{if(!result.ok)m_workerRepository.reset();});
     try {
-        auto repo = m_factory ? m_factory() : nullptr;
+        if(!m_workerRepository)m_workerRepository=m_factory?m_factory():nullptr;
+        auto *repo=m_workerRepository.get();
         if (!repo) return result;
         for (const auto &r : m_registrations) {
             auto found = repo->find(r.nodeId);
@@ -127,7 +130,10 @@ bool ForwardNodeTrustRuntime::start(QString *error) {
         }
         m_state->stopped=false; m_state->leaseEpoch=m_state->lease->stamp(); ticket=++m_state->ticket;
     }
-    if (!install(load(),ticket)) {
+    auto promise=std::make_shared<QPromise<Loaded>>();promise->start();auto future=promise->future();
+    m_workerStarted=true;m_pool.start([this,promise]{promise->addResult(load());promise->finish();});
+    future.waitForFinished();
+    if (!install(future.result(),ticket)) {
         if (error) *error=QStringLiteral("节点信任读取失败或证明已过期"); stop(); return false;
     }
     m_timer.start(); return true;
@@ -135,7 +141,9 @@ bool ForwardNodeTrustRuntime::start(QString *error) {
 void ForwardNodeTrustRuntime::stop() {
     m_timer.stop();
     { QMutexLocker lock(&m_state->mutex); m_state->stopped=true; ++m_state->ticket; m_state->close(); }
+    if(m_workerStarted)m_pool.start([this]{m_workerRepository.reset();});
     m_pool.waitForDone();
+    m_workerStarted=false;
     // A queued completion from a previous start may run later. Its ticket is
     // rejected and it must not clear the new generation's in-flight flag.
     m_inFlightTicket=0;

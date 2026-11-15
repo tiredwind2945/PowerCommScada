@@ -4,11 +4,13 @@
 
 ## 目录
 
-三个 GET 入口为 `/api/v1/runtime/catalog/projects`、`/api/v1/runtime/catalog/channels`、`/api/v1/runtime/catalog/points`。均要求当前 Cookie 会话，响应 `schemaVersion=1`，不缓存；未知、重复或超限参数拒绝。
+三个 GET 入口为 `/api/v1/runtime/catalog/projects`、`/api/v1/runtime/catalog/channels`、`/api/v1/runtime/catalog/points`。均要求当前 Cookie 会话，响应 `schemaVersion=1`，HTTP 响应不缓存；未知、重复或超限参数拒绝。服务端可按精确配置内容的 SHA-256 复用纯元数据投影：历史开关至多 32 项固定大小记录，运行模型目录至多 16 项且合计计费 32 MiB，超预算模型不入缓存。每次仍读取当前配置内容摘要、核对运行模型摘要，并重新核验会话、授权范围、安全图与生效基线；不缓存授权结果、当前状态或历史样本摘要。配置内容改变即重新解析，无效内容不进入缓存。
 
 共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。点页可选 `pointKind=signal|measurement|other`：按目录元数据分别匹配单点及双点、模拟量、其余类型；缺省为全部。筛选作用于授权范围，且在分页之前执行；更改筛选条件应从首页重新查询。游标基于稳定键，名称不作为身份。
 
 实时点页的 `order=source` 响应附带 `indexFingerprint`（64 位十六进制摘要），用于确认会话、当前有效授权、可信范围图、生效修订及查询筛选是否与已有分页索引一致。实时采集值变化不会改变该摘要。可选 `indexOnly=1` 仅允许实时来源顺序、必须提供非空 `expectedActiveRevisionId`，单批 `limit` 为 1～400，点元素仅返回 `pointId`；每点仍按同一权限规则筛选并在响应前复核。普通点页保持单批 100 上限。客户端仅在当前正常点页的摘要与完整索引摘要一致后复用缓存；账号、会话、授权有效期或范围图、版本、通道、目标、名称或类型筛选发生变化时必须失效。扫描期间任一批摘要不一致应丢弃索引。
+
+来源顺序的仓储内部页至多读取 500 个候选点；旧单模型工件也按这组点 ID 读取逻辑点并投影来源，不再为每个页面重复装配全点表。旧工件摘要与实际来源、停用状态和计算点的完整授权依赖仍按原规则核验；历史目录保持覆盖旧修订的完整语义。
 
 实时点页的 `order=source` 可使用 `destinationId` 筛选同一已发布转发目标的关联点；不得与 `channelKey` 或 `exactPointId` 混用。筛选覆盖逐点映射和 IEC 104 区间映射，包含停用配置，按逻辑点去重后再按来源顺序分页。接口要求同一个工程级角色绑定同时具备 `forwarding.read`、`point.read` 和运行或工程入口权限，并在响应前复验；每个返回点仍单独执行运行目录授权。游标翻页须提供 `expectedActiveRevisionId`。映射只表示配置关系，不能证明点值已发送或远端收到。
 

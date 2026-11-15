@@ -20,8 +20,10 @@ QJsonObject setting(const Store::Result &s) {
 bool id(const QString &s) { return QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$").match(s).hasMatch(); }
 }
 BusinessSelectionHttpApi::BusinessSelectionHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,
-    QString directory,QString instanceId,std::shared_ptr<std::mutex> gate)
-    :m_auth(auth),m_policy(std::move(policy)),m_store(std::move(directory),instanceId),m_instanceId(std::move(instanceId)),m_commitGate(std::move(gate)) {m_pool.setMaxThreadCount(1);}
+    QString directory,QString instanceId,std::shared_ptr<std::mutex> gate,
+    QString runtimeBusiness,std::function<void(const QString &)> activationRequested)
+    :m_auth(auth),m_policy(std::move(policy)),m_store(std::move(directory),instanceId),m_instanceId(std::move(instanceId)),m_commitGate(std::move(gate)),
+     m_runtimeBusiness(std::move(runtimeBusiness)),m_activationRequested(std::move(activationRequested)) {m_pool.setMaxThreadCount(1);}
 BusinessSelectionHttpApi::~BusinessSelectionHttpApi(){stop();}
 void BusinessSelectionHttpApi::stop(){m_stopping=true;m_pool.waitForDone();}
 QString BusinessSelectionHttpApi::fixedBusiness()const{const auto s=m_store.read();return s.status==Store::Status::Ok ? (s.version ? s.business:QStringLiteral("unconfigured")):QStringLiteral("unavailable");}
@@ -93,7 +95,10 @@ QFuture<transport::HttpResponse> BusinessSelectionHttpApi::handle(const transpor
             if(result.status==Store::Status::Denied)return denied();
             if(result.status==Store::Status::Conflict||result.status==Store::Status::DuplicateMismatch)return publicError(context,409,"WEB_BUSINESS_FIXED",QStringLiteral("此服务业务已选定，请重新登录进入既定业务"));
             if(result.status!=Store::Status::Ok)return unavailable();
-            auto body=setting(result);if(mode&&result.operation)body.insert("operationId",result.operation->operationId);
+            const bool runtimeReady=result.version && result.business==m_runtimeBusiness;
+            if(result.version&&!runtimeReady&&m_activationRequested&&!m_stopping)m_activationRequested(result.business);
+            auto body=setting(result);body.insert("runtimeReady",runtimeReady);
+            if(mode&&result.operation)body.insert("operationId",result.operation->operationId);
             auto response=transport::HttpResponse::json(body);disableCaching(&response);return response;
         };
         try {promise->addResult(execute());}catch(...){promise->addResult(unavailable());}promise->finish();

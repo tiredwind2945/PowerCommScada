@@ -230,6 +230,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_publication_runtime_navigation
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_runtime_navigation.js")
+    add_test(NAME powercommscada_web_publication_poll_recovery
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_poll_recovery.js")
     add_test(NAME powercommscada_web_engineering_workflow
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/engineering-workflow.test.mjs")

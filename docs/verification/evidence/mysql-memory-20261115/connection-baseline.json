@@ -1,0 +1,21 @@
+{
+  "samples": [
+    {
+      "epoch": 1794713544.4293504,
+      "connections": 36929,
+      "sslAccepts": 36824
+    },
+    {
+      "epoch": 1794713554.446908,
+      "connections": 37010,
+      "sslAccepts": 36904
+    },
+    {
+      "epoch": 1794713564.466126,
+      "connections": 37091,
+      "sslAccepts": 36984
+    }
+  ],
+  "newTlsConnectionsPerSecond": 7.9853,
+  "method": "Before-fix read-only samples from this session; diagnostic administrator connections used the Unix socket, not TLS."
+}

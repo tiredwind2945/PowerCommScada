@@ -3,10 +3,12 @@
 namespace powercommscada::app {
 namespace {
 using LoadResult=persistence::DbResult<QVector<project::CalculationConfiguration>>;
-LoadResult load(const AppConfig::IdentitySettings &settings,const std::shared_ptr<const ISecretProvider> &secrets) {
+LoadResult load(const AppConfig::IdentitySettings &settings,const std::shared_ptr<const ISecretProvider> &secrets,
+                std::unique_ptr<persistence::mysql::MySqlCalculationRepository> &repository) {
     const auto unavailable=[] {return LoadResult::failure({persistence::DbErrorCode::Unavailable,
         QStringLiteral("中心计算配置不可用"),QStringLiteral("CALCULATION_LOAD_UNAVAILABLE"),false});};
     if(!settings.enabled||!secrets)return unavailable();
+    if(repository){auto result=repository->publishedConfigurations();if(!result)repository.reset();return result;}
     QString password;
     struct Wipe {QString &secret;~Wipe(){secret.fill(QChar{});}} wipe{password};
     if(!settings.mysql.allowEmptyPassword){auto secret=secrets->resolve(settings.mysql.passwordSecretRef);
@@ -14,13 +16,17 @@ LoadResult load(const AppConfig::IdentitySettings &settings,const std::shared_pt
     persistence::mysql::MySqlProbeConfig config;
     config.host=settings.mysql.host;config.port=settings.mysql.port;config.databaseName=settings.mysql.databaseName;
     config.username=settings.mysql.username;config.connectOptions=settings.mysql.connectOptions;
-    auto repository=persistence::mysql::MySqlCalculationRepository::connect(config,password);
-    if(!repository)return LoadResult::failure(repository.error());
-    return repository.value()->publishedConfigurations();
+    auto connected=persistence::mysql::MySqlCalculationRepository::connect(config,password);
+    if(!connected)return LoadResult::failure(connected.error());
+    repository=connected.takeValue();
+    auto result=repository->publishedConfigurations();if(!result)repository.reset();return result;
 }
 }
 CalculationRuntime::Loader createMySqlCalculationLoader(AppConfig::IdentitySettings settings,
     std::shared_ptr<const ISecretProvider> secrets) {
-    return [settings=std::move(settings),secrets=std::move(secrets)] { return load(settings,secrets); };
+    auto repository=std::make_shared<std::unique_ptr<persistence::mysql::MySqlCalculationRepository>>();
+    return {[settings=std::move(settings),secrets=std::move(secrets),repository] {
+        return load(settings,secrets,*repository);
+    },[repository]{repository->reset();}};
 }
 }

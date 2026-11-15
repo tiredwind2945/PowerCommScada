@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>全新服务重部署与空白节点就绪修正</title><style>body{max-width:1080px;margin:32px auto;padding:0 20px;font:15px/1.7 system-ui;color:#24364b;background:#f7f9fc}h1{font-size:25px}h2{font-size:19px}code{background:#eaf0f7;padding:2px 4px}img{max-width:100%;border:1px solid #d6dfeb}a{color:#245d9b}</style>
+<h1>全新服务重部署与空白节点就绪修正 · 2026-11-15</h1>
+<p>用户明确要求重新部署并删除旧服务。已删除旧目录 <code>/home/epacs/powercommscada-blank-review-20261115</code>，新安装位于 <code>/home/epacs/powercommscada-clean-review-20261115</code>。入口仍为 <code>http://127.0.0.1:18080/</code>，初始管理员 <code>admin / admin123</code>，不要求首次改密。三个业务均未选择，留待用户首次登录选择。</p>
+<h2>删除与初始化范围</h2><p>核验专用 MySQL 端口 13316、UUID <code>60791335-dd21-11f1-938d-48ea624ba0e3</code> 及数据目录 <code>/var/lib/mysql/powercommscada-review/</code> 后，仅重建其 <code>powercommscada</code> 数据库。58 项迁移完成，未迁移或保留旧工程备份。原 MySQL 服务、连接主体及内存回收策略保留；新实例 ID、IAM pepper、节点证书和私钥重新生成。</p>
+<p>旧安装、旧配置、旧节点队列、旧审计缓冲、旧账号和工程数据均删除。新安装仅保留最终软件版本，首次失败启动版本也已移除。源码仓库、构建归档和历史验证文档不是运行实例，未删除。</p>
+<h2>启动问题与修正</h2><p>首次使用后台裁剪包启动时，中心在未选业务状态不开放 TLS，而空白节点仍等待 Welcome 才发送 READY，导致部署器 25 秒后停止本次启动。自动重试已显式停止，没有恢复旧工程或开放额外业务接入。</p>
+<p>修正空白节点的进程就绪通知：显式允许首次激活、没有已应用快照，且持久队列、归属锁和 TLS 配置通过后，进程可就绪并等待中心。已有快照仍走成功恢复要求；认证、授权发布及缺少首次许可时的拒绝保持。真实子进程分别验证关闭的中心端口下收到 READY、没有配置写出、缺少许可拒绝，以及原认证 TLS 首次发布/替换/重连/队列失败拒绝。两个场景通过，Qt 统计含初始化/清理为 4 项。</p>
+<p>新增进程测试首轮对一次性 datagram 的 QTRY 断言重复读取，误报未就绪；修正断言为保留已收到的结果后复跑通过，该首轮未计通过。最终产品包在源码稳定检查通过后产生，测试断言修正不改变交付二进制。</p>
+<h2>最终软件与验收</h2><p>开发包 <code>0.1.0-7a2a08eb3213-20261115T065832Z</code>，归档 SHA-256 <code>87e3758dec67e7275761444c3c85f6898b318a8e54b7aa4ace7de6117c8c3926</code>，<code>releaseEligible=false</code>。602 个生产模块、40 份资源及两个组件 Qt/MySQL/SQLite/TLS 依赖核验通过。</p>
+<p>用户服务 <code>powercommscada-preview.service</code> 已启用；Scada、Forward 两进程均运行且就绪，Forward 为 <code>pending-first-activation</code>。7 项基础健康检查均正常，业务 <code>unconfigured</code>、版本 0、<code>runtimeReady=false</code>，业务入口与后台任务未启用。</p>
+<p>修订、逻辑点、通道、采集配置、转发配置、发布任务及批次均为 0，仅有待激活的默认占位工程与全新管理员。API 登录、会话读取、原权限只读核验、退出后 401 通过，验收活动会话为 0；未生成额外首次业务授权文件。浏览器实际登录页三个业务均未选择、均可用，无水平溢出。没有通过浏览器选择业务或创建、发布工程。</p>
+<p>本次清空重建不证明历史故障根因修复；现场接入、整机重启和长期稳定性未验。上一轮队列测试单次 SIGSEGV 的未定位事项仍保留于原验证记录。</p>
+<p><a href="evidence/clean-runtime-20261115/deployment.json">部署结果</a> · <a href="evidence/clean-runtime-20261115/verification.json">零数据与会话核验</a> · <a href="evidence/clean-runtime-20261115/readiness-tests.log">真实进程测试</a> · <a href="evidence/clean-runtime-20261115/initial-start-failure.log">初次部署失败</a> · <a href="evidence/clean-runtime-20261115/package-build.log">最终构建</a></p>
+<img src="evidence/clean-runtime-20261115/login.jpg" alt="新服务登录页，三个业务均未选中"></html>

@@ -1,6 +1,7 @@
 export function workspaceForPath(context, registry, path) {
   const items = context?.workspaces || [];
   if (registry.hostKind === 'forwardLocal') return registry.documentRoutes.includes(path) && !['/login', '/workspaces'].includes(path) ? items[0] : null;
+  if (path === '/system-info' && registry.hostKind === 'scada' && context?.systemInfoReadable === true) return items.find(item => item.entryPath === '/engineering') || items.find(item => item.entryPath === '/diagnostics') || null;
   return items.find(item => item.entryPath === path) || null;
 }
 

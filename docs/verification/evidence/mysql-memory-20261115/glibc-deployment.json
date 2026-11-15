@@ -1,0 +1,30 @@
+{
+  "oldPackageId": "0.1.0-abb5036cf73c-20261115T031054Z",
+  "packageId": "0.1.0-7a2a08eb3213-20261115T042054Z",
+  "archiveSha256": "f8a00ddbf1fc4a02cb8bdcf3010c7b1a1c0c370beef307367d4ed57b0fadd922",
+  "releaseEligible": false,
+  "seconds": 9.5,
+  "dropIn": "/etc/systemd/system/powercommscada-review-mysql.service.d/30-powercomm-memory.conf",
+  "deploymentStatus": {
+    "schemaVersion": 1,
+    "scenario": "unconfigured",
+    "role": "combined",
+    "mode": "user",
+    "packageId": "0.1.0-7a2a08eb3213-20261115T042054Z",
+    "components": {
+      "Forward": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      },
+      "Scada": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      }
+    }
+  },
+  "engineeringPublished": false,
+  "databaseRecreated": false,
+  "configurationRewritten": false
+}

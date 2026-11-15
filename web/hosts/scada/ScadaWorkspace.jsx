@@ -4,13 +4,15 @@ import {createScadaViews} from './views.jsx';
 import {mountScadaController} from './controller.js';
 import {mountOwnedScadaSurface} from './lifecycle.mjs';
 import './scada.css';
+import {SystemInfoWorkspace} from '../../features/system-info/SystemInfoWorkspace.jsx';
 
 /** The shared shell owns identity and routes; this host owns business views only. */
 export default function ScadaWorkspace(props) {
   const container = useRef(null);
   const controller = useRef(null);
   const pending = useRef(props);
-  pending.current = props;
+  const systemInfo = props.path === '/system-info';
+  pending.current = {...props, visible: props.visible && !systemInfo};
   useEffect(() => mountOwnedScadaSurface({
     host: container.current, template: workspaceTemplate, getProps: () => pending.current,
     createViews: createScadaViews, mountController: mountScadaController,
@@ -21,7 +23,7 @@ export default function ScadaWorkspace(props) {
     let active = true;
     queueMicrotask(() => { if (active) controller.current?.update(pending.current); });
     return () => { active = false; };
-  }, [props.session, props.context, props.workspace, props.visible, props.onNavigate, props.onLogout,
+  }, [props.session, props.context, props.workspace, props.path, props.visible, props.onNavigate, props.onLogout,
       props.onSessionExpired, props.onPassword]);
-  return <div ref={container} className="scada-workspace" data-workspace={props.workspace}/>;
+  return <><div ref={container} className="scada-workspace" data-workspace={props.workspace} hidden={systemInfo}/>{systemInfo && props.visible && <SystemInfoWorkspace context={props.context} onSessionExpired={props.onSessionExpired}/>}</>;
 }

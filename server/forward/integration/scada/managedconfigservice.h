@@ -65,6 +65,10 @@ public:
     ProtocolEventCollector &protocolEvents(){return m_protocolEvents;}
     void setObservationQueue(DurableObservationQueue *queue);
     DurableObservationQueue *observationQueue()const{return m_observationQueue;}
+    // Set only from the authenticated center's frozen capability negotiation.
+    // Disabling this optional producer leaves SOE capture and old rows intact.
+    bool setObservationCaptureEnabled(bool enabled);
+    bool observationCaptureEnabled() const { return m_observationCaptureEnabled; }
     bool flushObservations();
     QJsonObject observationBufferStatus() const {
         return {{"pending",m_pendingObservations.size()},{"chargedBytes",m_pendingObservationBytes},
@@ -171,6 +175,7 @@ private:
     quint64 m_observationFlushes=0,m_observationFlushRejections=0;
     quint64 m_lastObservedInputStoreSequence=0;
     bool m_observationMonoEnabled=false;
+    bool m_observationCaptureEnabled=true;
     QHash<QString,QJsonObject> m_observationSourceTimes;
     QString m_monotonicEpoch;
     SoeEventCollector m_eventCollector;

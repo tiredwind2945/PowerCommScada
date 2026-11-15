@@ -182,3 +182,37 @@ test('concurrent first selections adopt the authoritative fixed setting without 
   assert.equal((await client.initializeBusiness(session,'forward','op-later')).business,'auxiliary');
   assert.deepEqual(calls,['POST','GET']);
 });
+
+test('committed business waits through runtime replacement without repeating the mutation',async()=>{
+  const calls=[],fixed={schemaVersion:'1',state:'fixed',business:'forward',writable:false,version:'1'};
+  let reads=0;
+  const client=createHostClient(scada,{runtimeRetryMs:0,transport:async(url,options)=>{
+    calls.push({url,method:options.method});
+    if(options.method==='POST')return json({...fixed,runtimeReady:false});
+    if(++reads===1)throw Error('runtime replacing transport');
+    return json({...fixed,runtimeReady:reads>=3});
+  }});
+  assert.equal((await client.initializeBusiness(session,'forward','op-committed')).runtimeReady,true);
+  assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  assert.equal(reads,3);assert.ok(calls.slice(1).every(c=>c.url==='/api/v1/web/business'));
+});
+
+test('runtime readiness polling is cancelled when its session context changes',async()=>{
+  const scope=createRequestScope();let observed;
+  const pendingRead=new Promise(resolve=>{observed=resolve;});
+  const client=createHostClient(scada,{scope,runtimeRetryMs:0,transport:async()=>{
+    observed();return json({schemaVersion:'1',state:'fixed',business:'forward',writable:false,runtimeReady:false});
+  }});
+  const pending=client.businessSetting();await pendingRead;scope.advance();
+  await assert.rejects(pending,{name:'AbortError'});
+});
+
+test('runtime selection mismatch fails without another mutation or operation lookup',async()=>{
+  const calls=[];
+  const client=createHostClient(scada,{runtimeRetryMs:0,transport:async(url,options)=>{
+    calls.push({url,method:options.method});
+    return json({schemaVersion:'1',state:'fixed',business:options.method==='POST'?'forward':'central',writable:false,runtimeReady:false});
+  }});
+  await assert.rejects(client.initializeBusiness(session,'forward','op-mismatch'),{code:'business_runtime_mismatch'});
+  assert.deepEqual(calls.map(c=>c.method),['POST','GET']);
+});

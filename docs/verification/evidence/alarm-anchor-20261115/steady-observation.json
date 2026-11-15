@@ -1,0 +1,221 @@
+{
+  "packageId": "0.1.0-7a2a08eb3213-20261115T052211Z",
+  "mysqlPid": 3828836,
+  "seconds": 120.02,
+  "samples": [
+    {
+      "seconds": 0.02,
+      "mysqlRssMib": 632.191,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1653; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=8; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=1",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 15.02,
+      "mysqlRssMib": 628.102,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=16; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=1",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 30.02,
+      "mysqlRssMib": 628.137,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=23; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=2",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 45.02,
+      "mysqlRssMib": 628.172,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=31; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=2",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 60.02,
+      "mysqlRssMib": 628.133,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=38; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=3",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 75.02,
+      "mysqlRssMib": 628.117,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=46; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=3",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 90.02,
+      "mysqlRssMib": 628.102,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=53; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=4",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 105.02,
+      "mysqlRssMib": 628.086,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=61; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=4",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    },
+    {
+      "seconds": 120.02,
+      "mysqlRssMib": 627.922,
+      "status": "degraded",
+      "checks": 40,
+      "alarmAnchor": {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      "pipeline": {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1655; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=68; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      },
+      "otherAttention": [
+        {
+          "detail": "inFlight=0; rejected=5",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        }
+      ]
+    }
+  ],
+  "anchorErrorsAfterRestart": [],
+  "allocator": {
+    "LD_PRELOAD": "/lib/x86_64-linux-gnu/libjemalloc.so.2",
+    "MALLOC_CONF": "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000,narenas:8"
+  },
+  "configurationUnchanged": true,
+  "historyCounts": "0\t0\t0"
+}

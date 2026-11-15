@@ -5,6 +5,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QElapsedTimer>
+#include <future>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodeljsoncodec.h>
@@ -22,10 +24,54 @@ private slots:
     void buildsCounterModelsWithoutAnalogOrPartialTimeCoercion();
     void inputProjectionCacheIsImmutableContentAddressedAndBounded();
     void projectsMoreThan4096InputBindings();
+    void catalogProjectionCachePreservesExactContentAndBudgets();
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     void validatesCanonicalModelWithFramework();
 #endif
 };
+
+void TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets()
+{
+#if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
+    using namespace powercommscada::integration::forward_;
+    RuntimeModelSource source;RuntimeIec104ChannelSource channel;
+    channel.channelId="catalog-cache-channel";channel.nodeId="node-1";channel.name="通道";
+    channel.protocolId="iec104";channel.acquisitionRole=true;channel.enabled=true;
+    channel.configured=true;channel.remoteAddress="127.0.0.1";channel.stationTimeZone="UTC";source.channels.append(channel);
+    for(int i=1;i<=20000;++i){RuntimePointSource point;point.pointId=QString("catalog-cache-%1").arg(i);point.name=point.pointId;
+        point.type=RuntimePointType::SinglePoint;point.inputs.append({QString("catalog-binding-%1").arg(i),channel.channelId,quint32(i),1,true});source.points.append(point);}
+    const auto built=FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY2(built.valid(),qPrintable(built.diagnosticCode));
+    FrameworkAppRuntimeModelValidator validator;RuntimeCatalogModelMetadata metadata;
+    const auto before=validator.catalogMetadataCacheMetrics();QElapsedTimer timer;timer.start();
+    QVERIFY(validator.catalogMetadata(built.modelJson,&metadata));const auto cold=timer.elapsed();
+    QCOMPARE(metadata.points.size(),20000);metadata.points[0].name="modified-reader-copy";
+    timer.restart();QVERIFY(validator.catalogMetadata(built.modelJson,&metadata));const auto warm=timer.elapsed();
+    QCOMPARE(metadata.points.first().name,QString("catalog-cache-1"));QVERIFY(metadata.points.first().inputs.first().enabled);
+    std::vector<std::future<bool>> readers;
+    for(int i=0;i<4;++i)readers.push_back(std::async(std::launch::async,[&]{RuntimeCatalogModelMetadata copy;
+        return validator.catalogMetadata(built.modelJson,&copy)&&copy.points.size()==20000&&copy.points.last().pointId=="catalog-cache-20000";}));
+    for(auto &reader:readers)QVERIFY(reader.get());
+    qInfo()<<"20k catalog projection cold/warm ms"<<cold<<warm;
+    const auto loaded=validator.catalogMetadataCacheMetrics();QVERIFY(loaded.hits>=before.hits+5);
+    QVERIFY(loaded.entries<=16);QVERIFY(loaded.chargedBytes<=32*1024*1024);
+    // Different bytes must not reuse names, source eligibility or validation.
+    auto model=QJsonDocument::fromJson(built.modelJson).object();auto channels=model["channels"].toArray();
+    auto changed=channels[0].toObject();changed["enabled"]=false;changed["name"]="已停用";channels[0]=changed;model["channels"]=channels;
+    QVERIFY(validator.catalogMetadata(QJsonDocument(model).toJson(QJsonDocument::Compact),&metadata));
+    QCOMPARE(metadata.channels.first().name,QString("已停用"));QVERIFY(!metadata.points.first().inputs.first().enabled);
+    auto bindings=model["bindings"].toArray();bindings.append(bindings[0]);model["bindings"]=bindings;
+    QVERIFY(!validator.catalogMetadata(QJsonDocument(model).toJson(QJsonDocument::Compact),&metadata));
+    // Exercise both entry and byte eviction with small independent valid models.
+    source.points=source.points.mid(0,1);
+    const auto small=FrameworkAppRuntimeModelBuilder{}.build(source);QVERIFY(small.valid());
+    for(int i=0;i<24;++i)QVERIFY(validator.catalogMetadata(small.modelJson+QByteArray(i,' '),&metadata));
+    for(int i=0;i<5;++i)QVERIFY(validator.catalogMetadata(small.modelJson+QByteArray(4*1024*1024+i,' '),&metadata));
+    const auto after=validator.catalogMetadataCacheMetrics();QVERIFY(after.entries<16);
+    QVERIFY(after.chargedBytes<=32*1024*1024);QVERIFY(after.evictions>loaded.evictions);
+    QVERIFY(!validator.catalogMetadata(QByteArrayLiteral("{}"),&metadata));
+    QVERIFY(!validator.catalogMetadata(QByteArray(64*1024*1024+1,' '),&metadata));
+#endif
+}
 
 void TestForwardRuntimeModelValidator::projectsMoreThan4096InputBindings()
 {

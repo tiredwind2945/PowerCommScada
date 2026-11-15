@@ -1,0 +1,30 @@
+{
+  "origin": "http://127.0.0.1:56245",
+  "root": "/tmp/pc-system-info-review-20261115-v5",
+  "serverPid": 3767505,
+  "mysqlPid": 3767197,
+  "httpChecks": 8,
+  "samples": 2,
+  "processes": 1,
+  "businessesVerified": [
+    "forward",
+    "auxiliary",
+    "central"
+  ],
+  "viewports": [
+    1920,
+    1366,
+    390
+  ],
+  "realBrowserZoom200Verified": false,
+  "cssZoom200Verified": true,
+  "existingDeploymentUpdated": false,
+  "schemaVersionAfterMigration": 58,
+  "globalRegistrationFailure": [
+    "tests/contracts/test_switch_state_semantics.py",
+    "tests/contracts/test_forwarding_source_page.py"
+  ],
+  "trialStopped": true,
+  "temporaryDatabaseRemoved": true,
+  "installedScadaForwardIdentityVerifiedReadOnly": true
+}

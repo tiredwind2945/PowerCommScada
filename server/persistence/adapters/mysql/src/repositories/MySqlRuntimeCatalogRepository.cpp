@@ -6,9 +6,11 @@
 #include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/project/EngineeringSourceOrder.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 
 #include <QDeadlineTimer>
+#include <QCryptographicHash>
 #include <QMap>
 #include <QJsonDocument>
 #include <QMutex>
@@ -48,6 +50,28 @@ struct SourceOrderCache { QMutex mutex; QString key; QStringList ids; QHash<QStr
 SourceOrderCache sourceOrderCache;
 struct DestinationCache { QMutex mutex; QString key; QSet<QString> points; };
 DestinationCache destinationCache;
+// Only a pure projection of exact setup bytes is cached. In particular, neither
+// the active revision, point-count gate nor authorization is cached here.
+struct HistorySettings { bool enabled=false, unsupported=false, central=false; };
+struct HistorySettingsCache {
+    QMutex mutex;
+    QHash<QByteArray,HistorySettings> entries;
+    QList<QByteArray> order;
+    std::optional<HistorySettings> find(const QByteArray &key) {
+        QMutexLocker lock(&mutex);
+        const auto found=entries.constFind(key);
+        if(found==entries.cend())return {};
+        order.removeAll(key);order.append(key);
+        return *found;
+    }
+    void insert(const QByteArray &key,HistorySettings value) {
+        QMutexLocker lock(&mutex);
+        if(entries.contains(key))return;
+        if(order.size()>=32)entries.remove(order.takeFirst());
+        entries.insert(key,value);order.append(key);
+    }
+};
+HistorySettingsCache historySettingsCache;
 QString rowKey(QStringView revision, QStringView channel)
 { return revision.toString() + QChar{0x1f} + channel.toString(); }
 }
@@ -287,7 +311,10 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSou
             return Result::success(std::move(result));
         }
     }
-    auto page=readSnapshot(projectId,project::RuntimeCatalogPurpose::Realtime,partitioned,{}, {}, {},partitioned?&selected:nullptr);
+    // Legacy artifacts still supply authoritative names/sources and calculated
+    // dependency closures. Restrict their projection to this page rather than
+    // materializing all logical points for every 100/400-row browser request.
+    auto page=readSnapshot(projectId,project::RuntimeCatalogPurpose::Realtime,partitioned,{}, {}, {},&selected);
     if(!page)return page;
     if(page.value().project.activeRevisionId!=baseline.activeRevisionId||page.value().project.rowVersion!=baseline.rowVersion)return Result::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));
     auto result=page.takeValue();
@@ -320,31 +347,44 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
     const bool history = purpose == project::RuntimeCatalogPurpose::History;
     if (!history && (result.project.status != project::ProjectStatus::Active || result.project.activeRevisionId.isEmpty()))
         return Result::success(std::move(result));
-    // Read once per active revision, not once per point: setup_json may contain
-    // MiBs of original point tables. History reads still retain old samples.
+    // Hash the current bytes without parsing the large original point tables in
+    // MySQL on every request. A cold projection is decoded once in this RR view.
     bool historyEnabled=false;
     bool historyUnsupported=false, centralHistory=false;
     if (!result.project.activeRevisionId.isEmpty()) {
         QSqlQuery setting(m_impl->db);
-        setting.prepare(QStringLiteral("SELECT JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.historyRecordingEnabled'), JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
+        setting.prepare(QStringLiteral("SELECT SHA2(setup_json,256),OCTET_LENGTH(setup_json) FROM project_engineering_setups WHERE revision_id=?"));
         setting.addBindValue(result.project.activeRevisionId);
         if (!setting.exec()) return Result::failure(sqlFailure(setting.lastError()));
         if (setting.next()) {
-            const auto scheme=setting.value(1).toString();
-            centralHistory=scheme==u"central";
-            if (scheme==u"forward") {
-                // This business is realtime only; it never offers history.
-                historyEnabled=false;
-                historyUnsupported=true;
-            } else {
-                historyEnabled=scheme==u"auxiliary"||scheme==u"central";
-                if (!setting.value(0).isNull()) {
-                    const auto value=setting.value(0).toString();
-                    if (value!=u"true" && value!=u"false")
-                        return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("HISTORY_SWITCH_INVALID")));
-                    historyEnabled=value==u"true";
+            const auto digest=setting.value(0).toByteArray();
+            const auto bytes=setting.value(1).toLongLong();
+            if(bytes<1 || bytes>project::MaximumEngineeringSetupBytes || digest.size()!=64)
+                return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
+            setting.finish();
+            auto settings=historySettingsCache.find(digest);
+            if(!settings) {
+                QSqlQuery content(m_impl->db);
+                content.prepare("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?");
+                content.addBindValue(result.project.activeRevisionId);
+                if(!content.exec())return Result::failure(sqlFailure(content.lastError()));
+                if(!content.next())return Result::failure(failure(DbErrorCode::Conflict,"RUNTIME_CATALOG_CHANGED"));
+                const auto json=content.value(0).toByteArray();
+                QJsonParseError error;const auto document=QJsonDocument::fromJson(json,&error);
+                if(json.size()!=bytes || QCryptographicHash::hash(json,QCryptographicHash::Sha256).toHex()!=digest
+                    || error.error!=QJsonParseError::NoError || !document.isObject())
+                    return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
+                const auto object=document.object();const auto scheme=object.value("scheme").toString();
+                HistorySettings value;value.central=scheme==u"central";value.unsupported=scheme==u"forward";
+                value.enabled=!value.unsupported&&(scheme==u"auxiliary"||value.central);
+                const auto flag=object.value("historyRecordingEnabled");
+                if(!value.unsupported && !flag.isUndefined()) {
+                    if(!flag.isBool())return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
+                    value.enabled=flag.toBool();
                 }
+                historySettingsCache.insert(digest,value);settings=value;
             }
+            historyEnabled=settings->enabled;historyUnsupported=settings->unsupported;centralHistory=settings->central;
         }
         if (historyEnabled) {
             // Match the capture gate: central counts only selected policies.
@@ -400,13 +440,13 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         "WHERE r.project_id=? AND r.revision_status='published'") + selection
         + (paged && !exactPointId.isEmpty() ? QStringLiteral(" AND p.point_id=?") : QString{})
         + (paged && !text.isEmpty() ? QStringLiteral(" AND (LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_id))>0 OR LOCATE(LOWER(CONVERT(? USING utf8mb4)),LOWER(p.point_name))>0)") : QString{})
-        + (paged && pointIds ? (pointIds->isEmpty()?QStringLiteral(" AND 1=0"):QStringLiteral(" AND p.point_id IN (")+QStringLiteral("?,").repeated(pointIds->size()).chopped(1)+QStringLiteral(")")) + QStringLiteral(" ORDER BY p.point_id LIMIT 500")
+        + (pointIds ? (pointIds->isEmpty()?QStringLiteral(" AND 1=0"):QStringLiteral(" AND p.point_id IN (")+QStringLiteral("?,").repeated(pointIds->size()).chopped(1)+QStringLiteral(")")) + QStringLiteral(" ORDER BY p.point_id LIMIT 500")
           : paged ? QStringLiteral(" AND p.point_id>? ORDER BY p.point_id LIMIT 500")
                                             : QStringLiteral(" ORDER BY r.revision_number,p.point_id LIMIT 262145")));
     bindProject(pointQuery);
     if (paged && !exactPointId.isEmpty()) pointQuery.addBindValue(exactPointId.toString());
     if (paged && !text.isEmpty()) { pointQuery.addBindValue(text.toString()); pointQuery.addBindValue(text.toString()); }
-    if(paged&&pointIds){for(const auto &id:*pointIds)pointQuery.addBindValue(id);}
+    if(pointIds){for(const auto &id:*pointIds)pointQuery.addBindValue(id);}
     else if (paged) pointQuery.addBindValue(after.isEmpty() ? QStringLiteral("") : after.toString());
     if (!pointQuery.exec()) return Result::failure(sqlFailure(pointQuery.lastError()));
     while (pointQuery.next()) {
@@ -476,6 +516,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         if (result.points.size()==500) result.nextAfterPointId=result.points.last().pointId;
         return Result::success(std::move(result));
     }
+    const QSet<QString> selectedPoints=pointIds?QSet<QString>(pointIds->cbegin(),pointIds->cend()):QSet<QString>{};
     // Preflight large blobs before requesting their contents from the driver.
     QSqlQuery artifactBudget(m_impl->db);
     artifactBudget.prepare(QStringLiteral("SELECT COUNT(*),COALESCE(SUM(OCTET_LENGTH(a.model_json)),0) "
@@ -512,6 +553,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         }
         for (const auto &metadata : model.points) {
             if (!budget()) return Result::failure(budgetError());
+            if(pointIds && !selectedPoints.contains(metadata.pointId))continue;
             // Runtime-only forwarding targets are implementation points, not
             // logical SCADA points. Truly unbound logical points already came
             // from logical_points above; disabled input intent remains here.
@@ -538,7 +580,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         if(!calculations.exec())return Result::failure(sqlFailure(calculations.lastError()));
         qsizetype bytes=0;while(calculations.next()){if(!budget()||(bytes+=calculations.value(1).toByteArray().size())>MaximumArtifactBytes)return Result::failure(budgetError());
             project::CalculationConfiguration config;const auto revision=calculations.value(0).toString();if(!project::decodeCalculationConfiguration(calculations.value(1).toByteArray(),&config)||config.projectId!=projectId||config.revisionId!=revision)return Result::failure(failure(DbErrorCode::InvalidData,QStringLiteral("RUNTIME_CALCULATION_CONFIG_INVALID")));
-            for(const auto &definition:config.definitions){auto &item=points[definition.pointId];item.point.pointId=definition.pointId;
+            for(const auto &definition:config.definitions){if(pointIds&&!selectedPoints.contains(definition.pointId))continue;auto &item=points[definition.pointId];item.point.pointId=definition.pointId;
                 const auto dependencies=rules::Calculations::dependencyClosure(config,definition.pointId);if(history){for(const auto &id:dependencies)if(!item.point.calculationDependencies.contains(id))item.point.calculationDependencies.append(id);}else item.point.calculationDependencies=dependencies;
                 if(currentRevision(revision)){item.current=true;item.point.calculated=true;item.point.sources.clear();item.point.historySources.insert("realtime");item.point.metadataRevisionId=revision;item.point.metadataUnavailable=false;if(item.point.name.isEmpty())item.point.name=definition.pointId;item.point.unit=definition.unit;item.point.stateSemantics.reset();item.point.valueKind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("single_point"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("int64"):QStringLiteral("analog");}
                 if(points.size()>MaximumDistinctPoints||!budget())return Result::failure(budgetError());

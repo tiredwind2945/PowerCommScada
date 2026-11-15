@@ -31,15 +31,17 @@ signals:
 private:
     struct State;
     struct Loaded;
-    Loaded load() const;
+    Loaded load();
     bool install(Loaded, quint64 ticket);
     void reload();
     RepositoryFactory m_factory;
+    std::unique_ptr<identity::IForwardNodeTrustRepository> m_workerRepository;
     QList<AppConfig::ForwardIngressSettings::Registration> m_registrations;
     std::shared_ptr<State> m_state;
     QThreadPool m_pool;
     QTimer m_timer;
     quint64 m_inFlightTicket = 0;
+    bool m_workerStarted = false;
 };
 
 std::shared_ptr<ForwardNodeTrustRuntime> createMySqlForwardNodeTrustRuntime(

@@ -10,7 +10,7 @@ export const permissionNames = {
   'alarm.read': '查询告警', 'alarm.export': '导出告警', 'alarm.ack': '确认告警', 'alarm.shelve': '告警搁置与检修抑制', 'event.read': '查询事件', 'event.export': '导出事件', 'history.read': '查询历史', 'history.export': '导出历史',
   'control.read': '查询控制目标与命令', 'control.edit': '编辑设备控制目标与场景', 'control.request': '申请设备与场景控制', 'control.approve': '审批控制', 'control.cancel': '取消控制', 'backup.full.export': '导出完整备份', 'backup.full.restore': '恢复完整备份',
   'secret.use': '使用机密引用', 'secret.import': '导入机密', 'secret.export': '导出机密', 'diagnostics.read': '读取诊断', 'logs.read': '读取日志', 'protocol.trace': '跟踪报文', 'network.test': '网络测试',
-  'channel.restart': '重启通道', 'protocol.interrogate': '总召唤', 'protocol.timeSync': '时间同步', 'simulation.manage': '管理仿真', 'deployment.manage': '管理部署', 'database.configure': '配置数据库'
+  'channel.restart': '重启通道', 'protocol.interrogate': '总召唤', 'protocol.timeSync': '时间同步', 'simulation.manage': '管理仿真', 'system.info.read': '查看系统信息', 'deployment.manage': '管理部署', 'database.configure': '配置数据库'
 };
 
 export const permissionLabel = key => permissionNames[key] || key;
@@ -23,7 +23,7 @@ function permissionGroup(key) {
   if (prefix === 'workspace') return 'workspace';
   if (['iam', 'identity', 'audit'].includes(prefix)) return 'identity';
   if (['control', 'secret'].includes(prefix)) return 'sensitive';
-  if (['diagnostics', 'logs', 'protocol', 'network', 'simulation', 'deployment', 'database', 'backup'].includes(prefix) || key === 'channel.restart') return 'maintenance';
+  if (['system', 'diagnostics', 'logs', 'protocol', 'network', 'simulation', 'deployment', 'database', 'backup'].includes(prefix) || key === 'channel.restart') return 'maintenance';
   if (['project', 'channel', 'forwarding', 'rule'].includes(prefix) || key.endsWith('.edit')) return 'engineering';
   return 'runtime';
 }

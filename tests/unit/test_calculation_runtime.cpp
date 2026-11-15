@@ -21,6 +21,22 @@ std::shared_ptr<realtime::PointPartitionSnapshot> snapshot(QString node,QString 
 class CalculationRuntimeTest:public QObject {
     Q_OBJECT
 private slots:
+    void pollingStateIsReleasedOnItsWorkerBeforeRestart() {
+        using Result=persistence::DbResult<QVector<rules::CalculationConfiguration>>;
+        std::atomic_int loads{0},created{0},released{0};std::atomic_bool wrongThread{false};
+        QThread *owner=nullptr;bool connected=false;
+        app::CalculationRuntime::Loader loader{
+            [&]{if(!connected){connected=true;owner=QThread::currentThread();++created;}
+                if(owner!=QThread::currentThread())wrongThread=true;++loads;return Result::success({});},
+            [&]{if(connected){if(owner!=QThread::currentThread())wrongThread=true;connected=false;++released;}}
+        };
+        app::CalculationRuntime runtime([](QStringView,QStringView){return realtime::PointPartitionView{};},
+            [](QStringView,QStringView){return true;},std::move(loader));
+        runtime.start();QTRY_VERIFY(runtime.healthy());QTRY_VERIFY(loads.load()>=2);
+        QCOMPARE(created.load(),1);runtime.stop();QCOMPARE(released.load(),1);QVERIFY(!wrongThread.load());
+        runtime.start();QTRY_VERIFY(runtime.healthy());QCOMPARE(created.load(),2);
+        runtime.stop();QCOMPARE(released.load(),2);QVERIFY(!wrongThread.load());
+    }
     void unrelatedInputsDoNotConsumeBudgetOrDropRelatedIntermediateValues() {
         auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
         auto configuration=config();for(auto &d:configuration.definitions){d.maxSkewMillis=10000;for(auto &input:d.inputs)input.maxAgeMillis=10000;}

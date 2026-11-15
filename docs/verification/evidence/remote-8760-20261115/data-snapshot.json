@@ -1,0 +1,57 @@
+{
+  "capturedAtUtc": "2026-11-15T07:33:27.503328Z",
+  "businessStore": {
+    "business": "forward",
+    "instanceId": "instance-4ba6330e08803e79aa16c09e613f3fd6",
+    "operations": [
+      {
+        "actorId": "builtin-admin",
+        "authzVersion": "2",
+        "business": "forward",
+        "expectedVersion": "0",
+        "grantId": "iam-builtin-administrator",
+        "operationId": "9b5d2725-feeb-4662-8dcb-2bcc8d5374c2",
+        "requestId": "9fde4587-5d65-4b1c-b8a2-32fb4f49f19a",
+        "resultVersion": "1",
+        "sessionId": "71551c20-1fa9-455a-a6ba-bdbac58e0dc0",
+        "timeUtc": "2026-11-15T07:29:31.747Z"
+      }
+    ],
+    "schemaVersion": 1,
+    "version": "1"
+  },
+  "rowCounts": {
+    "projects": 1,
+    "project_revisions": 2,
+    "project_channels": 2,
+    "logical_points": 20000,
+    "project_publication_tasks": 1,
+    "history_samples": 0
+  },
+  "projectActiveRevisions": [
+    "default-project\tdraft-8e5bfb76-f858-4837-9424-df6339819ea0"
+  ],
+  "journalRows": [
+    "diagnostics\taudit.journal\t5",
+    "integration.forward\tforward.connection.journal\t3",
+    "integration.forward\tforward.connection.observed\t5",
+    "integration.forward.network\tnetwork.channel.observed\t1",
+    "integration.forward.network\tnetwork.channel.window\t1",
+    "integration.forward.network\tnetwork.journal\t3",
+    "performance\tperformance.http.slow\t21",
+    "performance\tperformance.http.window\t3",
+    "performance\tperformance.journal\t1"
+  ],
+  "serviceEnabled": {
+    "docker": "enabled",
+    "powercommscada-lan-proxy": "enabled"
+  },
+  "oldActiveServiceDirectoryExists": false,
+  "retainedOldBackupDirectories": [
+    "/home/epacs/Downloads/powercommscada",
+    "/home/epacs/Downloads/powercommscada-next.bak-20261106",
+    "/home/epacs/Downloads/powercommscada-next.bak2-20261106",
+    "/home/epacs/Downloads/powercommscada-ops",
+    "/home/epacs/Downloads/powercommscada-release-20261106"
+  ]
+}

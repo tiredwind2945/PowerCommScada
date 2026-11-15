@@ -1,0 +1,7 @@
+{
+  "matched": true,
+  "installedSha256": "3f0337a177fb15b1cc6dead2e55dcb218a61d5dacdce2f742cdd297f6d4abb2b",
+  "standardCmakeInstallSha256": "3f0337a177fb15b1cc6dead2e55dcb218a61d5dacdce2f742cdd297f6d4abb2b",
+  "packageId": "0.1.0-7a2a08eb3213-20261115T043527Z",
+  "cmakeInstallRpathRewriteAccountedFor": true
+}

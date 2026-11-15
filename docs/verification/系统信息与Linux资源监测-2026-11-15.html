@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>系统信息与 Linux 资源监测 · 2026-11-15</title><style>body{max-width:1100px;margin:32px auto;padding:0 20px;font:15px/1.8 system-ui,sans-serif;color:#253549}h1{font-size:24px}h2{font-size:18px;margin-top:28px}a{color:#285fc5}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d7e2f2;padding:8px 12px;text-align:left}img{width:100%;border:1px solid #d7e2f2;border-radius:6px}code{background:#f1f5fa;padding:2px 4px}aside{background:#fffbf2;border:1px solid #e9d09a;border-radius:6px;padding:12px}</style>
+<h1>系统维护新增系统信息 · 2026-11-15</h1>
+<p>三业务系统维护导航新增“系统信息”，位于日志与事件之前。共享资源概况、硬件与系统、磁盘与网络三个页签，沿用蓝灰配色、34px 控件和外壳边距；不重复页面大标题。入口可在未发布工程时使用，原有编辑离页保护保持。</p>
+<p>新增会话只读接口 <code>/api/v1/system/info</code>、<code>/api/v1/system/metrics?window=5m|15m</code> 和 <code>system.info.read</code>。同一条有效工程完整范围绑定必须同时具有读取动作与维护入口。迁移58为完整内置管理员补齐动作和委派权限并刷新授权版本，普通角色及恢复后的受限管理员不扩权。</p>
+<h2>采集与状态</h2>
+<p>Linux 每5秒共享采样，180点有界内存趋势。普通资源与文件系统容量使用独立探测进程槽，各2秒/512KiB上限；未回收的超时进程占据原槽，不堆积新任务。文件系统失败不阻止CPU/内存更新，停止与重启隔离采集代次。页面隐藏/离开停止请求，撤权或会话失效清除资料；过期15秒明确标记。</p>
+<p>CPU由原始uint64计数差计算，与系统负载分开；内存为总量减可用内存；设备重置、PID复用、首次采样及缺口不补零。容量和累计计数用字符串传输。磁盘数据/日志用途合并，数据分区优先，伪文件系统与无关容器叠加挂载过滤，长路径悬停查看。进程仅列经过同机可执行文件和部署数据目录核验的Scada/Forward；不将远端或其他部署进程计入。</p>
+<h2>验证</h2>
+<table><tr><th>范围</th><th>结果</th></tr>
+<tr><td>前端</td><td>208个Web测试文件通过；系统信息11项直接执行通过，包含轮询单例、隐藏取消、迟到丢弃、撤权/过期清除、代次错配与时间窗口。</td></tr>
+<tr><td>原生专项</td><td>系统信息8个场景（QtTest含初始化/清理共10项），覆盖精确计数、重置/设备变化/缺口、180点与5分钟范围、同绑定权限、HTTP容量、实际Linux读取、慢容量隔离、采集失败与重启。</td></tr>
+<tr><td>兼容与契约</td><td>授权、身份管理、认证HTTP以及Web宿主、资源闭包、IAM审计契约通过。认证HTTP的受限沙箱监听/文件锁尝试未计通过，在正常本机环境重跑通过。</td></tr>
+<tr><td>真实MySQL</td><td>独立临时MySQL完成v57→v58，内置管理员补权、普通角色不扩权、当前SQL撤权403与会话撤销401通过。</td></tr>
+<tr><td>真实产品HTTP</td><td>独立临时Linux服务验证匿名401、登录/上下文、两次采样、info/metrics、no-store、非法参数400以及多次请求不重复采样，共8项检查。</td></tr>
+<tr><td>Linux对照</td><td>MemTotal为32697364480字节，与系统一致；MemAvailable同窗口差143360字节；数据文件系统总量1004298338304字节，与statvfs一致。实际5秒窗口网卡速率与原始累计计数差一致。另外只读读取现有部署的PID、启动计数与/proc，Scada/Forward均与原运行元数据精确匹配，未重启或写入该实例。</td></tr>
+<tr><td>浏览器</td><td>三个业务均验证1920/1366/390px，概况四列/窄屏单列，刷新和页签34px，无整页横向溢出；1366px磁盘表完整展示，390px表格局部滚动。方向键/Home/End查看趋势、5/15分钟切换、暂停保持、过期与手动恢复通过；真实离页后观察系统接口请求为0。</td></tr>
+<tr><td>构建</td><td>正式Web构建602模块、40资源核验；服务及新增原生/MySQL测试目标编译通过。无新正式产品包发布。</td></tr></table>
+<aside><strong>验收边界：</strong>内嵌浏览器Ctrl+加号未改变真实缩放，Chrome不可用；已完成CSS200%回归，但不计真实浏览器200%通过。Windows、物理传感器缺失/权限受限的逐设备实机矩阵、真实容器/虚拟机仍未做实机专项，固定数据与状态保护由相应代码/单元场景覆盖。全仓测试登记检查因并行新增的test_switch_state_semantics.py、test_forwarding_source_page.py未登记失败，未计通过；相关三项交付契约通过。工作区同期另有计算与内存巡检修改，本报告不评价这些改动，也不将本次构建称为独立产品基线。</aside>
+<h2>交付范围</h2><p>源码、接口文档、专项测试、可复跑的独立验收脚本和截图已保存。临时实例仅用于测试，完成后停止并清理临时数据库。本轮未更新或重建用户现有部署，未改业务配置、未发布工程。</p>
+<p><a href="../../contracts/http/v1/system-info.md">接口契约</a> · <a href="evidence/system-info-20261115/summary.json">验收摘要</a> · <a href="evidence/system-info-20261115/linux-comparison.json">Linux对照</a> · <a href="evidence/system-info-20261115/installed-process-identity.json">现有部署进程只读核验</a> · <a href="evidence/system-info-20261115/browser-checks.json">浏览器记录</a> · <a href="evidence/system-info-20261115/mysql-tests.log">MySQL专项</a></p>
+<h2>页面</h2><p>集控1920px：同一页面和真实主机采样。</p><img src="evidence/system-info-20261115/central-1920.jpg" alt="系统信息资源概况：CPU、内存、磁盘、网络、趋势和服务进程">
+<p>硬件与系统1366px。</p><img src="evidence/system-info-20261115/central-1366.jpg" alt="硬件与操作系统资料">
+<p><a href="evidence/system-info-20261115/forward-390.jpg">采集转发390px</a> · <a href="evidence/system-info-20261115/auxiliary-390.jpg">辅控390px</a> · <a href="evidence/system-info-20261115/central-390.jpg">集控390px</a> · <a href="evidence/system-info-20261115/central-css200.jpg">CSS200%（非真实浏览器缩放）</a></p>
+</html>

@@ -519,6 +519,13 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if(!historySelectionStatement)return DbResult<QVector<MigrationDefinition>>::failure(historySelectionStatement.error());
     migrations.push_back(MigrationDefinition{57,QStringLiteral("0057-history-selection-operation"),MigrationPhase::Expand,
         {historySelectionStatement.value()},QStringLiteral("为历史选点操作回执增加独立操作类型，不修改已有历史或发布状态"),true});
+    QStringList systemInfoStatements;
+    for (const auto &file : {"0058_01_system_info_permission.sql", "0058_02_system_info_delegation.sql", "0058_03_system_info_version.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());systemInfoStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{58,QStringLiteral("0058-system-info-permission"),MigrationPhase::Expand,
+        systemInfoStatements,QStringLiteral("为现有完整内置管理员授予系统信息只读及委派权限，并刷新授权版本；普通角色和已恢复的受限管理员不扩权"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

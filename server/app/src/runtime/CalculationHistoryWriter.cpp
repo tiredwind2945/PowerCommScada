@@ -161,6 +161,7 @@ persistence::DbResult<CalculationHistoryWriter::WritePlan> CalculationHistoryWri
 
 CalculationHistoryWriter::DurableCycle CalculationHistoryWriter::durableCycle(const QVector<QJsonObject> &values,bool seal){
     DurableCycle cycle{unavailable()};
+    const auto discardFailed=qScopeGuard([&]{if(!cycle.result)m_producer.reset();});
     const bool reportTiming=calculationHistoryTiming().isDebugEnabled();QElapsedTimer clock;clock.start();QJsonObject stages;
     const auto measured=[&](const char *stage,auto operation){
         const auto start=clock.nsecsElapsed();auto result=operation();
@@ -179,10 +180,11 @@ CalculationHistoryWriter::DurableCycle CalculationHistoryWriter::durableCycle(co
     QString password;struct Wipe{QString&p;~Wipe(){p.fill(QChar{});}}wipe{password};
     if(!m_settings.mysql.allowEmptyPassword){auto secret=m_secrets->resolve(m_settings.mysql.passwordSecretRef);if(!secret.succeeded())return cycle;password=QString::fromUtf8(secret.value->bytes());}
     persistence::mysql::MySqlProbeConfig config;config.host=m_settings.mysql.host;config.port=m_settings.mysql.port;config.databaseName=m_settings.mysql.databaseName;config.username=m_settings.mysql.username;config.connectOptions=m_settings.mysql.connectOptions;
-    // All connections are owned and destroyed in this serial worker invocation.
-    // Batching amortizes them; none is borrowed across threads or callbacks.
-    auto connected=measured("connectMicros",[&]{return Producer::connect(config,password);});if(!connected){cycle.result=WriteResult::failure(connected.error());return cycle;}
-    auto &repository=*connected.value();auto begun=measured("beginMicros",[&]{return repository.producerBegin(m_runId);});
+    // The fixed serial worker owns this connection through the final seal.
+    // Watermarks still advance every cycle; SQL failure discards the session.
+    if(!m_producer){auto connected=measured("connectMicros",[&]{return Producer::connect(config,password);});
+        if(!connected){cycle.result=WriteResult::failure(connected.error());return cycle;}m_producer=connected.takeValue();}
+    auto &repository=*m_producer;auto begun=measured("beginMicros",[&]{return repository.producerBegin(m_runId);});
     if(!begun){cycle.result=WriteResult::failure(begun.error());return cycle;}
     const auto state=begun.value()["payload"].toObject();cycle.statusKnown=true;
     cycle.pending=state["pendingCount"].toString().toULongLong();cycle.pendingBytes=state["pendingBytes"].toString().toULongLong();
@@ -289,9 +291,10 @@ void CalculationHistoryWriter::resume(){
     m_retry.start();scheduleDispatch();
 }
 void CalculationHistoryWriter::stop(){
-    m_retry.stop();{QMutexLocker lock(&m_mutex);if(m_stopping)return;m_stopping=true;}m_pool.waitForDone();
+    m_retry.stop();{QMutexLocker lock(&m_mutex);if(m_stopping)return;m_stopping=true;}
     if(!m_writer){
         m_pool.start(QRunnable::create([this]{
+            const auto release=qScopeGuard([this]{m_producer.reset();});
             // The fixed existing RAM + durable capacities bound stop work.
             constexpr qsizetype attempts=MaximumRecords+qsizetype(history::RetentionTaskBudget::ProducerPendingRecords)+2;
             for(qsizetype i=0;i<attempts;++i){
@@ -302,8 +305,9 @@ void CalculationHistoryWriter::stop(){
                 if(!cycle.accepted&&!cycle.retired&&!cycle.removed)break;
             }
             const auto final=durableCycle({},true);finishCycle(final);
-        }));m_pool.waitForDone();
+        }));
     }
+    m_pool.waitForDone();
     QMutexLocker lock(&m_mutex);
     if(!m_queue.isEmpty()||(!m_writer&&(!m_durableStatusKnown||m_durablePending||m_writePlan))){m_failed=true;m_lastFailureCode="CALCULATED_HISTORY_STOPPED_WITH_PENDING";}
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/BusinessRuntimeProfile.h"
 #include "powercommscada/app/HealthService.h"
 #include "powercommscada/app/ModuleRegistry.h"
 
@@ -31,6 +32,8 @@ class ForwardNodeTrustRuntime;
 class EquipmentScopeHttpApi;
 class AuthenticationHttpApi;
 class BusinessSelectionHttpApi;
+class SystemInfoService;
+class SystemInfoHttpApi;
 class IdentityAdministrationHttpApi;
 class AuditArchiveHttpApi;
 class ProjectHttpApi;
@@ -104,6 +107,11 @@ public:
     quint16 listeningPort() const;
     quint16 forwardListeningPort() const;
 
+signals:
+    // Emitted only after a trusted, durable first business selection. The host
+    // rebuilds this composition after the selection response has been delivered.
+    void businessRuntimeRestartRequested();
+
 private:
     void stopNetworkJournal();
     bool registerModules(QString *error);
@@ -112,6 +120,8 @@ private:
     void stopHistoryBatches();
 
     AppConfig m_config;
+    BusinessRuntimeProfile m_businessProfile;
+    bool m_businessRestartRequested = false;
     HealthService m_health;
     ModuleRegistry m_modules;
     std::unique_ptr<transport::IHttpTransport> m_transport;
@@ -127,6 +137,8 @@ private:
     std::unique_ptr<project::BoundedDraftArtifactWorker> m_draftArtifacts;
     std::shared_ptr<std::mutex> m_businessCommitGate = std::make_shared<std::mutex>();
     std::unique_ptr<BusinessSelectionHttpApi> m_businessSelectionHttpApi;
+    std::unique_ptr<SystemInfoService> m_systemInfoService;
+    std::unique_ptr<SystemInfoHttpApi> m_systemInfoHttpApi;
     std::unique_ptr<AuthenticationHttpApi> m_authenticationHttpApi;
     std::unique_ptr<IdentityAdministrationHttpApi> m_identityAdministrationHttpApi;
     std::unique_ptr<AuditArchiveHttpApi> m_auditArchiveHttpApi;

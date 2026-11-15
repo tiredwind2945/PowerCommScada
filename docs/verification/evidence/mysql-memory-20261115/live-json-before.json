@@ -1,0 +1,12 @@
+{
+  "phase": "before",
+  "readOnly": true,
+  "tlsClients": 4,
+  "connections": 12,
+  "jsonScans": 48,
+  "beforeMib": 5315.812,
+  "peakMib": 5316.762,
+  "afterMib": 5316.371,
+  "workSeconds": 5.623,
+  "mysqlPid": 3516342
+}

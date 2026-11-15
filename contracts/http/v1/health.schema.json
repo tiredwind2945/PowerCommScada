@@ -7,6 +7,10 @@
   "additionalProperties": false,
   "required": ["status", "service", "version", "startedAt", "uptimeSeconds", "checks"],
   "properties": {
+    "business": {
+      "description": "组合根实际装配的服务端业务；unconfigured 表示仅公共维护服务就绪，尚未启用 Forward 数据入口。旧版本可缺省。",
+      "enum": ["unconfigured", "forward", "auxiliary", "central"]
+    },
     "status": {
       "description": "整体状态取已注册检查项的最高严重等级：failed > degraded > ok。",
       "enum": ["ok", "degraded", "failed"]

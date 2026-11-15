@@ -1,3 +1,4 @@
+export const supportsReports = business => business === 'auxiliary' || business === 'central';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 export const reportKinds={hourly:'定时报数',statistics:'遥测日/月统计',alarms:'告警明细',soe:'SOE明细'};
 export const reportStates={queued:'等待生成',running:'正在生成',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',deleted:'已删除'};

@@ -1,0 +1,33 @@
+{
+  "root": "/home/epacs/powercommscada-clean-review-20261115",
+  "oldRoot": "/home/epacs/powercommscada-blank-review-20261115",
+  "packageId": "0.1.0-7a2a08eb3213-20261115T065832Z",
+  "packageSha256": "87e3758dec67e7275761444c3c85f6898b318a8e54b7aa4ace7de6117c8c3926",
+  "scenario": "unconfigured",
+  "releaseEligible": false,
+  "freshIdentityAndNodeKeys": true,
+  "noOldBusinessDataCopied": true,
+  "durableAuditPrepared": true,
+  "oldServiceUnchanged": false,
+  "oldDirectoryDeleted": true,
+  "databaseServerIdentityVerified": true,
+  "oldDatabaseRecreated": true,
+  "schemaVersion": 58,
+  "migrationCount": 58,
+  "noOldBusinessBackup": true,
+  "health": "ok",
+  "healthChecks": 7,
+  "processes": {
+    "Forward": {
+      "processRunning": true,
+      "processReady": true,
+      "businessState": "pending-first-activation"
+    },
+    "Scada": {
+      "processRunning": true,
+      "processReady": true,
+      "businessState": "not-assessed"
+    }
+  },
+  "emptyNodeReadinessFixed": true
+}

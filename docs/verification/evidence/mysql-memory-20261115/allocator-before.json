@@ -1,0 +1,49 @@
+{
+  "arena_count": 65,
+  "arena_system_mib": 4858.938,
+  "top_free_mib": 284.487,
+  "bin_free_mib": 4261.98,
+  "incomplete_bins": 0,
+  "largest_arenas_mib": [
+    {
+      "system": 222.668,
+      "free_top": 20.296,
+      "free_bins": 171.123
+    },
+    {
+      "system": 213.875,
+      "free_top": 19.66,
+      "free_bins": 19.052
+    },
+    {
+      "system": 212.27,
+      "free_top": 19.665,
+      "free_bins": 190.923
+    },
+    {
+      "system": 212.219,
+      "free_top": 19.664,
+      "free_bins": 191.055
+    },
+    {
+      "system": 211.949,
+      "free_top": 19.665,
+      "free_bins": 190.85
+    },
+    {
+      "system": 211.527,
+      "free_top": 19.667,
+      "free_bins": 190.908
+    },
+    {
+      "system": 211.5,
+      "free_top": 19.656,
+      "free_bins": 191.193
+    },
+    {
+      "system": 197.441,
+      "free_top": 0.636,
+      "free_bins": 191.07
+    }
+  ]
+}

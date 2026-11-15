@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MySQL 内存保留与后台连接复用修复 · 2026-11-15</title>
+<style>body{max-width:1080px;margin:32px auto;padding:0 20px;color:#233249;background:#f5f7fa;font:15px/1.7 system-ui}h1{font-size:24px}h2{font-size:19px;margin-top:28px}table{border-collapse:collapse;width:100%;background:white}td,th{padding:9px;border:1px solid #dce3eb;text-align:left}code{word-break:break-all}a{color:#255b99}.note{background:#fff4d9;padding:12px}li{margin:8px 0}</style>
+<h1>MySQL 内存保留与后台连接复用修复</h1><p>2026-11-15，Asia/Shanghai。本机专用 MySQL 13316，UUID <code>60791335-dd21-11f1-938d-48ea624ba0e3</code>。用户要求查清与项目代码的关联并修复内存问题。</p>
+<h2>实测结果</h2><table><tr><th>项目</th><th>修复前</th><th>最终方案</th></tr>
+<tr><td>MySQL 常驻内存</td><td>5314.5 MiB</td><td>实际 JSON 读取后 584.7 MiB；后续观察 601.9—774.2 MiB</td></tr>
+<tr><td>4 个 TLS 客户端，48 次实际工程 JSON 解析</td><td>5.623 秒</td><td>4.967 秒</td></tr>
+<tr><td>实际读取峰值及回落</td><td>读取后仍 5316.4 MiB</td><td>峰值 1526.7 MiB，负载结束 3 秒后 584.7 MiB</td></tr>
+<tr><td>应用新建连接</td><td>约 8 次/秒</td><td>独立修复包前 90 秒未增长；完整 120 秒包含 2 次额外读取，平均 0.017 次/秒</td></tr>
+<tr><td>实时、事件、计算历史采样表</td><td>全部 0 行</td><td>全部 0 行</td></tr></table>
+<p>连续观察期间另一个系统信息页面更新将实例切换到 <code>0.1.0-7a2a08eb3213-20261115T044621Z</code>；数据库 PID 保持不变，最终观察共 180 秒。新版的请求验证负载和启动连接不作为后台空轮询建连速率。当前 MySQL 已实际加载 jemalloc。</p>
+<h2>与代码的关联和根因证据</h2><ul>
+<li>派生输出每 500ms 新建 3 个数据库连接；计算配置每秒建连；节点信任定时建连。采集转发没有计算配置时也执行。</li>
+<li>计算历史维护器每秒推进安全水位，即使没有历史样本也新建连接。水位是后续精确清理的必要证明，修复保留其周期和事务。</li>
+<li>数据缓存仅 128MiB，Performance Schema 自身约 232MiB，可统计当前分配约 512MiB；因此 5GiB 不能解释为历史数据缓存。</li>
+<li>按本机 glibc 2.39/x86_64 的分配器元数据只读检查：65 个非主 arena 已保留约 4859MiB，其中约 4546MiB 在 top/free bins 中空闲。未暂停、注入或修改进程，也未导出业务记录。大工程 JSON 的临时分配与默认分配器的内存保留是主要内存来源；重复建连另有明确、可复现的代码开销，不能仅用缓存参数解释。</li></ul>
+<p>机制参考：<a href="https://bugs.mysql.com/bug.php?id=94647">MySQL 对 glibc 空闲堆保留的说明</a>、<a href="https://jemalloc.net/jemalloc.3.html">jemalloc 官方 decay 与后台回收文档</a>。外部说明仅解释机制，不替代本机元数据和实测。</p>
+<h2>修复内容</h2><ol>
+<li>计算配置、派生输出、节点信任和计算历史维护分别在各自固定工作线程复用连接；SQL 失败丢弃连接，下一轮重建。配置、授权和安全水位每轮仍实际读取/推进，不缓存授权结果。</li>
+<li>无派生输出时不创建多余 IAM 连接；停止时在原工作线程排队清理连接，再等待线程退出；计算历史维护先排空和封口再释放连接。旧代次的迟到回调不能清除新代次的加载状态。</li>
+<li>本机专用 MySQL 使用 Ubuntu <code>libjemalloc2 5.3.0-2build1</code>，配置 <code>background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000,narenas:8</code>。仅作用于该数据库服务，InnoDB 缓存和 Performance Schema 保留，TLS 和持久化等级保持。</li></ol>
+<p>模板位于 <a href="../../packaging/product/templates/powercomm-mysql-jemalloc.conf.example">powercomm-mysql-jemalloc.conf.example</a>。该 Linux amd64 模板是可选部署配置，不由安装器自动修改共享数据库；其他架构须核对实际库路径。</p>
+<h2>验证</h2><ul>
+<li>5 个相关原生单元测试程序通过，包括工作线程释放、停止/重启、节点撤权、计算和计算历史。</li>
+<li>真实隔离 MySQL 计算/发布/连接回归：10 passed，0 failed，0 skipped。12 轮两个读取器仅新增 2 个连接；强制断连后拒绝旧结果并重连。空闲历史维护器多轮只建 1 个连接，断连恢复后正常封口并释放。</li>
+<li>真实节点 SQL 撤权/活跃 TLS 会话回归：3 passed，0 failed，0 skipped。并非仅 mock 验证。</li>
+<li>合成万点 JSON、4 TLS 并发、96 次扫描：默认 glibc 621MiB，受限 glibc 419MiB，jemalloc 406MiB；包含 3 秒回收等待的总耗时分别 4.88、5.23、4.98 秒。</li>
+<li>实际工程只读验证：48 次解析均完成，单条 SQL 带 5 秒执行上限。工程、点表、配置和业务状态未由验证写入。</li>
+<li>16 项包契约、9 项构建工具检查通过。最终独立源码快照串行构建，软件包校验通过；部署二进制与标准 CMake 安装后的 SHA256 一致，已考虑安装阶段 RPATH 改写。</li></ul>
+<h2>部署与数据保持</h2><p>本轮开发包 <code>0.1.0-7a2a08eb3213-20261115T043527Z</code>，<code>releaseEligible=false</code>；归档 SHA256 <code>c59177c72e52443399a4208ff903f56d4d87fa99f99a71af83360e2b6bcc0de5</code>。本轮受控更新后，以下 16 张表计数及 CHECKSUM、所有配置文件 SHA256、数据库 UUID 和三张历史采样表行数全部保持，没有重建库、迁移旧工程或发布工程。</p>
+<table><tr><th>表</th><th>更新前</th><th>本轮更新后</th></tr><tr><td>projects</td><td>1</td><td>1</td></tr><tr><td>project_revisions</td><td>2</td><td>2</td></tr><tr><td>logical_points</td><td>30000</td><td>30000</td></tr><tr><td>project_channels</td><td>3</td><td>3</td></tr><tr><td>project_engineering_setups</td><td>2</td><td>2</td></tr><tr><td>project_forwarding_configs</td><td>0</td><td>0</td></tr><tr><td>project_calculation_configs</td><td>0</td><td>0</td></tr><tr><td>project_node_runtime_artifacts</td><td>2</td><td>2</td></tr><tr><td>project_scope_graphs</td><td>2</td><td>2</td></tr><tr><td>project_scope_security_points</td><td>20000</td><td>20000</td></tr><tr><td>project_scope_plans</td><td>2</td><td>2</td></tr><tr><td>iam_users</td><td>1</td><td>1</td></tr><tr><td>iam_roles</td><td>1</td><td>1</td></tr><tr><td>iam_role_permissions</td><td>74</td><td>74</td></tr><tr><td>iam_subject_role_scope_bindings</td><td>1</td><td>1</td></tr><tr><td>iam_project_users</td><td>1</td><td>1</td></tr></table>
+<p>之后的系统信息更新有自己的 schema58/IAM 变更，其软件版本和权限变化单独归属该更新，不冒充本轮的数据保持或内存验收。已核对其二进制保留 WorkerPollLoader 清理符号、派生读取 WorkerRepositories，以及 CalculationHistoryWriter 的 m_producer 成员；数据库回收参数和 jemalloc 加载保持。整包哈希不同，不声称它与本轮独立构建完全相同。</p>
+<h2>失败过程与边界</h2><ul>
+<li>首轮切换脚本误取 processes 而非 components，触发自动回退；已修正并核对实际就绪字段。构建曾重复启动导致 Ninja 日志恢复，最终已串行重建、重新打包并比对标准安装二进制。首轮未计通过。</li>
+<li>glibc 限制 arena 的候选方案在实际工程读取后仍积留约 1.5—1.6GiB，耗时 15.23 秒；因此未将其作为最终修复，改用经过实际负载验证的 jemalloc。</li>
+<li>系统默认 mysql.service 原已 failed。apt 安装标准库时因既有 mysql-server 待配置任务返回100；libjemalloc2 已完成安装且 dpkg 文件校验通过，没有继续做全局 dpkg 修复。</li>
+<li>原有 alarm-anchor-ingress failed=1 和 data-pipeline 汇总降级仍存在，本轮没有解决，不把重启计数变化当作根因修复。本轮不声明整机正式上线全绿。</li>
+<li>短时负载和持续观察不构成 72 小时长稳、全部工程规模或 Windows 验收。</li></ul>
+<h2>主要代码</h2><ul><li><a href="../../server/app/src/composition/CalculationComposition.cpp">server/app/src/composition/CalculationComposition.cpp</a> · SHA256 <code>062128228fc121e130cf1b8712b665925e28ea918796d15d7c26acda23a30263</code></li><li><a href="../../server/app/src/runtime/DerivedOutputCoordinator.cpp">server/app/src/runtime/DerivedOutputCoordinator.cpp</a> · SHA256 <code>3c9961526f1d5d41bd6338b406bfc2477cec5f68307553f08355c2ed2d5977ec</code></li><li><a href="../../server/app/src/runtime/ForwardNodeTrustRuntime.cpp">server/app/src/runtime/ForwardNodeTrustRuntime.cpp</a> · SHA256 <code>1fa76bab2ba2347e03c732a665c456184a9d3d55aa1c768a2cbad78457bc325a</code></li><li><a href="../../server/app/src/runtime/CalculationHistoryWriter.cpp">server/app/src/runtime/CalculationHistoryWriter.cpp</a> · SHA256 <code>f3f2ee802815ee5b4bc0c31a1d57220633fb7789b57692e1507901082b8ce240</code></li><li><a href="../../server/app/include/powercommscada/app/WorkerPollLoader.h">server/app/include/powercommscada/app/WorkerPollLoader.h</a> · SHA256 <code>fef9ff4a7cefcf3b195c82b06a7bdf82c90d832d1907be2f444f5bcb01312423</code></li></ul>
+<h2>证据</h2><p><a href="evidence/mysql-memory-20261115/summary.json">结果摘要</a> · <a href="evidence/mysql-memory-20261115/allocator-before.json">修复前空闲堆</a> · <a href="evidence/mysql-memory-20261115/allocator-jemalloc-comparison.json">隔离分配器对比</a> · <a href="evidence/mysql-memory-20261115/steady-observation.json">最终持续观察</a> · <a href="evidence/mysql-memory-20261115/observation-before-external-update.json">独立修复包空闲观察</a> · <a href="evidence/mysql-memory-20261115/preservation.json">数据保持</a> · <a href="evidence/mysql-memory-20261115/deployment.json">本轮部署</a> · <a href="evidence/mysql-memory-20261115/powercomm-memory-calculation-final.log">实库回归</a></p></html>

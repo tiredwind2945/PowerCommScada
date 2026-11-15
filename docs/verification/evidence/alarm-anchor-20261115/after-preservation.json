@@ -1,0 +1,293 @@
+{
+  "epoch": 1794720822.0751758,
+  "instance": [
+    "60791335-dd21-11f1-938d-48ea624ba0e3",
+    "13316"
+  ],
+  "package": "0.1.0-7a2a08eb3213-20261115T052211Z",
+  "tables": {
+    "projects": 1,
+    "project_revisions": 2,
+    "logical_points": 30000,
+    "project_channels": 3,
+    "project_engineering_setups": 2,
+    "project_forwarding_configs": 0,
+    "project_calculation_configs": 0,
+    "project_node_runtime_artifacts": 2,
+    "project_scope_graphs": 2,
+    "project_scope_security_points": 20000,
+    "project_scope_plans": 2,
+    "iam_users": 1,
+    "iam_roles": 1,
+    "iam_role_permissions": 75,
+    "iam_subject_role_scope_bindings": 1,
+    "iam_project_users": 1
+  },
+  "checksums": {
+    "projects": "1125696888",
+    "project_revisions": "2042407198",
+    "logical_points": "1805268758",
+    "project_channels": "796483893",
+    "project_engineering_setups": "4063862068",
+    "project_forwarding_configs": "0",
+    "project_calculation_configs": "0",
+    "project_node_runtime_artifacts": "743107638",
+    "project_scope_graphs": "2325228652",
+    "project_scope_security_points": "374437756",
+    "project_scope_plans": "3303055885",
+    "iam_users": "2747386872",
+    "iam_roles": "773371387",
+    "iam_role_permissions": "3061656114",
+    "iam_subject_role_scope_bindings": "2812443488",
+    "iam_project_users": "3632950674"
+  },
+  "history": {
+    "history_samples": 0,
+    "history_event_samples": 0,
+    "calculated_history_samples": 0
+  },
+  "mysqlPid": 3828836,
+  "memory": {
+    "VmHWM": "1599540 kB",
+    "VmRSS": "647148 kB",
+    "RssAnon": "607636 kB",
+    "Threads": "76"
+  },
+  "configSha256": {
+    "config/forward/scada-ca.crt": "0e7d627c1c96019bd257849ccac348f8c9a627438431c2fae88ebf18f9308ba3",
+    "config/forward/node.crt": "9728531525cd3fd8de92f97b5245c730e03265d41fa40e38c8b8496e324cb94b",
+    "config/forward/node.key": "839ffac9aef5906676ff65e6a78aaee10294588d65ce9cf8dc75ba1e88e711fe",
+    "config/forward/runtime.json": "37b621b43f85606cec1456e24874dd3464844509fb9fd0ba1470da807c47890a",
+    "config/scada/scada.crt": "0e7d627c1c96019bd257849ccac348f8c9a627438431c2fae88ebf18f9308ba3",
+    "config/scada/scada.key": "92ef4cb636292a068687c1334fec90836b6178d15c5d794778717d68ce9590cb",
+    "config/scada/server.json": "8ebcad6dd923842be1eb204010c02b3b44d9a3610310bbddb44b16d0f8d60c6a",
+    "config/scada/secrets.env": "b1d46a7b64ee0d780f86e286bd08d339fe288a58331ac9305228bde6f194ff2b",
+    "config/scada/node-trust.crt": "9728531525cd3fd8de92f97b5245c730e03265d41fa40e38c8b8496e324cb94b"
+  },
+  "health": {
+    "checks": [
+      {
+        "detail": "entries=1; chargedBytes=19888748; hits=13; misses=1; evictions=0",
+        "name": "input-binding-projections",
+        "status": "ok"
+      },
+      {
+        "detail": "{\"capacityRejected\":\"0\",\"committed\":\"21\",\"failed\":\"0\",\"pending\":0}",
+        "name": "protocol-events",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "name": "forward-ingress",
+        "status": "ok"
+      },
+      {
+        "detail": "entries=2; encodedBytes=1657; droppedBatches=0; probeTimeouts=0",
+        "name": "forward-channel-states",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=9; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=2; batches=114; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+        "name": "network-log",
+        "status": "ok"
+      },
+      {
+        "detail": "{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}",
+        "name": "raw-observation-transport",
+        "status": "ok"
+      },
+      {
+        "detail": "residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2",
+        "name": "realtime-storage",
+        "status": "ok"
+      },
+      {
+        "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+        "name": "realtime-partitions",
+        "status": "ok"
+      },
+      {
+        "detail": "saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+        "name": "point-checkpoints",
+        "status": "ok"
+      },
+      {
+        "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+        "name": "history-batches",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; queued=0; processed=0; rejectedCapacity=0; rejectedShutdown=0",
+        "name": "draft-artifacts",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=4; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=9; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+        "name": "business-selection-worker",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "point-diagnostics",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "runtime-catalog",
+        "status": "ok"
+      },
+      {
+        "detail": "rejected=0",
+        "name": "derived-outputs",
+        "status": "ok"
+      },
+      {
+        "detail": "rejected=0; failed=0",
+        "name": "calculated-alarms",
+        "status": "ok"
+      },
+      {
+        "detail": "rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}",
+        "name": "calculation-history",
+        "status": "ok"
+      },
+      {
+        "detail": "rejected=0",
+        "name": "calculations",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=1; rejected=0",
+        "name": "forwarding-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "rejected=0; protocolEnabled=0",
+        "name": "control-feedback",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; protocolEnabled=0; completed=0; rejected=0",
+        "name": "automatic-scenes",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; protocolEnabled=0; inFlight=0; rejected=0",
+        "name": "control-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=8",
+        "name": "engineering-tasks",
+        "status": "degraded"
+      },
+      {
+        "detail": "trusted-scope runtime installed; per-project readiness is reported separately",
+        "name": "equipment-scope",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "equipment-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=2; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "forward-connection-journal",
+        "status": "ok"
+      },
+      {
+        "detail": "pending=0; rejected=0; failed=0",
+        "name": "alarm-anchor-ingress",
+        "status": "ok"
+      },
+      {
+        "detail": "pending=0; committed=117; failures=0; rejected=0",
+        "name": "alarm-pipeline",
+        "status": "ok"
+      },
+      {
+        "detail": "processedEvents=0; recordedEvidence=0; failureCount=0",
+        "name": "alarm-event-recovery",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "screen-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+        "name": "event-history-recovery",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "history-queries",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-point-sets",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-subscriptions",
+        "status": "ok"
+      },
+      {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=2; encodedBytes=1657; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=313; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"21\",\"committedGroups\":\"12\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":3552529,\"peakFrames\":4,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=117; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T05:29:48.315Z",
+    "status": "degraded",
+    "uptimeSeconds": 233,
+    "version": "0.1.0"
+  },
+  "status": [
+    [
+      "Connections",
+      "13532"
+    ],
+    [
+      "Questions",
+      "263377"
+    ],
+    [
+      "Ssl_accepts",
+      "13225"
+    ],
+    [
+      "Threads_connected",
+      "32"
+    ]
+  ],
+  "instrumentedMiB": "514.588"
+}

@@ -1,5 +1,6 @@
 #include "powercommscada/app/AppConfig.h"
 #include "powercommscada/app/Application.h"
+#include "powercommscada/app/SystemInfoService.h"
 namespace powercommscada::app { int rcdInspectorMain(); }
 #include "powercommscada/app/AuthenticationComposition.h"
 
@@ -12,6 +13,7 @@ namespace powercommscada::app { int rcdInspectorMain(); }
 #include <QJsonObject>
 
 #include <csignal>
+#include <functional>
 #include <utility>
 
 #include <atomic>
@@ -39,6 +41,8 @@ extern "C" void handleShutdownSignal(int)
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments() == QStringList{app.arguments().value(0), QStringLiteral("--internal-system-info-probe")})
+        return powercommscada::app::systemInfoProbeMain();
     if (app.arguments() == QStringList{app.arguments().value(0), QStringLiteral("--internal-rcd-inspector")})
         return powercommscada::app::rcdInspectorMain();
     QCoreApplication::setApplicationName(QStringLiteral("powercommscada-server"));
@@ -102,13 +106,30 @@ int main(int argc, char *argv[])
         qCritical().noquote()<<QStringLiteral("恢复参数只能与 recover-administrator 一起使用");return 2;
     }
 
-    powercommscada::app::Application application(loadResult.config);
-
-    QString startError;
-    if (!application.start(&startError)) {
+    std::unique_ptr<powercommscada::app::Application> application;
+    bool reloadingBusiness = false;
+    std::function<bool()> startApplication;
+    startApplication = [&] {
+        application = std::make_unique<powercommscada::app::Application>(loadResult.config);
+        QObject::connect(application.get(), &powercommscada::app::Application::businessRuntimeRestartRequested,
+            &app, [&] {
+                if (reloadingBusiness) return;
+                reloadingBusiness = true;
+                // Let the committed selection response leave the old transport.
+                // The Web waits for runtimeReady before requesting business data.
+                QTimer::singleShot(250, &app, [&] {
+                    application->stop();
+                    application.reset();
+                    if (!startApplication()) { app.exit(3); return; }
+                    reloadingBusiness = false;
+                });
+            });
+        QString startError;
+        if (application->start(&startError)) return true;
         qCritical().noquote() << QStringLiteral("启动失败：") << startError;
-        return 3;
-    }
+        return false;
+    };
+    if (!startApplication()) return 3;
 
     std::signal(SIGINT, handleShutdownSignal);
     std::signal(SIGTERM, handleShutdownSignal);
@@ -120,7 +141,7 @@ int main(int argc, char *argv[])
             return;
 
         qInfo() << "收到停止信号，开始优雅停止";
-        application.stop();
+        application->stop();
         app.quit();
     });
     shutdownPoll.start();

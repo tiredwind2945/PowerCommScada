@@ -1,0 +1,51 @@
+{
+  "packageId": "0.1.0-7a2a08eb3213-20261115T065832Z",
+  "root": "/home/epacs/powercommscada-clean-review-20261115",
+  "health": "ok",
+  "healthChecks": 7,
+  "business": {
+    "business": null,
+    "runtimeReady": false,
+    "schemaVersion": "1",
+    "state": "unconfigured",
+    "version": "0",
+    "writable": true
+  },
+  "adminLogin": true,
+  "adminExistingFullScopeAuthorizationVerified": true,
+  "passwordChangeRequired": false,
+  "temporarySessionRevoked": true,
+  "activeSessions": 0,
+  "onlyInitialAdminAccount": true,
+  "project": {
+    "id": "default-project",
+    "status": "pending_activation",
+    "activeRevisionId": null
+  },
+  "emptyBusinessTableCounts": {
+    "project_revisions": 0,
+    "logical_points": 0,
+    "project_publication_tasks": 0,
+    "project_publication_batches": 0,
+    "project_channels": 0,
+    "project_engineering_setups": 0,
+    "project_forwarding_configs": 0
+  },
+  "processes": {
+    "Forward": {
+      "processRunning": true,
+      "processReady": true,
+      "businessState": "pending-first-activation"
+    },
+    "Scada": {
+      "processRunning": true,
+      "processReady": true,
+      "businessState": "not-assessed"
+    }
+  },
+  "durableAuditEnabled": true,
+  "businessWorkersDisabledBeforeSelection": true,
+  "oldDirectoryDeleted": true,
+  "engineeringPublished": false,
+  "noExtraFirstBusinessGrantFile": true
+}

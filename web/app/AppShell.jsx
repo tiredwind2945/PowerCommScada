@@ -378,11 +378,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const maintenanceEntry = maintenanceEntries.find(item => item.path === '/engineering') || maintenanceEntries[0];
   const centralNavigation = ['forward','auxiliary','central'].includes(selectedBusiness);
   const diagnosticsEntry = maintenanceEntries.find(item => item.path === '/diagnostics');
+  const systemInfoEntry = workspaceContext?.systemInfoReadable === true ? [{id:'systemInfo', label:'系统信息', path:'/system-info', group:'maintenance'}] : [];
   const navigation = centralNavigation
     ? rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(diagnosticsEntry && workspaceContext?.modules.includes('identity') ? [
       {...diagnosticsEntry, id:'centralDiagnostics', label:'日志与事件', group:'maintenance', active:path === '/diagnostics'}
-    ] : [])
-    : rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : []);
+    ] : [], systemInfoEntry)
+    : rawNavigation.filter(item => !['/engineering','/diagnostics'].includes(item.path)).concat(maintenanceEntry ? [{...maintenanceEntry, label:'配置与维护'}] : [], systemInfoEntry);
   const inMaintenance = ['/engineering','/diagnostics'].includes(path);
   const maintenanceTabs = [
     ...(maintenanceEntries.some(item=>item.path==='/engineering') ? [['engineering','工程配置','/engineering']] : []),
@@ -409,7 +410,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation id="workspace-navigation" items={navigation || []} modules={workspaceContext.modules} path={centralNavigation ? path : inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness} mobileOpen={centralMenuOpen} onMobileNavigate={closeCentralMenu} centralCanOpenUsers={maintenanceEntries.some(item=>item.path==='/engineering') && workspaceContext.modules.includes('configuration') && workspaceContext.modules.includes('identity')}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">配置或权限已更新，请重新核验并刷新页面数据。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并刷新'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={path==='/system-info' ? '系统信息' : inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">配置或权限已更新，请重新核验并刷新页面数据。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并刷新'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

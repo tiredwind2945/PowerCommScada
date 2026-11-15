@@ -1,4 +1,6 @@
-# 集控运行报表 v1
+# 辅控与集控运行报表 v1
+
+辅控与集控均装配同一报表页面和服务，使用当前工程与原逐次授权；采集转发不装配报表，不记录业务历史。页面隐藏或业务不支持时不挂载报表读取与轮询。
 
 平台 `/api/v1/reports`：GET 按 projectId 分页列出当前用户任务；POST JSON 创建（action=create）、取消（cancel）、删除（delete）。创建包含 schemaVersion=1、projectId、operationId、kind=hourly|statistics|alarms|soe、fromDate/throughDate（含首尾北京时间日期）、pointIds（1～100唯一稳定ID）、toleranceMinutes（1～60，默认5）。最长31日。statistics按日分段并提供全窗汇总。
 

@@ -84,14 +84,17 @@ std::function<bool()> CalculationRuntime::executionGuard(QStringView projectId,Q
     return [fence]{return fence->load();};
 }
 void CalculationRuntime::stop(){invalidate();m_running=false;m_loaded=false;++m_generation;m_reloadTimer.stop();m_expiryTimer.stop();
-    m_pending.clear();m_pendingUpdates=0;m_pendingBytes=0;m_dependencies.clear();m_inputs.clear();m_results.clear();m_baselines.clear();m_baselineNext.clear();}
+    m_pending.clear();m_pendingUpdates=0;m_pendingBytes=0;m_dependencies.clear();m_inputs.clear();m_results.clear();m_baselines.clear();m_baselineNext.clear();
+    if(m_workerStateUsed)m_pool.start([loader=m_loader]{loader.resetWorkerState();});
+    m_pool.waitForDone();m_workerStateUsed=false;m_loading=false;
+}
 void CalculationRuntime::reload(){
     if(!m_running||m_loading)return;m_loading=true;const auto generation=m_generation;
     auto promise=std::make_shared<QPromise<LoadResult>>();promise->start();
     auto *watcher=new QFutureWatcher<LoadResult>(this);
     connect(watcher,&QFutureWatcher<LoadResult>::finished,this,[this,watcher,generation]{
-        auto loaded=watcher->result();watcher->deleteLater();m_loading=false;
-        if(!m_running||generation!=m_generation)return;
+        auto loaded=watcher->result();watcher->deleteLater();
+        if(!m_running||generation!=m_generation)return;m_loading=false;
         if(!loaded){m_loaded=false;invalidate();return;}
         QHash<QString,rules::CalculationConfiguration> next;
         QHash<QString,QHash<QString,QSet<QString>>> dependencies;qsizetype definitionCount=0;
@@ -115,6 +118,7 @@ void CalculationRuntime::reload(){
         for(auto it=m_configs.cbegin();it!=m_configs.cend();++it)calculate(it.key());
     });
     watcher->setFuture(promise->future());
+    m_workerStateUsed=true;
     m_pool.start(QRunnable::create([promise,loader=m_loader]{promise->addResult(loader());promise->finish();}));
 }
 void CalculationRuntime::refreshBaselines(){

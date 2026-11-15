@@ -26,6 +26,10 @@ install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-forwarder.service.i
     DESTINATION share/powercomm/product/templates COMPONENT Forward)
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-scada.service.in"
     DESTINATION share/powercomm/product/templates COMPONENT Scada)
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-mysql-memory.conf.example"
+    DESTINATION share/powercomm/product/templates COMPONENT Scada)
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-mysql-jemalloc.conf.example"
+    DESTINATION share/powercomm/product/templates COMPONENT Scada)
 install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/powercomm-scada-launch"
     DESTINATION bin COMPONENT Scada)
 

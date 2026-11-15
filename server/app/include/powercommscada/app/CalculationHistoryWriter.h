@@ -11,7 +11,8 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <limits>
-namespace powercommscada::persistence::mysql { struct MySqlProbeConfig; }
+#include <memory>
+namespace powercommscada::persistence::mysql { struct MySqlProbeConfig; class MySqlRetentionTaskRepository; }
 namespace powercommscada::app {
 class CalculationHistoryWriter final : public QObject {
     Q_OBJECT
@@ -50,6 +51,7 @@ private:
     quint64 m_durablePending=0,m_durableBytes=0;bool m_durableStatusKnown=false;
     qint64 m_oldestDurableMilliseconds=0;
     QThreadPool m_pool;QTimer m_retry;
+    std::unique_ptr<persistence::mysql::MySqlRetentionTaskRepository> m_producer; // Serial worker only.
     struct Previous {history::HistorySample sample;history::HistoryRecordPolicy policy;};
     QHash<QString,Previous> m_previous; // Accessed only by the one serial writer.
     struct Retirement { QString inputId,disposition,errorCode; };

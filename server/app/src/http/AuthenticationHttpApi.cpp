@@ -1,4 +1,5 @@
 #include "powercommscada/app/AuthenticationHttpApi.h"
+#include "powercommscada/app/SystemInfoService.h"
 #include "powercommscada/app/AuthenticationHttpMapping.h"
 #include "powercommscada/app/SecretProvider.h"
 
@@ -230,9 +231,9 @@ std::optional<UserDirectoryQuery> parseUserDirectoryQuery(
 
 AuthenticationHttpApi::AuthenticationHttpApi(
     identity::BoundedAuthenticationWorker &worker,
-    AuthenticationHttpPolicy policy, TrustedRequestSource source, QString simulationProject, QString simulationNode, quint16 simulationPort, bool simulatedInputDeclared,identity::audit::AuditEventRecorder auditRecorder)
+    AuthenticationHttpPolicy policy, TrustedRequestSource source, QString simulationProject, QString simulationNode, quint16 simulationPort, bool simulatedInputDeclared,identity::audit::AuditEventRecorder auditRecorder,std::optional<QSet<QString>> enabledModules)
     : m_worker(worker), m_policy(std::move(policy)), m_source(std::move(source)),
-      m_simulationProject(std::move(simulationProject)), m_simulationNode(std::move(simulationNode)), m_simulationPort(simulationPort), m_simulatedInputDeclared(simulatedInputDeclared),m_auditRecorder(std::move(auditRecorder))
+      m_simulationProject(std::move(simulationProject)), m_simulationNode(std::move(simulationNode)), m_simulationPort(simulationPort), m_simulatedInputDeclared(simulatedInputDeclared),m_auditRecorder(std::move(auditRecorder)),m_enabledModules(std::move(enabledModules))
 {
 }
 
@@ -415,7 +416,7 @@ transport::HttpResponse AuthenticationHttpApi::webBusiness(const transport::Http
     auto response = transport::HttpResponse::json({{"schemaVersion", "1"},
         {"state", business.isEmpty() ? QStringLiteral("unconfigured") : QStringLiteral("fixed")},
         {"business", business.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(business)},
-        {"writable", false}});
+        {"writable", false}, {"runtimeReady", !business.isEmpty()}});
     disableCaching(&response);
     return response;
 }
@@ -440,7 +441,7 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transpo
     wipe(session.value);
     if (!submission.accepted())
         return ready(unavailableResponse(context, submission.status == identity::AuthenticationSubmitStatus::CapacityExceeded));
-    return submission.result.then(QtFuture::Launch::Sync, [context, projectId, simulationProject=m_simulationProject, simulationNode=m_simulationNode, simulationPort=m_simulationPort, simulatedInputDeclared=m_simulatedInputDeclared](identity::CurrentSessionResult result) {
+    return submission.result.then(QtFuture::Launch::Sync, [context, projectId, simulationProject=m_simulationProject, simulationNode=m_simulationNode, simulationPort=m_simulationPort, simulatedInputDeclared=m_simulatedInputDeclared,enabledModules=m_enabledModules](identity::CurrentSessionResult result) {
         if (result.outcome == identity::CurrentSessionOutcome::InvalidSession) {
             auto response = publicError(context, 401, QStringLiteral("AUTH_SESSION_INVALID"), QStringLiteral("登录会话无效或已过期"));
             addClearedCookies(&response);
@@ -473,11 +474,12 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::webContext(const transpo
                 moduleSet.unite(QSet<QString>{"communication", "pointDiagnostics", "identity"});
             }
         }
+        if (enabledModules) moduleSet.intersect(*enabledModules);
         QStringList modules(moduleSet.cbegin(), moduleSet.cend());
         modules.sort();
         QJsonArray moduleArray;
         for (const auto &module : modules) moduleArray.append(module);
-        QJsonObject body{{"schemaVersion", "1"}, {"hostKind", "scada"},
+        QJsonObject body{{"systemInfoReadable",canReadSystemInfo(success,QDateTime::currentDateTimeUtc())}, {"schemaVersion", "1"}, {"hostKind", "scada"},
             {"configAuthority", "scadaProject"}, {"authzVersion", QString::number(success.authorization.authzVersion)},
             {"workspaces", workspaces}, {"modules", moduleArray}};
         QVector<identity::RoleBinding> simulationBindings;

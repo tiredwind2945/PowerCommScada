@@ -45,7 +45,7 @@ for (const host of ['scada']) {
   }
   const info = {schemaVersion: '1', webContractVersion: '1', hostKind: 'scada',
     modules: ['acquisition','points','forwarding','configuration','communication','monitoring','equipment','screens','alarms','history','control','identity','pointDiagnostics'],
-    documentRoutes: ['/','/login','/workspaces','/ops','/engineering','/diagnostics','/password'], assets};
+    documentRoutes: ['/','/login','/workspaces','/ops','/engineering','/diagnostics','/system-info','/password'], assets};
   await writeFile(path.join(dir, 'web-build.json'), JSON.stringify(info, null, 2) + '\n');
 }
 const scada = path.join(output, 'scada');

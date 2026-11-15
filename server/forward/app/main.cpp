@@ -553,6 +553,10 @@ int main(int argc, char *argv[])
             }
         } else {
             connectManaged();
+            // An explicitly empty node is ready to wait for its first trusted
+            // configuration even while the center has no business selected.
+            // Applied snapshots still require successful restore above.
+            if (!stopRequested) managedWatchdog.start();
         }
     }
     app.exec();

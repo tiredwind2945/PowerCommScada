@@ -1,0 +1,106 @@
+{
+  "interruptedByExternalSoftwareUpdate": true,
+  "oldPackageId": "0.1.0-7a2a08eb3213-20261115T043527Z",
+  "newPackageId": "0.1.0-7a2a08eb3213-20261115T044027Z",
+  "samples": [
+    {
+      "seconds": 0.02,
+      "rssMib": 584.703,
+      "appConnections": 50,
+      "instrumentedMib": 494.614,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 15.01,
+      "rssMib": 584.668,
+      "appConnections": 50,
+      "instrumentedMib": 494.624,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 30.01,
+      "rssMib": 584.773,
+      "appConnections": 50,
+      "instrumentedMib": 494.637,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 45.01,
+      "rssMib": 584.688,
+      "appConnections": 50,
+      "instrumentedMib": 494.663,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 60.01,
+      "rssMib": 584.582,
+      "appConnections": 50,
+      "instrumentedMib": 494.691,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 75.01,
+      "rssMib": 584.543,
+      "appConnections": 50,
+      "instrumentedMib": 494.718,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 90.02,
+      "rssMib": 584.516,
+      "appConnections": 50,
+      "instrumentedMib": 494.78,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 105.01,
+      "rssMib": 584.691,
+      "appConnections": 52,
+      "instrumentedMib": 494.828,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    },
+    {
+      "seconds": 120.01,
+      "rssMib": 584.594,
+      "appConnections": 52,
+      "instrumentedMib": 494.855,
+      "health": "degraded",
+      "degradedChecks": [
+        "alarm-anchor-ingress",
+        "data-pipeline"
+      ]
+    }
+  ]
+}

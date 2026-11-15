@@ -117,10 +117,10 @@
 .pc-reports .hr-task-result p{font-size:13px;color:#60718a}.pc-reports .hr-task-result p[role=alert]{color:#b42318}
 @media(max-width:650px){.pc-reports .hr-type{min-height:34px;padding:0 10px}.pc-reports .pc-report-picker fieldset{min-width:calc(100vw - 80px)}}
 #ops-panel .pc-reports :is(.hr-report-head,.hr-filter-heading,.hr-result-heading) h2{margin:0;font-size:16px;font-weight:700;line-height:1.4}
-.pc-app-shell[data-business='central'] .pc-reports .hr-type strong{margin:0}
-.pc-app-shell[data-business='central'] .pc-reports .hr-selected-points{margin-top:8px}
-.pc-app-shell[data-business='central'] .pc-reports .hr-advanced{margin-top:8px}
-.pc-app-shell[data-business='central'] .pc-reports .hr-advanced p{margin:8px 0 0}
-.pc-app-shell[data-business='central'] .pc-reports form .hr-filter-grid>label{display:grid;gap:6px;margin:0}
-.pc-app-shell[data-business='central'] .pc-reports form .pc-report-picker label{display:flex;align-items:center;gap:6px;margin:0}
-.pc-app-shell[data-business='central'] .pc-reports form .hr-advanced label{margin:8px 0 0}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports .hr-type strong{margin:0}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports .hr-selected-points{margin-top:8px}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports .hr-advanced{margin-top:8px}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports .hr-advanced p{margin:8px 0 0}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports form .hr-filter-grid>label{display:grid;gap:6px;margin:0}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports form .pc-report-picker label{display:flex;align-items:center;gap:6px;margin:0}
+.pc-app-shell:is([data-business='central'],[data-business='auxiliary']) .pc-reports form .hr-advanced label{margin:8px 0 0}

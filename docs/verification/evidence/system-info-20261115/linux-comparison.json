@@ -1,0 +1,50 @@
+{
+  "memoryTotalBytes": 32697364480,
+  "memoryAvailableDifferenceBytes": 143360,
+  "filesystemTotalBytes": "1004298338304",
+  "networkRates": [
+    {
+      "interface": "lo",
+      "observed": 483174.8,
+      "counterDerived": 483174.8,
+      "deltaSeconds": 5.0
+    },
+    {
+      "interface": "enp7s0",
+      "observed": 41031,
+      "counterDerived": 41031.0,
+      "deltaSeconds": 5.0
+    },
+    {
+      "interface": "docker0",
+      "observed": 0,
+      "counterDerived": 0.0,
+      "deltaSeconds": 5.0
+    },
+    {
+      "interface": "veth7193ec8",
+      "observed": 0,
+      "counterDerived": 0.0,
+      "deltaSeconds": 5.0
+    },
+    {
+      "interface": "veth14c413c",
+      "observed": 0,
+      "counterDerived": 0.0,
+      "deltaSeconds": 5.0
+    }
+  ],
+  "sampleCount": 49,
+  "generation": "e1e2a06b-fec3-4aa3-be9f-4d094777f11d",
+  "processes": [
+    {
+      "cpuPercent": 2.8,
+      "id": "3770994",
+      "identity": "76549116",
+      "name": "Scada",
+      "rssBytes": "56762368",
+      "state": "S",
+      "uptimeSeconds": 242.4299999999348
+    }
+  ]
+}

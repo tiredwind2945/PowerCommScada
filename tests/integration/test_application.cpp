@@ -182,6 +182,7 @@ class TestApplication : public QObject
     Q_OBJECT
 
 private slots:
+    void runtimeProfileSelectsActualModuleGraph();
     void recoveryStopFencesRestartAndExpiresWithOwner();
     void servesHealthAndStopsCleanly();
     void servesEmbeddedWebLoginPage();
@@ -194,9 +195,31 @@ private slots:
     void rejectsForwardListenerWithoutCredentials();
 };
 
+void TestApplication::runtimeProfileSelectsActualModuleGraph()
+{
+    for (const auto &business : {QString{}, QString("forward"), QString("auxiliary"), QString("central")}) {
+        AppConfig config;config.http.port=0;config.businessPresentation=business;
+        Application application(config);QString error;QVERIFY2(application.start(&error),qPrintable(error));
+        QNetworkAccessManager client;int status=0;
+        const auto report=requestJson(&client,"GET",QUrl(QString("http://127.0.0.1:%1/api/v1/health").arg(application.listeningPort())),&status);
+        QCOMPARE(status,200);QCOMPARE(report["status"].toString(),QString("ok"));
+        QCOMPARE(report["business"].toString(),business.isEmpty()?QString("unconfigured"):business);
+        QString detail;
+        for(const auto &item:report["checks"].toArray())if(item.toObject()["name"]==QJsonValue("business-runtime"))detail=item.toObject()["detail"].toString();
+        QVERIFY(detail.contains("business="+(business.isEmpty()?QString("unconfigured"):business)+";"));
+        const auto modules=detail.section("modules=",1).split(',');
+        QVERIFY(modules.contains("identity"));
+        QCOMPARE(modules.contains("realtime"),!business.isEmpty());
+        QCOMPARE(modules.contains("alarm"),business=="auxiliary"||business=="central");
+        QCOMPARE(modules.contains("report"),business=="auxiliary"||business=="central");
+        application.stop();
+    }
+}
+
 void TestApplication::rejectsForwardListenerWithoutCredentials()
 {
     AppConfig config;
+    config.businessPresentation = "forward";
     config.http.port = 0;
     config.forwardIngress.enabled = true;
     config.forwardIngress.port = 0;
@@ -236,6 +259,7 @@ void TestApplication::admitsOnlyRegisteredForwardAndRevokesPreviousSession()
         QCryptographicHash::Sha256).toHex();
 
     AppConfig config;
+    config.businessPresentation = "forward";
     config.http.port = 0;
     config.forwardIngress.enabled = true;
     config.forwardIngress.port = 0;

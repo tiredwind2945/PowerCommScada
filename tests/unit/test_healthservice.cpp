@@ -54,6 +54,9 @@ void TestHealthService::reportContainsAllContractFields()
              QStringLiteral("powercommscada-server"));
     QCOMPARE(report.value(QStringLiteral("version")).toString(), QStringLiteral("0.1.0"));
     QVERIFY(report.value(QStringLiteral("checks")).isArray());
+    // The optional business field is supplied by the composition root; the
+    // generic health service cannot infer a deployment's selected business.
+    QVERIFY(!report.contains(QStringLiteral("business")));
 }
 
 void TestHealthService::reportIsOkWhenNoCheckIsRegistered()

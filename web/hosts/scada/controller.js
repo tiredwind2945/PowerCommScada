@@ -1,3 +1,4 @@
+import {supportsReports} from '../../features/reports/client.mjs';
 import {hasBundlePublication} from '../../features/publication/bundle-workflow.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
@@ -173,7 +174,7 @@ function emptyEngineering() {
     draftListBaseline: null, draftListVersion: "", discoveringDrafts: false,
     draftDiscoverySerial: 0, selectionSerial: 0, editingMessage: "", savedChangeKinds: [],
     flow: {phase: "idle", generation: 0, message: "", nodes: [], nodeId: "",
-      review: null, task: null, client: null, relatedPublicationId: "", dispatchAttempted: false, pollTimer: null, polls: 0, querying: false} };
+      review: null, task: null, client: null, relatedPublicationId: "", dispatchAttempted: false, pollTimer: null, polls: 0, pollFailures: 0, querying: false} };
 }
 
 const publicationStatusNames = Object.freeze({
@@ -1939,20 +1940,41 @@ async function pollSimplePublication() {
   const data = state.engineering;
   const flow = data.flow;
   const generation = flow.generation;
+  const epoch = state.epoch;
   if (!flow.task || !flow.client || flow.pollTimer !== null || flow.querying) return;
+  const current = () => !disposed && data === state.engineering && flow === data.flow && generation === flow.generation
+    && epoch === state.epoch && currentPath === '/engineering';
+  if (!current()) return;
   flow.querying = true;
+  ++flow.polls;
   const task = flow.task;
+  const schedule = delay => {
+    flow.pollTimer = window.setTimeout(() => {
+      flow.pollTimer = null;
+      if (current()) void pollSimplePublication();
+    }, delay);
+  };
   try {
-    const current = await flow.client.query(task);
-    if (data !== state.engineering || generation !== flow.generation) return;
-    applySimpleTask(current);
-    if (flow.phase === "publishing" && currentPath === "/engineering") {
-      if (++flow.polls >= 120) {flow.phase = "waiting"; flow.message = "任务仍在处理中，点击查询进度继续核验。"; renderEngineering(); return;}
-      flow.pollTimer = window.setTimeout(() => {flow.pollTimer = null; void pollSimplePublication();}, 1000);
+    const updated = await flow.client.query(task);
+    if (!current()) return;
+    flow.pollFailures = 0;
+    applySimpleTask(updated);
+    if (flow.phase === "publishing") {
+      if (flow.polls >= 120) {flow.phase = "waiting"; flow.message = "任务仍在处理中，点击查询进度继续核验。"; renderEngineering(); return;}
+      schedule(1000);
     }
   } catch (error) {
-    if (data === state.engineering && generation === flow.generation && flowFailure(error, "发布状态读取失败。")) {
-      flow.phase = "waiting"; flow.message = `${flow.dispatchFailure ? flow.dispatchFailure+' ' : ''}发布状态待核验，点击查询进度继续；不会重复下发。`;
+    if (current() && !error.stale) {
+      // Retry only the original task's GET. A lost dispatch response never
+      // authorizes another dispatch, and invalid/denied responses stop here.
+      if (error.retryable === true && ++flow.pollFailures < 6 && flow.polls < 120) {
+        flow.phase = 'publishing';
+        flow.message = '发布结果暂时无法读取，正在自动重新查询…';
+        schedule([1000, 2000, 5000][Math.min(flow.pollFailures - 1, 2)]);
+      } else if (flowFailure(error, "发布状态读取失败。")) {
+        flow.phase = "waiting";
+        flow.message = `${flow.dispatchFailure ? flow.dispatchFailure+' ' : ''}${error.retryable ? '发布状态待核验，点击查询进度继续；不会重复下发。' : error.message || '发布状态读取失败，请查询原任务。'}`;
+      }
       renderEngineering();
     }
   } finally {
@@ -2750,8 +2772,6 @@ function renderOpsViews() {
   if (disposed) return;
   const visible = currentPath === "/ops" && !!state.session;
   if (centralMoreRuntime && visible && ['control','equipment'].includes(state.opsView)) centralMoreRuntime.open = true;
-  for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
-    dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(visible && state.opsView === view));
   const screen = dom.querySelector("#ops-screen-pane");
   const equipment = dom.querySelector("#ops-equipment-pane");
   const data = dom.querySelector("#ops-data-pane");
@@ -2767,8 +2787,8 @@ function renderOpsViews() {
   if (alarms) { alarms.hidden = state.opsView !== "alarms"; if (state.opsView === "alarms") alarms.open = true; }
   if (advanced) advanced.hidden = true;
   if ((!visible || state.opsView !== "realtime") && state.ops.active) stopOpsMonitor();
-  const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||callbacks.context?.business!=='central';
-  dom.querySelector('#ops-tab-reports').hidden=callbacks.context?.business!=='central'||!activeModules.has('monitoring');
+  const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
+  dom.querySelector('#ops-tab-reports').hidden=!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   ui?.updateReports?.({business:callbacks.context?.business,epoch:state.epoch,visible:visible&&!reportPane?.hidden,projectId:state.opsProjectId,actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, epoch: state.epoch, visible: visible && !data?.hidden,
     refreshVersion:state.opsRuntimeRefreshVersion||0,
@@ -2817,6 +2837,8 @@ function openAuxiliaryEngineering(reference={}){
 
 function renderRoute() {
   if (disposed) return;
+  for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
+    dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(currentPath === "/ops" && !!state.session && state.opsView === view));
   const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
     : currentPath === '/ops' ? ['monitoring','equipment','screens','alarms','history','control'].some(name=>activeModules.has(name))
       : currentPath === '/diagnostics' && activeModules.has('identity');
@@ -2992,7 +3014,7 @@ dom.querySelector("#publication-flow-prepare").addEventListener("click", () => {
   else if (flow.relatedPublicationId) void recoverRelatedPublication();
   else if (flow.phase === "unknown") void reconcileSimplePublication();
   else if (["publishing", "waiting"].includes(flow.phase) || (flow.task && flow.phase === "error" && !["failed","rejected","expired"].includes(flow.task.status))) {
-    stopSimplePolling(); flow.polls = 0; void pollSimplePublication();
+    stopSimplePolling(); flow.polls = 0; flow.pollFailures = 0; void pollSimplePublication();
   } else void publishSimpleConfiguration();
 });
 dom.querySelector('#publication-flow-runtime').addEventListener('click',()=>{
@@ -3149,7 +3171,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
       state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
     }
-    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment'};
+    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(callbacks.context?.business)?{reports:'monitoring'}:{})};
     if (!activeModules.has(opsCapabilities[state.opsView]))
       state.opsView = (callbacks.context?.business === 'central' ? centralRuntimeDefault(activeModules) : runtimeEntry(callbacks.context?.business, activeModules)?.view)
         || Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';

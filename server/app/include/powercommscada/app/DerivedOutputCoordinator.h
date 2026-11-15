@@ -14,7 +14,7 @@ struct DerivedOutputRoute {
 class DerivedOutputCoordinator final : public QObject {
     Q_OBJECT
 public:
-    using Loader=std::function<persistence::DbResult<QVector<DerivedOutputRoute>>() >;
+    using Loader=WorkerPollLoader<persistence::DbResult<QVector<DerivedOutputRoute>>>;
     DerivedOutputCoordinator(CalculationRuntime &,ForwardIngress *,std::shared_ptr<ScopeRuntime>,Loader,QObject *parent=nullptr);
     ~DerivedOutputCoordinator() override;
     void start();void stop();
@@ -28,6 +28,7 @@ private:
     QVector<DerivedOutputRoute>m_routes;QHash<QString,Stream>m_streams;
     QThreadPool m_pool;QTimer m_reload,m_tick;QElapsedTimer m_loadedAt;
     quint64 m_generation=0,m_scopeGeneration=0,m_rejected=0,m_authorizationRound=0;bool m_running=false,m_loading=false,m_loaded=false;
+    bool m_workerStateUsed=false;
 };
 DerivedOutputCoordinator::Loader createMySqlDerivedOutputLoader(const AppConfig::IdentitySettings &,std::shared_ptr<const ISecretProvider>);
 }

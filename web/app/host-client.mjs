@@ -32,12 +32,15 @@ export function validateBusinessSetting(payload) {
       || (payload.state === 'fixed' && payload.writable !== false)
       || !['fixed', 'unconfigured'].includes(payload.state)
       || (payload.state === 'fixed' && !['forward', 'auxiliary', 'central'].includes(payload.business))
-      || (payload.state === 'unconfigured' && payload.business !== null))
+      || (payload.state === 'unconfigured' && payload.business !== null)
+      || (payload.runtimeReady !== undefined && typeof payload.runtimeReady !== 'boolean')
+      || (payload.state === 'unconfigured' && payload.runtimeReady === true))
     throw new HostError('服务返回的业务设置无法核验。', {code: 'invalid_business_setting'});
   return payload;
 }
 
 export function validateContext(payload, registry) {
+  if (payload?.systemInfoReadable !== undefined && typeof payload.systemInfoReadable !== 'boolean') throw new HostError('系统信息权限上下文无效。', {code:'invalid_web_context'});
   const authority = registry.hostKind === 'forwardLocal' ? 'localForward' : 'scadaProject';
   if (!payload || payload.schemaVersion !== '1' || payload.hostKind !== registry.hostKind
       || payload.configAuthority !== authority || !Array.isArray(payload.workspaces)
@@ -84,7 +87,7 @@ export function minimumPasswordCharacters(session) {
   return Number.isInteger(value) && value >= 15 && value <= 128 ? value : 15;
 }
 
-export function createHostClient(registry, {transport = globalThis.fetch, scope = createRequestScope()} = {}) {
+export function createHostClient(registry, {transport = globalThis.fetch, scope = createRequestScope(), runtimeRetryMs = 250} = {}) {
   async function request(path, {method = 'GET', body, session, anonymous = false} = {}) {
     const generation = scope.generation;
     const owner = scope.signal, controller = new AbortController();
@@ -108,28 +111,52 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
     return payload;
     } finally {clearTimeout(timeout); owner.removeEventListener('abort', cancel);}
   }
+  async function waitForBusinessRuntime(setting) {
+    if (setting.state !== 'fixed' || setting.runtimeReady !== false) return setting;
+    const generation = scope.generation, deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve, reject) => {
+        const signal = scope.signal;
+        const cancel = () => {clearTimeout(timer); signal.removeEventListener('abort', cancel); reject(new DOMException('请求上下文已经切换', 'AbortError'));};
+        const timer = setTimeout(() => {signal.removeEventListener('abort', cancel); resolve();}, runtimeRetryMs);
+        signal.addEventListener('abort', cancel, {once:true});
+        if (signal.aborted) cancel();
+      });
+      if (!scope.current(generation)) throw new DOMException('请求上下文已经切换', 'AbortError');
+      try {
+        const current = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
+        if (current.state !== 'fixed' || current.business !== setting.business)
+          throw new HostError('已提交业务与服务运行配置不一致，请重新登录核验。', {code:'business_runtime_mismatch'});
+        if (current.runtimeReady !== false) return current;
+      } catch (error) {
+        if (error.name === 'AbortError' || error.status && error.status < 500 || error.code === 'business_runtime_mismatch') throw error;
+      }
+    }
+    throw new HostError('业务已保存，后台服务暂未就绪，请重新登录核验；不会重复提交。', {code:'business_runtime_unavailable'});
+  }
   return {
     discover: async () => validateHost(await request('/api/v1/web/host', {anonymous: true}), registry),
     businessSetting: async () => {
       if (registry.hostKind === 'forwardLocal') return {schemaVersion:'1',state:'fixed',business:'forward',writable:false};
-      try {return validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));}
+      try {return await waitForBusinessRuntime(validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true})));}
       catch (error) {if (error.status === 404) return {schemaVersion:'1',state:'unconfigured',business:null,writable:false}; throw error;}
     },
     initializeBusiness: async (session, business, operationId) => {
       const generation=scope.generation;
+      let setting;
       try {
-        return validateBusinessSetting(await request('/api/v1/web/business', {method:'POST', session,
+        setting = validateBusinessSetting(await request('/api/v1/web/business', {method:'POST', session,
           body:{schemaVersion:'1',business,expectedVersion:'0',operationId}}));
       } catch (error) {
         if (!scope.current(generation)) throw error;
         // Never repeat an uncertain mutation. Resolve only the original operation.
-        if (error.status === 409) return validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
-        if (!error.status || error.status >= 500) {
-          try {return validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
+        if (error.status === 409) setting = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
+        else if (!error.status || error.status >= 500) {
+          try {setting = validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
           catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
-        }
-        throw error;
+        } else throw error;
       }
+      return waitForBusinessRuntime(setting);
     },
     context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),
     restore: async () => validateSession(await request('/api/v1/auth/me')),
@@ -140,7 +167,7 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
 }
 
 export function contextSignature(context) {
-  return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules, context?.patrolUdpSimulation]);
+  return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules, context?.patrolUdpSimulation, context?.systemInfoReadable]);
 }
 
 export function createContextRevalidator({client, scope, getSession, getContext, onChange, onUnauthorized, onError}) {

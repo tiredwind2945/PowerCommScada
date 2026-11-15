@@ -2,7 +2,7 @@ import React, {useEffect,useState} from 'react';
 import {ArrowsLeftRight, ChartLine, ClipboardText, DesktopTower, FileText, GearSix, House, ListChecks, Monitor, Wrench} from '@phosphor-icons/react';
 const groupNames = {configuration: '工程配置', runtime: '运行监控', maintenance: '调试维护', workspaces: '工作区'};
 const businessNames = {forward: '采集转发', auxiliary: '辅控系统', central: '集控系统'};
-const navigationIcons = {home: House, acquisition: DesktopTower, points: ListChecks, forwarding: ArrowsLeftRight, status: Wrench, logs: FileText, settings: GearSix, ops: Monitor, engineering: GearSix, diagnostics: Wrench, centralDiagnostics: ClipboardText};
+const navigationIcons = {home: House, acquisition: DesktopTower, points: ListChecks, forwarding: ArrowsLeftRight, status: Wrench, logs: FileText, settings: GearSix, ops: Monitor, engineering: GearSix, diagnostics: Wrench, centralDiagnostics: ClipboardText, systemInfo: DesktopTower};
 function NavigationClock(){
   const [now,setNow]=useState(()=>new Date());
   useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(timer);},[]);
@@ -17,7 +17,7 @@ export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, i
   const renderGroup = group => <section className="pc-navigation-group" key={group} aria-label={central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}>
       <h2>{central && group === 'runtime' ? '运行监控' : central && group === 'maintenance' ? '系统维护' : groupNames[group]}</h2>{central && group === 'maintenance' && centralCanOpenUsers && <div id="central-maintenance-users-slot"/>}{visible.filter(item => (item.group || 'workspaces') === group).map(item => {
         const Icon = navigationIcons[item.id] || ChartLine;
-        const disabled = locked && item.path !== path;
+        const disabled = locked && item.path !== path && item.path !== '/system-info';
         if (['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops')
           return <div key={item.id}><div id="central-runtime-navigation" inert={disabled || undefined}/><div id="forward-runtime-navigation" inert={disabled || undefined}/></div>;
         return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={(item.active ?? path === item.path) ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, item.afterNavigate || (business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined));}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;

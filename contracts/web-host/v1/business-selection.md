@@ -1,5 +1,7 @@
 # 首次登录固定业务（2026-11-02）
 
+2026-11-15：固定业务同时约束后台装配。响应增加 `runtimeReady`，选择持久提交与后台就绪分别表示；Web 等待后台按原已提交业务就绪再进入工作区。重启或结果未知只核查原操作。详见[业务运行契约](business-runtime.md)。
+
 本轮将既有实例 grant 和原子部署存储接入首次登录。只支持从未选择到固定业务；固定后不提供修改、清空或后台选择入口。以下早期草案中的“后续修改”不在本轮实现范围。
 
 启动配置可选 `businessSelection: {instanceId, directory}`，目录须由部署方预建为服务用户所有的 0700，`state.lock`、`state.json`、`grants.json` 为 0600 普通文件；状态格式沿用 DeploymentBusinessStore。默认关闭，显式 `businessPresentation` 优先且关闭写入。安装方为首次管理员配置当前实例/主体/authzVersion 的 `deployment.manage` grant，工程角色不扩权。

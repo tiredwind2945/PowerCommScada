@@ -289,6 +289,7 @@ bool DurableObservationQueue::observeBatch(QVector<Observation> observations){
         m_impl->observeBatch(observations);m_impl->release(count,charge);m_impl->publish();});return true;
 }
 void DurableObservationQueue::invalidate(const QString &r){m_impl->invalidate(r);}
+bool DurableObservationQueue::finishCapture(){return m_impl->request([this]{m_impl->gap("captureStopped");});}
 bool DurableObservationQueue::fence(QJsonObject proof,quint64 store,quint64 mono,bool changed){
     const qint64 charge=R::encode(proof).size()+1024;
     if(!m_impl->reserve(1,charge)){m_impl->invalidate("capacityExceeded");emit failed("OBSERVATION_PENDING_LIMIT");return false;}

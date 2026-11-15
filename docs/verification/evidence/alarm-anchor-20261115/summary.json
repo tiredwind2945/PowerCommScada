@@ -1,0 +1,36 @@
+{
+  "packageId": "0.1.0-7a2a08eb3213-20261115T052211Z",
+  "originalCheckpointBytes": 8390432,
+  "oldSnapshotLimitBytes": 8388608,
+  "excessBytes": 1824,
+  "storedSnapshotBytes": 1394299,
+  "actualPoints": 20000,
+  "newAnchorOrdinals": [
+    3,
+    4
+  ],
+  "observationSeconds": 120.02,
+  "alarmAnchor": {
+    "detail": "pending=0; rejected=0; failed=0",
+    "name": "alarm-anchor-ingress",
+    "status": "ok"
+  },
+  "pipelineStatus": "ok",
+  "otherAttention": [
+    {
+      "detail": "inFlight=0; rejected=5",
+      "name": "engineering-tasks",
+      "status": "degraded"
+    }
+  ],
+  "mysqlRssMibMin": 627.922,
+  "mysqlRssMibMax": 632.191,
+  "preservation": {
+    "tables": true,
+    "checksums": true,
+    "configSha256": true,
+    "history": true,
+    "instance": true
+  },
+  "longSoakPassed": false
+}

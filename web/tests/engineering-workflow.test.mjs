@@ -395,6 +395,25 @@ test('read-only original task lookup rejects mismatched scope and identities', a
   }
 });
 
+test('original-task reads distinguish temporary failures from denied or invalid evidence', async t => {
+  for(const status of [408,429,500,502,503,504]) await t.test(String(status),async()=>{
+    const h=harness([endpoint('GET','/api/v1/publication-tasks',json({code:'TEMPORARY'},status))]);
+    await assert.rejects(h.workflow.query(task()),error=>error.status===status&&error.retryable===true);h.done();
+  });
+  for(const status of [400,401,403,404,409]) await t.test(String(status),async()=>{
+    const h=harness([endpoint('GET','/api/v1/publication-tasks',json({code:'DENIED_OR_CHANGED'},status))]);
+    await assert.rejects(h.workflow.query(task()),error=>error.status===status&&error.retryable===false);h.done();
+  });
+  for(const payload of [task({projectId:'other'}),task({revisionId:'different'}),task({nodeId:'other'})]) {
+    const h=harness([endpoint('GET','/api/v1/publication-tasks',json(payload))]);
+    await assert.rejects(h.workflow.query(task()),error=>error.status===502&&error.retryable!==true);h.done();
+  }
+  const aborted=harness([endpoint('GET','/api/v1/publication-tasks',undefined,{error:Object.assign(Error('timeout'),{name:'AbortError'})})]);
+  await assert.rejects(aborted.workflow.query(task()),error=>error.status===0&&error.retryable===true);aborted.done();
+  const interrupted=harness([endpoint('GET','/api/v1/publication-tasks',{ok:true,status:200,json:async()=>{throw Object.assign(Error('timeout'),{name:'AbortError'});}})]);
+  await assert.rejects(interrupted.workflow.query(task()),error=>error.status===502&&error.retryable===true);interrupted.done();
+});
+
 test('targets follow exact cursors with one revision baseline and retain disabled channels', async () => {
   const first = [channel(1), channel(2, {nodeId: 'node-2'})];
   const second = [channel(3), channel(4, {nodeId: 'unassigned'})];

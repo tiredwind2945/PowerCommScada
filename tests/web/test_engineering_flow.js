@@ -422,8 +422,9 @@ if (require.main === module) (async () => {
   assert.equal(prolonged.requests.filter(request => request.route === "/api/v1/publication-tasks" && request.options.method !== "POST").length, queryCount + 1);
   assert.equal(prolonged.writes("/api/v1/publication-tasks/dispatch").length, 1, "manual progress checks do not repeat dispatch");
 
-  const waiting = await harness(createEngineeringWorkflow, {drafts: [savedDraft("waiting-draft")], taskQueryFailures: 1});
+  const waiting = await harness(createEngineeringWorkflow, {drafts: [savedDraft("waiting-draft")], taskQueryFailures: 6});
   await waiting.click("#engineering-open-publication"); await waiting.click("#publication-flow-confirm");
+  for (let count = 1; count < 6; ++count) await waiting.poll();
   assert.equal(waiting.evaluate("state.engineering.flow.phase"), "waiting");
   const waitingTask = waiting.evaluate("state.engineering.flow.task");
   const waitingClient = waiting.evaluate("state.engineering.flow.client");

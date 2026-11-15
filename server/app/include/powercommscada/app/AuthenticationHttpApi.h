@@ -4,6 +4,8 @@
 #include "powercommscada/app/TrustedRequestSource.h"
 #include "powercommscada/identity/AuthenticationWorker.h"
 #include "powercommscada/identity/audit/AuditEvent.h"
+#include <QSet>
+#include <optional>
 
 namespace powercommscada::app {
 
@@ -17,7 +19,8 @@ public:
                           TrustedRequestSource source = TrustedRequestSource{},
                           QString simulationProject = {}, QString simulationNode = {}, quint16 simulationPort = 9300,
                           bool simulatedInputDeclared = false,
-                          identity::audit::AuditEventRecorder auditRecorder = {});
+                          identity::audit::AuditEventRecorder auditRecorder = {},
+                          std::optional<QSet<QString>> enabledModules = std::nullopt);
 
     QFuture<transport::HttpResponse> login(
         const transport::HttpRequest &request);
@@ -45,6 +48,7 @@ private:
     quint16 m_simulationPort;
     bool m_simulatedInputDeclared;
     identity::audit::AuditEventRecorder m_auditRecorder;
+    std::optional<QSet<QString>> m_enabledModules;
     void recordLoginRejection(const transport::HttpRequest &,const QString &reason,
         quint64 inFlight=0,quint64 capacity=0) const;
 };

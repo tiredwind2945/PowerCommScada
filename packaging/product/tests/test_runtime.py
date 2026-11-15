@@ -45,6 +45,14 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse(runtime.validate_scada_health(broken,'0.1.0',True))
         self.assertEqual(report['checks'][-1]['detail'],'CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED')
 
+    def test_bootstrap_does_not_require_an_inactive_business_listener(self):
+        report={'service':'powercommscada-server','version':'0.1.0','status':'ok','business':'unconfigured',
+                'checks':[{'name':name,'status':'ok'} for name in ('module-lifecycle','transport')]}
+        self.assertTrue(runtime.validate_scada_health(report,'0.1.0',True))
+        self.assertFalse(runtime.validate_scada_health(report,'0.1.0',True,'forward'))
+        for business in ('forward','auxiliary','central','invalid'):
+            self.assertFalse(runtime.validate_scada_health({**report,'business':business},'0.1.0',True))
+
     def test_secret_assignments_are_not_shell_commands_and_require_private_modes(self):
         secret=self.directory/'secrets.env'
         secret.write_text('POWERCOMMSCADA_MYSQL_PASSWORD="$(touch NEVER)"\n')
