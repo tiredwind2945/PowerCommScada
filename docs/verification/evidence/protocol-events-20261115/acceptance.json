@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-15",
+  "delivery": {
+    "package": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-0.1.0-753f0d22a9ed-20261115T023257Z-x86_64.tar.gz",
+    "sha256": "ac592ed4d16d1ace3fb90216d21d4acd5d49011788f9fd77314868ed21383c79",
+    "installer": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-installer-0.1.0-753f0d22a9ed-20261115T023257Z-x86_64.pyz",
+    "installerSha256": "5102ee0b92b1432b7fbf2bc63b928c93919f70583dc841e8d4196129300b642e",
+    "releaseEligible": false,
+    "components": [
+      "Forward",
+      "Scada"
+    ],
+    "runtime": {
+      "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+      "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+    }
+  },
+  "deployment": {
+    "packageId": "0.1.0-753f0d22a9ed-20261115T023257Z",
+    "sha256": "ac592ed4d16d1ace3fb90216d21d4acd5d49011788f9fd77314868ed21383c79",
+    "releaseEligible": false,
+    "health": "degraded",
+    "healthChecks": 40,
+    "businessAndIdentityUnchanged": true,
+    "existingConfigurationUnchanged": true,
+    "durableLoggingEnabled": true,
+    "oldPlatformWasUnavailable": true,
+    "engineeringPublished": false,
+    "retainedHistoricalIncident": "CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED",
+    "controlRuntimeSha256": "a3cc868c9b0d51c64afe678279424b2589ebcef63677fed456a5a78bd3ecd3ee"
+  },
+  "liveHttp": {
+    "adminLogin": true,
+    "businessFixed": "forward",
+    "health": "degraded",
+    "healthChecks": 40,
+    "installedProtocolEvents": 10,
+    "canonicalDigestsVerified": 10,
+    "currentAuthorizedAssociation": true,
+    "relatedEvents": 1,
+    "sourceKinds": [
+      "capture",
+      "channel",
+      "initialization",
+      "transport"
+    ],
+    "sourcePhases": [
+      "admitted",
+      "capture_started",
+      "completed",
+      "connecting",
+      "encrypted",
+      "initializing",
+      "running",
+      "starting",
+      "submitted"
+    ],
+    "durableJournals": true,
+    "archiveReadEnabled": false,
+    "engineeringPublished": false,
+    "retainedHistoricalIncident": "CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED",
+    "temporarySessionRevoked": true
+  },
+  "liveBrowser": {
+    "readOnlyInstalledBrowser": true,
+    "temporarySessionRevoked": true,
+    "results": [
+      {
+        "name": "desktop",
+        "width": 1920,
+        "height": 1080,
+        "timelineVisible": true,
+        "pageOverflow": false
+      },
+      {
+        "name": "medium",
+        "width": 1366,
+        "height": 768,
+        "timelineVisible": true,
+        "pageOverflow": false
+      },
+      {
+        "name": "narrow",
+        "width": 390,
+        "height": 844,
+        "timelineVisible": true,
+        "pageOverflow": false
+      }
+    ],
+    "errors": []
+  },
+  "sourceQueues": [
+    {
+      "file": "data/forward/protocol-authority-1.db",
+      "mode": "0600",
+      "quickCheck": "ok",
+      "schemaVersion": 1,
+      "pendingRows": 0,
+      "mainFileBytes": 4096
+    }
+  ],
+  "preservation": {
+    "businessAndIdentityTablesUnchanged": true,
+    "tableCounts": {
+      "projects": 1,
+      "project_revisions": 1,
+      "logical_points": 10000,
+      "project_channels": 1,
+      "project_engineering_setups": 1,
+      "project_forwarding_configs": 0,
+      "project_publication_tasks": 2,
+      "project_publication_batches": 0,
+      "iam_users": 1,
+      "iam_roles": 1,
+      "iam_project_users": 1,
+      "iam_project_roles": 1,
+      "iam_subject_role_scope_bindings": 1,
+      "iam_role_permissions": 72,
+      "iam_role_delegable_permissions": 72
+    },
+    "existingConfigurationUnchanged": true,
+    "verificationSessionsAllRevoked": true
+  },
+  "validation": {
+    "ctestGroups": 19,
+    "webFiles": 207,
+    "isolatedBusinessBrowserCases": 12,
+    "productToolTests": 129,
+    "packageContractTests": 21,
+    "productionWebModules": 591,
+    "productionWebResources": 40
+  },
+  "acceptance": "Local development feature acceptance passed; whole-instance release remains degraded by retained historical incident.",
+  "observation": {
+    "durationSeconds": 324.93,
+    "sampleCount": 9,
+    "samplingNote": "Snapshots at 0..210 seconds every 30s; observer terminated, then resumed at 324.93s. Original platform startedAt and launcher state unchanged. No snapshots at 240/270/300s; this is not uninterrupted monitoring or a long soak.",
+    "noProcessRestart": true,
+    "onlyRetainedHistoricalIncident": true,
+    "protocolDeliveryNoFailure": true
+  }
+}

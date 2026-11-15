@@ -1,0 +1,181 @@
+{
+  "durationSeconds": 324.93,
+  "sampleCount": 9,
+  "samplingNote": "Snapshots at 0..210 seconds every 30s; observer terminated, then resumed at 324.93s. Original platform startedAt and launcher state unchanged. No snapshots at 240/270/300s; this is not uninterrupted monitoring or a long soak.",
+  "noProcessRestart": true,
+  "onlyRetainedHistoricalIncident": true,
+  "protocolDeliveryNoFailure": true,
+  "samples": [
+    {
+      "sample": 0,
+      "elapsedSeconds": 0.04,
+      "utc": "2026-11-15T02:36:35.892525+00:00",
+      "uptimeSeconds": 131,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 1,
+      "elapsedSeconds": 30.03,
+      "utc": "2026-11-15T02:37:05.877735+00:00",
+      "uptimeSeconds": 161,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 2,
+      "elapsedSeconds": 60.02,
+      "utc": "2026-11-15T02:37:35.868830+00:00",
+      "uptimeSeconds": 191,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 3,
+      "elapsedSeconds": 90.02,
+      "utc": "2026-11-15T02:38:05.873562+00:00",
+      "uptimeSeconds": 221,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 4,
+      "elapsedSeconds": 120.02,
+      "utc": "2026-11-15T02:38:35.867964+00:00",
+      "uptimeSeconds": 251,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 5,
+      "elapsedSeconds": 150.02,
+      "utc": "2026-11-15T02:39:05.868080+00:00",
+      "uptimeSeconds": 281,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 6,
+      "elapsedSeconds": 180.01,
+      "utc": "2026-11-15T02:39:35.867047+00:00",
+      "uptimeSeconds": 311,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 7,
+      "elapsedSeconds": 210.02,
+      "utc": "2026-11-15T02:40:05.867575+00:00",
+      "uptimeSeconds": 341,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    },
+    {
+      "sample": 8,
+      "elapsedSeconds": 324.93,
+      "utc": "2026-11-15T02:42:00.825572+00:00",
+      "uptimeSeconds": 456,
+      "health": "degraded",
+      "unhealthyChecks": [
+        "calculation-history",
+        "data-pipeline"
+      ],
+      "protocol": {
+        "capacityRejected": "0",
+        "committed": "10",
+        "failed": "0",
+        "pending": 0
+      },
+      "bothProcessesReady": true,
+      "sameProcesses": true
+    }
+  ]
+}
