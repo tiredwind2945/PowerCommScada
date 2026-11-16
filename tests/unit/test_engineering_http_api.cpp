@@ -2,6 +2,7 @@
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
+#include "powercommscada/project/ForwardConfigurationImport.h"
 #include "powercommscada/identity/Session.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -29,6 +30,7 @@ struct State {
     QMap<QString,EngineeringInspectionTask> inspections;
     QMap<QString,EngineeringStagingTask> stagingTasks;
     EngineeringSnapshot snapshot;QMap<QString,EngineeringOperationRecord> operations;
+    std::optional<ForwardBackupInventory> backup;
     std::atomic<int> factories{0},writes{0},snapshotReads{0},inputReads{0},pageReads{0},authReads{0};bool revokeOnRead=false,revokeBeforeCommit=false,revokeOnSecondAuthorization=false,wrongThread=false,generationBlocked=false;
     QThread *mainThread=QThread::currentThread();
 };
@@ -72,6 +74,14 @@ public:
         EngineeringInputState result=s->snapshot;
         result.channelCount=s->snapshot.channels.size();result.pointCount=s->snapshot.points.size();result.screenCount=s->snapshot.screens.size();
         if(s->revokeOnRead)s->authorization.bindings.clear();return okay(result);
+    }
+    persistence::DbResult<ForwardBackupInventory> forwardBackupInventory(QStringView,QStringView,const ForwardConfigurationCaptureControl &control)override {
+        if(!control.check()||!s->backup)return failure<ForwardBackupInventory>(persistence::DbErrorCode::PermissionDenied);return okay(*s->backup);
+    }
+    persistence::DbResult<EngineeringWriteResult> importForwardConfiguration(const EngineeringInputState &target,const ForwardBackupInventory &source,QByteArrayView digest,const QHash<QString,QString> &nodes,const EngineeringWriteContext &context)override {
+        ForwardBackupInventory prepared;
+        if(forwardImportRequestSha256(target,digest,nodes)!=context.requestSha256||!prepareForwardConfigurationImport(source,target.project,target.revision,target.setup.rowVersion+1,nodes,&prepared))return failure<EngineeringWriteResult>(persistence::DbErrorCode::InvalidData);
+        return commit("forwardImport",context);
     }
     persistence::DbResult<PublishedConfigurationPage> publishedPage(QStringView,QStringView,const PublishedConfigurationQuery &q)override{
         QMutexLocker lock(&s->mutex);++s->pageReads;
@@ -155,6 +165,35 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+ void forwardBackupEndpointsEnforceScopeAndBindImport(){
+    Harness h({}, {}, "forward");const auto now=QDateTime::currentDateTimeUtc();
+    h.s->authorization.bindings={binding(permissions()+QStringList{"forwarding.read","forwarding.edit"})};
+    auto &target=h.s->snapshot;target.project.createdAtUtc=target.project.updatedAtUtc=now;target.revision.createdAtUtc=target.revision.updatedAtUtc=now;
+    target.setup.setupJson=QJsonDocument(emptyEngineeringSetup(u"project-1",u"forward")).toJson(QJsonDocument::Compact);
+    ForwardBackupInventory source;source.project=target.project;source.revision=target.revision;source.setup=target.setup;
+    Channel channel;channel.projectId="project-1";channel.revisionId="draft-1";channel.channelId="channel-1";channel.nodeId="node-1";channel.protocolId="iec104";channel.createdAtUtc=channel.updatedAtUtc=now;source.channels.append(channel);
+    LogicalPoint point;point.projectId="project-1";point.revisionId="draft-1";point.pointId="point-1";point.name="point";point.iec104Inputs.append({"binding-1","channel-1",1,1,true});point.createdAtUtc=point.updatedAtUtc=now;source.points.append(point);
+    h.s->backup=source;QList<identity::audit::AuditEvent> events;
+    app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{return std::make_unique<Backend>(h.s);},[](QStringView){return QStringList{"node-1"};},{},{},"forward",{},[&](auto event){events.append(std::move(event));return true;});
+    auto exported=wait(api.forwardBackup(h.request("forward-backup")));QCOMPARE(exported.status,200);QCOMPARE(exported.contentType,QByteArray("application/zip"));QCOMPARE(events.size(),1);
+    auto preview=h.request("forward-backup/preview",true);QJsonObject body{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","draft-1"},{"zipBase64",QString::fromLatin1(exported.body.toBase64())}};
+    preview.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+    auto deniedRequest=preview;deniedRequest.headers.remove("x-csrf-token");QCOMPARE(wait(api.forwardBackupPreview(deniedRequest)).status,403);
+    const auto shown=wait(api.forwardBackupPreview(preview));QCOMPARE(shown.status,200);const auto data=json(shown);QCOMPARE(data["channelCount"].toInt(),1);QCOMPARE(data["pointCount"].toInt(),1);QCOMPARE(data["sourceNodes"].toArray().first().toString(),QString("node-1"));
+    auto ungenerated=source;ungenerated.channels.clear();ungenerated.points.clear();auto ungeneratedSetup=QJsonDocument::fromJson(initial()->snapshot.setup.setupJson).object();ungeneratedSetup["scheme"]="forward";
+    auto ungeneratedSources=ungeneratedSetup["sources"].toArray();auto ungeneratedSource=ungeneratedSources.first().toObject();ungeneratedSource["nodeId"]="";ungeneratedSources[0]=ungeneratedSource;ungeneratedSetup["sources"]=ungeneratedSources;
+    ungenerated.setup.setupJson=QJsonDocument(ungeneratedSetup).toJson(QJsonDocument::Compact);h.s->backup=ungenerated;const auto ungeneratedZip=wait(api.forwardBackup(h.request("forward-backup")));QCOMPARE(ungeneratedZip.status,200);
+    auto unresolvedBody=body;unresolvedBody["zipBase64"]=QString::fromLatin1(ungeneratedZip.body.toBase64());auto unresolvedRequest=preview;unresolvedRequest.body=QJsonDocument(unresolvedBody).toJson(QJsonDocument::Compact);
+    const auto unresolvedResponse=wait(api.forwardBackupPreview(unresolvedRequest));QCOMPARE(unresolvedResponse.status,200);const auto unresolved=json(unresolvedResponse);const auto unresolvedKey=forwardImportUnresolvedNodeKey(u"channel-1");
+    QVERIFY(unresolved["sourceNodes"].toArray().contains(unresolvedKey));QVERIFY(unresolved["sourceNodeLabels"].toObject()[unresolvedKey].toString().contains("Collection"));h.s->backup=source;
+    auto corrupt=body;corrupt["zipBase64"]=QString::fromLatin1(QByteArray("bad").toBase64());preview.body=QJsonDocument(corrupt).toJson(QJsonDocument::Compact);QCOMPARE(wait(api.forwardBackupPreview(preview)).status,422);
+    body["operationId"]="import-1";body["expectedProjectRowVersion"]=data["projectRowVersion"];body["expectedRevisionRowVersion"]=data["revisionRowVersion"];body["expectedSetupRowVersion"]=data["setupRowVersion"];body["zipSha256"]=data["zipSha256"];body["nodeMap"]=QJsonObject{{"node-1","other"}};
+    auto import=h.request("forward-backup/import",true);import.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(api.forwardBackupImport(import)).status,400);QCOMPARE(h.s->writes.load(),0);
+    body["nodeMap"]=QJsonObject{{"node-1","node-1"}};import.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto committed=wait(api.forwardBackupImport(import));QCOMPARE(committed.status,200);QCOMPARE(json(committed)["action"].toString(),QString("forwardImport"));QCOMPARE(h.s->writes.load(),1);
+    auto lookup=h.request("operation");lookup.query="projectId=project-1&operationId=import-1";QCOMPARE(wait(api.operation(lookup)).status,200);
+    h.s->authorization.bindings={binding(permissions())};QCOMPARE(wait(api.forwardBackup(h.request("forward-backup"))).status,403);QCOMPARE(wait(api.operation(lookup)).status,403);
+    api.stop();
+ }
  void terminalRepositoryIsUnavailableWithoutAnImplementation(){
     auto state=initial();Backend backend(state);EngineeringWriteContext context;
     const EngineeringGenerationBinding binding{"project-1","draft-1","generate-1","user-1","session-1",QByteArray(64,'a'),QByteArray(32,'e'),1,1};

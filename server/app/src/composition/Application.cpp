@@ -693,10 +693,14 @@ bool Application::start(QString *error)
             return checkpoint.takeValue();
         };
         ForwardIngress::HistoryPoliciesLoader historyPoliciesLoader =
-            [settings = m_config.identity, secrets = m_secrets](
+            [settings = m_config.identity, secrets = m_secrets,
+             noHistory = m_businessProfile.business == u"forward"](
                 QStringView projectId, QStringView nodeId,
                 QStringView revisionId, QString *loadError)
                 -> std::optional<QHash<QString, history::HistoryRecordPolicy>> {
+            // Forwarding never records history, and ingress has already loaded
+            // the exact published input bindings before asking for policies.
+            if (noHistory) return QHash<QString, history::HistoryRecordPolicy>{};
             if (!settings.enabled || !secrets) {
                 if (loadError) *loadError = QStringLiteral("已发布历史策略需要身份数据库连接");
                 return std::nullopt;
@@ -1640,6 +1644,9 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/forward-backup",[this](const auto &r){return m_engineeringHttpApi->forwardBackup(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/forward-backup/preview",[this](const auto &r){return m_engineeringHttpApi->forwardBackupPreview(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/forward-backup/import",[this](const auto &r){return m_engineeringHttpApi->forwardBackupImport(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});

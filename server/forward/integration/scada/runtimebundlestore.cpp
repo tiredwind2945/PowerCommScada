@@ -135,6 +135,20 @@ bool RuntimeBundleStore::stage(QStringView task, const RuntimeBundle &bundle, QS
     if(QFileInfo::exists(receivingPath)&&readFile(receivingPath,RuntimeBundleLimits::ManifestBytes)!=std::optional{manifest})
         return fail(error,"RUNTIME_BUNDLE_STAGE_TASK_CONFLICT");
     if (QFileInfo::exists(manifestPath)) {
+        // The incoming bundle has already passed full model validation. If
+        // the persisted manifest identifies that same bundle, compare each
+        // stored block with its validated bytes without holding a second full
+        // bundle and decoded model in memory. Read all blocks again so disk
+        // corruption or a changed file can never be hidden by the retry.
+        const auto existingBytes=readFile(manifestPath,RuntimeBundleLimits::ManifestBytes);
+        const auto existingManifest=existingBytes?decodeRuntimeBundleManifest(*existingBytes):std::nullopt;
+        if(existingManifest && encodeRuntimeBundleManifest(*existingManifest)==manifest) {
+            for(qsizetype i=0;i<bundle.blocks.size();++i) {
+                const auto stored=readFile(QDir(path).filePath(QString("block-%1.json").arg(i)),RuntimeBundleLimits::BlockBytes);
+                if(!stored || *stored!=bundle.blocks[i])return fail(error,"RUNTIME_BUNDLE_STORE_BLOCK");
+            }
+            return completed(true);
+        }
         const auto existing = readBundle(m_directory, task, error);
         // Reconcile the same task, never overwrite a different or corrupt record.
         return completed(existing && encodeRuntimeBundleManifest(existing->manifest) == manifest);

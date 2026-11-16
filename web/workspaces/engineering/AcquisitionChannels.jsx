@@ -4,9 +4,9 @@ import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import './acquisition-channels.css';
 import {PointFileWarnings} from '../../features/project/PointFileWarnings.jsx';
 
-export function AcquisitionChannels({sources,disabled,limit,onAdd,onEdit,onRemove,sourceRef,runtimeChannelId,warnings=[]}) {
+export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,onEdit,onRemove,sourceRef,runtimeChannelId,warnings=[],toolbarActions}) {
   return <section className="ps-acquisition-channels" aria-label="采集通道">
-    <div className="ps-channel-toolbar"><span>{sources.length} 个通道</span><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button></div>
+    <div className="ps-channel-toolbar"><span>{sources.length} 个通道</span><div className="ps-channel-toolbar-actions">{toolbarActions}<button type="button" className="eg-button" disabled={disabled||sources.length>=limit} onClick={onBatchImport}>批量导入</button><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button></div></div>
     {sources.length ? <div className="ps-channel-table-wrap"><table className="ps-channel-table">
       <thead><tr><th scope="col">通道名称</th><th scope="col">装置地址</th><th scope="col">点表文件</th><th scope="col">配置状态</th><th scope="col">操作</th></tr></thead>
       <tbody>{sources.map((source,index)=><tr key={source.channelId} ref={node=>sourceRef(source.channelId,node)} tabIndex={runtimeChannelId===source.channelId?-1:undefined} className={runtimeChannelId===source.channelId?'ps-runtime-target':''}>

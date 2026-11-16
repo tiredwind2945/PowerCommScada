@@ -5,7 +5,10 @@
 namespace powercommscada::persistence::mysql {
 class MySqlRuntimeCatalogRepository final : public project::IRuntimeCatalogRepository {
 public:
-    static constexpr qsizetype MaximumMetadataRows = 262144;
+    // A published logical point and its authoritative runtime metadata are
+    // visited separately. Allow both representations of a 200,000 point
+    // project, while keeping a fixed bound for the remaining metadata.
+    static constexpr qsizetype MaximumMetadataRows = 524288;
     // Covers a 40,000-point acquisition draft plus per-target derived outputs.
     static constexpr qsizetype MaximumDistinctPoints = 200000;
     static constexpr qsizetype MaximumArtifacts = 64;

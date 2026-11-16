@@ -62,6 +62,23 @@ bool ForwardPublicationResultRecorder::adoptActivatingTask(
     return true;
 }
 
+bool ForwardPublicationResultRecorder::reserveActivatingTask()
+{
+    if (QThread::currentThread() != thread() || m_uncertain
+        || m_operation != Operation::None || !m_dispatch
+        || m_dispatch->state() != ForwardPublicationState::AwaitingReauthorization
+        || m_desired != ForwardPublicationState::AwaitingReauthorization
+        || m_task.status != PublicationTaskStatus::Prepared)
+        return false;
+    auto submission = m_worker.submitTransition(m_task.publicationId,
+        PublicationTaskStatus::Prepared, PublicationTaskStatus::Activating,
+        m_task.rowVersion);
+    if (!submission.accepted()) return false;
+    watch(std::move(submission), Operation::ReserveActivating,
+          PublicationTaskStatus::Activating);
+    return true;
+}
+
 void ForwardPublicationResultRecorder::onStateChanged(
     ForwardPublicationState state)
 {
@@ -160,6 +177,13 @@ void ForwardPublicationResultRecorder::watch(
             }
             if (m_dispatch) m_dispatch->recordCommitOutcome(true);
             emit terminal(m_task);
+        } else if (operation == Operation::ReserveActivating) {
+            if (m_desired == ForwardPublicationState::AwaitingReauthorization
+                && m_dispatch
+                && m_dispatch->state() == ForwardPublicationState::AwaitingReauthorization)
+                emit activatingReserved(m_task);
+            else
+                drive();
         } else if (m_task.status == PublicationTaskStatus::Prepared) {
             if (m_desired == ForwardPublicationState::AwaitingReauthorization
                 && m_dispatch

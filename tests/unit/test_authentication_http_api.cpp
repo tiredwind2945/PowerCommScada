@@ -637,6 +637,10 @@ public:
         const project::DraftArtifactSaveRequest &request) override
     {
         ++*m_writes;
+        if (request.nodeId == u"point-limit")
+            return persistence::DbResult<project::NodeRuntimeArtifact>::failure({
+                persistence::DbErrorCode::CapacityExceeded, {},
+                QStringLiteral("MODEL_SOURCE_POINT_LIMIT"), false});
         if (request.nodeId == u"node-unsettled")
             return persistence::DbResult<project::NodeRuntimeArtifact>::failure({
                 persistence::DbErrorCode::Conflict, QStringLiteral("未完成发布"),
@@ -1875,7 +1879,15 @@ void TestAuthenticationHttpApi::draftModelFailuresAreSafeAndActionable()
         QVERIFY(!response.body.contains("unsafe backend detail"));
         QVERIFY(!response.body.contains("MODEL_"));
     }
-    QCOMPARE(writes->load(), failures.size());
+    save.body = QJsonDocument(QJsonObject{
+        {"schemaVersion", "1"}, {"projectId", "project-1"}, {"revisionId", "revision-1"},
+        {"nodeId", "point-limit"}, {"expectedRevisionRowVersion", "2"},
+        {"expectedArtifactRowVersion", "0"}}).toJson(QJsonDocument::Compact);
+    const auto capacity = waitFor(api.saveDraftArtifact(save));
+    QCOMPARE(capacity.status, 422);
+    QCOMPARE(QJsonDocument::fromJson(capacity.body).object().value("code"), QJsonValue("DRAFT_ARTIFACT_POINT_LIMIT"));
+    QVERIFY(!capacity.body.contains("AUTH_UNAVAILABLE"));
+    QCOMPARE(writes->load(), failures.size()+1);
     QCOMPARE(creates->load(), 0);
     QVERIFY(drafts.stop());
     QVERIFY(identities.stop());

@@ -15,6 +15,7 @@
 #include <QSet>
 #include <QScopeGuard>
 #include <chrono>
+#include <limits>
 #include <powercomm/forwardwire/RecoveryObservation.h>
 
 namespace powercommscada::app {
@@ -224,6 +225,7 @@ bool ForwardIngress::adoptCommittedPartition(const project::PublicationTask &tas
     if(!m_partitionRuntime||!project::validatePublicationTask(task)||task.status!=project::PublicationTaskStatus::Completed||task.artifactFormat!=u"bundle_v1")return false;
     for(auto peer=m_trustedPeers.begin();peer!=m_trustedPeers.end();++peer)if(peer->registration.nodeId==task.nodeId
         &&peer->registration.projectIds.size()==1&&peer->registration.projectIds.contains(task.projectId)){
+        m_bindingLoadTickets.remove(peer.key()+'/'+task.projectId.toUtf8());
         auto &store=m_partitionedStores[task.nodeId][task.projectId];if(store)store->closeSession();store.reset();
         m_isolatedPartitionGuards[task.nodeId].remove(task.projectId);
         m_isolatedPartitionWorkers->fenceNode(task.nodeId);
@@ -930,6 +932,7 @@ void ForwardIngress::stop()
     m_isolatedCommittedBundleLoading = false;
     m_isolatedStartupRoute.reset();
     m_pendingBindingLoads = 0;
+    m_bindingLoadTickets.clear();
     m_pendingEvents = 0;
     m_pendingObservations=0;m_pendingObservationBytes=0;m_observationGroupInFlight=false;
     m_pendingObservationBoundaries=0;
@@ -1073,6 +1076,71 @@ bool ForwardIngress::adoptCommittedBatch(const project::PublicationBatch &batch)
     return adoptCommittedSingleNode(batch.nodes.first().task);
 }
 
+bool ForwardIngress::queueCommittedBindingsLoad(QByteArray fingerprint, QString projectId,
+    QString nodeId, QString revisionId, QString publicationNode,
+    quint64 generation, quint64 ticket, int attempt)
+{
+    const QByteArray key=fingerprint+'/'+projectId.toUtf8();
+    if(generation!=m_bindingGeneration || m_bindingLoadTickets.value(key)!=ticket || !m_bindingsLoader)
+        return false;
+    if(m_pendingBindingLoads>=MaximumPendingBindingLoads) {
+        if(attempt>=5){
+            qCWarning(lcForwardIngress).noquote()<<QStringLiteral("已发布点位归属刷新队列持续繁忙：工程 %1，节点 %2").arg(projectId,nodeId);
+            if(nodeId==publicationNode)emit committedBindingsInstalled(projectId,revisionId,false);
+            return false;
+        }
+        QTimer::singleShot(1000,this,[this,fingerprint,projectId,nodeId,revisionId,publicationNode,generation,ticket,attempt]{
+            queueCommittedBindingsLoad(fingerprint,projectId,nodeId,revisionId,publicationNode,generation,ticket,attempt+1);
+        });
+        return true;
+    }
+    ++m_pendingBindingLoads;
+    const auto loader=m_bindingsLoader;
+    const auto policiesLoader=m_historyPoliciesLoader;
+    m_bindingPool.start([this,generation,ticket,attempt,key,fingerprint,projectId,nodeId,revisionId,publicationNode,loader,policiesLoader]{
+        QString error;
+        const auto bindings=loader(projectId,nodeId,revisionId,&error);
+        const auto policies=bindings && policiesLoader
+            ? policiesLoader(projectId,nodeId,revisionId,&error)
+            : std::optional<QHash<QString,history::HistoryRecordPolicy>>{QHash<QString,history::HistoryRecordPolicy>{}};
+        QMetaObject::invokeMethod(this,[this,generation,ticket,attempt,key,fingerprint,projectId,nodeId,revisionId,publicationNode,bindings,policies,error]{
+            if(generation!=m_bindingGeneration)return;
+            --m_pendingBindingLoads;
+            auto peer=m_trustedPeers.find(fingerprint);
+            if(m_bindingLoadTickets.value(key)!=ticket || peer==m_trustedPeers.end()
+                || peer->trustedConfigRevisions.value(projectId)!=revisionId)return;
+            qsizetype total=bindings?bindings->size():MaximumPublishedPointsPerNode+1;
+            for(auto current=peer->publishedPointBindings.cbegin();current!=peer->publishedPointBindings.cend();++current)
+                if(current.key()!=projectId)total+=current.value().size();
+            bool trustedPolicies=bindings && policies;
+            if(trustedPolicies)for(auto it=policies->cbegin();it!=policies->cend();++it)
+                if(!bindings->contains(it.key())||!history::validateHistoryRecordPolicy(it.value())){trustedPolicies=false;break;}
+            const bool ready=trustedPolicies && total<=MaximumPublishedPointsPerNode;
+            if(ready){
+                peer->publishedPointBindings.insert(projectId,*bindings);
+                peer->publishedHistoryPolicies.insert(projectId,*policies);
+                m_bindingLoadTickets.remove(key);
+            }else{
+                qCWarning(lcForwardIngress).noquote()<<QStringLiteral("已发布点位归属刷新失败或容量超限：工程 %1，节点 %2，原因 %3")
+                    .arg(projectId,nodeId,error.left(160));
+            }
+            if(nodeId==publicationNode)emit committedBindingsInstalled(projectId,revisionId,ready);
+            if(auto session=m_activeNodes.value(nodeId))session->revoke(ready
+                ? integration::forward_::ForwardSessionCloseReason::ConfigurationChanged
+                : integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
+            // Retry temporary source reads, while preserving the same committed
+            // revision and preventing admission with missing trusted bindings.
+            if(!ready && (!bindings || !policies) && attempt<5){
+                static constexpr int delays[]{1000,2000,5000,10000,30000};
+                QTimer::singleShot(delays[attempt],this,[this,fingerprint,projectId,nodeId,revisionId,publicationNode,generation,ticket,attempt]{
+                    queueCommittedBindingsLoad(fingerprint,projectId,nodeId,revisionId,publicationNode,generation,ticket,attempt+1);
+                });
+            }
+        },Qt::QueuedConnection);
+    });
+    return true;
+}
+
 bool ForwardIngress::adoptCommittedSingleNode(
     const project::PublicationTask &task)
 {
@@ -1113,65 +1181,18 @@ bool ForwardIngress::adoptCommittedSingleNode(
                     std::make_shared<realtime::PointPartitionStore>());
             emit pointStateChanged(it->registration.nodeId, task.projectId);
             emit pointPartitionChanged(it->registration.nodeId, task.projectId);
-            if (!m_bindingsLoader
-                || m_pendingBindingLoads >= MaximumPendingBindingLoads) {
+            const QByteArray fingerprint = it.key();
+            const QByteArray key = fingerprint + '/' + task.projectId.toUtf8();
+            if (m_nextBindingLoadTicket == std::numeric_limits<quint64>::max()) {
                 queued = false;
                 continue;
             }
-            ++m_pendingBindingLoads;
-            const quint64 generation = m_bindingGeneration;
-            const QByteArray fingerprint = it.key();
-            const QString projectId = task.projectId;
-            const QString nodeId = it->registration.nodeId;
-            const QString revisionId = task.revisionId;
-            const QString publicationNode=task.nodeId;
-            const auto loader = m_bindingsLoader;
-            const auto policiesLoader = m_historyPoliciesLoader;
-            m_bindingPool.start([this, generation, fingerprint, projectId,
-                                 nodeId, revisionId, publicationNode, loader, policiesLoader] {
-                QString error;
-                const auto bindings = loader(projectId, nodeId, revisionId, &error);
-                const auto policies = bindings && policiesLoader
-                    ? policiesLoader(projectId, nodeId, revisionId, &error)
-                    : std::optional<QHash<QString, history::HistoryRecordPolicy>>{
-                        QHash<QString, history::HistoryRecordPolicy>{}};
-                QMetaObject::invokeMethod(this,
-                    [this, generation, fingerprint, projectId, nodeId,
-                     revisionId, publicationNode, bindings, policies] {
-                    if (generation != m_bindingGeneration) return;
-                    --m_pendingBindingLoads;
-                    auto peer = m_trustedPeers.find(fingerprint);
-                    if (peer == m_trustedPeers.end()
-                        || peer->trustedConfigRevisions.value(projectId)
-                               != revisionId) return;
-                    qsizetype total = bindings ? bindings->size()
-                        : MaximumPublishedPointsPerNode + 1;
-                    for (auto current = peer->publishedPointBindings.cbegin();
-                         current != peer->publishedPointBindings.cend(); ++current)
-                        if (current.key() != projectId)
-                            total += current.value().size();
-                    bool trustedPolicies = bindings && policies;
-                    if (trustedPolicies)
-                        for (auto it = policies->cbegin(); it != policies->cend(); ++it)
-                            if (!bindings->contains(it.key())
-                                || !history::validateHistoryRecordPolicy(it.value())) {
-                                trustedPolicies = false;
-                                break;
-                            }
-                    if (trustedPolicies && total <= MaximumPublishedPointsPerNode) {
-                        peer->publishedPointBindings.insert(projectId, *bindings);
-                        peer->publishedHistoryPolicies.insert(projectId, *policies);
-                    } else
-                        qCWarning(lcForwardIngress).noquote()
-                            << QStringLiteral("已发布点位归属刷新失败或容量超限：工程 %1，节点 %2")
-                                   .arg(projectId, nodeId);
-                    if(nodeId==publicationNode)emit committedBindingsInstalled(projectId,revisionId,trustedPolicies&&total<=MaximumPublishedPointsPerNode);
-                    if (auto session = m_activeNodes.value(nodeId))
-                        session->revoke(trustedPolicies && total <= MaximumPublishedPointsPerNode
-                            ? integration::forward_::ForwardSessionCloseReason::ConfigurationChanged
-                            : integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);
-                    }, Qt::QueuedConnection);
-            });
+            const quint64 ticket = ++m_nextBindingLoadTicket;
+            m_bindingLoadTickets.insert(key, ticket);
+            if (!queueCommittedBindingsLoad(fingerprint, task.projectId,
+                    it->registration.nodeId, task.revisionId, task.nodeId,
+                    m_bindingGeneration, ticket, 0))
+                queued = false;
         }
     const auto sessions = m_activeNodes.values();
     for (const auto &session : sessions)
@@ -1201,6 +1222,12 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             const auto it = m_trustedPeers.constFind(fingerprint.toByteArray());
             if (it == m_trustedPeers.cend()) return std::nullopt;
             auto peer=it.value();
+            for (const auto &projectId : peer.registration.projectIds) {
+                const QByteArray key=it.key()+'/'+projectId.toUtf8();
+                if (m_bindingLoadTickets.contains(key)
+                    && !peer.publishedPointBindings.contains(projectId))
+                    return std::nullopt;
+            }
             if(m_partitionRuntime&&m_partitionPending.contains(peer.registration.nodeId))return std::nullopt;
             const auto partitionStores=m_partitionedStores.value(peer.registration.nodeId);
             for(auto store=partitionStores.cbegin();store!=partitionStores.cend();++store)

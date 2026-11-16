@@ -300,6 +300,9 @@ private slots:
     void ingressCompactSnapshotWorksWithoutPartitionRuntime();
     void legacyIngressBoundsPublishedBindingsAcrossProjects();
     void legacyIngressBoundsCommittedBindingRefresh();
+    void legacyIngressRetriesTransientBindingRefresh_data();
+    void legacyIngressRetriesTransientBindingRefresh();
+    void legacyIngressCancelsStaleBindingRetry();
     void rawTransportWindowsAndGroupCommit_data();
     void rawTransportWindowsAndGroupCommit();
     void rawTransportGlobalBudgetCountsInFlightWork_data();
@@ -385,6 +388,88 @@ void TestForwardHostCapabilities::legacyIngressBoundsCommittedBindingRefresh()
     QVERIFY(ingress.adoptCommittedSingleNode(task));
     QTRY_COMPARE_WITH_TIMEOUT(installed.size(), 1, 30000);
     QCOMPARE(installed.takeFirst().at(2).toBool(), false);
+    ingress.stop();
+}
+
+void TestForwardHostCapabilities::legacyIngressRetriesTransientBindingRefresh_data()
+{
+    QTest::addColumn<bool>("failPolicies");
+    QTest::newRow("binding-load")<<false;
+    QTest::newRow("history-policy-load")<<true;
+}
+
+void TestForwardHostCapabilities::legacyIngressRetriesTransientBindingRefresh()
+{
+    QFETCH(bool,failPolicies);
+    auto config=settings(m_directory.path());
+    auto calls=std::make_shared<std::atomic<int>>(0);
+    auto policyCalls=std::make_shared<std::atomic<int>>(0);
+    auto permit=std::make_shared<QSemaphore>();
+    const auto loader=[calls,permit,failPolicies](QStringView,QStringView,QStringView revision,QString *error)
+        -> std::optional<QHash<QString,fw::TrustedSnapshotBinding>> {
+        if(revision==u"revision-4"){
+            const int n=++*calls;
+            if(n==1 && !failPolicies){if(error)*error="temporary read failure";return std::nullopt;}
+            if(n==2 && !failPolicies && !permit->tryAcquire(1,10000))return std::nullopt;
+        }
+        return QHash<QString,fw::TrustedSnapshotBinding>{{"point-1",{"binding-1","channel-1","iec104","singlePoint"}}};
+    };
+    const auto policies=[policyCalls,permit,failPolicies](QStringView,QStringView,QStringView revision,QString *error)
+        -> std::optional<QHash<QString,history::HistoryRecordPolicy>> {
+        if(revision==u"revision-4"){
+            const int n=++*policyCalls;
+            if(n==1 && failPolicies){if(error)*error="temporary policy failure";return std::nullopt;}
+            if(n==2 && failPolicies && !permit->tryAcquire(1,10000))return std::nullopt;
+        }
+        return QHash<QString,history::HistoryRecordPolicy>{};
+    };
+    app::ForwardIngress ingress;QString error;
+    QVERIFY2(ingress.start(config,{{"project-a","revision-3"}},&error,loader,{},nullptr,policies),qPrintable(error));
+    QSignalSpy installed(&ingress,&app::ForwardIngress::committedBindingsInstalled);
+    project::PublicationTask task;task.publicationId="publication-1";task.projectId="project-a";
+    task.revisionId="revision-4";task.nodeId="node-1";task.initiatedBy="tester";
+    task.sourceRowVersion=1;task.artifactRowVersion=1;task.modelSha256=QByteArray(64,'a');
+    task.status=project::PublicationTaskStatus::Completed;
+    task.createdAtUtc=task.updatedAtUtc=QDateTime::currentDateTimeUtc();
+    QVERIFY(ingress.adoptCommittedSingleNode(task));
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(),1,5000);
+    QCOMPARE(installed.at(0).at(2).toBool(),false);
+    if(failPolicies)QTRY_COMPARE_WITH_TIMEOUT(policyCalls->load(),2,5000);
+    else QTRY_COMPARE_WITH_TIMEOUT(calls->load(),2,5000);
+    QSslSocket blocked;blocked.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
+    blocked.connectToHostEncrypted("127.0.0.1",ingress.listeningPort(),"localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(blocked.isEncrypted(),5000);
+    auto greeting=QJsonDocument::fromJson(hello(false)).object();greeting["appliedConfigRevision"]="revision-4";
+    blocked.write(frame(bytes(greeting)));
+    QTRY_COMPARE_WITH_TIMEOUT(blocked.state(),QAbstractSocket::UnconnectedState,5000);
+    QVERIFY(!ingress.activeSession(u"node-1"));
+    permit->release();
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(),2,10000);
+    QCOMPARE(installed.at(1).at(2).toBool(),true);
+    QCOMPARE(calls->load(),2);
+    ingress.stop();
+}
+
+void TestForwardHostCapabilities::legacyIngressCancelsStaleBindingRetry()
+{
+    auto config=settings(m_directory.path());auto oldCalls=std::make_shared<std::atomic<int>>(0);
+    const auto loader=[oldCalls](QStringView,QStringView,QStringView revision,QString *)
+        -> std::optional<QHash<QString,fw::TrustedSnapshotBinding>> {
+        if(revision==u"revision-4"){++*oldCalls;return std::nullopt;}
+        return QHash<QString,fw::TrustedSnapshotBinding>{{"point-1",{"binding-1","channel-1","iec104","singlePoint"}}};
+    };
+    app::ForwardIngress ingress;QString error;
+    QVERIFY2(ingress.start(config,{{"project-a","revision-3"}},&error,loader),qPrintable(error));
+    QSignalSpy installed(&ingress,&app::ForwardIngress::committedBindingsInstalled);
+    project::PublicationTask task;task.publicationId="publication-1";task.projectId="project-a";
+    task.revisionId="revision-4";task.nodeId="node-1";task.initiatedBy="tester";
+    task.sourceRowVersion=1;task.artifactRowVersion=1;task.modelSha256=QByteArray(64,'a');
+    task.status=project::PublicationTaskStatus::Completed;task.createdAtUtc=task.updatedAtUtc=QDateTime::currentDateTimeUtc();
+    QVERIFY(ingress.adoptCommittedSingleNode(task));QTRY_COMPARE_WITH_TIMEOUT(installed.size(),1,5000);
+    QCOMPARE(installed.at(0).at(2).toBool(),false);
+    task.revisionId="revision-5";QVERIFY(ingress.adoptCommittedSingleNode(task));
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(),2,5000);QCOMPARE(installed.at(1).at(2).toBool(),true);
+    QTest::qWait(1200);QCOMPARE(oldCalls->load(),1);QCOMPARE(installed.size(),2);
     ingress.stop();
 }
 

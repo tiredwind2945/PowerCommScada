@@ -1,5 +1,15 @@
 powercommscada_add_module(powercommscada_project project)
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/ForwardBackupInventory.h
+    src/package/ForwardBackupInventory.cpp
+    include/powercommscada/project/ForwardConfigurationCapture.h
+    src/package/ForwardConfigurationCapture.cpp
+    include/powercommscada/project/ForwardConfigurationZip.h
+    src/package/ForwardConfigurationZip.cpp
+    include/powercommscada/project/ForwardConfigurationImport.h
+    src/package/ForwardConfigurationImport.cpp)
+target_link_libraries(powercommscada_project PRIVATE ZLIB::ZLIB)
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/HistorySelection.h
     src/catalog/HistorySelection.cpp)
 target_sources(powercommscada_project PRIVATE include/powercommscada/project/IPackageRecoveryRuntimeGuard.h)

@@ -372,6 +372,31 @@ private slots:
         QVERIFY2(legacyTask,qPrintable(legacyTask?QString{}:legacyTask.error().diagnosticCode));
         QCOMPARE(legacyTask.value().artifactFormat,QString("legacy"));
         QCOMPARE(legacyTask.value().status,project::PublicationTaskStatus::PendingAuthorization);
+        const auto legacySource=tasks.value()->loadCurrentLegacyDispatchSource(legacyRequest.publicationId,project::PublicationTaskStatus::PendingAuthorization);
+        QVERIFY2(legacySource,qPrintable(legacySource?QString{}:legacySource.error().diagnosticCode));
+        project::PublicationLegacyStamp legacyStamp{legacyRequest.publicationId,legacyTask.value().status,
+            legacyTask.value().rowVersion,legacySource.value().projectRowVersion,legacyTask.value().sourceRowVersion,
+            legacyTask.value().artifactRowVersion,legacyTask.value().modelSha256};
+        QVERIFY(tasks.value()->verifyLegacyStamp(legacyStamp));
+        auto staleLegacy=legacyStamp;++staleLegacy.projectRowVersion;QVERIFY(!tasks.value()->verifyLegacyStamp(staleLegacy));
+        staleLegacy=legacyStamp;++staleLegacy.taskRowVersion;QVERIFY(!tasks.value()->verifyLegacyStamp(staleLegacy));
+        staleLegacy=legacyStamp;staleLegacy.modelSha256=QByteArray(64,'0');QVERIFY(!tasks.value()->verifyLegacyStamp(staleLegacy));
+        {
+            auto inspect=QSqlDatabase::addDatabase("QMYSQL","legacy-reconcile-fixture");
+            inspect.setHostName(config.host);inspect.setPort(config.port);inspect.setDatabaseName(database);inspect.setUserName(config.username);QVERIFY(inspect.open());
+            QSqlQuery sql(inspect);
+            QVERIFY(sql.exec("UPDATE project_publication_tasks SET task_status='actual_unknown',row_version=row_version+1 WHERE publication_id='legacy-compatible-task'"));
+            const auto summary=tasks.value()->loadLegacyReconciliationSource(legacyRequest.publicationId);
+            QVERIFY2(summary,qPrintable(summary?QString{}:summary.error().diagnosticCode));
+            QVERIFY(summary.value().reconciliationMetadataOnly);QVERIFY(summary.value().artifact.modelJson.isEmpty());
+            QCOMPARE(summary.value().artifact.modelSha256,legacyTask.value().modelSha256);
+            QVERIFY(sql.exec("UPDATE project_node_runtime_artifacts SET row_version=row_version+1 WHERE revision_id='legacy-compatible-draft' AND node_id='node'"));
+            QVERIFY(!tasks.value()->loadLegacyReconciliationSource(legacyRequest.publicationId));
+            QVERIFY(sql.exec("UPDATE project_node_runtime_artifacts SET row_version=row_version-1 WHERE revision_id='legacy-compatible-draft' AND node_id='node'"));
+            QVERIFY(sql.exec("UPDATE project_publication_tasks SET task_status='pending_authorization',row_version=row_version-1 WHERE publication_id='legacy-compatible-task'"));
+            sql.finish();inspect.close();
+        }
+        QSqlDatabase::removeDatabase("legacy-reconcile-fixture");
         auto staleCancel=publisher;staleCancel.evaluatedAtUtc=QDateTime::currentDateTimeUtc().addSecs(-3);
         QVERIFY(!tasks.value()->cancelPendingAuthorized(legacyRequest,staleCancel));
         publisher.evaluatedAtUtc=QDateTime::currentDateTimeUtc();
@@ -398,6 +423,75 @@ private slots:
         cancelSql.finish();cancelDb.close();cancelDb=QSqlDatabase();QSqlDatabase::removeDatabase("cancel-authority");
 
     }
+    void forwardSingleModelSourceCapacity()
+    {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if (!database.startsWith("powercommscada_runtime_bundle_")
+            || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)
+            QSKIP("Requires a disposable runtime_bundle MySQL database");
+        MySqlProbeConfig config; config.host="127.0.0.1";
+        config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
+        config.databaseName=database;config.username="root";
+        auto migrations=loadMySqlMigrations();QVERIFY(migrations);
+        MySqlMigrationOptions options;options.connection=config;options.actor="single-model-capacity-test";options.backupConfirmed=true;
+        const auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY(migrated);
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+        auto revisions=MySqlProjectRevisionRepository::connect(config,{});QVERIFY(revisions);
+        project::Project p;p.projectId="single-model-project";p.name="单体容量隔离测试";
+        p.status=project::ProjectStatus::PendingActivation;QVERIFY(projects.value()->create(p));
+        project::ProjectRevision r;r.projectId=p.projectId;r.revisionId="single-model-draft";
+        QVERIFY(revisions.value()->createDraft(r,1,0));
+        auto channels=MySqlChannelRepository::connect(config,{});QVERIFY(channels);
+        project::Channel channel;channel.projectId=p.projectId;channel.revisionId=r.revisionId;
+        channel.channelId="channel";channel.nodeId="node";channel.protocolId="iec104";channel.enabled=true;
+        project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";settings.port=2404;
+        channel.iec104Client=settings;QVERIFY(channels.value()->createInDraft(channel,1));
+        {
+            auto db=QSqlDatabase::addDatabase("QMYSQL","single-model-capacity-fixture");
+            db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName(config.username);QVERIFY(db.open());
+            QSqlQuery query(db);
+            auto insertPoints=[&](int begin,int end) {
+                for(int first=begin;first<end;first+=1000){
+                    QStringList values;
+                    for(int i=first;i<qMin(first+1000,end);++i)
+                        values.append(QString("('single-model-draft','p%1','single_point','Point','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'[{\"bindingId\":\"b%1\",\"channelId\":\"channel\",\"ioa\":%2,\"typeId\":1,\"enabled\":true}]')").arg(i,6,10,QChar('0')).arg(i+1));
+                    if(!query.exec("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES "+values.join(',')))return false;
+                }
+                return true;
+            };
+            QVERIFY2(insertPoints(0,40001),qPrintable(query.lastError().text()));
+            const auto original=revisions.value()->loadDraftRuntimeModelSource(r.revisionId);
+            QVERIFY(!original);QCOMPARE(original.error().diagnosticCode,QString("MODEL_SOURCE_POINT_LIMIT"));
+            QVERIFY(query.exec("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('single-model-draft',1,'{\"scheme\":\"forward\"}')"));
+            {const auto forward=revisions.value()->loadDraftRuntimeModelSource(r.revisionId);QVERIFY2(forward,qPrintable(forward?QString{}:forward.error().diagnosticCode));QCOMPARE(forward.value().points.size(),qsizetype(40001));}
+            {
+                integration::forward_::FrameworkAppRuntimeModelBuilder builder;
+                project::DraftRuntimeModelService service(*revisions.value(),builder);
+                const auto model=service.buildForNode(r.revisionId,2,u"node");
+                QVERIFY2(model,qPrintable(model?QString{}:model.error().diagnosticCode));
+                QVERIFY(!model.value().modelJson.isEmpty());
+            }
+            QVERIFY2(insertPoints(40001,168744),qPrintable(query.lastError().text()));
+            {
+                integration::forward_::FrameworkAppRuntimeModelBuilder builder;
+                project::DraftRuntimeModelService service(*revisions.value(),builder);
+                const auto model=service.buildForNode(r.revisionId,2,u"node");
+                QVERIFY2(model,qPrintable(model?QString{}:model.error().diagnosticCode));
+                QVERIFY(!model.value().modelJson.isEmpty());
+            }
+            QVERIFY2(insertPoints(168744,200000),qPrintable(query.lastError().text()));
+            {const auto forward=revisions.value()->loadDraftRuntimeModelSource(r.revisionId);QVERIFY2(forward,qPrintable(forward?QString{}:forward.error().diagnosticCode));QCOMPARE(forward.value().points.size(),qsizetype(200000));}
+            QVERIFY(insertPoints(200000,200001));
+            const auto overflow=revisions.value()->loadDraftRuntimeModelSource(r.revisionId);
+            QVERIFY(!overflow);QCOMPARE(overflow.error().diagnosticCode,QString("MODEL_SOURCE_POINT_LIMIT"));
+            QVERIFY(query.exec("UPDATE project_engineering_setups SET setup_json='{\"scheme\":\"auxiliary\"}' WHERE revision_id='single-model-draft'"));
+            const auto auxiliary=revisions.value()->loadDraftRuntimeModelSource(r.revisionId);
+            QVERIFY(!auxiliary);QCOMPARE(auxiliary.error().diagnosticCode,QString("MODEL_SOURCE_POINT_LIMIT"));
+            query.finish();db.close();
+        }
+        QSqlDatabase::removeDatabase("single-model-capacity-fixture");
+    }
+
     void pagedCapacitySourceAndPolicyIsolation()
     {
         const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

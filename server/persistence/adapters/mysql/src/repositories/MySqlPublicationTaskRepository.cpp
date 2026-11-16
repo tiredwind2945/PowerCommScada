@@ -788,10 +788,38 @@ DbResult<project::CurrentPublicationSource>
 MySqlPublicationTaskRepository::loadReconciliationSourceBounded(
     QStringView publicationId, const PowerComm::ForwardWire::RuntimeBundleBudget &budget)
 {
+    const auto task=find(publicationId);
+    if(!task)return DbResult<project::CurrentPublicationSource>::failure(task.error());
+    if(task.value() && task.value()->artifactFormat==QStringLiteral("legacy"))
+        return loadLegacyReconciliationSource(publicationId);
     // Reserve before reading the format, so a concurrent format change cannot
     // race a metadata probe and lead to an unbudgeted bundle load. Legacy
     // sources release the reservation as soon as the read completes.
     return loadCurrentSourceBounded(publicationId,project::PublicationTaskStatus::ActualUnknown,budget);
+}
+
+DbResult<project::CurrentPublicationSource>
+MySqlPublicationTaskRepository::loadLegacyReconciliationSource(QStringView publicationId)
+{
+    using Result=DbResult<project::CurrentPublicationSource>;
+    const auto stored=find(publicationId);if(!stored)return Result::failure(stored.error());
+    if(!stored.value() || stored.value()->artifactFormat!=QStringLiteral("legacy")
+        || stored.value()->status!=project::PublicationTaskStatus::ActualUnknown)
+        return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("单体核查来源无效"),QStringLiteral("PUBLICATION_RECONCILE_SOURCE_INVALID")));
+    const auto &task=*stored.value();
+    QSqlQuery q(m_impl->database);q.prepare(QStringLiteral("SELECT row_version FROM projects WHERE project_id=?"));q.addBindValue(task.projectId);
+    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法读取核查工程"),q.lastError(),QStringLiteral("PUBLICATION_RECONCILE_PROJECT_READ")));
+    if(!q.next())return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("核查工程不存在"),QStringLiteral("PUBLICATION_RECONCILE_PROJECT_MISSING")));
+    const auto projectVersion=q.value(0).toULongLong();q.finish();
+    project::PublicationLegacyStamp stamp{task.publicationId,task.status,task.rowVersion,projectVersion,
+        task.sourceRowVersion,task.artifactRowVersion,task.modelSha256};
+    const auto checked=verifyLegacyStamp(stamp);if(!checked)return Result::failure(checked.error());
+    project::CurrentPublicationSource source;source.task=task;source.projectRowVersion=projectVersion;
+    source.revisionRowVersion=task.sourceRowVersion;source.reconciliationMetadataOnly=true;
+    source.artifact.projectId=task.projectId;source.artifact.revisionId=task.revisionId;source.artifact.nodeId=task.nodeId;
+    source.artifact.sourceRowVersion=task.sourceRowVersion;source.artifact.rowVersion=task.artifactRowVersion;
+    source.artifact.modelSha256=task.modelSha256;
+    return Result::success(std::move(source));
 }
 
 DbResult<project::CurrentPublicationSource>
@@ -1139,6 +1167,39 @@ DbResult<void> MySqlPublicationTaskRepository::verifyBundleStamp(const project::
     for(int i=0;i<2;++i)q.addBindValue(QString::fromLatin1(stamp.planSha256));
     if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法核查分块发布版本"),q.lastError(),QStringLiteral("PUBLICATION_BUNDLE_STAMP_READ")));
     if(!q.next())return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("分块发布来源已变化"),QStringLiteral("PUBLICATION_BUNDLE_STAMP_CHANGED")));
+    return Result::success();
+}
+
+DbResult<void> MySqlPublicationTaskRepository::verifyLegacyStamp(const project::PublicationLegacyStamp &stamp)
+{
+    using Result=DbResult<void>;
+    const auto thread=m_impl->owner.verifyAccess(QStringLiteral("mysql-publication-task-repository"));if(!thread)return Result::failure(thread.error());
+    static const QRegularExpression sha(QStringLiteral("^[0-9a-f]{64}$"));
+    if(!validId(stamp.publicationId)||!stamp.taskRowVersion||!stamp.projectRowVersion||!stamp.sourceRowVersion||!stamp.artifactRowVersion
+        ||!sha.match(QString::fromLatin1(stamp.modelSha256)).hasMatch()
+        ||(stamp.taskStatus!=project::PublicationTaskStatus::PendingAuthorization&&stamp.taskStatus!=project::PublicationTaskStatus::Preparing
+           &&stamp.taskStatus!=project::PublicationTaskStatus::Prepared&&stamp.taskStatus!=project::PublicationTaskStatus::Activating
+           &&stamp.taskStatus!=project::PublicationTaskStatus::ActualUnknown))
+        return Result::failure(error(DbErrorCode::InvalidData,QStringLiteral("单体发布版本戳无效"),QStringLiteral("PUBLICATION_LEGACY_STAMP_INVALID")));
+    QSqlQuery q(m_impl->database);q.prepare(QStringLiteral(
+        "SELECT 1 FROM project_publication_tasks t JOIN projects p ON p.project_id=t.project_id "
+        "JOIN project_revisions r ON r.revision_id=t.revision_id AND r.project_id=t.project_id "
+        "JOIN project_node_runtime_artifacts a ON a.revision_id=t.revision_id AND a.node_id=t.node_id "
+        "LEFT JOIN project_revisions active ON active.revision_id=p.active_revision_id "
+        "WHERE t.publication_id=? AND t.artifact_format='legacy' AND t.task_status=? AND t.row_version=? "
+        "AND p.row_version=? AND r.revision_status='draft' AND r.row_version=? "
+        "AND t.source_row_version=? AND a.source_row_version=? AND t.artifact_row_version=? AND a.row_version=? "
+        "AND t.model_sha256=? AND a.model_sha256=? AND COALESCE(p.active_revision_id,'')=t.expected_actual_revision "
+        "AND ((p.project_status='pending_activation' AND t.activation_required=1 AND p.active_revision_id IS NULL) "
+        "OR (p.project_status='active' AND active.project_id=t.project_id AND active.revision_status='published')) "
+        "AND NOT EXISTS(SELECT 1 FROM project_publication_bundle_bindings b WHERE b.publication_id=t.publication_id)"));
+    q.addBindValue(stamp.publicationId);q.addBindValue(project::publicationTaskStatusName(stamp.taskStatus));q.addBindValue(QVariant::fromValue(stamp.taskRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.projectRowVersion));q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));q.addBindValue(QVariant::fromValue(stamp.sourceRowVersion));
+    q.addBindValue(QVariant::fromValue(stamp.artifactRowVersion));q.addBindValue(QVariant::fromValue(stamp.artifactRowVersion));
+    q.addBindValue(QString::fromLatin1(stamp.modelSha256));q.addBindValue(QString::fromLatin1(stamp.modelSha256));
+    if(!q.exec())return Result::failure(sqlError(QStringLiteral("无法核查单体发布版本"),q.lastError(),QStringLiteral("PUBLICATION_LEGACY_STAMP_READ")));
+    if(!q.next())return Result::failure(error(DbErrorCode::Conflict,QStringLiteral("单体发布来源已变化"),QStringLiteral("PUBLICATION_LEGACY_STAMP_CHANGED")));
     return Result::success();
 }
 
@@ -1558,8 +1619,14 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     const project::PublicationBundleStamp *stamp)
 {
     using Result = DbResult<project::PublicationTask>;
-    auto source = stamp ? loadReconciliationSourceForStamp(*stamp)
-                        : loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    auto source = [&]() -> DbResult<project::CurrentPublicationSource> {
+        if(stamp)return loadReconciliationSourceForStamp(*stamp);
+        const auto current=find(publicationId);
+        if(!current)return DbResult<project::CurrentPublicationSource>::failure(current.error());
+        if(current.value() && current.value()->artifactFormat==QStringLiteral("bundle_v1"))
+            return loadCurrentSource(publicationId,project::PublicationTaskStatus::ActualUnknown);
+        return loadLegacyReconciliationSource(publicationId);
+    }();
     if (!source) return Result::failure(source.error());
     const auto &task = source.value().task;
     const auto conflict = [] {
@@ -1639,8 +1706,14 @@ DbResult<project::PublicationTask> MySqlPublicationTaskRepository::reconcileObse
     const project::PublicationBundleStamp *stamp)
 {
     using Result = DbResult<project::PublicationTask>;
-    auto source = stamp ? loadReconciliationSourceForStamp(*stamp)
-                        : loadCurrentSource(publicationId, project::PublicationTaskStatus::ActualUnknown);
+    auto source = [&]() -> DbResult<project::CurrentPublicationSource> {
+        if(stamp)return loadReconciliationSourceForStamp(*stamp);
+        const auto current=find(publicationId);
+        if(!current)return DbResult<project::CurrentPublicationSource>::failure(current.error());
+        if(current.value() && current.value()->artifactFormat==QStringLiteral("bundle_v1"))
+            return loadCurrentSource(publicationId,project::PublicationTaskStatus::ActualUnknown);
+        return loadLegacyReconciliationSource(publicationId);
+    }();
     if (!source) return Result::failure(source.error());
     const auto &task = source.value().task;
     const auto conflict = [] {

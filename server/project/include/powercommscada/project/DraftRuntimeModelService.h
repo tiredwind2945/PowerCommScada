@@ -35,7 +35,8 @@ public:
     persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle> buildRealtimeBundleForNode(
         QStringView revisionId, quint64 expectedRevisionRowVersion, QStringView nodeId,
         const PowerComm::ForwardWire::RuntimePartitionPlan *previous = nullptr,
-        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition);
+        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition,
+        PowerComm::ForwardWire::RuntimePartitionPlan *validatedPlan = nullptr);
 
 private:
     IProjectRevisionRepository &m_revisions;

@@ -15,6 +15,7 @@
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QElapsedTimer>
 #include <QTest>
 using namespace PowerComm::ForwardWire;
 using namespace powercommscada::integration::forward_;
@@ -493,6 +494,23 @@ private slots:
         }
         QVERIFY(QFile::remove(path));ManagedConfigSnapshotStore pointers(path);QVERIFY(!pointers.confirmedAbsent());
         ManagedConfigService broken(5000,path);QVERIFY(!broken.restore(u"node",factory));
+    }
+    void bundleRepeatStageChecksEveryStoredByte()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());RuntimeBundleStore store(directory.path());
+        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_STAGE_POINTS")>0
+            ?qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_STAGE_POINTS"):1000;
+        QString error;auto bundle=build(source(count,1),&error);QVERIFY2(bundle,qPrintable(error));
+        QVERIFY2(store.stage(u"repeat-task",*bundle,&error),qPrintable(error));
+        QElapsedTimer timer;timer.start();std::optional<PowerComm::ForwardModel::DecodedRuntimeBundle> decoded;
+        QVERIFY2(store.stage(u"repeat-task",*bundle,&error,&decoded),qPrintable(error));
+        const auto elapsed=timer.elapsed();QVERIFY(decoded);QCOMPARE(decoded->model.points.size(),count);
+        qInfo()<<"bundle repeat stage points"<<count<<"ms"<<elapsed;
+        const auto task=QString::fromLatin1(QCryptographicHash::hash("repeat-task",QCryptographicHash::Sha256).toHex());
+        QFile block(QDir(directory.path()).filePath(task+"/block-0.json"));QVERIFY(block.open(QIODevice::ReadWrite));
+        auto bytes=block.readAll();QVERIFY(!bytes.isEmpty());bytes[0]=bytes[0]=='{'?'[':'{';QVERIFY(block.seek(0));QCOMPARE(block.write(bytes),qint64(bytes.size()));block.close();
+        decoded.reset();error.clear();QVERIFY(!store.stage(u"repeat-task",*bundle,&error,&decoded));
+        QCOMPARE(error,QString("RUNTIME_BUNDLE_STORE_BLOCK"));QVERIFY(!decoded);
     }
     void bundleStageCommitAndRestart()
     {

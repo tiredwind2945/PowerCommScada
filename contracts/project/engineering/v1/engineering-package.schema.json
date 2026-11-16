@@ -93,7 +93,9 @@
           "enum": [
             "initialize",
             "save",
-            "generate"
+            "generate",
+            "historySelect",
+            "forwardImport"
           ]
         },
         "requestSha256": {

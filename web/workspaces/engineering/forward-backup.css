@@ -1,0 +1,30 @@
+.eg-dialog:has(.ps-backup-dialog){width:min(620px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
+dialog.eg-dialog[open]:has(.ps-backup-dialog){display:flex;flex-direction:column;overflow:hidden}
+dialog.eg-dialog:has(.ps-backup-dialog)>.eg-dialog-header,dialog.eg-dialog:has(.ps-backup-dialog)>.eg-dialog-footer{flex:none}
+dialog.eg-dialog:has(.ps-backup-dialog)>.eg-dialog-body{flex:1 1 auto;min-height:0;overflow:auto}
+.ps-backup-dialog{display:grid;gap:20px;min-width:0;color:var(--pc-ink,#26394f);font:400 13px/1.55 var(--pc-font,inherit)}
+.ps-backup-dialog p{margin:0}
+.ps-backup-intro{color:var(--pc-muted,#60748a)}
+.ps-backup-section{display:grid;gap:12px;min-width:0;padding-top:18px;border-top:1px solid var(--pc-border,#dce4ed)}
+.ps-backup-section h3{margin:0 0 4px;font-size:14px;line-height:1.4;font-weight:600}
+.ps-backup-section>div:first-child p,.ps-backup-nodes>p{color:var(--pc-muted,#60748a)}
+.ps-backup-export-row{display:flex;align-items:end;gap:10px;min-width:0}
+.ps-backup-export-row label,.ps-backup-nodes label{display:grid;gap:6px;min-width:0;margin:0;font-weight:600}
+.ps-backup-export-row label{flex:1;max-width:340px}
+.ps-backup-dialog select{box-sizing:border-box;width:100%;min-width:0;height:40px;padding:0 12px;border:1px solid var(--pc-control-border,#cbd7e5);border-radius:6px;background:var(--pc-surface,#fff);color:var(--pc-ink,#26394f);font:400 13px/20px var(--pc-font,inherit)}
+.ps-backup-export-row .eg-button{flex:none;white-space:nowrap}
+.ps-backup-file-row{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.ps-backup-file-row>span{min-width:0;color:var(--pc-muted,#60748a);overflow-wrap:anywhere}
+.ps-backup-file-button{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:40px;padding:0 12px;border:1px solid var(--pc-control-border,#cbd7e5);border-radius:6px;background:var(--pc-surface,#fff);color:var(--pc-ink,#26394f);cursor:pointer}
+.ps-backup-file-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.ps-backup-file-button:focus-within{outline:2px solid var(--pc-focus,#4186f4);outline-offset:2px}
+.ps-backup-file-button.is-disabled{opacity:.5;cursor:default}.ps-backup-file-button.is-disabled input{cursor:default}
+.ps-backup-preview{display:grid;gap:14px;min-width:0;padding:16px;border:1px solid var(--pc-border,#dce4ed);border-radius:6px;background:var(--pc-surface-subtle,#f6f8fb)}
+.ps-backup-preview-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}.ps-backup-preview-heading span{color:var(--pc-muted,#60748a);font-size:12px}
+.ps-backup-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}.ps-backup-details div{min-width:0}.ps-backup-details dt{color:var(--pc-muted,#60748a);font-size:12px}.ps-backup-details dd{margin:3px 0 0;overflow-wrap:anywhere}
+.ps-backup-counts{display:flex;gap:8px;flex-wrap:wrap}.ps-backup-counts span{padding:4px 9px;border:1px solid var(--pc-border,#dce4ed);border-radius:4px;background:var(--pc-surface,#fff);color:var(--pc-muted,#60748a)}.ps-backup-counts strong{margin-left:3px;color:var(--pc-ink,#26394f)}
+.ps-backup-destinations{overflow-wrap:anywhere;color:var(--pc-muted,#60748a)}
+.ps-backup-nodes{display:grid;gap:10px;min-width:0;padding-top:14px;border-top:1px solid var(--pc-border,#dce4ed)}.ps-backup-nodes label span{overflow-wrap:anywhere}.ps-backup-nodes select{font-weight:400}
+.ps-backup-notice{padding:10px 12px;border:1px solid #cddff1;border-radius:6px;background:#f4f8fd;overflow-wrap:anywhere}.ps-backup-notice.is-error{border-color:#ebc4c4;background:#fff4f4;color:#ad3434}.ps-backup-warning{color:#98642d!important}
+.ps-backup-footer-note{margin-right:auto;color:var(--pc-muted,#60748a);font-size:12px}
+@media(max-width:600px){.ps-backup-export-row{align-items:stretch;flex-direction:column}.ps-backup-export-row label{max-width:none}.ps-backup-export-row .eg-button{align-self:flex-start}.ps-backup-details{grid-template-columns:minmax(0,1fr)}.ps-backup-footer-note{flex-basis:100%}}

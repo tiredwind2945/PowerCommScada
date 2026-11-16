@@ -30,6 +30,8 @@ public:
                 if (!m_pending || request != m_request) return;
                 m_pending = false;
                 m_finished = true;
+                m_negative = error.code == PowerComm::ErrorCode::ProtocolError
+                    && error.message == QStringLiteral("总召被对端否定") && m_seenCount == 0;
                 if (error) fail(QStringLiteral("general interrogation failed: ") + error.message);
                 if (m_seenCount != m_pointCount)
                     fail(QStringLiteral("GI delivered %1 / %2 unique points").arg(m_seenCount).arg(m_pointCount));
@@ -52,12 +54,13 @@ public:
     bool beginGi() {
         if (!isConnected() || m_pending) return false;
         m_seen.fill(false);m_seenCount=0;m_samples=0;m_failures=0;m_failure.clear();
-        m_finished=false;m_pending=true;m_elapsed.start();
+        m_finished=false;m_pending=true;m_negative=false;m_elapsed.start();
         m_request=m_client.requestGeneralInterrogation();
         if (!m_request) {m_pending=false;m_finished=true;fail(QStringLiteral("GI request rejected"));return false;}
         return true;
     }
     bool finished() const { return m_finished; }
+    bool negativeConfirmation() const { return m_finished && m_negative; }
     bool passed() const { return m_finished && m_failures == 0 && m_seenCount == m_pointCount; }
     int uniquePoints() const { return m_seenCount; }
     quint64 samples() const { return m_samples; }
@@ -96,6 +99,6 @@ private:
     QElapsedTimer m_elapsed;
     quint64 m_request=0, m_samples=0, m_failures=0;
     int m_seenCount=0;
-    bool m_pending=false, m_finished=false;
+    bool m_pending=false, m_finished=false, m_negative=false;
     QString m_failure;
 };

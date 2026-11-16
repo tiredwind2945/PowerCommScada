@@ -16,6 +16,11 @@ function(powercommscada_add_unit_test test_name)
     )
 endfunction()
 
+add_executable(powercommscada_unit_forward_backup_inventory test_forward_backup_inventory.cpp)
+target_link_libraries(powercommscada_unit_forward_backup_inventory PRIVATE powercommscada_project Qt6::Test)
+add_test(NAME powercommscada_unit_forward_backup_inventory COMMAND powercommscada_unit_forward_backup_inventory)
+set_tests_properties(powercommscada_unit_forward_backup_inventory PROPERTIES TIMEOUT 60)
+
 find_package(Qt6 6.10 REQUIRED COMPONENTS Gui)
 add_executable(powercommscada_unit_runtime_partition_plan test_runtime_partition_plan.cpp)
 target_link_libraries(powercommscada_unit_runtime_partition_plan PRIVATE powercomm_forwardwire Qt6::Test)

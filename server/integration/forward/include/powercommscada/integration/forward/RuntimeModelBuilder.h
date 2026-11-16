@@ -101,7 +101,8 @@ public:
         QStringView targetNodeId,
         const PowerComm::ForwardWire::RuntimePartitionPlan *previous = nullptr,
         QString *error = nullptr,
-        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition) const;
+        qsizetype pointsPerPartition = PowerComm::ForwardWire::RuntimePartitionLimits::ExtendedPointsPerPartition,
+        PowerComm::ForwardWire::RuntimePartitionPlan *validatedPlan = nullptr) const;
 };
 
 } // namespace powercommscada::integration::forward_

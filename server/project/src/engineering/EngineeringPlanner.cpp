@@ -160,6 +160,12 @@ struct Planner {
     QHash<QString, const LogicalPoint *> existingPointById;
     QMap<QString,equipment::Station> stations;
     QMap<QString,QString> pointCategories,pointEquipment,automaticEquipment;
+    // Reuse deterministic IDs within one plan, with a fixed bound for inputs
+    // that assign a different device to every point.
+    QHash<QString,QString> generatedStationIds;
+    QHash<QPair<QString,QPair<QString,QString>>,QString> generatedDeviceIds;
+    QHash<QString,bool> addressValidity,timeZoneValidity;
+    QHash<QString,Channel> validatedChannels;
     QSet<QString> importedPoints,missingNodeChannels;
     QMap<QString,QPair<QString,QString>> changedAutomaticFiles;
     // A file can have multiple historical hashes; retain whether they differ
@@ -415,7 +421,11 @@ struct Planner {
         auto categoryText=cell("category").isEmpty()?source.value("category").toString():cell("category");
         if(!explicitEquipment&&!sourceKey.isEmpty()){
             const auto key=channelId+":"+source["stationCode"].toString()+":"+(structure["automatic"].toBool()?structure["deviceId"].toString()+":"+structure["groupName"].toString():sourceKey);
-            equipmentCode=priorOrigin.isEmpty()?automaticEquipment.value(key,stable(u"auto-",{channelId,sourceKey})):priorOrigin["equipmentCode"].toString();
+            if(!priorOrigin.isEmpty())equipmentCode=priorOrigin["equipmentCode"].toString();
+            else {
+                const auto existing=automaticEquipment.constFind(key);
+                equipmentCode=existing==automaticEquipment.cend()?stable(u"auto-",{channelId,sourceKey}):existing.value();
+            }
             automaticEquipment[key]=equipmentCode;
             if(equipmentName.isEmpty())equipmentName=structure["groupName"].toString().left(128);
             if(categoryText.isEmpty()||(cell("category").isEmpty()&&categoryText=="general"))categoryText=structure["module"].toString();
@@ -450,13 +460,37 @@ struct Planner {
             }
             return;
         }
-        QString validation;QHostAddress endpoint;
-        if(!endpoint.setAddress(settings.remoteAddress))bad("REMOTE_ADDRESS_REQUIRED",QStringLiteral("请填写有效的装置 IPv4 或 IPv6 地址"),"remoteAddress");
+        QString validation;
+        const auto validAddress=[&] {
+            const auto found=addressValidity.constFind(settings.remoteAddress);
+            if(found!=addressValidity.cend())return found.value();
+            QHostAddress endpoint;const bool valid=endpoint.setAddress(settings.remoteAddress);
+            if(addressValidity.size()<4096)addressValidity.insert(settings.remoteAddress,valid);
+            return valid;
+        };
+        const auto validTimeZone=[&] {
+            if(settings.stationTimeZone.isEmpty())return true;
+            const auto found=timeZoneValidity.constFind(settings.stationTimeZone);
+            if(found!=timeZoneValidity.cend())return found.value();
+            const bool valid=QTimeZone(settings.stationTimeZone.toUtf8()).isValid();
+            if(timeZoneValidity.size()<4096)timeZoneValidity.insert(settings.stationTimeZone,valid);
+            return valid;
+        };
+        if(!validAddress())bad("REMOTE_ADDRESS_REQUIRED",QStringLiteral("请填写有效的装置 IPv4 或 IPv6 地址"),"remoteAddress");
         if(!settings.port)bad("PORT_REQUIRED",QStringLiteral("请填写装置端口（1～65535）"),"port");
         if(!settings.commonAddress)bad("COMMON_ADDRESS_REQUIRED",QStringLiteral("请填写 IEC104 公共地址（1～65535）"),"commonAddress");
-        if(!settings.stationTimeZone.isEmpty()&&!QTimeZone(settings.stationTimeZone.toUtf8()).isValid())bad("TIMEZONE_INVALID",QStringLiteral("装置时区无效，例如 Asia/Shanghai 或 UTC"),"stationTimeZone");
-        if(before==issueCount&&!validateChannel(c,&validation))bad("CONNECTION_INVALID",validation,"remoteAddress");
-        if(channels.contains(channelId)&&channelJson(channels.value(channelId))!=channelJson(c))bad("CHANNEL_CONFLICT",QStringLiteral("同一通道的节点、地址或公共地址不一致，请分为不同通道"),"remoteAddress");
+        if(!validTimeZone())bad("TIMEZONE_INVALID",QStringLiteral("装置时区无效，例如 Asia/Shanghai 或 UTC"),"stationTimeZone");
+        if(before==issueCount) {
+            const auto priorChannel=validatedChannels.constFind(channelId);
+            if(priorChannel==validatedChannels.cend()||!(priorChannel.value()==c)) {
+                if(!validateChannel(c,&validation))bad("CONNECTION_INVALID",validation,"remoteAddress");
+                else if(validatedChannels.size()<4096||validatedChannels.contains(channelId))validatedChannels.insert(channelId,c);
+            }
+        }
+        const auto priorChannel=channels.constFind(channelId);
+        if(priorChannel!=channels.cend()&&!(priorChannel.value()==c)
+            &&channelJson(priorChannel.value())!=channelJson(c))
+            bad("CHANNEL_CONFLICT",QStringLiteral("同一通道的节点、地址或公共地址不一致，请分为不同通道"),"remoteAddress");
         LogicalPoint p;p.projectId=c.projectId;p.revisionId=c.revisionId;p.pointId=pointId;p.name=name;p.unit=cell("unit");p.type=type;
         // Defaults apply only to new logical points. Explicitly disabled and
         // custom policies on existing points survive re-import and regeneration.
@@ -519,10 +553,17 @@ struct Planner {
         channels.insert(channelId,c);points.insert(pointId,p);
         auto stationCode=cell("stationCode").isEmpty()?source.value("stationCode").toString():cell("stationCode");if(stationCode.isEmpty())stationCode="site";
         auto stationName=cell("stationName").isEmpty()?source.value("stationName").toString():cell("stationName");if(stationName.isEmpty())stationName=snapshot.project.name;
-        auto stationId=stable(u"s-",{c.projectId,stationCode});
-        auto deviceId=stable(u"e-",{c.projectId,stationCode,channelId,equipmentCode});
-        stationId=previousStationByCode.value(stationCode,stationId);
-        deviceId=previousDeviceBySource.value(qMakePair(stationCode,qMakePair(channelId,equipmentCode)),deviceId);
+        const auto previousStation=previousStationByCode.constFind(stationCode);
+        QString stationId;
+        if(previousStation!=previousStationByCode.cend())stationId=previousStation.value();
+        else if(const auto cached=generatedStationIds.constFind(stationCode);cached!=generatedStationIds.cend())stationId=cached.value();
+        else {stationId=stable(u"s-",{c.projectId,stationCode});if(generatedStationIds.size()<4096)generatedStationIds.insert(stationCode,stationId);}
+        const auto deviceKey=qMakePair(stationCode,qMakePair(channelId,equipmentCode));
+        const auto previousDevice=previousDeviceBySource.constFind(deviceKey);
+        QString deviceId;
+        if(previousDevice!=previousDeviceBySource.cend())deviceId=previousDevice.value();
+        else if(const auto cached=generatedDeviceIds.constFind(deviceKey);cached!=generatedDeviceIds.cend())deviceId=cached.value();
+        else {deviceId=stable(u"e-",{c.projectId,stationCode,channelId,equipmentCode});if(generatedDeviceIds.size()<4096)generatedDeviceIds.insert(deviceKey,deviceId);}
         if(stations.contains(stationId)&&stations.value(stationId).name!=stationName)bad("STATION_CONFLICT",QStringLiteral("相同站点编码对应不同名称"),"stationCode");
         stations.insert(stationId,{stationId,stationName,stationCode,{}});
         const auto displayName=equipmentName.isEmpty()?equipmentCode:equipmentName;

@@ -1,0 +1,13 @@
+********* Start testing of TestForwardRuntimeModelValidator *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : TestForwardRuntimeModelValidator::initTestCase()
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k catalog projection cold/warm ms 195 27
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k warm catalog digest comparison bytes 5585122 two_hash_ns 48946476 one_hash_ns 23986593
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k warm catalog digest comparison bytes 5585122 two_hash_ns 47761262 one_hash_ns 24005163
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k warm catalog digest comparison bytes 5585122 two_hash_ns 47677644 one_hash_ns 24498352
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k warm catalog digest comparison bytes 5585122 two_hash_ns 47353481 one_hash_ns 23770028
+QINFO  : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets() 20k warm catalog digest comparison bytes 5585122 two_hash_ns 47690093 one_hash_ns 26045060
+PASS   : TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactContentAndBudgets()
+PASS   : TestForwardRuntimeModelValidator::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 2751ms
+********* Finished testing of TestForwardRuntimeModelValidator *********

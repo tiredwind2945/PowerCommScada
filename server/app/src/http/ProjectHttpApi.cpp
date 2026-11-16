@@ -2304,6 +2304,8 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                     [context, requestData](persistence::DbResult<project::DraftArtifactVersions> stored) {
                     if (!stored) {
                         const auto code=stored.error().code;
+                        if (code==persistence::DbErrorCode::CapacityExceeded && stored.error().diagnosticCode=="MODEL_SOURCE_POINT_LIMIT")
+                            return publicError(context,422,"DRAFT_ARTIFACT_POINT_LIMIT","草稿点数超过节点工件生成上限，请减少点数后重试。");
                         if (code==persistence::DbErrorCode::PermissionDenied)
                             return publicError(context,403,"DRAFT_ARTIFACT_ACCESS_DENIED","无权准备该发布工件");
                         if (code==persistence::DbErrorCode::InvalidData)
@@ -2337,6 +2339,11 @@ QFuture<transport::HttpResponse> ProjectHttpApi::saveDraftArtifact(
                     persistence::DbResult<project::NodeRuntimeArtifact> stored)
                     -> QFuture<transport::HttpResponse> {
                     if (!stored) {
+                        if (stored.error().code == persistence::DbErrorCode::CapacityExceeded
+                            && stored.error().diagnosticCode == QStringLiteral("MODEL_SOURCE_POINT_LIMIT"))
+                            return ready(publicError(context, 422,
+                                QStringLiteral("DRAFT_ARTIFACT_POINT_LIMIT"),
+                                QStringLiteral("草稿点数超过节点工件生成上限，请减少点数后重试。")));
                         const QString marker = QStringLiteral("NODE_ARTIFACT_PUBLICATION_UNSETTLED/");
                         if (stored.error().code == persistence::DbErrorCode::Conflict
                             && stored.error().diagnosticCode.startsWith(marker)) {

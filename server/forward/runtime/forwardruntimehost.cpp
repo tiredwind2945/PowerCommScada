@@ -164,6 +164,7 @@ QJsonArray ForwardRuntimeHost::runtimeStatistics(bool networkDiagnostics)
 AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
                                    std::shared_ptr<EndpointFactory> factory, bool validationOnly)
 {
+    const bool productionEndpoints = !factory;
     auto native=QJsonDocument::fromJson(projectJson).object();
     const auto extension=native.take("scadaDerivedInputs");
     const auto patrolExtension=native.take("ev8000Outputs");
@@ -250,6 +251,12 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
     m_sendStatistics.clear();
     const auto loaded=m_runtime.load(decoded.value(), resources.value().resources, std::move(factory));
     if (!loaded) return loaded;
+    // The optional batch path already has its own model readiness fence.
+    // Test or host supplied factories retain their explicit endpoint contract.
+    if (productionEndpoints && qEnvironmentVariableIntValue("POWERCOMM_IEC104_BATCH_OUTPUT") != 1) {
+        const auto guarded=m_runtime.enableObservedOutputInterrogationBarrier();
+        if (!guarded) return guarded;
+    }
 #if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)
     if(!externalRoutes.isEmpty()){
         const auto configured=m_runtime.configureExternalInputRoutes(externalRoutes);
@@ -340,8 +347,13 @@ AppStatus ForwardRuntimeHost::loadRealtimeBundle(
 AppStatus ForwardRuntimeHost::loadRealtimeModel(
     const PowerComm::ForwardModel::DecodedRuntimeBundle &decoded, std::shared_ptr<EndpointFactory> factory)
 {
+    const bool productionEndpoints = !factory;
     const auto loaded = m_runtime.load(decoded.model, {}, std::move(factory));
     if (!loaded) return loaded;
+    if (productionEndpoints && qEnvironmentVariableIntValue("POWERCOMM_IEC104_BATCH_OUTPUT") != 1) {
+        const auto guarded = m_runtime.enableObservedOutputInterrogationBarrier();
+        if (!guarded) return guarded;
+    }
     const auto dispatcher = m_runtime.setOutputDispatcher({});
     if (!dispatcher) return dispatcher;
     m_replay.reset(); m_resourceDirectory.reset(); m_sendStatistics.clear();

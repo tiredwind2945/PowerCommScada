@@ -209,6 +209,12 @@ struct RecorderActivity
     std::atomic<int> batchCommands{0};
     std::atomic<int> bundleLoads{0};
     std::atomic<int> bundleStampChecks{0};
+    std::atomic<int> legacyLoads{0};
+    std::atomic<int> legacyStampChecks{0};
+    std::atomic<bool> pauseReservation{false};
+    std::atomic<bool> pauseAfterReservation{false};
+    std::atomic<bool> reservationStarted{false};
+    std::atomic<bool> releaseReservation{false};
 };
 
 class FakePublicationBatch final : public powercommscada::project::IPublicationBatchRepository
@@ -295,6 +301,7 @@ public:
         powercommscada::project::PublicationTaskStatus expected) override
     {
         if (artifact && id == current.publicationId && expected == current.status) {
+            ++activity->legacyLoads;
             powercommscada::project::CurrentPublicationSource source;
             source.task = current;
             source.artifact = *artifact;
@@ -334,6 +341,18 @@ public:
             return Result::failure(failure().error());
         return Result::success();
     }
+    powercommscada::persistence::DbResult<void> verifyLegacyStamp(
+        const powercommscada::project::PublicationLegacyStamp &stamp) override
+    {
+        using Result=powercommscada::persistence::DbResult<void>;
+        ++activity->legacyStampChecks;
+        if(!artifact || stamp.publicationId!=current.publicationId || stamp.taskStatus!=current.status
+            || stamp.taskRowVersion!=current.rowVersion || stamp.projectRowVersion!=2
+            || stamp.sourceRowVersion!=current.sourceRowVersion || stamp.artifactRowVersion!=artifact->rowVersion
+            || stamp.modelSha256!=current.modelSha256 || stamp.modelSha256!=artifact->modelSha256)
+            return Result::failure(failure().error());
+        return Result::success();
+    }
     powercommscada::persistence::DbResult<powercommscada::project::PublicationTask>
     expire(QStringView, quint64) override
     { return failure(); }
@@ -345,12 +364,20 @@ public:
     {
         activity->transitionThread = reinterpret_cast<quintptr>(
             QThread::currentThreadId());
+        if (next == powercommscada::project::PublicationTaskStatus::Activating && activity->pauseReservation && !activity->pauseAfterReservation) {
+            activity->reservationStarted=true;
+            while (!activity->releaseReservation) QThread::msleep(1);
+        }
         if (id != current.publicationId || current.status != expected
             || current.rowVersion != expectedVersion
             || !powercommscada::project::canTransitionPublicationTask(expected, next))
             return failure();
         current.status = next;
         ++current.rowVersion;
+        if (next == powercommscada::project::PublicationTaskStatus::Activating && activity->pauseReservation && activity->pauseAfterReservation) {
+            activity->reservationStarted=true;
+            while (!activity->releaseReservation) QThread::msleep(1);
+        }
         return powercommscada::persistence::DbResult<
             powercommscada::project::PublicationTask>::success(current);
     }
@@ -2000,6 +2027,8 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization_data()
     QTest::addColumn<bool>("bundleMode");
     QTest::addColumn<bool>("quiesceMode");
     QTest::newRow("authorized") << 0 << false << false;
+    QTest::newRow("disconnect-during-activation-reservation") << -1 << false << false;
+    QTest::newRow("disconnect-after-reservation-commit") << -2 << false << false;
     QTest::newRow("denied-at-start") << 1 << false << false;
     QTest::newRow("revoked-after-prepare") << 3 << false << false;
     QTest::newRow("bundle-authorized") << 0 << true << false;
@@ -2206,6 +2235,8 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
         powercommscada::identity::CurrentSessionDiagnostic::None,
         std::move(success), now};
     auto activity = std::make_shared<RecorderActivity>();
+    activity->pauseReservation = denyAtRead < 0;
+    activity->pauseAfterReservation = denyAtRead == -2;
     powercommscada::identity::BoundedAuthenticationWorker identity(
         [current, token = issued->rawToken, activity, denyAtRead](QString *)
             -> std::unique_ptr<powercommscada::identity::IIdentityBackend> {
@@ -2279,6 +2310,16 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     auto preparedReply=QJsonDocument::fromJson(fixture("config-result-prepared")).object();
     if(quiesceMode)preparedReply["actualRevision"]="revision-3";
     client.write(frame(QJsonDocument(preparedReply).toJson(QJsonDocument::Compact)));
+    if (denyAtRead < 0) {
+        QTRY_VERIFY_WITH_TIMEOUT(activity->reservationStarted.load(),5000);
+        session->revoke();
+        activity->releaseReservation=true;
+        QTRY_COMPARE_WITH_TIMEOUT(terminalCount,1,5000);
+        QCOMPARE(completed.status,powercommscada::project::PublicationTaskStatus::Failed);
+        QCOMPARE(completed.rowVersion,quint64{5});
+        QCOMPARE(blockedCount,0);
+        QVERIFY(publications.stop());QVERIFY(identity.stop());return;
+    }
     if (denyAtRead > 0) {
         QTRY_COMPARE_WITH_TIMEOUT(terminalCount, 1, 5000);
         QCOMPARE(completed.status,
@@ -2304,6 +2345,7 @@ void TestForwardTlsSession::coordinatesPublicationWithFreshAuthorization()
     QVERIFY(activity->authorizationReads >= 4);
     if(quiesceMode)QVERIFY(activity->authorizationReads >= 5);
     if(bundleMode){QCOMPARE(activity->bundleLoads.load(),1);QCOMPARE(activity->bundleStampChecks.load(),3);}
+    else {QCOMPARE(activity->legacyLoads.load(),1);QVERIFY(activity->legacyStampChecks.load()>=3);}
     const quintptr mainThread = reinterpret_cast<quintptr>(QThread::currentThreadId());
     QVERIFY(activity->transitionThread != mainThread);
     QCOMPARE(activity->commitThread.load(), activity->transitionThread.load());

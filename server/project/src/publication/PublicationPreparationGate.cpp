@@ -64,22 +64,42 @@ PublicationPreparationGate::authorize(
                 : expectedStatus == PublicationTaskStatus::ActualUnknown
                     ? (m_bundleBudget
                         ? m_tasks.loadReconciliationSourceBounded(publicationId, *m_bundleBudget)
-                        : m_tasks.loadCurrentLegacyDispatchSource(publicationId, expectedStatus))
+                        : m_tasks.loadLegacyReconciliationSource(publicationId))
                     : m_tasks.loadCurrentLegacyDispatchSource(publicationId, expectedStatus);
-        // Reuse is valid only for a previously budgeted bundle. The task row is
-        // reread and its current versions checked atomically against the SQL
-        // source; neither the retained authorization nor the old task status
-        // grants permission for this send.
+        // Retain only immutable, previously validated bytes. Every phase still
+        // rereads the task, verifies its SQL source stamp and reauthorizes.
         const auto &previous = retained->publication;
-        if (!m_allowBundleDispatch || expectedStatus == PublicationTaskStatus::ActualUnknown
-            || previous.publicationId != publicationId || !previous.runtimeBundle
-            || !m_bundleBudget->owns(previous.runtimeBundle->publicationLease))
+        if (expectedStatus == PublicationTaskStatus::ActualUnknown
+            || previous.publicationId != publicationId)
             return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_BUNDLE_REUSE_INVALID")));
         const auto found = m_tasks.find(publicationId);
         if (!found) return SourceResult::failure(found.error());
         if (!found.value())
             return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_SOURCE_STALE")));
         const auto &task = *found.value();
+        if (!previous.runtimeBundle) {
+            if (task.artifactFormat != QStringLiteral("legacy")
+                || task.publicationId != previous.publicationId || task.projectId != previous.projectId
+                || task.revisionId != previous.revisionId || task.nodeId != previous.nodeId
+                || task.initiatedBy != previous.initiatedBy || task.expectedActualRevision != previous.expectedActualRevision
+                || task.activationRequired != previous.activationRequired || task.sourceRowVersion != previous.revisionRowVersion
+                || task.artifactRowVersion != retained->artifactRowVersion
+                || QCryptographicHash::hash(previous.projectModelJson,QCryptographicHash::Sha256).toHex()!=task.modelSha256)
+                return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_LEGACY_REUSE_INVALID")));
+            PublicationLegacyStamp stamp{task.publicationId,expectedStatus,task.rowVersion,
+                previous.projectRowVersion,previous.revisionRowVersion,retained->artifactRowVersion,task.modelSha256};
+            const auto checked=m_tasks.verifyLegacyStamp(stamp);
+            if(!checked)return SourceResult::failure(checked.error());
+            CurrentPublicationSource source;source.task=task;source.projectRowVersion=previous.projectRowVersion;
+            source.revisionRowVersion=previous.revisionRowVersion;
+            source.artifact.projectId=task.projectId;source.artifact.revisionId=task.revisionId;source.artifact.nodeId=task.nodeId;
+            source.artifact.sourceRowVersion=task.sourceRowVersion;source.artifact.rowVersion=task.artifactRowVersion;
+            source.artifact.modelSha256=task.modelSha256;source.artifact.modelJson=previous.projectModelJson;
+            return SourceResult::success(std::move(source));
+        }
+        if (!m_allowBundleDispatch || !m_bundleBudget
+            || !m_bundleBudget->owns(previous.runtimeBundle->publicationLease))
+            return SourceResult::failure(conflict(QStringLiteral("PUBLICATION_BUNDLE_REUSE_INVALID")));
         PublicationBundleStamp stamp;
         stamp.publicationId = task.publicationId;
         stamp.taskStatus = expectedStatus;
@@ -100,6 +120,10 @@ PublicationPreparationGate::authorize(
     }();
     if (!loaded) return Result::failure(loaded.error());
     const auto &source = loaded.value();
+    if (source.reconciliationMetadataOnly
+        && (expectedStatus != PublicationTaskStatus::ActualUnknown || source.runtimeBundle
+            || !source.artifact.modelJson.isEmpty()))
+        return Result::failure(conflict(QStringLiteral("PUBLICATION_RECONCILE_SOURCE_INVALID")));
     if (source.runtimeBundle && (!m_bundleBudget || (!m_allowBundleDispatch
         && expectedStatus != PublicationTaskStatus::ActualUnknown)))
         return Result::failure({persistence::DbErrorCode::Unavailable,
@@ -119,7 +143,10 @@ PublicationPreparationGate::authorize(
             && artifact.modelJson.isEmpty()
             && validateRuntimeBundle(bundle.bundle)
             && !planBytes.isEmpty() && !manifestBytes.isEmpty()
-            && runtimePartitionPlanDigest(bundle.plan) == manifest.planSha256
+            // The canonical plan has already been encoded and validated above.
+            // Hash those exact bytes instead of encoding the full plan again.
+            && QCryptographicHash::hash(planBytes, QCryptographicHash::Sha256).toHex()
+                == manifest.planSha256
             && bundle.plan.projectId == manifest.projectId
             && bundle.plan.revisionId == manifest.revisionId
             && bundle.plan.nodeId == manifest.nodeId
@@ -133,7 +160,7 @@ PublicationPreparationGate::authorize(
                 == task.modelSha256;
         artifactVersion = bundle.rowVersion;
     } else {
-        validArtifact = validateNodeRuntimeArtifact(artifact, nullptr, &validatedModel)
+        validArtifact = (retained || source.reconciliationMetadataOnly ? true : validateNodeRuntimeArtifact(artifact, nullptr, &validatedModel))
             && task.projectId == artifact.projectId
             && task.revisionId == artifact.revisionId
             && task.nodeId == artifact.nodeId
@@ -185,6 +212,14 @@ PublicationPreparationGate::authorize(
         if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
             return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_COMPACT_SNAPSHOT_REQUIRED")));
         publication.requiredCapabilities.insert(name);
+    }
+    if (retained && !source.runtimeBundle) {
+        for (const auto &name : retained->publication.requiredCapabilities) {
+            if (!admittedCapabilities.contains(name)
+                || (name != capability && !admittedSession.negotiatedCapabilities.contains(name)))
+                return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
+            publication.requiredCapabilities.insert(name);
+        }
     }
     if (source.runtimeBundle) {
         for (const auto &name : {QStringLiteral("runtimeBundleV1"),

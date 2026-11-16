@@ -72,18 +72,30 @@ bool ForwardPublicationDispatch::sendPrepare(
     const PublicationTask &reservedTask, ForwardTlsSession *session)
 {
     if (QThread::currentThread() != thread() || m_workflow || !session
-        || session->thread() != thread() || !session->welcome()
-        || !trustedReservation(authorized, reservedTask,
-                               PublicationTaskStatus::Preparing))
+        || session->thread() != thread() || !session->welcome())
         return false;
+    if (!trustedReservation(authorized, reservedTask, PublicationTaskStatus::Preparing)) {
+        qWarning() << "PUBLICATION_PREPARE_RESERVATION_REJECTED"
+                   << authorized.publication.publicationId
+                   << authorized.authorizationEvaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
+        return false;
+    }
     for (const auto &capability : authorized.publication.requiredCapabilities)
-        if (!session->capabilities().contains(capability)) return false;
+        if (!session->capabilities().contains(capability)) {
+            qWarning() << "PUBLICATION_PREPARE_CAPABILITY_REJECTED"
+                       << authorized.publication.publicationId << capability;
+            return false;
+        }
     auto workflow = std::make_unique<ForwardPublicationWorkflow>(m_validator);
     PrepareForwardConfig request;
     if (!workflow->begin(authorized.publication, *session->welcome(),
-                         authorized.authorization, &request))
+                         authorized.authorization, &request)) {
+        qWarning() << "PUBLICATION_PREPARE_WORKFLOW_REJECTED"
+                   << authorized.publication.publicationId;
         return false;
-    m_reauthorizationTimeoutMs = authorized.publication.runtimeBundle ? 120000 : 30000;
+    }
+    const bool largeModel = authorized.publication.projectModelJson.size() > 16 * 1024 * 1024;
+    m_reauthorizationTimeoutMs = authorized.publication.runtimeBundle || largeModel ? 120000 : 30000;
     m_session = session;
     m_workflow = std::move(workflow);
     connect(session, &ForwardTlsSession::configResultReceived,
@@ -97,7 +109,7 @@ bool ForwardPublicationDispatch::sendPrepare(
         session->revoke();
         return false;
     }
-    m_deadline.start(authorized.publication.runtimeBundle ? 120000 : 15000);
+    m_deadline.start(authorized.publication.runtimeBundle || largeModel ? 120000 : 15000);
     emit stateChanged(state());
     return true;
 }
@@ -130,7 +142,13 @@ bool ForwardPublicationDispatch::sendActivate(
         m_session->revoke();
         return false;
     }
-    m_deadline.start(authorized.publication.runtimeBundle?120000:15000);
+    // Give the node time to report its own bounded activation outcome before
+    // the center treats the result as unknown.
+    const int activationTimeout = authorized.publication.runtimeBundle
+        ? PowerComm::ForwardWire::runtimeBundleActivationTimeoutMs(
+              authorized.publication.runtimeBundle->bundle.manifest) + 30000
+        : authorized.publication.projectModelJson.size() > 16 * 1024 * 1024 ? 120000 : 15000;
+    m_deadline.start(activationTimeout);
     emit stateChanged(state());
     return true;
 }
@@ -161,6 +179,9 @@ void ForwardPublicationDispatch::onResult(const ForwardConfigResult &result)
         if (m_session) m_session->revoke();
         return;
     }
+    if (state() == ForwardPublicationState::Failed || state() == ForwardPublicationState::Rejected)
+        qWarning() << "PUBLICATION_NODE_RESULT" << result.context.publicationId
+                   << int(result.phase) << result.errorCode;
     if (state() == ForwardPublicationState::AwaitingReauthorization)
         m_deadline.start(m_reauthorizationTimeoutMs);
     else
@@ -181,6 +202,7 @@ void ForwardPublicationDispatch::onTimeout()
 {
     if (!m_workflow) return;
     const auto before = state();
+    qWarning() << "PUBLICATION_DISPATCH_DEADLINE" << int(before);
     m_workflow->timedOut();
     if (m_session) m_session->revoke();
     if (state() != before) emit stateChanged(state());

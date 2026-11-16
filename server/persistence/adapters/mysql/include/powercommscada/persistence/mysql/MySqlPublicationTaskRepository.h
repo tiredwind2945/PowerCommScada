@@ -59,7 +59,9 @@ public:
         const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
     DbResult<project::CurrentPublicationSource> loadReconciliationSourceBounded(
         QStringView publicationId, const PowerComm::ForwardWire::RuntimeBundleBudget &budget) override;
+    DbResult<project::CurrentPublicationSource> loadLegacyReconciliationSource(QStringView publicationId) override;
     DbResult<void> verifyBundleStamp(const project::PublicationBundleStamp &) override;
+    DbResult<void> verifyLegacyStamp(const project::PublicationLegacyStamp &) override;
     DbResult<void> verifyCommittedBundleStamp(const project::PublicationCommittedBundleStamp &) override;
     DbResult<project::PublicationTask> cancelPendingAuthorized(
         const project::PublicationTaskCreationRequest &, const identity::CurrentSessionResult &) override;

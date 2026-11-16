@@ -352,7 +352,9 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         || !isolation.exec(QStringLiteral("START TRANSACTION WITH CONSISTENT SNAPSHOT")))
         return Result::failure(sqlFailure(isolation.lastError()));
     struct ReadEnd { QSqlDatabase &db; ~ReadEnd() { db.rollback(); } } end{m_impl->db};
-    QDeadlineTimer deadline(10000);
+    // Leave room for both the logical rows and their published model metadata
+    // in large legacy projects; the enclosing HTTP task retains its own limit.
+    QDeadlineTimer deadline(18000);
     project::RuntimeCatalogSnapshot result;
     QSqlQuery projectQuery(m_impl->db);
     projectQuery.prepare(QStringLiteral("SELECT project_id,name,project_status,active_revision_id,row_version FROM projects WHERE project_id=?"));
@@ -561,8 +563,12 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         if (!budget()) return Result::failure(budgetError());
         const auto bytes = artifacts.value(2).toByteArray();
         integration::forward_::RuntimeCatalogModelMetadata model;
-        if (!project::validateForwardRuntimeModelArtifact(bytes, artifacts.value(3).toString().toLatin1())
-            || !integration::forward_::FrameworkAppRuntimeModelValidator{}.catalogMetadata(bytes, &model))
+        // Verify the stored digest and use the same computed hash for the
+        // content-addressed projection cache. The decoder also validates the
+        // JSON object and schema, avoiding a second full parse.
+        const auto digest = artifacts.value(3).toString().toLatin1();
+        if (bytes.isEmpty() || bytes.size() > project::MaximumForwardRuntimeModelBytes
+            || !integration::forward_::FrameworkAppRuntimeModelValidator{}.catalogMetadataVerified(bytes, digest, &model))
             return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("RUNTIME_CATALOG_ARTIFACT_INVALID")));
         const QString revision = artifacts.value(0).toString(), node = artifacts.value(1).toString();
         const bool current = currentRevision(revision);

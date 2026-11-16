@@ -201,7 +201,7 @@ bool validateEngineeringSetupRecord(const EngineeringSetupRecord &r,QString *err
 bool validateEngineeringOperationRecord(const EngineeringOperationRecord &r,QString *error) {
     if(!equipment::isEquipmentIdentifier(r.projectId)||!equipment::isEquipmentIdentifier(r.revisionId)
         ||!equipment::isEquipmentIdentifier(r.operationId)||!equipment::isEquipmentIdentifier(r.actorUserId)
-        ||!QSet<QString>{"initialize","save","generate","historySelect"}.contains(r.action)||r.requestSha256.size()!=64
+        ||!QSet<QString>{"initialize","save","generate","historySelect","forwardImport"}.contains(r.action)||r.requestSha256.size()!=64
         ||QByteArray::fromHex(r.requestSha256).toHex()!=r.requestSha256||!r.setupRowVersion||!r.revisionRowVersion
         ||!r.createdAtUtc.isValid())return fail(QStringLiteral("工程操作凭证无效"),error);
     return true;

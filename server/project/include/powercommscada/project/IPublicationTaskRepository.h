@@ -22,6 +22,8 @@ struct CurrentPublicationSource
     // Mutually exclusive with the legacy artifact. Populated only by a
     // repository that has atomically bound the task to the bundle format.
     std::optional<RuntimeBundleArtifact> runtimeBundle;
+    // Read-only metadata for reconciliation, never a dispatchable artifact.
+    bool reconciliationMetadataOnly = false;
 };
 
 struct PublicationRecoverySummary
@@ -64,6 +66,14 @@ struct PublicationBundleStamp
     quint64 taskRowVersion = 0, projectRowVersion = 0;
     quint64 sourceRowVersion = 0, artifactRowVersion = 0;
     QByteArray manifestSha256, planSha256;
+};
+struct PublicationLegacyStamp
+{
+    QString publicationId;
+    PublicationTaskStatus taskStatus = PublicationTaskStatus::PendingAuthorization;
+    quint64 taskRowVersion = 0, projectRowVersion = 0;
+    quint64 sourceRowVersion = 0, artifactRowVersion = 0;
+    QByteArray modelSha256;
 };
 struct PublicationCommittedBundleStamp
 {
@@ -194,11 +204,21 @@ public:
         Q_UNUSED(budget);
         return loadCurrentLegacyDispatchSource(publicationId, PublicationTaskStatus::ActualUnknown);
     }
+    virtual persistence::DbResult<CurrentPublicationSource> loadLegacyReconciliationSource(QStringView publicationId)
+    {
+        return loadCurrentLegacyDispatchSource(publicationId, PublicationTaskStatus::ActualUnknown);
+    }
     virtual persistence::DbResult<void> verifyBundleStamp(const PublicationBundleStamp &stamp)
     {
         Q_UNUSED(stamp);
         return persistence::DbResult<void>::failure({persistence::DbErrorCode::Unavailable,
             QStringLiteral("分块发布版本核查不可用"),QStringLiteral("PUBLICATION_BUNDLE_STAMP_UNAVAILABLE"),false});
+    }
+    virtual persistence::DbResult<void> verifyLegacyStamp(const PublicationLegacyStamp &stamp)
+    {
+        Q_UNUSED(stamp);
+        return persistence::DbResult<void>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("单体发布版本核查不可用"),QStringLiteral("PUBLICATION_LEGACY_STAMP_UNAVAILABLE"),false});
     }
     virtual persistence::DbResult<void> verifyCommittedBundleStamp(const PublicationCommittedBundleStamp &stamp)
     {

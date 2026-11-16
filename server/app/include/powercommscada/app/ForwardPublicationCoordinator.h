@@ -51,7 +51,7 @@ private:
     void reservePrepare(const project::AuthorizedPublicationSource &source);
     void reserveActivate(const project::AuthorizedPublicationSource &source);
     void onPrepareReserved(persistence::DbResult<project::PublicationTask> result);
-    void onActivateReserved(persistence::DbResult<project::PublicationTask> result);
+    void onActivateReserved(const project::PublicationTask &task);
     void sendPrepare(const project::AuthorizedPublicationSource &source);
     void sendActivate(const project::AuthorizedPublicationSource &source);
     void fail(QString diagnosticCode);
@@ -67,8 +67,8 @@ private:
     std::unique_ptr<ForwardPublicationDispatch> m_dispatch;
     std::unique_ptr<ForwardPublicationResultRecorder> m_recorder;
     project::PublicationTask m_reserved;
-    // A bundle reservation is held throughout one task, while every phase
-    // obtains a fresh session and rechecks the current SQL version stamp.
+    // Hold validated immutable bytes for one task; each phase obtains a fresh
+    // session and rechecks the current SQL version stamp.
     std::optional<project::AuthorizedPublicationSource> m_retainedBundle;
     QString m_publicationId;
     QString m_rawSessionToken;

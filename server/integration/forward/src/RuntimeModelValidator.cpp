@@ -423,9 +423,21 @@ RuntimeModelProjectionCacheMetrics FrameworkAppRuntimeModelValidator::catalogMet
 bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
     RuntimeCatalogModelMetadata *output, QString *error) const
 {
+    return catalogMetadataImpl(input, {}, false, output, error);
+}
+bool FrameworkAppRuntimeModelValidator::catalogMetadataVerified(QByteArrayView input,
+    QByteArrayView expectedSha256, RuntimeCatalogModelMetadata *output, QString *error) const
+{
+    return catalogMetadataImpl(input, expectedSha256, true, output, error);
+}
+bool FrameworkAppRuntimeModelValidator::catalogMetadataImpl(QByteArrayView input,
+    QByteArrayView expectedSha256, bool verifyDigest, RuntimeCatalogModelMetadata *output, QString *error) const
+{
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     if (!output || input.isEmpty() || input.size() > ForwardConfigCodec::MaximumModelBytes) return false;
-    const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
+    if (verifyDigest && expectedSha256.size()!=64) return false;
+    const auto key=QCryptographicHash::hash(input,QCryptographicHash::Sha256);
+    if (verifyDigest && key.toHex()!=expectedSha256) return false;
     if(catalogProjectionCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
     if (!decoded || decoded.value().schemaVersion != 6) return false;
@@ -475,7 +487,7 @@ bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
     if (error) error->clear();
     return true;
 #else
-    Q_UNUSED(input) Q_UNUSED(output)
+    Q_UNUSED(input) Q_UNUSED(expectedSha256) Q_UNUSED(verifyDigest) Q_UNUSED(output)
     if (error) *error = QStringLiteral("FRAMEWORK_APP_VALIDATOR_UNAVAILABLE");
     return false;
 #endif

@@ -84,6 +84,23 @@ bool validateRuntimeBundleManifest(const RuntimeBundleManifest &manifest, QStrin
     return true;
 }
 
+int runtimeBundleActivationTimeoutMs(const RuntimeBundleManifest &manifest)
+{
+    constexpr int baselineMs = 120000;
+    constexpr int maximumMs = 600000;
+    if (!validateRuntimeBundleManifest(manifest)) return baselineMs;
+    QSet<QString> channels;
+    qint64 points = 0;
+    for (const auto &partition : manifest.partitions) {
+        channels.insert(partition.channelId);
+        points += partition.pointCount;
+    }
+    // A bounded allowance for per-point initialization and serial channel GI;
+    // this is a deadline, not a promise of readiness or permission to skip it.
+    const qint64 deadline = baselineMs + points + qint64(channels.size()) * 2000;
+    return int(std::min<qint64>(deadline, maximumMs));
+}
+
 QByteArray encodeRuntimeBundleManifest(const RuntimeBundleManifest &manifest)
 {
     if (!validateRuntimeBundleManifest(manifest)) return {};

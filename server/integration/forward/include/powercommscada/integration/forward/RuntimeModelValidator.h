@@ -72,7 +72,14 @@ public:
     static RuntimeModelProjectionCacheMetrics catalogMetadataCacheMetrics();
     bool catalogMetadata(QByteArrayView input, RuntimeCatalogModelMetadata *output,
                          QString *error = nullptr) const;
+    // Verify the stored lowercase SHA-256 against input before cache lookup.
+    bool catalogMetadataVerified(QByteArrayView input, QByteArrayView expectedSha256,
+                                 RuntimeCatalogModelMetadata *output, QString *error = nullptr) const;
     RuntimeModelValidation validate(QByteArrayView modelJson) const override;
+private:
+    bool catalogMetadataImpl(QByteArrayView input, QByteArrayView expectedSha256,
+                             bool verifyDigest, RuntimeCatalogModelMetadata *output,
+                             QString *error) const;
 };
 
 } // namespace powercommscada::integration::forward_

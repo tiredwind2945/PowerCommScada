@@ -34,6 +34,9 @@ public:
     QFuture<transport::HttpResponse> file(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> uploadPdf(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> forwardBackup(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> forwardBackupPreview(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> forwardBackupImport(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> inspection(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> startInspection(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> stepInspection(const transport::HttpRequest &);
@@ -52,7 +55,7 @@ public:
     QFuture<transport::HttpResponse> stagingOwners(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf};
+    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     identity::audit::AuditEventRecorder m_auditRecorder;

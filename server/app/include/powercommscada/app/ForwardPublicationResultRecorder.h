@@ -22,15 +22,17 @@ public:
         QObject *parent = nullptr,bool deferCommit=false);
 
     bool adoptActivatingTask(const project::PublicationTask &task);
+    bool reserveActivatingTask();
     project::PublicationTask durableTask() const { return m_task; }
 
 signals:
     void prepared(const project::PublicationTask &task);
+    void activatingReserved(const project::PublicationTask &task);
     void terminal(const project::PublicationTask &task);
     void persistenceUncertain(QString diagnosticCode);
 
 private:
-    enum class Operation { None, Transition, Commit };
+    enum class Operation { None, Transition, ReserveActivating, Commit };
     void onStateChanged(project::ForwardPublicationState state);
     void drive();
     void transition(project::PublicationTaskStatus next);

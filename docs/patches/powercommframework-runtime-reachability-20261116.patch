@@ -1,0 +1,67 @@
+--- a/app/include/powercomm/app/mapping/mappingengine.h
++++ b/app/include/powercomm/app/mapping/mappingengine.h
+@@ -2,6 +2,7 @@
+ 
+ #include <powercomm/app/error.h>
+ #include <powercomm/app/model/projectmodel.h>
++#include <QSet>
+ 
+ namespace PowerComm::App {
+ 
+@@ -28,6 +29,8 @@
+     void setMaximumHops(quint32 maximum) { m_maximumHops = maximum; }
+ 
+ private:
++    friend class ProjectRuntime;
++    QSet<QString> reachablePointIds(const MappingGroupId &groupId, QSet<QString> reachable) const;
+     AppResult<Value> transform(const MappingRule &rule, const PointDefinition &target,
+                                const Value &source) const;
+ 
+--- a/app/src/mapping/mappingengine.cpp
++++ b/app/src/mapping/mappingengine.cpp
+@@ -48,6 +48,22 @@
+                 return a.id < b.id;
+             });
+     return AppStatus::success();
++}
++
++QSet<QString> MappingEngine::reachablePointIds(const MappingGroupId &groupId, QSet<QString> reachable) const
++{
++    const auto group=m_byGroupSource.constFind(groupId.value);
++    if(group==m_byGroupSource.cend())return reachable;
++    auto pending=reachable.values();
++    for(qsizetype i=0;i<pending.size();++i) {
++        const auto rules=group->constFind(pending.at(i));
++        if(rules==group->cend())continue;
++        for(const auto &rule:*rules) {
++            const auto &target=rule.targetPointId.value;
++            if(!reachable.contains(target)) {reachable.insert(target);pending.append(target);}
++        }
++    }
++    return reachable;
+ }
+ 
+ MappingEvaluation MappingEngine::evaluate(const PointValue &source,
+--- a/app/src/runtime/projectruntime.cpp
++++ b/app/src/runtime/projectruntime.cpp
+@@ -280,18 +280,8 @@
+             inputsByChannel[binding.channelId.value].insert(binding.pointId.value);
+     for (const auto &rule : project.forwardRules) {
+         if (!rule.enabled) continue;
+-        QSet<QString> reachable = inputsByChannel.value(rule.sourceChannelId.value);
+-        bool changed = true;
+-        while (changed) {
+-            changed = false;
+-            for (const auto &mapping : project.mappings)
+-                if (mapping.enabled && mapping.groupId == rule.mappingGroupId
+-                    && reachable.contains(mapping.sourcePointId.value)
+-                    && !reachable.contains(mapping.targetPointId.value)) {
+-                    reachable.insert(mapping.targetPointId.value);
+-                    changed = true;
+-                }
+-        }
++        QSet<QString> reachable = m_mapping.reachablePointIds(
++            rule.mappingGroupId, inputsByChannel.value(rule.sourceChannelId.value));
+         if (!rule.filter.pointIds.isEmpty()) {
+             QSet<QString> selected;
+             for (const auto &id : rule.filter.pointIds) selected.insert(id.value);

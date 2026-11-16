@@ -164,7 +164,8 @@ persistence::DbResult<NodeDraftRuntimeModel> DraftRuntimeModelService::buildForN
 persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>
 DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
     quint64 expectedRevisionRowVersion, QStringView nodeId,
-    const PowerComm::ForwardWire::RuntimePartitionPlan *previous, qsizetype pointsPerPartition)
+    const PowerComm::ForwardWire::RuntimePartitionPlan *previous, qsizetype pointsPerPartition,
+    PowerComm::ForwardWire::RuntimePartitionPlan *validatedPlan)
 {
     using Result = persistence::DbResult<PowerComm::ForwardWire::RuntimeBundle>;
     if (revisionId.isEmpty() || nodeId.isEmpty() || !expectedRevisionRowVersion)
@@ -183,7 +184,7 @@ DraftRuntimeModelService::buildRealtimeBundleForNode(QStringView revisionId,
     }
     QString error;
     auto bundle = m_builder.buildRealtimeBundle(toRuntimeSource(snapshot), revisionId,
-        expectedRevisionRowVersion, nodeId, previous, &error, pointsPerPartition);
+        expectedRevisionRowVersion, nodeId, previous, &error, pointsPerPartition, validatedPlan);
     if (!bundle) return Result::failure(modelFailure(error));
     return Result::success(std::move(*bundle));
 }

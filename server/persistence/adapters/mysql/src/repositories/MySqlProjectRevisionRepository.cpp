@@ -110,9 +110,8 @@ const QString kSelectRevision = QStringLiteral(
     "FROM project_revisions ");
 
 constexpr qsizetype maximumModelChannels = 256;
-constexpr qsizetype maximumModelPoints = 40000;
-// Forwarding source queries must be able to inspect the full forward draft.
-// The legacy full-model generation budget remains independent.
+constexpr qsizetype maximumModelPoints = project::MaximumEngineeringRows;
+// Paged forwarding source queries can inspect the full forward draft.
 constexpr qsizetype maximumSourcePagePoints = 200000;
 
 }  // namespace
@@ -746,12 +745,15 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             return fail(simpleError(DbErrorCode::Conflict,
                 QStringLiteral("修订不是草稿"), QStringLiteral("MODEL_SOURCE_NOT_DRAFT")));
     }
+    qsizetype modelPointLimit = maximumModelPoints;
     if (!page) {
         QSqlQuery setting(m_impl->database);
         setting.prepare(QStringLiteral("SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(setup_json USING utf8mb4),'$.scheme')) FROM project_engineering_setups WHERE revision_id=?"));
         setting.addBindValue(revisionId.toString());
         if (!setting.exec()) return fail(sqlError(QStringLiteral("无法读取工程用途"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
-        const bool central=setting.next() && setting.value(0).toString()==u"central";
+        const auto scheme=setting.next() ? setting.value(0).toString() : QString{};
+        const bool central=scheme==u"central";
+        if (scheme==u"forward") modelPointLimit=project::MaximumForwardEngineeringRows;
         if (setting.lastError().isValid()) return fail(sqlError(QStringLiteral("读取工程用途时连接中断"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
         setting.finish();
         if (central) {
@@ -858,7 +860,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
                     points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
             while (points.next()) {
-                if (source.points.size() >= (realtimeOnly ? 200000 : page ? maximumSourcePagePoints : maximumModelPoints))
+                if (source.points.size() >= (realtimeOnly ? 200000 : page ? maximumSourcePagePoints : modelPointLimit))
                     return fail(simpleError(DbErrorCode::CapacityExceeded,
                         QStringLiteral("草稿逻辑点超过运行模型生成上限"),
                         QStringLiteral("MODEL_SOURCE_POINT_LIMIT")));
@@ -1077,11 +1079,10 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
     if(existing.value())previous=existing.value()->plan;
     integration::forward_::FrameworkAppRuntimeModelBuilder builder;
     project::DraftRuntimeModelService service(*this,builder);
-    const auto built=service.buildRealtimeBundleForNode(revision,expectedDraftVersion,node,previous?&*previous:nullptr,pointsPerPartition);
+    RuntimePartitionPlan plan;
+    const auto built=service.buildRealtimeBundleForNode(revision,expectedDraftVersion,node,previous?&*previous:nullptr,pointsPerPartition,&plan);
     if(!built)return R::failure(built.error());
-    const auto plan=builder.validatedBundlePlan(built.value());
-    if(!plan)return R::failure(simpleError(DbErrorCode::InvalidData,"工件模型无效","BUNDLE_MODEL"));
-    const auto &m=built.value().manifest;const auto manifestBytes=encodeRuntimeBundleManifest(m),planBytes=encodeRuntimePartitionPlan(*plan);
+    const auto &m=built.value().manifest;const auto manifestBytes=encodeRuntimeBundleManifest(m),planBytes=encodeRuntimePartitionPlan(plan);
     if(!m_impl->database.transaction())return R::failure(simpleError(DbErrorCode::Unavailable,"工件保存事务不可用","BUNDLE_SAVE_BEGIN"));
     const auto fail=[&](DbError e){if(!m_impl->database.rollback())m_impl->database.close();return R::failure(std::move(e));};
     const auto reject=[&](DbErrorCode code,QString reason){return fail(simpleError(code,"运行工件未保存",reason));};
@@ -1152,7 +1153,7 @@ DbResult<project::RuntimeBundleArtifact> MySqlProjectRevisionRepository::prepare
         m_impl->database.close();
         return R::failure(simpleError(DbErrorCode::CommitResultUnknown,"工件提交未知，按原修订和节点核查","BUNDLE_COMMIT_UNKNOWN"));
     }
-    return R::success({built.value(),*plan,version+1});
+    return R::success({built.value(),std::move(plan),version+1});
 }
 
 DbResult<std::optional<project::ProjectRevision>>

@@ -545,6 +545,10 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{61, QStringLiteral("0061-single-model-capacity"), MigrationPhase::Expand,
         singleModelCapacityStatements, QStringLiteral("扩大单体运行工件及恢复记录容量，保留现有数据与权限"), true});
+    const auto forwardImportStatement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0062_forward_configuration_import.sql"));
+    if(!forwardImportStatement)return DbResult<QVector<MigrationDefinition>>::failure(forwardImportStatement.error());
+    migrations.push_back(MigrationDefinition{62,QStringLiteral("0062-forward-configuration-import"),MigrationPhase::Expand,
+        {forwardImportStatement.value()},QStringLiteral("为采集转发配置导入回执增加独立操作类型"),true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

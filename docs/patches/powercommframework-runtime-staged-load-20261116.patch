@@ -1,0 +1,121 @@
+--- a/app/include/powercomm/app/runtime/pointruntimestore.h
++++ b/app/include/powercomm/app/runtime/pointruntimestore.h
+@@ -78,6 +78,8 @@
+     void soeObserved(const PowerComm::App::PointStoreEvent &event);
+ 
+ private:
++    friend class ProjectRuntime;
++    void adoptDefinitions(PointRuntimeStore &staged);
+     AppResult<PointStoreSubscriptionId> subscribeImpl(
+         const QString &pointId, bool allPoints, QObject *context,
+         PointStoreCallback callback);
+--- a/app/src/runtime/pointruntimestore.cpp
++++ b/app/src/runtime/pointruntimestore.cpp
+@@ -48,6 +48,13 @@
+         m_definitions.insert(point.id.value, point);
+     }
+     return AppStatus::success();
++}
++
++void PointRuntimeStore::adoptDefinitions(PointRuntimeStore &staged)
++{
++    QWriteLocker locker(&m_lock);
++    QWriteLocker stagedLocker(&staged.m_lock);
++    m_definitions=std::move(staged.m_definitions);
+ }
+ 
+ AppResult<quint64> PointRuntimeStore::update(const PointValue &value,
+--- a/app/include/powercomm/app/mapping/mappingengine.h
++++ b/app/include/powercomm/app/mapping/mappingengine.h
+@@ -31,6 +31,7 @@
+ private:
+     friend class ProjectRuntime;
+     QSet<QString> reachablePointIds(const MappingGroupId &groupId, QSet<QString> reachable) const;
++    void adoptConfiguredIndex(MappingEngine &staged);
+     AppResult<Value> transform(const MappingRule &rule, const PointDefinition &target,
+                                const Value &source) const;
+ 
+--- a/app/src/mapping/mappingengine.cpp
++++ b/app/src/mapping/mappingengine.cpp
+@@ -5,6 +5,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <limits>
++#include <utility>
+ 
+ namespace PowerComm::App {
+ namespace {
+@@ -48,6 +49,13 @@
+                 return a.id < b.id;
+             });
+     return AppStatus::success();
++}
++
++void MappingEngine::adoptConfiguredIndex(MappingEngine &staged)
++{
++    m_points=std::move(staged.m_points);
++    m_bySource=std::move(staged.m_bySource);
++    m_byGroupSource=std::move(staged.m_byGroupSource);
+ }
+ 
+ QSet<QString> MappingEngine::reachablePointIds(const MappingGroupId &groupId, QSet<QString> reachable) const
+--- a/app/src/runtime/projectruntime.cpp
++++ b/app/src/runtime/projectruntime.cpp
+@@ -237,12 +237,11 @@
+     m_inputFences.clear();
+     m_inputStatistics = {};
+     m_store.clear();
+-    status = m_store.configure(project.points);
+-    if (!status) return status;
+-    status = m_bindings.configure(project);
+-    if (!status) return status;
+-    status = m_mapping.configure(project);
+-    if (!status) return status;
++    // The staged objects have already passed validation. Adopt their indexes
++    // instead of building another full copy of the same large model.
++    m_store.adoptDefinitions(stagedStore);
++    m_bindings=std::move(stagedBindings);
++    m_mapping.adoptConfiguredIndex(stagedMapping);
+     m_project = project;
+     m_resources = resources;
+     m_expectedChannels = 0;
+--- a/app/tests/suites/runtime_tests.cpp
++++ b/app/tests/suites/runtime_tests.cpp
+@@ -117,6 +117,7 @@
+     void outputQualityPoliciesAreEnforced();
+     void projectRuntimeRoutesThroughSharedModel();
+     void projectReloadFailureIsAtomic();
++    void successfulReloadKeepsSequenceAndClearsSubscriptions();
+     void forwardRulesAreExplicitAndTraceable();
+     void forwardRuleAllowsModbusClientTarget();
+     void latestAcceptedConflictUsesRuntimeOrder();
+@@ -1785,6 +1786,29 @@
+     QVERIFY(!runtime.pointStore()->value({"new"}).has_value());
+ }
+ 
++void RuntimeTests::successfulReloadKeepsSequenceAndClearsSubscriptions()
++{
++    ProjectModel original;
++    original.points={point("old",PointKind::Status,ValueType::Boolean)};
++    original.channels={server104("old-channel")};
++    auto factory=std::make_shared<FakeFactory>();ProjectRuntime runtime;
++    QVERIFY(runtime.load(original,{},factory));
++    auto *store=runtime.pointStore();int oldCallbacks=0,newCallbacks=0;
++    QVERIFY(store->subscribeAll(this,[&](auto,const auto &){++oldCallbacks;}));
++    QVERIFY(store->update(PointValue{{"old"},true,{},{},nowUtc()}));
++    QCOMPARE(store->sequence(),quint64(1));
++    ProjectModel replacement;
++    replacement.points={point("new",PointKind::Status,ValueType::Boolean)};
++    replacement.channels={server104("new-channel")};
++    QVERIFY(runtime.load(replacement,{},factory));
++    QCOMPARE(runtime.pointStore(),store);QVERIFY(!store->value({"old"}));
++    QCOMPARE(store->sequence(),quint64(1));
++    QVERIFY(store->subscribeAll(this,[&](auto,const auto &){++newCallbacks;}));
++    QVERIFY(store->update(PointValue{{"new"},true,{},{},nowUtc()}));
++    QTRY_COMPARE(newCallbacks,1);QCOMPARE(oldCallbacks,0);QCOMPARE(store->sequence(),quint64(2));
++    QVERIFY(!store->update(PointValue{{"old"},true,{},{},nowUtc()}));
++}
++
+ void RuntimeTests::forwardRulesAreExplicitAndTraceable()
+ {
+     ProjectModel project;

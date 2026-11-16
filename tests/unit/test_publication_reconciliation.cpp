@@ -148,6 +148,12 @@ public:
             return persistence::DbResult<project::CurrentPublicationSource>::failure(failure().error());
         return persistence::DbResult<project::CurrentPublicationSource>::success(current);
     }
+    persistence::DbResult<project::CurrentPublicationSource> loadLegacyReconciliationSource(QStringView id) override {
+        auto result=loadCurrentSource(id,project::PublicationTaskStatus::ActualUnknown);
+        if(!result)return result;
+        auto source=result.value();source.artifact.modelJson.clear();source.reconciliationMetadataOnly=true;
+        return persistence::DbResult<project::CurrentPublicationSource>::success(std::move(source));
+    }
     persistence::DbResult<project::PublicationTask> reconcileObservedSingleNode(QStringView id,quint64 version,
         quint64 projectVersion,QStringView revision,QStringView publicationId,QByteArrayView digest) override {
         if (id!=current.task.publicationId || version!=current.task.rowVersion

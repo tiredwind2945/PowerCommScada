@@ -368,6 +368,9 @@ void TestPublicationPreparationGate::bundleRequiresExactSourceAndNegotiatedCapab
     tasks.current.runtimeBundle->bundle.blocks[0].append('!');
     QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
     tasks.current.runtimeBundle->bundle = *bundle;
+    tasks.current.runtimeBundle->plan.partitions[0].points[0].pointId = QStringLiteral("other-point");
+    QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
+    tasks.current.runtimeBundle->plan = *plan;
     ++tasks.current.runtimeBundle->rowVersion;
     QVERIFY(!gate.authorize(u"publication-1", session(), node, declared, now));
 }

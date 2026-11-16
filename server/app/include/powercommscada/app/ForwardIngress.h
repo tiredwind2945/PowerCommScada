@@ -180,6 +180,9 @@ signals:
         const QHash<QString, history::HistoryRecordPolicy> &policies);
 
 private:
+    bool queueCommittedBindingsLoad(QByteArray fingerprint, QString projectId, QString nodeId,
+                                    QString revisionId, QString publicationNode,
+                                    quint64 generation, quint64 ticket, int attempt);
     bool enablePartitionTransport(integration::forward_::SharedPartitionFrameBudget = {});
     bool loadCommittedPartitionRoute(QString publicationId,QString projectId,QString nodeId,QString revisionId,quint64 routeVersion);
     void enqueueObservations(QPointer<integration::forward_::ForwardTlsSession>,QString node,
@@ -271,6 +274,8 @@ private:
     QThreadPool m_bindingPool;
     quint64 m_bindingGeneration = 1;
     qsizetype m_pendingBindingLoads = 0;
+    quint64 m_nextBindingLoadTicket = 0;
+    QHash<QByteArray, quint64> m_bindingLoadTickets;
     quint64 m_nextEpoch = 1;
 };
 

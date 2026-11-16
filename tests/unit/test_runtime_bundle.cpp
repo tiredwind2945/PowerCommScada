@@ -41,6 +41,68 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void activationDeadlineScalesWithValidatedInputs()
+    {
+        const auto manifestFor = [](int channels, int pointsPerChannel) {
+            RuntimeBundleManifest manifest;
+            manifest.projectId="project"; manifest.revisionId="revision"; manifest.nodeId="node";
+            manifest.sourceRowVersion=1; manifest.planSha256=QByteArray(64,'a'); manifest.schemaVersion=2;
+            for (int c=0; c<channels; ++c) {
+                const auto id=QString("p-%1").arg(c,3,10,QChar('0'));
+                manifest.partitions.append({id,QString("channel-%1").arg(c),pointsPerChannel});
+                for (int left=pointsPerChannel; left>0;) {
+                    const int count=std::min(left,500);
+                    manifest.blocks.append({id,QByteArray(64,'b'),1,count});
+                    left-=count;
+                }
+            }
+            return manifest;
+        };
+        const auto small=manifestFor(1,2);
+        QVERIFY(validateRuntimeBundleManifest(small));
+        QCOMPARE(runtimeBundleActivationTimeoutMs(small),122002);
+        auto split=manifestFor(2,2); split.partitions[1].channelId=split.partitions[0].channelId;
+        QVERIFY(validateRuntimeBundleManifest(split));
+        QCOMPARE(runtimeBundleActivationTimeoutMs(split),122004);
+        const auto large=manifestFor(80,2500);
+        QVERIFY(validateRuntimeBundleManifest(large));
+        QCOMPARE(runtimeBundleActivationTimeoutMs(large),480000);
+        auto invalid=large; invalid.partitions[0].pointCount=-1;
+        QCOMPARE(runtimeBundleActivationTimeoutMs(invalid),120000);
+    }
+    void manyExplicitForwardMappingsStayCanonical()
+    {
+        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MAPPING_POINTS")>0
+            ? qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MAPPING_POINTS"):1000;
+        auto values=source(count,1);
+        QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
+            {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+            {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+            {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},
+                {"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},
+                {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        QJsonArray mappings;
+        // Reverse mapping order to exercise canonical per-block filtering.
+        for(int i=count-1;i>=0;--i)mappings.append(QJsonObject{{"mappingId",QString("mapping-%1").arg(i)},
+            {"destinationId","upstream"},{"sourcePointId",values.points[i].pointId},{"sourceKind","acquired"},
+            {"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},
+            {"iec104Address",QJsonObject{{"ioa",i+1},{"typeId",1}}}});
+        values.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project"},
+            {"destinations",QJsonArray{destination}},{"mappings",mappings}}).toJson(QJsonDocument::Compact);
+        QElapsedTimer timer;timer.start();QString error;RuntimePartitionPlan builtPlan;
+        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(values,u"revision",1,u"node",nullptr,&error,
+            RuntimePartitionLimits::ExtendedPointsPerPartition,&builtPlan);
+        const auto elapsed=timer.elapsed();QVERIFY2(bundle,qPrintable(error));
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);QVERIFY2(decoded,qPrintable(error));
+        QCOMPARE(decoded->model.mappings.size(),count);QCOMPARE(encodeRuntimePartitionPlan(builtPlan),encodeRuntimePartitionPlan(decoded->plan));
+        const auto projection=FrameworkAppRuntimeModelBuilder{}.validatedBundleInputs(*bundle,&error);QVERIFY2(projection,qPrintable(error));
+        QSet<QString> plannedIds;for(const auto &partition:builtPlan.partitions)for(const auto &point:partition.points)plannedIds.insert(point.pointId);
+        QSet<QString> projectedIds;for(auto it=projection->bindings.cbegin();it!=projection->bindings.cend();++it)projectedIds.insert(it.key());
+        QCOMPARE(plannedIds,projectedIds);QCOMPARE(plannedIds.size(),count);
+        QCryptographicHash digest(QCryptographicHash::Sha256);digest.addData(encodeRuntimeBundleManifest(bundle->manifest));
+        for(const auto &block:bundle->blocks)digest.addData(block);
+        qInfo()<<"explicit mappings"<<count<<"build ms"<<elapsed<<"bundle sha256"<<digest.result().toHex();
+    }
     void expandedV2ForwardingKeepsExistingBundleFormat()
     {
         auto values=source(2,1);
@@ -68,29 +130,39 @@ private slots:
         values.points[0].rangeOutputs.clear();values.points[1].rangeOutputs.clear();
         configuration["iec104Ranges"]=QJsonArray{};
         QJsonArray mappings;
-        for (int i : {1,0}) mappings.append(QJsonObject{{"mappingId",QString("mapping-%1").arg(i)},
-            {"destinationId","upstream"},{"sourcePointId",values.points[i].pointId},
+        const QVector<int> sources{1,0,1};
+        for (int n=0;n<sources.size();++n) mappings.append(QJsonObject{{"mappingId",QString("mapping-%1").arg(n)},
+            {"destinationId","upstream"},{"sourcePointId",values.points[sources[n]].pointId},
             {"sourceKind","acquired"},{"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},
-            {"iec104Address",QJsonObject{{"ioa",i+1},{"typeId",1}}}});
+            {"iec104Address",QJsonObject{{"ioa",n+1},{"typeId",1}}}});
         configuration["mappings"]=mappings;
         values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
         const auto explicitMappings=build(values,&error);QVERIFY2(explicitMappings,qPrintable(error));
         const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*explicitMappings,&error);
-        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.mappings.size(),2);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.mappings.size(),3);
         QCOMPARE(decoded->model.mappings[0].sourcePointId.value,values.points[1].pointId);
         QCOMPARE(decoded->model.mappings[1].sourcePointId.value,values.points[0].pointId);
+        QCOMPARE(decoded->model.mappings[2].sourcePointId.value,values.points[1].pointId);
     }
     void optInExtendedPartitionBundle()
     {
         QString error;
         const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;
-        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(count,1),u"revision",1,u"node",nullptr,&error,100000);
+        RuntimePartitionPlan builtPlan;
+        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(source(count,1),u"revision",1,u"node",nullptr,&error,100000,&builtPlan);
         QVERIFY2(bundle,qPrintable(error));QCOMPARE(bundle->manifest.schemaVersion,2);
         QCOMPARE(bundle->manifest.partitions.size(),1);QCOMPARE(bundle->manifest.partitions.first().pointCount,count);
         QCOMPARE(bundle->blocks.size(),count/500);const auto manifest=encodeRuntimeBundleManifest(bundle->manifest);
         const auto decodedManifest=decodeRuntimeBundleManifest(manifest);QVERIFY(decodedManifest);QCOMPARE(decodedManifest->schemaVersion,2);
+        QElapsedTimer timer;timer.start();
         const auto plan=FrameworkAppRuntimeModelBuilder{}.validatedBundlePlan(*bundle,&error);
+        qInfo()<<"redundant full bundle decode ms"<<timer.elapsed()<<"points"<<count;
         QVERIFY2(plan,qPrintable(error));QCOMPARE(plan->schemaVersion,2);QCOMPARE(plan->partitions.first().points.size(),count);
+        QCOMPARE(encodeRuntimePartitionPlan(builtPlan),encodeRuntimePartitionPlan(*plan));
+        QCOMPARE(runtimePartitionPlanDigest(builtPlan),bundle->manifest.planSha256);
+        auto invalid=source(0,1);RuntimePartitionPlan unchanged;unchanged.projectId="sentinel";
+        QVERIFY(!FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(invalid,u"revision",1,u"node",nullptr,&error,100000,&unchanged));
+        QCOMPARE(unchanged.projectId,QString("sentinel"));
         auto legacy=bundle->manifest;legacy.schemaVersion=1;QVERIFY(!validateRuntimeBundleManifest(legacy));
     }
     void fullCapacityTypedLoadWithoutOversizedJson()
@@ -137,11 +209,14 @@ private slots:
             {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}}).toJson(QJsonDocument::Compact);
         for(int i=0;i<values.points.size();++i)
             values.points[i].rangeOutputs.append({QString("range-%1").arg(i, qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LONG_IDS") ? 58 : 1, 10, QChar('0')),"upstream",quint32(i+1),1,true});
-        QString error;const auto bundle=build(values,&error);QVERIFY2(bundle,qPrintable(error));
+        QString error;RuntimePartitionPlan builtPlan;
+        const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(values,u"revision",1,u"node",nullptr,&error,
+            RuntimePartitionLimits::ExtendedPointsPerPartition,&builtPlan);QVERIFY2(bundle,qPrintable(error));
         qsizetype totalBytes=0;for(const auto &block:bundle->blocks)totalBytes+=block.size();
         qInfo()<<"output bundle bytes"<<totalBytes<<"blocks"<<bundle->blocks.size()<<"build ms"<<timing.restart();
         const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
         QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.channels.size(),channelCount+1);
+        QCOMPARE(encodeRuntimePartitionPlan(builtPlan),encodeRuntimePartitionPlan(decoded->plan));
         QCOMPARE(decoded->model.points.size(),count*2);QCOMPARE(decoded->model.mappings.size(),count);
         qInfo()<<"output bundle decode ms"<<timing.restart();
         QCOMPARE(decoded->model.forwardRules.size(),channelCount);

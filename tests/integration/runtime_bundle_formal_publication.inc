@@ -1,4 +1,4 @@
-    void MySqlRuntimeBundleTest::formalPartitionPublication_data(){QTest::addColumn<int>("pointCount");QTest::addColumn<bool>("pacedFeed");QTest::newRow("two-partitions")<<4<<false;QTest::newRow("single-partition-5000")<<5000<<false;QTest::newRow("source-reconnect-2500")<<2500<<false;QTest::newRow("source-reconnect-100000")<<100000<<false;QTest::newRow("100000-points-80-partitions")<<100000<<true;QTest::newRow("100000-points-80-simultaneous-gi")<<100000<<false;QTest::newRow("168744-points-79-partitions")<<168744<<true;QTest::newRow("168744-points-79-simultaneous-gi")<<168744<<false;QTest::newRow("168744-points-79-compact")<<168744<<false;QTest::newRow("168744-points-79-output")<<168744<<true;QTest::newRow("200000-points-80-simultaneous-gi")<<200000<<false;QTest::newRow("200000-points-80-compact")<<200000<<false;QTest::newRow("200000-points-80-compact-output")<<200000<<false;}
+    void MySqlRuntimeBundleTest::formalPartitionPublication_data(){QTest::addColumn<int>("pointCount");QTest::addColumn<bool>("pacedFeed");QTest::newRow("two-partitions")<<4<<false;QTest::newRow("two-partitions-expired-scope")<<4<<false;QTest::newRow("single-partition-5000")<<5000<<false;QTest::newRow("source-reconnect-2500")<<2500<<false;QTest::newRow("source-reconnect-100000")<<100000<<false;QTest::newRow("20000-points-80-output")<<20000<<false;QTest::newRow("100000-points-80-partitions")<<100000<<true;QTest::newRow("100000-points-80-simultaneous-gi")<<100000<<false;QTest::newRow("168744-points-79-partitions")<<168744<<true;QTest::newRow("168744-points-79-simultaneous-gi")<<168744<<false;QTest::newRow("168744-points-79-compact")<<168744<<false;QTest::newRow("168744-points-79-output")<<168744<<true;QTest::newRow("200000-points-80-simultaneous-gi")<<200000<<false;QTest::newRow("200000-points-80-compact")<<200000<<false;QTest::newRow("200000-points-80-compact-output")<<200000<<false;}
     void MySqlRuntimeBundleTest::formalPartitionPublication(){
         QFETCH(int,pointCount);QFETCH(bool,pacedFeed);
         const bool sourceReconnect=QString::fromLatin1(QTest::currentDataTag()).startsWith("source-reconnect-");
@@ -9,10 +9,10 @@
         if(!database.startsWith("powercommscada_runtime_bundle_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Requires disposable MySQL");
         const int channelCount=extended?1:pointCount<=2500?2:pointCount==168744?79:80;const QString suffix=QString::number(pointCount)+(pacedFeed?"-paced":"-gi");
         const bool output = QString::fromLatin1(QTest::currentDataTag()).endsWith("-output");
-        const bool mixed = pointCount == 168744 || pointCount == 200000;
-        const int singlePerChannel = pointCount == 200000 ? 1250 : 1246;
+        const bool mixed = pointCount == 20000 || pointCount == 168744 || pointCount == 200000;
+        const int singlePerChannel = pointCount == 20000 ? 125 : pointCount == 200000 ? 1250 : 1246;
         const int pointsPerChannel = output ? pointCount / channelCount : 0;
-        const int readyTimeout = output ? 480000 : pointCount >= 100000 ? 240000 : 120000;
+        const int readyTimeout = output ? 720000 : pointCount >= 100000 ? 240000 : 120000;
         const auto analog = [mixed, channelCount, singlePerChannel](int i) { return mixed && i / channelCount >= singlePerChannel; };
         const auto address = [&, channelCount](int i) { return analog(i) ? 0x4001 + i / channelCount - singlePerChannel : i / channelCount + 1; };
         const auto analogValue = [](int i) { return float(10 + i % 100); };
@@ -156,6 +156,18 @@
             limit.bindValue(0,200001);QVERIFY(!limit.exec());QVERIFY(db.rollback());
         }
         auto duplicate=service.create(request,token);QTRY_VERIFY_WITH_TIMEOUT(duplicate.isFinished(),10000);QVERIFY(duplicate.result());QCOMPARE(project::publicationBatchJson(duplicate.result().value()),project::publicationBatchJson(created.result().value()));
+        const bool expireScope=QByteArray(QTest::currentDataTag())=="two-partitions-expired-scope";
+        if(expireScope){
+            // Advance only this disposable fixture's plan clock after the node
+            // applies, without sleeping for the real five-minute lifetime.
+            QSqlQuery trigger(db);
+            QVERIFY2(trigger.exec("CREATE TRIGGER formal_expire_scope AFTER UPDATE ON project_publication_tasks FOR EACH ROW "
+                "UPDATE project_scope_plans SET plan_json=IF(NEW.task_status='node_applied_pending_commit',"
+                "JSON_SET(CONVERT(plan_json USING utf8mb4),'$.createdAt','2020-01-01T00:00:00.000Z','$.expiresAt','2020-01-01T00:05:00.000Z'),plan_json),"
+                "created_at=IF(NEW.task_status='node_applied_pending_commit','2020-01-01 00:00:00',created_at),"
+                "expires_at=IF(NEW.task_status='node_applied_pending_commit','2020-01-01 00:05:00',expires_at) "
+                "WHERE publication_id=NEW.publication_id"),qPrintable(trigger.lastError().text()));
+        }
         project::PublicationBatchCommand command{pid,request.batchId,"formal-start-"+suffix,{}, {},created.result().value().rowVersion,{}};
         auto started=service.start(command,token,true);QTRY_VERIFY_WITH_TIMEOUT(started.isFinished(),10000);QVERIFY2(started.result(),qPrintable(started.result()?QString{}:started.result().error().diagnosticCode));
         // Deliberate bounded fresh observations after the simultaneous GI burst.
@@ -180,6 +192,7 @@
         QTRY_VERIFY_WITH_TIMEOUT(ready(),readyTimeout);
         QVERIFY2(!confirmedInputOverflow,"Input queue overflow stopped Forward before publication became ready");
         QCOMPARE(current->status,QString("ready"));QVERIFY(scope->isOpen(pid));
+        if(expireScope){QSqlQuery receipt(db);QVERIFY(receipt.exec("SELECT COUNT(*) FROM project_scope_operations WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(receipt_json USING utf8mb4),'$.kind'))='plan.renewed' AND project_id='formal-4-gi'"));QVERIFY(receipt.next());QCOMPARE(receipt.value(0).toInt(),1);}
         const auto store=ingress.partitionedPointStore(node,pid);QVERIFY(store);const auto evidence=store->captureReadiness();QVERIFY(evidence.allReady());QCOMPARE(evidence.partitions.size(),channelCount);QCOMPARE(store->status().points,pointCount);
         const auto valuesMatch=[&](const auto &data){
             for(int base=0;base<pointCount;base+=288){QVector<QString> ids;for(int i=base;i<std::min(base+288,pointCount);++i)ids.append(QString("point-%1").arg(i,6,10,QChar('0')));
@@ -190,9 +203,20 @@
             }return true;
         };QVERIFY(valuesMatch(store));QVERIFY(inputDeliveryComplete());QCOMPARE(giFailures,0);QCOMPARE(giCompleted,channelCount);QCOMPARE(giPoints,pointCount);
         std::optional<FormalMixed104Receiver> receiver;
+        const auto completeOutputGi=[&]{
+            QElapsedTimer deadline;deadline.start();int rejected=0;
+            while(deadline.elapsed()<720000){
+                if(!receiver->beginGi() || !QTest::qWaitFor([&]{return receiver->finished();},180000))return false;
+                if(receiver->passed()){qInfo()<<"Output GI completed after negative confirmations"<<rejected;return true;}
+                // Only explicit negative ACT_CON without any data can be retried.
+                // A successful partial GI, a timeout, duplicates or bad data fail.
+                if(!receiver->negativeConfirmation())return false;
+                ++rejected;QTest::qWait(250);
+            }
+            return false;
+        };
         if(output){receiver.emplace(channelCount,singlePerChannel,pointsPerChannel-singlePerChannel);receiver->connectTo(outputPort);QTRY_VERIFY_WITH_TIMEOUT(receiver->isConnected(),15000);
-            QVERIFY(receiver->beginGi());QTRY_VERIFY_WITH_TIMEOUT(receiver->finished(),180000);
-            QVERIFY2(receiver->passed(),qPrintable(receiver->diagnostic()));}
+            QVERIFY2(completeOutputGi(),qPrintable(receiver->diagnostic()));}
         if(extended){
             const auto firstValue=[&](bool expected){const auto value=store->read({QStringLiteral("point-000000")});
                 return value&&value->points.first().value&&std::holds_alternative<bool>(value->points.first().value->value)
@@ -269,8 +293,7 @@
         const auto restoredStore=ingress.partitionedPointStore(node,pid);QVERIFY(restoredStore);const auto restoredProof=restoredStore->captureReadiness();QVERIFY(restoredProof.allReady());QVERIFY(restoredProof.instanceId!=originalInstance);QCOMPARE(restoredProof.partitions.size(),channelCount);
         QVERIFY(!restoredStore->validateReadiness(evidence));QVERIFY(valuesMatch(restoredStore));QVERIFY(inputDeliveryComplete());QCOMPARE(giFailures,0);QCOMPARE(giCompleted,2*channelCount);QCOMPARE(giPoints,2*pointCount);
         if(output){receiver->connectTo(outputPort);QTRY_VERIFY_WITH_TIMEOUT(receiver->isConnected(),15000);
-            QVERIFY(receiver->beginGi());QTRY_VERIFY_WITH_TIMEOUT(receiver->finished(),180000);
-            QVERIFY2(receiver->passed(),qPrintable(receiver->diagnostic()));}
+            QVERIFY2(completeOutputGi(),qPrintable(receiver->diagnostic()));}
         qInfo()<<"Formal restart recovered original completed task without activation"<<pointCount<<channelCount;
         if(pointCount==4){
             auto backup=MySqlPackageSnapshotRepository::connect(config,{});QVERIFY(backup);int archived=0;

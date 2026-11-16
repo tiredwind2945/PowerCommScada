@@ -33,6 +33,24 @@ QJsonObject growthInput(int channels,int count) {
 class EngineeringGrowthTest:public QObject {
     Q_OBJECT
 private slots:
+    void changedConnectionValuesStillReportPerRowErrors() {
+        EngineeringSnapshot s;s.project.projectId="growth-project";s.project.name="Growth";s.project.activeRevisionId="published-base";
+        s.revision.projectId=s.project.projectId;s.revision.revisionId="draft-growth";s.revision.basedOnRevisionId=s.project.activeRevisionId;
+        auto input=growthInput(1,3);auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["remoteAddress"]="";
+        auto files=source["files"].toArray();auto file=files[0].toObject();
+        const QByteArray csv="sourcePointId,name,type,ioa,typeId,remoteAddress\np1,First,single_point,1,1,192.0.2.1\np2,Second,single_point,2,1,192.0.2.2\np3,Third,single_point,3,1,bad-address\n";
+        file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());
+        file["mapping"]=QJsonObject{{"sourcePointId",0},{"name",1},{"type",2},{"ioa",3},{"typeId",4},{"remoteAddress",5}};
+        files[0]=file;source["files"]=files;sources[0]=source;input["sources"]=sources;
+        s.setup={s.project.projectId,s.revision.revisionId,1,encoded(input)};
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY(!plan.ready);
+        bool conflict=false,invalid=false;for(const auto &item:plan.report["issues"].toArray()) {
+            const auto issue=item.toObject();
+            conflict|=issue["code"]=="CHANNEL_CONFLICT" && issue["row"].toInt()==3;
+            invalid|=issue["code"]=="REMOTE_ADDRESS_REQUIRED" && issue["row"].toInt()==4;
+        }
+        QVERIFY(conflict);QVERIFY(invalid);
+    }
     void automaticFileChecksEveryHistoricalFingerprint() {
         EngineeringSnapshot s;s.project.projectId="growth-project";s.project.name="Mixed hashes";s.project.activeRevisionId="published-base";s.revision.projectId=s.project.projectId;s.revision.revisionId="draft-growth";s.revision.basedOnRevisionId=s.project.activeRevisionId;
         auto input=growthInput(1,2);auto sources=input["sources"].toArray();auto source=sources[0].toObject();auto files=source["files"].toArray();auto file=files[0].toObject();const QByteArray csv="name,typeId,ioa\nFirst,1,1\nSecond,1,2\n";file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());file["autoRecognize"]=true;files[0]=file;source["files"]=files;sources[0]=source;input["sources"]=sources;

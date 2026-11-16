@@ -1,6 +1,7 @@
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
+#include "powercommscada/project/ForwardConfigurationImport.h"
 #include "powercommscada/project/CalculationConfiguration.h"
 #include "powercommscada/control/Control.h"
 #include <QElapsedTimer>
@@ -472,6 +473,85 @@ DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringV
     }catch(const Failure &e){return Result::failure(e.error);}
 }
 
+DbResult<ForwardBackupInventory> MySqlEngineeringSetupRepository::forwardBackupInventory(
+    QStringView projectId, QStringView revisionId, const ForwardConfigurationCaptureControl &control) {
+    using Result = DbResult<ForwardBackupInventory>;
+    try {
+        m_impl->thread();
+        auto check = [&] {
+            QString error;
+            if (!control.check(&error))
+                reject(DbErrorCode::PermissionDenied, QStringLiteral("备份读取授权失效或操作中断"), error);
+        };
+        check();
+        if (!equipment::isEquipmentIdentifier(projectId) || !equipment::isEquipmentIdentifier(revisionId))
+            reject(DbErrorCode::InvalidData, QStringLiteral("工程或修订 ID 无效"), QStringLiteral("ENGINEERING_QUERY_INVALID"));
+        m_impl->query(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"));
+        Transaction transaction(m_impl->db);
+        ForwardBackupInventory result;
+        result.project = m_impl->projectRecord(projectId);
+        result.revision = m_impl->revisionRecord(projectId, revisionId);
+        result.setup = m_impl->setupRecord(projectId, revisionId);
+        auto channels = m_impl->query(QStringLiteral("SELECT channel_id,node_id,channel_role,protocol_id,enabled,row_version,protocol_config,created_at,updated_at FROM project_channels WHERE revision_id=? ORDER BY channel_id LIMIT 257"), {revisionId.toString()});
+        while (channels.next()) {
+            Channel c; c.projectId = projectId.toString(); c.revisionId = revisionId.toString();
+            c.channelId = channels.value(0).toString(); c.nodeId = channels.value(1).toString();
+            c.protocolId = channels.value(3).toString(); c.enabled = channels.value(4).toBool(); c.rowVersion = channels.value(5).toULongLong();
+            c.createdAtUtc = utc(channels.value(7)); c.updatedAtUtc = utc(channels.value(8));
+            if (!channels.value(6).isNull()) { Iec104ClientSettings settings;
+                if (!decodeIec104ClientSettings(channels.value(6).toByteArray(), &settings))
+                    reject(DbErrorCode::InvalidData, QStringLiteral("通道参数无效"), QStringLiteral("ENGINEERING_CHANNEL_INVALID"));
+                c.iec104Client = settings;
+            }
+            if (!parseChannelRole(channels.value(2).toString(), &c.role) || !validateChannel(c))
+                reject(DbErrorCode::InvalidData, QStringLiteral("通道记录无效"), QStringLiteral("ENGINEERING_CHANNEL_INVALID"));
+            result.channels.append(std::move(c));
+        }
+        if (result.channels.size() > 256)
+            reject(DbErrorCode::CapacityExceeded, QStringLiteral("通道目录超过预算"), QStringLiteral("ENGINEERING_CHANNEL_BUDGET"));
+        check();
+        auto points = m_impl->query(QStringLiteral("SELECT point_id,point_type,point_name,unit,row_version,iec104_inputs,history_policy,CASE WHEN OCTET_LENGTH(state_semantics)<=1024 THEN state_semantics END,OCTET_LENGTH(state_semantics),created_at,updated_at FROM logical_points WHERE revision_id=? ORDER BY point_id LIMIT 200001"), {revisionId.toString()});
+        while (points.next()) {
+            if (result.points.size() >= MaximumForwardEngineeringRows)
+                reject(DbErrorCode::CapacityExceeded, QStringLiteral("点目录超过预算"), QStringLiteral("ENGINEERING_SNAPSHOT_BUDGET"));
+            if (result.points.size() % 256 == 0) check();
+            auto point = m_impl->point(points, projectId, revisionId);
+            point.createdAtUtc = utc(points.value(9)); point.updatedAtUtc = utc(points.value(10));
+            result.points.append(std::move(point));
+        }
+        auto baselines = m_impl->query("SELECT " + m_impl->baselineColumns + " FROM project_engineering_point_baselines WHERE revision_id=? ORDER BY point_id LIMIT 200001", {revisionId.toString()});
+        while (baselines.next()) {
+            if (result.baselines.size() >= MaximumForwardEngineeringRows)
+                reject(DbErrorCode::CapacityExceeded, QStringLiteral("来源基线超过预算"), QStringLiteral("ENGINEERING_BASELINE_BUDGET"));
+            if (result.baselines.size() % 256 == 0) check();
+            result.baselines.append(m_impl->baseline(baselines, projectId, revisionId));
+        }
+        check();
+        auto forwarding = m_impl->query(QStringLiteral("SELECT row_version,CASE WHEN OCTET_LENGTH(configuration_json)<=134217728 THEN configuration_json END FROM project_forwarding_configs WHERE revision_id=?"), {revisionId.toString()});
+        if (forwarding.next()) {
+            ForwardingConfigurationRecord record{projectId.toString(), revisionId.toString(), forwarding.value(0).toULongLong(), forwarding.value(1).toByteArray(), {}};
+            record.sha256 = QCryptographicHash::hash(record.configurationJson, QCryptographicHash::Sha256);
+            result.forwarding = std::move(record);
+        }
+        auto directory=m_impl->directory(projectId,revisionId);
+        if(directory.rowVersion)result.directory=std::move(directory);
+        auto assignmentSet=m_impl->query("SELECT row_version FROM project_point_assignment_sets WHERE revision_id=?",{revisionId.toString()});
+        if(assignmentSet.next())result.assignments=equipment::PointAssignmentRecord{projectId.toString(),revisionId.toString(),assignmentSet.value(0).toULongLong(),{}};
+        auto assignments=m_impl->query("SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? ORDER BY point_id LIMIT 200001",{revisionId.toString()});
+        while(assignments.next()) {
+            if(!result.assignments||result.assignments->assignments.size()>=equipment::MaximumPublishedScopePoints)
+                reject(DbErrorCode::InvalidData,QStringLiteral("点归属范围或数量无效"),QStringLiteral("FORWARD_BACKUP_ASSIGNMENTS_INVALID"));
+            if(result.assignments->assignments.size()%256==0)check();
+            result.assignments->assignments.append({assignments.value(0).toString(),assignments.value(1).toString(),assignments.value(2).toString(),assignments.value(3).toULongLong()});
+        }
+        QString error;
+        if (!validateForwardBackupInventory(result, &error))
+            reject(DbErrorCode::InvalidData, QStringLiteral("备份候选范围或引用无法核验"), error);
+        check(); transaction.commit(); check();
+        return Result::success(std::move(result));
+    } catch (const Failure &e) { return Result::failure(e.error); }
+}
+
 DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedPage(
     QStringView projectId,QStringView revisionId,const PublishedConfigurationQuery &filter) {
     using Result=DbResult<PublishedConfigurationPage>;
@@ -582,6 +662,80 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
         if(auto replay=m_impl->replay(snapshot.project.projectId,context,u"save")){transaction.commit();return Result::success(*replay);}
         m_impl->verify(snapshot);m_impl->writeSetup(snapshot.revision.revisionId,expectedSetupVersion+1,storedData);m_impl->advanceRevision(snapshot.revision.revisionId);
         const auto result=m_impl->receipt(snapshot.project.projectId,snapshot.revision.revisionId,QStringLiteral("save"),expectedSetupVersion+1,snapshot.revision.rowVersion+1,context);
+        authorize(context);transaction.commit();return Result::success(result);
+    }catch(const Failure &e){return Result::failure(e.error);}
+}
+
+DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::importForwardConfiguration(
+    const EngineeringInputState &target,const ForwardBackupInventory &source,QByteArrayView zipSha256,const QHash<QString,QString> &nodeMap,
+    const EngineeringWriteContext &context) {
+    using Result=DbResult<EngineeringWriteResult>;
+    try {
+        m_impl->thread();validateContext(context);
+        const auto binding=forwardImportRequestSha256(target,zipSha256,nodeMap);
+        if(binding.isEmpty()||binding!=context.requestSha256)
+            reject(DbErrorCode::InvalidData,"导入请求绑定无效","FORWARD_IMPORT_BINDING_INVALID");
+        Transaction transaction(m_impl->db);m_impl->projectRecord(target.project.projectId,true);
+        if(auto replay=m_impl->replay(target.project.projectId,context,u"forwardImport")){
+            if(replay->operation.revisionId!=target.revision.revisionId)
+                reject(DbErrorCode::Conflict,"原操作属于不同修订","ENGINEERING_OPERATION_CONFLICT");
+            transaction.commit();return Result::success(*replay);
+        }
+        if(!target.setup.rowVersion||target.setup.rowVersion==std::numeric_limits<quint64>::max())
+            reject(DbErrorCode::InvalidData,"目标输入版本无效","FORWARD_IMPORT_TARGET_INVALID");
+        ForwardBackupInventory candidate;QString error;
+        if(!prepareForwardConfigurationImport(source,target.project,target.revision,target.setup.rowVersion+1,nodeMap,&candidate,&error))
+            reject(DbErrorCode::InvalidData,"导入配置或节点映射无效",error);
+        QJsonObject current;
+        if(!decodeEngineeringSetup(target.setup.setupJson,&current))
+            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+        if(current.value("historyRecordingEnabled")==QJsonValue(false))current.remove("historyRecordingEnabled");
+        if(current!=emptyEngineeringSetup(target.project.projectId,u"forward"))
+            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+        m_impl->verify(target);authorize(context);
+        const auto revision=target.revision.revisionId;
+        const auto countsSql=QStringLiteral("SELECT (SELECT COUNT(*) FROM project_channels WHERE revision_id=?),"
+            "(SELECT COUNT(*) FROM logical_points WHERE revision_id=?),(SELECT COUNT(*) FROM project_forwarding_configs WHERE revision_id=?),"
+            "(SELECT COUNT(*) FROM project_engineering_point_baselines WHERE revision_id=?),(SELECT COUNT(*) FROM project_equipment_directories WHERE revision_id=?),"
+            "(SELECT COUNT(*) FROM project_point_assignment_sets WHERE revision_id=?),(SELECT COUNT(*) FROM project_point_assignments WHERE revision_id=?),"
+            "(SELECT COUNT(*) FROM project_screen_scenes WHERE revision_id=?),(SELECT COUNT(*) FROM project_calculation_configs WHERE revision_id=?)");
+        auto counts=m_impl->query(countsSql,{revision,revision,revision,revision,revision,revision,revision,revision,revision});
+        if(!counts.next())reject(DbErrorCode::Unavailable,"无法读取目标工程","FORWARD_IMPORT_TARGET_INVALID");
+        for(int i=0;i<9;++i)if(counts.value(i).toULongLong())
+            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+        auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{target.project.projectId});
+        QStringList stagedIds;while(staged.next())stagedIds.append(staged.value(0).toString());
+        if(stagedIds.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");
+        for(const auto &id:stagedIds){auto task=m_impl->stagedTask(target.project.projectId,id);
+            if(task&&task->revisionId==revision)reject(DbErrorCode::Conflict,"目标工程存在候选任务","FORWARD_IMPORT_TARGET_NOT_EMPTY");}
+        for(const auto &c:candidate.channels){authorize(context);
+            m_impl->query("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)",
+                {revision,c.channelId,c.nodeId,channelRoleName(c.role),c.protocolId,c.enabled,c.iec104Client?QVariant(QString::fromUtf8(encodeIec104ClientSettings(*c.iec104Client))):QVariant{}});}
+        QStringList rows;QList<QVariant> values;qsizetype size=0;
+        const auto flushPoints=[&]{if(rows.isEmpty())return;authorize(context);m_impl->query(QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy,state_semantics) VALUES")+rows.join(','),values);rows.clear();values.clear();size=0;};
+        for(const auto &p:candidate.points){
+            QList<QVariant> row{revision,p.pointId,logicalPointTypeName(p.type),p.name,p.unit,QString::fromUtf8(encodeIec104InputBindings(p.iec104Inputs)),
+                p.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*p.historyPolicy))):QVariant{},
+                p.stateSemantics?QVariant(QString::fromUtf8(encodeSinglePointStateSemantics(*p.stateSemantics))):QVariant{}};
+            qsizetype bytes=256;for(const auto &v:row)if(!v.isNull())bytes+=v.toString().toUtf8().size()*2+16;
+            if(bytes>4*1024*1024)reject(DbErrorCode::CapacityExceeded,"点记录超出容量","FORWARD_IMPORT_POINT_BUDGET");
+            if(rows.size()>=128||size+bytes>4*1024*1024)flushPoints();
+            rows.append("(?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,?)");values.append(row);size+=bytes;
+        }
+        flushPoints();
+        for(qsizetype start=0;start<candidate.baselines.size();start+=128){authorize(context);m_impl->writeBaselineBatch(candidate.baselines.mid(start,128));}
+        if(candidate.directory)m_impl->query("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?)",{revision,candidate.directory->directoryJson});
+        if(candidate.assignments){
+            m_impl->query("INSERT INTO project_point_assignment_sets(revision_id,row_version) VALUES(?,1)",{revision});
+            QStringList assignmentRows;QList<QVariant> assignmentValues;
+            const auto flushAssignments=[&]{if(assignmentRows.isEmpty())return;authorize(context);m_impl->query("INSERT INTO project_point_assignments(revision_id,point_id,owner_type,owner_id,row_version) VALUES "+assignmentRows.join(','),assignmentValues);assignmentRows.clear();assignmentValues.clear();};
+            for(const auto &a:candidate.assignments->assignments){if(assignmentRows.size()>=128)flushAssignments();
+                assignmentRows.append("(?,?,?,?,1)");assignmentValues.append({revision,a.pointId,a.ownerType,a.ownerId});}
+            flushAssignments();
+        }
+        if(candidate.forwarding)m_impl->query("INSERT INTO project_forwarding_configs(revision_id,row_version,configuration_json) VALUES(?,1,?)",{revision,candidate.forwarding->configurationJson});
+        m_impl->writeSetup(revision,candidate.setup.rowVersion,candidate.setup.setupJson);m_impl->advanceRevision(revision);
+        const auto result=m_impl->receipt(target.project.projectId,revision,QStringLiteral("forwardImport"),candidate.setup.rowVersion,candidate.revision.rowVersion,context);
         authorize(context);transaction.commit();return Result::success(result);
     }catch(const Failure &e){return Result::failure(e.error);}
 }

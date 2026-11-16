@@ -21,6 +21,14 @@ namespace PowerCommForwarder::Scada {
 using PowerComm::App::ProjectRuntimeState;
 
 namespace {
+int bundleActivationTimeout(const std::optional<PowerComm::ForwardWire::RuntimeBundleManifest> &prepared,
+                            const std::optional<PowerComm::ForwardWire::RuntimeBundleManifest> &committed)
+{
+    int timeout = 120000;
+    if (prepared) timeout = std::max(timeout, PowerComm::ForwardWire::runtimeBundleActivationTimeoutMs(*prepared));
+    if (committed) timeout = std::max(timeout, PowerComm::ForwardWire::runtimeBundleActivationTimeoutMs(*committed));
+    return timeout;
+}
 PowerComm::App::AppStatus stopWithTestTrace(ForwardRuntimeHost &host, const char *reason)
 {
     // Only isolated tests opt in; the fixed code contains no project data.
@@ -643,7 +651,7 @@ bool ManagedConfigService::activate(QByteArrayView payload,
     m_transition = Transition::StopCandidate;
     emit activationStarting();
     invalidateCapture();
-    m_activationDeadline.start((m_preparedBundle||m_committedBundle)?120000:m_legacyActivationTimeoutMs);
+    m_activationDeadline.start((m_preparedBundle||m_committedBundle)?bundleActivationTimeout(m_preparedBundle,m_committedBundle):m_legacyActivationTimeoutMs);
     m_pointSource.detach();
     m_eventCollector.detach();
     if (m_host.runtime().state() == ProjectRuntimeState::Empty
@@ -709,6 +717,7 @@ bool ManagedConfigService::restore(
                 }
                 m_activePlan=result->decoded->plan;m_committedModel=std::move(result->decoded);
                 m_committedBundle=std::move(result->saved->bundle.manifest);m_bundleGeneration=result->saved->receipt.generation;
+                m_activationDeadline.start(bundleActivationTimeout({},m_committedBundle));
                 m_committed->context.modelSha256=snapshot.manifestSha256;
                 if (!m_pointSource.attach(&m_host.runtime(),&*m_activePlan)
                     || (m_eventQueue&&!m_eventCollector.attach(&m_host.runtime(),m_eventQueue,snapshot.projectId,snapshot.nodeId,snapshot.configRevision,true))) {
@@ -815,7 +824,7 @@ void ManagedConfigService::activationFailed()
     if (m_committed && m_transition != Transition::StopRollback
         && m_transition != Transition::StartRollback) {
         m_transition = Transition::StopRollback;
-        m_activationDeadline.start((m_preparedBundle||m_committedBundle)?120000:m_legacyActivationTimeoutMs);
+        m_activationDeadline.start((m_preparedBundle||m_committedBundle)?bundleActivationTimeout(m_preparedBundle,m_committedBundle):m_legacyActivationTimeoutMs);
         if (m_host.runtime().state() == ProjectRuntimeState::Stopped
             || m_host.runtime().state() == ProjectRuntimeState::Ready) {
             QTimer::singleShot(0, this, &ManagedConfigService::advanceActivation);

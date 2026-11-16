@@ -20,7 +20,9 @@ inline DbResult<std::optional<project::RuntimeBundleArtifact>> readRuntimeBundle
     if(!q.next())return Result::success(std::nullopt);
     const auto planBytes=q.value(3).toByteArray(),manifestBytes=q.value(5).toByteArray();
     const auto plan=decodeRuntimePartitionPlan(planBytes);const auto manifest=decodeRuntimeBundleManifest(manifestBytes);
-    if(!plan||!manifest||runtimePartitionPlanDigest(*plan)!=q.value(4).toByteArray()
+    // decodeRuntimePartitionPlan accepts only the canonical encoding, so its
+    // digest is the digest of these exact already-read bytes.
+    if(!plan||!manifest||QCryptographicHash::hash(planBytes,QCryptographicHash::Sha256).toHex()!=q.value(4).toByteArray()
         ||QCryptographicHash::hash(manifestBytes,QCryptographicHash::Sha256).toHex()!=q.value(6).toByteArray()
         ||manifest->projectId!=q.value(0).toString()||manifest->sourceRowVersion!=q.value(1).toULongLong()
         ||manifest->revisionId!=revision||manifest->nodeId!=node||!q.value(2).toULongLong())return invalid(QStringLiteral("PUBLICATION_BUNDLE_HEADER_INVALID"));

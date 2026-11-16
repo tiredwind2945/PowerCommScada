@@ -3,6 +3,7 @@
 #include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/EngineeringStaging.h"
 #include "powercommscada/project/EngineeringGenerationOperation.h"
+#include "powercommscada/project/ForwardConfigurationCapture.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/identity/audit/AuditContext.h"
 #include <functional>
@@ -42,6 +43,11 @@ public:
     virtual persistence::DbResult<EngineeringSnapshot> snapshot(QStringView projectId,QStringView revisionId)=0;
     /// Consistent input/provenance and counts; never loads points, channels or scenes.
     virtual persistence::DbResult<EngineeringInputState> inputState(QStringView projectId,QStringView revisionId)=0;
+    virtual persistence::DbResult<ForwardBackupInventory> forwardBackupInventory(QStringView,QStringView,
+        const ForwardConfigurationCaptureControl &) {
+        return persistence::DbResult<ForwardBackupInventory>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("采集转发备份尚不可用"),QStringLiteral("FORWARD_BACKUP_UNAVAILABLE"),false});
+    }
     virtual persistence::DbResult<PublishedConfigurationPage> publishedPage(
         QStringView,QStringView,const PublishedConfigurationQuery &)
     {
@@ -68,6 +74,14 @@ public:
         const QByteArray &setupJson,const EngineeringWriteContext &)=0;
     virtual persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,
         const EngineeringWriteContext &)=0;
+    // The service must calculate zipSha256 from the exact uploaded ZIP,
+    // authorize all mapped target nodes, and recheck current session rights.
+    virtual persistence::DbResult<EngineeringWriteResult> importForwardConfiguration(
+        const EngineeringInputState &,const ForwardBackupInventory &,QByteArrayView,const QHash<QString,QString> &,
+        const EngineeringWriteContext &) {
+        return persistence::DbResult<EngineeringWriteResult>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("采集转发导入尚不可用"),QStringLiteral("FORWARD_IMPORT_UNAVAILABLE"),false});
+    }
     virtual persistence::DbResult<std::optional<EngineeringOperationRecord>> operation(QStringView projectId,QStringView operationId)=0;
 
     // These endpoints remain unavailable until a durable, externally fenced

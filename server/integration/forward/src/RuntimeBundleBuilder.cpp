@@ -62,7 +62,7 @@ FrameworkAppRuntimeModelBuilder::validatedBundlePlan(const PowerComm::ForwardWir
 std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBuilder::buildRealtimeBundle(
     const RuntimeModelSource &source, QStringView revisionId, quint64 sourceRowVersion,
     QStringView nodeId, const PowerComm::ForwardWire::RuntimePartitionPlan *previous, QString *error,
-    qsizetype pointsPerPartition) const
+    qsizetype pointsPerPartition, PowerComm::ForwardWire::RuntimePartitionPlan *validatedPlan) const
 {
     using namespace PowerComm::ForwardWire;
     const auto fail = [&](const char *code) -> std::optional<RuntimeBundle> {
@@ -114,8 +114,8 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
         points.insert(point.pointId, &point);
         inputs.append({point.pointId, point.inputs[0].bindingId, point.inputs[0].channelId});
     }
-    const auto plan = buildRuntimePartitionPlan(source.projectId, revisionId.toString(), nodeId.toString(),
-                                               sourceRowVersion, std::move(inputs), previous, error, pointsPerPartition);
+    auto plan = buildRuntimePartitionPlan(source.projectId, revisionId.toString(), nodeId.toString(),
+                                          sourceRowVersion, std::move(inputs), previous, error, pointsPerPartition);
     if (!plan) return std::nullopt;
     RuntimeBundle bundle;
     qsizetype bundleBytes = 0;
@@ -177,10 +177,17 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
             }
         }
     }
-    if (!PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle, error)) return std::nullopt;
+    // The decoded result reconstructs this plan; release the construction copy
+    // before decoding so large bundles do not retain both plans at once.
+    plan.reset();
+    auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle, error);
+    if (!decoded) return std::nullopt;
+    // Return only the plan produced by the full bundle/model validation above.
+    // Callers persisting these exact bytes can avoid decoding the model again.
+    if(validatedPlan)*validatedPlan=std::move(decoded->plan);
     return bundle;
 #else
-    Q_UNUSED(source) Q_UNUSED(revisionId) Q_UNUSED(sourceRowVersion) Q_UNUSED(nodeId) Q_UNUSED(previous)
+    Q_UNUSED(source) Q_UNUSED(revisionId) Q_UNUSED(sourceRowVersion) Q_UNUSED(nodeId) Q_UNUSED(previous) Q_UNUSED(validatedPlan)
     return fail("FRAMEWORK_APP_BUILDER_UNAVAILABLE");
 #endif
 }

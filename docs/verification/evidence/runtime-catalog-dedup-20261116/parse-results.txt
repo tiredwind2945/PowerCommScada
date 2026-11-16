@@ -1,0 +1,6 @@
+synthetic_points=168744 bytes=11532256
+old_ms=136.575 new_ms=48.667
+old_ms=132.351 new_ms=48.864
+old_ms=134.065 new_ms=48.115
+old_ms=136.643 new_ms=48.237
+old_ms=136.019 new_ms=48.827

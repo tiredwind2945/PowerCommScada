@@ -406,7 +406,8 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0059_03_forwarding_config_size.sql
 0060_partition_batch_capacity.sql
 0061_01_node_runtime_artifact_size.sql
-0061_02_recovery_record_capacity.sql)
+0061_02_recovery_record_capacity.sql
+0062_forward_configuration_import.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()

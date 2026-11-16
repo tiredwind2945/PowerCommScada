@@ -112,8 +112,7 @@ void ForwardPublicationCoordinator::onAuthorized(
         return;
     }
     const auto &source = result.value();
-    if (source.publication.runtimeBundle) m_retainedBundle = source;
-    else m_retainedBundle.reset();
+    m_retainedBundle = source;
     if (phase == Phase::PendingCheck && !m_deferCommit && !source.publication.runtimeBundle
         && m_session->publicationRecoveryPending(source.publication.projectId)
         && !m_session->publicationQuiescedFor(source.publication.projectId, m_publicationId)) {
@@ -189,6 +188,8 @@ void ForwardPublicationCoordinator::sendPrepare(
             this, [this](const PublicationTask &) {
         if (m_phase == Phase::WaitingPrepared) check(Phase::PreparedCheck);
     });
+    connect(m_recorder.get(), &ForwardPublicationResultRecorder::activatingReserved,
+            this, &ForwardPublicationCoordinator::onActivateReserved);
     connect(m_recorder.get(), &ForwardPublicationResultRecorder::terminal,
             this, &ForwardPublicationCoordinator::finish);
     connect(m_recorder.get(), &ForwardPublicationResultRecorder::persistenceUncertain,
@@ -221,29 +222,17 @@ void ForwardPublicationCoordinator::reserveActivate(
     }
     emit aboutToActivate(source.publication.projectId);
     m_phase = Phase::ReservingActivate;
-    auto submission = m_publications.submitTransition(
-        m_publicationId, PublicationTaskStatus::Prepared,
-        PublicationTaskStatus::Activating, source.taskRowVersion);
-    if (!submission.accepted()) {
+    if (!m_recorder->reserveActivatingTask()) {
         fail(QStringLiteral("PUBLICATION_RESERVE_ACTIVATE_UNAVAILABLE"));
         return;
     }
-    observe(this, std::move(submission.result),
-            [this](persistence::DbResult<PublicationTask> result) {
-        if (m_phase == Phase::ReservingActivate)
-            onActivateReserved(std::move(result));
-    });
 }
 
 void ForwardPublicationCoordinator::onActivateReserved(
-    persistence::DbResult<PublicationTask> result)
+    const PublicationTask &task)
 {
-    if (!result || !m_recorder || !m_recorder->adoptActivatingTask(result.value())) {
-        fail(result ? QStringLiteral("PUBLICATION_ACTIVATE_RESERVATION_INVALID")
-                    : result.error().diagnosticCode);
-        return;
-    }
-    m_reserved = result.value();
+    if (m_phase != Phase::ReservingActivate) return;
+    m_reserved = task;
     check(Phase::ActivatingCheck);
 }
 
@@ -264,6 +253,7 @@ void ForwardPublicationCoordinator::sendActivate(
 void ForwardPublicationCoordinator::failReserved(QString diagnosticCode)
 {
     if (m_phase == Phase::Finished) return;
+    qWarning() << "PUBLICATION_RESERVED_REJECTED" << m_publicationId << diagnosticCode;
     if (m_reserved.status != PublicationTaskStatus::Preparing) {
         fail(std::move(diagnosticCode));
         return;

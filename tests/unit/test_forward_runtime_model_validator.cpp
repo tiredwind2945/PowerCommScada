@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QCryptographicHash>
 #include <future>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
@@ -54,6 +55,29 @@ void TestForwardRuntimeModelValidator::catalogProjectionCachePreservesExactConte
     qInfo()<<"20k catalog projection cold/warm ms"<<cold<<warm;
     const auto loaded=validator.catalogMetadataCacheMetrics();QVERIFY(loaded.hits>=before.hits+5);
     QVERIFY(loaded.entries<=16);QVERIFY(loaded.chargedBytes<=32*1024*1024);
+    const auto digest=QCryptographicHash::hash(built.modelJson,QCryptographicHash::Sha256).toHex();
+    QVERIFY(validator.catalogMetadataVerified(built.modelJson,digest,&metadata));
+    QCOMPARE(metadata.points.size(),20000);
+    const auto verified=validator.catalogMetadataCacheMetrics();
+    QVERIFY(!validator.catalogMetadataVerified(built.modelJson,QByteArray(64,'0'),&metadata));
+    QVERIFY(!validator.catalogMetadataVerified(built.modelJson,QByteArray(),&metadata));
+    QVERIFY(!validator.catalogMetadataVerified(built.modelJson+QByteArray(" "),digest,&metadata));
+    QCOMPARE(validator.catalogMetadataCacheMetrics().hits,verified.hits);
+    // Compare the previous two-hash path with the verified single-hash path
+    // on the same warm, real 20k-point model; timing is evidence, not a gate.
+    for(int i=0;i<5;++i) {
+        qint64 previousNs=0, currentNs=0;
+        const auto previous=[&] {QElapsedTimer t;t.start();
+            const auto actual=QCryptographicHash::hash(built.modelJson,QCryptographicHash::Sha256).toHex();
+            const bool ok=actual==digest && validator.catalogMetadata(built.modelJson,&metadata);
+            previousNs=t.nsecsElapsed();return ok;};
+        const auto current=[&] {QElapsedTimer t;t.start();
+            const bool ok=validator.catalogMetadataVerified(built.modelJson,digest,&metadata);
+            currentNs=t.nsecsElapsed();return ok;};
+        if(i%2){QVERIFY(current());QVERIFY(previous());}else{QVERIFY(previous());QVERIFY(current());}
+        qInfo()<<"20k warm catalog digest comparison bytes"<<built.modelJson.size()
+               <<"two_hash_ns"<<previousNs<<"one_hash_ns"<<currentNs;
+    }
     // Different bytes must not reuse names, source eligibility or validation.
     auto model=QJsonDocument::fromJson(built.modelJson).object();auto channels=model["channels"].toArray();
     auto changed=channels[0].toObject();changed["enabled"]=false;changed["name"]="已停用";channels[0]=changed;model["channels"]=channels;

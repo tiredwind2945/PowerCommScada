@@ -40,6 +40,9 @@ struct RuntimeBundleLimits {
 };
 
 bool validateRuntimeBundleManifest(const RuntimeBundleManifest &, QString *error = nullptr);
+// Activation waits for bounded, serial acquisition initialization as well as
+// model loading. Invalid manifests retain the baseline deadline.
+int runtimeBundleActivationTimeoutMs(const RuntimeBundleManifest &);
 QByteArray encodeRuntimeBundleManifest(const RuntimeBundleManifest &);
 std::optional<RuntimeBundleManifest> decodeRuntimeBundleManifest(QByteArrayView, QString *error = nullptr);
 bool validateRuntimeBundle(const RuntimeBundle &, QString *error = nullptr);

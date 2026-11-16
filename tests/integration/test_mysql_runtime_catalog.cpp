@@ -213,6 +213,18 @@ void MySqlRuntimeCatalogTest::sourceOrderAcrossPagesForLegacyAndPartitioned()
             QCOMPARE(count,505);QVERIFY(expected["p-0505"].calculated);QVERIFY(expected["p-0505"].calculationDependencies.contains("p-0001"));QCOMPARE(expected["p-0503"].sourceStatus,QString("disabled"));
             QVERIFY(q.exec("UPDATE project_node_runtime_artifacts SET model_json=CONCAT(model_json,' ') WHERE revision_id='source-revision'"));
             const auto corrupt=repository->sourcePage(u"source-project",u"");QVERIFY(!corrupt);QCOMPARE(corrupt.error().diagnosticCode,QString("RUNTIME_CATALOG_ARTIFACT_INVALID"));
+            // A correct digest must not make malformed or wrong-version content valid.
+            const auto rejectArtifact=[&](const QByteArray &content) {
+                QSqlQuery update(db);
+                update.prepare("UPDATE project_node_runtime_artifacts SET model_json=?,model_sha256=? WHERE revision_id='source-revision'");
+                update.addBindValue(content);update.addBindValue(QString::fromLatin1(QCryptographicHash::hash(content,QCryptographicHash::Sha256).toHex()));
+                if (!update.exec()) return false;
+                const auto result=repository->sourcePage(u"source-project",u"");
+                return !result && result.error().diagnosticCode==u"RUNTIME_CATALOG_ARTIFACT_INVALID";
+            };
+            QVERIFY(rejectArtifact(QByteArrayLiteral("{invalid")));
+            auto wrongVersion=QJsonDocument::fromJson(built.modelJson).object();wrongVersion["schemaVersion"]=5;
+            QVERIFY(rejectArtifact(QJsonDocument(wrongVersion).toJson(QJsonDocument::Compact)));
         }
         repository.reset();q.finish();db.close();
     }

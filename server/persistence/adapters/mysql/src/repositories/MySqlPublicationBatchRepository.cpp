@@ -54,11 +54,14 @@ DbResult<BatchArtifact> artifact(QSqlDatabase &db, QStringView project, QStringV
         if(!loaded.value())return problem<BatchArtifact>(DbErrorCode::Conflict,"PUBLICATION_BATCH_ARTIFACT_MISSING");
         const auto &a=*loaded.value();const auto &manifest=a.bundle.manifest;
         if(manifest.projectId!=project||manifest.sourceRowVersion!=sourceVersion)return problem<BatchArtifact>(DbErrorCode::Conflict,"PUBLICATION_BATCH_ARTIFACT_STALE");
-        const auto validated=integration::forward_::FrameworkAppRuntimeModelBuilder{}.validatedBundleInputs(a.bundle);
-        if(!validated)return problem<BatchArtifact>(DbErrorCode::InvalidData,"PUBLICATION_BATCH_BUNDLE_INPUTS_INVALID");
         result.format="bundle_v1";result.version=a.rowVersion;result.planDigest=manifest.planSha256;
         result.digest=QCryptographicHash::hash(PowerComm::ForwardWire::encodeRuntimeBundleManifest(manifest),QCryptographicHash::Sha256).toHex();
-        for(auto it=validated->bindings.cbegin();it!=validated->bindings.cend();++it)result.inputs.insert(it.key());
+        // readRuntimeBundle has already decoded the complete model and
+        // compared its derived plan with the stored canonical plan. Its point
+        // IDs are exactly the validated DataInput bindings needed here; do not
+        // decode the same large artifact a second time just to collect keys.
+        for(const auto &partition:a.plan.partitions)
+            for(const auto &point:partition.points)result.inputs.insert(point.pointId);
     } else {
         if(!execute(q,"SELECT model_json,model_sha256,row_version,source_row_version FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? FOR UPDATE",{revision.toString(),node.toString()})||!q.next()||q.value(3).toULongLong()!=sourceVersion)return problem<BatchArtifact>(DbErrorCode::Conflict,"PUBLICATION_BATCH_ARTIFACT_MISSING_OR_STALE");
         const auto bytes=q.value(0).toByteArray();result.digest=q.value(1).toByteArray();result.version=q.value(2).toULongLong();q.finish();

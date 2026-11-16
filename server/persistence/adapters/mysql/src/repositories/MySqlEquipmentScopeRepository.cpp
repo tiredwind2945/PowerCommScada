@@ -187,7 +187,32 @@ DbResult<EquipmentScopePlan> MySqlEquipmentScopeRepository::reserveLatestPlanInT
 }
 DbResult<SecurityGraphRecord> MySqlEquipmentScopeRepository::installInTransaction(QSqlDatabase&db,QStringView p,QStringView r,QStringView planId,QStringView publicationId,quint64 expectedGraph,ScopeAuthorizer authorizer){
  if(!authorizer)return fail<SecurityGraphRecord>(DbErrorCode::PermissionDenied,"缺少安装授权端口");auto h=lockHeadInTransaction(db,p);if(!h)return DbResult<SecurityGraphRecord>::failure(h.error());auto found=lookupInstallationPlanInTransaction(db,p,r,publicationId);if(!found)return DbResult<SecurityGraphRecord>::failure(found.error());if(!found.value()||(!planId.isEmpty()&&found.value()->planId!=planId))return fail<SecurityGraphRecord>(DbErrorCode::Conflict,"发布缺少原始安全预留计划");auto plan=*found.value();if(plan.state=="installed"&&h.value().graphVersion==plan.versions.graphVersion+1){auto loaded=readCurrent(db,p);if(!loaded)return DbResult<SecurityGraphRecord>::failure(loaded.error());if(loaded.value()&&loaded.value()->sha256==plan.graphSha256)return DbResult<SecurityGraphRecord>::success(*loaded.value());return fail<SecurityGraphRecord>(DbErrorCode::InvalidData,"已安装安全图不一致");}
- if(h.value().pendingPublicationId!=publicationId||h.value().graphVersion!=expectedGraph||plan.state!="confirmed")return fail<SecurityGraphRecord>(DbErrorCode::Conflict,"安全安装预留或版本不一致");const auto actor=authorizer();auto publisher=verifyActor(db,p,actor,{},false,true);if(!publisher)return DbResult<SecurityGraphRecord>::failure(publisher.error());auto verified=verifyPlan(db,plan,h.value(),actor);if(!verified)return DbResult<SecurityGraphRecord>::failure(verified.error());if(plan.expansionRequired){ScopeAuthorization confirmer{plan.confirmedBy,plan.confirmedSessionId,plan.confirmedAuthzVersion,true,true,{}};auto confirmation=verifyActor(db,p,confirmer,plan.expandedPermissions,false);if(!confirmation)return DbResult<SecurityGraphRecord>::failure(confirmation.error());}
+ if(h.value().pendingPublicationId!=publicationId||h.value().graphVersion!=expectedGraph||plan.state!="confirmed")return fail<SecurityGraphRecord>(DbErrorCode::Conflict,"安全安装预留或版本不一致");const auto actor=authorizer();auto publisher=verifyActor(db,p,actor,{},false,true);if(!publisher)return DbResult<SecurityGraphRecord>::failure(publisher.error());
+ // A long-running publication may consume the non-expanding plan's original
+ // lifetime. Revalidate its complete source, graph and current IAM under the
+ // same transaction before renewing it; an expansion still needs its original
+ // unexpired explicit confirmation. Reserve enough time for final SQL checks.
+ const auto checkTime=nowUtc(db);
+ if(!checkTime.isValid())return fail<SecurityGraphRecord>(DbErrorCode::Unavailable,"无法读取可信计划时钟");
+ const bool renew=!plan.expansionRequired&&checkTime.msecsTo(plan.expiresAtUtc)<=120000;
+ auto verified=verifyPlan(db,plan,h.value(),actor,renew);if(!verified)return DbResult<SecurityGraphRecord>::failure(verified.error());
+ if(renew){
+    if(plan.rowVersion>=std::numeric_limits<quint64>::max()-2)
+        return fail<SecurityGraphRecord>(DbErrorCode::Conflict,"安全计划版本耗尽");
+    auto current=verifyActor(db,p,actor,{},false,true);if(!current)return DbResult<SecurityGraphRecord>::failure(current.error());
+    const auto renewedAt=nowUtc(db);if(!renewedAt.isValid())return fail<SecurityGraphRecord>(DbErrorCode::Unavailable,"无法读取可信计划时钟");
+    const auto previousVersion=plan.rowVersion;plan.rowVersion++;plan.createdAtUtc=renewedAt;plan.expiresAtUtc=renewedAt.addSecs(ScopePlanLifetimeSeconds);
+    plan.confirmedBy=actor.actorUserId;plan.confirmedSessionId=actor.sessionId;plan.confirmedAuthzVersion=actor.authzVersion;
+    auto saved=storePlan(db,plan,false);if(!saved)return DbResult<SecurityGraphRecord>::failure(saved.error());
+    const auto request=hash(json({{"kind","plan.renewed"},{"publicationId",publicationId.toString()},
+        {"planId",plan.planId},{"previousRowVersion",QString::number(previousVersion)},
+        {"contentSha256",QString::fromLatin1(plan.graphSha256.toHex())}}));
+    const auto operationId=QStringLiteral("scope-renew-")+QString::fromLatin1(request.toHex().left(48));
+    EquipmentScopeOperation receipt{p.toString(),r.toString(),operationId,actor.actorUserId,"plan.renewed",plan.planId,
+        plan.versions.assignmentRowVersion,plan.versions.revisionRowVersion,plan.versions.graphVersion,request,plan.graphSha256,renewedAt};
+    saved=storeOperation(db,receipt,actor);if(!saved)return DbResult<SecurityGraphRecord>::failure(saved.error());
+ }
+ if(plan.expansionRequired){ScopeAuthorization confirmer{plan.confirmedBy,plan.confirmedSessionId,plan.confirmedAuthzVersion,true,true,{}};auto confirmation=verifyActor(db,p,confirmer,plan.expandedPermissions,false);if(!confirmation)return DbResult<SecurityGraphRecord>::failure(confirmation.error());}
  QSqlQuery q(db);if(!execute(q,"SELECT initiated_by,activation_required FROM project_publication_tasks WHERE project_id=? AND revision_id=? AND publication_id=? AND task_status IN ('activating','node_applied_pending_commit','actual_unknown') FOR UPDATE",{p.toString(),r.toString(),publicationId.toString()}))return DbResult<SecurityGraphRecord>::failure(storage(q.lastError()));if(!q.next()||q.value(0).toString()!=actor.actorUserId)return fail<SecurityGraphRecord>(DbErrorCode::PermissionDenied,"节点已应用发布的启动身份已失效");const bool activationRequired=q.value(1).toBool();q.finish();if(activationRequired){auto activating=verifyActor(db,p,actor,{},false,true,true);if(!activating)return DbResult<SecurityGraphRecord>::failure(activating.error());}
  identity::ScopeGraph graph;if(!identity::decodeScopeGraph(plan.graphJson,&graph)||graph.graphVersion!=expectedGraph+1||graph.projectId!=p||graph.revisionId!=r||hash(plan.graphJson)!=plan.graphSha256)return fail<SecurityGraphRecord>(DbErrorCode::InvalidData,"安全安装计划摘要无效");const auto now=nowUtc(db);if(!execute(q,"INSERT INTO project_scope_graphs(project_id,graph_version,revision_id,content_sha256,graph_json,created_at) VALUES(?,?,?,?,?,?)",{p.toString(),QVariant::fromValue(graph.graphVersion),r.toString(),QString::fromLatin1(plan.graphSha256.toHex()),plan.graphJson,now}))return DbResult<SecurityGraphRecord>::failure(storage(q.lastError()));
  for(qsizetype offset=0;offset<graph.points.size();offset+=100){
