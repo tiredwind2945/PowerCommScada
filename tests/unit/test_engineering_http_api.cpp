@@ -155,6 +155,18 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+ void terminalRepositoryIsUnavailableWithoutAnImplementation(){
+    auto state=initial();Backend backend(state);EngineeringWriteContext context;
+    const EngineeringGenerationBinding binding{"project-1","draft-1","generate-1","user-1","session-1",QByteArray(64,'a'),QByteArray(32,'e'),1,1};
+    const auto registration=backend.registerGeneration(binding,QByteArray("proof"),context);
+    const auto lookup=backend.generationOperation(binding,context);
+    const auto seal=backend.sealGeneration(binding,QByteArray("proof"),context);
+    QVERIFY(!registration);QVERIFY(!lookup);QVERIFY(!seal);
+    QCOMPARE(registration.error().code,persistence::DbErrorCode::Unavailable);
+    QCOMPARE(lookup.error().diagnosticCode,QStringLiteral("ENGINEERING_TERMINAL_UNAVAILABLE"));
+    QCOMPARE(seal.error().code,persistence::DbErrorCode::Unavailable);
+    QCOMPARE(state->writes.load(),0);
+ }
  void rejectedQueueRecordsSafeRequestAndCapacity(){
     Harness h;QSemaphore entered,release;QVector<identity::audit::AuditEvent> events;
     app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{

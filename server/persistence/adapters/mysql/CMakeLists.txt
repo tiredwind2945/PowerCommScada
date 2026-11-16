@@ -20,6 +20,8 @@ add_library(powercommscada_persistence_mysql STATIC
     src/package/PackageRecoveryControlHistoryInstallation.cpp
     include/powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h
     src/repositories/MySqlEngineeringSetupRepository.cpp
+    src/repositories/EngineeringGenerationLedgerPrivate.h
+    src/repositories/EngineeringGenerationLedger.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
     src/package/MySqlPackageRecoveryIsolationRepository.cpp
     src/package/PackageIsolationPersistencePrivate.h

@@ -1,0 +1,4 @@
+PASS account lock blocks new login but existing connection can still commit
+PASS kill disconnects active session and unfinished transaction is rolled back
+PASS table lock queues an old write which resumes after unlock
+BOUNDARY privileged accounts and all other writers are not fenced by this probe

@@ -10,6 +10,7 @@
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "../../server/persistence/adapters/mysql/src/infrastructure/ForwardingArtifactPrivate.h"
+#include "../support/ExperimentalGenerationLedger.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -20,6 +21,9 @@
 #include <QSqlError>
 #include <QTest>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
 
 using namespace powercommscada;
 using namespace persistence;
@@ -425,6 +429,187 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         query.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES('history-draft',1,?)");
         query.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact)); QVERIFY(query.exec());
         auto points = MySqlLogicalPointRepository::connect(config, password); QVERIFY(points);
+        // The production-private ledger is exercised against a disposable table.
+        // Freshness and the cross-process recovery fence remain simulated.
+        QVERIFY(query.exec("CREATE TABLE project_engineering_generation_intents (project_id VARCHAR(64) NOT NULL, revision_id VARCHAR(64) NOT NULL, operation_id VARCHAR(64) NOT NULL, actor_user_id VARCHAR(64) NOT NULL, session_id VARCHAR(64) NOT NULL, request_sha256 CHAR(64) NOT NULL, recovery_epoch BINARY(32) NOT NULL, expected_setup_version BIGINT UNSIGNED NOT NULL, expected_revision_version BIGINT UNSIGNED NOT NULL, state VARCHAR(20) NOT NULL, setup_version BIGINT UNSIGNED NOT NULL, revision_version BIGINT UNSIGNED NOT NULL, rejection_code VARCHAR(64) NOT NULL, PRIMARY KEY(project_id,operation_id)) ENGINE=InnoDB"));
+        QVERIFY(query.exec("CREATE TABLE test_generation_effect (id INT PRIMARY KEY) ENGINE=InnoDB"));
+        using namespace generation_fixture;
+        project::EngineeringGenerationBinding binding{"catalog-project", "history-draft", "race-commit", "test-actor", "test-session", QByteArray(64,'a'), QByteArray(32,'e'), 1, 1};
+        const auto auth = [] { return true; };
+        const auto epoch = [&binding] { return binding.recoveryEpoch; };
+        auto wrongProject = binding; wrongProject.projectId="catalog-project-2"; wrongProject.operationId="cross-project-revision";
+        QCOMPARE(change(fixture, wrongProject, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Conflict);
+        // A missing row is never proof that an earlier dispatch cannot arrive.
+        // Registration requires a separately authenticated fresh-ID capability.
+        QCOMPARE(powercommscada::persistence::mysql::generation_ledger::change(
+            fixture, binding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Conflict);
+        auto legacyBinding = binding; legacyBinding.operationId = "legacy-receipt";
+        query.prepare("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))");
+        for (const auto &v : QList<QVariant>{legacyBinding.projectId,legacyBinding.revisionId,legacyBinding.operationId,legacyBinding.actorUserId,QStringLiteral("save"),legacyBinding.requestSha256,qulonglong(2),qulonglong(2)}) query.addBindValue(v);
+        QVERIFY(query.exec());
+        QCOMPARE(change(fixture, legacyBinding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Conflict);
+        QVERIFY(query.exec("DELETE FROM project_engineering_operations WHERE operation_id='legacy-receipt'"));
+        auto deniedBinding = binding; deniedBinding.operationId = "revoked-registration";
+        int authCalls = 0;
+        QCOMPARE(change(fixture, deniedBinding, [&] { return ++authCalls < 3; }, epoch, true,
+                        project::EngineeringGenerationState::Registered), Result::Forbidden);
+        QVERIFY(query.exec("SELECT COUNT(*) FROM project_engineering_generation_intents WHERE operation_id='revoked-registration'"));
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 0); query.finish();
+        auto lateBinding = binding; lateBinding.operationId = "late-registration";
+        QCOMPARE(powercommscada::persistence::mysql::generation_ledger::change(
+            fixture, lateBinding, auth, epoch, false, project::EngineeringGenerationState::Sealed), Result::Conflict);
+        QCOMPARE(change(fixture, lateBinding, auth, epoch, false, project::EngineeringGenerationState::Sealed), Result::Applied);
+        // A delayed register sees the sealed record. It must never dispatch.
+        QCOMPARE(change(fixture, lateBinding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Terminal);
+        QVERIFY(query.exec("SELECT state FROM project_engineering_generation_intents WHERE operation_id='late-registration'"));
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toString(), QStringLiteral("sealed")); query.finish();
+        QCOMPARE(change(fixture, binding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Applied);
+        QCOMPARE(change(fixture, binding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Replay);
+        auto differentBinding = binding; differentBinding.sessionId = "other-session";
+        QCOMPARE(change(fixture, differentBinding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Conflict);
+        auto rollbackBinding = binding; rollbackBinding.operationId = "rollback-generation";
+        QCOMPARE(change(fixture, rollbackBinding, auth, epoch, true, project::EngineeringGenerationState::Registered), Result::Applied);
+        const project::EngineeringGenerationTerminal terminal{2, 2, {}};
+        const auto rollbackBody = [&](QSqlDatabase &db) {
+            QSqlQuery q(db); if (!q.exec("INSERT INTO test_generation_effect VALUES(99)")) return false;
+            q.prepare("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))");
+            for (const auto &v : QList<QVariant>{rollbackBinding.projectId,rollbackBinding.revisionId,rollbackBinding.operationId,rollbackBinding.actorUserId,QStringLiteral("generate"),rollbackBinding.requestSha256,QVariant::fromValue(terminal.setupRowVersion),QVariant::fromValue(terminal.revisionRowVersion)}) q.addBindValue(v);
+            if (!q.exec()) return false;
+            return false; // injected failure after both writes
+        };
+        QCOMPARE(change(fixture, rollbackBinding, auth, epoch, false, project::EngineeringGenerationState::Committed, terminal, rollbackBody), Result::StorageFailure);
+        QVERIFY(query.exec("SELECT COUNT(*) FROM test_generation_effect")); QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 0); query.finish();
+        QVERIFY(query.exec("SELECT COUNT(*) FROM project_engineering_operations WHERE operation_id='rollback-generation'")); QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 0); query.finish();
+        QCOMPARE(change(fixture, rollbackBinding, auth, epoch, false, project::EngineeringGenerationState::Sealed), Result::Applied);
+        QCOMPARE(change(fixture, rollbackBinding, auth, epoch, false, project::EngineeringGenerationState::Committed, terminal, rollbackBody), Result::Conflict);
+        // Model the legacy transaction's required order: lock project, honor
+        // an exact existing receipt, then consult the new reservation table.
+        enum class LegacyOutcome { Applied, Replay, Reserved, Failure };
+        const auto legacyWrite = [](QSqlDatabase &db, const project::EngineeringGenerationBinding &b,
+                                    const std::function<void()> &afterLock = {}) {
+            if (!db.transaction()) return LegacyOutcome::Failure;
+            struct Rollback { QSqlDatabase &db; bool active=true; ~Rollback(){if(active) db.rollback();} } rollback{db};
+            QSqlQuery q(db);
+            q.prepare("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE"); q.addBindValue(b.projectId);
+            if (!q.exec() || !q.next()) return LegacyOutcome::Failure;
+            q.finish(); if (afterLock) afterLock();
+            q.prepare("SELECT actor_user_id,action,request_sha256 FROM project_engineering_operations WHERE project_id=? AND operation_id=?");
+            q.addBindValue(b.projectId); q.addBindValue(b.operationId);
+            if (!q.exec()) return LegacyOutcome::Failure;
+            if (q.next()) {
+                if (q.value(0).toString()!=b.actorUserId || q.value(1).toString()!=u"save"
+                    || q.value(2).toByteArray()!=b.requestSha256) return LegacyOutcome::Failure;
+                return LegacyOutcome::Replay;
+            }
+            if (q.lastError().isValid()) return LegacyOutcome::Failure;
+            q.finish();
+            const auto guard=powercommscada::persistence::mysql::generation_ledger::guardLegacyWrite(db,b.projectId,b.operationId);
+            if (guard==powercommscada::persistence::mysql::generation_ledger::LegacyWriteDecision::Reserved) return LegacyOutcome::Reserved;
+            if (guard!=powercommscada::persistence::mysql::generation_ledger::LegacyWriteDecision::Allowed) return LegacyOutcome::Failure;
+            q.prepare("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))");
+            for(const auto &v:QList<QVariant>{b.projectId,b.revisionId,b.operationId,b.actorUserId,QStringLiteral("save"),b.requestSha256,qulonglong(2),qulonglong(2)}) q.addBindValue(v);
+            if(!q.exec() || !db.commit()) return LegacyOutcome::Failure;
+            rollback.active=false; return LegacyOutcome::Applied;
+        };
+        QCOMPARE(legacyWrite(fixture,binding), LegacyOutcome::Reserved);
+        QCOMPARE(legacyWrite(fixture,lateBinding), LegacyOutcome::Reserved);
+        auto oldBinding=binding; oldBinding.operationId="legacy-normal";
+        QCOMPARE(legacyWrite(fixture,oldBinding), LegacyOutcome::Applied);
+        QCOMPARE(legacyWrite(fixture,oldBinding), LegacyOutcome::Replay);
+        QCOMPARE(change(fixture,oldBinding,auth,epoch,true,project::EngineeringGenerationState::Registered), Result::Conflict);
+        // A pre-existing, exactly matching old receipt retains replay priority
+        // even if an inconsistent imported reservation also has this ID.
+        QVERIFY(query.exec("INSERT INTO project_engineering_generation_intents SELECT project_id,revision_id,'legacy-normal',actor_user_id,session_id,request_sha256,recovery_epoch,expected_setup_version,expected_revision_version,state,setup_version,revision_version,rejection_code FROM project_engineering_generation_intents WHERE operation_id='race-commit'"));
+        QCOMPARE(legacyWrite(fixture,oldBinding), LegacyOutcome::Replay);
+        QVERIFY(query.exec("DELETE FROM project_engineering_generation_intents WHERE operation_id='legacy-normal'"));
+
+        // Registration holds the project lock: a concurrent legacy write may
+        // enter only after it commits, and must then see the reservation.
+        for (const auto target : {project::EngineeringGenerationState::Registered, project::EngineeringGenerationState::Sealed}) {
+        auto raceBinding=binding; raceBinding.operationId=target==project::EngineeringGenerationState::Registered ? "registration-wins" : "sealing-wins";
+        std::promise<void> registrationLocked, releaseRegistration;
+        auto registrationLockedFuture=registrationLocked.get_future();
+        auto releaseRegistrationFuture=releaseRegistration.get_future().share();
+        auto registering=std::async(std::launch::async,[config,password,raceBinding,target,&registrationLocked,releaseRegistrationFuture] {
+            const auto name=QStringLiteral("test-registration-race-connection");
+            auto db=QSqlDatabase::addDatabase("QMYSQL",name); db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(config.databaseName);
+            if(!db.open(config.username,password)) return Result::StorageFailure;
+            const auto result=powercommscada::persistence::mysql::generation_ledger::change(db,raceBinding,[]{return true;},[&]{return raceBinding.recoveryEpoch;},target==project::EngineeringGenerationState::Registered,target,{}, {}, [&]{registrationLocked.set_value();return releaseRegistrationFuture.wait_for(std::chrono::seconds(10))==std::future_status::ready;});
+            db.close();db={};QSqlDatabase::removeDatabase(name);return result;
+        });
+        const bool registrationEntered=registrationLockedFuture.wait_for(std::chrono::seconds(5))==std::future_status::ready;
+        auto concurrentLegacy=std::async(std::launch::async,[config,password,raceBinding,&legacyWrite] {
+            const auto name=QStringLiteral("test-legacy-race-connection");
+            auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(config.databaseName);
+            if(!db.open(config.username,password)) return LegacyOutcome::Failure;
+            const auto result=legacyWrite(db,raceBinding);db.close();db={};QSqlDatabase::removeDatabase(name);return result;
+        });
+        const bool legacyWaited=concurrentLegacy.wait_for(std::chrono::milliseconds(250))==std::future_status::timeout;
+        releaseRegistration.set_value(); const auto registrationResult=registering.get();const auto legacyResult=concurrentLegacy.get();
+        QVERIFY(registrationEntered);QVERIFY(legacyWaited);QCOMPARE(registrationResult,Result::Applied);QCOMPARE(legacyResult,LegacyOutcome::Reserved);
+        }
+        // Reverse winner: while the legacy write holds the project lock, a
+        // registration waits and must detect the newly committed old receipt.
+        auto legacyWins=binding; legacyWins.operationId="legacy-wins";
+        std::promise<void> oldLocked, releaseOld;
+        auto oldLockedFuture=oldLocked.get_future();auto releaseOldFuture=releaseOld.get_future().share();
+        auto oldWriting=std::async(std::launch::async,[config,password,legacyWins,&legacyWrite,&oldLocked,releaseOldFuture] {
+            const auto name=QStringLiteral("test-legacy-wins-connection");
+            auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(config.databaseName);
+            if(!db.open(config.username,password)) return LegacyOutcome::Failure;
+            const auto result=legacyWrite(db,legacyWins,[&]{oldLocked.set_value();releaseOldFuture.wait_for(std::chrono::seconds(10));});
+            db.close();db={};QSqlDatabase::removeDatabase(name);return result;
+        });
+        const bool oldEntered=oldLockedFuture.wait_for(std::chrono::seconds(5))==std::future_status::ready;
+        auto newRegistering=std::async(std::launch::async,[config,password,legacyWins] {
+            const auto name=QStringLiteral("test-register-waits-connection");
+            auto db=QSqlDatabase::addDatabase("QMYSQL",name);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(config.databaseName);
+            if(!db.open(config.username,password)) return Result::StorageFailure;
+            const auto result=change(db,legacyWins,[]{return true;},[&]{return legacyWins.recoveryEpoch;},true,project::EngineeringGenerationState::Registered);
+            db.close();db={};QSqlDatabase::removeDatabase(name);return result;
+        });
+        const bool newWaited=newRegistering.wait_for(std::chrono::milliseconds(250))==std::future_status::timeout;
+        releaseOld.set_value();const auto oldResult=oldWriting.get();const auto newResult=newRegistering.get();
+        QVERIFY(oldEntered);QVERIFY(newWaited);QCOMPARE(oldResult,LegacyOutcome::Applied);QCOMPARE(newResult,Result::Conflict);
+        QVERIFY(query.exec("DELETE FROM project_engineering_operations WHERE operation_id IN ('legacy-normal','legacy-wins')"));
+        std::promise<void> inBody, releaseBody;
+        auto inBodyFuture = inBody.get_future(); auto releaseFuture = releaseBody.get_future().share();
+        auto committing = std::async(std::launch::async, [config, password, binding, &inBody, releaseFuture, terminal] {
+            const auto name = QStringLiteral("test-generation-commit-connection");
+            auto db = QSqlDatabase::addDatabase("QMYSQL", name);
+            db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(config.databaseName);
+            if (!db.open(config.username, password)) return Result::StorageFailure;
+            const auto result = change(db, binding, [] { return true; }, [&] { return binding.recoveryEpoch; }, false,
+                project::EngineeringGenerationState::Committed, terminal, [&](QSqlDatabase &sameConnection) {
+                    QSqlQuery q(sameConnection); if (!q.exec("INSERT INTO test_generation_effect VALUES(1)")) return false;
+                    q.prepare("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))");
+                    for (const auto &v : QList<QVariant>{binding.projectId,binding.revisionId,binding.operationId,binding.actorUserId,QStringLiteral("generate"),binding.requestSha256,QVariant::fromValue(terminal.setupRowVersion),QVariant::fromValue(terminal.revisionRowVersion)}) q.addBindValue(v);
+                    if (!q.exec()) return false;
+                    inBody.set_value(); return releaseFuture.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+                });
+            db.close(); db = {}; QSqlDatabase::removeDatabase(name); return result;
+        });
+        const bool bodyEntered = inBodyFuture.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        auto sealing = std::async(std::launch::async, [config, password, binding] {
+            const auto name = QStringLiteral("test-generation-seal-connection");
+            auto db = QSqlDatabase::addDatabase("QMYSQL", name);
+            db.setHostName(config.host); db.setPort(config.port); db.setDatabaseName(config.databaseName);
+            if (!db.open(config.username, password)) return Result::StorageFailure;
+            const auto result = change(db, binding, [] { return true; }, [&] { return binding.recoveryEpoch; }, false, project::EngineeringGenerationState::Sealed);
+            db.close(); db = {}; QSqlDatabase::removeDatabase(name); return result;
+        });
+        const bool sealWaited = sealing.wait_for(std::chrono::milliseconds(250)) == std::future_status::timeout;
+        releaseBody.set_value(); const auto committed = committing.get(); const auto sealed = sealing.get();
+        QVERIFY(bodyEntered); QVERIFY(sealWaited); QCOMPARE(committed, Result::Applied); QCOMPARE(sealed, Result::Conflict);
+        QVERIFY(query.exec("SELECT COUNT(*) FROM test_generation_effect WHERE id=1")); QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 1); query.finish();
+        QCOMPARE(change(fixture, binding, auth, epoch, false, project::EngineeringGenerationState::Committed, terminal, rollbackBody), Result::Replay);
+        differentBinding = binding; differentBinding.requestSha256 = QByteArray(64, 'b');
+        QCOMPARE(change(fixture, differentBinding, auth, epoch, false, project::EngineeringGenerationState::Committed, terminal, rollbackBody), Result::Conflict);
+        QVERIFY(query.exec("DELETE FROM project_engineering_operations WHERE project_id='catalog-project' AND operation_id='race-commit'"));
+        QVERIFY(query.exec("DROP TABLE test_generation_effect")); QVERIFY(query.exec("DROP TABLE project_engineering_generation_intents"));
+        QCOMPARE(powercommscada::persistence::mysql::generation_ledger::guardLegacyWrite(
+            fixture,binding.projectId,binding.operationId),
+            powercommscada::persistence::mysql::generation_ledger::LegacyWriteDecision::StorageFailure);
         int operationNumber = 0;
         const auto write = [&](quint64 version, const auto &policies, std::function<bool()> authorize, QString operationId = {}) {
             project::EngineeringWriteContext context;
@@ -435,6 +620,33 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         QMap<QString, std::optional<history::HistoryRecordPolicy>> changes;
         changes.insert("point-1", history::HistoryRecordPolicy{});
         changes.insert("point-unbound", history::HistoryRecordPolicy{});
+        // A history write must wait for the same project lock as generation,
+        // then recheck authorization before changing a point or its receipt.
+        QVERIFY(fixture.transaction());
+        QVERIFY(query.exec("SELECT project_id FROM projects WHERE project_id='catalog-project' FOR UPDATE"));
+        QVERIFY(query.next()); query.finish();
+        std::promise<void> entered;
+        auto enteredFuture = entered.get_future();
+        std::atomic_bool authorized{true};
+        auto blockedWrite = std::async(std::launch::async, [config, password, changes, &entered, &authorized] {
+            auto connection = MySqlLogicalPointRepository::connect(config, password);
+            if (!connection) return DbResult<project::EngineeringWriteResult>::failure(connection.error());
+            project::EngineeringWriteContext context;
+            context.operationId = QStringLiteral("history-project-lock"); context.actorUserId = QStringLiteral("test-actor");
+            int calls = 0;
+            context.authorize = [&] { if (++calls == 1) entered.set_value(); return authorized.load(); };
+            return connection.value()->updateHistoryPoliciesInDraft(u"catalog-project", u"history-draft", 1, changes, context);
+        });
+        const bool enteredInTime = enteredFuture.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        const bool waitedForProject = blockedWrite.wait_for(std::chrono::milliseconds(250)) == std::future_status::timeout;
+        authorized = false;
+        const bool released = fixture.commit();
+        const auto afterRelease = blockedWrite.get();
+        QVERIFY(enteredInTime); QVERIFY(waitedForProject); QVERIFY(released);
+        QVERIFY(!afterRelease); QCOMPARE(afterRelease.error().code, DbErrorCode::PermissionDenied);
+        QVERIFY(!points.value()->find(u"history-draft", u"point-1").value()->historyPolicy);
+        QVERIFY(query.exec("SELECT COUNT(*) FROM project_engineering_operations WHERE operation_id='history-project-lock'"));
+        QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 0); query.finish();
         int checks = 0;
         const auto revoked = write(1, changes,
             [&] { return ++checks < 4; });

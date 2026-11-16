@@ -371,6 +371,20 @@ DbResult<project::EngineeringWriteResult> MySqlLogicalPointRepository::updateHis
     struct Rollback { QSqlDatabase &db; bool armed = true; ~Rollback() { if (armed && !db.rollback()) db.close(); } } rollback{m_impl->database};
     if (!context.authorize()) return Result::failure(error(DbErrorCode::PermissionDenied, QStringLiteral("历史选点授权已失效"),
                                                             QStringLiteral("HISTORY_SELECTION_FORBIDDEN")));
+    // Engineering setup writes serialize on the project row before consulting
+    // the shared operation-id ledger. Use the same order here so a future
+    // reservation cannot race a history write or invert the lock order.
+    QSqlQuery projectLock(m_impl->database);
+    projectLock.prepare(QStringLiteral("SELECT project_id FROM projects WHERE project_id=? FOR UPDATE"));
+    projectLock.addBindValue(projectId.toString());
+    if (!projectLock.exec()) return Result::failure(sqlError(QStringLiteral("无法锁定工程"), projectLock.lastError(),
+                                                              QStringLiteral("HISTORY_SELECTION_PROJECT_LOCK_FAILED")));
+    if (!projectLock.next()) {
+        if (projectLock.lastError().isValid()) return Result::failure(sqlError(QStringLiteral("无法读取工程"), projectLock.lastError(),
+                                                                                QStringLiteral("HISTORY_SELECTION_PROJECT_LOCK_FAILED")));
+        return Result::failure(error(DbErrorCode::NotFound, QStringLiteral("工程不存在"), QStringLiteral("ENGINEERING_PROJECT_NOT_FOUND")));
+    }
+    projectLock.finish();
     QSqlQuery previous(m_impl->database);
     previous.prepare(QStringLiteral("SELECT revision_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at "
                                     "FROM project_engineering_operations WHERE project_id=? AND operation_id=? FOR UPDATE"));

@@ -3,6 +3,9 @@ target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/HistorySelection.h
     src/catalog/HistorySelection.cpp)
 target_sources(powercommscada_project PRIVATE include/powercommscada/project/IPackageRecoveryRuntimeGuard.h)
+target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/RecoveryEpochFence.h
+    src/recovery/RecoveryEpochFence.cpp)
 
 # Embed the same data vocabulary consumed by the Web; no runtime file or JS engine.
 set(_point_name_rules "${PROJECT_SOURCE_DIR}/contracts/point-recognition/v1/rules.json")
@@ -15,6 +18,10 @@ target_sources(powercommscada_project PRIVATE src/engineering/PointNameRecogniti
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/EngineeringSetup.h
+    include/powercommscada/project/EngineeringGenerationOperation.h
+    src/engineering/EngineeringGenerationOperation.cpp
+    include/powercommscada/project/EngineeringGenerationRecoveryProof.h
+    src/engineering/EngineeringGenerationRecoveryProof.cpp
     include/powercommscada/project/EngineeringSourceOrder.h
     include/powercommscada/project/IEngineeringSetupRepository.h
     src/engineering/EngineeringSetup.cpp src/engineering/EngineeringPlanner.cpp src/engineering/EngineeringGenerated.cpp src/engineering/EngineeringSourceOrder.cpp
@@ -27,7 +34,8 @@ target_sources(powercommscada_project PRIVATE
     src/engineering/EngineeringInspection.cpp
     src/engineering/EngineeringPointFields.cpp src/engineering/EngineeringAutomaticPointTable.cpp
     src/engineering/EngineeringInspectionSemantics.cpp
-    src/package/EngineeringSetupPackageCodec.cpp)
+    src/package/EngineeringSetupPackageCodec.cpp
+    src/package/EngineeringGenerationArchive.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network PowerComm::AppModel)
 
 target_sources(powercommscada_project PRIVATE

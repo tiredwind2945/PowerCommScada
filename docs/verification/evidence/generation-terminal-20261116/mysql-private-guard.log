@@ -1,0 +1,19 @@
+/usr/sbin/mysqld  Ver 8.0.46-0ubuntu0.24.04.5 for Linux on x86_64 ((Ubuntu))
+********* Start testing of MySqlRuntimeCatalogTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlRuntimeCatalogTest::initTestCase()
+QINFO  : MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline() 3000-point atomic history policy update: 1133 ms
+QINFO  : MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline() 60000-point history selection preview: 569 ms
+QINFO  : MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline() 60000-point history metadata snapshot: 459 ms
+PASS   : MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
+PASS   : MySqlRuntimeCatalogTest::sourceOrderAcrossPagesForLegacyAndPartitioned()
+SKIP   : MySqlRuntimeCatalogTest::readOnlySourceOrderExistingProject() No read-only project supplied
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/test_mysql_runtime_catalog.cpp(116)]
+SKIP   : MySqlRuntimeCatalogTest::readOnlyDraftNumberedPages() Explicit read-only draft paging fixture required
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/test_mysql_runtime_catalog.cpp(77)]
+PASS   : MySqlRuntimeCatalogTest::centralDiscretePointWriteRoundTrip()
+QINFO  : MySqlRuntimeCatalogTest::largeHistorySettingsFollowContentAcrossConnections() 20MiB settings cold/warm ms 205 13
+PASS   : MySqlRuntimeCatalogTest::largeHistorySettingsFollowContentAcrossConnections()
+PASS   : MySqlRuntimeCatalogTest::cleanupTestCase()
+Totals: 6 passed, 0 failed, 2 skipped, 0 blacklisted, 28886ms
+********* Finished testing of MySqlRuntimeCatalogTest *********

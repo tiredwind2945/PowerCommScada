@@ -90,6 +90,14 @@ DbResult<ConfigurationInstallation> prepareConfigurationInstallation(QSqlDatabas
     const QSet<QString> &newRevisions,ProjectInstallationRehearsal &report,const std::function<void()> &gate){
     using R=DbResult<ConfigurationInstallation>;
     try{
+        // Source schema 53 introduced separately stored generation baselines.
+        // Until typed baseline installation and readback exist, silently
+        // skipping their plan entries would install an incomplete setup.
+        // Legacy plans have no such participant and keep their existing path.
+        for(const auto &d:plan.decisions) if(d.participantId==u"project.engineeringPointBaselines") {
+            gate();
+            need(false,"RECOVERY_ENGINEERING_BASELINE_INSTALL_UNSUPPORTED");
+        }
         QMap<QString,const PackageRecoveryDecision*> decisions;
         QMap<QString,QVector<const PackageRecoveryDecision*>> groups;
         for(const auto &d:plan.decisions){

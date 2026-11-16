@@ -239,6 +239,7 @@ private slots:
     void authenticatedVisitorStopsAfterCancelRevocationAndTimeout();
     void persistentOwnedArtifactsContainOnlyCipherAndMetadata();
     void referencesTamperingAndSourceVersionsFailClosed();
+    void recoveryReplayRejectsUnsupportedSourceEvenWhenPreflightAllowed();
     void missingDeclaredPepperRejectsAuthenticatedAccount();
     void fixedDirectoryHandleRejectsLinksAndMetadataForgery();
     void boundedStorageCancellationTimeoutAndRevocationCleanTemporaryFiles();
@@ -371,6 +372,24 @@ void TestPackageImportStaging::referencesTamperingAndSourceVersionsFailClosed() 
     QVERIFY(!store->preflight(ref, Key, authorized(), &report, &error)); QCOMPARE(error, QStringLiteral("STAGING_SOURCE_SCHEMA_UNSUPPORTED"));
     QVERIFY(report.validationReportSha256.isEmpty()); QVERIFY(report.stagingReportSha256.isEmpty());
     QVERIFY(store->remove(ref));
+}
+
+void TestPackageImportStaging::recoveryReplayRejectsUnsupportedSourceEvenWhenPreflightAllowed() {
+    QTemporaryDir temp; QVERIFY(temp.isValid());
+    PackageImportStagingLimits limits; limits.acceptedSourceSchemaVersions = {36, 58, 59};
+    QString openError;
+    auto store=PackageImportStaging::open(QDir(temp.path()).filePath("private"),registry(59),limits,&openError); QVERIFY2(store,qPrintable(openError));
+    for (const quint32 version : {quint32(36),quint32(58),quint32(59)}) {
+        const auto bytes=capture(temp.path(),version); QVERIFY(!bytes.isEmpty());
+        OwnedPackageArtifactRef ref; QVERIFY(upload(*store,bytes,&ref));
+        PackageImportPreflightReport report; QString error;
+        QVERIFY2(store->preflight(ref,Key,authorized(),&report,&error),qPrintable(error)); QVERIFY(!report.commitEligible);
+        int visited=0;
+        const bool ok=store->visitRecoveryRecords(ref,Key,authorized(),[&](QStringView,QByteArrayView,QString*){++visited;return true;},&error);
+        if(version==36) { QVERIFY2(ok,qPrintable(error)); QCOMPARE(visited,1); }
+        else { QVERIFY(!ok); QCOMPARE(visited,0); QCOMPARE(error,QStringLiteral("STAGING_SOURCE_SCHEMA_UNSUPPORTED")); }
+        QVERIFY(store->remove(ref));
+    }
 }
 
 void TestPackageImportStaging::missingDeclaredPepperRejectsAuthenticatedAccount() {

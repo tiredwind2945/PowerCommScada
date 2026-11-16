@@ -5,6 +5,13 @@
 
 namespace powercommscada::project {
 
+// This is the independently implemented source-catalog/replay boundary, not
+// an allowlist supplied by deployment configuration. Widen only with the
+// corresponding source projection, recovery and compatibility verification.
+inline constexpr bool supportsPackageRecoverySourceSchema(quint32 version) {
+    return version >= 30 && version <= 46;
+}
+
 struct PackageRecoverySourceAnalysis {
     PackageManifest manifest;
     PackageRecoveryCatalog catalog;

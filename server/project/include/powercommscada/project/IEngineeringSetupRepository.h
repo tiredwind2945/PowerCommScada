@@ -2,6 +2,7 @@
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EngineeringInspection.h"
 #include "powercommscada/project/EngineeringStaging.h"
+#include "powercommscada/project/EngineeringGenerationOperation.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include "powercommscada/identity/audit/AuditContext.h"
 #include <functional>
@@ -68,5 +69,35 @@ public:
     virtual persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,
         const EngineeringWriteContext &)=0;
     virtual persistence::DbResult<std::optional<EngineeringOperationRecord>> operation(QStringView projectId,QStringView operationId)=0;
+
+    // These endpoints remain unavailable until a durable, externally fenced
+    // epoch authority and an atomic generation implementation are installed.
+    // freshnessProof is an opaque authority-issued grant bound to the complete
+    // identity and epoch. A random client-generated operation ID alone cannot
+    // establish freshness after recovery of an older database snapshot.
+    // Implementations must hold the epoch fence through database commit, take
+    // the project lock before the operation lock and recheck authorization.
+    virtual persistence::DbResult<EngineeringGenerationOperation> registerGeneration(
+        const EngineeringGenerationBinding &,QByteArrayView /*freshnessProof*/,const EngineeringWriteContext &)
+    {
+        return persistence::DbResult<EngineeringGenerationOperation>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("工程生成终态尚不可用"),QStringLiteral("ENGINEERING_TERMINAL_UNAVAILABLE"),false});
+    }
+    // A missing row is only an observation; it never proves that a delayed
+    // registration or generation cannot commit.
+    virtual persistence::DbResult<std::optional<EngineeringGenerationOperation>> generationOperation(
+        const EngineeringGenerationBinding &,const EngineeringWriteContext &)
+    {
+        return persistence::DbResult<std::optional<EngineeringGenerationOperation>>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("工程生成终态尚不可用"),QStringLiteral("ENGINEERING_TERMINAL_UNAVAILABLE"),false});
+    }
+    // If no row exists, a valid freshness proof must permit inserting a sealed
+    // tombstone under the same lock. An unknown commit result stays unknown.
+    virtual persistence::DbResult<EngineeringGenerationOperation> sealGeneration(
+        const EngineeringGenerationBinding &,QByteArrayView /*freshnessProof*/,const EngineeringWriteContext &)
+    {
+        return persistence::DbResult<EngineeringGenerationOperation>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("工程生成终态尚不可用"),QStringLiteral("ENGINEERING_TERMINAL_UNAVAILABLE"),false});
+    }
 };
 } // namespace powercommscada::project
