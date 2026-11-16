@@ -17,7 +17,7 @@ import {mountScadaController} from ${JSON.stringify(path.join(root,'web/hosts/sc
 import {createScadaViews} from ${JSON.stringify(path.join(root,'web/hosts/scada/views.jsx'))};
 import html from ${JSON.stringify(path.join(root,'web/hosts/scada/workspace.html'))};
 const mode=new URLSearchParams(location.search).get('case');
-const result=window.result={writes:[],queries:0,navigations:[],target:null,contextReads:0,mounts:0,unmounts:0,screenReads:0};
+const result=window.result={writes:[],plans:[],queries:0,navigations:[],target:null,contextReads:0,mounts:0,unmounts:0,screenReads:0};
 const project={projectId:'fixture',name:'测试工程',status:'pending_activation',rowVersion:'1',activeRevisionId:null};
 const business=mode.startsWith('central-')?'central':'forward';
 const contexts={business,modules:['configuration','monitoring'],workspaces:[{id:'engineering',name:'工程配置',entryPath:'/engineering'},{id:'ops',name:'运行监控',entryPath:'/ops'}]};
@@ -50,8 +50,8 @@ if(mode==='authority'){
   }
   if(pathname==='/api/v1/screens/draft'){result.screenReads++;if(mode==='central-publish')return new Promise(()=>{});return response({schemaVersion:1,projectId:'fixture',revisionId:'draft',revisionRowVersion:version,screens:[]});}
   if(pathname==='/api/v1/engineering/setup'){version='2';const body=JSON.parse(options.body);return response({...common,revisionId:'draft',operationId:body.operationId,action:'save',revisionRowVersion:version,setupRowVersion:version});}
-  if(pathname==='/api/v1/engineering/plan')return response({...common,revisionId:'draft',revisionRowVersion:version,setupRowVersion:version,ready:true,issueCount:0,issues:[],files:sources.map(s=>({fileId:s.files[0].fileId,channelId:s.channelId,sampleRows:[{row:2,plannedIoa:1,resultIoa:1,cells:['状态']}]})),candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)});
-  if(pathname==='/api/v1/engineering/generate'){generated=true;version='3';const body=JSON.parse(options.body);return response({...common,revisionId:'draft',operationId:body.operationId,action:'generate',revisionRowVersion:version,setupRowVersion:version});}
+  if(pathname==='/api/v1/engineering/plan'){const planRequest=JSON.parse(options.body);result.plans.push(planRequest);const blocked=mode==='blocked';return response({...common,...(planRequest.detail==='automatic'?{planDetail:blocked||mode==='missing-samples'?'full':'automatic'}:{}),revisionId:'draft',revisionRowVersion:version,setupRowVersion:version,ready:!blocked,issueCount:blocked?1:0,issues:blocked?[{code:'IOA_INVALID',message:'地址无效',channelId:'channel-new',fileId:'file-new',row:2,field:'ioa'}]:[],files:sources.map(s=>({fileId:s.files[0].fileId,channelId:s.channelId,excludedRows:1,sampleRows:mode==='missing-samples'?[]:[{row:2,plannedIoa:1,resultIoa:1,cells:['状态']}]})),candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64)});}
+  if(pathname==='/api/v1/engineering/generate'){if(mode==='generate-failure')return response({message:'生成冲突'},409);generated=true;version='3';const body=JSON.parse(options.body);return response({...common,revisionId:'draft',operationId:body.operationId,action:'generate',revisionRowVersion:version,setupRowVersion:version});}
   throw Error('unexpected setup request '+pathname);
  };
  const task={...common,revisionId:'draft',publicationId:'publication',nodeId:'node-1',status:'pending_authorization'};
@@ -78,7 +78,7 @@ if(mode==='authority'){
  await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress-narrow.png',fullPage:true});await page.setViewportSize({width:1366,height:900});
  await page.evaluate(()=>{window.completePublication=true;});await page.waitForFunction(()=>window.result.target?.channelId==='channel-new',{timeout:15000});
- const result=await page.evaluate(()=>window.result);assert.deepEqual(result.navigations,['/ops']);assert.equal(result.target.projectId,'fixture');assert.equal(result.target.revisionId,'draft');assert.equal(result.target.nodeId,'node-1');
+ const result=await page.evaluate(()=>window.result);assert.equal(result.plans[0].detail,'automatic');assert.deepEqual(result.navigations,['/ops']);assert.equal(result.target.projectId,'fixture');assert.equal(result.target.revisionId,'draft');assert.equal(result.target.nodeId,'node-1');
  assert.equal(result.writes.filter(x=>x==='dispatch').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/generate').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/setup').length,1);
  await page.goto(url+'/?case=central-publish');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
@@ -86,7 +86,11 @@ if(mode==='authority'){
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
  await page.goto(url+'/?case=central-save');await page.getByRole('button',{name:'保存草稿',exact:true}).click();
  await page.waitForFunction(()=>window.result.screenReads===1,{timeout:12000});
- assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false,'saving still loads the preview and never dispatches');
+ assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false,'saving still loads the preview and never dispatches');assert.equal(await page.evaluate(()=>window.result.plans[0].detail),undefined,'saving retains the full plan');
+ await page.goto(url+'/?case=blocked');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('点表和地址已保存，但有 1 项需要核对，尚未生成采集点。').waitFor();assert.equal(await page.evaluate(()=>window.result.plans[0].detail),'automatic');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);
+ await page.goto(url+'/?case=missing-samples');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('未取得完整的地址样例，请重新检查点表；尚未生成或发布。',{exact:true}).waitFor();await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ await page.goto(url+'/?case=generate-failure');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('生成冲突',{exact:false}).waitFor();assert.equal(await page.getByText('点表检查结果',{exact:false}).count(),0,'a successful compact report is never displayed as an empty full preview');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ await page.getByRole('button',{name:'保存草稿',exact:true}).click();await page.waitForFunction(()=>window.result.plans.length===2);await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.plans[1].detail),undefined,'manual save obtains a full report');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
  await page.goto(url+'/?case=authority');await page.getByRole('button',{name:'模拟发布范围变化'}).click();await page.getByRole('heading',{name:'正在同步配置与发布状态'}).waitFor();
  await page.waitForFunction(()=>window.result.mounts>=2,{timeout:12000});assert.equal(new URL(page.url()).pathname,'/engineering');
  const authority=await page.evaluate(()=>window.result);assert.ok(authority.contextReads>=4);assert.ok(authority.unmounts>=1);assert.ok(!authority.navigations.includes('/workspaces'));assert.equal(await page.getByRole('button',{name:'重新核验并刷新'}).count(),0);assert.deepEqual(errors,[]);

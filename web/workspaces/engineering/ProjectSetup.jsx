@@ -291,7 +291,7 @@ export function ProjectSetup({context}) {
     if(sources.some(source=>{const address=source.remoteAddress.trim();return !ipValid(address);})){setFailure(true);setMessage('请填写有效的装置 IP 地址。');return;}
     busyRef.current=true;setBusy(true);setFailure(false);pipelinePublication.current=publish;publicationStage('saving','正在保存点表和装置地址…');
     let runRevision='';
-    try{const fields=await initializeAndSave({quickDefaults:true});publicationStage('checking','正在检查点表和采集地址…');const result=await client.plan(fields);if(!current.current)return;setPlan(result);
+    try{const fields=await initializeAndSave({quickDefaults:true});publicationStage('checking','正在检查点表和采集地址…');const automaticPlan=publish&&!inputRef.current?.auxiliaryDraft;if(automaticPlan)setPlan(null);const result=await client.plan(automaticPlan?{...fields,detail:'automatic'}:fields);if(!current.current)return;setPlan(result.planDetail==='automatic'?null:result);
       const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
         const source=inputRef.current?.sources?.find(item=>item.channelId===file.channelId);
         const inputFile=source?.files?.find(item=>item.fileId===file.fileId);

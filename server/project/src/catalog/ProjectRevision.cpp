@@ -29,16 +29,21 @@ bool ProjectRevision::hasCurrentForwardRuntimeArtifact() const
 }
 
 bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
-                                         QByteArrayView sha256)
+                                         QByteArrayView sha256,
+                                         QJsonObject *validatedModel)
 {
+    if (validatedModel) *validatedModel = {};
     if (modelJson.isEmpty() || modelJson.size() > MaximumForwardRuntimeModelBytes
         || sha256.size() != 64
         || QCryptographicHash::hash(modelJson.toByteArray(),
                                     QCryptographicHash::Sha256).toHex() != sha256)
         return false;
     const QJsonDocument document = QJsonDocument::fromJson(modelJson.toByteArray());
-    return document.isObject()
-        && document.object().value(QStringLiteral("schemaVersion")).toInt() == 6;
+    if (!document.isObject()
+        || document.object().value(QStringLiteral("schemaVersion")).toInt() != 6)
+        return false;
+    if (validatedModel) *validatedModel = document.object();
+    return true;
 }
 
 QString projectRevisionStatusName(ProjectRevisionStatus status)

@@ -1,5 +1,4 @@
 #include "powercommscada/project/PublicationPreparationGate.h"
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QCryptographicHash>
@@ -107,6 +106,7 @@ PublicationPreparationGate::authorize(
             QStringLiteral("分块实时发布尚未开放"),QStringLiteral("PUBLICATION_BUNDLE_NOT_READY"),false});
     const auto &task = source.task;
     const auto &artifact = source.artifact;
+    QJsonObject validatedModel;
     bool validArtifact = false;
     quint64 artifactVersion = 0;
     if (source.runtimeBundle) {
@@ -133,7 +133,7 @@ PublicationPreparationGate::authorize(
                 == task.modelSha256;
         artifactVersion = bundle.rowVersion;
     } else {
-        validArtifact = validateNodeRuntimeArtifact(artifact)
+        validArtifact = validateNodeRuntimeArtifact(artifact, nullptr, &validatedModel)
             && task.projectId == artifact.projectId
             && task.revisionId == artifact.revisionId
             && task.nodeId == artifact.nodeId
@@ -201,23 +201,22 @@ PublicationPreparationGate::authorize(
             publication.requiredCapabilities.insert(name);
         }
     }
-    // All capability checks inspect the same immutable artifact. Parse it once
-    // per authorization phase; the task, source and permissions are still
-    // freshly checked for each phase above.
-    const auto artifactObject = QJsonDocument::fromJson(source.artifact.modelJson).object();
-    if (artifactObject.contains("iec61850Resources")) {
+    // The legacy model was decoded while validating these exact bytes above;
+    // reuse that object only within this authorization phase. Bundle artifacts
+    // have no model JSON and leave this object empty.
+    if (validatedModel.contains("iec61850Resources")) {
         for (const auto &name:{QStringLiteral("iec61850ResourcesV1"),QStringLiteral("iec61850DataV1")}) {
             if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
                 return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
             publication.requiredCapabilities.insert(name);
         }
     }
-    if(artifactObject.contains("scadaDerivedInputs")){
+    if(validatedModel.contains("scadaDerivedInputs")){
         const auto name=QStringLiteral("derivedPointInputV1");
         if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_DERIVED_CAPABILITY_MISMATCH")));
         publication.requiredCapabilities.insert(name);
     }
-    if(artifactObject.contains("ev8000Outputs")){
+    if(validatedModel.contains("ev8000Outputs")){
         const auto name=QStringLiteral("ev8000PointOutputV1");
         if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_EV8000_CAPABILITY_MISMATCH")));
         publication.requiredCapabilities.insert(name);

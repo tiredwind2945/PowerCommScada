@@ -89,7 +89,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       return r.bundlePreparationEnabled;
     },
     plan: async fields => {const r=check(await request('/api/v1/engineering/plan?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}));
-      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw invalidSetupResponse('检查结果无法核验。');return r;},
+      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken)||(fields.detail==='automatic'&&(!['automatic','full'].includes(r.planDetail)||r.planDetail==='automatic'&&!r.ready)))throw invalidSetupResponse('检查结果无法核验。');return r;},
   };
 }
 export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:8*1024*1024};}

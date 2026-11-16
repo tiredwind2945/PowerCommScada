@@ -108,6 +108,31 @@ QByteArray planToken(const QByteArray &key,const EngineeringPlan &plan,const ide
 }
 }
 
+bool completeEngineeringAddressSamples(const QJsonObject &data,const QJsonObject &report) {
+    bool complete=true;
+    for(const auto &sourceValue:data.value("sources").toArray()){
+        const auto source=sourceValue.toObject();
+        for(const auto &fileValue:source.value("files").toArray()){
+            const auto file=fileValue.toObject();if(!file.contains("ioaStart"))continue;
+            bool found=false;
+            for(const auto &evidenceValue:report.value("files").toArray()){
+                const auto evidence=evidenceValue.toObject();
+                if(evidence.value("fileId")!=file.value("fileId")||evidence.value("channelId")!=source.value("channelId"))continue;
+                found=true;const auto samples=evidence.value("sampleRows");
+                if(!samples.isArray()||samples.toArray().isEmpty()){complete=false;continue;}
+                for(const auto &rowValue:samples.toArray()){
+                    const auto row=rowValue.toObject();
+                    for(const auto *key:{"plannedIoa","resultIoa"}){
+                        const auto v=row.value(key);if(!v.isDouble()||v.toDouble()!=v.toInt())complete=false;
+                    }
+                }
+            }
+            if(!found)complete=false;
+        }
+    }
+    return complete;
+}
+
 EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::IdentitySettings settings,std::shared_ptr<const ISecretProvider> secrets) {
     return [settings=std::move(settings),secrets=std::move(secrets)]()->std::unique_ptr<IEngineeringSetupRepository>{
         if(!settings.enabled||!secrets)return {};QString password;
@@ -349,7 +374,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(mode==Mode::Initialize)required.unite({"operationId","expectedProjectRowVersion","name","scheme"});
                 if(mode==Mode::Save)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","setup"});
                 if(mode==Mode::StateDefaultsPage)required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion","page","limit","channelId","category","text","expectedPreviewSha256"});
-                if(mode==Mode::Plan)required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});
+                if(mode==Mode::Plan){required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});if(body.contains("detail")){required.insert("detail");if(body.value("detail")!="automatic")return invalid();}}
                 if((mode==Mode::Plan||mode==Mode::Generate)&&body.contains("stage")){required.insert("stage");if(!(mode==Mode::Plan?QSet<QString>{"structure","runtime","layout"}:QSet<QString>{"layout"}).contains(body.value("stage").toString()))return invalid();}
                 if(mode==Mode::Generate)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","planSha256","planToken","planCreatedAtUtc"});
                 revisionId=body.value("revisionId").toString();operationId=body.value("operationId").toString();
@@ -521,7 +546,15 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     plan.sha256=engineeringDigest({{"base",QString::fromLatin1(plan.sha256)},{"stage","runtime_candidates"}});plan.report["planSha256"]=QString::fromLatin1(plan.sha256);
                 }
             }else plan=planEngineeringSetup(snapshot,nodes,mode==Mode::Generate
-                ? EngineeringPlanDetail::Generation : EngineeringPlanDetail::Full);
+                ? EngineeringPlanDetail::Generation : mode==Mode::Plan&&body.value("detail")=="automatic"
+                ? EngineeringPlanDetail::Automatic : EngineeringPlanDetail::Full);
+            // Automatic reports omit per-point previews only when the check and
+            // all sequential-address evidence are complete.
+            bool compactReport=mode==Mode::Plan&&body.value("detail")=="automatic"&&!data.contains("auxiliaryDraft");
+            if(compactReport&&(!plan.ready||!completeEngineeringAddressSamples(data,plan.report))){
+                plan=planEngineeringSetup(snapshot,nodes,EngineeringPlanDetail::Full);compactReport=false;
+            }
+            if(mode==Mode::Plan&&body.value("detail")=="automatic")plan.report["planDetail"]=compactReport?"automatic":"full";
             authorization=current();if(!allowed(authorization,projectId,true,false))return denied(context);
             if(mode==Mode::StateDefaultsPage){
                 if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("工程检查未通过，请先到采集配置处理检查项，再重新预览"));

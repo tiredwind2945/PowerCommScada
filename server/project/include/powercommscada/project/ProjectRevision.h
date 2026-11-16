@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringView>
 
+class QJsonObject;
+
 namespace powercommscada::project {
 
 // Base64 must fit in the 64 MiB single-frame publication and backup record.
@@ -39,7 +41,8 @@ struct ProjectRevision
 };
 
 bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
-                                         QByteArrayView sha256);
+                                         QByteArrayView sha256,
+                                         QJsonObject *validatedModel = nullptr);
 
 QString projectRevisionStatusName(ProjectRevisionStatus status);
 bool parseProjectRevisionStatus(QStringView text, ProjectRevisionStatus *status);

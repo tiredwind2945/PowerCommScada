@@ -2,6 +2,7 @@
 #include "powercommscada/project/ProjectRevision.h"
 
 #include <QRegularExpression>
+#include <QJsonObject>
 
 namespace powercommscada::project {
 
@@ -21,8 +22,9 @@ bool NodeRuntimeArtifact::currentFor(quint64 revisionRowVersion) const
 }
 
 bool validateNodeRuntimeArtifact(const NodeRuntimeArtifact &artifact,
-                                 QString *error)
+                                 QString *error, QJsonObject *validatedModel)
 {
+    if (validatedModel) *validatedModel = {};
     static const QRegularExpression idPattern(
         QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
     if (!idPattern.match(artifact.projectId).hasMatch()
@@ -36,7 +38,7 @@ bool validateNodeRuntimeArtifact(const NodeRuntimeArtifact &artifact,
         || artifact.updatedAtUtc.timeSpec() != Qt::UTC
         || artifact.updatedAtUtc < artifact.createdAtUtc
         || !validateForwardRuntimeModelArtifact(
-            artifact.modelJson, artifact.modelSha256)) {
+            artifact.modelJson, artifact.modelSha256, validatedModel)) {
         if (error) *error = QStringLiteral("节点模型工件身份、版本、时间或摘要无效");
         return false;
     }

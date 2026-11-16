@@ -191,6 +191,7 @@ private slots:
     void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
     void ev8000ModelRequiresBothDeclaredAndNegotiatedCapability();
     void combinedModelRequiresEveryCapability();
+    void validatedModelMatchesBytesAndClearsOnFailure();
     void reconciliationRequiresCurrentPermissionAndCapability();
     void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
@@ -199,6 +200,17 @@ private slots:
     void extendedBundleRequiresCompactCapability();
     void legacyRequiresNegotiatedCompactSnapshotAtAnySize();
 };
+
+void TestPublicationPreparationGate::validatedModelMatchesBytesAndClearsOnFailure()
+{
+    auto artifact = source().artifact;
+    QJsonObject decoded{{QStringLiteral("stale"), true}};
+    QVERIFY(project::validateNodeRuntimeArtifact(artifact, nullptr, &decoded));
+    QCOMPARE(decoded, QJsonDocument::fromJson(artifact.modelJson).object());
+    artifact.modelJson.append(' '); // Keep the old digest: the actual bytes changed.
+    QVERIFY(!project::validateNodeRuntimeArtifact(artifact, nullptr, &decoded));
+    QVERIFY(decoded.isEmpty());
+}
 
 void TestPublicationPreparationGate::legacyRequiresNegotiatedCompactSnapshotAtAnySize()
 {

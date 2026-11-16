@@ -551,6 +551,8 @@ struct Planner {
         // encountered before another entry marks the same file ID as changed.
         if(detail==EngineeringPlanDetail::Generation) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId}});
+        } else if(detail==EngineeringPlanDetail::Automatic) {
+            rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId},{"channelId",channelId},{"sourceSheet",file.value("sheetName")},{"row",row}});
         } else {
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
             {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",unassigned?QString{}:deviceId},{"equipmentName",unassigned?QStringLiteral("未分配设备"):displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"stateDefaultCandidate",stateDefaultJson(stateCandidate,name)},{"semanticMatch",semanticMatch(pointId,sourceKey,name)},{"recognition",recognition},{"structure",structure}});
@@ -732,7 +734,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             row.insert("stateDefaultCandidate",stateDefaultJson(stateDefaultCandidate(point.name,point.type,p.data),point.name));
             p.rows[rowIndex]=row;}
     }
-    if(plan.ready&&detail==EngineeringPlanDetail::Full) {
+    if(plan.ready&&detail!=EngineeringPlanDetail::Generation) {
         // Each file has only a few preview samples. Index the rows once rather
         // than rescanning the full 100k-point result for every sample.
         QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;
@@ -753,7 +755,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
         {"planSha256",QString::fromLatin1(plan.sha256)},{"templateVersion",EngineeringTemplateVersion},{"ready",plan.ready},
         {"issueCount",p.issueCount},{"issuesTruncated",p.issueCount>p.issues.size()},{"issues",p.issues},{"warnings",p.warnings},
-        {"files",p.files},{"candidates",p.rows},{"identityReviews",p.identityReviews},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
+        {"files",p.files},{"candidates",detail==EngineeringPlanDetail::Automatic?QJsonArray{}:p.rows},{"identityReviews",p.identityReviews},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
         {"equipmentCount",p.devices.size()},{"screenCount",p.baselineScreens.size()},{"drawingCount",p.data.value("drawings").toArray().size()},
         {"activeRevisionChanged",false},{"siteConnected",false}};
     return plan;

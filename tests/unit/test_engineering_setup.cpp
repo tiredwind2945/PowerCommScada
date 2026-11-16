@@ -776,6 +776,8 @@ private slots:
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
         QMap<QString,quint32> values;for(const auto &p:plan.projection.points)values[p.name]=p.iec104Inputs.first().ioa;
         QCOMPARE(values.value(QStringLiteral("一")),quint32(1));QCOMPARE(values.value(QStringLiteral("备用")),quint32(20));QCOMPARE(values.value(QStringLiteral("三")),quint32(3));
+        const auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);
+        QVERIFY(automatic.ready);QCOMPARE(plan.report["files"],automatic.report["files"]);QCOMPARE(plan.report["issues"],automatic.report["issues"]);QCOMPARE(plan.report["warnings"],automatic.report["warnings"]);QCOMPARE(plan.report["identityReviews"],automatic.report["identityReviews"]);QCOMPARE(plan.projection.generated,automatic.projection.generated);
         const auto evidence=plan.report["files"].toArray()[0].toObject();QCOMPARE(evidence["excludedRows"].toInt(),1);
         const auto samples=evidence["sampleRows"].toArray();QCOMPARE(samples[0].toObject()["plannedIoa"].toInt(),1);QCOMPARE(samples[0].toObject()["ioaSource"].toString(),QString("sequence"));
         QCOMPARE(samples[1].toObject()["plannedIoa"].toInt(),20);QCOMPARE(samples[1].toObject()["ioaSource"].toString(),QString("explicit"));QCOMPARE(samples[1].toObject()["resultIoa"].toInt(),20);

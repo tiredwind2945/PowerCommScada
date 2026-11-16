@@ -91,7 +91,7 @@ QByteArray engineeringStructureDigest(const QJsonObject &);
 // Shared recognition for imported points and existing-point previews in all businesses.
 std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &name, LogicalPointType, const QJsonObject &setup);
 QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &, const QJsonObject &setup);
-enum class EngineeringPlanDetail { Full, Generation };
+enum class EngineeringPlanDetail { Full, Generation, Automatic };
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {},
                                      EngineeringPlanDetail detail = EngineeringPlanDetail::Full);
 int engineeringSourceLimit(QStringView scheme);

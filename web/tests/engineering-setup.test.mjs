@@ -108,3 +108,9 @@ test('state preview refuses invalid paging before sending and discards stale ses
  for(const patch of [{page:2},{page:'last'},{limit:101},{page:0},{expectedRevisionRowVersion:'0'},{category:'invalid'},{text:'\u0000'},{channelId:'bad id'}])await assert.rejects(client.stateDefaultsPage({...previewFields,...patch}),e=>e.status===400);
  const stale=createSetupClient({projectId:'p',csrfToken:'csrf',isCurrent:()=>false,fetchImpl:async()=>reply(previewResponse())});await assert.rejects(stale.stateDefaultsPage(previewFields),/切换/);
 });
+
+test('automatic plan declares its actual detail and never presents a compact blocked report',async()=>{
+ const fields={revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',detail:'automatic'};let report={schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',ready:true,issues:[],files:[],candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64),planDetail:'automatic'};
+ const client=createSetupClient({projectId:'p',fetchImpl:async()=>reply(report)});assert.equal((await client.plan(fields)).planDetail,'automatic');report={...report,planDetail:'full',ready:false};assert.equal((await client.plan(fields)).planDetail,'full');
+ for(const altered of [{...report,planDetail:'automatic'},{...report,planDetail:'invalid'},{...report,planDetail:undefined}]){report=altered;await assert.rejects(client.plan(fields),/无法核验/);}
+});

@@ -1,0 +1,12 @@
+********* Start testing of EngineeringHttpApiTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringHttpApiTest::initTestCase()
+PASS   : EngineeringHttpApiTest::automaticAddressSamplesRequireEverySequentialFile()
+FAIL!  : EngineeringHttpApiTest::automaticPlanKeepsEvidenceAndTokenForExistingGeneration() 'missingPlan.ready' returned FALSE. ()
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_http_api.cpp(552)]
+PASS   : EngineeringHttpApiTest::realPlanHasNoSideEffectsAndCannotBeForgedOrUsedAcrossSessions()
+QWARN  : EngineeringHttpApiTest::commitsRequireFreshAuthorizationAndReceiptsAreQueryable() scada.engineering: operation failed diagnostic= PRIVATE
+PASS   : EngineeringHttpApiTest::commitsRequireFreshAuthorizationAndReceiptsAreQueryable()
+PASS   : EngineeringHttpApiTest::cleanupTestCase()
+Totals: 5 passed, 1 failed, 0 skipped, 0 blacklisted, 97ms
+********* Finished testing of EngineeringHttpApiTest *********
