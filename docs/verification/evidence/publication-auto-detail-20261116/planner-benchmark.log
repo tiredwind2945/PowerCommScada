@@ -1,0 +1,8 @@
+********* Start testing of EngineeringGrowthTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringGrowthTest::initTestCase()
+QINFO  : EngineeringGrowthTest::addingThirdTenThousandPointChannelPreservesPublishedSources() points=30000 initialMs=8072 fullMs=15085 generationMs=9972 automaticMs=10393 fullAgainMs=15741 planSha="c8aee0c4f987ea3bc84de6de4db3ff79dfe5c6ad5fab128678c0189c73d05ce7" reportSha="6957c3ef6bb66a5ea435af6d12d030d3d51e41bb1ee7834fc0b5fedafbc9f9ee" generatedSha="9b3a8a9bdced31f71eb5ecc052790685a7877c0a9981345e9f7d0b5788386ade"
+PASS   : EngineeringGrowthTest::addingThirdTenThousandPointChannelPreservesPublishedSources()
+PASS   : EngineeringGrowthTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 70321ms
+********* Finished testing of EngineeringGrowthTest *********
