@@ -1,0 +1,190 @@
+{
+  "packageId": "0.1.0-44d322cba90c-20261115T131511Z",
+  "prefix": "/home/epacs/powercommscada-latest-review-20261115/install",
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "containerId": "d9a90e6f3a1f1d1a79fe779e2af35f24c6acf4d8710017aadf867154cf13521f",
+  "startedAt": "2026-11-15T13:22:23.540218254Z",
+  "health": {
+    "business": "forward",
+    "checks": [
+      {
+        "detail": "entries=1; chargedBytes=29848904; hits=4; misses=2; evictions=1",
+        "name": "input-binding-projections",
+        "status": "ok"
+      },
+      {
+        "detail": "{\"capacityRejected\":\"0\",\"committed\":\"52\",\"failed\":\"0\",\"pending\":0}",
+        "name": "protocol-events",
+        "status": "ok"
+      },
+      {
+        "detail": "business=forward; modules=persistence,identity,project,integration.powercore,integration.forward,realtime,event,history,diagnostics",
+        "name": "business-runtime",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "name": "forward-ingress",
+        "status": "ok"
+      },
+      {
+        "detail": "entries=3; encodedBytes=2485; droppedBatches=0; probeTimeouts=2",
+        "name": "forward-channel-states",
+        "status": "degraded"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=80; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=3; batches=709; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=2",
+        "name": "network-log",
+        "status": "ok"
+      },
+      {
+        "detail": "residentRoots=1; residentPages=469; copiedPages=0; capacityRejections=0; materializations=4",
+        "name": "realtime-storage",
+        "status": "ok"
+      },
+      {
+        "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+        "name": "realtime-partitions",
+        "status": "ok"
+      },
+      {
+        "detail": "saved=2; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+        "name": "point-checkpoints",
+        "status": "ok"
+      },
+      {
+        "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+        "name": "history-batches",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; queued=0; processed=21; rejectedCapacity=0; rejectedShutdown=0",
+        "name": "draft-artifacts",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=125; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+        "name": "business-selection-worker",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "point-diagnostics",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "runtime-catalog",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "forwarding-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0; summaryEntries=6; summaryChargedBytes=60348; summaryHits=34; summaryMisses=6; summaryEvictions=0",
+        "name": "engineering-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=10; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "forward-connection-journal",
+        "status": "ok"
+      },
+      {
+        "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+        "name": "event-history-recovery",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "history-queries",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-point-sets",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-subscriptions",
+        "status": "ok"
+      },
+      {
+        "detail": "attentionStages=forward-channel-states; forward-ingress=ok{} | forward-channel-states=degraded{entries=3; encodedBytes=2485; droppedBatches=0; probeTimeouts=2} | realtime-storage=ok{residentRoots=1; residentPages=469; copiedPages=0; capacityRejections=0; materializations=4} | point-checkpoints=ok{saved=2; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0}",
+        "name": "data-pipeline",
+        "status": "degraded"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T13:28:30.930Z",
+    "status": "degraded",
+    "uptimeSeconds": 4781,
+    "version": "0.1.0"
+  },
+  "businessCounts": {
+    "projects": "1",
+    "project_revisions": "2",
+    "logical_points": "50000",
+    "project_publication_tasks": "2"
+  },
+  "unsettledTasks": "",
+  "proxyUserLine": [
+    "user epacs epacs;"
+  ],
+  "proxyDirs": {
+    "tmp": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/proxy": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/fastcgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/uwsgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/scgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    }
+  }
+}

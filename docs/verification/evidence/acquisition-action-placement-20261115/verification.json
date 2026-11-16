@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-15",
+  "change": "三业务采集配置保存草稿及检查与发布移到通道列表下方右侧；长列表吸底，短列表跟随表尾。",
+  "validation": {
+    "node_test_files": [
+      "engineering-setup.test.mjs",
+      "quick-forward-setup.test.mjs",
+      "setup-business-render.test.mjs",
+      "engineering-workflow.test.mjs"
+    ],
+    "result": "4个相关文件通过",
+    "build": "607 production modules, 40 verified resources",
+    "browser": "真实生产构建+模拟HTTP；三业务桌面、采集转发390px、40通道首屏与末尾、键盘、编辑和处理中锁、模拟保存/发布入口通过。"
+  },
+  "limits": [
+    "未更新87.60或修改真实工程。",
+    "未验证实际设备发布、实时数据内容或真实浏览器200%缩放。",
+    "首轮夹具通道目录倒序导致发布校验失败；修正夹具排序后模拟发布完成且每种写入1次。"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "packageId": "0.1.0-44d322cba90c-20261115T144645Z",
+  "releaseEligible": false,
+  "sources": {
+    "product": {
+      "revision": "44d322cba90cd5e6b844fc6a1b9e3085aefd6f2d",
+      "dirty": true,
+      "workingDiffSha256": "c953a0c6b40b4cd648c1f84e41e161bffd9b4e71370f7fecc3fde97905d62e6b"
+    },
+    "framework": {
+      "revision": "2540e0b15e9b9185f3e74eb2fc2f56785a420b23",
+      "dirty": false,
+      "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "build": {
+    "layoutVersion": 2,
+    "webHostContractVersion": "1",
+    "configuration": "Release"
+  },
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "sha256": "e970ea1455d940d7b12e758de34ba6a29e093b6d53b5eb637692b6380b34ecd2"
+}

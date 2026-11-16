@@ -23,7 +23,7 @@ export async function inspectProject({client, projectId, revisionId, signal, rea
   check();
   const readCatalog=()=>pageFields?client.points({...pageFields,projectId,expectedActiveRevisionId:revisionId,limit:100},signal):readContinuousDirectory(client,{projectId,expectedActiveRevisionId:revisionId},signal);
   const catalog=await readCatalog();check();
-  if(!catalog || catalog.activeRevisionId!==revisionId)throw Error('巡检期间工程版本已变化，请重新同步。');
+  if(!catalog || catalog.activeRevisionId!==revisionId)throw Error('巡检期间工程版本已变化，请刷新。');
   const refs=pageReferences(catalog.points), samples=new Map();
   for(let i=0;i<refs.length;i+=32){
     check();const batch=refs.slice(i,i+32);

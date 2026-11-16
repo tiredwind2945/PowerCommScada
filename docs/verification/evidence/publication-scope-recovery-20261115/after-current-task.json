@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "seconds": 0.021,
+  "payload": {
+    "artifactRowVersion": "1",
+    "createdAt": "2026-11-15T11:31:51.451Z",
+    "expectedActualRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+    "nodeId": "node-1",
+    "projectId": "default-project",
+    "publicationId": "publish-c84fedeb-dfdc-443c-ab19-4b8fd4506ae3",
+    "revisionId": "draft-d42e742c-2b7f-4991-a08e-e12c8e0a11ba",
+    "rowVersion": "6",
+    "schemaVersion": "1",
+    "sourceRowVersion": "3",
+    "status": "completed",
+    "updatedAt": "2026-11-15T11:32:37.880Z"
+  }
+}

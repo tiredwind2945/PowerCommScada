@@ -240,8 +240,10 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     if (modelJson.isEmpty() || modelJson.size()>ForwardConfigCodec::MaximumModelBytes) return {false,"MODEL_SIZE_INVALID"};
     const auto bytes=modelJson.toByteArray();
-    if (QJsonDocument::fromJson(bytes).toJson(QJsonDocument::Compact)!=bytes) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
-    auto nativeObject=QJsonDocument::fromJson(bytes).object();
+    const auto document=QJsonDocument::fromJson(bytes);
+    if (document.toJson(QJsonDocument::Compact)!=bytes) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
+    const auto originalObject=document.object();
+    auto nativeObject=originalObject;
     const auto extension=nativeObject.take("scadaDerivedInputs");
     const auto evExtension=nativeObject.take("ev8000Outputs");
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))return {false,"MODEL_DERIVED_EXTENSION_INVALID"};
@@ -299,7 +301,7 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     }
     QTemporaryDir directory;
     PowerComm::App::ResolvedProjectResources resources;
-    if (!resolve(QJsonDocument::fromJson(bytes).object(),&directory,&resources)) return {false,"FRAMEWORK_MODEL_RESOURCE_INVALID"};
+    if (!resolve(originalObject,&directory,&resources)) return {false,"FRAMEWORK_MODEL_RESOURCE_INVALID"};
     if (!PowerComm::App::ProjectPreflightValidator{}.validate(decoded.value(),resources).isValid()) return {false,"FRAMEWORK_MODEL_RESOURCE_UNRESOLVED"};
     if(!extension.isUndefined()){
 #if defined(POWERCOMM_APP_EXTERNAL_INPUT_V1)

@@ -29,6 +29,7 @@ class Element {
   append(...children) {this.children.push(...children); for (const child of children) if (typeof child === "object") child.parentNode=this;}
   prepend(...children) {this.children.unshift(...children); for (const child of children) if (typeof child === "object") child.parentNode=this;}
   before(child) {if(this.parentNode)this.parentNode.insertBefore(child,this);}
+  after(child) {if(this.parentNode)this.parentNode.append(child);}
   insertBefore(child, before) {const index=this.children.indexOf(before); if(index<0)this.append(child);else{this.children.splice(index,0,child);child.parentNode=this;}}
   replaceChildren(...children) {this._text = ""; this.children = [...children];}
   querySelector(tag) {let child = this.children.find(node => node.tagName === tag.toUpperCase()); if (!child) {child = new Element(tag); this.append(child);} return child;}

@@ -81,7 +81,7 @@ test('five consecutive synchronization failures stop retries until manual resync
   const runtime = setup(async () => {calls++;return {ok: false, status: 503, json: async () => ({message: '认证服务暂不可用'})};});
   subscribePage(context, () => {}, reason => error = reason, runtime.environment);await flush();
   for (let index = 0; index < 4; index++) {runtime.scheduled[index]();await flush();}
-  assert.equal(calls, 5);assert.equal(runtime.scheduled.length, 4);assert.match(error.message, /5 次.*重新同步/);assert.equal(runtime.sockets.length, 0);
+  assert.equal(calls, 5);assert.equal(runtime.scheduled.length, 4);assert.match(error.message, /5 次.*刷新/);assert.equal(runtime.sockets.length, 0);
 });
 test('one live confirmation resets the consecutive failure budget', async () => {
   let error;

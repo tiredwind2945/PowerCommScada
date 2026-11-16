@@ -1,0 +1,13 @@
+{
+  "prepared": "/home/epacs/powercommscada-blank-review-20261115",
+  "oldService": "running",
+  "database": "unchanged",
+  "databaseServerUuid": "c3b9a55a-69e8-11f1-b7c3-6cb31193448c",
+  "preservedInfrastructure": [
+    "TLS certificate",
+    "nginx runtime",
+    "MySQL client runtime",
+    "seccomp launcher"
+  ],
+  "oldBusinessDataCopied": false
+}

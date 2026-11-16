@@ -1,0 +1,23 @@
+{
+  "project_catalog": {
+    "status": 200,
+    "seconds": 1.753,
+    "total": 1,
+    "active": 1
+  },
+  "channels": {
+    "status": 200,
+    "pages": 1,
+    "page_seconds": [
+      1.709
+    ],
+    "count": 3,
+    "active_revision_matches": true,
+    "unique_keys": true
+  },
+  "logout": {
+    "status": 200,
+    "loggedOut": true
+  },
+  "after_logout_status": 401
+}

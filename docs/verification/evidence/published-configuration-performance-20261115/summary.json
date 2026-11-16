@@ -1,0 +1,30 @@
+{
+  "deploymentUpdated": false,
+  "sourceBuildType": "Release",
+  "syntheticFixture": {
+    "points": 20000,
+    "inputBytes": 20426756,
+    "summaryBytes": 1192,
+    "buildType": "Debug",
+    "oldFourPassMilliseconds": 2652,
+    "coldMilliseconds": 742,
+    "warmMilliseconds": 88
+  },
+  "validation": {
+    "projection": 7,
+    "http": 34,
+    "mysqlScenarios": 2,
+    "mysqlPassedPerScenario": 3,
+    "contract": 24
+  },
+  "files": {
+    "contracts.log": "18030da9815185567103cb662449207bc136a4ca82ffb79e778c0045bb4cf18b",
+    "http-final.log": "9722a9095a1fe6b41ddeb9b21f960f2e44a1e93724940866cfd162370adfbc11",
+    "http-first-fixture.log": "e25fe4c16446e981ac046456f38b651c02251be77a025e689ea14ddb1fca91c2",
+    "https-before.json": "43595172c5b4091781fce4035eb10fe2bc4513e9e14084557d9a839b314f04e5",
+    "mysql-final.log": "a05087f3a0f5f82c5fdc9ef6ea97c092f87cb557bf38f1cb1a08ae41c53d42d1",
+    "mysql-first-fixture.log": "85edd203ef9470943daf5fae44c6e2832f0f81f4bb8a5c1f4e8db7eff0f44d56",
+    "release-build.log": "ee5d6ceeea66487c233182d267c6245b6a71b9d571d6b88efd615304b3807f11",
+    "unit-projection.log": "9f10c1f876b409a5488f5acaa86b2f96d5b04256d103998b262659da80c328a6"
+  }
+}

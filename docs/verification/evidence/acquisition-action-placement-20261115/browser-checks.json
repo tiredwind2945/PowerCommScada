@@ -1,0 +1,50 @@
+{
+  "businessLayout": [
+    {
+      "belowTable": true,
+      "business": "forward",
+      "buttonCount": 2,
+      "headerButtons": 0,
+      "overflow": false,
+      "rightGap": 0
+    },
+    {
+      "belowTable": true,
+      "business": "auxiliary",
+      "buttonCount": 2,
+      "headerButtons": 0,
+      "overflow": false,
+      "rightGap": 0
+    },
+    {
+      "belowTable": true,
+      "business": "central",
+      "buttonCount": 2,
+      "headerButtons": 0,
+      "overflow": false,
+      "rightGap": 0
+    }
+  ],
+  "publicationWriteCounts": {
+    "/api/v1/engineering/setup": 1,
+    "/api/v1/engineering/plan": 1,
+    "/api/v1/engineering/generate": 1,
+    "/api/v1/activation-tasks": 1,
+    "/api/v1/publication-tasks/dispatch": 1
+  },
+  "publicationDestination": "http://127.0.0.1:34621/ops",
+  "limits": [
+    "隔离模拟HTTP，未连接真实设备。",
+    "实时目录接口未模拟，不以实时页面读取结果作为验收。",
+    "首轮模拟通道目录未按契约排序而失败；修正排序后发布流程完成。"
+  ],
+  "checks": [
+    "40通道首屏操作栏吸底",
+    "滚到末尾最后一行完整可见",
+    "Tab从最后一行进入保存草稿，再进入检查与发布",
+    "390px无页面横向溢出且按钮并排",
+    "保存完成提示与处理中禁用",
+    "编辑通道时两个按钮禁用",
+    "状态含义预设页保留原顶栏发布且无重复底部按钮"
+  ]
+}

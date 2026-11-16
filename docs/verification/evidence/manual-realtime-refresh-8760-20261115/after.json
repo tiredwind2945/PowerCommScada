@@ -1,0 +1,335 @@
+{
+  "capturedAtUtc": "2026-11-15T15:04:44.900198+00:00",
+  "packageId": "0.1.0-44d322cba90c-20261115T150057Z",
+  "configurationUnchanged": true,
+  "protectedFileSha256": {
+    "config/forward/node.crt": "6f6cfd879e3fe48718c5871d679af504fdbbb00fffd337bbc4b4e5cc66701dd3",
+    "config/forward/node.key": "2ee8a707413c57658b6a228078b983990174e88af9c09d8ad1b359c840638b4d",
+    "config/forward/runtime.json": "8ddaff6ee7509264c65d87436d201a8b94e72f79347c71214f75d48d87c2f391",
+    "config/forward/scada-ca.crt": "a9e9ee9ae5e96f03bf5f57a837cf8b56654378d6e877de7b7871ad6a5c47bf93",
+    "config/scada/node-trust.crt": "6f6cfd879e3fe48718c5871d679af504fdbbb00fffd337bbc4b4e5cc66701dd3",
+    "config/scada/scada.crt": "a9e9ee9ae5e96f03bf5f57a837cf8b56654378d6e877de7b7871ad6a5c47bf93",
+    "config/scada/scada.key": "f12f998f67b61c8beeac5d25059fe180cb4b0f80d0709581041eae06f10eb5fe",
+    "config/scada/secrets.env": "d417974fe0d71c8d8902bb66a26b71e9f5bab17e208abc26355c20ab6cbf10aa",
+    "config/scada/server.json": "508bde9d1cb203a5aa766f4b85b03bb589ecb9f34b50557b6f04b209242aa149",
+    "data/forward/applied.json": "f89698e41ab9c32d8f149332fac6662178c00efd288ca7f63254dccbe52af71c",
+    "data/scada/business-selection/state.json": "679e5f0636d2a4dc27ae518d45e391eeb129a76f8ca0419a5c8d94126cb99c47",
+    "lan-proxy/nginx.conf": "8888bd3caf1714bff9abae6624ad56b524621b29284aef68674083f4da778a9c",
+    "lan-proxy/tls.crt": "575995ad91d08eaa2247e1d6cafe45af3e6dcbbc194f9d449bc295073b9368bd",
+    "lan-proxy/tls.key": "520960beee24c67a5aca63baa7726e72ed5166649b963c9cd6b80164c8b513b9"
+  },
+  "tables": {
+    "iam_password_credentials": {
+      "sha256": "e1623b3af3f72d4be9e2db9e4562d12e0baa82c869f8e45c73814f9a48b72a3e",
+      "rows": 1
+    },
+    "iam_project_roles": {
+      "sha256": "c638979f1bb225ffb2bb05df71e0cf5ed7e4640db8c0343f4060e9fbbd4ab570",
+      "rows": 1
+    },
+    "iam_project_users": {
+      "sha256": "0ae9c3dff97ba7b2b48d84cac79124428d5e8cd54e32d73eb3e93453be13025d",
+      "rows": 1
+    },
+    "iam_role_delegable_permissions": {
+      "sha256": "4e933e310c8ea66f756f5ddd834ea659ea68013f2b84f2e61bb99a2fa96ecd51",
+      "rows": 75
+    },
+    "iam_role_permissions": {
+      "sha256": "776bbf42e2dc1e9a19c6f38f16f2380f08845dc3e7061c69d0d370385394c395",
+      "rows": 75
+    },
+    "iam_roles": {
+      "sha256": "0a3e59c8aa5ca6f3004e69dae4292385c7f104be95a632ea5847df87f582bbf9",
+      "rows": 1
+    },
+    "iam_subject_role_scope_bindings": {
+      "sha256": "7d84a4e8095f4d9babc40a0a66debadcf16fcfef8d4d88467f7faf45f9f5d178",
+      "rows": 1
+    },
+    "iam_system_subjects": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rows": 0
+    },
+    "iam_users": {
+      "sha256": "9faae91ae3fbad5ed5a20e888041c2fc4a7741587c2f8565acf6fcce64d47410",
+      "rows": 1
+    },
+    "logical_points": {
+      "sha256": "daf7b95d804eb2b9c8fb178e28e52e8f63f0b7cb93df932454ea55da91c2cb7a",
+      "rows": 50000
+    },
+    "powercommscada_schema_migrations": {
+      "sha256": "a682e72802d6921bbc11663f0920b14b7e80d5e8d2a2c7e9dbad41d42f0a38dd",
+      "rows": 58
+    },
+    "project_channels": {
+      "sha256": "86b495fd44d9e942c8fd48dff610b31ad944dadc138c9cd8185b2493d28e6333",
+      "rows": 5
+    },
+    "project_engineering_operations": {
+      "sha256": "19f148abacef1e906d4bffaae5c448dd1d22a1c8524516ec2f74f36c457af6f2",
+      "rows": 7
+    },
+    "project_engineering_setups": {
+      "sha256": "f788ad01b9a0461cc311c57be6522d817ef3cbb11b90ee6847ca140d0f2b493f",
+      "rows": 2
+    },
+    "project_forwarding_configs": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rows": 0
+    },
+    "project_node_runtime_artifacts": {
+      "sha256": "29a2be9b2be0d7170da2b4585c80079a3ba08a82fe1b5d3a3ddce57883aec834",
+      "rows": 2
+    },
+    "project_publication_batches": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rows": 0
+    },
+    "project_publication_tasks": {
+      "sha256": "781d4d2a4c2dd4e519ae5dc71a634a94ab5b3e13faf3e59200abb78d95548e59",
+      "rows": 2
+    },
+    "project_revisions": {
+      "sha256": "e3c633e23477fe58831517b80a04fa410c57ffa8a9536dd85f42d1bfeeee81b7",
+      "rows": 2
+    },
+    "projects": {
+      "sha256": "2714e8d33a932105535040281b5469ba3eb0b09dc5a32f9016db7e0962ad5c5a",
+      "rows": 1
+    }
+  },
+  "changedTables": {},
+  "runtime": {
+    "packageId": "0.1.0-44d322cba90c-20261115T150057Z",
+    "status": {
+      "schemaVersion": 1,
+      "scenario": "unconfigured",
+      "role": "combined",
+      "mode": "user",
+      "packageId": "0.1.0-44d322cba90c-20261115T150057Z",
+      "components": {
+        "Forward": {
+          "processRunning": true,
+          "processReady": true,
+          "businessState": "not-assessed"
+        },
+        "Scada": {
+          "processRunning": true,
+          "processReady": true,
+          "businessState": "not-assessed"
+        }
+      }
+    }
+  },
+  "health": {
+    "business": "forward",
+    "checks": [
+      {
+        "detail": "entries=1; chargedBytes=29848904; hits=1; misses=1; evictions=0",
+        "name": "input-binding-projections",
+        "status": "ok"
+      },
+      {
+        "detail": "{\"capacityRejected\":\"0\",\"committed\":\"29\",\"failed\":\"0\",\"pending\":0}",
+        "name": "protocol-events",
+        "status": "ok"
+      },
+      {
+        "detail": "business=forward; modules=persistence,identity,project,integration.powercore,integration.forward,realtime,event,history,diagnostics",
+        "name": "business-runtime",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "name": "forward-ingress",
+        "status": "ok"
+      },
+      {
+        "detail": "entries=3; encodedBytes=2482; droppedBatches=0; probeTimeouts=0",
+        "name": "forward-channel-states",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=7; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=3; batches=32; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+        "name": "network-log",
+        "status": "ok"
+      },
+      {
+        "detail": "residentRoots=1; residentPages=469; copiedPages=0; capacityRejections=0; materializations=2",
+        "name": "realtime-storage",
+        "status": "ok"
+      },
+      {
+        "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+        "name": "realtime-partitions",
+        "status": "ok"
+      },
+      {
+        "detail": "saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+        "name": "point-checkpoints",
+        "status": "ok"
+      },
+      {
+        "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+        "name": "history-batches",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; queued=0; processed=0; rejectedCapacity=0; rejectedShutdown=0",
+        "name": "draft-artifacts",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=21; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+        "name": "business-selection-worker",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "point-diagnostics",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "runtime-catalog",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "forwarding-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0; summaryEntries=0; summaryChargedBytes=0; summaryHits=0; summaryMisses=0; summaryEvictions=0",
+        "name": "engineering-tasks",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=2; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "forward-connection-journal",
+        "status": "ok"
+      },
+      {
+        "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+        "name": "event-history-recovery",
+        "status": "ok"
+      },
+      {
+        "detail": "inFlight=0; rejected=0",
+        "name": "history-queries",
+        "status": "ok"
+      },
+      {
+        "detail": "active=1; resyncRequired=0",
+        "name": "realtime-point-sets",
+        "status": "ok"
+      },
+      {
+        "detail": "active=0; resyncRequired=0",
+        "name": "realtime-subscriptions",
+        "status": "ok"
+      },
+      {
+        "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=3; encodedBytes=2482; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=469; copiedPages=0; capacityRejections=0; materializations=2} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0}",
+        "name": "data-pipeline",
+        "status": "ok"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T15:03:26.959Z",
+    "status": "ok",
+    "uptimeSeconds": 77,
+    "version": "0.1.0"
+  },
+  "originalAuditRowsUnchanged": true,
+  "engineeringAndIamConfigurationUnchanged": true,
+  "newAuditActions": [
+    "audit.journal\tsuccess\t1",
+    "forward.connection.journal\tsuccess\t1",
+    "forward.connection.observed\tsuccess\t1",
+    "identity.login\tsuccess\t2",
+    "identity.logout\tsuccess\t2",
+    "network.channel.observed\tsuccess\t3",
+    "network.channel.window\tsuccess\t3",
+    "network.journal\tsuccess\t1",
+    "performance.http.slow\tsuccess\t19",
+    "performance.http.window\tsuccess\t1",
+    "performance.journal\tsuccess\t1",
+    "protocol.event.observed\tsuccess\t28",
+    "protocol.event.problem\tsuccess\t1"
+  ],
+  "activeSessionCount": 1,
+  "businessSelection": {
+    "business": "forward",
+    "instanceId": "instance-73c2bcf0a9733cfde48e452b1927a33b",
+    "operations": [
+      {
+        "actorId": "builtin-admin",
+        "authzVersion": "2",
+        "business": "forward",
+        "expectedVersion": "0",
+        "grantId": "iam-builtin-administrator",
+        "operationId": "63a5f7ee-4932-4663-8d6e-1210a93aef7f",
+        "requestId": "bf8bd38f-9e4e-4f95-918e-da9f6d1c3b9f",
+        "resultVersion": "1",
+        "sessionId": "0b7d007a-173a-4eda-943e-26a122bf6c10",
+        "timeUtc": "2026-11-15T13:28:30.639Z"
+      }
+    ],
+    "schemaVersion": 1,
+    "version": "1"
+  },
+  "proxyActive": "active",
+  "proxyDirectories": {
+    "tmp": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/proxy": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/fastcgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/uwsgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    "tmp/scgi": {
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    }
+  }
+}

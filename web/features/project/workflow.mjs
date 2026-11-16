@@ -1,3 +1,5 @@
+import {recoverPublicationRead} from './publication-read.mjs';
+import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {readMappingReview} from '../forwarding/forward-mapping-review.mjs';
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const versionPattern = /^[1-9][0-9]*$/;
@@ -9,12 +11,12 @@ export class EngineeringFlowError extends Error {
 const validId = value => typeof value === 'string' && idPattern.test(value);
 const validVersion = value => typeof value === 'string' && versionPattern.test(value) && value.length <= 20 && BigInt(value) <= 18446744073709551615n;
 const validBase = value => value === null || validId(value);
-function requireValid(condition) {if (!condition) throw new EngineeringFlowError('服务响应无法核验，请重新读取。', 502);}
+function requireValid(condition) {if (!condition) throw new EngineeringFlowError('服务响应无法核验，请重新读取。', 502, {invalidEvidence:true});}
 
 // This only orchestrates existing, separately authorized server operations.
 // A review never dispatches, and uncertain writes are never replayed.
 export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fetch, isCurrent = () => true,
-  makeId = prefix => prefix + '-' + crypto.randomUUID(), onProgress = () => {}, requestTimeoutMs = 15000}) {
+  makeId = prefix => prefix + '-' + crypto.randomUUID(), onProgress = () => {}, requestTimeoutMs = 120000, readAttempts = 8, recoveryWait}) {
   requireValid(validId(projectId) && typeof csrfToken === 'string' && !!csrfToken);
   const reviews = new WeakSet();
   const consumed = new WeakSet();
@@ -30,8 +32,9 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       current();
       let payload;
       try {payload = await response.json();} catch (error) {throw new EngineeringFlowError('响应结果待核验，请重新读取。', response.ok ? 502 : response.status,
-        {retryable: error?.name === 'AbortError' || (!response.ok && temporaryStatuses.has(response.status))});}
+        {invalidEvidence:response.ok&&error?.name!=='AbortError',retryable: error?.name === 'AbortError' || (!response.ok && temporaryStatuses.has(response.status))});}
       current();
+      if (!response.ok) invalidateChangedAuthority(payload?.code,{publicationRecovery:true});
       if (!response.ok) throw new EngineeringFlowError(payload?.message || (response.status === 409
         ? '配置或版本已变化，请重新读取并检查。' : response.status === 403 ? '当前没有执行此操作的权限。' : '操作未完成，请重新核验。'), response.status, {code: payload?.code, retryable: temporaryStatuses.has(response.status),
           ...(response.status === 409 && ['PUBLICATION_UNSETTLED_TASK', 'NODE_ARTIFACT_PUBLICATION_UNSETTLED'].includes(payload?.code) && validId(payload.relatedPublicationId)
@@ -43,7 +46,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       throw new EngineeringFlowError('请求结果待核验，请重新读取；系统不会自动重复下发。', 0, {retryable: true});
     } finally {clearTimeout(timer);}
   }
-  function get(path, parameters) {return request(path + '?' + new URLSearchParams({projectId, ...parameters}));}
+  function get(path, parameters, attempts=readAttempts) {return recoverPublicationRead(()=>request(path + '?' + new URLSearchParams({projectId, ...parameters})), {current:isCurrent,attempts,wait:recoveryWait,onRetry:()=>progress('服务暂时繁忙，正在自动继续读取本次发布状态…')});}
   function post(path, fields) {return request(path, {schemaVersion: '1', projectId, ...fields});}
   function draftValid(draft, revisionId) {
     requireValid(draft.status === 'draft' && draft.revisionId === revisionId && validBase(draft.basedOnRevisionId)
@@ -118,7 +121,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
   }
   async function query(task) {
     requireValid(validId(task.publicationId) && validId(task.revisionId) && validId(task.nodeId));
-    return taskValid(await get('/api/v1/publication-tasks', {publicationId: task.publicationId}), task);
+    return taskValid(await get('/api/v1/publication-tasks', {publicationId: task.publicationId},1), task);
   }
   async function queryById(publicationId) {
     requireValid(validId(publicationId));
@@ -200,7 +203,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     } else try {task = taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
     catch (error) {
       if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
-      try {task = await query(identity);} catch (lookup) {
+      try {task = await recoverPublicationRead(()=>query(identity),{current:isCurrent,missing:true,attempts:readAttempts,wait:recoveryWait,onRetry:()=>progress('正在自动核验原发布任务的创建回执…')});} catch (lookup) {
         throw new EngineeringFlowError('发布任务创建结果待核验，请查询此任务；系统不会重复创建或下发。', lookup.status, {task: identity, stale: lookup.stale});
       }
     }

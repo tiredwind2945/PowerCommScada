@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEngineeringWorkflow} from '../features/project/workflow.mjs';
+import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import {publicationDispatchRejected,pendingPublicationState,publicationEditingLocked} from '../features/project/publication-recovery.mjs';
 
 const projectId = 'project-1';
@@ -12,6 +13,20 @@ const revisionRowVersion = '9007199254740995';
 const artifactRowVersion = '9007199254740997';
 const projectRowVersion = '9007199254740993';
 const timestamp = '2026-10-12T00:00:00Z';
+
+test('publication scope changes request fresh shell authorization, while actual denial and stale responses do not',async()=>{
+  const events=[];const unsubscribe=subscribeAuthorityInvalidation(options=>events.push(options));
+  try{
+    for(const code of ['SCOPE_CHANGED','SCOPE_RESULT_UNKNOWN','EQUIPMENT_SCOPE_CLOSED','EQUIPMENT_SCOPE_CURSOR_CHANGED','PUBLICATION_ACCESS_DENIED']){
+      const h=harness([endpoint('GET','/api/v1/publication-tasks',json({code,message:'授权范围已变化，请重新读取'},403))]);
+      await assert.rejects(h.workflow.query({publicationId,revisionId,nodeId}),{status:403,code});h.done();
+    }
+    assert.deepEqual(events,Array.from({length:4},()=>({publicationRecovery:true})));
+    let current=true;
+    const h=harness([endpoint('GET','/api/v1/publication-tasks',()=>{current=false;return json({code:'SCOPE_CHANGED'},403);})],{isCurrent:()=>current});
+    await assert.rejects(h.workflow.query({publicationId,revisionId,nodeId}),{stale:true});h.done();assert.equal(events.length,4);
+  }finally{unsubscribe();}
+});
 const envelope = fields => ({schemaVersion: '1', projectId, ...fields});
 const json = (payload, status = 200) => new Response(JSON.stringify(payload), {status});
 const draft = (fields = {}) => envelope({revisionId, basedOnRevisionId: activeRevisionId,
@@ -59,7 +74,7 @@ function harness(steps, options = {}) {
     if (step.error) throw step.error;
     return typeof step.reply === 'function' ? step.reply(call) : step.reply;
   };
-  const workflow = createEngineeringWorkflow({projectId, csrfToken: 'csrf-current', fetchImpl,
+  const workflow = createEngineeringWorkflow({readAttempts:1,projectId, csrfToken: 'csrf-current', fetchImpl,
     makeId: prefix => `${prefix}-known`, ...options});
   function done() {
     assert.equal(remaining.length, 0, 'all expected requests must occur');

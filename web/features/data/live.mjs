@@ -22,7 +22,7 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
   function fail(reason, fatal = false) {
     clear();
     if (!fatal && ++retries >= 5) {
-      onError(new Error(`${reason.message} 已连续 5 次同步失败，请点击“重新同步”。`));stop();return;
+      onError(new Error(`${reason.message} 已连续 5 次同步失败，请点击“刷新”。`));stop();return;
     }
     onError(reason);
     if (fatal) stop();
@@ -54,7 +54,7 @@ export function subscribePage({projectId, activeRevisionId, points}, onUpdate, o
         socket = null;
         const denied = event.code === 1008;
         if (denied || event.code === 1006) invalidateAuthorityViews();
-        fail(Object.assign(new Error(denied ? '当前授权已变化，已清除实时数据。' : '实时连接断开，正在重新同步。'), denied ? {status: 403} : {}), denied);
+        fail(Object.assign(new Error(denied ? '当前授权已变化，已清除实时数据。' : '实时连接断开，正在重新连接。'), denied ? {status: 403} : {}), denied);
       });
       connection.addEventListener('error', () => connection.close());
     } catch (reason) {

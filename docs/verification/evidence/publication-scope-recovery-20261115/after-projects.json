@@ -1,0 +1,17 @@
+{
+  "status": 200,
+  "seconds": 0.018,
+  "payload": {
+    "nextAfterProjectId": null,
+    "projects": [
+      {
+        "activeRevisionId": "draft-d42e742c-2b7f-4991-a08e-e12c8e0a11ba",
+        "name": "默认工程",
+        "projectId": "default-project",
+        "rowVersion": "7",
+        "status": "active"
+      }
+    ],
+    "schemaVersion": "1"
+  }
+}

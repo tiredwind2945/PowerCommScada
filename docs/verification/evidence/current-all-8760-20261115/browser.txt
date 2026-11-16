@@ -1,0 +1,3 @@
+PASS forward: focus/visibility retain page, filter, details and socket; hidden reads pause; 30s metadata checks, live values, disconnect, route hide, manual sync and revocation
+PASS auxiliary: focus/visibility retain page, filter, details and socket; hidden reads pause; 30s metadata checks, live values, disconnect, route hide, manual sync and revocation
+PASS central: focus/visibility retain page, filter, details and socket; hidden reads pause; 30s metadata checks, live values, disconnect, route hide, manual sync and revocation

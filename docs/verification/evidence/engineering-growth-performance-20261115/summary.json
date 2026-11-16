@@ -1,0 +1,38 @@
+{
+  "deployed": false,
+  "fixturePointsBefore": 20000,
+  "fixturePointsAfter": 30000,
+  "plannerDebugMilliseconds": {
+    "before": 20273,
+    "after": 15126
+  },
+  "planReportAndGeneratedDigestsEqual": true,
+  "validation": {
+    "growthQtChecks": 3,
+    "plannerQtChecks": 24,
+    "httpQtChecks": 34,
+    "mysqlScenarios": 3,
+    "mysqlQtChecksPerScenario": 3,
+    "webFiles": 4,
+    "browserScenarios": 7,
+    "contracts": 24,
+    "webModules": 602,
+    "webResources": 40
+  },
+  "artifacts": {
+    "browser.log": "5c3220cb6ed4611e2166f1ac02ecf446f866d7c1f6cb683b935e2a7fb4bd8a6d",
+    "contracts.log": "6f14d432861cec01fd735bdcb7e8aaa601dcb4435a2a84c4e9d7e10c21de1c8d",
+    "growth-after.log": "7eb83517e6a6afb58b9461fbc6b6932b137c9e9458129e3216f3418c33d611f1",
+    "growth-before.log": "031fc67ce8ffc6e585ca60f064047ffc597a5abe58f9e5b92c9169adbd963c07",
+    "http-windows.json": "c1b31f7db9316d2f3e5f5ea5e83baaff62fbd79f3bed39fec39a57bb5377a09c",
+    "http.log": "458597014b4be6d590399deb0eaf0df14254732174537983854cc6b2fef60649",
+    "mysql.log": "820e6248bbbf7d4c664370e83ad95993592f90950034390bdacbafbff791452f",
+    "original-task.json": "898426ffa5325395c6b0c8afdba3b78a415ce78d51eeea70fb91fad474e4002f",
+    "planner-regressions.log": "49e87ef448275444bc8685c38ce6f4af5bc62a05a36dc3c67504b5b4336f389c",
+    "release-build.log": "826c70b35bf5925094b445c6c659ba97c731919287e19609b9953fb0906343c8",
+    "resources.log": "ddd739a638f6c2109f28f4c8aae3669d6f09920bf278f63d3347470228dca98f",
+    "timeline.json": "7e445a5f764f82efe7abb0b754d6486c31e3b8ab03231f8607291a8576f73bab",
+    "web-build.log": "e4d8784d1c6ab2cad8ecfd3bd1ab044676e92a02d67147bcd0c631be86c95734",
+    "web-targeted.log": "f5ee0f5b44f96cfed6c5bcc77b6d0332e4ccacb6693794afbcf875abcad06b01"
+  }
+}

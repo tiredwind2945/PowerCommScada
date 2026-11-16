@@ -1,0 +1,10 @@
+Internal ctest changing into directory: /home/epacs/Code/powercommscada/.build/linux
+Test project /home/epacs/Code/powercommscada/.build/linux
+    Start 156: powercommscada_unit_business_runtime_profile
+1/2 Test #156: powercommscada_unit_business_runtime_profile ....   Passed    0.03 sec
+    Start 275: powercommscada_unit_deployment_business_store
+2/2 Test #275: powercommscada_unit_deployment_business_store ...   Passed    2.18 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   2.21 sec

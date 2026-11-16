@@ -1,0 +1,78 @@
+{
+  "capturedAtUtc": "2026-11-15T13:37:21.087435+00:00",
+  "packageId": "0.1.0-44d322cba90c-20261115T131511Z",
+  "containerId": "d9a90e6f3a1f1d1a79fe779e2af35f24c6acf4d8710017aadf867154cf13521f",
+  "containerStartedAt": "2026-11-15T13:22:23.540218254Z",
+  "before": [
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp",
+      "uid": 65534,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/proxy",
+      "uid": 65534,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/fastcgi",
+      "uid": 65534,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/uwsgi",
+      "uid": 65534,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/scgi",
+      "uid": 65534,
+      "gid": 1001,
+      "mode": "0o700"
+    }
+  ],
+  "configBeforeSha256": "70e2492766b315cc4e585e93e6892ac3c43ce0ddba4ac9531186b562661a5f5f",
+  "after": [
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/proxy",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/fastcgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/uwsgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "path": "/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/scgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    }
+  ],
+  "configAfterSha256": "8888bd3caf1714bff9abae6624ad56b524621b29284aef68674083f4da778a9c",
+  "rootPreflight": "nginx: [alert] could not open error log file: open() \"/var/log/nginx/error.log\" failed (2: No such file or directory)\nnginx: the configuration file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf syntax is ok\nnginx: configuration file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf test is successful\n",
+  "serviceUserPreflight": "nginx: [alert] could not open error log file: open() \"/var/log/nginx/error.log\" failed (2: No such file or directory)\n2026/11/15 21:37:21 [warn] 285698#285698: the \"user\" directive makes sense only if the master process runs with super-user privileges, ignored in /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf:1\nnginx: the configuration file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf syntax is ok\nnginx: configuration file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf test is successful\n",
+  "proxyReloaded": true,
+  "serviceRestarted": false,
+  "databaseWrites": false,
+  "containerUnchanged": true
+}

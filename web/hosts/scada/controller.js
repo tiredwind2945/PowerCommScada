@@ -1,5 +1,7 @@
+import {recoverPublicationRead} from '../../features/project/publication-read.mjs';
+import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {supportsReports} from '../../features/reports/client.mjs';
-import {hasBundlePublication} from '../../features/publication/bundle-workflow.mjs';
+import {hasBundlePublication,readBundlePublication} from '../../features/publication/bundle-workflow.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
 import {publicationDeniedMessage, publicationRestoreDenied, publicationEditingLocked, publicationDispatchRejected, pendingPublicationState, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
@@ -173,7 +175,7 @@ function emptyEngineering() {
     draftCandidates: [], draftNext: null, draftsLoaded: false,
     draftListBaseline: null, draftListVersion: "", discoveringDrafts: false,
     draftDiscoverySerial: 0, selectionSerial: 0, editingMessage: "", savedChangeKinds: [],
-    flow: {phase: "idle", generation: 0, message: "", nodes: [], nodeId: "",
+    flow: {phase: "idle", inline:false, inputProgress:null, runtimeTarget:null, startedAt:0, generation: 0, message: "", nodes: [], nodeId: "",
       review: null, task: null, client: null, relatedPublicationId: "", dispatchAttempted: false, pollTimer: null, polls: 0, pollFailures: 0, querying: false} };
 }
 
@@ -258,12 +260,12 @@ function availableRuntimeEntry() {
   return workspaces().some(workspace=>workspace.entryPath==='/ops')
     ? runtimeEntry(callbacks.context?.business, activeModules) : null;
 }
-function openProjectRuntime(projectId, {realtime = false, overview = false} = {}) {
+function openProjectRuntime(projectId, {realtime = false, overview = false, publicationTarget = null} = {}) {
   const entry=availableRuntimeEntry();
   if(!entry||!projectId)return;
   const view=realtime&&activeModules.has('monitoring')?'realtime':entry.view;
   state.opsProjectId=projectId;
-  state.opsOpenPoint=null;state.opsReturnReference=null;state.opsRuntimeReference=null;
+  state.opsOpenPoint=null;state.opsReturnReference=null;state.opsRuntimeReference=null;state.opsPublicationTarget=publicationTarget;
   state.opsAutoSelectScreen=view==='screen';state.opsView=view;
   if(overview)state.opsRealtimeOverviewRequest=(state.opsRealtimeOverviewRequest||0)+1;
   if(realtime){state.opsRuntimeRefreshVersion=(state.opsRuntimeRefreshVersion||0)+1;state.opsRealtimeOverviewRequest=0;}
@@ -275,7 +277,7 @@ function enterPublishedRuntime() {
       ||data.pendingEdits||data.creatingDraft||data.discoveringDrafts||data.loadingProjects
       ||simpleFlowLocked(data)||legacyPublicationBusy(data))return;
   if(!data.projects.some(project=>project.projectId===intent.projectId&&project.activeRevisionId===intent.revisionId))return;
-  openProjectRuntime(intent.projectId,{realtime:true});
+  openProjectRuntime(intent.projectId,{realtime:true,publicationTarget:intent.target?{...intent.target,projectId:intent.projectId,revisionId:intent.revisionId}:null});
 }
 const engineeringCapabilities = {overview:'configuration', setup:'configuration', acquisition:'acquisition',
   forwarding:'forwarding', equipment:'equipment', control:'control', alarms:'alarms',
@@ -412,7 +414,7 @@ function renderEngineeringView() {
     if(separateForwarding){setupRoot.hidden=true;forwardingView.hidden=false;}
     const presentation=publicationPresentation(state.engineering.flow,{view:state.engineering.view,showOriginal:state.engineering.showOriginalPublication,showCompleted:state.engineering.showCompletedPublication});
     const automaticPublish=['preparing','review','submitting','publishing','completed'].includes(state.engineering.flow.phase)&&!!state.engineering.flow.publishClick||state.engineering.flow.enterRuntimeOnComplete&&['publishing','completed'].includes(state.engineering.flow.phase);
-    const showPublication=(presentation.visible&&!automaticPublish)||(state.engineering.partitionPublication&&state.engineering.view==='publication');
+    const showPublication=!state.engineering.flow.inline&&((presentation.visible&&!automaticPublish)||(state.engineering.partitionPublication&&state.engineering.view==='publication'));
     const focusPublication=showPublication&&callbacks.context?.business==='forward'&&presentation.focused;
     setupRoot.hidden=focusPublication||separateForwarding;
     dom.querySelector('#engineering-advanced-details').hidden=true;
@@ -437,7 +439,7 @@ function engineeringPendingChanged(pending, source = "acquisition") {
   // A restored equipment operation can mount while the simple setup view is
   // visible. Show its existing verification controls before pending edits lock
   // the setup's detailed-entry button. This navigation issues no mutation.
-  const revealOriginal = pending && ["equipment", "publication"].includes(source) && data.view === "setup";
+  const revealOriginal = pending && ["equipment", "publication"].includes(source) && !(source==='publication'&&data.flow.inline) && data.view === "setup";
   if (revealOriginal) data.view = source;
   if (data.pendingEdits === anyPending && !revealOriginal) return;
   data.pendingEdits = anyPending;
@@ -538,6 +540,8 @@ function renderEngineering() {
     canOpenForwarding:activeModules.has('forwarding'), canOpenScreens:activeModules.has('screens'),
     singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
     publicationPhase:data.flow.phase, publicationDenied:!!data.flow.publishDenied,
+    publicationProgress:data.flow.inline ? (data.flow.partitionProgress || (!['idle','restoring'].includes(data.flow.phase) ? {phase:data.flow.phase==='completed'?'confirming':data.flow.phase,message:data.flow.message} : data.flow.inputProgress)) : null,
+    onPublicationProgress:value=>{if(!current())return;data.flow.inputProgress=value;if(value){data.flow.inline=true;data.view='setup';}renderEngineering();},
     onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
     publicationDetailsVisible:!!data.showCompletedPublication,
     project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:state.csrfToken,epoch,
@@ -566,9 +570,10 @@ function renderEngineering() {
     },
     onAdvanced:view=>{if(!current()||!canSelectEngineeringView(view))return;data.view=view;renderEngineering();if(singlePageEngineering())openInlineSection(view);},
     onCancelPublication:()=>{if(current())void cancelPendingPublication();},
-    onPublicationRecovery:()=>{if(!current())return;if(data.flow.phase==='restore_error'||data.flow.publishDenied){void restoreSimplePublication();return;}data.showOriginalPublication=true;data.showCompletedPublication=true;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');if(['pending','review'].includes(data.flow.phase))void publishSimpleConfiguration();},
-    onPublish:()=>{if(current())void publishSimpleConfiguration();},
-    onGenerateAndRun:revisionId=>{
+    onPublicationRecovery:()=>{if(!current())return;if(data.flow.phase==='restore_error'||data.flow.publishDenied){void restoreSimplePublication();return;}if(data.flow.inline){if(data.partitionContinue&&data.partitionPublication){data.partitionContinue();return;}if(data.flow.phase==='unknown')void reconcileSimplePublication();else if(data.flow.task&&data.flow.phase==='waiting'){data.flow.polls=0;data.flow.pollFailures=0;data.flow.startedAt=Date.now();void pollSimplePublication();}else void publishSimpleConfiguration();return;}data.showOriginalPublication=true;data.showCompletedPublication=true;data.view='publication';renderEngineering();if(singlePageEngineering())openInlineSection('publication');if(['pending','review'].includes(data.flow.phase))void publishSimpleConfiguration();},
+    onPublish:target=>{if(current()){if(target)data.flow.runtimeTarget=target;void publishSimpleConfiguration();}},
+    onGenerateAndRun:(revisionId,target)=>{
+      if(!current())return;data.flow.inline=true;data.flow.runtimeTarget=target||data.flow.runtimeTarget;data.flow.inputProgress=null;
       // Only this explicit Publish action may continue from preparation to dispatch.
       window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);
     },
@@ -592,29 +597,25 @@ function renderEngineering() {
     activeRevisionId: selectedProject?.activeRevisionId,
     onSessionExpired: () => {if (current()) expireSession();}};
   const partitioned=data.partitionPublication||hasBundlePublication(commonContext);
+  if(partitioned&&!data.partitionPublication){try{const saved=readBundlePublication(commonContext);if(saved?.autoRuntime){data.flow.inline=true;data.flow.runtimeTarget=saved.runtimeTarget||null;}}catch{}}
+
   const batchRoot=dom.querySelector('#publication-batch-root'),advancedPublication=dom.querySelector('#publication-advanced');
-  if(partitioned){advancedPublication.before(batchRoot);dom.querySelector('#publication-flow-panel').hidden=true;}
+  if(partitioned){if(data.flow.inline)dom.querySelector('#engineering-setup-root').after(batchRoot);else advancedPublication.before(batchRoot);dom.querySelector('#publication-flow-panel').hidden=true;}
   else if(batchRoot.parentNode!==advancedPublication)advancedPublication.prepend(batchRoot);
   ui?.updatePublicationBatch?.({...commonContext,business:callbacks.context?.business,revisionId:data.channelRevisionId,
     partitioned,publishRequest:data.partitionPublishRequest||0,
     visible:partitioned&&currentPath==='/engineering'||data.view==='publication'&&currentPath==='/engineering',
-    hidden:partitioned&&data.view!=='publication',
-    onAttention:()=>{if(current()){data.view='publication';renderEngineering();}},
+    hidden:partitioned&&(data.flow.inline||data.view!=='publication'),
+    runtimeTarget:data.flow.runtimeTarget,
+    onProgress:(progress,continueOriginal)=>{if(current()&&data.flow.inline){data.partitionContinue=continueOriginal;data.flow.partitionProgress=progress;renderEngineering();}},
+    onAttention:()=>{if(current()){if(!data.flow.inline)data.view='publication';renderEngineering();}},
     onReturn:()=>{data.partitionPublication=false;data.partitionPublishRequest=0;data.view='setup';renderEngineering();},
     onRuntime:()=>openProjectRuntime(projectId,{overview:true}),
     locked:Object.entries(data.pendingSources).some(([source,pending])=>source!=='publication'&&pending)||data.creatingDraft||data.discoveringDrafts,
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'publication');},
-    onCommitted:(value,{autoEnter=false}={})=>{if(current()&&value.status==='ready'&&value.runtimeReady){
+    onCommitted:(value,{autoEnter=false,runtimeTarget=null}={})=>{if(current()&&value.status==='ready'&&value.runtimeReady){
       data.sealedRevisionId=value.revisionId;retirePublishedDraft();data.partitionPublishRequest=0;
-      void (async()=>{
-        if(data.projectLoadDone)await data.projectLoadDone;
-        if(disposed||!current()||data!==state.engineering)return;
-        const refreshed=await loadProjects(false,false);
-        if(refreshed&&autoEnter&&current()&&data===state.engineering){
-          data.runtimeAfterPublication={projectId:value.projectId,revisionId:value.revisionId};
-          enterPublishedRuntime();
-        }
-      })();
+      if(autoEnter){data.flow.enterRuntimeOnComplete=true;void completePublicationRuntime(value,runtimeTarget||data.flow.runtimeTarget);}
     }}});
   ui?.updateAcquisition({
     visible:data.view==='acquisition'&&!data.browsingPublished&&currentPath==='/engineering',
@@ -727,7 +728,7 @@ async function loadProjects(append = false, discoverDrafts = true) {
   let finishLoad;
   const loadDone = new Promise(resolve => {finishLoad = resolve;});
   data.projectLoadDone = loadDone;
-  data.loadingProjects = true;
+  data.loadingProjects = true;data.projectLoadError=null;
   data.message = "正在读取授权工程…";
   renderEngineering();
   try {
@@ -741,6 +742,8 @@ async function loadProjects(append = false, discoverDrafts = true) {
     if (epoch !== state.epoch) return;
     if (response.status === 401) { expireSession(); return; }
     if (!response.ok) {
+      invalidateChangedAuthority(payload.code,{publicationRecovery:true});
+      data.projectLoadError={status:response.status,code:payload.code,message:publicError(payload,'工程目录读取失败')};
       data.loaded = response.status === 403;
       data.message = publicError(payload, "工程目录读取失败，请重试");
       return;
@@ -810,7 +813,8 @@ async function loadProjects(append = false, discoverDrafts = true) {
       if (callbacks.context?.business !== 'central' || data.view !== 'screens') data.view = 'setup';
     }
     return true;
-  } catch (_) {
+  } catch (error) {
+    data.projectLoadError={status:error instanceof TypeError?0:502,invalidEvidence:!(error instanceof TypeError),message:error.message};
     if (epoch === state.epoch) data.message = "无法连接工程目录，请重试";
   } finally {
     if (epoch === state.epoch) {
@@ -1616,6 +1620,7 @@ function rememberSimplePublication(task) {
     JSON.stringify({publicationId: task.publicationId, revisionId: task.revisionId, nodeId: task.nodeId,
       dispatchAttempted: state.engineering.flow.task?.publicationId === task.publicationId && state.engineering.flow.dispatchAttempted === true,
       autoRuntime: state.engineering.flow.task?.publicationId === task.publicationId && state.engineering.flow.enterRuntimeOnComplete === true,
+      runtimeTarget:state.engineering.flow.runtimeTarget, inline:state.engineering.flow.inline===true,
       dispatchFailure:state.engineering.flow.dispatchFailure || '', dispatchRejection:state.engineering.flow.dispatchRejection || null}));} catch (_) {}
 }
 
@@ -1641,6 +1646,8 @@ async function restoreSimplePublication() {
     if (cached?.publicationId === verified.publicationId) {
       flow.enterRuntimeOnComplete = flow.dispatchAttempted && cached.autoRuntime === true
         && cached.revisionId === verified.revisionId && cached.nodeId === verified.nodeId;
+      flow.inline=cached.inline===true;
+      if(cached.runtimeTarget&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(cached.runtimeTarget.channelId||'')&&(!cached.runtimeTarget.nodeId||cached.runtimeTarget.nodeId===verified.nodeId))flow.runtimeTarget={channelId:cached.runtimeTarget.channelId,nodeId:verified.nodeId};
       flow.dispatchFailure = typeof cached.dispatchFailure === 'string' ? cached.dispatchFailure : '';
       flow.dispatchRejection = publicationDispatchRejected(cached.dispatchRejection) ? cached.dispatchRejection : null;
     }
@@ -1659,7 +1666,7 @@ async function restoreSimplePublication() {
   }
 }
 
-async function reviewOriginalPublication() {
+async function reviewOriginalPublication({includeMappingReview=true}={}) {
   const data = state.engineering, flow = data.flow, task = flow.task;
   if (flow.phase !== 'pending' || !task || data.pendingEdits || data.creatingDraft || data.discoveringDrafts) return;
   const project = data.projects.find(item => item.projectId === task.projectId);
@@ -1677,7 +1684,7 @@ async function reviewOriginalPublication() {
       flow.task = task; flow.phase = 'preparing'; data.browsingPublished = false;
     }
     const review = await client.reviewExisting(task.publicationId, {projectStatus:project.status,
-      expectedActiveRevisionId:project.activeRevisionId ?? null, reviewForwarding:callbacks.context?.business === 'forward'});
+      expectedActiveRevisionId:project.activeRevisionId ?? null, reviewForwarding:includeMappingReview&&callbacks.context?.business === 'forward'});
     if (data !== state.engineering || generation !== flow.generation) return;
     flow.review = review; flow.task = review.task; flow.phase = 'review'; flow.message = '配置检查通过。';
     flow.nodeId = task.nodeId; flow.nodes = [task.nodeId]; renderEngineering();
@@ -1703,14 +1710,14 @@ async function reviewOriginalPublication() {
   }
 }
 
-async function prepareSimplePublication() {
+async function prepareSimplePublication({includeMappingReview=true}={}) {
   const data = state.engineering;
   const flow = data.flow;
   if (data.pendingEdits || data.creatingDraft || data.discoveringDrafts
       || legacyPublicationBusy(data)
       || ["preparing", "submitting", "publishing"].includes(flow.phase)) return;
   if (flow.publishDenied) return;
-  if (flow.phase === 'pending' && flow.task) return reviewOriginalPublication();
+  if (flow.phase === 'pending' && flow.task) return reviewOriginalPublication({includeMappingReview});
   if (!data.channelRevisionId) return;
   if (['restoring','restore_error'].includes(flow.phase)) {void restoreSimplePublication(); return;}
   if (flow.phase === "unknown") {void reconcileSimplePublication(); return;}
@@ -1725,7 +1732,7 @@ async function prepareSimplePublication() {
   flow.dispatchFailure = ''; flow.dispatchRejection = null; flow.nodeOffline = false;
   flow.message = "正在读取发布目标…";
   const client = simpleClient(message => {flow.message = message; renderEngineering();}, generation);
-  if (!client) {flow.phase = "error"; flow.message = "发布组件尚未加载，请刷新页面。"; renderEngineering(); return;}
+  if (!client) {flow.phase = "error"; flow.message = "发布组件暂时不可用，请在本页继续核验。"; renderEngineering(); return;}
   flow.client = client; renderEngineering();
   try {
     const target = await client.targets(revisionId);
@@ -1758,7 +1765,7 @@ async function prepareSimplePublication() {
     }
     const review = await client.prepare({revisionId, nodeId: flow.nodeId, channels: target.channels,
       revisionRowVersion: target.revisionRowVersion, projectStatus: project.status,
-      expectedActiveRevisionId: project.activeRevisionId ?? null, runtimeModelBase64, reviewForwarding: callbacks.context?.business === 'forward'});
+      expectedActiveRevisionId: project.activeRevisionId ?? null, runtimeModelBase64, reviewForwarding: includeMappingReview&&callbacks.context?.business === 'forward'});
     if (flow.generation !== generation) return;
     flow.review = review; flow.task = review.task; flow.phase = "review";
     data.publication = review.task;
@@ -1801,8 +1808,7 @@ async function recoverRelatedPublication() {
     rememberSimplePublication({...task, projectId: data.selectedProjectId});
     applySimpleTask(task);
     if (flow.phase === 'publishing') {
-      flow.phase = 'waiting';
-      flow.message = `原任务 ${task.publicationId} 正在处理，请查询进度；系统不会重复下发。`;
+      void pollSimplePublication();
     } else {
       flow.message = `原任务 ${task.publicationId}：${flow.message}`;
     }
@@ -1840,12 +1846,15 @@ async function publishSimpleConfiguration(requestedRevision) {
   if (['restoring','restore_error','preparing','submitting','publishing','waiting','unknown'].includes(flow.phase)
       || (flow.dispatchAttempted && flow.task && !['failed','rejected','expired'].includes(flow.task.status))) return;
   if (flow.publishClick || !revisionId || (revisionId !== data.channelRevisionId && !originalPending()) || data.pendingEdits) return;
-  flow.publishClick = true;
+  flow.publishClick = true;flow.inline=true;flow.startedAt=Date.now();data.view='setup';
   renderEngineering();
   try {
     await publishFromExplicitClick({
       current:()=>!disposed && data===state.engineering && (revisionId===data.channelRevisionId || originalPending()) && !data.pendingEdits && !flow.publishDenied,
-      prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication(),
+      // The explicit one-click path immediately dispatches the server-validated
+      // artifact. Full mapping browsing remains available on its own page and
+      // in manual review; it must not scan every point before this dispatch.
+      prepare:()=>flow.phase==='review' ? Promise.resolve() : prepareSimplePublication({includeMappingReview:false}),
       ready:()=>flow.phase==='review' && flow.review?.task.revisionId===revisionId && !flow.dispatchAttempted,
       dispatch:()=>confirmSimplePublication(),
     });
@@ -1905,21 +1914,7 @@ function applySimpleTask(task) {
     flow.phase = "completed";
     if (task.revisionId === data.channelRevisionId) {data.sealedRevisionId = task.revisionId; retirePublishedDraft();}
     data.editingMessage = flow.message;
-    const enterRuntime = !!flow.enterRuntimeOnComplete;
-    void (async()=>{
-      // An older directory request may have started before commit. Wait for it,
-      // then issue a fresh authorized read before trusting the active revision.
-      if (data.projectLoadDone) await data.projectLoadDone;
-      if (disposed || data!==state.engineering) return;
-      const refreshed = await loadProjects(false,false);
-      if (enterRuntime && refreshed && !disposed && currentPath==='/engineering' && data===state.engineering
-          && flow.phase==='completed' && flow.task?.publicationId===task.publicationId
-          && flow.enterRuntimeOnComplete
-          && data.projects.some(project=>project.projectId===task.projectId && project.activeRevisionId===task.revisionId)) {
-        data.runtimeAfterPublication={projectId:task.projectId,revisionId:task.revisionId};
-        enterPublishedRuntime();
-      }
-    })();
+    if(flow.enterRuntimeOnComplete)void completePublicationRuntime(task,{...flow.runtimeTarget,nodeId:flow.runtimeTarget?.nodeId||task.nodeId});
   } else if (task.status === "actual_unknown") flow.phase = "unknown";
   else if (["failed", "rejected", "expired"].includes(task.status)) {
     flow.enterRuntimeOnComplete = false; rememberSimplePublication(task);
@@ -1934,6 +1929,23 @@ function applySimpleTask(task) {
   }
   else flow.phase = "publishing";
   renderEngineering();
+}
+
+async function completePublicationRuntime(result,target) {
+  const data=state.engineering,flow=data.flow,epoch=state.epoch;
+  if(flow.completingRuntime)return;flow.completingRuntime=true;
+  const current=()=>!disposed&&data===state.engineering&&flow===data.flow&&epoch===state.epoch&&currentPath==='/engineering'&&flow.enterRuntimeOnComplete;
+  flow.message='发布完成，正在同步本次通道的实时目录…';renderEngineering();
+  try {
+    if(data.projectLoadDone)await data.projectLoadDone;
+    await recoverPublicationRead(async()=>{if(!await loadProjects(false,false))throw Object.assign(Error('正在同步发布目录'),data.projectLoadError||{status:503});},{current,onRetry:()=>{flow.message='发布已完成，正在自动同步实时目录…';renderEngineering();},attempts:12});
+    if(!current())return;
+    if(!data.projects.some(project=>project.projectId===result.projectId&&project.activeRevisionId===result.revisionId)){
+      flow.message='当前生效版本已被另一发布更新，请核对本次发布结果。';renderEngineering();return;
+    }
+    data.runtimeAfterPublication={projectId:result.projectId,revisionId:result.revisionId,target};enterPublishedRuntime();
+  }catch(error){if(current()){flow.message=error.message||'暂时无法同步实时目录，请在此继续核验。';renderEngineering();}}
+  finally{flow.completingRuntime=false;}
 }
 
 async function pollSimplePublication() {
@@ -1960,14 +1972,14 @@ async function pollSimplePublication() {
     flow.pollFailures = 0;
     applySimpleTask(updated);
     if (flow.phase === "publishing") {
-      if (flow.polls >= 120) {flow.phase = "waiting"; flow.message = "任务仍在处理中，点击查询进度继续核验。"; renderEngineering(); return;}
+      if (flow.polls >= 900 || flow.startedAt&&Date.now()-flow.startedAt>30*60*1000) {flow.phase = "waiting"; flow.message = "任务仍在处理中，可在此继续查询原任务。"; renderEngineering(); return;}
       schedule(1000);
     }
   } catch (error) {
     if (current() && !error.stale) {
       // Retry only the original task's GET. A lost dispatch response never
       // authorizes another dispatch, and invalid/denied responses stop here.
-      if (error.retryable === true && ++flow.pollFailures < 6 && flow.polls < 120) {
+      if (error.retryable === true && ++flow.pollFailures < 180 && flow.polls < 900 && (!flow.startedAt||Date.now()-flow.startedAt<30*60*1000)) {
         flow.phase = 'publishing';
         flow.message = '发布结果暂时无法读取，正在自动重新查询…';
         schedule([1000, 2000, 5000][Math.min(flow.pollFailures - 1, 2)]);
@@ -2003,7 +2015,7 @@ function renderSimpleEngineering() {
   const central = callbacks.context?.business === 'central';
   const locked = simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts;
   const start = dom.querySelector("#engineering-start-edit");
-  dom.querySelector('.engineering-project-bar').hidden = data.view === 'users' || central && !data.projects.length && !project;
+  dom.querySelector('.engineering-project-bar').hidden = flow.inline&&!!(flow.inputProgress||flow.partitionProgress||flow.task)||data.view === 'users' || central && !data.projects.length && !project;
   dom.querySelector('#engineering-project-stage').hidden = callbacks.context?.business === 'central' && data.view === 'screens' && data.browsingPublished;
   start.hidden = (!!data.channelRevisionId && !data.browsingPublished) || !project || (callbacks.context?.business === 'central' && data.view === 'screens');
   start.disabled = !!data.pendingEdits || locked || !["active", "pending_activation"].includes(project?.status);
@@ -2791,7 +2803,7 @@ function renderOpsViews() {
   dom.querySelector('#ops-tab-reports').hidden=!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   ui?.updateReports?.({business:callbacks.context?.business,epoch:state.epoch,visible:visible&&!reportPane?.hidden,projectId:state.opsProjectId,actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, epoch: state.epoch, visible: visible && !data?.hidden,
-    refreshVersion:state.opsRuntimeRefreshVersion||0,
+    refreshVersion:state.opsRuntimeRefreshVersion||0, publicationTarget:state.opsPublicationTarget,
     overviewRequest:state.opsRealtimeOverviewRequest||0,
     actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken, canDiagnose:activeModules.has("pointDiagnostics"),
     patrolUdpSimulation: callbacks.context?.patrolUdpSimulation,

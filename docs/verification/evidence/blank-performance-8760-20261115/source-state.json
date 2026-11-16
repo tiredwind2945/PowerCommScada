@@ -1,0 +1,12 @@
+{
+  "product": {
+    "revision": "f7a04adfa11871d93824c9557daa4df33c167e71",
+    "dirty": true,
+    "workingDiffSha256": "034c08a2a7fad4e8fada1d828e7e139d9521e5e8cf004267ff9cf473a759da49"
+  },
+  "framework": {
+    "revision": "e172533917145f378355fa9270315c947bb687aa",
+    "dirty": false,
+    "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

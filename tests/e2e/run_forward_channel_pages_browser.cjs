@@ -89,7 +89,7 @@ createRoot(document.getElementById('root')).render(<><WorkspaceNavigation items=
   await page.getByText('第 1 页 / 共 2 页 · 125 点',{exact:true}).waitFor();
   assert.equal(requests.slice(reloadMark).some(value=>value.includes('indexOnly=1')),false,'重新进入复用已核验索引');
   fingerprint='b'.repeat(64);const changedMark=requests.length;
-  await page.getByRole('button',{name:'重新同步'}).click();await page.getByText('第 1 页 / 共 2 页 · 125 点',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'刷新'}).click();await page.getByText('第 1 页 / 共 2 页 · 125 点',{exact:true}).waitFor();
   assert.ok(requests.slice(changedMark).some(value=>value.includes('indexOnly=1')),'权限指纹变化后重建索引');
   assert.equal(await page.getByRole('button',{name:'上级，待核验',exact:true}).getAttribute('aria-current'),'page');
   assert.equal(await page.getByRole('button',{name:'返回运行总览',exact:true}).count(),0);await page.getByRole('link',{name:'运行监控',exact:true}).click();await page.getByRole('heading',{name:'运行总览'}).waitFor();

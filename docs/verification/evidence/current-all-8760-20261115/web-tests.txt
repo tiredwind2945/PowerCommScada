@@ -1,0 +1,16 @@
+  ...
+# Subtest: tests/template-policy-workflow.test.mjs
+ok 209 - tests/template-policy-workflow.test.mjs
+  ---
+  duration_ms: 429.768879
+  type: 'test'
+  ...
+1..209
+# tests 209
+# suites 0
+# pass 209
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 29159.747497

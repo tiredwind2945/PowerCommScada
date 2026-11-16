@@ -1,0 +1,5 @@
+PASS task: full HTTP workflow, scope recheck, original-task recovery, channel target and no duplicate writes
+PASS changed: full HTTP workflow, scope recheck, original-task recovery, channel target and no duplicate writes
+PASS directory: full HTTP workflow, scope recheck, original-task recovery, channel target and no duplicate writes
+PASS burst: full HTTP workflow, scope recheck, original-task recovery, channel target and no duplicate writes
+PASS denied: full HTTP workflow, scope recheck, original-task recovery, channel target and no duplicate writes

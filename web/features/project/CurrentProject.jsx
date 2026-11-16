@@ -7,7 +7,15 @@ export function useCurrentProject(context) {
   const key = `${context.epoch}:${projectId}`;
   const callbacks = useRef(context); callbacks.current = context;
   const [attempt, setAttempt] = useState(0), [state, setState] = useState({});
+  // The shell adopts the project we just resolved when it had no selection.
+  // That adoption is not a project change and must not remount the workspace.
+  const adopted = !!projectId && state.key === `${context.epoch}:`
+    && !state.loading && !state.error && state.project?.projectId === projectId;
   useEffect(() => {
+    if (adopted) {
+      setState(previous => ({...previous, key}));
+      return;
+    }
     const controller = new AbortController();
     setState({key, loading:true});
     readCurrentProject({projectId, signal:controller.signal}).then(project => {
@@ -19,7 +27,7 @@ export function useCurrentProject(context) {
     });
     return () => controller.abort();
   }, [key, attempt]);
-  return {...(state.key === key ? state : {loading:true}), retry:() => setAttempt(value => value + 1)};
+  return {...(state.key === key || adopted ? state : {loading:true}), retry:() => setAttempt(value => value + 1)};
 }
 
 export function CurrentProjectState({state, context, diagnostic = false}) {

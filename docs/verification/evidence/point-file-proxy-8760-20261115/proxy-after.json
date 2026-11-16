@@ -1,0 +1,47 @@
+{
+  "owners": [
+    {
+      "name": "tmp",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "name": "tmp/proxy",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "name": "tmp/fastcgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "name": "tmp/uwsgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    },
+    {
+      "name": "tmp/scgi",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o700"
+    }
+  ],
+  "configHasExplicitUser": true,
+  "proxyActive": "active",
+  "recentErrors": [
+    "2026/11/15 21:28:35 [error] 282528#282528: *45 connect() failed (111: Connection refused) while connecting to upstream, client: 172.18.87.250, server: 172.18.87.60, request: \"GET /api/v1/web/business HTTP/1.1\", upstream: \"http://127.0.0.1:8000/api/v1/web/business\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:28:55 [crit] 282528#282528: *90 open() \"/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000005\" failed (13: Permission denied), client: 172.18.87.250, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:29:05 [crit] 282528#282528: *86 open() \"/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000006\" failed (13: Permission denied), client: 172.18.87.250, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:32:30 [crit] 282528#282528: *135 open() \"/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000007\" failed (13: Permission denied), client: 172.18.87.100, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:32:30 [crit] 282528#282528: *136 open() \"/home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000008\" failed (13: Permission denied), client: 172.18.87.100, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:37:21 [warn] 282527#282527: the \"user\" directive makes sense only if the master process runs with super-user privileges, ignored in /home/epacs/powercommscada-latest-review-20261115/lan-proxy/nginx.conf:1",
+    "2026/11/15 21:38:21 [warn] 285711#285711: *171 a client request body is buffered to a temporary file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000009, client: 172.18.87.100, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\"",
+    "2026/11/15 21:38:30 [warn] 285711#285711: *173 a client request body is buffered to a temporary file /home/epacs/powercommscada-latest-review-20261115/lan-proxy/tmp/0000000010, client: 172.18.87.100, server: 172.18.87.60, request: \"POST /api/v1/engineering/check-point-file?projectId=default-project HTTP/1.1\", host: \"172.18.87.60:8443\""
+  ],
+  "permissionErrorsAfterFix": 0
+}

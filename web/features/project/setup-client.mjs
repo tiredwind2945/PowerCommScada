@@ -1,7 +1,9 @@
+import {recoverPublicationRead} from './publication-read.mjs';
 import {stateDefaultsPageView,stateCategories} from './state-defaults-model.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {createCadWorkerClient} from '../screens/cad-worker-client.mjs';
 import {unknownWriteStatus} from './pending-write.mjs';
+const invalidSetupResponse=message=>Object.assign(new ScadaApiError(502,message),{invalidEvidence:true});
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 18446744073709551615n;
 function validIdentityReviews(reviews,issues) {
@@ -22,12 +24,15 @@ function validIdentityReviews(reviews,issues) {
     });
   });
 }
-export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, makeId = () => 'op-' + crypto.randomUUID()}) {
+export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, onRecovery = () => {}, makeId = () => 'op-' + crypto.randomUUID()}) {
   if (!id(projectId)) throw Error('工程标识无效。');
   const request = createScadaRequester(fetchImpl,{timeoutMs:240000});
-  const check = result => {if (!isCurrent()) throw new ScadaApiError(0,'工程或会话已切换。');if (result?.schemaVersion !== '1' || result.projectId !== projectId) throw new ScadaApiError(502,'工程响应无法核验。');return result;};
-  const get = async (path, query) => check(await request('/api/v1/engineering/' + path + '?' + new URLSearchParams({projectId,...query})));
-  const receipt = (r, fields, action) => {check(r);if(r.operationId!==fields.operationId || r.revisionId!==fields.revisionId || r.action!==action || !version(r.setupRowVersion) || !version(r.revisionRowVersion) || r.setupRowVersion==='0' || r.revisionRowVersion==='0')throw new ScadaApiError(502,'保存凭证无法核验。');return r;};
+  // Import checks have no persistent receipt to recover. Keep their bounded
+  // wait independent of the longer save/generation/publication timeout.
+  const pointFileRequest = createScadaRequester(fetchImpl);
+  const check = result => {if (!isCurrent()) throw new ScadaApiError(0,'工程或会话已切换。');if (result?.schemaVersion !== '1' || result.projectId !== projectId) throw invalidSetupResponse('工程响应无法核验。');return result;};
+  const get = (path, query, missing=false) => recoverPublicationRead(async()=>check(await request('/api/v1/engineering/' + path + '?' + new URLSearchParams({projectId,...query}))),{current:isCurrent,missing,onRetry:onRecovery});
+  const receipt = (r, fields, action) => {check(r);if(r.operationId!==fields.operationId || r.revisionId!==fields.revisionId || r.action!==action || !version(r.setupRowVersion) || !version(r.revisionRowVersion) || r.setupRowVersion==='0' || r.revisionRowVersion==='0')throw invalidSetupResponse('保存凭证无法核验。');return r;};
   async function write(action, fields) {
     if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
     fields={...fields,operationId:fields.operationId||makeId()};
@@ -35,12 +40,12 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
     catch(error){
       if(!isCurrent())throw error;
       if(!unknownWriteStatus(error))throw error;
-      try {return receipt(await get('operation',{operationId:fields.operationId}),fields,action);}
-      catch(lookup){const uncertain=new ScadaApiError(lookup.status,`保存结果待核验（操作 ${fields.operationId}），请重新读取工程后继续。`);uncertain.operationId=fields.operationId;throw uncertain;}
+      try {return receipt(await get('operation',{operationId:fields.operationId},true),fields,action);}
+      catch(lookup){const uncertain=new ScadaApiError(lookup.status,`暂时无法核验保存回执（操作 ${fields.operationId}）；已保留本次操作，不会重复保存。`);uncertain.operationId=fields.operationId;throw uncertain;}
     }
   }
   return {
-    read: async revisionId => {const r=await get('setup',{revisionId});if(r.revisionId!==revisionId || !version(r.revisionRowVersion)||!version(r.setupRowVersion)||!Array.isArray(r.nodeIds)||!r.nodeIds.every(id))throw new ScadaApiError(502,'工程版本或节点目录无法核验。');return r;},
+    read: async revisionId => {const r=await get('setup',{revisionId});if(r.revisionId!==revisionId || !version(r.revisionRowVersion)||!version(r.setupRowVersion)||!Array.isArray(r.nodeIds)||!r.nodeIds.every(id))throw invalidSetupResponse('工程版本或节点目录无法核验。');return r;},
     stateDefaultsPage: async (fields,signal) => {
       if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
       const query={...fields,projectId,channelId:fields.channelId||'',category:fields.category||'',text:(fields.text||'').trim(),expectedPreviewSha256:fields.expectedPreviewSha256||''};
@@ -50,7 +55,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
         ||query.category&&!stateCategories.includes(query.category)||query.text.length>128||/[\x00-\x1f]/.test(query.text)
         ||query.expectedPreviewSha256&&!/^[a-f0-9]{64}$/.test(query.expectedPreviewSha256)||query.page!==1&&!query.expectedPreviewSha256)throw new ScadaApiError(400,'预览分页参数无效，请重新预览。');
       const body=check(await request('/api/v1/engineering/state-defaults/page?'+new URLSearchParams({projectId}),{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',...query})}));
-      const result=stateDefaultsPageView(body,query);if(!result)throw new ScadaApiError(502,'预览分页、范围或版本无法核验，请重新预览。');return result;
+      const result=stateDefaultsPageView(body,query);if(!result)throw invalidSetupResponse('预览分页、范围或版本无法核验，请重新预览。');return result;
     },
     operation: operationId=>get('operation',{operationId}),
     uploadPdf: async ({fileId,sha256,bytes})=>{
@@ -64,27 +69,27 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
           // Exact replay of one idempotent offset, never a new formal save.
           result=await request('/api/v1/engineering/pdf-upload?'+new URLSearchParams({projectId}),options);
         }
-        check(result);if(result.uploadId!==uploadId||result.fileId!==fileId||result.sha256!==sha256||result.nextOffset!==offset+chunk.length||result.complete!==(offset+chunk.length===bytes.length))throw new ScadaApiError(502,'PDF 分块回执无法核验。');
+        check(result);if(result.uploadId!==uploadId||result.fileId!==fileId||result.sha256!==sha256||result.nextOffset!==offset+chunk.length||result.complete!==(offset+chunk.length===bytes.length))throw invalidSetupResponse('PDF 分块回执无法核验。');
       }return {uploadId};
     },
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
     checkPointFile: async ({channelId,file}) => {
       if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
-      const r=check(await request('/api/v1/engineering/check-point-file?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
+      const r=check(await pointFileRequest('/api/v1/engineering/check-point-file?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,channelId,file})}));
       if(r.channelId!==channelId||r.fileId!==file.fileId||r.sha256!==file.sha256||typeof r.valid!=='boolean'||r.generationEligible!==false
         ||!Number.isSafeInteger(r.issueCount)||r.issueCount<0||!Array.isArray(r.issues)||r.issues.length>20||r.issues.length>r.issueCount
         ||r.valid!==(r.issueCount===0)||(r.issueCount>0&&!r.issues.length)||!Array.isArray(r.files)||r.files.some(item=>!item||item.fileId!==file.fileId||item.channelId!==channelId)
-        ||(r.warnings!==undefined&&(!Array.isArray(r.warnings)||r.warnings.some(warning=>!warning||typeof warning.code!=='string'||typeof warning.message!=='string')))||r.issues.some(issue=>!issue||typeof issue.message!=='string'||typeof issue.code!=='string'||!Number.isInteger(issue.row)||issue.row<0))throw new ScadaApiError(502,'点表检查结果无法核验，请重新选择文件。');
+        ||(r.warnings!==undefined&&(!Array.isArray(r.warnings)||r.warnings.some(warning=>!warning||typeof warning.code!=='string'||typeof warning.message!=='string')))||r.issues.some(issue=>!issue||typeof issue.message!=='string'||typeof issue.code!=='string'||!Number.isInteger(issue.row)||issue.row<0))throw invalidSetupResponse('点表检查结果无法核验，请重新选择文件。');
       return r;
     },
     publicationCapability: async (revisionId,nodeId,expectedRevisionRowVersion) => {
       if(!id(revisionId)||!id(nodeId))throw new ScadaApiError(422,'无法确定采集节点，请先核对采集节点配置。');
       const r=check(await request('/api/v1/draft-artifacts?'+new URLSearchParams({projectId,revisionId,nodeId})));
-      if(r.revisionId!==revisionId||r.nodeId!==nodeId||!version(r.revisionRowVersion)||r.revisionRowVersion!==expectedRevisionRowVersion||typeof r.bundlePreparationEnabled!=='boolean')throw new ScadaApiError(502,'发布条件未能核验或草稿已变化，请重新读取后重试。');
+      if(r.revisionId!==revisionId||r.nodeId!==nodeId||!version(r.revisionRowVersion)||r.revisionRowVersion!==expectedRevisionRowVersion||typeof r.bundlePreparationEnabled!=='boolean')throw invalidSetupResponse('发布条件未能核验或草稿已变化，请重新读取后重试。');
       return r.bundlePreparationEnabled;
     },
     plan: async fields => {const r=check(await request('/api/v1/engineering/plan?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}));
-      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw new ScadaApiError(502,'检查结果无法核验。');return r;},
+      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw invalidSetupResponse('检查结果无法核验。');return r;},
   };
 }
 export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:8*1024*1024};}

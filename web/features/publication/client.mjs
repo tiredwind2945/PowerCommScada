@@ -1,3 +1,4 @@
+import {recoverPublicationRead} from '../project/publication-read.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validPublicationBatchIntent} from './pending.mjs';
 const identifier=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/;
@@ -11,7 +12,8 @@ export function validateBatch(value,projectId,batchId){
   let previous='';const tasks=new Set();return value.nodes.every(node=>{const good=validBatchId(node.nodeId)&&node.nodeId>previous&&validBatchId(node.publicationId)&&!tasks.has(node.publicationId)&&version(node.artifactRowVersion)&&version(node.taskRowVersion)&&version(node.rowVersion)&&sha.test(node.modelSha256)&&/^(0|[1-9][0-9]*)$/.test(node.inputCount)&&(value.schemaVersion===1?node.artifactFormat===undefined:["legacy","bundle_v1"].includes(node.artifactFormat))&&validArtifactInputs(node)&&['pending_authorization','preparing','prepared','activating','node_applied_pending_commit','completed','rejected','failed','actual_unknown','expired'].includes(node.taskStatus);previous=node.nodeId;tasks.add(node.publicationId);return good;});
 }
 export function createPublicationBatchClient(context,fetcher=globalThis.fetch){
-  const request=createScadaRequester(fetcher,{publicationRecovery:true,timeoutMs:120000}),base='/api/v1/publication-batches';
+  const rawRequest=createScadaRequester(fetcher,{publicationRecovery:true,timeoutMs:120000}),base='/api/v1/publication-batches';
+  const request=(url,options={})=>options.method==='POST'?rawRequest(url,options):recoverPublicationRead(()=>rawRequest(url,options),{current:()=>!options.signal?.aborted});
   const query=fields=>new URLSearchParams({projectId:context.projectId,...fields});
   const post=(path,body,signal)=>request(base+path,{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body:JSON.stringify({schemaVersion:1,projectId:context.projectId,...body})});
   function receipt(body,id){if(!validateBatch(body,context.projectId,id))throw new ScadaApiError(502,'批次返回身份、版本或逐节点状态不匹配；请查原批次。');return body;}

@@ -56,9 +56,9 @@ const assertOneDispatch=app=>{
     assert.notEqual(blocked.app.evaluate('currentPath'),'/ops');
     assertOneDispatch(blocked.app);
   }
-  const bounded=await publication({faults:Array.from({length:6},()=>({status:503}))});
-  for(let count=1;count<6;count++) await bounded.app.poll();
-  assert.equal(bounded.reads.length,6,'consecutive read failures have a bounded retry budget');
+  const bounded=await publication({faults:Array.from({length:180},()=>({status:503}))});
+  for(let count=1;count<180;count++) await bounded.app.poll();
+  assert.equal(bounded.reads.length,180,'consecutive read failures have a bounded retry budget');
   assert.deepEqual(delays(bounded.app),[]);
   assert.equal(bounded.app.evaluate('state.engineering.flow.phase'),'waiting');
   await bounded.app.click('#publication-flow-prepare');
@@ -66,8 +66,8 @@ const assertOneDispatch=app=>{
   assertOneDispatch(bounded.app);
 
   const total=await publication({repeatFault:count=>count%2?{status:503}:null,statuses:['activating']});
-  for(let count=1;count<120;count++) await total.app.poll();
-  assert.equal(total.reads.length,120,'the total read budget includes failed requests');
+  for(let count=1;count<900;count++) await total.app.poll();
+  assert.equal(total.reads.length,900,'the total read budget includes failed requests');
   assert.deepEqual(delays(total.app),[]);
   assertOneDispatch(total.app);
 

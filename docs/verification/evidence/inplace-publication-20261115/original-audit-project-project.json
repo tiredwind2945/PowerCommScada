@@ -1,0 +1,609 @@
+{
+  "status": 200,
+  "seconds": 0.033,
+  "payload": {
+    "audit": [
+      {
+        "action": "project.publication.applied",
+        "actorId": "builtin-admin",
+        "auditId": "91",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "fromState": "node_applied_pending_commit",
+          "nodeId": "node-1",
+          "rowVersion": "6",
+          "taskState": "completed"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:35.762Z",
+        "outcome": "success",
+        "payloadSha256": "00d275f55215fe35b1f3f8c996b1a8651678a73dd5a194be9a8ded2a1a791e21",
+        "projectId": "default-project",
+        "stableId": "ecc2680a-6bff-4925-8a57-a1252bc3ef47",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "88",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "fromState": "activating",
+          "nodeId": "node-1",
+          "rowVersion": "5",
+          "taskState": "node_applied_pending_commit"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:29.317Z",
+        "outcome": "success",
+        "payloadSha256": "84f82855ebcfdfc52dffc87defea822925233ec22b5768a8239af58f3c8f4b9a",
+        "projectId": "default-project",
+        "stableId": "8432d043-ca8d-4b40-bca3-4267aee5e4fa",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "85",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "fromState": "prepared",
+          "nodeId": "node-1",
+          "rowVersion": "4",
+          "taskState": "activating"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:25.967Z",
+        "outcome": "success",
+        "payloadSha256": "4ca8b59bb9f7b63c04dadf6402774385f4f72498dd371049e972fd01166facfc",
+        "projectId": "default-project",
+        "stableId": "4f86909c-02a6-4bd0-a59b-4df7b144142a",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "84",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "fromState": "preparing",
+          "nodeId": "node-1",
+          "rowVersion": "3",
+          "taskState": "prepared"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:20.252Z",
+        "outcome": "success",
+        "payloadSha256": "cf7c60f609e603808cd19cfd5986134f61a66025100afa05c95ac71ba3a04497",
+        "projectId": "default-project",
+        "stableId": "25e3413a-b446-4ad2-bbb0-fbec6c661891",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "83",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "fromState": "pending_authorization",
+          "nodeId": "node-1",
+          "rowVersion": "2",
+          "taskState": "preparing"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:15.108Z",
+        "outcome": "success",
+        "payloadSha256": "c1b0847efcd556a64dc935bd9da90f2d7ae9101c7ba619cfe14bb900848e6e23",
+        "projectId": "default-project",
+        "stableId": "abd7e9eb-c290-411f-8d02-b6ef182a376a",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.create",
+        "actorId": "builtin-admin",
+        "auditId": "81",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "PUBLICATION_TASK_CREATED",
+          "requestId": "5ec1555e-0d26-4385-8075-093f8ab355f8",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "peer:127.0.0.1",
+          "taskId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74"
+        },
+        "details": {
+          "nodeId": "node-1",
+          "rowVersion": "1",
+          "taskState": "pending_authorization"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:14.166Z",
+        "outcome": "success",
+        "payloadSha256": "61287ae064ba257c69fe5aa359f6a15878cf1ba62b730ed601bc690a5e4c06b3",
+        "projectId": "default-project",
+        "stableId": "70936376-df56-4ef8-b53c-46428f428aa3",
+        "subjectId": "publish-d35a5be0-996b-4793-ba3f-7c2ecc113f74",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.engineering.generate",
+        "actorId": "builtin-admin",
+        "auditId": "76",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "",
+          "requestId": "0512b47d-41a0-48e8-9bef-cfe885d486cf",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+          "taskId": "op-90eb4abe-759e-4ac7-a393-35991962d8d1"
+        },
+        "details": {
+          "changesDigest": "69528040f7c921c853dd7a7f7b1fe3c57ff5a3bb8fecbf4e654041a674beaa3d",
+          "operationId": "op-90eb4abe-759e-4ac7-a393-35991962d8d1",
+          "revisionId": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "rowVersion": "3"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:54:00.801Z",
+        "outcome": "success",
+        "payloadSha256": "b89fa5862b0adba6dfda6cff0a3718512ff079b70aaf8a0c21f672d43d8e154e",
+        "projectId": "default-project",
+        "stableId": "2b31e101-34af-4512-a713-3490cf39694a",
+        "subjectId": "default-project",
+        "subjectType": "project"
+      },
+      {
+        "action": "project.engineering.save",
+        "actorId": "builtin-admin",
+        "auditId": "70",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "reasonCode": "",
+          "requestId": "0a7b5518-ecb7-4eba-81a1-eb79ef00c8e2",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+          "taskId": "op-ae7925df-0e7a-4daa-83dc-aa62a4ef4cdc"
+        },
+        "details": {
+          "changesDigest": "04c529a85a403e6d534ac066b6fa374d2c4156afecb8faa256c4850a7a8ffded",
+          "operationId": "op-ae7925df-0e7a-4daa-83dc-aa62a4ef4cdc",
+          "revisionId": "draft-df167f3e-46c2-4248-927e-cd4da5478359",
+          "rowVersion": "2"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:52:55.656Z",
+        "outcome": "success",
+        "payloadSha256": "3808c9a4dd7772f9ba9d961962a30e0c61751501013aad603061d4e0bfb22234",
+        "projectId": "default-project",
+        "stableId": "9e3900f6-e3ca-4464-97f8-e11049140241",
+        "subjectId": "default-project",
+        "subjectType": "project"
+      },
+      {
+        "action": "project.publication.applied",
+        "actorId": "builtin-admin",
+        "auditId": "48",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "fromState": "node_applied_pending_commit",
+          "nodeId": "node-1",
+          "rowVersion": "6",
+          "taskState": "completed"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:52:05.147Z",
+        "outcome": "success",
+        "payloadSha256": "a8ea79e35087973358c1dbbb9fdc3d456a7fe2738772da74bdc6c1d4b35758b6",
+        "projectId": "default-project",
+        "stableId": "6f636830-b77b-4224-9876-4811ff40df73",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "46",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "fromState": "activating",
+          "nodeId": "node-1",
+          "rowVersion": "5",
+          "taskState": "node_applied_pending_commit"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:52:01.747Z",
+        "outcome": "success",
+        "payloadSha256": "13c1c661271d62e01573fe3f790c6caeee06e12aa170243514485e65304edba7",
+        "projectId": "default-project",
+        "stableId": "4a9c8637-9054-414f-9548-a7f1b07acc28",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "45",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "fromState": "prepared",
+          "nodeId": "node-1",
+          "rowVersion": "4",
+          "taskState": "activating"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:52:00.040Z",
+        "outcome": "success",
+        "payloadSha256": "b17a2440b29c730d0a22f3303cdbf2d836a310dfab557de4432b650c241e3a2a",
+        "projectId": "default-project",
+        "stableId": "147a622c-a581-4119-ac65-8e724210d496",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "44",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "fromState": "preparing",
+          "nodeId": "node-1",
+          "rowVersion": "3",
+          "taskState": "prepared"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:51:57.822Z",
+        "outcome": "success",
+        "payloadSha256": "617e0c54661e0003c2ba0ae22df720b648683ca847ee8510c7306bd872234622",
+        "projectId": "default-project",
+        "stableId": "ec415964-9a78-4877-be61-a9c5b23b79b7",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.transition",
+        "actorId": "builtin-admin",
+        "auditId": "43",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "0",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "SYSTEM_TASK_TRANSITION",
+          "requestId": "",
+          "sessionId": "",
+          "sourceId": "publication.repository",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "fromState": "pending_authorization",
+          "nodeId": "node-1",
+          "rowVersion": "2",
+          "taskState": "preparing"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:51:55.313Z",
+        "outcome": "success",
+        "payloadSha256": "c95055658166bbc913f84dd021a39f78c7692174aa7d94182dc7ee1d8968c4ad",
+        "projectId": "default-project",
+        "stableId": "c480095f-5670-484c-b9c0-02288ccb43a9",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.publication.create",
+        "actorId": "builtin-admin",
+        "auditId": "41",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "PUBLICATION_TASK_CREATED",
+          "requestId": "a2d2b953-35fa-4dc8-926d-6d378998147d",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "peer:127.0.0.1",
+          "taskId": "publish-e3c92267-416c-4876-a311-576b6bef98b4"
+        },
+        "details": {
+          "nodeId": "node-1",
+          "rowVersion": "1",
+          "taskState": "pending_authorization"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:51:54.802Z",
+        "outcome": "success",
+        "payloadSha256": "eb4a7c6c4927126612056b3d6843a5add4cc5e6e8223bdfb1b11554973698b52",
+        "projectId": "default-project",
+        "stableId": "dcecb9db-9c32-4761-a624-1208bd8f4bf1",
+        "subjectId": "publish-e3c92267-416c-4876-a311-576b6bef98b4",
+        "subjectType": "publication_task"
+      },
+      {
+        "action": "project.engineering.generate",
+        "actorId": "builtin-admin",
+        "auditId": "32",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "",
+          "requestId": "9c9b39e4-cd95-4a69-a553-3f02532e3791",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+          "taskId": "op-0d1f3f06-e371-450b-9632-82748dc4faa3"
+        },
+        "details": {
+          "changesDigest": "3bced6ce0cbdd891b006128ab6f3c0dbd0d3ecca950c7051877960506f19fd3a",
+          "operationId": "op-0d1f3f06-e371-450b-9632-82748dc4faa3",
+          "revisionId": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "rowVersion": "3"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:50:52.294Z",
+        "outcome": "success",
+        "payloadSha256": "6626662bd483fe724f24b6711a00bb09e4a0b0afff2b893cb160044a129fea49",
+        "projectId": "default-project",
+        "stableId": "69a84e0a-0254-41a8-9676-0173be6bc0c0",
+        "subjectId": "default-project",
+        "subjectType": "project"
+      },
+      {
+        "action": "project.engineering.save",
+        "actorId": "builtin-admin",
+        "auditId": "29",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "",
+          "requestId": "022a4db2-73ac-4a0b-918e-5ca3b6726328",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+          "taskId": "op-78c2881d-971f-41ac-b698-714abe940589"
+        },
+        "details": {
+          "changesDigest": "864baba534ab2ddb69e266a342505e824421748e83d00409ed491fd5c55e49c1",
+          "operationId": "op-78c2881d-971f-41ac-b698-714abe940589",
+          "revisionId": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "rowVersion": "2"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:50:25.707Z",
+        "outcome": "success",
+        "payloadSha256": "9051c5ce557647cbd1788ce2214119a3165d9bf2d64686794ca70b455190c9a5",
+        "projectId": "default-project",
+        "stableId": "65b83469-d982-4415-889c-db36ce47fd1a",
+        "subjectId": "default-project",
+        "subjectType": "project"
+      },
+      {
+        "action": "project.engineering.initialize",
+        "actorId": "builtin-admin",
+        "auditId": "28",
+        "categories": [
+          "operation"
+        ],
+        "context": {
+          "authzVersion": "2",
+          "commandId": "",
+          "configRevision": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "reasonCode": "",
+          "requestId": "909e8915-8bdf-4748-aae0-c0a443763051",
+          "sessionId": "22569dc6-5e31-4983-b938-de3c0595520a",
+          "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+          "taskId": "op-97666501-eacb-4767-aefb-9231ca9d9859"
+        },
+        "details": {
+          "changesDigest": "c19679d9ab4fda9c9f656e4e22ad2b70228924af672dcab92fafd622094e03fb",
+          "operationId": "op-97666501-eacb-4767-aefb-9231ca9d9859",
+          "revisionId": "draft-f252c955-ddea-423a-a2e9-a6dbd516a209",
+          "rowVersion": "1"
+        },
+        "level": "info",
+        "moduleId": "project",
+        "occurredAt": "2026-11-15T10:50:25.480Z",
+        "outcome": "success",
+        "payloadSha256": "952a2a999eef8a0428c02e6e39a10ef3c471d94d14e7ebeb834d7183b96dfa8e",
+        "projectId": "default-project",
+        "stableId": "6cc71995-b97c-4584-a13a-b32d9ca61249",
+        "subjectId": "default-project",
+        "subjectType": "project"
+      }
+    ],
+    "auditArchiveReadEnabled": false,
+    "availableActions": [
+      "listUsers",
+      "listRoles",
+      "listBindings",
+      "listSystems",
+      "listAudit",
+      "listPermissions",
+      "listSessions",
+      "viewAccess",
+      "lookupMemberCandidate",
+      "createUser",
+      "updateUser",
+      "createRole",
+      "updateRole",
+      "createBinding",
+      "updateBinding",
+      "createSystem",
+      "updateSystem",
+      "resetPassword",
+      "revokeSession",
+      "addProjectMember",
+      "removeProjectMember",
+      "exportAudit",
+      "listInstanceAudit",
+      "exportInstanceAudit"
+    ],
+    "bindings": [],
+    "effectiveAccess": [],
+    "minimumPasswordCharacters": 15,
+    "nextAfter": "",
+    "permissionDescriptors": [],
+    "permissions": [],
+    "projectId": "default-project",
+    "roleTemplates": [],
+    "roles": [],
+    "schemaVersion": 1,
+    "sessions": [],
+    "systems": [],
+    "targetUserId": "",
+    "throughAuditId": "136",
+    "users": []
+  }
+}

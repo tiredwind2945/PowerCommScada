@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <optional>
 
 namespace powercommscada::project {
 
@@ -69,6 +70,20 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
 bool validateEngineeringSetupRecord(const EngineeringSetupRecord &, QString *error = nullptr);
 bool validateEngineeringOperationRecord(const EngineeringOperationRecord &, QString *error = nullptr);
 QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &);
+// Pure projection of fully validated exact input bytes. Current authorization,
+// active revision and row versions must still be checked by each caller.
+struct EngineeringSetupReadProjection {
+    QJsonObject summary;
+    bool generationInputCurrent=false;
+    quint64 generatedRevisionRowVersion=0;
+};
+struct EngineeringSetupReadCacheMetrics {
+    quint64 entries=0, chargedBytes=0, hits=0, misses=0, evictions=0;
+};
+inline constexpr quint64 MaximumEngineeringSetupReadCacheEntries=32;
+inline constexpr quint64 MaximumEngineeringSetupReadCacheBytes=8*1024*1024;
+std::optional<EngineeringSetupReadProjection> engineeringSetupReadProjection(const EngineeringSetupRecord &);
+EngineeringSetupReadCacheMetrics engineeringSetupReadCacheMetrics();
 QJsonObject engineeringEditableSetup(const QJsonObject &);
 QByteArray engineeringDigest(const QJsonObject &);
 // Structural fingerprint used by engineering package reference rewriting.
@@ -76,7 +91,9 @@ QByteArray engineeringStructureDigest(const QJsonObject &);
 // Shared recognition for imported points and existing-point previews in all businesses.
 std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &name, LogicalPointType, const QJsonObject &setup);
 QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &, const QJsonObject &setup);
-EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {});
+enum class EngineeringPlanDetail { Full, Generation };
+EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {},
+                                     EngineeringPlanDetail detail = EngineeringPlanDetail::Full);
 int engineeringSourceLimit(QStringView scheme);
 int engineeringPointFileLimit(QStringView scheme);
 

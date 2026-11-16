@@ -1,0 +1,49 @@
+{
+  "productHead": "f7a04adfa11871d93824c9557daa4df33c167e71",
+  "frameworkHead": "e172533917145f378355fa9270315c947bb687aa",
+  "overlaidFiles": [
+    "AGENTS.md",
+    "docs/interfaces/工程初始化与自动组态接口.md",
+    "server/app/src/composition/Application.cpp",
+    "server/app/src/http/EngineeringHttpApi.cpp",
+    "server/persistence/adapters/mysql/src/repositories/MySqlEngineeringSetupRepository.cpp",
+    "server/project/include/powercommscada/project/EngineeringSetup.h",
+    "server/project/src/engineering/EngineeringPlanner.cpp",
+    "server/project/src/engineering/EngineeringSetup.cpp",
+    "tests/e2e/fixtures/one-click-publication.jsx",
+    "tests/e2e/run_central_publication_runtime_browser.cjs",
+    "tests/integration/test_mysql_engineering.cpp",
+    "tests/unit/CMakeLists.txt",
+    "tests/unit/test_engineering_http_api.cpp",
+    "web/hosts/scada/controller.js",
+    "tests/unit/test_engineering_growth.cpp",
+    "tests/unit/test_engineering_setup_read.cpp",
+    "docs/verification/已发布配置读取性能优化-2026-11-15.html",
+    "docs/verification/三万点增量配置检查与发布性能优化-2026-11-15.html"
+  ],
+  "excludedConcurrentWork": [
+    "server/forward/runtime/forwardruntimehost.cpp",
+    "tests/simulators",
+    "uncommitted Framework IEC104 work"
+  ],
+  "overlaidSha256": {
+    "AGENTS.md": "46e555f2d3d4e9779968d71390702bcda340dbeae2cce86bdf63399547e2dc6a",
+    "docs/interfaces/工程初始化与自动组态接口.md": "4b656561c9dafb4524d6d92e265d1ef9b8ead801d72a97d4bc357195b7022452",
+    "server/app/src/composition/Application.cpp": "2bf967347c778cae24eff8e7493dd0743a6124ce9455e054fcc537b960c8ac4c",
+    "server/app/src/http/EngineeringHttpApi.cpp": "3d27071ea989731e74ff2165a7cda5e683ac8190bf81366dcfce54e17576e24e",
+    "server/persistence/adapters/mysql/src/repositories/MySqlEngineeringSetupRepository.cpp": "6f75ddc7eed85799ca43b785bef91214963eba3b995ec75deb288b12c1498ca3",
+    "server/project/include/powercommscada/project/EngineeringSetup.h": "56aec49bae0d024f98f9d4dd47c316566021b1065613a52ea7db56857e4d8ba6",
+    "server/project/src/engineering/EngineeringPlanner.cpp": "ae0df4204e4f021ada0ce6db01a6095fe1820959e748bde25a24a5e362895a4c",
+    "server/project/src/engineering/EngineeringSetup.cpp": "9438208ea1b83cc443569521982f7225f83b355cc0e462373de9bdfce103746b",
+    "tests/e2e/fixtures/one-click-publication.jsx": "6456c8aa9aca40e35d2b796d698538cce92333cda4566cfa895eaccf5386bc31",
+    "tests/e2e/run_central_publication_runtime_browser.cjs": "40085fd06ac24105ca58c6d045d10f3313319678a9263297bca993e73f74f552",
+    "tests/integration/test_mysql_engineering.cpp": "e6f4d10fff033a9a166f025a053d9dd474eb732438159ffe6302de06ab773819",
+    "tests/unit/CMakeLists.txt": "a5c6bcdf1fd35deae2d92ab05399cbe0b77103ebf4c98be39be96b9ad3b6d650",
+    "tests/unit/test_engineering_http_api.cpp": "657a9ce97952299fa1860bdf7965e3b4a6460f5a2ce2717fac14ac1ba9f9ec64",
+    "web/hosts/scada/controller.js": "36f06a9436969f65f1162d6fa359bcae237e27ee555f042fd99050a42f2aa03e",
+    "tests/unit/test_engineering_growth.cpp": "bc6fd3cf4b2af8a0d9cf29f304a34cb5933d55df102488bf4017b304a92eea48",
+    "tests/unit/test_engineering_setup_read.cpp": "ee9cd30d9cb705b5288ed4dd97c8b34929173f46f15df27e0bbf696ae17215e5",
+    "docs/verification/已发布配置读取性能优化-2026-11-15.html": "1cb8bb86034d16bf87ab952f8f5a00f9f9818161577d7e550d5586f7f97a283d",
+    "docs/verification/三万点增量配置检查与发布性能优化-2026-11-15.html": "61f9d6339cdc4ed1e9d4bb6261ec165443b9bbd415b63668849343ce6e28eceb"
+  }
+}

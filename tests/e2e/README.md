@@ -1,4 +1,8 @@
+实时通道树冷启动回归可单独运行 `node tests/e2e/run_realtime_channel_startup_browser.cjs`。它通过隔离只读 HTTP 夹具装配正式 AppShell 和实时工作区，验证首次进入及整页刷新时不重复核验当前工程或重读通道、慢点表不阻塞通道显示，以及工程切换、403 撤权和迟到响应隔离；不连接真实服务。
+
 # 单节点首次激活与二次发布验收
+
+实时数据切换窗口回归可单独运行 `node tests/e2e/run_realtime_visibility_browser.cjs`。它在回环临时服务上装配正式 AppShell、RealtimeDataWorkspace 和 DataBrowser，通过隔离 HTTP/点流夹具、浏览器 visibility/focus 事件与虚拟时钟验证三业务的筛选、页码、滚动、详情和连接保留，前后台无周期目录重读、“刷新”按钮、实时点值变化、断线恢复、页面退出与撤权清除。只读夹具不接业务服务；该验证不代替真实服务、操作系统休眠、浏览器丢弃标签页或长稳验收。
 
 2026-10-23：当前只需一个 `linux` 统一构建目录 `.build/linux`，测试从同一产物启动两个独立服务；旧两 profile 的历史结果与计数不回写。场景部署专项见[统一构建验证记录](../../docs/verification/统一构建与场景部署验证记录-2026-10-23.md)。
 

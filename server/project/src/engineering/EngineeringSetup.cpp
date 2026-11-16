@@ -1,6 +1,8 @@
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSet>
 
 namespace powercommscada::project {
@@ -203,8 +205,8 @@ bool validateEngineeringOperationRecord(const EngineeringOperationRecord &r,QStr
         ||!r.createdAtUtc.isValid())return fail(QStringLiteral("工程操作凭证无效"),error);
     return true;
 }
-QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &r) {
-    QJsonObject data;if(!decodeEngineeringSetup(r.setupJson,&data))return {};
+namespace {
+QJsonObject setupSummary(QJsonObject data) {
     auto sources=data.value("sources").toArray(),drawings=data.value("drawings").toArray();
     auto summarize=[](QJsonObject f){f.insert("size",QByteArray::fromBase64(f.value("contentBase64").toString().toLatin1()).size());f.remove("contentBase64");return f;};
     for(int index=0;index<sources.size();++index){auto source=sources[index].toObject();auto files=source.value("files").toArray();
@@ -214,5 +216,64 @@ QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &r) {
     data.insert("sources",sources);data.insert("drawings",drawings);
     data.insert("generatedTemplateVersion",generated.isEmpty()?QJsonValue(QJsonValue::Null):generated.value("templateVersion"));
     return data;
+}
+struct SetupReadCache {
+    struct Entry {EngineeringSetupReadProjection projection;quint64 charge=0;};
+    QMutex mutex;
+    QHash<QByteArray,Entry> entries;
+    QList<QByteArray> order;
+    EngineeringSetupReadCacheMetrics metrics;
+    std::optional<EngineeringSetupReadProjection> find(const QByteArray &key) {
+        QMutexLocker lock(&mutex);const auto found=entries.constFind(key);
+        if(found==entries.cend()){++metrics.misses;return std::nullopt;}
+        order.removeAll(key);order.append(key);++metrics.hits;return found->projection;
+    }
+    void insert(const QByteArray &key,const EngineeringSetupReadProjection &projection,qsizetype serializedBytes) {
+        // Only the compact summary is retained, never source bytes or generated
+        // point/origin baselines. Charge generously for Qt object/string overhead.
+        const auto charge=quint64(serializedBytes)*4+4096;
+        if(charge>MaximumEngineeringSetupReadCacheBytes)return;
+        QMutexLocker lock(&mutex);if(entries.contains(key))return;
+        while(!order.isEmpty()&&(entries.size()>=qsizetype(MaximumEngineeringSetupReadCacheEntries)
+              ||metrics.chargedBytes+charge>MaximumEngineeringSetupReadCacheBytes)){
+            const auto oldest=order.takeFirst();metrics.chargedBytes-=entries.value(oldest).charge;
+            entries.remove(oldest);++metrics.evictions;
+        }
+        entries.insert(key,{projection,charge});order.append(key);
+        metrics.chargedBytes+=charge;metrics.entries=entries.size();
+    }
+};
+SetupReadCache &setupReadCache(){static SetupReadCache cache;return cache;}
+}
+QJsonObject engineeringSetupSummary(const EngineeringSetupRecord &r) {
+    QJsonObject data;if(!decodeEngineeringSetup(r.setupJson,&data))return {};
+    return setupSummary(std::move(data));
+}
+std::optional<EngineeringSetupReadProjection> engineeringSetupReadProjection(const EngineeringSetupRecord &r) {
+    if(!equipment::isEquipmentIdentifier(r.projectId)||!equipment::isEquipmentIdentifier(r.revisionId)
+        ||!r.rowVersion||r.setupJson.isEmpty()||r.setupJson.size()>MaximumEngineeringSetupBytes)return std::nullopt;
+    // Identity/version alone cannot detect an in-place content change, including
+    // changes observed through another repository connection.
+    auto key=QCryptographicHash::hash(r.setupJson,QCryptographicHash::Sha256);
+    key.append(QByteArray::number(r.setupJson.size()));
+    if(auto cached=setupReadCache().find(key)){
+        if(cached->summary.value("projectId").toString()!=r.projectId)return std::nullopt;
+        return cached;
+    }
+    QJsonObject data;if(!decodeEngineeringSetup(r.setupJson,&data)||data.value("projectId").toString()!=r.projectId)return std::nullopt;
+    const auto generated=data.value("generated").toObject();
+    EngineeringSetupReadProjection result;
+    if(!generated.isEmpty()){
+        result.generationInputCurrent=generated.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(data));
+        result.generatedRevisionRowVersion=generated.value("revisionRowVersion").toString().toULongLong();
+    }
+    const auto bytes=QJsonDocument(setupSummary(std::move(data))).toJson(QJsonDocument::Compact);
+    // Reparse the small result so no shared Qt container can keep the original
+    // large JSON document, deleted base64 storage or generated baseline alive.
+    result.summary=QJsonDocument::fromJson(bytes).object();
+    setupReadCache().insert(key,result,bytes.size());return result;
+}
+EngineeringSetupReadCacheMetrics engineeringSetupReadCacheMetrics() {
+    auto &cache=setupReadCache();QMutexLocker lock(&cache.mutex);return cache.metrics;
 }
 } // namespace powercommscada::project

@@ -1,0 +1,1 @@
+PASS: createSetupClient.checkPointFile validates each actual HTTPS response for IEC104_简版点表_PLANT_C_随机替换.xlsx and IEC104_简版点表_PLANT_C.xlsx. Both valid=true, issueCount=0, files=2.

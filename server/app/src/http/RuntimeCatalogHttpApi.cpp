@@ -320,15 +320,20 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                         previous=point.pointId;pageIds.insert(point.pointId);
                         if (++scanned>100000 || taskDeadline.hasExpired())
                             return R::failure({persistence::DbErrorCode::CapacityExceeded,"目录扫描预算用尽","RUNTIME_CATALOG_BUDGET_EXCEEDED",true});
+                        // Once a channel has a witness, later points belonging
+                        // only to that channel cannot change the directory.
+                        // Avoid repeating potentially expensive scope lookups.
+                        if (kind==1) {
+                            auto fresh=point.channelKeys; fresh.subtract(witnessedChannels);
+                            if (fresh.isEmpty()) continue;
+                        }
                         if (!allowed(m_scopeAccess,auth,projectId,point.pointId,action,point.calculationDependencies)) continue;
                         if (kind==2 && ((!query.exactPointId.isEmpty() && point.pointId!=query.exactPointId)
                             || !matches(point.name,point.pointId,query.q)
                             || (!query.filterChannel.isEmpty() && !point.channelKeys.contains(query.filterChannel))
                             || (!query.pointKind.isEmpty() && query.pointKind!=(point.valueKind==u"single_point" || point.valueKind==u"double_point" ? u"signal" : point.valueKind==u"analog" ? u"measurement" : u"other")))) continue;
                         if (kind==1) {
-                            auto fresh=point.channelKeys; fresh.subtract(witnessedChannels);
-                            if (fresh.isEmpty()) continue;
-                            witnessedChannels.unite(fresh);
+                            witnessedChannels.unite(point.channelKeys);
                         }
                         assembled.points.append(point);
                         if (kind==0 || (kind==2 && assembled.points.size()>query.limit)) break;

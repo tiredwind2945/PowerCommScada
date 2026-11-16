@@ -1,0 +1,95 @@
+ 1098 |                                  tracked.generation, RequestStage::ProtocolSubmitted};
+      |                                                                                     ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1098:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1098:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1098:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1098:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In member function ‘void PowerComm::App::ChannelManager::finish(ChannelRuntime&, const TrackedRequest&, PowerComm::App::RequestDisposition, PowerComm::App::EffectCertainty, PowerComm::App::CompletionEvidence, const PowerComm::App::AppError&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1160:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+ 1160 |                              tracked.generation, terminalStage};
+      |                                                               ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1160:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1160:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1160:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1160:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1163:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::bindingId’ [-Wmissing-field-initializers]
+ 1163 |                            evidence, error};
+      |                                           ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1163:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1163:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1163:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1163:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::control’ [-Wmissing-field-initializers]
+[19/87] Building CXX object tests/simulators/CMakeFiles/powercomm_simulator_support.dir/simulatorconfig.cpp.o
+[20/87] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/runtime/projectruntime.cpp.o
+/home/epacs/Code/powercommframework/app/src/runtime/projectruntime.cpp: In member function ‘std::optional<PowerComm::App::PublishRequest> PowerComm::App::ProjectRuntime::synchronizationRequest(const PowerComm::App::PointBinding&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/projectruntime.cpp:1141:68: warning: missing initializer for member ‘PowerComm::App::PublishRequest::mappingId’ [-Wmissing-field-initializers]
+ 1141 |                 value->quality, value->sourceTimestamp, {}, rule.id};
+      |                                                                    ^
+[21/87] Linking CXX static library framework/app/libpowercomm_app.a
+[22/87] Automatic MOC for target powercommforwarder_runtime
+[23/87] Building CXX object tests/simulators/CMakeFiles/powercomm_simulator_support.dir/simulatorruntime.cpp.o
+[24/87] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/powercommforwarder_runtime_autogen/mocs_compilation.cpp.o
+[25/87] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/ev8000pointendpoint.cpp.o
+[26/87] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/forwardreplay.cpp.o
+[27/87] Automatic MOC for target powercommscada_integration_forward
+[28/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/forwardruntimehost.cpp.o
+[29/86] Linking CXX static library server/forward/libpowercommforwarder_runtime.a
+[30/86] Automatic MOC for target powercommforwarder_scada
+[31/86] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/RuntimeModelValidator.cpp.o
+[32/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/powercommforwarder_scada_autogen/mocs_compilation.cpp.o
+[33/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/partitionedpointsender.cpp.o
+[34/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/partitionedpointjournal.cpp.o
+[35/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/protocolcontrolexecutor.cpp.o
+[36/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/soeeventcollector.cpp.o
+[37/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointobservationprojector.cpp.o
+[38/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/soeeventbatchencoder.cpp.o
+[39/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointsnapshotencoder.cpp.o
+[40/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointstreamjournal.cpp.o
+[41/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedpointsource.cpp.o
+[42/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedconfigservice.cpp.o
+[43/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedprotocolcontrol.cpp.o
+[44/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/protocoleventcollector.cpp.o
+[45/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedprotocolsender.cpp.o
+[46/86] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedchannelstates.cpp.o
+[47/86] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/RuntimeBundleBuilder.cpp.o
+[48/86] Linking CXX static library server/integration/forward/libpowercommscada_integration_forward.a
+[49/86] Automatic MOC for target powercommscada_project
+[50/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/PointNameRecognition.cpp.o
+[51/85] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedscadatlsclient.cpp.o
+[52/85] Linking CXX static library server/forward/libpowercommforwarder_scada.a
+[53/85] Automatic MOC for target powercommforwarder_application
+[54/85] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/powercommforwarder_application_autogen/mocs_compilation.cpp.o
+[55/85] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/managementservice.cpp.o
+[56/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPlanner.cpp.o
+[57/85] Linking CXX static library server/project/libpowercommscada_project.a
+[58/85] Automatic MOC for target powercommscada_app
+[59/84] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/runtimemetrics.cpp.o
+[60/84] Linking CXX static library server/forward/libpowercommforwarder_application.a
+[61/84] Automatic MOC for target powercommforwarder_transport
+[62/84] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/powercommforwarder_transport_autogen/mocs_compilation.cpp.o
+[63/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/__/__/web/qrc_powercomm_web.cpp.o
+[64/84] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/api/managementserver.cpp.o
+[65/84] Linking CXX static library server/forward/libpowercommforwarder_transport.a
+[66/84] Linking CXX static library server/app/libpowercommscada_app.a
+[67/84] Linking CXX executable server/app/powercommscada-server
+[68/84] Linking CXX executable server/tools/migrate-mysql/powercommscada-migrate-mysql
+[69/84] Linking CXX executable server/tools/package-capture/powercommscada-package-capture
+[70/84] Linking CXX executable server/tools/audit-retention/powercommscada-audit-retention
+[71/84] Linking CXX static library tests/simulators/libpowercomm_simulator_support.a
+[72/84] Building CXX object server/forward/CMakeFiles/powercommforwarder.dir/app/main.cpp.o
+[73/84] Automatic MOC for target powercomm_device_simulator
+[74/84] Building CXX object tests/simulators/CMakeFiles/powercomm_device_simulator.dir/powercomm_device_simulator_autogen/mocs_compilation.cpp.o
+[75/84] Linking CXX executable server/forward/powercomm-forwarderd
+[76/84] Linking CXX executable tests/simulators/powercomm-104-receiver
+[77/84] Automatic MOC for target powercomm_104_open_loop
+[78/83] Building CXX object tests/simulators/CMakeFiles/powercomm_device_simulator.dir/main.cpp.o
+[79/83] Linking CXX executable tests/simulators/powercomm-device-simulator
+[80/83] Building CXX object tests/simulators/CMakeFiles/powercomm_104_open_loop.dir/open_loop_104.cpp.o
+[81/83] Linking CXX executable tests/simulators/powercomm_104_open_loop
+[82/83] Building CXX object tests/simulators/CMakeFiles/powercomm_104_gateway_probe.dir/gateway104.cpp.o
+[83/83] Linking CXX executable tests/simulators/powercomm_104_gateway_probe
+scada: 607 production modules, 40 verified resources
+{"package": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.SWmytFhD/powercommscada-0.1.0-44d322cba90c-20261115T131511Z-x86_64.tar.gz", "sha256": "b689c6c007482dbfb547a3c9580db4b4cddba39e42da0fa0f092bda1305bc481", "installer": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.SWmytFhD/powercommscada-installer-0.1.0-44d322cba90c-20261115T131511Z-x86_64.pyz", "installerSha256": "0014a4b9df38b9d337fda47307965288872c2f332dfb7b8ffa4cad15756d3fce", "releaseEligible": false, "components": ["Forward", "Scada"], "runtime": {"Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl", "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"}}
+开发包生成完成：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.tar.gz
+未运行测试，不能作为正式发布包。
+单文件安装器：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.pyz

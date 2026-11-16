@@ -1,0 +1,9 @@
+.ps-point-file-progress{display:grid;gap:16px;color:var(--pc-ink,#102e57)}
+.ps-point-file-progress:focus-visible{outline:2px solid var(--pc-focus,#4186f4);outline-offset:4px}
+.ps-point-file-progress p{margin:0;font-size:13px}
+.ps-point-file-progress .ps-point-file-name{overflow-wrap:anywhere;font-size:14px;font-weight:600}
+.ps-point-file-bar{height:8px;overflow:hidden;border-radius:4px;background:var(--pc-accent-soft,#e9f0ff)}
+.ps-point-file-bar>span{display:block;width:30%;height:100%;border-radius:inherit;background:var(--pc-accent,#285fc5);animation:ps-point-file-wait 1.4s ease-in-out infinite}
+@keyframes ps-point-file-wait{from{transform:translateX(-100%)}to{transform:translateX(334%)}}
+@media(prefers-reduced-motion:reduce){.ps-point-file-bar>span{animation:none;transform:translateX(100%)}}
+.ps-point-file-progress p[role=status]{color:var(--pc-muted,#60718a)}

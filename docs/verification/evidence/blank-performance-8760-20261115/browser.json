@@ -1,0 +1,24 @@
+{
+  "noBusinessSelected": true,
+  "noLoginOrMutationFromBrowser": true,
+  "results": [
+    {
+      "name": "desktop",
+      "width": 1920,
+      "height": 1080,
+      "threeOptionsUnselected": true,
+      "loginRequiresChoice": true,
+      "noPageOverflow": true,
+      "noBrowserErrors": true
+    },
+    {
+      "name": "narrow",
+      "width": 390,
+      "height": 844,
+      "threeOptionsUnselected": true,
+      "loginRequiresChoice": true,
+      "noPageOverflow": true,
+      "noBrowserErrors": true
+    }
+  ]
+}

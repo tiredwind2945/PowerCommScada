@@ -80,6 +80,10 @@ public:
     QString name;
     QSqlDatabase db;
     ThreadBoundResource owner;
+    // One repository is owned by one HTTP request. Reuse the setup digest
+    // during a paged scan, then verify it again before returning the response.
+    struct SetupStamp { bool present = false; QByteArray digest; qlonglong bytes = 0; };
+    QHash<QString, SetupStamp> pagedSetups;
     explicit Impl(QString connection) : name(std::move(connection)) {}
     ~Impl() { db.close(); db = {}; removeMySqlDatabase(name); }
 };
@@ -128,6 +132,18 @@ DbResult<void> MySqlRuntimeCatalogRepository::verifyBaseline(const project::Proj
     if (!query.next() || query.value(0).toString() != project::projectStatusName(baseline.status)
         || query.value(1).toString() != baseline.activeRevisionId || query.value(2).toULongLong() != baseline.rowVersion)
         return DbResult<void>::failure(failure(DbErrorCode::Conflict, QStringLiteral("RUNTIME_CATALOG_CHANGED")));
+    query.finish();
+    const auto setupStamp = m_impl->pagedSetups.constFind(baseline.activeRevisionId);
+    if (setupStamp != m_impl->pagedSetups.cend()) {
+        QSqlQuery setting(m_impl->db);
+        setting.prepare(QStringLiteral("SELECT SHA2(setup_json,256),OCTET_LENGTH(setup_json) FROM project_engineering_setups WHERE revision_id=?"));
+        setting.addBindValue(baseline.activeRevisionId);
+        if (!setting.exec()) return DbResult<void>::failure(sqlFailure(setting.lastError()));
+        const bool present=setting.next();
+        if (present != setupStamp->present || (present && (setting.value(0).toByteArray() != setupStamp->digest
+            || setting.value(1).toLongLong() != setupStamp->bytes)))
+            return DbResult<void>::failure(failure(DbErrorCode::Conflict, QStringLiteral("RUNTIME_CATALOG_CHANGED")));
+    }
     return DbResult<void>::success();
 }
 DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::snapshot(
@@ -352,16 +368,24 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
     bool historyEnabled=false;
     bool historyUnsupported=false, centralHistory=false;
     if (!result.project.activeRevisionId.isEmpty()) {
-        QSqlQuery setting(m_impl->db);
-        setting.prepare(QStringLiteral("SELECT SHA2(setup_json,256),OCTET_LENGTH(setup_json) FROM project_engineering_setups WHERE revision_id=?"));
-        setting.addBindValue(result.project.activeRevisionId);
-        if (!setting.exec()) return Result::failure(sqlFailure(setting.lastError()));
-        if (setting.next()) {
-            const auto digest=setting.value(0).toByteArray();
-            const auto bytes=setting.value(1).toLongLong();
+        QByteArray digest;
+        qlonglong bytes = 0;
+        bool haveSetting = false;
+        const auto cached=m_impl->pagedSetups.constFind(result.project.activeRevisionId);
+        if (paged && cached != m_impl->pagedSetups.cend()) {
+            digest = cached->digest;
+            bytes = cached->bytes;
+            haveSetting = cached->present;
+        } else {
+            QSqlQuery setting(m_impl->db);
+            setting.prepare(QStringLiteral("SELECT SHA2(setup_json,256),OCTET_LENGTH(setup_json) FROM project_engineering_setups WHERE revision_id=?"));
+            setting.addBindValue(result.project.activeRevisionId);
+            if (!setting.exec()) return Result::failure(sqlFailure(setting.lastError()));
+            if (setting.next()) { digest=setting.value(0).toByteArray(); bytes=setting.value(1).toLongLong(); haveSetting=true; }
+        }
+        if (haveSetting) {
             if(bytes<1 || bytes>project::MaximumEngineeringSetupBytes || digest.size()!=64)
                 return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
-            setting.finish();
             auto settings=historySettingsCache.find(digest);
             if(!settings) {
                 QSqlQuery content(m_impl->db);
@@ -386,6 +410,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
             }
             historyEnabled=settings->enabled;historyUnsupported=settings->unsupported;centralHistory=settings->central;
         }
+        if (paged) m_impl->pagedSetups.insert(result.project.activeRevisionId, {haveSetting,digest,bytes});
         if (historyEnabled) {
             // Match the capture gate: central counts only selected policies.
             QSqlQuery size(m_impl->db);

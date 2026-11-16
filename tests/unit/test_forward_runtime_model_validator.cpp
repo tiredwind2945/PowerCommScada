@@ -263,6 +263,11 @@ void TestForwardRuntimeModelValidator::validatesCanonicalModelWithFramework()
     QCOMPARE(validator.validate(noncanonical).diagnosticCode,
              QStringLiteral("FRAMEWORK_MODEL_NOT_CANONICAL"));
 
+    auto badExtension = QJsonDocument::fromJson(encoded.value()).object();
+    badExtension["scadaDerivedInputs"] = QJsonObject{{"schemaVersion", 1}, {"routes", QJsonArray{}}};
+    QCOMPARE(validator.validate(QJsonDocument(badExtension).toJson(QJsonDocument::Compact)).diagnosticCode,
+             QStringLiteral("MODEL_DERIVED_EXTENSION_INVALID"));
+
     model.points.append(PointDefinition{});
     const auto invalidPoint = ProjectModelJsonCodec::encode(model);
     QVERIFY(invalidPoint);

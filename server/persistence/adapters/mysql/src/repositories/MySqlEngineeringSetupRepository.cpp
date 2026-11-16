@@ -74,7 +74,7 @@ public:
     EngineeringSetupRecord setupRecord(QStringView projectId,QStringView revisionId,bool lock=false) {
         EngineeringSetupRecord r{projectId.toString(),revisionId.toString(),0,{}};
         auto q=query(QStringLiteral("SELECT row_version,setup_json FROM project_engineering_setups WHERE revision_id=?")+(lock?QStringLiteral(" FOR UPDATE"):QString{}),{revisionId.toString()});
-        if(q.next()){r.rowVersion=q.value(0).toULongLong();r.setupJson=q.value(1).toByteArray();if(!validateEngineeringSetupRecord(r))reject(DbErrorCode::InvalidData,QStringLiteral("工程输入记录无法核验"),QStringLiteral("ENGINEERING_SETUP_INVALID"));}return r;
+        if(q.next()){r.rowVersion=q.value(0).toULongLong();r.setupJson=q.value(1).toByteArray();if(!engineeringSetupReadProjection(r))reject(DbErrorCode::InvalidData,QStringLiteral("工程输入记录无法核验"),QStringLiteral("ENGINEERING_SETUP_INVALID"));}return r;
     }
     std::optional<EngineeringOperationRecord> operationRecord(QStringView projectId,QStringView operationId) {
         auto q=query(QStringLiteral("SELECT project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at FROM project_engineering_operations WHERE project_id=? AND operation_id=?"),{projectId.toString(),operationId.toString()});
@@ -596,8 +596,20 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         m_impl->verify(snapshot);
         for(const auto &c:channels)m_impl->query(QStringLiteral("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),channel_role=VALUES(channel_role),protocol_id=VALUES(protocol_id),enabled=VALUES(enabled),protocol_config=VALUES(protocol_config),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)"),
             {c.revisionId,c.channelId,c.nodeId,channelRoleName(c.role),c.protocolId,c.enabled,c.iec104Client?QVariant(QString::fromUtf8(encodeIec104ClientSettings(*c.iec104Client))):QVariant{}});
-        for(const auto &p:points)m_impl->query(QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy,state_semantics) VALUES(?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,?) ON DUPLICATE KEY UPDATE point_type=VALUES(point_type),point_name=VALUES(point_name),unit=VALUES(unit),iec104_inputs=VALUES(iec104_inputs),history_policy=VALUES(history_policy),state_semantics=VALUES(state_semantics),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)"),
-            {p.revisionId,p.pointId,logicalPointTypeName(p.type),p.name,p.unit,QString::fromUtf8(encodeIec104InputBindings(p.iec104Inputs)),p.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*p.historyPolicy))):QVariant{},p.stateSemantics?QVariant(QString::fromUtf8(encodeSinglePointStateSemantics(*p.stateSemantics))):QVariant{}});
+        // Keep the same all-or-nothing transaction and per-row UPSERT/version
+        // semantics, with bounded statements rather than 30k prepare/exec pairs.
+        const auto pointInsert=QStringLiteral("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs,history_policy,state_semantics) VALUES");
+        const auto pointUpdate=QStringLiteral(" ON DUPLICATE KEY UPDATE point_type=VALUES(point_type),point_name=VALUES(point_name),unit=VALUES(unit),iec104_inputs=VALUES(iec104_inputs),history_policy=VALUES(history_policy),state_semantics=VALUES(state_semantics),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)");
+        QStringList pointRows;QList<QVariant> pointValues;qsizetype pointBytes=0;
+        const auto flushPoints=[&](){if(pointRows.isEmpty())return;m_impl->query(pointInsert+pointRows.join(',')+pointUpdate,pointValues);pointRows.clear();pointValues.clear();pointBytes=0;};
+        for(const auto &p:points){
+            const QList<QVariant> values{p.revisionId,p.pointId,logicalPointTypeName(p.type),p.name,p.unit,QString::fromUtf8(encodeIec104InputBindings(p.iec104Inputs)),p.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*p.historyPolicy))):QVariant{},p.stateSemantics?QVariant(QString::fromUtf8(encodeSinglePointStateSemantics(*p.stateSemantics))):QVariant{}};
+            qsizetype bytes=256;for(const auto &value:values)if(!value.isNull())bytes+=value.toString().toUtf8().size()*2+16;
+            if(bytes>4*1024*1024)reject(DbErrorCode::CapacityExceeded,QStringLiteral("单点生成载荷超过批次预算"),QStringLiteral("ENGINEERING_POINT_BATCH_BUDGET"));
+            if(pointRows.size()>=128||pointBytes+bytes>4*1024*1024)flushPoints();
+            pointRows.append(QStringLiteral("(?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,?)"));pointValues.append(values);pointBytes+=bytes;
+        }
+        flushPoints();
         m_impl->query(QStringLiteral("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,directory_json=VALUES(directory_json)"),{snapshot.revision.revisionId,directory});
         for(const auto &scene:plan.projection.screens)m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});
         m_impl->writeSetup(snapshot.revision.revisionId,snapshot.setup.rowVersion+1,data);m_impl->advanceRevision(snapshot.revision.revisionId);

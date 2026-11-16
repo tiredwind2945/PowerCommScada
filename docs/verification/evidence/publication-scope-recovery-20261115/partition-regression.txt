@@ -1,0 +1,1 @@
+PASS explicit publication enters runtime only after ready; restored completion does not redirect

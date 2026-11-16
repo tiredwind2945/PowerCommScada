@@ -1,0 +1,26 @@
+[85/105] Linking CXX static library server/app/libpowercommscada_app.a
+[86/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedscadatlsclient.cpp.o
+[87/105] Linking CXX executable server/app/powercommscada-server
+[88/105] Linking CXX static library server/forward/libpowercommforwarder_scada.a
+[89/105] Linking CXX executable server/tools/migrate-mysql/powercommscada-migrate-mysql
+[90/105] Automatic MOC for target powercommforwarder_application
+[91/105] Linking CXX executable server/tools/package-capture/powercommscada-package-capture
+[92/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/powercommforwarder_application_autogen/mocs_compilation.cpp.o
+[93/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/runtimemetrics.cpp.o
+[94/105] Linking CXX executable server/tools/audit-retention/powercommscada-audit-retention
+[95/105] Linking CXX executable tests/simulators/powercomm_104_open_loop
+[96/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/managementservice.cpp.o
+[97/105] Linking CXX static library server/forward/libpowercommforwarder_application.a
+[98/105] Automatic MOC for target powercommforwarder_transport
+[99/105] Building CXX object tests/simulators/CMakeFiles/powercomm_104_gateway_probe.dir/gateway104.cpp.o
+[100/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/powercommforwarder_transport_autogen/mocs_compilation.cpp.o
+[101/105] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/api/managementserver.cpp.o
+[102/105] Linking CXX static library server/forward/libpowercommforwarder_transport.a
+[103/105] Linking CXX executable tests/simulators/powercomm_104_gateway_probe
+[104/105] Building CXX object server/forward/CMakeFiles/powercommforwarder.dir/app/main.cpp.o
+[105/105] Linking CXX executable server/forward/powercomm-forwarderd
+scada: 607 production modules, 40 verified resources
+{"package": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.97W08GYQ/powercommscada-0.1.0-44d322cba90c-20261115T144645Z-x86_64.tar.gz", "sha256": "e970ea1455d940d7b12e758de34ba6a29e093b6d53b5eb637692b6380b34ecd2", "installer": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.97W08GYQ/powercommscada-installer-0.1.0-44d322cba90c-20261115T144645Z-x86_64.pyz", "installerSha256": "a7fc7c44c92228ad1476e557a5df4cbaedc6ec2800fa0dab8b297c7ed0dd2cf4", "releaseEligible": false, "components": ["Forward", "Scada"], "runtime": {"Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl", "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"}}
+开发包生成完成：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.tar.gz
+未运行测试，不能作为正式发布包。
+单文件安装器：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.pyz

@@ -1,0 +1,34 @@
+{
+  "packageId": "0.1.0-44d322cba90c-20261115T131511Z",
+  "productVersion": "0.1.0",
+  "build": {
+    "layoutVersion": 2,
+    "webHostContractVersion": "1",
+    "configuration": "Release"
+  },
+  "releaseEligible": false,
+  "sources": {
+    "product": {
+      "revision": "44d322cba90cd5e6b844fc6a1b9e3085aefd6f2d",
+      "dirty": true,
+      "workingDiffSha256": "643229e10fcd504ecd7f9c79dbbca409fc974e7e70bfe4ee8bee9de7fd597b01"
+    },
+    "framework": {
+      "revision": "0c7b4330b6e74eb2c9e6e5c42e6fd7bf7f5fb91e",
+      "dirty": false,
+      "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "artifacts": [
+    {
+      "path": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.tar.gz",
+      "bytes": 48763326,
+      "sha256": "b689c6c007482dbfb547a3c9580db4b4cddba39e42da0fa0f092bda1305bc481"
+    },
+    {
+      "path": "/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.pyz",
+      "bytes": 48491487,
+      "sha256": "0014a4b9df38b9d337fda47307965288872c2f332dfb7b8ffa4cad15756d3fce"
+    }
+  ]
+}

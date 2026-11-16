@@ -1,0 +1,82 @@
+{
+  "url": "https://172.18.87.60:8443",
+  "tlsCertificateVerified": true,
+  "pageStatus": 200,
+  "assets": [
+    {
+      "path": "/assets/index-B03hxlpd.js",
+      "status": 200,
+      "bytes": 2723865,
+      "sha256": "2f86937d1748ca7951f4e5cd63a67a3e87fe771846f049f9e79b0e4e1476a692",
+      "matchesNewBuild": true
+    },
+    {
+      "path": "/assets/index-CFXDIYgZ.css",
+      "status": 200,
+      "bytes": 595222,
+      "sha256": "a165418dc080aada4d82b71a6df90ce92e4bcd20b22706d2f7b5dd308ba75deb",
+      "matchesNewBuild": true
+    }
+  ],
+  "health": {
+    "business": "unconfigured",
+    "checks": [
+      {
+        "detail": "business=unconfigured; modules=persistence,identity",
+        "name": "business-runtime",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=1; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+        "name": "business-selection-worker",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T10:47:46.119Z",
+    "status": "ok",
+    "uptimeSeconds": 13,
+    "version": "0.1.0"
+  },
+  "login": {
+    "status": 200,
+    "userId": "builtin-admin",
+    "authzVersion": "2",
+    "passwordChangeRequired": false
+  },
+  "business": {
+    "business": null,
+    "runtimeReady": false,
+    "schemaVersion": "1",
+    "state": "unconfigured",
+    "version": "0",
+    "writable": true
+  },
+  "businessOperationReadVerified": true,
+  "logoutVerified": true,
+  "sessionRevokedVerified": true
+}

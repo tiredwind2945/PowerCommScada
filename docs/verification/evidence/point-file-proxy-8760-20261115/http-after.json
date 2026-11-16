@@ -1,0 +1,72 @@
+{
+  "capturedAtUtc": "2026-11-15T13:38:21.238682+00:00",
+  "base": "https://172.18.87.60:8443",
+  "tlsVerified": true,
+  "checks": [
+    {
+      "fileName": "IEC104_简版点表_PLANT_C_随机替换.xlsx",
+      "sourceBytes": 151996,
+      "sourceSha256": "4dad9c3dea4cf92393da915daeec8a492c9a73c337a7ad0ba4690fc471e05cfa",
+      "httpStatus": 200,
+      "contentType": "application/json; charset=utf-8",
+      "seconds": 8.717,
+      "requestBytes": 203036,
+      "responseBytes": 1830,
+      "valid": true,
+      "issueCount": 0,
+      "generationEligible": false,
+      "sheets": [
+        {
+          "sheetName": "遥信",
+          "headers": 2,
+          "sampleRows": 5
+        },
+        {
+          "sheetName": "遥测",
+          "headers": 2,
+          "sampleRows": 5
+        }
+      ]
+    },
+    {
+      "fileName": "IEC104_简版点表_PLANT_C.xlsx",
+      "sourceBytes": 146470,
+      "sourceSha256": "a2803dd7f8de528135c0a648046e19405affed5855380b74e7a6e730f843f2f2",
+      "httpStatus": 200,
+      "contentType": "application/json; charset=utf-8",
+      "seconds": 8.454,
+      "requestBytes": 195655,
+      "responseBytes": 1830,
+      "valid": true,
+      "issueCount": 0,
+      "generationEligible": false,
+      "sheets": [
+        {
+          "sheetName": "遥信",
+          "headers": 2,
+          "sampleRows": 5
+        },
+        {
+          "sheetName": "遥测",
+          "headers": 2,
+          "sampleRows": 5
+        }
+      ]
+    }
+  ],
+  "businessStateUnchanged": true,
+  "stateSha256": {
+    "projects": "bee2172d367ffc03def8f49bf5c5818d9ca227371322ad411d1dc5c9aaf2c653",
+    "drafts": "88a772751b11982dfae2b8ab5c9e566ac793e0241f16728f6d0e3ad5bb95c201",
+    "publications": "6d03e696392e5bddf9040ea52118be70dbb5802da6d079210daa499ce36b852d",
+    "business": "ce6cbeb0399e82aea8302565b54d7afa3325c4742da19e8c4743517b7787a346"
+  },
+  "health": {
+    "status": "ok",
+    "uptimeSeconds": 607,
+    "checks": 27,
+    "notOk": []
+  },
+  "loggedOut": true,
+  "sessionRevoked": true
+}

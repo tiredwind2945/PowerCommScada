@@ -1,0 +1,2271 @@
+[
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "763",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b1032244-5f4d-421a-9a5c-4500b4cac971",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1171,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:23:19.795Z",
+    "outcome": "success",
+    "payloadSha256": "5ddfe21ff02a98df127fb5f88a52d1f1a0b212dc09e1d9f6e991bce726cef847",
+    "projectId": "",
+    "stableId": "6dde43db-b6a3-40ea-a3fb-574afc0be5ac",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "764",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "4729580d-d413-4826-9cef-926cc07c69f4",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1637,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:23:20.276Z",
+    "outcome": "success",
+    "payloadSha256": "c0880eb3161d0fb9bfcc9390f35d179e53e38c413df9ac8b65d2216a37e85ccd",
+    "projectId": "",
+    "stableId": "26923676-8663-4cf4-963c-a29ba6840f6a",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "765",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "c7c39687-8162-424c-a563-ff4ae97bd811",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1177,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:23:20.998Z",
+    "outcome": "success",
+    "payloadSha256": "b0b76a399e4fc8b26fe5c5680fe34987ad71b91e351cf859134275afb0191d00",
+    "projectId": "",
+    "stableId": "9d1a67fe-a206-414b-bbf5-97c654b6a405",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "769",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "da6c2da6-94dc-4508-9bb0-78fafe737cbd",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1132,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:20.060Z",
+    "outcome": "success",
+    "payloadSha256": "ba2260d30f70114613f27088412144f0788be1ab9cbc4718b72f189d95c53333",
+    "projectId": "",
+    "stableId": "7ea360ad-d083-48b8-98b0-a840b3c4dcca",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "770",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "d26ae415-7245-4e89-8c14-4b4e1d1d330c",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1691,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:20.619Z",
+    "outcome": "success",
+    "payloadSha256": "3da69b89a400a1a683252e884ad99d5a296d27858394f7d1cf9ed297a85189fc",
+    "projectId": "",
+    "stableId": "bed7cee9-5067-4e95-8943-2410365e8ecb",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "771",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b6cd6a5d-6bd1-45eb-b325-be9a2a722d87",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1556,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:22.204Z",
+    "outcome": "success",
+    "payloadSha256": "d2fb84dfd7fa0564c4d5d54720a5bd992c96cbffac1c9e6b1127b3c2922846e0",
+    "projectId": "",
+    "stableId": "0edbe6aa-2730-421f-98c6-15f82046d795",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "779",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "0dc66f19-8f26-4500-8789-f62221692f61",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 201,
+      "maxDurationMs": 1333,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/draft-revisions"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:26.519Z",
+    "outcome": "success",
+    "payloadSha256": "f3481d23a7bb845c26bf0b2803ebd81b18a978f2c3041c9a005a15995c661c87",
+    "projectId": "",
+    "stableId": "02996a56-0255-4467-a420-1dc0d27910fb",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "782",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "5a2a3e2f-0ee8-4e51-8289-311fe5d6d5dc",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 8005,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:32.205Z",
+    "outcome": "success",
+    "payloadSha256": "735967c4bfd30003ea95cd19e06796896f09daadea028756f484e6acf6b1f1c7",
+    "projectId": "",
+    "stableId": "621e6e2c-bfef-4eef-9a4b-13fc16bbaedf",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "783",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "ad64a80b-424b-4353-beaf-31ff5423c4d8",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1125,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:32.940Z",
+    "outcome": "success",
+    "payloadSha256": "37420d1d453a390d96dd07d7f3ce8b075adb76f6d4a2f2b63e5972cbb08ff523",
+    "projectId": "",
+    "stableId": "aa1ab3fe-b6dc-483b-a79e-3046190a7f64",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "784",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "2a9c29fb-49ba-43de-99b1-536732ee78b9",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1204,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:33.077Z",
+    "outcome": "success",
+    "payloadSha256": "4ca26521810925e46740d8aa1339a3d4dc9a04837a082263b2dfa5c3f30b60a8",
+    "projectId": "",
+    "stableId": "209e0332-7717-4065-bf1e-75b8f693a164",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "785",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "1023c3ab-cc66-415f-b887-49cd38da91cf",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2423,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:34.300Z",
+    "outcome": "success",
+    "payloadSha256": "e0657f87be6455ff3dbba0574dbc8bd8ec80f58be454eb69ca8a6c994cdd4eb6",
+    "projectId": "",
+    "stableId": "606aa7dd-a7bc-435a-a281-09a9b53bcd82",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "786",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "4e301624-4888-482b-a26c-f02425eca5e1",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2458,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/points"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:34.334Z",
+    "outcome": "success",
+    "payloadSha256": "f8bdd6cd7e00523fc5cd4fab9ef6bd9d6aa9c60ba42a42de3e9b95d85d4bee78",
+    "projectId": "",
+    "stableId": "c6320dec-8a7b-4bca-bdd7-c4c3ad4f0f0e",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "787",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "ac6bc282-e328-4195-af3e-70f1558225fa",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1718,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/points"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:34.824Z",
+    "outcome": "success",
+    "payloadSha256": "ce614fbb0ebf3b0ebc55fff616031ff8f4b787e1920fbf830dc23386f19c55ed",
+    "projectId": "",
+    "stableId": "0df31b1e-c89b-433b-ab53-b7890e257c63",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "789",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "59094e7c-7443-431e-980d-90395a9c50f6",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2351,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:35.457Z",
+    "outcome": "success",
+    "payloadSha256": "30e8579e4010f8bc54d0a461522d3c8b6a46ec7650d3ecc9e463bbc9fb96eb4b",
+    "projectId": "",
+    "stableId": "ae1f3078-34ee-49b2-918e-edd1d6c16f8a",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "790",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "cb18c6bd-948a-42a0-bede-05aa3a62118e",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7896,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:43.940Z",
+    "outcome": "success",
+    "payloadSha256": "e5cd239ac2de55c651fc588ba06ba3966743511e41cb0984d620ad89002333f0",
+    "projectId": "",
+    "stableId": "eca667fc-a024-4bea-81b5-1edb5379fc4d",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "791",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "c7d803e9-e9e8-4580-8f31-f1c590a28b8e",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7866,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:24:53.313Z",
+    "outcome": "success",
+    "payloadSha256": "143c79537f7f455df29a342588f88b906b1d6ac4d282fa579c14dd69d1dfad92",
+    "projectId": "",
+    "stableId": "2f5c17fd-da3e-426a-ae9f-c34c5c057785",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "793",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "1033fbbb-70ad-4d52-be32-8b6619cc9fa4",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 11107,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/engineering/check-point-file"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:25:17.571Z",
+    "outcome": "success",
+    "payloadSha256": "cd29658da9da2363b1b6a1cb7862d9a57dd03390b1e9e17517b97443e9c9b596",
+    "projectId": "",
+    "stableId": "ad7651e8-79b9-4ca1-bc9c-99f17831c8fc",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "project.engineering.save",
+    "actorId": "builtin-admin",
+    "auditId": "796",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "2",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "",
+      "requestId": "68411ba9-bbdf-48e1-8764-83e10e48f00a",
+      "sessionId": "71551c20-1fa9-455a-a6ba-bdbac58e0dc0",
+      "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+      "taskId": "op-dc67e0d6-b83a-4a7b-9003-366f2cd217b8"
+    },
+    "details": {
+      "changesDigest": "aff44bc432b83559301a882b4ff2a7382200cb8e9b01d8ad09c2502d1d392ce7",
+      "operationId": "op-dc67e0d6-b83a-4a7b-9003-366f2cd217b8",
+      "revisionId": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "rowVersion": "2"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:25:42.604Z",
+    "outcome": "success",
+    "payloadSha256": "2aa97abf2c462dc5eaedeb50a24544718b380430c5805171208a581655ad9ae5",
+    "projectId": "default-project",
+    "stableId": "e806d9c3-134f-4a15-bc38-7774958cfff8",
+    "subjectId": "default-project",
+    "subjectType": "project"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "797",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "68411ba9-bbdf-48e1-8764-83e10e48f00a",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 14181,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:25:43.257Z",
+    "outcome": "success",
+    "payloadSha256": "cab3d4a724726c01ce67045bb6f28033daa5f142c8fb84fbf96192ecf2f9f687",
+    "projectId": "",
+    "stableId": "21e6e573-647d-43bb-9700-f35d96b390d9",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "798",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "2f3f659d-7594-4235-b45e-deeca48decbd",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7926,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:25:51.190Z",
+    "outcome": "success",
+    "payloadSha256": "eb46ac4072ee2659f343f8517193e5ce3ee3973723dafde2028f030404bc20b4",
+    "projectId": "",
+    "stableId": "cb1112c0-9d5f-46d7-ae9e-01ffc26092d8",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "802",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "36240da3-3daf-4fe8-969a-513abb93b96c",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 48241,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/engineering/plan"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:26:39.478Z",
+    "outcome": "success",
+    "payloadSha256": "78257febda4d7f45ac01ac086bbaf6696e394b116fd10c30d91058222810b65f",
+    "projectId": "",
+    "stableId": "3f7654a2-aceb-4e9f-a37c-2995e35b2d35",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "project.engineering.generate",
+    "actorId": "builtin-admin",
+    "auditId": "806",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "2",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "",
+      "requestId": "fd58fbdf-33aa-4e73-8e4b-76344293e08c",
+      "sessionId": "71551c20-1fa9-455a-a6ba-bdbac58e0dc0",
+      "sourceId": "http.peer:12ca17b49af2289436f303e0166030a21e525d266e209267433801a8fd4071a0",
+      "taskId": "op-68225447-33ee-4e63-818c-bc8f2afbb25c"
+    },
+    "details": {
+      "changesDigest": "be030b45f1380a280c9e08e2de6d568ebd07ca27c19c69644854d58ab0c8d4a2",
+      "operationId": "op-68225447-33ee-4e63-818c-bc8f2afbb25c",
+      "revisionId": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "rowVersion": "3"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:27:56.706Z",
+    "outcome": "success",
+    "payloadSha256": "e270b85c7d8d19e3c9ac732713a961fc716bd0b94a3dd226fe696964b87756b7",
+    "projectId": "default-project",
+    "stableId": "97cf84f9-4f98-494f-ad75-9b6a53df3d1b",
+    "subjectId": "default-project",
+    "subjectType": "project"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "808",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b8a5d595-8ef8-4bca-a798-8a9a44c53cbc",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2161,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/auth/login"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:27:57.778Z",
+    "outcome": "success",
+    "payloadSha256": "d4c87f55dd763c3be38997a69e6a3cc2d5f03d56c11fcc5b4e3950f8fe5c826a",
+    "projectId": "",
+    "stableId": "03c289fe-1516-4178-beb7-17dd39907c61",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "816",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "fd58fbdf-33aa-4e73-8e4b-76344293e08c",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 75947,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/engineering/generate"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:27:58.981Z",
+    "outcome": "success",
+    "payloadSha256": "f83db25887077876c3fe4ae43b10e3012f6adcbd7d4064f5c2a6d4dbe218f161",
+    "projectId": "",
+    "stableId": "edca6034-0839-43df-9407-f62e239c81cd",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "817",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "110424bf-5af7-410e-a8e1-762b15673fff",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 11900,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:10.889Z",
+    "outcome": "success",
+    "payloadSha256": "9b3742a21a5f7c30bca5bef7f9cac8fdf0080ca310e627247cdd3cd8385419d5",
+    "projectId": "",
+    "stableId": "b0eb1c54-fb87-4190-aebc-cac6068628b2",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "821",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "18c515ef-2999-49e3-b692-cdb0a719731e",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1286,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:19.821Z",
+    "outcome": "success",
+    "payloadSha256": "d8fc614615cce7dd6b3dce215ecf1130edfddcdb2f518dbed981fd595663aae8",
+    "projectId": "",
+    "stableId": "65f03e0f-e8b9-4a48-a46d-4d97b8e05ad6",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "822",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "128a4ff6-f6f4-471d-a100-7a44f4917a64",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1217,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:19.838Z",
+    "outcome": "success",
+    "payloadSha256": "2136739eb216a96199dc694c58d509faa362d422610c9912143ba1b59dc372c0",
+    "projectId": "",
+    "stableId": "7c778a25-c91f-491a-8c54-7bad3d775e8e",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "823",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "6e1891ac-bdfe-4e4c-acae-df70a695cdb5",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2372,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:20.995Z",
+    "outcome": "success",
+    "payloadSha256": "baf226b0ce31c2611d28da92f8c974bfd95043ec925c9625f4fb128883d68e56",
+    "projectId": "",
+    "stableId": "90789d52-16d0-462e-aab7-8e37aeb39530",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "824",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "44ae7b44-7b80-4539-8f78-3ed3010b37cb",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1158,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:21.009Z",
+    "outcome": "success",
+    "payloadSha256": "2c20bf308b5358eaf29128bc22d0525d9af225597a1a80a2c5b2d75033c43f27",
+    "projectId": "",
+    "stableId": "a756785b-207e-4320-b124-aa83059f15c7",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "827",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "7fe9f274-0beb-4f6f-ab5c-ef02c433a929",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 8037,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:22.080Z",
+    "outcome": "success",
+    "payloadSha256": "aec916665cb2491a2f2fa5246f5cfa009464d80335c51c5ca0916742151b2512",
+    "projectId": "",
+    "stableId": "1dc5c0b6-35cd-4eb4-98f9-b90039d8ceea",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "829",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "27f37852-e381-4a93-bbf5-3da676e49051",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2029,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/auth/login"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:33.430Z",
+    "outcome": "success",
+    "payloadSha256": "ce368dc9beafe34c9e9bb209656c7b2ee55c88c4710cc6c0a202e9adf4af726d",
+    "projectId": "",
+    "stableId": "52dd5ff0-517d-42a6-8710-984cf91f90e2",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "830",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "cc60cca0-02ca-4018-8a7f-dc1a30a86062",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7985,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:33.440Z",
+    "outcome": "success",
+    "payloadSha256": "72026372f63246e046ad2175346d54f1743725a4ce64fa1aecb8de49bbda3a37",
+    "projectId": "",
+    "stableId": "039a9325-7b4a-4e5a-b111-2ee48d116ff5",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "831",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "9e309bcd-0c26-4f9e-9f73-1cec702023b5",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1739,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/web/context"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:33.443Z",
+    "outcome": "success",
+    "payloadSha256": "f1222f3b5b120ed0e076bcdcec4cb46324760668760f7c369701fea24b2452e2",
+    "projectId": "",
+    "stableId": "01d5dd20-f000-4d6b-9bad-b6f2b7bcd507",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "835",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b876a293-6b56-464e-9f01-9f1270b2db8c",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7880,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:41.462Z",
+    "outcome": "success",
+    "payloadSha256": "c3037ffa51e6dfebc8617a2ae6da0f1f0ca73b7cb87c8019663b279684ce5d7a",
+    "projectId": "",
+    "stableId": "29ece1ac-ebbc-4b5b-97a6-138ba6d10fe0",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "837",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "78bdb7a1-4b51-40ee-a579-b0c437cda204",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1147,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:43.458Z",
+    "outcome": "success",
+    "payloadSha256": "e2ce50e826ebe277050e8656a3196f366fa5d91442cab733ea794e06bc38107d",
+    "projectId": "",
+    "stableId": "bd6ed748-79ed-4b40-849c-c54a21fe8465",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "838",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "fb65b8ae-6286-48f7-9b45-ee071defb586",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1156,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:43.495Z",
+    "outcome": "success",
+    "payloadSha256": "afbde2c0669ac44481c6c4e5e3c0f02030a2448cb4e4d141ef02200b0f2e9057",
+    "projectId": "",
+    "stableId": "cfeefa16-4871-4f48-b786-3ee0ce5fbd31",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "839",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "c306b7fa-6a2b-4755-a8a4-735bd497406c",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1662,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/points"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:44.002Z",
+    "outcome": "success",
+    "payloadSha256": "ca946489ab2cf38df8d10018e88a84f8ea7e583725e37aa6ae8f83cd64c92239",
+    "projectId": "",
+    "stableId": "16e9465e-5c30-44e6-8567-e1a96184f34c",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "840",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "4216e12d-4fd3-4903-b716-16e8efd57512",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1005,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/points"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:44.528Z",
+    "outcome": "success",
+    "payloadSha256": "04aa9bf52a36b36c99a485f8efe314297f73365475a09fb471ad30784479b01d",
+    "projectId": "",
+    "stableId": "bf24be1c-99fd-4528-8f4e-26d0fa7979a0",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "841",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "3218fdd2-ab26-4180-aa4c-669edd0d5372",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2311,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:44.651Z",
+    "outcome": "success",
+    "payloadSha256": "58667f24b464b018bb9ee49f2d9c4c5312e2a5c9ee621dee3e158166ca38815e",
+    "projectId": "",
+    "stableId": "375c4a8b-4095-4571-bd35-a2c30c885792",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "842",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "c3098721-49e2-4551-878a-bb88bf133dba",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2144,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:45.667Z",
+    "outcome": "success",
+    "payloadSha256": "573337fafebf02a5496902a729c1f02ffb89ffb81b97a3577e2825a1f0082c63",
+    "projectId": "",
+    "stableId": "7f1a7d56-2236-4470-97e1-cfbdc9213697",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "849",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "f9f25978-42f3-4a53-bad9-7ad74e24edd3",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7940,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:49.754Z",
+    "outcome": "success",
+    "payloadSha256": "f99ea8ecbdc7b5971147940ba8dde1e87c46e86f19d941c548b4e894afa9a2a3",
+    "projectId": "",
+    "stableId": "4ec86932-d18e-44bf-88d5-c6982d3e49ae",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "853",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "83609eb7-b11d-423f-abdc-dd2b501a122e",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7899,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:28:57.812Z",
+    "outcome": "success",
+    "payloadSha256": "7310c362f7ef9a26f63a35a94501e481093c8250690da03790fb0f18fd8a443e",
+    "projectId": "",
+    "stableId": "2d09f854-7c85-4362-bd5a-a6d7946c1b20",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "854",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b8052c38-efd4-4656-9022-23c4dd306ed8",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1156,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:02.862Z",
+    "outcome": "success",
+    "payloadSha256": "b7e9a33aca366ca64c9aecd16aeebf254500db5ef10dbfe5f06fa85c29dfd1d5",
+    "projectId": "",
+    "stableId": "b89668ba-6523-44f8-aa12-c30a29bbfb9b",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "855",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "5b8c95d0-315a-4695-87cf-c93db3d754fa",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1695,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:03.402Z",
+    "outcome": "success",
+    "payloadSha256": "37c0de931fd090c6d1ac707f8a33dcfe083caac0e1f3133d1fd5c2bd7108187f",
+    "projectId": "",
+    "stableId": "1c9e8362-2c50-4c84-959b-de3f276ea9d4",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "856",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "aaf4177c-f083-4a25-888a-f4fa7a00868b",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1618,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:04.534Z",
+    "outcome": "success",
+    "payloadSha256": "89721ed3aa5d74257e21691b69a93862988bd43f2e4d291e5aa8b1dffd1a705b",
+    "projectId": "",
+    "stableId": "66cb3b1d-02e1-4377-abfb-78e788189c87",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "859",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "687935ec-52a7-45b8-9175-68505884fcf6",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 7892,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:15.604Z",
+    "outcome": "success",
+    "payloadSha256": "3c127ab49329e4f14398d0376f9693f40daf19dbd8b212a560be0b8a2b0096c5",
+    "projectId": "",
+    "stableId": "49ffc6f6-88f8-4c79-9a69-94b655d433e5",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "862",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "9c3e032c-02e0-4e43-9fd5-e4852c110b94",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 11844,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:40.194Z",
+    "outcome": "success",
+    "payloadSha256": "d8ae9c1e606f0eeb180f7cc97e4ce80961080d59e0504b30b7f8713e2de94cef",
+    "projectId": "",
+    "stableId": "889c745f-0b5d-4d9d-ba52-70d186a6bdcd",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "863",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "7a2d2f4a-1104-4c50-8ba4-19e48b199b44",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1157,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:51.426Z",
+    "outcome": "success",
+    "payloadSha256": "b5fc3c3ea6ba5fd2af760eaddeb73c7eee8aa0ca867588c7e59e8c98a194087f",
+    "projectId": "",
+    "stableId": "725a0907-4921-41de-955a-5c415fa87e0c",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "864",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "40042246-f30d-40e1-ac4c-e81deb3a8d17",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1188,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:51.440Z",
+    "outcome": "success",
+    "payloadSha256": "afe5a7e03e52ae18b1dc176d8262fdda7ad15d736e4804590b068595550d15d8",
+    "projectId": "",
+    "stableId": "e8620fa0-080e-46c5-8ac0-899b28cdaf7c",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "865",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "3257a2c1-f7c1-41a3-977e-4190b45c65c0",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1110,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:29:52.568Z",
+    "outcome": "success",
+    "payloadSha256": "8423cdc0526a30f0fe52f7d15e63fec75f0870bff924483e253adfecc71c2811",
+    "projectId": "",
+    "stableId": "624220cf-ac57-4701-81bc-171a1dbe517d",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "866",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "844da1dc-b96d-43d0-adc3-4caa557ede4e",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 11806,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/engineering/setup"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:30:08.795Z",
+    "outcome": "success",
+    "payloadSha256": "8efc5295345547fe41678228c88a31da10b3c5c1f4937a54098f5b0a0f2e7f2f",
+    "projectId": "",
+    "stableId": "f920959f-2089-4876-8f89-5813ec3eb750",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "873",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "16484a71-ec92-448f-9d8c-f9de4f2e83f9",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 11037,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/draft-artifacts"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:31:35.934Z",
+    "outcome": "success",
+    "payloadSha256": "feb26b8c6cfa112bd49bfa833a60ec9f2a87496d10080338efcc2f40af1b3bf9",
+    "projectId": "",
+    "stableId": "fa28cc2c-361f-4577-abb1-83400b4985da",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "project.publication.create",
+    "actorId": "builtin-admin",
+    "auditId": "874",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "2",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "PUBLICATION_TASK_CREATED",
+      "requestId": "4f61bf7b-6cd7-4406-bb05-493236e9529b",
+      "sessionId": "71551c20-1fa9-455a-a6ba-bdbac58e0dc0",
+      "sourceId": "peer:127.0.0.1",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "nodeId": "node-1",
+      "rowVersion": "1",
+      "taskState": "pending_authorization"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:31:39.543Z",
+    "outcome": "success",
+    "payloadSha256": "07bc636d9cd23172e50e5fe8cca42a9c593116d3170f06c385e36481baeb25c4",
+    "projectId": "default-project",
+    "stableId": "f4413df1-a1c1-4c6b-a078-018e8b6b5757",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "875",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "4f61bf7b-6cd7-4406-bb05-493236e9529b",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 201,
+      "maxDurationMs": 3618,
+      "requestMethod": "POST",
+      "requestRoute": "/api/v1/publication-tasks"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:31:39.577Z",
+    "outcome": "success",
+    "payloadSha256": "d52a27abeab0081aa68029ea8dcd0b893485eab4dcf58941cb494417d906fa6a",
+    "projectId": "",
+    "stableId": "ee15034e-040f-4470-949e-0f659aab5f66",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "project.publication.transition",
+    "actorId": "builtin-admin",
+    "auditId": "876",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "SYSTEM_TASK_TRANSITION",
+      "requestId": "",
+      "sessionId": "",
+      "sourceId": "publication.repository",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "fromState": "pending_authorization",
+      "nodeId": "node-1",
+      "rowVersion": "2",
+      "taskState": "preparing"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:31:41.517Z",
+    "outcome": "success",
+    "payloadSha256": "41105a3a3c3af562747dfda204d117fde8cf8a7bfedbae8b100ac5df1c36305c",
+    "projectId": "default-project",
+    "stableId": "db1e01e0-292d-438b-9111-f713c76cb303",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "877",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "e7ee4372-91aa-4570-9005-fb1134f0bcd8",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1342,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/publication-tasks"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:31:41.517Z",
+    "outcome": "success",
+    "payloadSha256": "c201811bffb7b36f69833ebb310f393a1bb61554fa8855c9663577f54abfe901",
+    "projectId": "",
+    "stableId": "248c7c08-708f-4e29-a9db-7d13cfa950c7",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "project.publication.transition",
+    "actorId": "builtin-admin",
+    "auditId": "882",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "SYSTEM_TASK_TRANSITION",
+      "requestId": "",
+      "sessionId": "",
+      "sourceId": "publication.repository",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "fromState": "preparing",
+      "nodeId": "node-1",
+      "rowVersion": "3",
+      "taskState": "prepared"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:31:49.170Z",
+    "outcome": "success",
+    "payloadSha256": "063abfa524fee49de2ed381636c0215a829dd6ce3a2355d11547e5a16152049c",
+    "projectId": "default-project",
+    "stableId": "77c8723c-2c29-4a69-ac33-5244d04fa6b9",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "project.publication.transition",
+    "actorId": "builtin-admin",
+    "auditId": "885",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "SYSTEM_TASK_TRANSITION",
+      "requestId": "",
+      "sessionId": "",
+      "sourceId": "publication.repository",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "fromState": "prepared",
+      "nodeId": "node-1",
+      "rowVersion": "4",
+      "taskState": "activating"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:32:00.939Z",
+    "outcome": "success",
+    "payloadSha256": "b3d439daeaa2a4d9a67e58b2604469216c3294f114beb1e3e989abba1f1665f7",
+    "projectId": "default-project",
+    "stableId": "d8b759b9-6ed6-4c5f-ba09-769503ee207a",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "project.publication.transition",
+    "actorId": "builtin-admin",
+    "auditId": "890",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "SYSTEM_TASK_TRANSITION",
+      "requestId": "",
+      "sessionId": "",
+      "sourceId": "publication.repository",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "fromState": "activating",
+      "nodeId": "node-1",
+      "rowVersion": "5",
+      "taskState": "node_applied_pending_commit"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:32:06.127Z",
+    "outcome": "success",
+    "payloadSha256": "343ae85aa73c251ca4da81428a143d3ccadcebe89ce47bf67e4c8424d9b68ecf",
+    "projectId": "default-project",
+    "stableId": "c665002a-b20e-4ee0-bae5-a8e1d6f596a8",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "project.publication.applied",
+    "actorId": "builtin-admin",
+    "auditId": "893",
+    "categories": [
+      "operation"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "draft-d4a9666d-ba6c-4ed8-bcf0-c03bcada991c",
+      "reasonCode": "SYSTEM_TASK_TRANSITION",
+      "requestId": "",
+      "sessionId": "",
+      "sourceId": "publication.repository",
+      "taskId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782"
+    },
+    "details": {
+      "fromState": "node_applied_pending_commit",
+      "nodeId": "node-1",
+      "rowVersion": "6",
+      "taskState": "completed"
+    },
+    "level": "info",
+    "moduleId": "project",
+    "occurredAt": "2026-11-15T09:32:17.216Z",
+    "outcome": "success",
+    "payloadSha256": "01099829e069ec7b4b5656cb77fac8c01e05ea72397c6f6259c38158d154deac",
+    "projectId": "default-project",
+    "stableId": "f8fca531-a463-4da5-9ac5-f74605d282af",
+    "subjectId": "publish-2a8f384f-0dc3-4ca1-aad7-3cacabdaa782",
+    "subjectType": "publication_task"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "933",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "f3a764a7-d256-47c3-a5ea-4751c38d746b",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2590,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/points"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:20.737Z",
+    "outcome": "success",
+    "payloadSha256": "d0f5b3cb3c89ec2cfb8337ee84a0ad216d6b5fd7b2aacf481812d6f72d2424be",
+    "projectId": "",
+    "stableId": "955f6cf7-dc45-4586-902e-584aab668b45",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "934",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "91082df2-c2d0-44ed-ab03-7222ff9c1de0",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 3124,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:21.239Z",
+    "outcome": "success",
+    "payloadSha256": "4ba874662f980263a11428224292af4ed986b7cbdf4e5ace7afd82ee0f7b78ff",
+    "projectId": "",
+    "stableId": "a455f5c9-a492-48f8-9a6e-a09c122033ee",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "935",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "aa2973fe-3040-4f3d-b2a2-9468d0175806",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 4272,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:22.420Z",
+    "outcome": "success",
+    "payloadSha256": "3b6bc9675159c4e64c8da225fd632ddb8d9273e0e5a8ac5c9482303b9eb74e73",
+    "projectId": "",
+    "stableId": "a396c903-8acd-42bd-9390-f37de2ed9a26",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "936",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "2bc43038-430e-4b83-a5c9-d2f5ee48ba31",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2324,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:23.649Z",
+    "outcome": "success",
+    "payloadSha256": "f1823afe55d8fa4d6cca8f46c6a5700c9554d9cd65bf1127592c43fd89600501",
+    "projectId": "",
+    "stableId": "1f830508-60b2-49ad-be86-ce4b67708e3a",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "940",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "315aeb1e-6df4-4c09-9016-c760e58b3996",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 1713,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/projects"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:50.710Z",
+    "outcome": "success",
+    "payloadSha256": "f5be4c17bdb7ce494b888e14ddca3e2aea2cd08bb75d5463287cf8131d1b376f",
+    "projectId": "",
+    "stableId": "7f001e8e-8b95-4ed2-a2da-fd0a0c928977",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "941",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "b901e568-256c-42ef-8bfe-0388eec726a5",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2389,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:51.388Z",
+    "outcome": "success",
+    "payloadSha256": "d726691216ac6e9f93ae019ca59550b5b3ac9c0736bee2e9e3603e1a7ba744e4",
+    "projectId": "",
+    "stableId": "5d73f1d1-79da-4e76-8a13-0adb92cbed1d",
+    "subjectId": "http",
+    "subjectType": "audit"
+  },
+  {
+    "action": "performance.http.slow",
+    "actorId": "scada-runtime",
+    "auditId": "942",
+    "categories": [
+      "performance"
+    ],
+    "context": {
+      "authzVersion": "0",
+      "commandId": "",
+      "configRevision": "",
+      "reasonCode": "HTTP_SLOW_REQUEST",
+      "requestId": "ff43c47b-10a6-483d-937a-4e38b196fba0",
+      "sessionId": "",
+      "sourceId": "12bf2c45-2e07-4df3-af57-18f308aeefe2",
+      "taskId": ""
+    },
+    "details": {
+      "durationCappedCount": "0",
+      "httpStatus": 200,
+      "maxDurationMs": 2271,
+      "requestMethod": "GET",
+      "requestRoute": "/api/v1/runtime/catalog/channels"
+    },
+    "level": "warning",
+    "moduleId": "performance",
+    "occurredAt": "2026-11-15T09:33:52.998Z",
+    "outcome": "success",
+    "payloadSha256": "c23ba161dcde55aa6c048ed021169e8e20b93c6ff68b3231d0f241ec6185e1f8",
+    "projectId": "",
+    "stableId": "299da8db-a8d4-4c04-a54f-ce5d60fb9345",
+    "subjectId": "http",
+    "subjectType": "audit"
+  }
+]

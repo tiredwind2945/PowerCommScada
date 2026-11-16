@@ -1,0 +1,216 @@
+{
+  "capturedAtUtc": "2026-11-15T13:22:46.860630Z",
+  "packageId": "0.1.0-44d322cba90c-20261115T131511Z",
+  "databaseServerUuid": "c3b9a55a-69e8-11f1-b7c3-6cb31193448c",
+  "schemas": [
+    "epacs",
+    "his",
+    "information_schema",
+    "mysql",
+    "performance_schema",
+    "powercommscada",
+    "sys"
+  ],
+  "oldActiveDirectoryExists": true,
+  "migrationCount": 58,
+  "businessStore": {
+    "schemaVersion": 1,
+    "instanceId": "instance-73c2bcf0a9733cfde48e452b1927a33b",
+    "business": "",
+    "version": "0",
+    "operations": []
+  },
+  "businessRowCounts": {
+    "alarm_recovery_anchor_points": 0,
+    "alarm_recovery_anchors": 0,
+    "alarm_recovery_checkpoints": 0,
+    "alarm_recovery_records": 0,
+    "alarm_runtime_states": 0,
+    "alarm_transitions": 0,
+    "calculated_history_samples": 0,
+    "control_commands": 0,
+    "control_recovery_records": 0,
+    "control_resource_guards": 0,
+    "event_consumer_checkpoints": 0,
+    "event_input_streams": 0,
+    "event_inputs": 0,
+    "forward_node_credentials": 0,
+    "forward_node_project_grants": 0,
+    "history_event_samples": 0,
+    "history_retention_baselines": 0,
+    "history_retention_chunks": 0,
+    "history_retention_commands": 0,
+    "history_retention_evidence": 0,
+    "history_retention_fixed_pins": 0,
+    "history_retention_heads": 0,
+    "history_retention_operations": 0,
+    "history_retention_pins": 0,
+    "history_retention_policies": 0,
+    "history_retention_producer_inputs": 0,
+    "history_retention_producers": 0,
+    "history_retention_raw_baselines": 0,
+    "history_retention_raw_heads": 0,
+    "history_retention_tasks": 0,
+    "history_samples": 0,
+    "logical_points": 0,
+    "observation_mono_boundaries": 0,
+    "observation_mono_heads": 0,
+    "package_jobs": 0,
+    "powercommscada_schema_migration_runs": 58,
+    "project_alarm_rules": 0,
+    "project_calculation_configs": 0,
+    "project_calculation_operations": 0,
+    "project_channels": 0,
+    "project_control_operations": 0,
+    "project_control_targets": 0,
+    "project_engineering_inspections": 0,
+    "project_engineering_operations": 0,
+    "project_engineering_point_baselines": 0,
+    "project_engineering_setups": 0,
+    "project_engineering_staged_rows": 0,
+    "project_engineering_staging_tasks": 0,
+    "project_equipment_directories": 0,
+    "project_equipment_operations": 0,
+    "project_forwarding_configs": 0,
+    "project_forwarding_operations": 0,
+    "project_node_runtime_artifacts": 0,
+    "project_point_assignment_sets": 0,
+    "project_point_assignments": 0,
+    "project_publication_batch_nodes": 0,
+    "project_publication_batch_operations": 0,
+    "project_publication_batches": 0,
+    "project_publication_bundle_bindings": 0,
+    "project_publication_tasks": 0,
+    "project_revisions": 0,
+    "project_runtime_bundle_blocks": 0,
+    "project_runtime_bundles": 0,
+    "project_scope_graphs": 0,
+    "project_scope_operations": 0,
+    "project_scope_plans": 0,
+    "project_scope_security_heads": 0,
+    "project_scope_security_points": 0,
+    "project_screen_operations": 0,
+    "project_screen_scenes": 0,
+    "projects": 1,
+    "realtime_partition_checkpoints": 0,
+    "realtime_point_checkpoints": 0,
+    "recovery_chunks": 0,
+    "recovery_generations": 0,
+    "recovery_observation_boundaries": 0,
+    "recovery_observation_inputs": 0,
+    "recovery_observation_installations": 0,
+    "recovery_observation_operations": 0,
+    "recovery_observation_streams": 0,
+    "report_audit": 0,
+    "report_chunks": 0,
+    "report_tasks": 0
+  },
+  "allCoreBusinessTablesEmpty": true,
+  "projects": [
+    "default-project\tpending_activation\tNULL"
+  ],
+  "users": [
+    "admin\t1\t0"
+  ],
+  "activeSessionCount": 0,
+  "proxyActive": "active",
+  "proxyEnabled": "enabled",
+  "container": {
+    "id": "d9a90e6f3a1f1d1a79fe779e2af35f24c6acf4d8710017aadf867154cf13521f",
+    "status": "running",
+    "restartCount": 0,
+    "user": "1001:1001",
+    "image": "powercommscada-runtime:ubuntu24",
+    "mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/epacs/powercommscada-latest-review-20261115",
+        "Destination": "/home/epacs/powercommscada-latest-review-20261115",
+        "Mode": "",
+        "RW": true,
+        "Propagation": "rprivate"
+      }
+    ],
+    "readOnlyRoot": true,
+    "networkMode": "host",
+    "restartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "capDrop": [
+      "ALL"
+    ],
+    "securityOpt": [
+      "no-new-privileges"
+    ]
+  },
+  "runtimeStatus": {
+    "schemaVersion": 1,
+    "scenario": "unconfigured",
+    "role": "combined",
+    "mode": "user",
+    "packageId": "0.1.0-44d322cba90c-20261115T131511Z",
+    "components": {
+      "Forward": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "pending-first-activation"
+      },
+      "Scada": {
+        "processRunning": true,
+        "processReady": true,
+        "businessState": "not-assessed"
+      }
+    }
+  },
+  "verificationSessionsLoggedOutSeparately": true,
+  "health": {
+    "business": "unconfigured",
+    "checks": [
+      {
+        "detail": "business=unconfigured; modules=persistence,identity",
+        "name": "business-runtime",
+        "status": "ok"
+      },
+      {
+        "detail": "模块边界已装配；不表示对应业务能力已经实现",
+        "name": "module-lifecycle",
+        "status": "ok"
+      },
+      {
+        "name": "transport",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "performance-log",
+        "status": "ok"
+      },
+      {
+        "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+        "name": "runtime-audit",
+        "status": "ok"
+      },
+      {
+        "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+        "name": "business-selection-worker",
+        "status": "ok"
+      },
+      {
+        "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+        "name": "audit-archive-read",
+        "status": "ok"
+      }
+    ],
+    "service": "powercommscada-server",
+    "startedAt": "2026-11-15T13:22:24.280Z",
+    "status": "ok",
+    "uptimeSeconds": 23,
+    "version": "0.1.0"
+  },
+  "certificateSha256": "1e4daeeca92c32ff12e47f08f6a7c740f959b679bc8301852c33f33a1da7300d",
+  "auditJournal": {
+    "directory": "/home/epacs/powercommscada-latest-review-20261115/data/scada/audit-journal",
+    "maximumBytes": 67108864
+  }
+}

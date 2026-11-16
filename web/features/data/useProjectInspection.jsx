@@ -22,7 +22,7 @@ export function useProjectInspection({projectId,revisionId,visible,onAccessLost,
       try{
          const result=await inspectProject({client,projectId,revisionId,pageFields,signal:abort.signal,onProgress:(done,total)=>{if(active)setState(s=>({...s,progress:done,total}));},readRuntime:async signal=>{
           const startedAt=Date.now(),config=await createForwardingClient({projectId}).published(signal);
-          if(config.revisionId!==revisionId)throw Error('巡检期间发布版本变化，请重新同步。');
+          if(config.revisionId!==revisionId)throw Error('巡检期间发布版本变化，请刷新。');
           const body=await createScadaRequester()(`/api/v1/forwarding/runtime?${new URLSearchParams({projectId})}`,{signal});
           return {startedAt,config,result:validateRuntime(body,projectId,revisionId)};
         }});

@@ -179,6 +179,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const [contextNotice, setContextNotice] = useState('');
   const [authorityPaused,setAuthorityPaused]=useState(false);
   const [publicationAuthorityRecheck,setPublicationAuthorityRecheck]=useState(false);
+  const [authorityInvalidation,setAuthorityInvalidation]=useState(0);
   const [workspaceNavigationLocked,setWorkspaceNavigationLock]=useState(false);
   const [centralMenuOpen,setCentralMenuOpen]=useState(false);
   const centralMenuToggle = useRef(null);
@@ -203,7 +204,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     router.current?.navigate('/login', {replace: true, force: true});
   }, [scope]);
 
-  useEffect(()=>subscribeAuthorityInvalidation(options=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityPaused(true);setPublicationAuthorityRecheck(options?.publicationRecovery===true&&browser.location.pathname==='/engineering');setContextNotice('配置或权限已更新，请重新核验并刷新页面数据。');}),[registry.authKind,scope,browser]);
+  useEffect(()=>subscribeAuthorityInvalidation(options=>{if(registry.authKind!=='sessionCookie')return;scope.advance();guards.current.clear();setAuthorityInvalidation(value=>value+1);setAuthorityPaused(true);setPublicationAuthorityRecheck(true);setContextNotice('正在自动核验当前权限并同步发布状态…');}),[registry.authKind,scope,browser]);
 
   useEffect(() => {
     const generation = scope.advance();
@@ -251,11 +252,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       onChange: async (context, isCurrent) => {
         const session = registry.authKind === 'sessionCookie' ? await client.restore() : stateRef.current.session;
         if (!isCurrent()) return;
-        scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
+        const allowed = workspaceForPath(context, registry, browser.location.pathname);
+        scope.advance(); guards.current.clear();
+        setSelectedWorkspaceId(allowed?.id || null); setLastWorkspace(allowed?.id || null);
         setState(current => ({...current, session, context}));
-        setAuthorityPaused(false);
-        setContextNotice('授权上下文已变化，正在使用当前可用的工作区。');
-        router.current?.navigate('/workspaces', {replace: true, force: true});
+        setAuthorityPaused(false); setContextNotice('');
+        if (!allowed) router.current?.navigate('/workspaces', {replace: true, force: true});
       }});
     revalidator.current = active;
     const refresh = () => active.refresh();
@@ -348,24 +350,23 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     }
   };
   const [authorityChecking, setAuthorityChecking] = useState(false);
-  const resumeAuthority = async () => {
-    if (authorityChecking) return;
-    const generation = scope.generation;
-    setAuthorityChecking(true);
-    try {
-      const verified = await revalidator.current?.refresh();
-      if (verified && scope.current(generation)) {
-        scope.advance(); setContextNotice(''); setAuthorityPaused(false);
-      }
-    } finally {setAuthorityChecking(false);}
-  };
   useEffect(()=>{
     if(!authorityPaused||!publicationAuthorityRecheck)return;
-    // A publication installs a new scope. Clear the old UI first, then use the
-    // normal authenticated revalidator; restored editors only query their journal.
-    setPublicationAuthorityRecheck(false);
-    void resumeAuthority();
-  },[authorityPaused,publicationAuthorityRecheck]);
+    // Old privileged views remain unmounted until a fresh authenticated check
+    // succeeds. Temporary failures retry here; no browser reload is required.
+    let stopped=false, timer; let failures=0;
+    const check=async()=>{
+      const generation=scope.generation; setAuthorityChecking(true);
+      try {
+        const verified=await revalidator.current?.refresh();
+        if(stopped||!scope.current(generation))return;
+        if(verified){scope.advance();setContextNotice('');setAuthorityPaused(false);setPublicationAuthorityRecheck(false);}
+        else if(++failures<12)timer=browser.setTimeout(check,[1000,2000,5000][Math.min(failures-1,2)]);
+        else setPublicationAuthorityRecheck(false);
+      } finally {if(!stopped)setAuthorityChecking(false);}
+    };
+    void check();return()=>{stopped=true;browser.clearTimeout(timer);};
+  },[authorityPaused,publicationAuthorityRecheck,authorityInvalidation,scope,browser]);
   const refreshAuthorizationContext = useCallback(() => revalidator.current?.refresh(), []);
   const requestGeneration = scope.generation;
   const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness,
@@ -410,7 +411,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <WorkspaceNavigation id="workspace-navigation" items={navigation || []} modules={workspaceContext.modules} path={centralNavigation ? path : inMaintenance ? maintenanceEntry?.path : path} onNavigate={navigate} locked={workspaceNavigationLocked} business={selectedBusiness} mobileOpen={centralMenuOpen} onMobileNavigate={closeCentralMenu} centralCanOpenUsers={maintenanceEntries.some(item=>item.path==='/engineering') && workspaceContext.modules.includes('configuration') && workspaceContext.modules.includes('identity')}>
           {registry.hostKind === 'scada' && <div id="scada-engineering-navigation-slot"/>}
         </WorkspaceNavigation>
-        <main className="pc-workspace-main" aria-label={path==='/system-info' ? '系统信息' : inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><p role="status">配置或权限已更新，请重新核验并刷新页面数据。</p><button type="button" disabled={authorityChecking} onClick={resumeAuthority}>{authorityChecking?'正在重新核验…':'重新核验并刷新'}</button></section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
+        <main className="pc-workspace-main" aria-label={path==='/system-info' ? '系统信息' : inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><h2>正在同步配置与发布状态</h2><p role="status">{publicationAuthorityRecheck?'正在自动重新核验当前权限，随后继续查询原发布进度…':'当前服务暂时无法核验，可在此继续查询。'}</p>{!publicationAuthorityRecheck&&<button type="button" disabled={authorityChecking} onClick={()=>setPublicationAuthorityRecheck(true)}>继续核验</button>}</section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
   </div>;

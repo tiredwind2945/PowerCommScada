@@ -201,19 +201,23 @@ PublicationPreparationGate::authorize(
             publication.requiredCapabilities.insert(name);
         }
     }
-    if (QJsonDocument::fromJson(source.artifact.modelJson).object().contains("iec61850Resources")) {
+    // All capability checks inspect the same immutable artifact. Parse it once
+    // per authorization phase; the task, source and permissions are still
+    // freshly checked for each phase above.
+    const auto artifactObject = QJsonDocument::fromJson(source.artifact.modelJson).object();
+    if (artifactObject.contains("iec61850Resources")) {
         for (const auto &name:{QStringLiteral("iec61850ResourcesV1"),QStringLiteral("iec61850DataV1")}) {
             if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
                 return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
             publication.requiredCapabilities.insert(name);
         }
     }
-    if(QJsonDocument::fromJson(source.artifact.modelJson).object().contains("scadaDerivedInputs")){
+    if(artifactObject.contains("scadaDerivedInputs")){
         const auto name=QStringLiteral("derivedPointInputV1");
         if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_DERIVED_CAPABILITY_MISMATCH")));
         publication.requiredCapabilities.insert(name);
     }
-    if(QJsonDocument::fromJson(source.artifact.modelJson).object().contains("ev8000Outputs")){
+    if(artifactObject.contains("ev8000Outputs")){
         const auto name=QStringLiteral("ev8000PointOutputV1");
         if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_EV8000_CAPABILITY_MISMATCH")));
         publication.requiredCapabilities.insert(name);

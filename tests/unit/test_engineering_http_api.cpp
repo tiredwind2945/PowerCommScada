@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QMutexLocker>
 #include <QTest>
+#include <QElapsedTimer>
 #include <QThread>
 #include <QSemaphore>
 #include <atomic>
@@ -238,7 +239,9 @@ private slots:
             QVERIFY(input.open(QIODevice::ReadOnly));const auto raw=input.readAll();
             file["contentBase64"]=QString::fromLatin1(raw.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
             request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId","channel-1"},{"file",file}}).toJson(QJsonDocument::Compact);
+            QElapsedTimer timer;timer.start();
             const auto response=wait(h.api.checkPointFile(request));QCOMPARE(response.status,200);
+            qInfo().nospace()<<"pointFileRows="<<count<<" elapsedMs="<<timer.elapsed()<<" responseSha="<<QCryptographicHash::hash(response.body,QCryptographicHash::Sha256).toHex();
             const auto result=json(response);QVERIFY2(result["valid"].toBool()==(count==10000),qPrintable(QString::fromUtf8(response.body)));
             if(count==10001){bool rowLimit=false;for(const auto &v:result["issues"].toArray())rowLimit|=v.toObject()["code"]=="ROW_LIMIT_EXCEEDED";QVERIFY(rowLimit);}
         }
@@ -542,6 +545,28 @@ private slots:
         auto download=h.request("file");download.query+="&fileId=file-1";QCOMPARE(wait(h.api.file(download)).status,403);
         {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions())};}
         const auto file=wait(h.api.file(download));QCOMPARE(file.status,200);QVERIFY(file.body.startsWith("sourcePointId,"));
+    }
+    void cachedSetupStillUsesCurrentRevisionContentAndAuthorization() {
+        Harness h;const auto plan=planEngineeringSetup(h.s->snapshot,{"node-1"});QVERIFY(plan.ready);
+        auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["generated"]=plan.projection.generated;
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        // Generation stamps the version that the successful commit will create.
+        ++h.s->snapshot.revision.rowVersion;
+        auto response=wait(h.api.setup(h.request()));QCOMPARE(response.status,200);auto body=json(response);
+        QCOMPARE(body["generationCurrent"],QJsonValue(true));QCOMPARE(body["generationInputCurrent"],QJsonValue(true));
+        QCOMPARE(body["setup"].toObject(),engineeringSetupSummary(h.s->snapshot.setup));
+        ++h.s->snapshot.revision.rowVersion;
+        response=wait(h.api.setup(h.request()));QCOMPARE(response.status,200);body=json(response);
+        QCOMPARE(body["generationCurrent"],QJsonValue(false));QCOMPARE(body["generationInputCurrent"],QJsonValue(true));
+        auto sources=input["sources"].toArray();auto source=sources[0].toObject();source["remoteAddress"]="192.0.2.222";sources[0]=source;input["sources"]=sources;
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        response=wait(h.api.setup(h.request()));QCOMPARE(response.status,200);body=json(response);
+        QCOMPARE(body["generationInputCurrent"],QJsonValue(false));QCOMPARE(body["generationCurrent"],QJsonValue(false));
+        h.s->revokeOnRead=true;response=wait(h.api.setup(h.request()));QCOMPARE(response.status,403);QVERIFY(!response.body.contains("points.csv"));
+        h.s->revokeOnRead=false;h.s->authorization.bindings={binding(permissions())};
+        auto files=source["files"].toArray();auto file=files[0].toObject();file["sha256"]=QString(64,'0');files[0]=file;source["files"]=files;sources[0]=source;input["sources"]=sources;
+        h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+        response=wait(h.api.setup(h.request()));QCOMPARE(response.status,503);QVERIFY(!response.body.contains("points.csv"));
     }
 };
 QTEST_GUILESS_MAIN(EngineeringHttpApiTest)

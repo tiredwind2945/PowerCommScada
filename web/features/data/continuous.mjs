@@ -6,15 +6,15 @@ export async function readContinuousDirectory(client, fields, signal, isActive =
     if (signal.aborted || !isActive()) return null;
     const body = await client.points({...fields, limit: 100, afterPointId, ...(first ? {expectedActiveRevisionId: first.activeRevisionId} : {})}, signal);
     if (signal.aborted || !isActive()) return null;
-    if (first && body.activeRevisionId !== first.activeRevisionId) throw new Error('工程版本已变化，请重新同步点表。');
+    if (first && body.activeRevisionId !== first.activeRevisionId) throw new Error('工程版本已变化，请刷新点表。');
     first ||= body;
     for (const point of body.points) {
-      if (ids.has(point.pointId)) throw new Error('点表目录发生变化，请重新同步。');
+      if (ids.has(point.pointId)) throw new Error('点表目录发生变化，请刷新。');
       ids.add(point.pointId);points.push(point);
     }
     if (points.length > 20000 || points.length === 20000 && body.nextAfterPointId) throw new Error('匹配点位超过连续列表的 20000 点预算，请按通道或名称缩小范围。');
     afterPointId = body.nextAfterPointId;
-    if (afterPointId && (cursors.has(afterPointId) || !body.points.length)) throw new Error('点表游标未推进，请重新同步。');
+    if (afterPointId && (cursors.has(afterPointId) || !body.points.length)) throw new Error('点表游标未推进，请刷新。');
     cursors.add(afterPointId);
   } while (afterPointId);
   return {...first, points, nextAfterPointId: null};

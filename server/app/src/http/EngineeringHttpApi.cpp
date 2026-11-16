@@ -461,15 +461,19 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return final(std::move(response));
             }
             QStringList nodes=m_nodes?m_nodes(projectId):QStringList{};nodes.removeDuplicates();nodes.sort();
-            if(mode==Mode::Setup)return final(transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},
+            if(mode==Mode::Setup){
+                const auto projection=snapshot.setup.rowVersion?engineeringSetupReadProjection(snapshot.setup):std::optional<EngineeringSetupReadProjection>{};
+                if(snapshot.setup.rowVersion&&!projection)return unavailableResponse(context,false);
+                return final(transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},
                 {"projectName",snapshot.project.name},{"projectStatus",projectStatusName(snapshot.project.status)},
                 {"activeRevisionId",snapshot.project.activeRevisionId.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(snapshot.project.activeRevisionId)},
                 {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
-                {"setup",snapshot.setup.rowVersion?QJsonValue(engineeringSetupSummary(snapshot.setup)):QJsonValue(QJsonValue::Null)},
+                {"setup",projection?QJsonValue(projection->summary):QJsonValue(QJsonValue::Null)},
                 {"nodeIds",QJsonArray::fromStringList(nodes)},{"channelCount",snapshot.channelCount},{"pointCount",snapshot.pointCount},{"screenCount",snapshot.screenCount},
-                {"generationCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup))&&g.value("revisionRowVersion").toString()==QString::number(snapshot.revision.rowVersion);}()},
-                {"generationInputCurrent",[&](){QJsonObject setup;if(!snapshot.setup.rowVersion||!decodeEngineeringSetup(snapshot.setup.setupJson,&setup))return false;const auto g=setup.value("generated").toObject();return !g.isEmpty()&&g.value("inputSha256").toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup));}()},
+                {"generationCurrent",projection&&projection->generationInputCurrent&&projection->generatedRevisionRowVersion==snapshot.revision.rowVersion},
+                {"generationInputCurrent",projection&&projection->generationInputCurrent},
                 {"canGenerate",allowed(authorization,projectId,true,false)},{"cadConversionEnabled",fixedBusiness!="central"&&bool(m_dwgConverter)},{"auxiliaryStructureEnabled",true},{"pdfImportEnabled",bool(m_pdfReader)},{"supportedPointFormats",QJsonArray{"csv","tsv","txt","xlsx","xls"}},{"supportedAutomaticProtocols",QJsonArray{"iec104"}}}));
+            }
             QJsonObject data;if(snapshot.setup.rowVersion&&!decodeEngineeringSetup(snapshot.setup.setupJson,&data))return unavailableResponse(context,false);
             if(mode==Mode::File){const auto selected=findFile(data,query.value("fileId"));if(selected.isEmpty())return publicError(context,404,"ENGINEERING_FILE_NOT_FOUND",QStringLiteral("附件不存在"));
                 transport::HttpResponse response;response.contentType="application/octet-stream";response.body=QByteArray::fromBase64(selected.value("contentBase64").toString().toLatin1());
@@ -516,7 +520,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     plan.ready=false;plan.report["ready"]=false;plan.report["issues"]=issues;plan.report["issueCount"]=issues.size();plan.report["generationKind"]="auxiliary_runtime";
                     plan.sha256=engineeringDigest({{"base",QString::fromLatin1(plan.sha256)},{"stage","runtime_candidates"}});plan.report["planSha256"]=QString::fromLatin1(plan.sha256);
                 }
-            }else plan=planEngineeringSetup(snapshot,nodes);
+            }else plan=planEngineeringSetup(snapshot,nodes,mode==Mode::Generate
+                ? EngineeringPlanDetail::Generation : EngineeringPlanDetail::Full);
             authorization=current();if(!allowed(authorization,projectId,true,false))return denied(context);
             if(mode==Mode::StateDefaultsPage){
                 if(!plan.ready)return publicError(context,422,"ENGINEERING_NOT_READY",QStringLiteral("工程检查未通过，请先到采集配置处理检查项，再重新预览"));

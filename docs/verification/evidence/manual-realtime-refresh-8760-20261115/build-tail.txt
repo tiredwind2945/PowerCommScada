@@ -1,0 +1,26 @@
+../.build/linux-package/web/scada/.vite/manifest.json                          0.88 kB │ gzip:   0.31 kB
+../.build/linux-package/web/scada/assets/cad-layout-worker.js                 19.89 kB
+../.build/linux-package/web/scada/module-graph.json                           30.49 kB │ gzip:   4.64 kB
+../.build/linux-package/web/scada/assets/brand-BVyVvIiY.png                  463.39 kB
+../.build/linux-package/web/scada/assets/station-overview-v2-BtPk8m7R.png  2,370.65 kB
+../.build/linux-package/web/scada/assets/native-surface-BJ4_l52K.css         286.89 kB │ gzip:  42.79 kB
+../.build/linux-package/web/scada/assets/index-D575uEIM.css                  597.70 kB │ gzip:  98.04 kB
+../.build/linux-package/web/scada/assets/index-BnJ8cvXG.js                 2,734.49 kB │ gzip: 817.74 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 5.57s
+scada: 607 production modules, 40 verified resources
+Unified Web resources: /home/epacs/Code/powercommscada/.build/linux-package/web
+[2/7] Generating web/qrc_powercomm_web.cpp
+[3/7] Automatic MOC for target powercommscada_app
+[4/6] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/__/__/web/qrc_powercomm_web.cpp.o
+[5/6] Linking CXX static library server/app/libpowercommscada_app.a
+[6/6] Linking CXX executable server/app/powercommscada-server
+scada: 607 production modules, 40 verified resources
+{"package": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.QbglhWs6/powercommscada-0.1.0-44d322cba90c-20261115T150057Z-x86_64.tar.gz", "sha256": "3b4b53635afe46f152a96f64bd14f570bf81f585c0bc3cae8fd5c0ffe9f37e44", "installer": "/home/epacs/Code/powercommscada/.build/linux-package/package-output.QbglhWs6/powercommscada-installer-0.1.0-44d322cba90c-20261115T150057Z-x86_64.pyz", "installerSha256": "80d463304397594387d34ff91e8b9b9277dbd8d8561d562a65f98b6ff9f1650c", "releaseEligible": false, "components": ["Forward", "Scada"], "runtime": {"Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl", "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"}}
+开发包生成完成：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.tar.gz
+未运行测试，不能作为正式发布包。
+单文件安装器：/home/epacs/Code/powercommscada/.build/delivery-artifacts/powercommscada-linux-dev.pyz

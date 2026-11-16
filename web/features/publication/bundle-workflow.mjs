@@ -1,3 +1,4 @@
+import {recoverPublicationRead} from '../project/publication-read.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {createPublicationBatchClient,validBatchId,validateBatch} from './client.mjs';
 import {publicationBatchIntent,validPublicationBatchIntent} from './pending.mjs';
@@ -12,7 +13,8 @@ export function readBundlePublication(c,storage=globalThis.sessionStorage){
 }
 export function hasBundlePublication(c,storage=globalThis.sessionStorage){try{return !!storage?.getItem(key(c));}catch{return true;}}
 export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,storage=globalThis.sessionStorage,onProgress=()=>{},makeId=p=>`${p}-${crypto.randomUUID()}`}={}){
-  const request=createScadaRequester(fetcher,{timeoutMs:120000});
+  const rawRequest=createScadaRequester(fetcher,{timeoutMs:120000,publicationRecovery:true});
+  const request=(url,options={})=>options.method==='POST'?rawRequest(url,options):recoverPublicationRead(()=>rawRequest(url,options),{current:()=>!options.signal?.aborted});
   const batches=createPublicationBatchClient(c,fetcher);
   const engineering=createEngineeringWorkflow({...c,fetchImpl:fetcher});
   let journal=readBundlePublication(c,storage);
@@ -33,9 +35,9 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     }
     retain({...journal,stage:'observing',intent:null,batch:value});return value;
   }
-  async function publish(revisionId,signal,{autoRuntime=false}={}){
+  async function publish(revisionId,signal,{autoRuntime=false,runtimeTarget=null}={}){
     if(journal)throw Error('请先核查原批次，不能创建新的发布。');
-    retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null,autoRuntime:autoRuntime===true});
+    retain({schemaVersion:1,actorUserId:c.actorUserId,projectId:c.projectId,revisionId,batchId:makeId('batch'),stage:'preparing',intent:null,batch:null,autoRuntime:autoRuntime===true,runtimeTarget});
     const target=await engineering.targets(revisionId);
     if(!target.nodes.length||target.nodes.length>16)throw Error('发布节点集合无效。');
     for(const nodeId of target.nodes){

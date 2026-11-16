@@ -140,6 +140,7 @@ class RuntimeCatalogHttpTest final : public QObject {
 private slots:
     void calculatedDirectoryRequiresOneDependencyGrantAndFinalRecheck();
     void channelWitnessMustRemainAuthorized();
+    void channelWitnessScanSkipsOnlyAlreadyCoveredChannels();
     void ancestorReadFiltersBeforePaginationAndFencesOldResponse();
     void equipmentOnlyProjectDiscoveryRequiresOneBindingAndActiveDirectory();
     void pointScopeProjectDiscoveryAndNoScopeUnion();
@@ -156,6 +157,27 @@ private slots:
     void indexFingerprintChangesWithTrustedGraph();
     void destinationFilterRequiresCurrentProjectForwardingPermission();
 };
+void RuntimeCatalogHttpTest::channelWitnessScanSkipsOnlyAlreadyCoveredChannels()
+{
+    auto state=initial();state->partitioned=true;
+    const auto secondKey=project::runtimeCatalogChannelKey(u"node:1",u"channel:2");
+    state->snapshot.channels.append({secondKey,"node:1","channel:2","第二通道",false});
+    state->snapshot.points[1].channelKeys.insert(secondKey);
+    state->snapshot.points[2].channelKeys={secondKey};
+    state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-1"),grant("point.read",identity::ScopeType::Point,"point-3")};
+    identity::BoundedAuthenticationWorker auth([state](QString *){return std::make_unique<AuthBackend>(state);});QVERIFY(auth.start());
+    app::RuntimeCatalogHttpApi api(auth,[state]{return std::make_unique<CatalogBackend>(state);});
+    const auto input=request(*state,"purpose=realtime&projectId=project-1&limit=1");
+    auto first=api.channels(input);first.waitForFinished();QCOMPARE(first.result().status,200);
+    const auto firstBody=json(first.result());QCOMPARE(firstBody["channels"].toArray().size(),1);
+    const auto cursor=firstBody["nextAfterChannelKey"].toString();QVERIFY(!cursor.isEmpty());
+    auto second=api.channels(request(*state,"purpose=realtime&projectId=project-1&limit=1&afterChannelKey="+cursor));second.waitForFinished();
+    QCOMPARE(second.result().status,200);QCOMPARE(json(second.result())["channels"].toArray().size(),1);
+    {QMutexLocker lock(&state->mutex);state->auth.bindings={grant("point.read",identity::ScopeType::Point,"point-1")};}
+    auto restricted=api.channels(input);restricted.waitForFinished();QCOMPARE(restricted.result().status,200);
+    QCOMPARE(json(restricted.result())["channels"].toArray().size(),1);QVERIFY(json(restricted.result())["nextAfterChannelKey"].isNull());
+    api.stop();auth.stop();
+}
 void RuntimeCatalogHttpTest::channelWitnessMustRemainAuthorized()
 {
     auto state=initial();state->auth.bindings={grant("history.read",identity::ScopeType::Project,"project-1")};

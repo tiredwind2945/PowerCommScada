@@ -1,0 +1,3 @@
+PASS forward: focus/visibility retain page, filter, details and socket; no periodic catalog reads; refresh button, live values, disconnect, route hide and revocation
+PASS auxiliary: focus/visibility retain page, filter, details and socket; no periodic catalog reads; refresh button, live values, disconnect, route hide and revocation
+PASS central: focus/visibility retain page, filter, details and socket; no periodic catalog reads; refresh button, live values, disconnect, route hide and revocation

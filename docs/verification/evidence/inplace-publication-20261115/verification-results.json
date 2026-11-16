@@ -1,0 +1,30 @@
+{
+  "isolated-all-web": {
+    "sha256": "9065ceeed9f72ada9d628adcb54dd2e6169f1fd3599344a751c69732f6718519",
+    "tail": "  ---\n  duration_ms: 1.218514\n  type: 'test'\n  ...\n1..1497\n# tests 1616\n# suites 0\n# pass 1616\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 29125.511982"
+  },
+  "isolated-browser-2": {
+    "sha256": "34625ca222ef81b773b886e73d82374d431f58b462bedc10cc010bd431135c17",
+    "tail": "PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; shell scope change clears old views and automatically recovers on the same authorized page."
+  },
+  "controller-browser-4": {
+    "sha256": "5c3220cb6ed4611e2166f1ac02ecf446f866d7c1f6cb683b935e2a7fb4bd8a6d",
+    "tail": "Checking central-click\nChecking forward-click\nChecking central-race\nChecking central-resume\nChecking central-resume-no-intent\nChecking central-resume-wrong-node\nChecking central-resume-stale\nPASS central publication navigates after confirmed completion; remount restores only matching intent and never repeats dispatch"
+  },
+  "partition-browser": {
+    "sha256": "054780fa2066bceb7d8a5bb74b3f10a34f7a5cd5752cda91dd935bfc874c1946",
+    "tail": "PASS explicit publication enters runtime only after ready; restored completion does not redirect"
+  },
+  "poll-test": {
+    "sha256": "144893829c5839410b049b2203bea60de521c3028a313b31adaf1d862a81856d",
+    "tail": "PASS: publication read failures recover with bounded backoff, original task identity and cancellation/authorization guards"
+  },
+  "runtime-test": {
+    "sha256": "45c55ad41e1f1b0db537981b66e522d4a0deaf40805459b1ade59370951eda5c",
+    "tail": "PASS: publication waits for editor acknowledgement, then opens fresh realtime data for all businesses"
+  },
+  "final-web": {
+    "sha256": "4bc679684ff6112a0075d4196a6387258c898e785377de1c1d4063fc2413d288",
+    "tail": "  ---\n  duration_ms: 33.649951\n  type: 'test'\n  ...\n1..5\n# tests 5\n# suites 0\n# pass 5\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 124.678662"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "observation": "只读 SSH 和产品专用数据库查询；UTC 时间；慢请求按完成时间记录，不能单凭时间证明为同一浏览器操作",
+  "host": "172.18.87.60",
+  "revisionId": "draft-01f42d3c-234b-4657-b37b-30803a1ec616",
+  "revisionPoints": 30000,
+  "publicationId": "publish-985e2708-0fed-4e93-8841-1cd3275481d2",
+  "publicationStatus": "completed",
+  "requestEvents": [
+    {"completedUtc": "2026-11-15T14:25:17.877Z", "method": "POST", "route": "/api/v1/engineering/setup", "durationMs": 10490},
+    {"completedUtc": "2026-11-15T14:25:20.491Z", "method": "GET", "route": "/api/v1/engineering/setup", "durationMs": 2605},
+    {"completedUtc": "2026-11-15T14:25:57.329Z", "method": "POST", "route": "/api/v1/engineering/plan", "durationMs": 36812},
+    {"completedUtc": "2026-11-15T14:26:50.105Z", "method": "POST", "route": "/api/v1/engineering/generate", "durationMs": 49193},
+    {"completedUtc": "2026-11-15T14:26:53.978Z", "method": "GET", "route": "/api/v1/engineering/setup", "durationMs": 3863},
+    {"completedUtc": "2026-11-15T14:27:04.861Z", "method": "POST", "route": "/api/v1/draft-artifacts", "durationMs": 10797},
+    {"completedUtc": "2026-11-15T14:27:08.320Z", "method": "POST", "route": "/api/v1/publication-tasks", "durationMs": 3435}
+  ],
+  "taskTransitions": [
+    {"utc": "2026-11-15T14:27:08.298Z", "state": "pending_authorization"},
+    {"utc": "2026-11-15T14:27:09.685Z", "state": "preparing"},
+    {"utc": "2026-11-15T14:27:16.949Z", "state": "prepared"},
+    {"utc": "2026-11-15T14:27:27.544Z", "state": "activating"},
+    {"utc": "2026-11-15T14:27:32.709Z", "state": "node_applied_pending_commit"},
+    {"utc": "2026-11-15T14:27:43.340Z", "state": "completed"}
+  ],
+  "limits": "该任务发生在 23:00 左右程序更新之前；当前版本尚无新任务同口径测试。没有触发发布、修改数据或重启服务。"
+}

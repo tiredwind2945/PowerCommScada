@@ -146,6 +146,7 @@ QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QSt
 struct Planner {
     const EngineeringSnapshot &snapshot;
     QStringList nodes;
+    EngineeringPlanDetail detail;
     QJsonObject data,old,resolutions;
     QJsonArray issues,warnings,files,rows;
     QJsonArray identityReviews;
@@ -161,6 +162,9 @@ struct Planner {
     QMap<QString,QString> pointCategories,pointEquipment,automaticEquipment;
     QSet<QString> importedPoints,missingNodeChannels;
     QMap<QString,QPair<QString,QString>> changedAutomaticFiles;
+    // A file can have multiple historical hashes; retain whether they differ
+    // so that any mismatch still triggers the same review as the full scan.
+    QHash<QString,QPair<QJsonValue,bool>> automaticSourceHashes;
     QSet<quint32> monitorIndexes;
     int rowCount=0,issueCount=0,unassignedCount=0;
     bool inputReadIncomplete=false,sourceIdentityIncomplete=false;
@@ -202,10 +206,9 @@ struct Planner {
     }
     bool identitySourceChanged(const QJsonObject &source,const QJsonObject &file) {
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
-        for(const auto &v:old.value("origins").toObject()) {const auto origin=v.toObject();
-            if(origin.value("fileId")==fileId&&origin.contains("autoSourceSha256")&&origin.value("autoSourceSha256")!=file.value("sha256")) {
-                changedAutomaticFiles.insert(fileId,qMakePair(channelId,file.value("sha256").toString()));return true;
-            }
+        const auto found=automaticSourceHashes.constFind(fileId);
+        if(found!=automaticSourceHashes.cend()&&(found->second||found->first!=file.value("sha256"))) {
+            changedAutomaticFiles.insert(fileId,qMakePair(channelId,file.value("sha256").toString()));return true;
         }
         return false;
     }
@@ -252,7 +255,7 @@ struct Planner {
                 issue("AUTO_IDENTITY_SOURCE_CHANGED",QStringLiteral("点表中的点数、顺序、类型或地址有变化，当前无法安全确认原点对应关系；已保留原有配置，请核对点表和现场资料。"),"mapping",it.value().first,fileId);}
         }
     }
-    void readFile(const QJsonObject &source,const QJsonObject &file,QMap<int,quint64> *typedSequences=nullptr,int *sharedFileRows=nullptr,int *sharedScanRows=nullptr) {
+    void readFile(const QJsonObject &source,const QJsonObject &file,QMap<int,quint64> *typedSequences=nullptr,int *sharedFileRows=nullptr,int *sharedScanRows=nullptr,const QJsonArray *knownSheets=nullptr) {
         int localFileRows=0,localScanRows=0;int &fileRows=sharedFileRows?*sharedFileRows:localFileRows;int &scanRows=sharedScanRows?*sharedScanRows:localScanRows;
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
         identitySourceChanged(source,file);
@@ -260,9 +263,12 @@ struct Planner {
         QStringList headers;QJsonObject mapping=file.value("mapping").toObject();QJsonArray sheetNames,samples;
         QString sheet=file.value("sheetName").toString();const int headerRow=file.value("headerRow").toInt();
         if(file.value("format")=="xlsx"||file.value("format")=="xls") {
-            const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);
-            if(!inspected.valid){inputReadIncomplete=true;issue(inspected.code,inspected.message,"mapping",channelId,fileId);return;}
-            sheetNames=inspected.sheets;
+            if(knownSheets)sheetNames=*knownSheets;
+            else {
+                const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);
+                if(!inspected.valid){inputReadIncomplete=true;issue(inspected.code,inspected.message,"mapping",channelId,fileId);return;}
+                sheetNames=inspected.sheets;
+            }
             if(sheet.isEmpty()&&sheetNames.size()==1)sheet=sheetNames.first().toObject().value("name").toString();
             if(sheet.isEmpty()) {
                 files.append(QJsonObject{{"fileId",fileId},{"channelId",channelId},{"sheets",sheetNames},{"headers",QJsonArray{}},{"mapping",mapping},{"sampleRows",QJsonArray{}}});
@@ -342,7 +348,7 @@ struct Planner {
         if(!inspected.valid){inputReadIncomplete=true;issue(inspected.code,inspected.message,"mapping",source.value("channelId").toString(),file.value("fileId").toString());return;}
         const auto explicitSheet=file.value("sheetName").toString();
         const auto selected=engineeringAutomaticSheets(inspected.sheets,explicitSheet);
-        if(selected.isEmpty()){readFile(source,file,&typedSequences,&fileRows,&scanRows);return;}
+        if(selected.isEmpty()){readFile(source,file,&typedSequences,&fileRows,&scanRows,&inspected.sheets);return;}
         for(const auto &sheet:selected){
             auto part=file;part["sheetName"]=sheet;
             if(explicitSheet.isEmpty()){
@@ -350,7 +356,9 @@ struct Planner {
                 if(!header){inputReadIncomplete=true;issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),"mapping",source.value("channelId").toString(),file.value("fileId").toString());continue;}part["headerRow"]=header;
             }
             if(!part.contains("ioaStart"))part["ioaStart"]=1;
-            part["autoDefaultTypeId"]=engineeringAutomaticSheetType(sheet);readFile(source,part,&typedSequences,&fileRows,&scanRows);
+            // Reuse the validated sheet directory within this file only. The
+            // selected-sheet reader still validates every actual input row.
+            part["autoDefaultTypeId"]=engineeringAutomaticSheetType(sheet);readFile(source,part,&typedSequences,&fileRows,&scanRows,&inspected.sheets);
             if(fileRows>MaximumEngineeringFileRows||scanRows>11000||rowCount>engineeringQuickRowLimit(data["scheme"].toString()))break;
         }
         for(const auto &v:inspected.sheets){const auto originalName=v.toObject().value("name").toString();const auto name=originalName.trimmed();
@@ -519,6 +527,10 @@ struct Planner {
             {"name",displayName},{"category",categoryId},{"code",channelId+":"+equipmentCode},
             {"description",QStringLiteral("来源：%1；设备编码：%2").arg(source.value("name").toString(),equipmentCode)},{"configurationStatus","ready"},
             {"attributeDefinitions",QJsonArray{}},{"attributeValues",QJsonArray{}},{"slots",QJsonArray{}},{"pointBindings",QJsonArray{}}});
+        // Forward keeps source/device provenance, but publishes no equipment
+        // directory. Do not repeatedly detach growing slot/binding arrays that
+        // will be discarded after reading the source rows.
+        if(data.value("scheme")!="forward") {
         auto device=devices.value(deviceId);auto slotValues=device.value("slots").toArray(),bindings=device.value("pointBindings").toArray();
         auto slotId=stable(u"slot-",{pointId}),equipmentBindingId=stable(u"eb-",{deviceId,pointId});
         for(const auto &v:old.value("equipment").toObject().value(deviceId).toObject().value("pointBindings").toArray()){
@@ -526,6 +538,7 @@ struct Planner {
         slotValues.append(QJsonObject{{"slotId",slotId},{"name",name},{"allowedPointTypes",QJsonArray{logicalPointTypeName(type)}},{"unit",p.unit},{"required",true}});
         bindings.append(QJsonObject{{"bindingId",equipmentBindingId},{"slotId",slotId},{"pointId",pointId}});
         device.insert("slots",slotValues);device.insert("pointBindings",bindings);devices.insert(deviceId,device);
+        }
         pointCategories.insert(pointId,categoryId);pointEquipment.insert(pointId,displayName);
         } else ++unassignedCount;
         auto origin=QJsonObject{{"channelId",channelId},{"sourcePointKey",sourceKey},{"fileId",fileId},{"row",row},
@@ -533,9 +546,16 @@ struct Planner {
         if(automaticIdentity){origin["sourceSheet"]=file.value("sheetName");origin["autoSourceSha256"]=file.value("sha256");}
         if(unassigned){origin["unassigned"]=true;origin["equipmentId"]=QString{};origin["equipmentCode"]=QString{};}
         origins.insert(pointId,origin);
+        // Identity review uses only these two fields for each accepted row.
+        // Generation must still collect them for every file, including files
+        // encountered before another entry marks the same file ID as changed.
+        if(detail==EngineeringPlanDetail::Generation) {
+            rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId}});
+        } else {
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
             {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",unassigned?QString{}:deviceId},{"equipmentName",unassigned?QStringLiteral("未分配设备"):displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"stateDefaultCandidate",stateDefaultJson(stateCandidate,name)},{"semanticMatch",semanticMatch(pointId,sourceKey,name)},{"recognition",recognition},{"structure",structure}});
         if(!monitorText.isEmpty()){auto candidate=rows.last().toObject();candidate.insert("monitorIndex",int(monitorIndex));rows[rows.size()-1]=candidate;}
+        }
     }
 };
 } // namespace
@@ -547,19 +567,26 @@ QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &point, const QJs
     return stateDefaultJson(stateDefaultCandidate(point.name,point.type,setup),point.name);
 }
 
-EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const QStringList &defaultNodeIds) {
-    EngineeringPlan plan;Planner p{snapshot,defaultNodeIds};QString validation;
-    if(!validateEngineeringSetupRecord(snapshot.setup,&validation)||snapshot.setup.projectId!=snapshot.project.projectId
+EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const QStringList &defaultNodeIds,EngineeringPlanDetail detail) {
+    EngineeringPlan plan;Planner p{snapshot,defaultNodeIds,detail};QString validation;
+    if(!equipment::isEquipmentIdentifier(snapshot.setup.projectId)||!equipment::isEquipmentIdentifier(snapshot.setup.revisionId)||!snapshot.setup.rowVersion
+        ||!decodeEngineeringSetup(snapshot.setup.setupJson,&p.data,&validation)||p.data.value("projectId").toString()!=snapshot.setup.projectId||snapshot.setup.projectId!=snapshot.project.projectId
         ||snapshot.setup.revisionId!=snapshot.revision.revisionId||snapshot.revision.rowVersion==std::numeric_limits<quint64>::max()||snapshot.revision.status!=ProjectRevisionStatus::Draft
         ||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId) {
         p.issue("SETUP_INVALID",validation.isEmpty()?QStringLiteral("输入与当前草稿基线不一致"):validation);return {{ {"ready",false},{"issues",p.issues}}, {}, {}, false};
     }
-    decodeEngineeringSetup(snapshot.setup.setupJson,&p.data);p.old=p.data.value("generated").toObject();p.resolutions=p.data.value("resolutions").toObject();
+    p.old=p.data.value("generated").toObject();p.resolutions=p.data.value("resolutions").toObject();
     if(p.old.contains("pointStorage")){p.issue("EXTERNAL_BASELINE_REQUIRES_STAGING",QStringLiteral("逐点来源基线须使用候选审阅流程"));return {{{"ready",false},{"issues",p.issues}}, {}, {}, false};}
     p.baselineChannels=p.old.value("channels").toObject();p.baselinePoints=p.old.value("points").toObject();
     p.baselineEquipment=p.old.value("equipment").toObject();p.baselineScreens=p.old.value("screens").toObject();p.origins=p.old.value("origins").toObject();
     for(auto it=p.origins.constBegin();it!=p.origins.constEnd();++it){
         const auto origin=it.value().toObject();const auto channel=origin.value("channelId"),source=origin.value("sourcePointKey");
+        if(origin.value("fileId").isString()&&origin.contains("autoSourceSha256")) {
+            const auto fileId=origin.value("fileId").toString();const auto hash=origin.value("autoSourceSha256");
+            auto found=p.automaticSourceHashes.find(fileId);
+            if(found==p.automaticSourceHashes.end())p.automaticSourceHashes.insert(fileId,qMakePair(hash,false));
+            else if(found->first!=hash)found->second=true;
+        }
         if(channel.isString()&&source.isString()){
             const auto key=qMakePair(channel.toString(),source.toString());
             if(!p.previousOriginBySource.contains(key))p.previousOriginBySource.insert(key,qMakePair(it.key(),origin));
@@ -695,7 +722,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"channels",channelEvidence},{"points",pointEvidence},{"directory",QString::fromLatin1(QCryptographicHash::hash(snapshot.directory.directoryJson,QCryptographicHash::Sha256).toHex())},
         {"screens",sceneEvidence},{"templateVersion",EngineeringTemplateVersion}});
     plan.ready=p.issueCount==0;
-    if(plan.ready)for(int rowIndex=0;rowIndex<p.rows.size();++rowIndex) {
+    if(plan.ready&&detail==EngineeringPlanDetail::Full)for(int rowIndex=0;rowIndex<p.rows.size();++rowIndex) {
         auto row=p.rows[rowIndex].toObject();const auto pointId=row.value("pointId").toString();
         if(existingPoints.contains(pointId)) {const auto &point=existingPoints[pointId];
             row.insert("plannedPoint",QJsonObject{{"name",point.name},{"type",logicalPointTypeName(point.type)},
@@ -705,7 +732,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             row.insert("stateDefaultCandidate",stateDefaultJson(stateDefaultCandidate(point.name,point.type,p.data),point.name));
             p.rows[rowIndex]=row;}
     }
-    if(plan.ready) {
+    if(plan.ready&&detail==EngineeringPlanDetail::Full) {
         // Each file has only a few preview samples. Index the rows once rather
         // than rescanning the full 100k-point result for every sample.
         QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;

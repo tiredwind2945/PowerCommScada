@@ -4,7 +4,7 @@
 
 ## 目录
 
-三个 GET 入口为 `/api/v1/runtime/catalog/projects`、`/api/v1/runtime/catalog/channels`、`/api/v1/runtime/catalog/points`。均要求当前 Cookie 会话，响应 `schemaVersion=1`，HTTP 响应不缓存；未知、重复或超限参数拒绝。服务端可按精确配置内容的 SHA-256 复用纯元数据投影：历史开关至多 32 项固定大小记录，运行模型目录至多 16 项且合计计费 32 MiB，超预算模型不入缓存。每次仍读取当前配置内容摘要、核对运行模型摘要，并重新核验会话、授权范围、安全图与生效基线；不缓存授权结果、当前状态或历史样本摘要。配置内容改变即重新解析，无效内容不进入缓存。
+三个 GET 入口为 `/api/v1/runtime/catalog/projects`、`/api/v1/runtime/catalog/channels`、`/api/v1/runtime/catalog/points`。均要求当前 Cookie 会话，响应 `schemaVersion=1`，HTTP 响应不缓存；未知、重复或超限参数拒绝。服务端可按精确配置内容的 SHA-256 复用纯元数据投影：历史开关至多 32 项固定大小记录，运行模型目录至多 16 项且合计计费 32 MiB，超预算模型不入缓存。每次仍读取当前配置内容摘要、核对运行模型摘要，并重新核验会话、授权范围、安全图与生效基线；不缓存授权结果、当前状态或历史样本摘要。单次请求内扫描同一修订的多个点表页时，可复用首次设置摘要；响应前按各修订复核摘要、长度及设置是否存在，发生变化则拒绝该响应。配置内容改变即重新解析，无效内容不进入缓存。
 
 共同参数：`purpose=realtime|history`（必填）、`q`（可选，名称或稳定 ID 搜索，最多 128 字符）、`limit`（1～100，缺省 32）。工程页使用 `afterProjectId` 游标；通道页使用 `afterChannelKey`；点页使用 `afterPointId`。通道和点页必填 `projectId`，可携带 `expectedActiveRevisionId`；点页可携带 `channelKey` 筛选，或 `exactPointId` 精确定位已知稳定点引用（不与 q/游标/通道筛选混用）。点页可选 `pointKind=signal|measurement|other`：按目录元数据分别匹配单点及双点、模拟量、其余类型；缺省为全部。筛选作用于授权范围，且在分页之前执行；更改筛选条件应从首页重新查询。游标基于稳定键，名称不作为身份。
 

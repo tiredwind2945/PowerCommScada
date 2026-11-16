@@ -1,0 +1,107 @@
+task {
+  result: {
+    writes: [
+      '/api/v1/engineering/setup',
+      '/api/v1/engineering/plan',
+      '/api/v1/engineering/generate',
+      '/api/v1/activation-tasks',
+      '/api/v1/publication-tasks/dispatch'
+    ],
+    reads: [
+      '/api/v1/web/host',
+      '/api/v1/web/business',
+      '/api/v1/auth/me',
+      '/api/v1/web/context',
+      '/api/v1/projects',
+      '/api/v1/projects',
+      '/api/v1/draft-revisions/list',
+      '/api/v1/draft-revisions',
+      '/api/v1/publication-tasks',
+      '/api/v1/engineering/setup',
+      '/api/v1/engineering/setup',
+      '/api/v1/engineering/setup',
+      '/api/v1/draft-channels/list',
+      '/api/v1/draft-artifacts',
+      '/api/v1/draft-artifacts',
+      '/api/v1/publication-sources',
+      '/api/v1/publication-tasks',
+      '/api/v1/web/context'
+    ],
+    navigations: [ '/engineering' ],
+    mounts: 1,
+    unmounts: 0,
+    contextReads: 2,
+    scopeErrors: 1,
+    target: null
+  },
+  text: 'P\n' +
+    'PowerComm\n' +
+    '采集 · 转发 · 监控\n' +
+    '尚未发布\n' +
+    '保存草稿\n' +
+    '检查与发布\n' +
+    '采集转发\n' +
+    'admin\n' +
+    '修改密码\n' +
+    '退出登录\n' +
+    '\n' +
+    '暂时无法重新核验工作区权限；所有操作仍由服务端逐次检查。\n' +
+    '\n' +
+    '当前业务\n' +
+    '采集转发\n' +
+    '运行监控\n' +
+    '实时数据\n' +
+    '工程配置\n' +
+    '采集配置\n' +
+    '其他工程设置\n' +
+    '返回工作区\n' +
+    '北京时间 · UTC+8\n' +
+    '2026/11/15\n' +
+    '19:42:38\n' +
+    '\n' +
+    '授权范围已变化，请重新读取\n' +
+    '\n' +
+    '采集配置\n' +
+    '采集点维护\n' +
+    '状态含义预设\n' +
+    '发布需要处理\n' +
+    '保存配置\n' +
+    '检查配置\n' +
+    '生成配置\n' +
+    '准备发布\n' +
+    '下发与应用\n' +
+    '确认就绪\n' +
+    '\n' +
+    '授权范围已变化，请重新读取\n' +
+    '\n' +
+    '继续核验本次发布\n' +
+    '2 个通道\n' +
+    '添加采集通道\n' +
+    '通道名称\t装置地址\t点表文件\t配置状态\t操作\n' +
+    '\n' +
+    'old\n' +
+    'IEC 104\n' +
+    '\t127.0.0.1\n' +
+    '端口 2404 · 公共地址 1\n' +
+    '\t\n' +
+    'old.csv\n' +
+    '\t已填写\t\n' +
+    '编辑\n' +
+    '移除\n' +
+    '\n' +
+    '\n' +
+    'new\n' +
+    'IEC 104\n' +
+    '\t127.0.0.1\n' +
+    '端口 2404 · 公共地址 1\n' +
+    '\t\n' +
+    'new.csv\n' +
+    '\t已填写\t\n' +
+    '编辑\n' +
+    '移除'
+} []
+page.waitForFunction: Timeout 20000ms exceeded.
+    at /home/epacs/Code/powercommscada/.build/blank8760-candidate-20261115/powercommscada/tests/e2e/run_publication_scope_browser.cjs:76:16 {
+  log: [],
+  name: 'TimeoutError'
+}

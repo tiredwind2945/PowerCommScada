@@ -1660,8 +1660,9 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("POST","/api/v1/engineering/inspection/step",[this](const auto &r){return m_engineeringHttpApi->stepInspection(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/inspection/cancel",[this](const auto &r){return m_engineeringHttpApi->cancelInspection(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/file",[this](const auto &r){return m_engineeringHttpApi->file(r);});
-        m_health.addCheck("engineering-tasks",[this]{return HealthCheckResult{m_engineeringHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
-            QStringLiteral("inFlight=%1; rejected=%2").arg(m_engineeringHttpApi->inFlight()).arg(m_engineeringHttpApi->rejectedCount())};});
+        m_health.addCheck("engineering-tasks",[this]{const auto cache=project::engineeringSetupReadCacheMetrics();return HealthCheckResult{m_engineeringHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
+            QStringLiteral("inFlight=%1; rejected=%2; summaryEntries=%3; summaryChargedBytes=%4; summaryHits=%5; summaryMisses=%6; summaryEvictions=%7")
+                .arg(m_engineeringHttpApi->inFlight()).arg(m_engineeringHttpApi->rejectedCount()).arg(cache.entries).arg(cache.chargedBytes).arg(cache.hits).arg(cache.misses).arg(cache.evictions)};});
         m_health.addCheck(QStringLiteral("forward-connection-journal"),[this] {
             if (!m_config.forwardIngress.enabled) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward入口未启用")};
             if (!m_connectionJournal) return HealthCheckResult{QStringLiteral("degraded"),QStringLiteral("连接日志未运行")};

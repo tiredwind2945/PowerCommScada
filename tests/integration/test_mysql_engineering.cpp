@@ -604,6 +604,66 @@ private slots:
         changed=repository.value()->publishedPage(project.projectId,u"central-page-revision",query);QVERIFY(!changed);QCOMPARE(changed.error().code,DbErrorCode::Conflict);
     }
 
+    void setupReadProjectionTracksContentAcrossConnections() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="engineering-read-test";options.backupConfirmed=true;
+        QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="setup-read-project";p.name="Setup read projection";QVERIFY(projects.value()->create(p));
+        auto connected=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connected);auto repo=connected.takeValue();
+        QVERIFY(repo->initialize(p.projectId,u"setup-read-draft",1,p.name,u"auxiliary",context("setup-read-init")));
+        auto state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(state);
+        auto input=QJsonDocument::fromJson(inputs(p.projectId)).object();
+        QVERIFY(repo->save(state.value(),state.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("setup-read-save")));
+        state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(state);const auto first=engineeringSetupReadProjection(state.value().setup);QVERIFY(first);
+        const auto rowVersion=state.value().setup.rowVersion;repo.reset();
+        const auto connectionName=QStringLiteral("setup-read-fixture");
+        {
+            auto db=QSqlDatabase::addDatabase("QMYSQL",connectionName);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());
+            QSqlQuery q(db);auto write=[&](){q.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='setup-read-draft'");q.addBindValue(QString::fromUtf8(QJsonDocument(input).toJson(QJsonDocument::Compact)));return q.exec();};
+            input["historyRecordingEnabled"]=false;QVERIFY(write());
+            connected=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connected);repo=connected.takeValue();state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(state);QCOMPARE(state.value().setup.rowVersion,rowVersion);
+            const auto changed=engineeringSetupReadProjection(state.value().setup);QVERIFY(changed);QCOMPARE(changed->summary["historyRecordingEnabled"],QJsonValue(false));
+            QVERIFY(!first->summary.contains("historyRecordingEnabled"));
+            input["historyRecordingEnabled"]="invalid";QVERIFY(write());state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(!state);QCOMPARE(state.error().diagnosticCode,QString("ENGINEERING_SETUP_INVALID"));
+            input["historyRecordingEnabled"]=false;QVERIFY(write());state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(state);
+            QVERIFY(q.exec("UPDATE project_revisions SET row_version=row_version+1 WHERE revision_id='setup-read-draft'"));const auto previousVersion=state.value().revision.rowVersion;
+            state=repo->inputState(p.projectId,u"setup-read-draft");QVERIFY(state);QCOMPARE(state.value().revision.rowVersion,previousVersion+1);repo.reset();q.finish();db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+    }
+
+    void pointGenerationBatchesRollbackAndKeepVersions() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="engineering-batch-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="batch-project";p.name="Batch rollback";QVERIFY(projects.value()->create(p));
+        auto connected=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connected);auto repo=connected.takeValue();
+        QVERIFY(repo->initialize(p.projectId,u"batch-draft",1,p.name,u"forward",context("batch-init")));
+        auto input=test::centralEngineeringInput(p.projectId,300);input["scheme"]="forward";auto sources=input["sources"].toArray();while(sources.size()>3)sources.removeLast();input["sources"]=sources;
+        auto state=repo->inputState(p.projectId,u"batch-draft");QVERIFY(state);QVERIFY(repo->save(state.value(),state.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("batch-save")));
+        auto before=repo->snapshot(p.projectId,u"batch-draft");QVERIFY(before);const auto plan=planEngineeringSetup(before.value(),{"node-1"});QVERIFY(plan.ready);QCOMPARE(plan.projection.points.size(),900);
+        const auto connectionName=QStringLiteral("engineering-batch-fixture");
+        {
+            auto db=QSqlDatabase::addDatabase("QMYSQL",connectionName);db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());QSqlQuery q(db);
+            // The stable sorted ID is reached in the third 128-row statement,
+            // after earlier statements have successfully changed this transaction.
+            QVERIFY(q.exec("CREATE TRIGGER engineering_batch_reject BEFORE INSERT ON logical_points FOR EACH ROW BEGIN IF NEW.revision_id='batch-draft' AND NEW.point_id='"+plan.projection.points[260].pointId+"' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected later batch failure'; END IF; END"));
+            QVERIFY(!repo->generate(before.value(),plan,context("batch-fail")));
+            auto rolledBack=repo->snapshot(p.projectId,u"batch-draft");QVERIFY(rolledBack);QVERIFY(rolledBack.value().points.isEmpty());QCOMPARE(rolledBack.value().setup.rowVersion,before.value().setup.rowVersion);QCOMPARE(rolledBack.value().revision.rowVersion,before.value().revision.rowVersion);
+            auto missing=repo->operation(p.projectId,u"batch-fail");QVERIFY(missing);QVERIFY(!missing.value());
+            QVERIFY(q.exec("DROP TRIGGER engineering_batch_reject"));
+            QElapsedTimer timer;timer.start();auto saved=repo->generate(before.value(),plan,context("batch-success"));QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));qInfo()<<"900-point batched generate ms"<<timer.elapsed();
+            auto replay=repo->generate(before.value(),plan,context("batch-success"));QVERIFY(replay);QVERIFY(replay.value().replayed);
+            auto after=repo->snapshot(p.projectId,u"batch-draft");QVERIFY(after);QCOMPARE(after.value().points.size(),900);for(const auto &point:after.value().points)QCOMPARE(point.rowVersion,quint64(1));
+            const auto next=planEngineeringSetup(after.value(),{"node-1"});QVERIFY(next.ready);QVERIFY(repo->generate(after.value(),next,context("batch-update")));
+            after=repo->snapshot(p.projectId,u"batch-draft");QVERIFY(after);QCOMPARE(after.value().points.size(),900);for(const auto &point:after.value().points)QCOMPARE(point.rowVersion,quint64(2));
+            repo.reset();q.finish();db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+    }
 };
 QTEST_GUILESS_MAIN(MySqlEngineeringTest)
 #include "test_mysql_engineering.moc"

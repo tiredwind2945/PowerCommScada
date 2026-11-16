@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>发布授权范围变化自动续查修复</title><style>body{font:16px/1.7 system-ui,sans-serif;max-width:1050px;margin:36px auto;padding:0 20px;color:#183044}code{overflow-wrap:anywhere}h1,h2{line-height:1.35}a{color:#176ac1}</style>
+<h1>发布授权范围变化自动续查修复</h1><p>2026-11-15。用户反馈当前页仍停在“授权范围已变化，请重新读取 / 继续核验本次发布”。本轮补齐上一版遗漏的单节点发布读取路径，并更新172.18.87.60，保留现有工程。</p>
+<h2>现场与根因</h2><p>只读核验原任务 <code>publish-c84fedeb-dfdc-443c-ab19-4b8fd4506ae3</code>，北京时间19:31:51.451创建、19:32:37.880完成，耗时46.429秒；更新后任务逐字段一致。后台完成时间不等于从点击到首值的端到端耗时。</p><p>传输层在授权范围代次或发布修订变化、最终出站证据失效时拒绝旧响应，GET返回403/SCOPE_CHANGED。这是需要重新获取授权与证据的信号。共享请求器已经通知外壳，但单节点工作流使用独立请求器，漏发该信号；控制器普通403回调只刷新工作区权限，权限签名没有变化时不会清理旧视图或恢复发布。轮询因此把该403当作普通拒绝，停在waiting。完成后的工程目录读取也缺少同一通知。</p><p>另发现同时到达的第二个范围失效会递增请求代次，而已经暂停的界面状态值不再变化，旧自动重核可能结束后没有安排下一轮。新增失效序号，使每次新失效都重新启动有界重核。</p>
+<h2>修复行为</h2><p>公共范围错误识别入口统一原有四种范围失效码，单节点工作流和工程目录读取都接入。外壳先移除旧权限视图、终止旧请求，再通过现有认证上下文重新核验；同一工作区仍授权时留在当前路由，重新装配页面后查询原发布任务。原会话日志保留是否已尝试派发、本次通道及完成后进入实时的意图，只有身份匹配的任务完成且新目录确认生效修订后才进入该通道。</p><p>没有将所有403改成可重试，也没有扩大权限或绕过最终出站校验。真实拒权保持停止；过期页面响应不再通知新页面；原保存、生成、任务创建和下发均不因恢复重复提交。临时认证读取继续按现有1/2/5秒、最多12轮有界恢复。</p>
+<h2>验证</h2><ul>
+<li>部署前候选运行新增浏览器测试，能复现同一范围错误后停在当前页、没有自动恢复。修复后同一测试通过。</li>
+<li>使用产品AppShell、ProjectSetup、控制器及真实工作流请求器，模拟HTTP证据；5种浏览器场景通过：任务GET范围变化且IAM版本不变、IAM版本变化、完成后目录GET范围变化、两个并发范围失效、实际查询权限拒绝。认证读取另外注入两次503；成功场景自动进入新增通道，四类写入各一次，拒权场景不进入实时。</li>
+<li>隔离候选完整Web回归1617项通过；原发布读取、轮询恢复和实时跳转3项CTest通过；既有原地进度多次503/1366与390px、分区恢复浏览器回归通过。</li>
+<li>额外运行的旧工程确认夹具仍断言停留review，但当前一键发布已经进入publishing；该失败未计通过，未为通过旧确认断言修改产品行为。首轮新增HTTP夹具没有使用客户端生成的真实任务ID，按既有身份校验规则修正后复跑通过，保留验证日志。</li>
+</ul>
+<h2>更新与现场复核</h2><p>隔离候选固定产品f7a04adfa118与Framework e17253391714，保留上一版已部署性能与原地发布流程改动；并行IEC104及独立点表导入进度改动没有进入本包。605生产模块、40资源及Forward/Scada运行依赖校验通过。Release开发包 <code>0.1.0-f7a04adfa118-20261115T114422Z</code>，SHA256 <code>6013530cfd23549f9e6da747cb5749f758669878828ee98d5c3be4e213c8980f</code>；安装清单相对上版仅Scada程序文件变化。</p><p>核验专用MySQL UUID、当前安装记录、容器挂载及无未结束任务后切换程序；15张工程/IAM表按主键排序的内容摘要和行数、5个关键配置文件摘要保持一致。严格HTTPS证书、首页JS/CSS字节与新构建相同，admin/admin123登录、退出及会话撤销通过。更新104秒后双进程running/ready，27项健康全部正常；原发布任务更新前后逐字段一致。</p><p>本轮没有清库、迁移、变更权限或发布用户工程，没有为测试重新下发配置。未测更新后真实大工程端到端发布或长稳；不以重启后的健康或零计数关闭其他历史后台故障。浏览器中已经加载的旧脚本需要重新打开页面才能换成此版本，后续发布恢复由新版自动处理。</p>
+<h2>证据</h2><ul>
+<li><a href="evidence/publication-scope-recovery-20261115/before-browser.txt">旧版复现</a>、<a href="evidence/publication-scope-recovery-20261115/browser.txt">5场景浏览器回归</a>、<a href="evidence/publication-scope-recovery-20261115/verification-results.json">全部验证摘要</a></li>
+<li><a href="evidence/publication-scope-recovery-20261115/source-scope.json">隔离源码范围</a>、<a href="evidence/publication-scope-recovery-20261115/package.json">包身份</a>、<a href="evidence/publication-scope-recovery-20261115/publication-ctest.txt">发布专项</a></li>
+<li><a href="evidence/publication-scope-recovery-20261115/scope-recovery-deployment-result.json">工程/IAM与配置保持</a>、<a href="evidence/publication-scope-recovery-20261115/scope-recovery-final-state.json">最终进程和健康</a>、<a href="evidence/publication-scope-recovery-20261115/https-verification.json">HTTPS/资源/登录</a></li>
+<li><a href="evidence/publication-scope-recovery-20261115/before-current-task.json">更新前原任务</a>、<a href="evidence/publication-scope-recovery-20261115/after-current-task.json">更新后原任务</a></li>
+</ul></html>

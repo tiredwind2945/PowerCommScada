@@ -1,0 +1,28 @@
+{
+  "packageId": "0.1.0-f7a04adfa118-20261115T104442Z",
+  "build": {
+    "layoutVersion": 2,
+    "webHostContractVersion": "1",
+    "configuration": "Release"
+  },
+  "sources": {
+    "product": {
+      "revision": "f7a04adfa11871d93824c9557daa4df33c167e71",
+      "dirty": true,
+      "workingDiffSha256": "034c08a2a7fad4e8fada1d828e7e139d9521e5e8cf004267ff9cf473a759da49"
+    },
+    "framework": {
+      "revision": "e172533917145f378355fa9270315c947bb687aa",
+      "dirty": false,
+      "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "releaseEligible": false,
+  "runtimeProbe": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  },
+  "webIndexSha256": "71e987c8609d4c8a3c8b9079aed64fff7f7aa7be707a791ebe9deaf410966e91",
+  "sha256": "0a01d55ba651dacec5e3112214030cf73cfeb69b46be67d81abc57c7d377f6ca",
+  "bytes": 48527012
+}

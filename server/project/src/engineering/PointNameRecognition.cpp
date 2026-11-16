@@ -76,8 +76,9 @@ Subject subjectOf(QString text) {
         if (terminal) remove("prefix.sf6Host", host.captured(1) + '#', host.captured(2));
     }
     static const auto fan = regex("^([^#]*(?:SF\\s*6|六氟化硫)[^#]*?)(风机(?:运行状态|状态|控制|开关)\\d*)$", "i");
+    static const auto compound = regex("[与及和、+]");
     const auto fanHost = fan.match(result.text);
-    if (fanHost.hasMatch() && !regex("[与及和、+]").match(fanHost.captured(1)).hasMatch() && sf6HostOnly(fanHost.captured(1)))
+    if (fanHost.hasMatch() && !compound.match(fanHost.captured(1)).hasMatch() && sf6HostOnly(fanHost.captured(1)))
         remove("prefix.sf6FanHost", fanHost.captured(1), fanHost.captured(2));
     return result;
 }
@@ -96,9 +97,13 @@ QString normalizePointName(QString text) {
     return text;
 }
 QJsonObject recognizePointName(const QString &name, const QString &sheet, const QString &contextName) {
+    // Keep fixed expressions compiled across rows and requests. Rebuilding
+    // these for every point makes a large file pay the regex/JIT cost per row.
+    static const auto outputSheet = regex("遥控|遥调"), inputSheet = regex("遥信|遥测");
+    static const auto reserved = regex("^(?:备用|预留)\\s*\\d*$"), system = regex("^触发标志逻辑节点");
     const bool oversized = name.size() > 512 || sheet.size() > 512 || contextName.size() > 512;
     const auto normalized = oversized ? QString{} : normalizePointName(name);
-    const auto direction = oversized ? "unknown" : regex("遥控|遥调").match(sheet).hasMatch() ? "output" : regex("遥信|遥测").match(sheet).hasMatch() ? "input" : "unknown";
+    const auto direction = oversized ? "unknown" : outputSheet.match(sheet).hasMatch() ? "output" : inputSheet.match(sheet).hasMatch() ? "input" : "unknown";
     QJsonObject result{{"schemaVersion", 1}, {"ruleVersion", pointNameRuleVersion()}, {"originalName", name.left(512)},
         {"normalizedName", normalized}, {"direction", direction}, {"bindingEligible", false}, {"prefixes", QJsonArray{}},
         {"device", decide({})}, {"signal", decide({})}};
@@ -107,8 +112,8 @@ QJsonObject recognizePointName(const QString &name, const QString &sheet, const 
         if (oversized) result["originalNameTruncated"] = name.size() > 512;
         return result;
     }
-    if (regex("^(?:备用|预留)\\s*\\d*$").match(normalized).hasMatch()) { result["status"] = "reserved"; return result; }
-    if (regex("^触发标志逻辑节点").match(normalized).hasMatch()) { result["status"] = "system"; return result; }
+    if (reserved.match(normalized).hasMatch()) { result["status"] = "reserved"; return result; }
+    if (system.match(normalized).hasMatch()) { result["status"] = "system"; return result; }
     const auto subject = subjectOf(normalized);
     auto device = decide(matches(subject.text, "deviceRules")), signal = decide(matches(subject.text, "signalRules"));
     if (signal.value("id") == "switch") {
@@ -150,8 +155,9 @@ QJsonObject pointNameStructure(const QJsonObject &recognition, const QString &co
         if (match.hasMatch()) return {{"automatic", true}, {"module", device["module"]}, {"deviceId", device["id"]}, {"groupName", match.captured(1)}, {"ruleId", rule.data["ruleId"]}};
     }
     if (signal["status"] == "matched" && signal.contains("index")) {
+        static const auto trailingSeparator = regex("[\\s#_:、-]+$");
         auto head = name.left(name.size() - subject.size() + signal["index"].toInt());
-        head.remove(regex("[\\s#_:、-]+$"));
+        head.remove(trailingSeparator);
         if (hasDevice(head, device["id"].toString())) group = head;
     }
     const auto divider = group.indexOf("##");

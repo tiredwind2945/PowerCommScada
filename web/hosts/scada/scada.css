@@ -244,6 +244,8 @@
   overflow: hidden;
 }
 .scada-workspace #engineering-panel { min-width: 0; min-height: 0; }
+/* Clip the setup surface without creating a second scroll container for its sticky actions. */
+.scada-workspace .workspace-panel:not([hidden]):has(> #engineering-panel:not([hidden]) .ps-acquisition-actions) { overflow: clip; }
 .scada-workspace #engineering-panel[hidden], .scada-workspace #engineering-panel [hidden], .scada-workspace #engineering-panel input[type="hidden"] { display: none !important; }
 .scada-workspace #engineering-panel > .eg-layout { flex: 1 1 auto; min-height: 0; }
 .scada-workspace #engineering-panel .eg-config-main {

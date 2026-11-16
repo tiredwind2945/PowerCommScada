@@ -256,10 +256,27 @@ private slots:
         update.prepare("UPDATE projects SET project_status='active',active_revision_id=?,row_version=row_version+1 WHERE project_id=?");update.addBindValue(r.revisionId);update.addBindValue(p.projectId);QVERIFY(update.exec());
         update.prepare("UPDATE project_publication_tasks SET task_status='completed',row_version=row_version+1 WHERE publication_id=?");update.addBindValue(request.publicationId);QVERIFY(update.exec());
         QVERIFY(db.commit());
+        update.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");
+        update.addBindValue(r.revisionId);update.addBindValue(QByteArrayLiteral("{\"scheme\":\"forward\"}"));QVERIFY(update.exec());
         auto catalog=MySqlRuntimeCatalogRepository::connect(config,{});QVERIFY(catalog);
         // Null/default first cursors must bind the empty string, not SQL NULL.
         const auto firstPage=catalog.value()->partitionPage(p.projectId,{});
         QVERIFY(firstPage&&firstPage.value());QCOMPARE(firstPage.value()->points.size(),1);
+        QVERIFY(catalog.value()->verifyBaseline(firstPage.value()->project));
+        update.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id=?");
+        update.addBindValue(QByteArrayLiteral("{\"scheme\":\"central\"}"));update.addBindValue(r.revisionId);QVERIFY(update.exec());
+        const auto cachedPage=catalog.value()->partitionPage(p.projectId,{});QVERIFY(cachedPage&&cachedPage.value());
+        const auto changedSetup=catalog.value()->verifyBaseline(firstPage.value()->project);
+        QVERIFY(!changedSetup);QCOMPARE(changedSetup.error().code,DbErrorCode::Conflict);
+        update.prepare("DELETE FROM project_engineering_setups WHERE revision_id=?");update.addBindValue(r.revisionId);QVERIFY(update.exec());
+        QVERIFY(!catalog.value()->verifyBaseline(firstPage.value()->project));
+        auto absentCatalog=MySqlRuntimeCatalogRepository::connect(config,{});QVERIFY(absentCatalog);
+        const auto absentPage=absentCatalog.value()->partitionPage(p.projectId,{});QVERIFY(absentPage&&absentPage.value());
+        QVERIFY(absentCatalog.value()->verifyBaseline(absentPage.value()->project));
+        update.prepare("INSERT INTO project_engineering_setups(revision_id,row_version,setup_json) VALUES(?,1,?)");
+        update.addBindValue(r.revisionId);update.addBindValue(QByteArrayLiteral("{\"scheme\":\"forward\"}"));QVERIFY(update.exec());
+        QVERIFY(!absentCatalog.value()->verifyBaseline(absentPage.value()->project));
+        QVERIFY(catalog.value()->verifyBaseline(firstPage.value()->project));
         QCOMPARE(firstPage.value()->points.first().pointId,point.pointId);
         QCOMPARE(firstPage.value()->points.first().sourceStatus,QString("active"));
         const auto searched=catalog.value()->partitionPage(p.projectId,{},u"POINT");

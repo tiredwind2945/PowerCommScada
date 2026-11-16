@@ -1,0 +1,11 @@
+{
+  "server/project/src/engineering/PointNameRecognition.cpp": "fbd15caf161625b7be49cf541c6e4dac0cb286e2f45e7903ad98c561f11ab970",
+  "server/project/src/engineering/EngineeringPlanner.cpp": "e4f4d147a21b3a3e37b1bab28b331c130d2431d652079fa94e50e7522dfc96a8",
+  "web/shared/ui/engineering-ui.jsx": "5e363f88aaf247718fc5104dabffe9f7430272ae50fdc5f3837ca72bbeb6ff55",
+  "web/workspaces/engineering/PointFileProgress.jsx": "6d453cd12cd4741feb27dea611b299bfaff333fc269466a8ae9bb056d3da4960",
+  "web/workspaces/engineering/point-file-progress.css": "fb3742e2728ea6a49914e4274e0991c712b305818babb3acd7c405c7ebb46575",
+  "web/workspaces/engineering/ProjectSetup.jsx": "045b9bb90012d9c639d6070a1a23fc39db0a2331a9c0e7eb1278417b1038234d",
+  "web/features/project/setup-client.mjs": "ec2e07f987a7fd6a52ec43ebd7019375355e9793957f0f4cf2070748fb704d2c",
+  "tests/e2e/run_point_file_progress_browser.cjs": "bf3f1dcf3e9bbfe255cc13bcb3e37cf65d23c748b0d1475af9a3c692a9242c24",
+  "tests/unit/test_engineering_http_api.cpp": "0a8ca77d45c0b0d58db7995fbdd4549c20cbd0b410187f2c65db39de5987d852"
+}

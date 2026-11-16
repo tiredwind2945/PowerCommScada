@@ -227,6 +227,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_central_runtime_entry
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_central_runtime_entry.js")
+    add_test(NAME powercommscada_web_publication_read_recovery
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/publication-read.test.mjs")
     add_test(NAME powercommscada_web_publication_runtime_navigation
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/web/test_publication_runtime_navigation.js")

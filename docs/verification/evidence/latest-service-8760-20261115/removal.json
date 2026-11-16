@@ -1,0 +1,24 @@
+{
+  "databaseServerUuid": "c3b9a55a-69e8-11f1-b7c3-6cb31193448c",
+  "oldPackageId": "0.1.0-f7a04adfa118-20261115T114422Z",
+  "oldContainerId": "0787748dab8deaac0f960222405e505fd26dfd2dce7289ee6bb9779fd8477831",
+  "schemasBefore": [
+    "epacs",
+    "his",
+    "information_schema",
+    "mysql",
+    "performance_schema",
+    "powercommscada",
+    "sys"
+  ],
+  "oldBusinessRowCounts": {
+    "projects": 1,
+    "project_revisions": 4,
+    "logical_points": 90000,
+    "project_publication_tasks": 3
+  },
+  "oldProjectBackupCreated": false,
+  "oldContainer": "removed",
+  "oldDedicatedDatabase": "removed",
+  "oldDirectory": "pending-new-service-verification"
+}

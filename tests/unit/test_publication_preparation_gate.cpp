@@ -190,6 +190,7 @@ private slots:
     void acceptsCurrentSourceAndSession();
     void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
     void ev8000ModelRequiresBothDeclaredAndNegotiatedCapability();
+    void combinedModelRequiresEveryCapability();
     void reconciliationRequiresCurrentPermissionAndCapability();
     void requiresReplacementCapabilityAtEveryPhase();
     void rejectsChangedSessionAndPermissions();
@@ -371,6 +372,40 @@ void TestPublicationPreparationGate::derivedModelRequiresBothDeclaredAndNegotiat
     FakeTasks tasks;auto json=QJsonDocument::fromJson(tasks.current.artifact.modelJson).object();json["scadaDerivedInputs"]=QJsonObject{{"schemaVersion",1}};tasks.current.artifact.modelJson=QJsonDocument(json).toJson(QJsonDocument::Compact);tasks.current.artifact.modelSha256=QCryptographicHash::hash(tasks.current.artifact.modelJson,QCryptographicHash::Sha256).toHex();tasks.current.task.modelSha256=tasks.current.artifact.modelSha256;
     project::PublicationPreparationGate gate(tasks);auto node=nodeSession();auto declared=capabilities;declared.insert("derivedPointInputV1");
     auto result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(!result);QCOMPARE(result.error().diagnosticCode,QStringLiteral("PUBLICATION_NODE_DERIVED_CAPABILITY_MISMATCH"));node.negotiatedCapabilities.insert("derivedPointInputV1");QVERIFY(!gate.authorize(QStringLiteral("publication-1"),session(),node,capabilities,now));result=gate.authorize(QStringLiteral("publication-1"),session(),node,declared,now);QVERIFY(result);QVERIFY(result.value().publication.requiredCapabilities.contains("derivedPointInputV1"));
+}
+
+void TestPublicationPreparationGate::combinedModelRequiresEveryCapability()
+{
+    FakeTasks tasks;
+    auto json = QJsonDocument::fromJson(tasks.current.artifact.modelJson).object();
+    json["iec61850Resources"] = QJsonObject{{"schemaVersion", 1}};
+    json["scadaDerivedInputs"] = QJsonObject{{"schemaVersion", 1}};
+    json["ev8000Outputs"] = QJsonObject{{"schemaVersion", 1}};
+    tasks.current.artifact.modelJson = QJsonDocument(json).toJson(QJsonDocument::Compact);
+    tasks.current.artifact.modelSha256 = QCryptographicHash::hash(
+        tasks.current.artifact.modelJson, QCryptographicHash::Sha256).toHex();
+    tasks.current.task.modelSha256 = tasks.current.artifact.modelSha256;
+    const QStringList required{"iec61850ResourcesV1", "iec61850DataV1",
+                               "derivedPointInputV1", "ev8000PointOutputV1"};
+    auto node = nodeSession();
+    auto declared = capabilities;
+    for (const auto &name : required) {
+        node.negotiatedCapabilities.insert(name);
+        declared.insert(name);
+    }
+    project::PublicationPreparationGate gate(tasks);
+    for (const auto &name : required) {
+        auto withoutDeclared = declared;
+        withoutDeclared.remove(name);
+        QVERIFY(!gate.authorize(u"publication-1", session(), node, withoutDeclared, now));
+        auto withoutNegotiated = node;
+        withoutNegotiated.negotiatedCapabilities.remove(name);
+        QVERIFY(!gate.authorize(u"publication-1", session(), withoutNegotiated, declared, now));
+    }
+    const auto result = gate.authorize(u"publication-1", session(), node, declared, now);
+    QVERIFY(result);
+    for (const auto &name : required)
+        QVERIFY(result.value().publication.requiredCapabilities.contains(name));
 }
 
 void TestPublicationPreparationGate::acceptsCurrentSourceAndSession()
