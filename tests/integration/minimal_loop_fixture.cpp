@@ -336,6 +336,8 @@ int main(int argc, char **argv)
 
     QJsonObject mysql{{"host", connection.host}, {"port", config.identity.mysql.port},
         {"databaseName", database}, {"username", connection.username}};
+    if (qEnvironmentVariableIntValue("POWERCOMMSCADA_REFERENCE_TIMEOUT_60") == 1)
+        mysql.insert("connectOptions", "MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60");
     if (password.isEmpty()) mysql.insert("allowEmptyPassword", true);
     else mysql.insert("passwordSecretRef", "env:POWERCOMMSCADA_TEST_MYSQL_PASSWORD");
     QJsonObject startup{

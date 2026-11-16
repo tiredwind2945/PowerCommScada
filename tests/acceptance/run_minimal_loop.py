@@ -300,6 +300,10 @@ def run(args):
             "--innodb-max-dirty-pages-pct-lwm=15", "--innodb-flushing-avg-loops=5",
             "--innodb-flush-method=O_DIRECT", "--innodb-use-fdatasync=ON",
             "--innodb-flush-log-at-trx-commit=1", "--sync-binlog=1"] if args.mysql_capacity_profile else [])
+        if args.reference_workbooks:
+            # This private test database must permit the generated engineering
+            # input, which can be larger than MySQL's default packet budget.
+            capacity_options.append("--max-allowed-packet=268435456")
         if capacity_options: print("Disposable MySQL diagnostic profile: "+" ".join(capacity_options),flush=True)
         server = subprocess.Popen([
             args.mysqld, "--no-defaults", f"--datadir={data}",
@@ -434,7 +438,10 @@ def run(args):
                            POWERCOMMSCADA_LOOP_RTDB_SECONDS=str(mixed_seconds),
                            POWERCOMMSCADA_LOOP_LIFETIME_MS=str((mixed_seconds + 1800) * 1000),
                            POWERCOMMSCADA_LOOP_RTDB_EVIDENCE=str(Path(args.auxiliary_mixed_evidence).resolve()))
-            script = Path(__file__).resolve().parents[1] / ("e2e/forward_extended.cjs" if getattr(args, "forward_extended", False) else "e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
+            if args.reference_workbooks:
+                env["POWERCOMMSCADA_REFERENCE_WORKBOOKS"] = str(Path(args.reference_workbooks).resolve(strict=True))
+                env["POWERCOMMSCADA_REFERENCE_MYSQL_LOG"] = str(root / "mysql.log")
+            script = Path(__file__).resolve().parents[1] / ("e2e/forward_reference_workbooks.cjs" if args.reference_workbooks else "e2e/forward_extended.cjs" if getattr(args, "forward_extended", False) else "e2e/partition_history.cjs" if getattr(args, "partition_history", False) else "e2e/partition_browser.cjs" if getattr(args, "partition_browser", False) else "e2e/central_loop.cjs" if getattr(args, "central_loop", False) else "e2e/quick_patrol_forward.cjs" if getattr(args, "quick_patrol_forward", False) else "e2e/quick_forward_dangtian.cjs" if getattr(args, "quick_forward_dangtian", False) else "e2e/minimal_loop.cjs")
             if os.environ.get("POWERCOMMSCADA_TEST_OFFLINE_REPLACEMENT") == "1":
                 script = Path(__file__).resolve().parents[1] / "e2e/offline_replacement.cjs"
             browser_command = [args.node, str(script), str(fixture)]
@@ -443,7 +450,7 @@ def run(args):
                 validate_auxiliary_mixed_evidence(args.auxiliary_mixed_evidence, args.auxiliary_mixed, targets)
             else:
                 subprocess.run(browser_command, env=env, check=True,
-                               timeout=2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) or getattr(args, "forward_extended", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
+                               timeout=1800 if args.reference_workbooks else 2400 + int(os.environ.get("POWERCOMMSCADA_PARTITION_SECONDS", "0")) if getattr(args, "partition_history", False) else 900 if getattr(args, "partition_browser", False) or getattr(args, "forward_extended", False) else 420 if getattr(args, "central_loop", False) else args.collector_seconds + 900 if args.collector else args.auxiliary_rtdb_seconds + 900 if args.auxiliary_rtdb_points else 360 if getattr(args, "calculations", False) or args.observation_mono or args.history_governance else 300 if scope_enabled or getattr(args, "project_templates", False) else 180)
             if commit_fault:
                 result = json.loads(Path(args.scope_commit_evidence).read_text())
                 if not result.get("faultFired") or result.get("acknowledgementDelivered"):
@@ -525,6 +532,7 @@ def create_parser():
     parser.add_argument("--central-loop", action="store_true", help="Two station staged draft, publication, real IEC104 output, browser and restart acceptance")
     parser.add_argument("--quick-patrol-forward", action="store_true", help="Run isolated center quick setup, publication and local simulated patrol UDP receiver")
     parser.add_argument("--quick-forward-dangtian", action="store_true", help="Run the isolated real-service Dangtian quick setup walkthrough")
+    parser.add_argument("--reference-workbooks", help="Read reference XLSX workbooks locally for the isolated forward quick-generation test")
     parser.add_argument("--collector", action="store_true", help="Isolated dense collector 288-point 10-client acceptance")
     parser.add_argument("--collector-seconds", type=int, default=1800)
     parser.add_argument("--screens", action="store_true", help="Also verify the shipped graphic editor, authorized point selector, draft save, published runtime and inherited scene")

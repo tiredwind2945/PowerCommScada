@@ -22,6 +22,7 @@ struct CalculatedPointView {
     bool boundary = false;
 };
 QJsonObject calculatedPointJson(const CalculatedPointView &);
+QJsonObject calculatedPointSummaryJson(const CalculatedPointView &);
 class CalculationRuntime final : public QObject {
     Q_OBJECT
 public:

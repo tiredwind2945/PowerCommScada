@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <algorithm>
 
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
@@ -75,8 +76,10 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
     if (!source.calculationJson.isEmpty())
         return fail("RUNTIME_BUNDLE_REALTIME_ONLY_REQUIRED");
     QJsonObject forwarding;
+    QJsonArray forwardingMappings;
+    QHash<QString, QVector<qsizetype>> mappingsBySource;
     if (!source.forwardingConfigurationJson.isEmpty()) {
-        if (source.forwardingConfigurationJson.size()>2*1024*1024) return fail("RUNTIME_BUNDLE_FORWARDING_CAPACITY");
+        if (source.forwardingConfigurationJson.size()>128*1024*1024) return fail("RUNTIME_BUNDLE_FORWARDING_CAPACITY");
         forwarding=QJsonDocument::fromJson(source.forwardingConfigurationJson).object();
         const bool legacy=forwarding.size()==4 && forwarding["schemaVersion"]==QJsonValue(1);
         // Domain v2 ranges have already been expanded into each point's
@@ -86,6 +89,9 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
         if((!legacy && !expanded)
             ||forwarding["projectId"]!=QJsonValue(source.projectId)||!forwarding["destinations"].isArray()
             ||!forwarding["mappings"].isArray())return fail("RUNTIME_BUNDLE_FORWARDING_INVALID");
+        forwardingMappings=forwarding["mappings"].toArray();
+        for (qsizetype i=0; i<forwardingMappings.size(); ++i)
+            mappingsBySource[forwardingMappings[i].toObject()["sourcePointId"].toString()].append(i);
         for(const auto &v:forwarding["destinations"].toArray()) {
             const auto d=v.toObject();
             if(d["enabled"].toBool()&&(d["protocol"]!=QJsonValue("iec104Server")||d["nodeId"].toString()!=nodeId))
@@ -112,45 +118,63 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
                                                sourceRowVersion, std::move(inputs), previous, error, pointsPerPartition);
     if (!plan) return std::nullopt;
     RuntimeBundle bundle;
+    qsizetype bundleBytes = 0;
     bundle.manifest = {plan->projectId, plan->revisionId, plan->nodeId, plan->sourceRowVersion,
                        runtimePartitionPlanDigest(*plan), {}, {}};
     bundle.manifest.schemaVersion = plan->schemaVersion;
     for (const auto &partition : plan->partitions) {
         bundle.manifest.partitions.append({partition.partitionId, partition.channelId, partition.points.size()});
-        for (qsizetype start = 0; start < partition.points.size(); start += RuntimePartitionLimits::ModelBlockPoints) {
-            RuntimeModelSource block;
-            block.projectId = source.projectId;
-            block.channels.append(*channels.value(partition.channelId));
-            const auto end = qMin(start + RuntimePartitionLimits::ModelBlockPoints, partition.points.size());
-            for (qsizetype index = start; index < end; ++index)
-                block.points.append(*points.value(partition.points[index].pointId));
-            if (!forwarding.isEmpty()) {
-                QSet<QString> blockIds, usedDestinations;
-                for (const auto &point:block.points) {
-                    blockIds.insert(point.pointId);
-                    for(const auto &output:point.rangeOutputs) if(output.enabled) usedDestinations.insert(output.destinationId);
-                }
-                QJsonArray mappings,destinations;
-                for(const auto &v:forwarding["mappings"].toArray()) {
-                    const auto m=v.toObject();
-                    if(blockIds.contains(m["sourcePointId"].toString())) {
+        for (qsizetype start = 0; start < partition.points.size();) {
+            auto end = qMin(start + RuntimePartitionLimits::ModelBlockPoints, partition.points.size());
+            // Existing peers accept any positive point count per block. Retry a
+            // smaller prefix when legal long names exceed the frame budget.
+            while (true) {
+                RuntimeModelSource block;
+                block.projectId = source.projectId;
+                block.channels.append(*channels.value(partition.channelId));
+                for (qsizetype index = start; index < end; ++index)
+                    block.points.append(*points.value(partition.points[index].pointId));
+                if (!forwarding.isEmpty()) {
+                    QSet<QString> blockIds, usedDestinations;
+                    for (const auto &point:block.points) {
+                        blockIds.insert(point.pointId);
+                        for(const auto &output:point.rangeOutputs) if(output.enabled) usedDestinations.insert(output.destinationId);
+                    }
+                    QJsonArray mappings,destinations;
+                    QVector<qsizetype> mappingIndexes;
+                    for (const auto &id : blockIds) mappingIndexes += mappingsBySource.value(id);
+                    std::sort(mappingIndexes.begin(), mappingIndexes.end());
+                    for (const auto index : mappingIndexes) {
+                        const auto v=forwardingMappings[index];
+                        const auto m=v.toObject();
                         mappings.append(v);if(m["enabled"].toBool())usedDestinations.insert(m["destinationId"].toString());
                     }
+                    for(const auto &v:forwarding["destinations"].toArray())
+                        if(usedDestinations.contains(v.toObject()["destinationId"].toString()))destinations.append(v);
+                    auto selected=forwarding;selected["mappings"]=mappings;selected["destinations"]=destinations;
+                    block.forwardingConfigurationJson=QJsonDocument(selected).toJson(QJsonDocument::Compact);
                 }
-                for(const auto &v:forwarding["destinations"].toArray())
-                    if(usedDestinations.contains(v.toObject()["destinationId"].toString()))destinations.append(v);
-                auto selected=forwarding;selected["mappings"]=mappings;selected["destinations"]=destinations;
-                block.forwardingConfigurationJson=QJsonDocument(selected).toJson(QJsonDocument::Compact);
+                auto generated = build(block, nodeId);
+                if (!generated.valid()) {
+                    if (error) *error = generated.diagnosticCode;
+                    return std::nullopt;
+                }
+                if (generated.modelJson.size() > RuntimeBundleLimits::BlockBytes) {
+                    if (end - start <= 1) return fail("RUNTIME_BUNDLE_SINGLE_POINT_TOO_LARGE");
+                    end = start + (end - start) / 2;
+                    continue;
+                }
+                if (bundle.blocks.size() >= RuntimeBundleLimits::Blocks
+                    || generated.modelJson.size() > RuntimeBundleLimits::TotalBytes - bundleBytes)
+                    return fail("RUNTIME_BUNDLE_CAPACITY");
+                bundleBytes += generated.modelJson.size();
+                bundle.manifest.blocks.append({partition.partitionId,
+                    QCryptographicHash::hash(generated.modelJson, QCryptographicHash::Sha256).toHex(),
+                    generated.modelJson.size(), end - start});
+                bundle.blocks.append(std::move(generated.modelJson));
+                start = end;
+                break;
             }
-            auto generated = build(block, nodeId);
-            if (!generated.valid()) {
-                if (error) *error = generated.diagnosticCode;
-                return std::nullopt;
-            }
-            bundle.manifest.blocks.append({partition.partitionId,
-                QCryptographicHash::hash(generated.modelJson, QCryptographicHash::Sha256).toHex(),
-                generated.modelJson.size(), end - start});
-            bundle.blocks.append(std::move(generated.modelJson));
         }
     }
     if (!PowerComm::ForwardModel::decodeRuntimeBundleModel(bundle, error)) return std::nullopt;

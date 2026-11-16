@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {createDestination, emptyConfiguration} from '../features/forwarding/model.mjs';
+import {createDestination, emptyConfiguration, validateConfiguration} from '../features/forwarding/model.mjs';
 import {addSelectedPoints, describeIoaConflicts, readAllSelectedSources} from '../features/forwarding/select-points.mjs';
 
 globalThis.crypto ||= webcrypto;
@@ -50,13 +50,15 @@ test('UDP 全选保留已有监控索引，新点使用未占用的索引', () =
   assert.deepEqual(next.mappings.map(m=>m.udpAddress.monitorIndex),[2,1,3]);
 });
 
-test('四万点快照生成完整映射，不能越过单目标上限', () => {
+test('二十万点快照生成完整映射，不能越过单目标上限', () => {
   const {destination, configuration}=fixture();
-  const points=Array.from({length:40000},(_,index)=>point(`p${index}`,index+1));
+  const points=Array.from({length:200000},(_,index)=>point(`p${String(index).padStart(63,'0')}`,index+1));
   const next=addSelectedPoints(configuration,destination.destinationId,points);
-  assert.equal(next.mappings.length,40000);
-  assert.throws(()=>addSelectedPoints(next,destination.destinationId,[point('extra',40001)]),/40000/);
-  assert.equal(next.mappings.length,40000);
+  assert.equal(next.mappings.length,200000);
+  assert.ok(Buffer.byteLength(JSON.stringify(next)) > 64 * 1024 * 1024);
+  assert.deepEqual(validateConfiguration(next), []);
+  assert.throws(()=>addSelectedPoints(next,destination.destinationId,[point('extra',200001)]),/200000/);
+  assert.equal(next.mappings.length,200000);
 });
 
 test('全选快照取消或游标不前进时停止，不保留半份选择', async () => {

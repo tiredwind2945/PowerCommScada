@@ -32,6 +32,14 @@ static const QMap<QString,QStringList> aliases={
 };
 
 bool headerMatches(QStringView field,const QString &header){return aliases.value(field.toString()).contains(header.trimmed().toCaseFolded());}
+bool isDeviceChannelPointTable(const QStringList &headers) {
+    // Only the observed complete templates give 装置ID this meaning.
+    const QStringList base{QStringLiteral("序号"),QStringLiteral("装置ID"),QStringLiteral("通道ID"),QStringLiteral("装置名称"),QStringLiteral("通道名称")};
+    auto analog=base;analog.append({QStringLiteral("系数"),QStringLiteral("遥测类型"),QStringLiteral("关联信号名称"),QStringLiteral("调度系数")});
+    auto single=base;single.append({QStringLiteral("遥信类型"),QStringLiteral("关联信号名称")});
+    const auto matches=[&](const QStringList &expected){if(headers.size()!=expected.size())return false;for(int i=0;i<headers.size();++i)if(headers[i].trimmed().compare(expected[i],Qt::CaseInsensitive)!=0)return false;return true;};
+    return matches(analog)||matches(single);
+}
 QJsonObject resolveColumns(const QStringList &headers,QJsonObject mapping,const Issue &issue) {
     for(auto field=aliases.begin();field!=aliases.end();++field) {
         if(mapping.contains(field.key())) {

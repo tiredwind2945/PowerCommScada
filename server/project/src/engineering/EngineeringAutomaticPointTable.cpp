@@ -15,8 +15,8 @@ QStringList engineeringAutomaticSheets(const QJsonArray &sheets,const QString &e
     QStringList selected;for(const auto &v:sheets){const auto name=v.toObject().value("name").toString();if(engineeringAutomaticSheetType(name))selected.append(name);}return selected;
 }
 int engineeringAutomaticHeaderRow(const QByteArray &raw,const QString &format,const QString &sheet) {
-    for(int row=1;row<=5;++row){const auto view=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw,sheet,row,{},11000):powercomm::pointtable::XlsxPointTable::inspect(raw,sheet,row);
-        if(!view.valid)continue;bool name=false,ordinal=false;for(const auto &v:view.headers){const auto h=v.toObject().value("name").toString().trimmed().toCaseFolded();name|=engineering_fields::headerMatches(u"name",h);ordinal|=h==QStringLiteral("序号");}if(name&&ordinal)return row;}
+    for(int row=1;row<=5;++row){const auto view=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw,sheet,row,{},11000):powercomm::pointtable::XlsxPointTable::inspect(raw,sheet,row,{},true);
+        if(!view.valid)continue;bool name=false,ordinal=false;QStringList headers;for(const auto &v:view.headers){const auto h=v.toObject().value("name").toString().trimmed().toCaseFolded();headers.append(h);name|=engineering_fields::headerMatches(u"name",h);ordinal|=h==QStringLiteral("序号");}if((name||engineering_fields::isDeviceChannelPointTable(headers))&&ordinal)return row;}
     return 0;
 }
 }

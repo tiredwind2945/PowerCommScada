@@ -76,9 +76,26 @@ private slots:
     void treatsDisconnectAfterActivationAsUnknown();
     void rechecksSameBindingAuthorization();
     void rejectsUnvalidatedModel();
+    void largeSingleModelRequiresNegotiatedCapability();
     void recognizesOnlyProvenRollback_data();
     void recognizesOnlyProvenRollback();
 };
+
+void TestForwardPublicationWorkflow::largeSingleModelRequiresNegotiatedCapability()
+{
+    StubModelValidator validator;
+    auto large = source();
+    large.projectModelJson.append(QByteArray(16 * 1024 * 1024, ' '));
+    auto welcome = session();
+    PrepareForwardConfig prepare;
+    ForwardPublicationWorkflow legacy(validator);
+    QVERIFY(!legacy.begin(large, welcome, authorization(), &prepare));
+    QCOMPARE(legacy.state(), ForwardPublicationState::Idle);
+    welcome.negotiatedCapabilities.insert(QStringLiteral("largeSingleModelV1"));
+    ForwardPublicationWorkflow upgraded(validator);
+    QVERIFY(upgraded.begin(large, welcome, authorization(), &prepare));
+    QCOMPARE(prepare.projectModelJson.size(), large.projectModelJson.size());
+}
 
 void TestForwardPublicationWorkflow::requiresTrustedRevisionAndFreshSource()
 {

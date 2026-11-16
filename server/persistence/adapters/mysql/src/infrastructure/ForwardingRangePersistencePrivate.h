@@ -8,7 +8,7 @@ inline DbResult<void> validateForwardingRangeReferences(QSqlDatabase &database,
 {
     using namespace forwarding_private;
     if (configuration.iec104Ranges.isEmpty()) return DbResult<void>::success();
-    QDeadlineTimer deadline(20000);
+    QDeadlineTimer deadline(project::forwardingBudgetMillis(configuration));
     QHash<QString, const project::ForwardingDestination *> destinations;
     for (const auto &d : configuration.destinations) destinations.insert(d.destinationId, &d);
     QSet<QString> channels;
@@ -45,7 +45,7 @@ inline DbResult<void> validateForwardingRangeReferences(QSqlDatabase &database,
         if (!query.exec()) return queryFailure(QStringLiteral("FORWARDING_RANGE_POINT_READ"));
         qsizetype count=0;
         while (query.next()) {
-            ++count; if (++total>100000) return invalid(QStringLiteral("FORWARDING_RANGE_SOURCE_CAPACITY"));
+            ++count; if (++total>project::MaximumForwardingRangePoints) return invalid(QStringLiteral("FORWARDING_RANGE_SOURCE_CAPACITY"));
             project::LogicalPoint p; p.projectId=projectId.toString();p.revisionId=revisionId.toString();p.pointId=query.value(0).toString();after=p.pointId;
             if (!project::parseLogicalPointType(query.value(1).toString(),&p.type)
                 || (!query.value(2).isNull()&&!project::decodeIec104InputBindings(query.value(2).toByteArray(),&p.iec104Inputs)))
@@ -80,7 +80,7 @@ inline DbResult<void> validateForwardingRangeReferences(QSqlDatabase &database,
     // expansion against all existing reservations before the caller writes it.
     if (replacement && !replacedExisting) {
         QVector<project::ForwardingMapping> expanded;
-        if (++total>100000 || !project::expandForwardingRangesForPoint(configuration,*replacement,&expanded))
+        if (++total>project::MaximumForwardingRangePoints || !project::expandForwardingRangesForPoint(configuration,*replacement,&expanded))
             return invalid(QStringLiteral("FORWARDING_RANGE_POINT_INVALID"));
         for (const auto &m:expanded) {
             const auto address=m.destinationId+'/'+QString::number(m.iec104Address->ioa);

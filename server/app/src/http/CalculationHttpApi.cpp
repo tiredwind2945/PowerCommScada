@@ -271,6 +271,54 @@ QFuture<transport::HttpResponse> CalculationHttpApi::latest(const transport::Htt
     });
 }
 
+QFuture<transport::HttpResponse> CalculationHttpApi::latestSet(const transport::HttpRequest &request,
+                                                               const QString &projectId, const QStringList &points) {
+    const auto context=responseContext(request);
+    QSet<QString> unique;
+    if(!project::isCalculationIdentifier(projectId)||points.isEmpty()||points.size()>100)
+        return ready(publicError(context,400,"CALCULATION_INVALID",QStringLiteral("计算点集无效")));
+    for(const auto &point:points) {
+        if(!project::isCalculationIdentifier(point)||unique.contains(point))
+            return ready(publicError(context,400,"CALCULATION_INVALID",QStringLiteral("计算点集无效")));
+        unique.insert(point);
+    }
+    auto raw=cookie(request,kSessionCookieName);
+    if(raw.state!=CookieState::Found||!canonicalToken(raw.value)){wipe(raw.value);return ready(publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效")));}
+    auto submitted=m_auth.submit(identity::CurrentSessionRequest{QString::fromLatin1(raw.value),{},false});wipe(raw.value);
+    if(!submitted.accepted())return ready(unavailableResponse(context,false));
+    return submitted.result.then(this,[this,context,projectId,points](identity::CurrentSessionResult session){
+        {QMutexLocker lock(&m_mutex);if(m_stopping)return unavailableResponse(context,false);}
+        const auto deny=[&]{return publicError(context,403,"CALCULATION_ACCESS_DENIED",QStringLiteral("计算点或其依赖无权读取"));};
+        if(!sessionValid(session))return publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));
+        QVector<identity::ScopeGraphStamp> stamps;if(!m_scopeAccess.capture(projectId,stamps))return deny();
+        // Do not consult any private calculation graph until all outputs are authorized.
+        for(const auto &point:points)
+            if(!m_scopeAccess.allows(session.success->user.userId,session.success->authorization.bindings,
+                                     u"point.read",projectId,point,session.evaluatedAtUtc))return deny();
+        QJsonArray result;
+        for(const auto &point:points) {
+            const auto view=m_runtime?m_runtime(projectId,point):std::nullopt;
+            bool allowed=false;
+            for(const auto &binding:session.success->authorization.bindings) {
+                bool complete=true;
+                if(view) for(const auto &dependency:view->result.dependencies)
+                    complete=complete&&m_scopeAccess.allows(session.success->user.userId,{binding},u"point.read",projectId,dependency,session.evaluatedAtUtc);
+                identity::ResourceContext projectResource;projectResource.projectId=projectId;
+                const auto entry=[&](QStringView permission){return identity::AuthorizationEvaluator{}.allows(
+                    session.success->user.userId,{binding},permission,projectResource,session.evaluatedAtUtc);};
+                if(complete&&(entry(u"workspace.ops.enter")||entry(u"workspace.engineering.enter"))){allowed=true;break;}
+            }
+            if(!allowed)return deny();
+            if(view && (view->projectId!=projectId || view->result.pointId!=point))
+                return unavailableResponse(context,false);
+            result.append(QJsonObject{{"pointId",point},{"point",view?QJsonValue(calculatedPointSummaryJson(*view)):QJsonValue(QJsonValue::Null)}});
+        }
+        auto response=transport::HttpResponse::json({{"schemaVersion",1},{"projectId",projectId},{"points",result}});
+        if(response.body.size()>512*1024)return publicError(context,503,"CALCULATION_RESPONSE_LIMIT",QStringLiteral("计算点集响应超出上限"));
+        disableCaching(&response);if(!m_scopeAccess.protect(response,session,stamps))return deny();return response;
+    });
+}
+
 QFuture<transport::HttpResponse> CalculationHttpApi::handle(const transport::HttpRequest &request, Mode mode) {
     const bool save=mode==Mode::Save, published=mode==Mode::Published, operation=mode==Mode::Operation, sources=mode==Mode::Sources;
     const auto context=responseContext(request);

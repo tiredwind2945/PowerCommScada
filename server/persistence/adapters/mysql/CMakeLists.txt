@@ -20,6 +20,8 @@ add_library(powercommscada_persistence_mysql STATIC
     src/package/PackageRecoveryControlHistoryInstallation.cpp
     include/powercommscada/persistence/mysql/MySqlEngineeringSetupRepository.h
     src/repositories/MySqlEngineeringSetupRepository.cpp
+    src/repositories/EngineeringGenerationLedgerPrivate.h
+    src/repositories/EngineeringGenerationLedger.cpp
     include/powercommscada/persistence/mysql/MySqlPackageRecoveryIsolationRepository.h
     src/package/MySqlPackageRecoveryIsolationRepository.cpp
     src/package/PackageIsolationPersistencePrivate.h
@@ -398,7 +400,13 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0057_history_selection_operation.sql
 0058_01_system_info_permission.sql
 0058_02_system_info_delegation.sql
-0058_03_system_info_version.sql)
+0058_03_system_info_version.sql
+0059_01_scope_graph_capacity.sql
+0059_02_scope_plan_capacity.sql
+0059_03_forwarding_config_size.sql
+0060_partition_batch_capacity.sql
+0061_01_node_runtime_artifact_size.sql
+0061_02_recovery_record_capacity.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()

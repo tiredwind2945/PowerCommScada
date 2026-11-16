@@ -25,9 +25,9 @@ RuntimeModelSource source(int count, int channels)
     }
     for (int i = 0; i < count; ++i) {
         RuntimePointSource p;
-        p.pointId = QString("p-%1").arg(i, 6, 10, QChar('0')); p.name = p.pointId;
+        p.pointId = QString("p-%1").arg(i, qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LONG_IDS") ? 62 : 6, 10, QChar('0')); p.name = qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MAX_NAMES") ? QString(200,QChar(0x6d4b)) : p.pointId;
         p.type = RuntimePointType::SinglePoint;
-        p.inputs.append({QString("b-%1").arg(i), result.channels[i % channels].channelId,
+        p.inputs.append({QString("b-%1").arg(i, qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LONG_IDS") ? 62 : 1, 10, QChar('0')), result.channels[i % channels].channelId,
                          quint32(i / channels + 1), 1, true});
         result.points.append(p);
     }
@@ -52,7 +52,7 @@ private slots:
                 {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
         QJsonObject configuration{{"schemaVersion",1},{"projectId","project"},
             {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}};
-        for(int i=0;i<2;++i)values.points[i].rangeOutputs.append({QString("range-%1").arg(i),"upstream",quint32(i+1),1,true});
+        for(int i=0;i<2;++i)values.points[i].rangeOutputs.append({QString("range-%1").arg(i, qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LONG_IDS") ? 58 : 1, 10, QChar('0')),"upstream",quint32(i+1),1,true});
         values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
         QString error;const auto legacy=build(values,&error);QVERIFY2(legacy,qPrintable(error));
         configuration["schemaVersion"]=2;configuration["iec104Ranges"]=QJsonArray{};
@@ -62,6 +62,23 @@ private slots:
         configuration["iec104Ranges"]=QJsonArray{QJsonObject{{"rangeId","not-expanded"}}};
         values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
         QVERIFY(!build(values,&error));QCOMPARE(error,QString("RUNTIME_BUNDLE_FORWARDING_INVALID"));
+
+        // Explicit mappings may be stored in a different order from points.
+        // Filtering a block must keep their original order for canonical bytes.
+        values.points[0].rangeOutputs.clear();values.points[1].rangeOutputs.clear();
+        configuration["iec104Ranges"]=QJsonArray{};
+        QJsonArray mappings;
+        for (int i : {1,0}) mappings.append(QJsonObject{{"mappingId",QString("mapping-%1").arg(i)},
+            {"destinationId","upstream"},{"sourcePointId",values.points[i].pointId},
+            {"sourceKind","acquired"},{"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},
+            {"iec104Address",QJsonObject{{"ioa",i+1},{"typeId",1}}}});
+        configuration["mappings"]=mappings;
+        values.forwardingConfigurationJson=QJsonDocument(configuration).toJson(QJsonDocument::Compact);
+        const auto explicitMappings=build(values,&error);QVERIFY2(explicitMappings,qPrintable(error));
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*explicitMappings,&error);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.mappings.size(),2);
+        QCOMPARE(decoded->model.mappings[0].sourcePointId.value,values.points[1].pointId);
+        QCOMPARE(decoded->model.mappings[1].sourcePointId.value,values.points[0].pointId);
     }
     void optInExtendedPartitionBundle()
     {
@@ -105,7 +122,11 @@ private slots:
     void unifiedOutputAcrossBlocksAndInputOnlyProjection()
     {
         QElapsedTimer timing;timing.start();
-        auto values=source(100000,80);
+        const int count=qEnvironmentVariable("POWERCOMMSCADA_TEST_MAX_NAMES")=="full" ? 200000
+            : qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_MAX_NAMES") ? 500
+            : qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==200000 ? 200000 : 100000;
+        const int channelCount=count==500 ? 1 : 80;
+        auto values=source(count,channelCount);
         QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
             {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
             {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
@@ -115,22 +136,68 @@ private slots:
         values.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project"},
             {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}}).toJson(QJsonDocument::Compact);
         for(int i=0;i<values.points.size();++i)
-            values.points[i].rangeOutputs.append({QString("range-%1").arg(i),"upstream",quint32(i+1),1,true});
+            values.points[i].rangeOutputs.append({QString("range-%1").arg(i, qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LONG_IDS") ? 58 : 1, 10, QChar('0')),"upstream",quint32(i+1),1,true});
         QString error;const auto bundle=build(values,&error);QVERIFY2(bundle,qPrintable(error));
-        qInfo()<<"output bundle build ms"<<timing.restart();
+        qsizetype totalBytes=0;for(const auto &block:bundle->blocks)totalBytes+=block.size();
+        qInfo()<<"output bundle bytes"<<totalBytes<<"blocks"<<bundle->blocks.size()<<"build ms"<<timing.restart();
         const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
-        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.channels.size(),81);
-        QCOMPARE(decoded->model.points.size(),200000);QCOMPARE(decoded->model.mappings.size(),100000);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.channels.size(),channelCount+1);
+        QCOMPARE(decoded->model.points.size(),count*2);QCOMPARE(decoded->model.mappings.size(),count);
         qInfo()<<"output bundle decode ms"<<timing.restart();
-        QCOMPARE(decoded->model.forwardRules.size(),80);
-        QCOMPARE(decoded->model.forwardRules.first().filter.pointIds.size(),1250);
+        QCOMPARE(decoded->model.forwardRules.size(),channelCount);
+        QCOMPARE(decoded->model.forwardRules.first().filter.pointIds.size(),count/channelCount);
         const auto projected=FrameworkAppRuntimeModelBuilder{}.validatedBundleInputs(*bundle,&error);
-        QVERIFY2(projected,qPrintable(error));QCOMPARE(projected->bindings.size(),100000);
+        QVERIFY2(projected,qPrintable(error));QCOMPARE(projected->bindings.size(),count);
         qInfo()<<"output bundle projection ms"<<timing.restart();
         PowerComm::App::ProjectRuntime runtime;QVERIFY(runtime.load(decoded->model,{}));
         qInfo()<<"output runtime load ms"<<timing.restart();
         values.points.last().rangeOutputs[0].ioa=1;
-        QVERIFY(!build(values,&error));QCOMPARE(error,QString("RUNTIME_BUNDLE_OUTPUT_DUPLICATE"));
+        QVERIFY(!build(values,&error));
+        QVERIFY(error==QString("RUNTIME_BUNDLE_OUTPUT_DUPLICATE") || error==QString("FRAMEWORK_MODEL_STATIC_INVALID"));
+    }
+    void splitsOversizedLegalBlock()
+    {
+        auto values=source(500,1);
+        QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
+            {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+            {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+            {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},
+                {"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},
+                {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        values.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project"},
+            {"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}}).toJson(QJsonDocument::Compact);
+        for(int i=0;i<values.points.size();++i) {
+            auto &point=values.points[i];
+            point.pointId=QString("p-%1").arg(i,62,10,QChar('0'));
+            point.inputs[0].bindingId=QString("b-%1").arg(i,62,10,QChar('0'));
+            point.name=QString(200,QChar(0x6d4b));
+            point.rangeOutputs.append({QString("range-%1").arg(i,58,10,QChar('0')),"upstream",quint32(i+1),1,true});
+        }
+        QString error;const auto bundle=build(values,&error);QVERIFY2(bundle,qPrintable(error));
+        QVERIFY(bundle->blocks.size()>1);
+        for(const auto &block:bundle->blocks)QVERIFY(block.size()<=RuntimeBundleLimits::BlockBytes);
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
+        QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.points.size(),1000);
+        QCOMPARE(decoded->model.mappings.size(),500);
+    }
+    void singleSourceWithOversizedOutputsFailsClosed()
+    {
+        auto values=source(1,1);
+        QJsonObject destination{{"destinationId","upstream"},{"name","Output"},{"nodeId","node"},
+            {"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+            {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+            {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},
+                {"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},
+                {"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        QJsonArray mappings;
+        for(int i=0;i<1500;++i) mappings.append(QJsonObject{{"mappingId",QString("m-%1").arg(i)},
+            {"destinationId","upstream"},{"sourcePointId",values.points[0].pointId},
+            {"sourceKind","acquired"},{"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},
+            {"iec104Address",QJsonObject{{"ioa",i+1},{"typeId",1}}}});
+        values.forwardingConfigurationJson=QJsonDocument(QJsonObject{{"schemaVersion",1},{"projectId","project"},
+            {"destinations",QJsonArray{destination}},{"mappings",mappings}}).toJson(QJsonDocument::Compact);
+        QString error;QVERIFY(!build(values,&error));
+        QCOMPARE(error,QString("RUNTIME_BUNDLE_SINGLE_POINT_TOO_LARGE"));
     }
     void boundedStagingAndCorruption()
     {

@@ -56,8 +56,20 @@ public:
     ~Impl(){db.close();db=QSqlDatabase();removeMySqlDatabase(connectionName);}
     void thread(){const auto verified=owner.verifyAccess(QStringLiteral("mysql-engineering"));if(!verified)throw Failure{verified.error()};}
     QSqlQuery query(QString statement,const QList<QVariant> &values={}) {
+        const bool trace=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ENGINEERING_SQL")==1;
+        const auto stage=statement.startsWith("INSERT INTO project_engineering_setups")?"setup":
+            statement.startsWith("SELECT row_version,setup_json FROM project_engineering_setups")?"read_setup":
+            statement.startsWith("INSERT INTO logical_points")?"points":
+            statement.startsWith("INSERT INTO project_channels")?"channels":
+            statement.startsWith("INSERT INTO project_equipment_directories")?"directory":
+            statement.startsWith("UPDATE project_revisions")?"revision":
+            statement.startsWith("INSERT INTO project_engineering_operations")?"receipt":"other";
+        QElapsedTimer elapsed;if(trace)elapsed.start();
+        const auto bytes=trace&&QByteArray(stage)=="setup"&&values.size()==3?values.at(2).toByteArray().size():0;
         QSqlQuery q(db);q.prepare(std::move(statement));for(const auto &value:values)q.addBindValue(value);
-        if(!q.exec())throw Failure{sqlError(q.lastError())};return q;
+        if(!q.exec()) {if(trace)qWarning("ENGINEERING_SQL_TRACE stage=%s elapsed_ms=%lld bytes=%lld native=%s",stage,static_cast<long long>(elapsed.elapsed()),static_cast<long long>(bytes),qPrintable(q.lastError().nativeErrorCode()));throw Failure{sqlError(q.lastError())};}
+        if(trace&&QByteArray(stage)=="setup")qWarning("ENGINEERING_SQL_TRACE stage=setup elapsed_ms=%lld bytes=%lld",static_cast<long long>(elapsed.elapsed()),static_cast<long long>(bytes));
+        return q;
     }
     Project projectRecord(QStringView id,bool lock=false) {
         auto q=query(QStringLiteral("SELECT project_id,name,project_status,active_revision_id,row_version,created_at,updated_at FROM projects WHERE project_id=?")+(lock?QStringLiteral(" FOR UPDATE"):QString{}),{id.toString()});
@@ -430,7 +442,7 @@ DbResult<EngineeringInputState> MySqlEngineeringSetupRepository::inputState(QStr
             "(SELECT COUNT(*) FROM logical_points WHERE revision_id=?),"
             "(SELECT COUNT(*) FROM project_screen_scenes WHERE revision_id=?)"),
             {revisionId.toString(),revisionId.toString(),revisionId.toString()});
-        if(!counts.next()||counts.value(0).toULongLong()>256||counts.value(1).toULongLong()>100000
+        if(!counts.next()||counts.value(0).toULongLong()>256||counts.value(1).toULongLong()>200000
             ||counts.value(2).toULongLong()>screens::MaximumRevisionScreens)
             reject(DbErrorCode::InvalidData,QStringLiteral("工程目录计数超出预算"),QStringLiteral("ENGINEERING_INPUT_COUNT_BUDGET"));
         state.channelCount=counts.value(0).toLongLong();state.pointCount=counts.value(1).toLongLong();state.screenCount=counts.value(2).toLongLong();
@@ -485,8 +497,8 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
         if(!filter.channelId.isEmpty()&&std::none_of(result.channels.cbegin(),result.channels.cend(),[&](const Channel &c){return c.channelId==filter.channelId;}))
             reject(DbErrorCode::NotFound,QStringLiteral("已发布通道不存在"),QStringLiteral("ENGINEERING_CHANNEL_NOT_FOUND"));
         auto count=m_impl->query(QStringLiteral("SELECT COUNT(*) FROM logical_points WHERE revision_id=?"),{revisionId.toString()});
-        if(!count.next()||count.value(0).toULongLong()>100000)
-            reject(DbErrorCode::InvalidData,QStringLiteral("已发布目录超过10万点预算"),QStringLiteral("ENGINEERING_PAGE_BUDGET"));
+        if(!count.next()||count.value(0).toULongLong()>200000)
+            reject(DbErrorCode::InvalidData,QStringLiteral("已发布目录超过20万点预算"),QStringLiteral("ENGINEERING_PAGE_BUDGET"));
         result.pointCount=count.value(0).toLongLong();
         QString where=QStringLiteral(" WHERE revision_id=? AND point_id>?");
         // A default QString is null; binding SQL NULL would make the first page empty.

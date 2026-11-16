@@ -12,7 +12,7 @@ import {pathToFileURL} from 'node:url';
 const require=createRequire(import.meta.url),dir=await mkdtemp(join(tmpdir(),'semantic-review-'));
 let SemanticReview;
 try {
- const output=await build({entryPoints:[new URL('../features/point-recognition/SemanticReview.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'react',setup(b){b.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
+ const output=await build({entryPoints:[new URL('../features/point-recognition/SemanticReview.jsx',import.meta.url).pathname],bundle:true,write:false,format:'esm',platform:'node',loader:{'.css':'empty'},plugins:[{name:'react',setup(b){b.onResolve({filter:/^react$/},()=>({path:pathToFileURL(require.resolve('react')).href,external:true}));}}]});
  const file=join(dir,'panel.mjs');await writeFile(file,output.outputFiles[0].text);({SemanticReview}=await import(pathToFileURL(file)));
 } finally {await rm(dir,{recursive:true,force:true});}
 const render=props=>renderToStaticMarkup(React.createElement(SemanticReview,props));
@@ -33,6 +33,6 @@ test('匹配依据、冲突及单位候选仅作只读检查，不猜测状态�
 
 test('大点表分页，旧服务不伪称语义检查已执行',()=>{
  const html=render({candidates:Array.from({length:30},(_,i)=>({pointId:String(i),name:`点位${i}`}))});
- assert.match(html,/本次检查未返回语义匹配结果/);assert.match(html,/30 条 · 1 \/ 2 页/);
+ assert.match(html,/本次检查未返回语义匹配结果/);assert.match(html,/共 30 条/);assert.match(html,/第 1 \/ 2 页/);
  assert.match(html,/>点位24</);assert.doesNotMatch(html,/>点位25</);
 });

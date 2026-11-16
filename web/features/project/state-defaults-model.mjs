@@ -15,7 +15,7 @@ export function stateDefaultsPageView(body,fields){
   ||!version(body.setupRowVersion)||body.setupRowVersion!==fields.expectedSetupRowVersion
   ||typeof body.previewSha256!=='string'||!/^[a-f0-9]{64}$/.test(body.previewSha256)
   ||fields.expectedPreviewSha256&&body.previewSha256!==fields.expectedPreviewSha256
-  ||!Number.isSafeInteger(count)||count<0||count>100000||body.pageSize!==size||body.pageNumber!==number||body.totalPages!==pages
+  ||!Number.isSafeInteger(count)||count<0||count>200000||body.pageSize!==size||body.pageNumber!==number||body.totalPages!==pages
   ||!body.filter||['channelId','category','text'].some(key=>body.filter[key]!==fields[key])
   ||!Array.isArray(body.rows)||body.rows.length!==Math.min(size,Math.max(0,count-(number-1)*size)))return null;
  let previous='';const rows=[];

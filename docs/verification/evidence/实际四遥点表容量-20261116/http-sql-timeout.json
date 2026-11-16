@@ -1,0 +1,27 @@
+{
+  "scope": "reference-workbooks-quick-generation",
+  "workbooks": 79,
+  "sourceBytes": 9899457,
+  "complete": false,
+  "lastRequest": {
+    "route": "/api/v1/engineering/generate",
+    "status": 503,
+    "elapsedMs": 84186
+  },
+  "saveMs": 1048,
+  "planMs": 59452,
+  "planReady": true,
+  "issueCount": 0,
+  "issueCodes": [],
+  "pointCount": 168744,
+  "failure": "POST /api/v1/engineering/generate: HTTP 503 code AUTH_UNAVAILABLE",
+  "readOnlyFailureSnapshot": {
+    "point_count": 0,
+    "channel_count": 0,
+    "generation_receipts": 0,
+    "save_receipts": 1,
+    "revision_row_version": 2
+  },
+  "scadaLog": "/tmp/powercommscada-reference-http-20261116-sql-trace.json.scada.log",
+  "mysqlLog": "/tmp/powercommscada-reference-http-20261116-sql-trace.json.mysql.log"
+}

@@ -1,0 +1,43 @@
+{
+  "webTestFiles": 209,
+  "webFailures": 0,
+  "nativePrograms": 4,
+  "nativeCases": {
+    "runtime": 103,
+    "capabilityNegotiation": 56,
+    "snapshotTransfer": 13,
+    "pointStreamReceiver": 8
+  },
+  "nativeFailures": 0,
+  "packageTests": 16,
+  "browserBusinesses": [
+    "forward",
+    "auxiliary",
+    "central"
+  ],
+  "productionModules": 607,
+  "productionResources": 40,
+  "liveTarget": {
+    "address": "172.18.87.250",
+    "ioa": 1,
+    "receivedValues": [
+      0,
+      1,
+      0
+    ],
+    "nextSequences": [
+      1,
+      2,
+      3
+    ],
+    "sourceReceivedPointsAfter": 10002,
+    "websocketDisconnected": false
+  },
+  "finalUptimeSeconds": 483,
+  "healthChecks": 27,
+  "engineeringRows": {
+    "logical_points": 50000,
+    "project_revisions": 2,
+    "project_publication_tasks": 2
+  }
+}

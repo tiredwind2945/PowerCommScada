@@ -1,4 +1,5 @@
 #include "powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h"
+#include "ScopeExpansionComparisonPrivate.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
@@ -29,11 +30,11 @@ struct Draft {quint64 version=0,directoryVersion=0;EquipmentDirectory directory;
 DbResult<Draft> readDraft(QSqlDatabase&db,QStringView p,QStringView r,bool draftOnly=true,bool publication=false){
  auto locked=lockProject(db,p);if(!locked)return DbResult<Draft>::failure(locked.error());QSqlQuery q(db);if(!execute(q,"SELECT row_version,revision_status FROM project_revisions WHERE project_id=? AND revision_id=? FOR UPDATE",{p.toString(),r.toString()}))return DbResult<Draft>::failure(storage(q.lastError()));if(!q.next())return fail<Draft>(DbErrorCode::NotFound,"工程修订不存在");Draft d;d.version=q.value(0).toULongLong();if(draftOnly&&q.value(1).toString()!="draft")return fail<Draft>(DbErrorCode::Conflict,"已发布修订不可修改");q.finish();d.directory.projectId=p.toString();
  if(!execute(q,"SELECT row_version,directory_json FROM project_equipment_directories WHERE revision_id=? FOR UPDATE",{r.toString()}))return DbResult<Draft>::failure(storage(q.lastError()));if(q.next()){d.directoryVersion=q.value(0).toULongLong();if(!decodeEquipmentDirectory(q.value(1).toByteArray(),&d.directory))return fail<Draft>(DbErrorCode::InvalidData,"持久设备目录损坏");}q.finish();
- QString after=QStringLiteral("");for(;;){if(!execute(q,"SELECT point_id FROM logical_points WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500",{r.toString(),after}))return DbResult<Draft>::failure(storage(q.lastError()));int count=0;while(q.next()){after=q.value(0).toString();d.points.insert(after);++count;if(d.points.size()>(publication?100000:MaximumPointAssignments))return fail<Draft>(DbErrorCode::CapacityExceeded,"点主归属完整校验超过预算");}if(q.lastError().isValid())return DbResult<Draft>::failure(storage(q.lastError()));q.finish();if(count<500)break;}return DbResult<Draft>::success(std::move(d));
+ QString after=QStringLiteral("");for(;;){if(!execute(q,"SELECT point_id FROM logical_points WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500",{r.toString(),after}))return DbResult<Draft>::failure(storage(q.lastError()));int count=0;while(q.next()){after=q.value(0).toString();d.points.insert(after);++count;if(d.points.size()>(publication?MaximumPublishedScopePoints:MaximumPointAssignments))return fail<Draft>(DbErrorCode::CapacityExceeded,"点主归属完整校验超过预算");}if(q.lastError().isValid())return DbResult<Draft>::failure(storage(q.lastError()));q.finish();if(count<500)break;}return DbResult<Draft>::success(std::move(d));
 }
 DbResult<PointAssignmentRecord> readAssignments(QSqlDatabase&db,QStringView p,QStringView r,bool publication=false){
  PointAssignmentRecord a{p.toString(),r.toString()};QSqlQuery q(db);if(!execute(q,"SELECT row_version FROM project_point_assignment_sets WHERE revision_id=?",{r.toString()}))return DbResult<PointAssignmentRecord>::failure(storage(q.lastError()));if(q.next())a.rowVersion=q.value(0).toULongLong();q.finish();
- QString after=QStringLiteral("");for(;;){PointAssignmentRecord page=a;page.assignments.clear();if(!execute(q,"SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500",{r.toString(),after}))return DbResult<PointAssignmentRecord>::failure(storage(q.lastError()));while(q.next()){after=q.value(0).toString();page.assignments.append({after,q.value(1).toString(),q.value(2).toString(),q.value(3).toULongLong()});}if(q.lastError().isValid())return DbResult<PointAssignmentRecord>::failure(storage(q.lastError()));q.finish();if(encodePointAssignments(page).isEmpty()||a.assignments.size()+page.assignments.size()>(publication?100000:MaximumPointAssignments))return fail<PointAssignmentRecord>(DbErrorCode::InvalidData,"持久主归属无效或超过预算");a.assignments+=page.assignments;if(page.assignments.size()<500)break;}return DbResult<PointAssignmentRecord>::success(std::move(a));
+ QString after=QStringLiteral("");for(;;){PointAssignmentRecord page=a;page.assignments.clear();if(!execute(q,"SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? AND point_id>? ORDER BY point_id LIMIT 500",{r.toString(),after}))return DbResult<PointAssignmentRecord>::failure(storage(q.lastError()));while(q.next()){after=q.value(0).toString();page.assignments.append({after,q.value(1).toString(),q.value(2).toString(),q.value(3).toULongLong()});}if(q.lastError().isValid())return DbResult<PointAssignmentRecord>::failure(storage(q.lastError()));q.finish();if(encodePointAssignments(page).isEmpty()||a.assignments.size()+page.assignments.size()>(publication?MaximumPublishedScopePoints:MaximumPointAssignments))return fail<PointAssignmentRecord>(DbErrorCode::InvalidData,"持久主归属无效或超过预算");a.assignments+=page.assignments;if(page.assignments.size()<500)break;}return DbResult<PointAssignmentRecord>::success(std::move(a));
 }
 QByteArray scopeSourceDigest(const EquipmentDirectory &d,const PointAssignmentRecord &a){
  if(a.assignments.size()<=MaximumPointAssignments)return hash(encodeEquipmentDirectory(d)+encodePointAssignments(a));
@@ -70,13 +71,14 @@ DbResult<QStringList> expandedPermissions(QSqlDatabase &db, QStringView project,
     if (!execute(query, "SELECT b.scope_type,b.scope_id,p.permission_key,b.subject_type,b.subject_id,b.binding_id FROM iam_subject_role_scope_bindings b JOIN iam_roles r ON r.role_id=b.role_id JOIN iam_role_permissions p ON p.role_id=b.role_id WHERE b.project_id=? AND b.scope_match_policy='descendant_read_v1' AND b.enabled=1 AND r.enabled=1 AND (b.valid_until IS NULL OR b.valid_until>UTC_TIMESTAMP(6)) ORDER BY b.binding_id,p.permission_key LIMIT 10001", {project.toString()}))
         return DbResult<QStringList>::failure(storage(query.lastError()));
     const QSet<QString> allowed{"point.read", "equipment.read", "history.read", "alarm.read", "diagnostics.read"};
-    struct Grant { identity::ScopeType type; QString id, permission, subjectType, subjectId, bindingId; };
-    QVector<Grant> grants;int scanned=0;
+    QVector<scope_expansion::Grant> grants;int scanned=0;
     while (query.next()) {
         if (++scanned > 10000) return fail<QStringList>(DbErrorCode::CapacityExceeded, "IAM范围影响超过完整检查预算");
         identity::ScopeType type;
         if (!identity::parseScopeType(query.value(0).toString(), &type))
             return fail<QStringList>(DbErrorCode::InvalidData, "IAM范围类型无效");
+        if (query.value(1).toString().isEmpty())
+            return fail<QStringList>(DbErrorCode::InvalidData, "IAM范围标识无效");
         if (allowed.contains(query.value(2).toString()))
             grants.append({type, query.value(1).toString(), query.value(2).toString(),query.value(3).toString(),query.value(4).toString(),query.value(5).toString()});
     }
@@ -84,18 +86,11 @@ DbResult<QStringList> expandedPermissions(QSqlDatabase &db, QStringView project,
     if(grants.isEmpty())return DbResult<QStringList>::success({});
     const auto beforeIndex=old?identity::compileScopeGraph(before):nullptr;const auto afterIndex=identity::compileScopeGraph(after);if(!afterIndex||(old&&!beforeIndex))return fail<QStringList>(DbErrorCode::InvalidData,"安全图索引无效");
     QSet<QString> expanded;
-    quint64 comparisons = 0;
+    scope_expansion::Comparator comparator(grants);
     auto compare = [&](identity::ScopeType resourceType, QStringView resourceId, bool metadata) {
         const auto resource = afterIndex->resolve(resourceType, resourceId);
         const auto previous = beforeIndex ? beforeIndex->resolve(resourceType, resourceId) : std::nullopt;
-        for (const auto &grant : grants) {
-            if (metadata && grant.permission != "equipment.read") continue;
-            if (++comparisons > 10000) return false;
-            auto matches = [&](const auto &value) { return value &&
-                (value->scopeIds.value(grant.type) == grant.id || value->trustedAncestorIds.value(grant.type).contains(grant.id)); };
-            if (matches(resource) && !matches(previous)) { expanded.insert(grant.permission); if (relations) relations->append(QJsonObject{{"subjectType",grant.subjectType},{"subjectId",grant.subjectId},{"bindingId",grant.bindingId},{"permission",grant.permission},{"resourceType",identity::scopeTypeName(resourceType)},{"resourceId",resourceId.toString()}}); }
-        }
-        return true;
+        return comparator.compare(resourceType, resourceId, metadata, previous, resource, &expanded, relations);
     };
     for (const auto &point : after.points)
         if (!compare(identity::ScopeType::Point, point.pointId, false)) return fail<QStringList>(DbErrorCode::CapacityExceeded, "范围关系影响超过10000项预算");

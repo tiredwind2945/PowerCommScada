@@ -27,3 +27,11 @@ test('file replacement and added files use the same per-source and byte budgets'
   input.sources[0].files.push({format:'csv',contentBase64:'YQ=='});assert.throws(()=>validateSetupFiles(input),/8 MiB/);
   input.sources[0].files[0].size--;assert.doesNotThrow(()=>validateSetupFiles(input));
 });
+
+test('forward accepts twenty full-size point tables within its own raw byte budget',()=>{
+  const forward={scheme:'forward',drawings:[],sources:Array.from({length:20},()=>({files:[{format:'csv',size:2*1024*1024}]}))};
+  assert.doesNotThrow(()=>validateSetupFiles(forward));
+  forward.sources.push({files:[{format:'csv',size:1}]});
+  assert.throws(()=>validateSetupFiles(forward),/40 MiB/);
+  assert.throws(()=>validateSetupFiles({...forward,scheme:'central'}),/8 MiB/);
+});

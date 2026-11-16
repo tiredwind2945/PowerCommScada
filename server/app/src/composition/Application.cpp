@@ -766,6 +766,8 @@ bool Application::start(QString *error)
             return false;
         }
         QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("networkDiagnosticsV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
+        if (m_businessProfile.business == u"forward")
+            supportedOptionalCapabilities.insert(QStringLiteral("pointSnapshotSubsetV1"));
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -1540,6 +1542,9 @@ void Application::registerRoutes()
         m_transport->addWebSocketRoute("/api/v1/calculations/subscribe",
             [this](const transport::HttpRequest &r){return m_calculatedPointWebSocketApi->canAccept(r);},
             [this](const transport::HttpRequest &r,transport::IWebSocketPeer *peer){m_calculatedPointWebSocketApi->accept(r,peer);});
+        m_transport->addWebSocketRoute("/api/v1/calculations/points/subscribe",
+            [this](const transport::HttpRequest &r){return m_calculatedPointWebSocketApi->canAcceptSet(r);},
+            [this](const transport::HttpRequest &r,transport::IWebSocketPeer *peer){m_calculatedPointWebSocketApi->acceptSet(r,peer);});
         m_health.addCheck("calculations",[this]{return HealthCheckResult{
             m_calculationRuntime&&m_calculationRuntime->healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),
             QStringLiteral("rejected=%1").arg(m_calculationRuntime?m_calculationRuntime->rejectedCount():0)};});

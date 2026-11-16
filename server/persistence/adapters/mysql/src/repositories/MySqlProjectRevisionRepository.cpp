@@ -111,9 +111,9 @@ const QString kSelectRevision = QStringLiteral(
 
 constexpr qsizetype maximumModelChannels = 256;
 constexpr qsizetype maximumModelPoints = 40000;
-// Forwarding source pages read the full quick-generate draft (40,000 points);
-// legacy full-model generation is bounded by the same point count.
-constexpr qsizetype maximumSourcePagePoints = 40000;
+// Forwarding source queries must be able to inspect the full forward draft.
+// The legacy full-model generation budget remains independent.
+constexpr qsizetype maximumSourcePagePoints = 200000;
 
 }  // namespace
 
@@ -705,7 +705,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             || page->limit>project::MaximumDraftSourcePageRows || page->pageNumber<0
             || (page->pageNumber>0 && (page->pageSize<1 || page->pageSize>100))
             || page->channelId.size()>64 || page->pointType.size()>32
-            || page->selectedPointIds.size()>40000 || page->searchSelectionIndexes.size()>40000)))
+            || page->selectedPointIds.size()>200000 || page->searchSelectionIndexes.size()>200000)))
         return Result::failure(simpleError(DbErrorCode::InvalidData,
             QStringLiteral("草稿修订查询参数无效"),
             QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
@@ -858,7 +858,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 return fail(sqlError(QStringLiteral("无法读取草稿逻辑点"),
                     points.lastError(), QStringLiteral("MODEL_SOURCE_POINT_READ_FAILED")));
             while (points.next()) {
-                if (source.points.size() >= (realtimeOnly ? 100000 : page ? maximumSourcePagePoints : maximumModelPoints))
+                if (source.points.size() >= (realtimeOnly ? 200000 : page ? maximumSourcePagePoints : maximumModelPoints))
                     return fail(simpleError(DbErrorCode::CapacityExceeded,
                         QStringLiteral("草稿逻辑点超过运行模型生成上限"),
                         QStringLiteral("MODEL_SOURCE_POINT_LIMIT")));

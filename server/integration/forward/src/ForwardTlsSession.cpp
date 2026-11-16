@@ -176,6 +176,9 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
         || m_hello.appliedConfigRevision != request.expectedActualRevision) return false;
     if (publicationRecoveryPending(request.context.projectId)
         && !publicationQuiescedFor(request.context.projectId, request.context.publicationId)) return false;
+    // Old Framework decoders accept at most 16 MiB even when the frame fits.
+    if (request.projectModelJson.size() > 16 * 1024 * 1024
+        && !m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1"))) return false;
     for (const QString &capability : request.requiredCapabilities)
         if (!m_hello.capabilities.contains(capability)
             || (knownOptionalForwardCapabilities().contains(capability)

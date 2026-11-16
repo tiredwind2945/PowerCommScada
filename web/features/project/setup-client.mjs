@@ -89,10 +89,10 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       return r.bundlePreparationEnabled;
     },
     plan: async fields => {const r=check(await request('/api/v1/engineering/plan?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,...fields})}));
-      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken))throw invalidSetupResponse('检查结果无法核验。');return r;},
+      if(r.revisionId!==fields.revisionId||r.revisionRowVersion!==fields.expectedRevisionRowVersion||r.setupRowVersion!==fields.expectedSetupRowVersion||typeof r.ready!=='boolean'||!Array.isArray(r.issues)||!Array.isArray(r.files)||!Array.isArray(r.candidates)||!Array.isArray(r.channels)||!validIdentityReviews(r.identityReviews,r.issues)||!/^[a-f0-9]{64}$/.test(r.planSha256)||!/^[a-f0-9]{64}$/.test(r.planToken)||(fields.detail==='automatic'&&(!['automatic','full'].includes(r.planDetail)||r.planDetail==='automatic'&&!r.ready)))throw invalidSetupResponse('检查结果无法核验。');return r;},
   };
 }
-export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:8*1024*1024};}
+export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:(scheme==='forward'?40:8)*1024*1024};}
 export function validateSetupFiles(data){
   const limits=setupInputLimits(data.scheme);
   if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；${data.scheme==='forward'?'每个采集装置只能使用一个点表。':'同一通道可以添加多份点表。'}`);
@@ -100,7 +100,7 @@ export function validateSetupFiles(data){
   if(data.sources.some(s=>s.files.length>limits.filesPerSource))throw Error('每个通道最多 32 份点表。');
   const all=[...data.drawings,...data.sources.flatMap(s=>s.files)];
   const total=all.filter(f=>f.format!=='pdf').reduce((n,f)=>n+(f.contentBase64?f.contentBase64.length*3/4-(f.contentBase64.endsWith('==')?2:f.contentBase64.endsWith('=')?1:0):f.size||0),0);
-  if(total>limits.rawBytes)throw Error('全部非 PDF 原始文件合计不得超过 8 MiB。');
+  if(total>limits.rawBytes)throw Error(`全部非 PDF 原始文件合计不得超过 ${limits.rawBytes/1024/1024} MiB。`);
 }
 export function emptySetup(projectId,scheme='auxiliary'){return {schemaVersion:1,projectId,scheme,sources:[],drawings:[],resolutions:{}};}
 export function newSource(){return {channelId:'channel-'+crypto.randomUUID(),name:'采集通道',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'',port:0,commonAddress:0,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[]};}

@@ -1,6 +1,6 @@
 # 浏览器分区发布与查询
 
-POST `/api/v1/draft-artifacts` 在 schemaVersion 字符串 `1` 下可选 `artifactFormat: "bundle_v1"`，不得同时提交 runtimeModelBase64。沿用工程、修订、节点和双版本字段；只从已保存草稿生成，返回版本摘要。默认关闭，须启用 partitionedPublication/database_v1。GET 同一路由返回 artifactFormat、bundlePreparationEnabled；读取只查元数据，不装载十万点工件。
+POST `/api/v1/draft-artifacts` 在 schemaVersion 字符串 `1` 下可选 `artifactFormat: "bundle_v1"`，不得同时提交 runtimeModelBase64。沿用工程、修订、节点和双版本字段；只从已保存草稿生成，返回版本摘要。默认关闭，须启用 partitionedPublication/database_v1。GET 同一路由返回 artifactFormat、bundlePreparationEnabled；读取只查元数据，不装载整个点表工件。
 
 准备使用共享512 MiB准入预算、单个既有有界工作线程。保存事务复核当前会话、同一角色工程入口/发布授权和审计；事件历史/告警/控制/输出未接通的配置拒绝，不移除策略。工件提交未知时只读原修订/节点版本，不能自动重写。
 
@@ -10,7 +10,7 @@ POST `/api/v1/draft-artifacts` 在 schemaVersion 字符串 `1` 下可选 `artifa
 
 ## 运行目录装配
 
-分区修订的运行目录以500行、点ID稳定游标读取，每次请求扫描最多100000点、最多100通道、总时限20秒。工程列表只保留首个可读点；通道列表为每个可见通道保留授权见证点；点表只保留过滤并授权后的 limit+1 行。各页固定活动修订和工程行版本，发送前再次校验基线及授权。不整体装载工件、不提升历史目录的旧预算。
+分区修订的运行目录以500行、点ID稳定游标读取，每次请求扫描最多200000点、最多100通道、总时限20秒。工程列表只保留首个可读点；通道列表为每个可见通道保留授权见证点；点表只保留过滤并授权后的 limit+1 行。各页固定活动修订和工程行版本，发送前再次校验基线及授权。不整体装载工件、不提升历史目录的旧预算。
 
 ## 页面恢复
 

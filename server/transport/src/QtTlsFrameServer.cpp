@@ -18,7 +18,7 @@ QtTlsFrameConnection::QtTlsFrameConnection(QSslSocket *socket, QObject *parent)
     // Small durable receipts must not wait behind Nagle/delayed ACK traffic
     // on the same connection as the point stream.
     socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
-    socket->setReadBufferSize(MaximumFrameBytes + 4);
+    socket->setReadBufferSize(m_receiveLimit + 4);
     m_peerCertificateSha256 = QCryptographicHash::hash(
         socket->peerCertificate().toDer(), QCryptographicHash::Sha256).toHex();
     connect(socket, &QSslSocket::readyRead, this,
@@ -59,6 +59,7 @@ void QtTlsFrameConnection::setReceiveLimit(qsizetype limit)
         return;
     }
     m_receiveLimit = limit;
+    m_socket->setReadBufferSize(limit + 4);
 }
 
 void QtTlsFrameConnection::close()
@@ -74,7 +75,7 @@ void QtTlsFrameConnection::close()
 void QtTlsFrameConnection::readFrames()
 {
     if (m_closed) return;
-    const qint64 remaining = MaximumFrameBytes + 4 - m_buffer.size();
+    const qint64 remaining = m_receiveLimit + 4 - m_buffer.size();
     if (remaining < 1) {
         close();
         return;

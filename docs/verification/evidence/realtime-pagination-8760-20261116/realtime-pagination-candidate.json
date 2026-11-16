@@ -1,0 +1,24 @@
+{
+  "packageId": "0.1.0-325d95d5eb69-20261116T055335Z",
+  "sha256": "2cf1530085428cbab7e2bace19619dbb1bdd98354608ba7d4cb84e911b16698f",
+  "sources": {
+    "product": {
+      "revision": "325d95d5eb69c5b5774bdc4a931ae506d0c993c8",
+      "dirty": true,
+      "workingDiffSha256": "cca8d1bd8ca36551dc7172bab86725c777db1dbf264bd754714f06d5cf8888d4"
+    },
+    "framework": {
+      "revision": "2540e0b15e9b9185f3e74eb2fc2f56785a420b23",
+      "dirty": false,
+      "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "changedPayloadFiles": [
+    "bin/powercomm-forwarderd",
+    "bin/powercommscada-audit-retention",
+    "bin/powercommscada-migrate-mysql",
+    "bin/powercommscada-package-capture",
+    "bin/powercommscada-server"
+  ],
+  "removedPayloadFiles": []
+}

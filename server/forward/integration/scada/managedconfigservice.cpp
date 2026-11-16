@@ -20,6 +20,16 @@ namespace PowerCommForwarder::Scada {
 
 using PowerComm::App::ProjectRuntimeState;
 
+namespace {
+PowerComm::App::AppStatus stopWithTestTrace(ForwardRuntimeHost &host, const char *reason)
+{
+    // Only isolated tests opt in; the fixed code contains no project data.
+    if (qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ACTIVATION_STOP") == 1)
+        qInfo().noquote() << "FORWARD_TEST_STOP" << reason << int(host.runtime().state());
+    return host.stop();
+}
+}
+
 ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                                            QString snapshotPath, QObject *parent)
     : QObject(parent), m_snapshotStore(std::move(snapshotPath))
@@ -52,12 +62,33 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         invalidateCapture("POINT_SOURCE_INVALIDATED");
     });
     connect(&m_eventCollector, &SoeEventCollector::captureFailed,
-            this, [this] { invalidateCapture("SOE_CAPTURE_FAILED");
-                if(m_activePlan){m_actualUnknown=true;m_pointSource.detach();(void)m_host.stop();}
+            this, [this](const QString &code) {
+                if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ACTIVATION_STOP")==1){
+                    const bool safe=!code.isEmpty()&&code.size()<=96&&std::all_of(code.cbegin(),code.cend(),[](QChar c){return (c>=u'A'&&c<=u'Z')||(c>=u'0'&&c<=u'9')||c==u'_';});
+                    qWarning().noquote()<<"FORWARD_SOE_CAPTURE_FAILED"<<(safe?code:QStringLiteral("UNAVAILABLE"))
+                        <<"applying="<<m_activating<<"partitioned="<<bool(m_activePlan);
+                }
+                invalidateCapture("SOE_CAPTURE_FAILED");
+                if(m_activePlan){m_actualUnknown=true;m_pointSource.detach();(void)stopWithTestTrace(m_host,"soe_capture_failed");}
             });
     connect(&m_host.runtime(), &PowerComm::App::ProjectRuntime::runtimeError,
             this, [this](const PowerComm::App::AppError &error) {
-        if (!isPendingOutputSnapshot(error)){
+        const auto stats=m_host.runtime().inputDeliveryStatistics();
+        const bool pendingOutputSnapshot = isPendingOutputSnapshot(error);
+        if(stats.overflows && !m_inputOverflowReported){
+            m_inputOverflowReported=true;
+            qWarning()<<"FORWARD_INPUT_RETRY_CAPACITY_EXHAUSTED"
+                <<"overflows"<<stats.overflows<<"highWater"<<stats.highWaterEvents
+                <<"highWaterBytes"<<stats.highWaterBytes;
+        }
+        if(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ACTIVATION_STOP")==1 && !pendingOutputSnapshot){
+            qWarning()<<"FORWARD_TEST_RUNTIME_ERROR"<<int(error.code)
+                <<"pending"<<stats.pendingEvents<<"pendingBytes"<<stats.pendingBytes
+                <<"highWater"<<stats.highWaterEvents<<"highWaterBytes"<<stats.highWaterBytes
+                <<"deferred"<<stats.deferredEvents<<"retried"<<stats.retriedEvents
+                <<"discarded"<<stats.discardedEvents<<"overflows"<<stats.overflows;
+        }
+        if (!pendingOutputSnapshot){
             const auto queue=error.message==QStringLiteral("Store 通知队列已满")?"store_notification"
                 :error.message==QStringLiteral("Point 订阅交付队列已满")?"store_subscription":"other";
             if(m_captureValid||m_observationMonoEnabled)qWarning()<<"FORWARD_RECOVERY_RUNTIME_ERROR"<<int(error.code)<<queue;
@@ -76,7 +107,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         if (m_restoring) {
             m_restoring = false;
             m_actualUnknown = true;
-            (void)m_host.stop();
+            (void)stopWithTestTrace(m_host,"restore_deadline");
             m_pointSource.detach();
             emit restored(false);
             return;
@@ -84,6 +115,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
         if (m_activating) {qWarning()<<"BUNDLE_ACTIVATION_DEADLINE"<<int(m_transition)<<m_bundleCommitPending;activationFailed();}
     });
     const auto processState = [this](ProjectRuntimeState state, const PowerComm::App::AppError &stateError) {
+        if(state==ProjectRuntimeState::Ready)m_inputOverflowReported=false;
         if(state==ProjectRuntimeState::Starting)indexPendingOutputs();
         if(m_activating && m_preparedBundle)qInfo()<<"BUNDLE_RUNTIME_STATE"<<int(state)<<int(stateError.code)<<stateError.message;
         if (state == ProjectRuntimeState::Stopped || state == ProjectRuntimeState::Error)
@@ -99,7 +131,7 @@ ManagedConfigService::ManagedConfigService(int activationTimeoutMs,
                 m_restoring = false;
                 m_actualUnknown = true;
                 m_activationDeadline.stop();
-                (void)m_host.stop();
+                (void)stopWithTestTrace(m_host,"restore_runtime_error");
                 m_pointSource.detach();
                 emit restored(false);
             }
@@ -211,7 +243,7 @@ ManagedConfigService::~ManagedConfigService(){
     // destructor can otherwise emit back into a partially destroyed owner.
     QObject::disconnect(&m_host.runtime(),nullptr,this,nullptr);
     QObject::disconnect(m_host.runtime().channelManager(),nullptr,this,nullptr);
-    (void)m_host.stop();(void)flushObservations();
+    (void)stopWithTestTrace(m_host,"service_destructor");(void)flushObservations();
 }
 bool ManagedConfigService::flushObservations(){
     m_observationFlushTimer.stop();
@@ -393,6 +425,12 @@ bool ManagedConfigService::prepare(
     if (!resultPayload) return false;
     PrepareConfig request;
     if (!ConfigPublicationCodec::decodePrepare(payload, &request, error)) return false;
+    if (request.projectModelJson.size() > 16 * 1024 * 1024
+        && (!trustedCapabilities.contains(QStringLiteral("largeSingleModelV1"))
+            || !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1")))) {
+        if (error) *error = QStringLiteral("LARGE_SINGLE_MODEL_NOT_NEGOTIATED");
+        return false;
+    }
     return prepareRequest(std::move(request),std::nullopt,trustedWelcome,resultPayload,std::move(factory),trustedCapabilities,error);
 }
 
@@ -612,7 +650,7 @@ bool ManagedConfigService::activate(QByteArrayView payload,
         || m_host.runtime().state() == ProjectRuntimeState::Ready
         || m_host.runtime().state() == ProjectRuntimeState::Stopped) {
         advanceActivation();
-    } else if (!m_host.stop()) {
+    } else if (!stopWithTestTrace(m_host,"replace_active_runtime")) {
         activationFailed();
     }
     return true;
@@ -715,7 +753,7 @@ bool ManagedConfigService::restore(
         m_restoring = false;
         m_actualUnknown = true;
         m_activationDeadline.stop();
-        (void)m_host.stop();
+        (void)stopWithTestTrace(m_host,"restore_start_failed");
         emit restored(false);
     }
     return bool(started);
@@ -781,7 +819,7 @@ void ManagedConfigService::activationFailed()
         if (m_host.runtime().state() == ProjectRuntimeState::Stopped
             || m_host.runtime().state() == ProjectRuntimeState::Ready) {
             QTimer::singleShot(0, this, &ManagedConfigService::advanceActivation);
-        } else if (!m_host.stop()) {
+        } else if (!stopWithTestTrace(m_host,"rollback_previous_runtime")) {
             activationFailed();
         }
         return;
@@ -792,7 +830,7 @@ void ManagedConfigService::activationFailed()
     m_activeProjectId.clear();
     m_transition = Transition::None;
     m_activationDeadline.stop();
-    (void)m_host.stop();
+    (void)stopWithTestTrace(m_host,"activation_failed");
     finish(ConfigPhase::ActualUnknown, QStringLiteral("ACTUAL_UNKNOWN"));
 }
 

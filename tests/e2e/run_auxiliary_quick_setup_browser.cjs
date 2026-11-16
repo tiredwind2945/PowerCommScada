@@ -38,7 +38,7 @@ const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dir
   });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.getByLabel('选择 采集来源 1 的点表').setInputFiles({name:'warn.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('warning-fixture')});
-  await page.getByRole('dialog',{name:'点表检查提示'}).getByText(/其他工作表未处理/).waitFor();await page.getByRole('button',{name:'知道了'}).click();await page.getByRole('button',{name:'移除 warn.xlsx'}).click();
+  await page.locator('.np-file').filter({hasText:'warn.xlsx'}).getByText('存在待核对项 · 查看详情').click();await page.getByText('其他工作表未处理').waitFor();assert.equal(await page.getByRole('dialog',{name:'点表检查提示'}).count(),0);await page.getByRole('button',{name:'移除 warn.xlsx'}).click();assert.equal(await page.getByText('其他工作表未处理').count(),0);
   await page.getByLabel('选择 采集来源 1 的点表').setInputFiles({name:'multi.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('fixture')});
   await page.getByRole('dialog',{name:'点表检查未通过'}).getByText(/请选择工作表/).waitFor();await page.getByRole('button',{name:'知道了'}).click();
   await page.getByLabel('multi.xlsx 工作表名称').selectOption('A');await page.waitForFunction(()=>!document.querySelector('fieldset.np-form-fields').disabled);

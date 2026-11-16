@@ -221,12 +221,13 @@ void PointSnapshotVerifier::clear()
     m_hash.reset();
     m_nextChunkIndex = 0;
     m_maxPayloadBytes = 0;
+    m_allowSubset = false;
 }
 
 bool PointSnapshotVerifier::begin(QByteArrayView payload,
                                   const ForwardWelcome &trustedWelcome,
                                   const QSet<QString> &trustedPointIds,
-                                  QString *error)
+                                  QString *error, bool allowSubset)
 {
     clear();
     if (trustedWelcome.maxBatchBytes <= 0
@@ -240,13 +241,16 @@ bool PointSnapshotVerifier::begin(QByteArrayView payload,
         || trustedWelcome.instanceId != decoded.identity.instanceId
         || trustedWelcome.expectedConfigRevisions.value(decoded.identity.projectId)
                != decoded.identity.configRevision
-        || trustedPointIds.size() != decoded.pointCount
+        || (allowSubset ? decoded.pointCount > trustedPointIds.size()
+                        : trustedPointIds.size() != decoded.pointCount)
+        || (allowSubset && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotSubsetV1")))
         || (decoded.schemaVersion == 2 && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))))
         return reject(u"快照与可信会话或预期点集合不符", error);
     for (const QString &pointId : trustedPointIds)
         if (!validId(pointId)) return reject(u"可信点 ID 无效", error);
     m_begin = std::move(decoded);
     m_expectedPointIds = trustedPointIds;
+    m_allowSubset = allowSubset;
     m_maxPayloadBytes = std::min(trustedWelcome.maxBatchBytes,
                                  static_cast<int>(PointSnapshotTransferCodec::MaximumPayloadBytes));
     m_state = State::Receiving;
@@ -330,7 +334,8 @@ bool PointSnapshotVerifier::finish(QByteArrayView payload,
         || end.chunkCount != m_begin.chunkCount
         || end.nextSequence != m_begin.nextSequence
         || m_nextChunkIndex != m_begin.chunkCount
-        || m_seenPointIds != m_expectedPointIds)
+        || m_seenPointIds.size() != m_begin.pointCount
+        || (!m_allowSubset && m_seenPointIds != m_expectedPointIds))
         return reject(u"快照结束边界或完整性不符", error);
     if (m_hash.result().toHex() != end.chunksSha256)
         return reject(u"快照分块摘要不符", error);

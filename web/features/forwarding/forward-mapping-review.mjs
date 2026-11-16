@@ -20,7 +20,7 @@ export async function readMappingReview(context, revisionRowVersion, signal, fet
     const page = await client.sources({afterPointId: cursor, limit: 128}, signal);
     if (page.revisionRowVersion !== revisionRowVersion) throw configurationIssue('读取期间配置已变化，请重新检查。');
     points.push(...page.points);
-    if (points.length > 40000) throw configurationIssue('完整映射核对超过 40000 点上限。');
+    if (points.length > 200000) throw configurationIssue('完整映射核对超过 200000 点上限。');
     cursor = page.nextAfterPointId;
   } while (cursor);
   let published=null,comparisonAvailable=true;
@@ -107,18 +107,25 @@ export function renderMappingReview(element, review) {
   const displayOrder=[0,2,5,3,4,6,7,8];
   for(const label of [...displayOrder.map(i=>mappingColumns[i]),'转发变化']){const th=document.createElement('th');th.textContent=label;head.append(th);}
   const body=table.createTBody();region.append(table);
-  const pager=document.createElement('div');pager.className='pc-mapping-pager';
-  const previous=document.createElement('button');previous.type='button';previous.textContent='上一页';
-  const pageInfo=document.createElement('span');
-  const next=document.createElement('button');next.type='button';next.textContent='下一页';pager.append(previous,pageInfo,next);
+  const pager=document.createElement('nav');pager.className='pc-table-pagination';pager.setAttribute('aria-label','完整映射分页');
+  const total=document.createElement('span');total.className='pc-table-page-total';
+  const controls=document.createElement('div');controls.className='pc-table-page-controls';
+  const navigation=document.createElement('div');navigation.className='pc-table-page-navigation';navigation.setAttribute('role','group');navigation.setAttribute('aria-label','翻页');
+  const makeButton=(label,text)=>{const button=document.createElement('button');button.type='button';button.setAttribute('aria-label',label);button.title=label;button.textContent=text;return button;};
+  const first=makeButton('首页','首页'),previous=makeButton('上一页','‹'),next=makeButton('下一页','›'),last=makeButton('末页','末页');first.className=last.className='pc-table-page-edge';
+  const pageInfo=document.createElement('span');pageInfo.setAttribute('aria-live','polite');navigation.append(first,previous,pageInfo,next,last);
+  const jump=document.createElement('div');jump.className='pc-table-page-jump';jump.setAttribute('role','group');jump.setAttribute('aria-label','跳至指定页');
+  const before=document.createElement('span');before.textContent='跳至';const input=document.createElement('input');input.type='text';input.inputMode='numeric';input.maxLength=10;input.placeholder='页码';input.setAttribute('aria-label','跳转页码');const after=document.createElement('span');after.textContent='页';const go=makeButton('跳转','跳转');jump.append(before,input,after,go);controls.append(navigation,jump);pager.append(total,controls);
   let page=0,matches=[];const pageSize=100;
   const render=()=>{const pages=Math.max(1,Math.ceil(matches.length/pageSize));page=Math.min(page,pages-1);body.replaceChildren();result.textContent=`匹配 ${matches.length} / ${records.length} 条映射；每页最多 ${pageSize} 条，CSV 始终导出完整内容。`;
-    pageInfo.textContent=`第 ${page+1} / ${pages} 页`;previous.disabled=page===0;next.disabled=page>=pages-1;
+    total.textContent=`共 ${matches.length.toLocaleString('zh-CN')} 条`;pageInfo.textContent=`第 ${page+1} / ${pages} 页`;first.disabled=previous.disabled=page===0||!matches.length;last.disabled=next.disabled=page>=pages-1||!matches.length;input.disabled=go.disabled=!matches.length;input.value='';
     for(const record of matches.slice(page*pageSize,(page+1)*pageSize)){const tr=body.insertRow();tr.dataset.attention=String(!!record.flags.length);for(const value of [...displayOrder.map(i=>record.row[i]),({added:'新增',modified:'已调整',unchanged:'无变化',unknown:'未比较'})[record.change]])tr.insertCell().textContent=value;}
     if(!matches.length){const td=body.insertRow().insertCell();td.colSpan=9;td.textContent='没有匹配的映射，可清空搜索或切换状态。';}
     region.scrollTop=0;
   };
   const searchResults=()=>{page=0;matches=filterMappingRecords(records,{query:search.value,filter:filter.value});render();};
+  first.addEventListener('click',()=>{page=0;render();});last.addEventListener('click',()=>{page=Math.max(0,Math.ceil(matches.length/pageSize)-1);render();});
+  const jumpTo=()=>{const value=input.value.trim(),number=Number(value),pages=Math.max(1,Math.ceil(matches.length/pageSize));if(!/^[0-9]+$/.test(value)||!Number.isSafeInteger(number)||number<1||number>pages){input.setCustomValidity(`请输入 1–${pages} 的页码。`);input.reportValidity();return;}input.setCustomValidity('');page=number-1;render();};input.addEventListener('input',()=>input.setCustomValidity(''));input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();jumpTo();}});go.addEventListener('click',jumpTo);
   previous.addEventListener('click',()=>{if(page>0){page--;render();}});next.addEventListener('click',()=>{if((page+1)*pageSize<matches.length){page++;render();}});
   search.addEventListener('input',searchResults);filter.addEventListener('change',searchResults);element.append(title,units,tools,note,result,region,pager);searchResults();
 }

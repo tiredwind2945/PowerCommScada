@@ -23,12 +23,12 @@ public:
         QJsonArray sampleRows;
     };
     static Inspection inspect(const QByteArray &bytes, const QString &sheetName = {}, int headerRow = 1,
-                              const PointTableImport::Cancel &cancelled = {});
+                              const PointTableImport::Cancel &cancelled = {}, bool deviceChannelTemplate = false);
     static PointTableImport::Result build(const PointTableImport::Request &request,
                                           const PointTableImport::Callbacks &callbacks = {});
     static PointTableImport::ReadError readRecords(const QByteArray &, const QString &, int,
         const std::function<bool(const PointTableImport::Record &)> &,
-        const PointTableImport::Callbacks & = {});
+        const PointTableImport::Callbacks & = {}, bool deviceChannelTemplate = false);
 };
 
 } // namespace PowerCommForwarder

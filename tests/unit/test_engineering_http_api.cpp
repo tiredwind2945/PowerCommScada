@@ -155,6 +155,18 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+ void terminalRepositoryIsUnavailableWithoutAnImplementation(){
+    auto state=initial();Backend backend(state);EngineeringWriteContext context;
+    const EngineeringGenerationBinding binding{"project-1","draft-1","generate-1","user-1","session-1",QByteArray(64,'a'),QByteArray(32,'e'),1,1};
+    const auto registration=backend.registerGeneration(binding,QByteArray("proof"),context);
+    const auto lookup=backend.generationOperation(binding,context);
+    const auto seal=backend.sealGeneration(binding,QByteArray("proof"),context);
+    QVERIFY(!registration);QVERIFY(!lookup);QVERIFY(!seal);
+    QCOMPARE(registration.error().code,persistence::DbErrorCode::Unavailable);
+    QCOMPARE(lookup.error().diagnosticCode,QStringLiteral("ENGINEERING_TERMINAL_UNAVAILABLE"));
+    QCOMPARE(seal.error().code,persistence::DbErrorCode::Unavailable);
+    QCOMPARE(state->writes.load(),0);
+ }
  void rejectedQueueRecordsSafeRequestAndCapacity(){
     Harness h;QSemaphore entered,release;QVector<identity::audit::AuditEvent> events;
     app::EngineeringHttpApi api(h.auth,{{"https://scada.example"}},[&]{
@@ -338,9 +350,9 @@ private slots:
         Harness h;auto input=test::centralEngineeringInput(u"project-1");
         h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
         // Invalid model payloads must not be read by input-only operations.
-        h.s->snapshot.points.resize(100000);h.s->snapshot.channels.resize(80);
+        h.s->snapshot.points.resize(200000);h.s->snapshot.channels.resize(80);
         auto read=wait(h.api.setup(h.request()));QCOMPARE(read.status,200);
-        QCOMPARE(json(read)["pointCount"].toInt(),100000);QCOMPARE(json(read)["channelCount"].toInt(),80);
+        QCOMPARE(json(read)["pointCount"].toInt(),200000);QCOMPARE(json(read)["channelCount"].toInt(),80);
         QCOMPARE(json(read)["setup"].toObject()["sources"].toArray().size(),80);QVERIFY(!read.body.contains("contentBase64"));
         auto save=h.request("setup",true);auto body=h.base();body["operationId"]="central-save";
         auto editable=json(read)["setup"].toObject();editable.remove("generatedTemplateVersion");
@@ -522,6 +534,28 @@ private slots:
         auto stale=plan;stale["planCreatedAtUtc"]=QDateTime::currentDateTimeUtc().addSecs(-121).toString(Qt::ISODateWithMs);QCOMPARE(wait(h.api.generate(h.generateRequest(stale))).status,409);
         {QMutexLocker lock(&h.s->mutex);h.s->session=*identity::SessionTokenService{}.issue(h.s->user,QDateTime::currentDateTimeUtc());}
         QCOMPARE(wait(h.api.generate(h.generateRequest(plan))).status,409);QCOMPARE(h.s->writes.load(),0);
+    }
+    void automaticAddressSamplesRequireEverySequentialFile() {
+        QJsonArray files{QJsonObject{{"fileId","f1"},{"ioaStart",1}},QJsonObject{{"fileId","f2"}}};
+        QJsonObject source{{"channelId","c1"},{"files",files}};QJsonObject setup{{"sources",QJsonArray{source}}};
+        const QJsonObject sample{{"plannedIoa",1},{"resultIoa",1}};
+        QJsonObject evidence{{"channelId","c1"},{"fileId","f1"},{"sampleRows",QJsonArray{sample}}};QJsonObject report{{"files",QJsonArray{evidence}}};
+        QVERIFY(app::completeEngineeringAddressSamples(setup,report));
+        report["files"]=QJsonArray{};QVERIFY(!app::completeEngineeringAddressSamples(setup,report));
+        evidence["channelId"]="wrong";report["files"]=QJsonArray{evidence};QVERIFY(!app::completeEngineeringAddressSamples(setup,report));
+        evidence["channelId"]="c1";evidence["sampleRows"]=QJsonArray{};report["files"]=QJsonArray{evidence};QVERIFY(!app::completeEngineeringAddressSamples(setup,report));
+        evidence["sampleRows"]=QJsonArray{QJsonObject{{"plannedIoa",1}}};report["files"]=QJsonArray{evidence};QVERIFY(!app::completeEngineeringAddressSamples(setup,report));
+        evidence["sampleRows"]=QJsonArray{sample,QJsonObject{{"plannedIoa",1},{"resultIoa",1.5}}};report["files"]=QJsonArray{evidence};QVERIFY(!app::completeEngineeringAddressSamples(setup,report));
+    }
+    void automaticPlanKeepsEvidenceAndTokenForExistingGeneration() {
+        Harness h;auto setup=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();setup["scheme"]="forward";
+        auto sources=setup["sources"].toArray();auto source=sources[0].toObject();auto files=source["files"].toArray();auto file=files[0].toObject();file["ioaStart"]=1;files[0]=file;source["files"]=files;sources[0]=source;setup["sources"]=sources;h.s->snapshot.setup.setupJson=QJsonDocument(setup).toJson(QJsonDocument::Compact);
+        const auto full=json(wait(h.api.plan(h.planRequest())));QVERIFY(full["ready"].toBool());
+        auto request=h.planRequest();auto body=h.base();body["detail"]="automatic";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);const auto response=wait(h.api.plan(request));QCOMPARE(response.status,200);const auto automatic=json(response);
+        QVERIFY(automatic["ready"].toBool());QCOMPARE(automatic["planDetail"].toString(),QString("automatic"));QVERIFY(automatic["candidates"].toArray().isEmpty());QCOMPARE(automatic["files"],full["files"]);QCOMPARE(automatic["warnings"],full["warnings"]);QCOMPARE(automatic["identityReviews"],full["identityReviews"]);QCOMPARE(automatic["planSha256"],full["planSha256"]);QVERIFY(!automatic["files"].toArray()[0].toObject()["sampleRows"].toArray()[0].toObject()["resultIoa"].isUndefined());
+        QCOMPARE(wait(h.api.generate(h.generateRequest(automatic))).status,200);QCOMPARE(h.s->writes.load(),1);
+        Harness invalid;setup=QJsonDocument::fromJson(invalid.s->snapshot.setup.setupJson).object();setup["sources"]=QJsonArray{};invalid.s->snapshot.setup.setupJson=QJsonDocument(setup).toJson(QJsonDocument::Compact);request=invalid.planRequest();request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);auto blocked=json(wait(invalid.api.plan(request)));QCOMPARE(blocked["planDetail"].toString(),QString("full"));QVERIFY(!blocked["ready"].toBool());QVERIFY(!blocked["issues"].toArray().isEmpty());QCOMPARE(invalid.s->writes.load(),0);
+        body["detail"]="invalid";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(invalid.api.plan(request)).status,400);
     }
     void stagedWorkflowExplainsGenerationBoundaryWithoutClaimingVersionMismatch() {
         Harness h;const auto plan=json(wait(h.api.plan(h.planRequest())));h.s->generationBlocked=true;const auto result=wait(h.api.generate(h.generateRequest(plan)));QCOMPARE(result.status,409);QCOMPARE(json(result)["code"].toString(),QString("ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED"));QVERIFY(QString::fromUtf8(result.body).contains("通过候选提交工程草稿"));QVERIFY(!result.body.contains("private reason"));QCOMPARE(h.s->writes.load(),0);

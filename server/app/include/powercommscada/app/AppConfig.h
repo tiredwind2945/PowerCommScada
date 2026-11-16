@@ -7,6 +7,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <utility>
 
 namespace powercommscada::app {
 
@@ -41,6 +42,13 @@ struct AppConfig
             bool allowEmptyPassword = false;
             QString connectOptions = QStringLiteral(
                 "MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5");
+            // Keep the difference between omitted configuration and an
+            // explicitly supplied value (including an empty string).
+            bool connectOptionsExplicit = false;
+            void setConnectOptions(QString value) {
+                connectOptions = std::move(value);
+                connectOptionsExplicit = true;
+            }
         };
 
         bool enabled = false;

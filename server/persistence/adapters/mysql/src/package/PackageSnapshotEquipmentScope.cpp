@@ -15,7 +15,7 @@ void captureEquipmentScope(Context &c)
         ++c.observedTableRows["project_point_assignment_sets"];
         quint64 total=0;
         c.scanPrepared(QStringLiteral("SELECT COUNT(*) FROM project_point_assignments WHERE revision_id=?"),{a.revisionId},[&](QSqlQuery &q){total=number(q.value(0));});
-        require(total<=100000,"PACKAGE_SCOPE_ASSIGNMENT_LIMIT");
+        require(total<=equipment::MaximumPublishedScopePoints,"PACKAGE_SCOPE_ASSIGNMENT_LIMIT");
         if(total<=quint64(equipment::MaximumPointAssignments)) {
             c.scanPrepared(QStringLiteral("SELECT point_id,owner_type,owner_id,row_version FROM project_point_assignments WHERE revision_id=? ORDER BY point_id"),{a.revisionId},[&](QSqlQuery &row) {
                 require(a.assignments.size()<equipment::MaximumPointAssignments,"PACKAGE_SCOPE_ASSIGNMENT_LIMIT");

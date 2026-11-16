@@ -24,5 +24,5 @@ test('import review uses server results, shows automatic application and focuses
  assert.match(html,/已默认应用名称识别：1 条自动生成设备分组，1 条沿用原设备归属/);
  assert.match(html,/服务端保留原名/);assert.match(html,/保留独立点槽/);
  assert.doesNotMatch(html,/空调适配器1<\/td>|温湿度2#温度<\/td>/);
- assert.match(html,/1 条 · 1 \/ 1 页/);assert.doesNotMatch(html,/保存|确认发布|执行控制/);
+ assert.match(html,/共 1 条/);assert.match(html,/第 1 \/ 1 页/);assert.doesNotMatch(html,/保存|确认发布|执行控制/);
 });

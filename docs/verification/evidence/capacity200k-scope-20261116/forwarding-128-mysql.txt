@@ -1,0 +1,17 @@
+configured_test_packet_limit
+201326592
+old 64 MiB CHECK rejected 70000000 bytes
+id	bytes	sha256
+1	10	a91cd6bd3e71c78f8009c8d080cfc5ddf7fa1479ba21952a18f8d129c54d00ac
+2	70000000	48921577d2c88b400d6023d53a85dc13c1fe6a4c5d3df4b9dddde3ef47508d6b
+new 128 MiB CHECK rejected 134217729 bytes
+********* Start testing of MySqlSystemInfoTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlSystemInfoTest::initTestCase()
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+QWARN  : MySqlSystemInfoTest::migrationPermissionsAndRevocation() scada.security.identity-bootstrap: 已创建缺失的默认管理员和待激活默认工程；可以使用初始化口令登录
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+PASS   : MySqlSystemInfoTest::migrationPermissionsAndRevocation()
+PASS   : MySqlSystemInfoTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 24071ms
+********* Finished testing of MySqlSystemInfoTest *********

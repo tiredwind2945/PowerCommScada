@@ -1,0 +1,41 @@
+********* Start testing of RealWorkbookPlanningTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : RealWorkbookPlanningTest::initTestCase()
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() automatic ms 31553 input bytes 9899457 issue codes ""
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() generation ms 31758 issue codes ""
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() points 168744 duplicate name entries 25596 generated setup bytes 168869663 plan sha "8daa5485007d059ecedbae74df322e7d37d5e7e2bc8ded79bfa9a11fb327852c"
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() SINGLE_MODEL_ENCODED_BYTES=191570517
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() ONE_TO_ONE result "" bytes 191570517 ms 6135
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() ONE_TO_ONE base64 bytes 255427356
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() SINGLE_MODEL_ENCODED_BYTES=59439102
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() INPUT_ONLY result "" bytes 59439102 ms 1456
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() INPUT_ONLY base64 bytes 79252136
+PASS   : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs()
+PASS   : RealWorkbookPlanningTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 77457ms
+********* Finished testing of RealWorkbookPlanningTest *********
+	Command being timed: "/tmp/powercommscada-single-measure"
+	User time (seconds): 74.89
+	System time (seconds): 3.79
+	Percent of CPU this job got: 101%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:17.51
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2068480
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 4
+	Minor (reclaiming a frame) page faults: 1628909
+	Voluntary context switches: 8656
+	Involuntary context switches: 721
+	Swaps: 0
+	File system inputs: 21400
+	File system outputs: 40
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+
+PROCESS_EXIT=0 MIN_AVAILABLE_KIB=7755392

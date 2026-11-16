@@ -43,8 +43,8 @@ export function addSelectedPoints(configuration, destinationId, points) {
     }
     selected.add(point.id);
     added.push(mapping);
-    if (existing.length + added.length > 40000 || configuration.mappings.length + added.length > 100000)
-      throw Error('所选点超过单目标 40000 条或全部目标合计 100000 条的上限。');
+    if (existing.length + added.length > 200000 || configuration.mappings.length + added.length > 200000)
+      throw Error('所选点超过单目标 200000 条或全部目标合计 200000 条的上限。');
   }
   return {...configuration, mappings: [...configuration.mappings, ...added]};
 }
@@ -58,7 +58,7 @@ export async function readAllSelectedSources(client, {revisionRowVersion, nodeId
     if (page.revisionRowVersion !== revisionRowVersion) throw Object.assign(Error('采集草稿已变化，请重新读取后选点。'),{status:409});
     if(page.nextAfterPointId&&(!page.points.length||page.nextAfterPointId<=cursor))throw Error('采集点分页游标未向前推进，请重新读取。');
     points.push(...page.points);
-    if (points.length > 40000) throw Error('采集点超过单个转发目标 40000 点上限。');
+    if (points.length > 200000) throw Error('采集点超过单个转发目标 200000 点上限。');
     cursor = page.nextAfterPointId;
   } while (cursor);
   return points;

@@ -298,6 +298,8 @@ private slots:
     void initTestCase();
     void ingressCompactSnapshotWorksWithoutPartitionRuntime_data();
     void ingressCompactSnapshotWorksWithoutPartitionRuntime();
+    void legacyIngressBoundsPublishedBindingsAcrossProjects();
+    void legacyIngressBoundsCommittedBindingRefresh();
     void rawTransportWindowsAndGroupCommit_data();
     void rawTransportWindowsAndGroupCommit();
     void rawTransportGlobalBudgetCountsInFlightWork_data();
@@ -323,6 +325,68 @@ private slots:
 private:
     QTemporaryDir m_directory;
 };
+
+void TestForwardHostCapabilities::legacyIngressBoundsPublishedBindingsAcrossProjects()
+{
+    auto config = settings(m_directory.path());
+    config.registrations[0].projectIds = {QStringLiteral("project-a"), QStringLiteral("project-b")};
+    const auto active = QHash<QString, QString>{{"project-a", "revision-3"},
+                                                {"project-b", "revision-3"}};
+    const auto loader = [](int secondCount) {
+        return [secondCount](QStringView project, QStringView, QStringView, QString *)
+            -> std::optional<QHash<QString, fw::TrustedSnapshotBinding>> {
+            QHash<QString, fw::TrustedSnapshotBinding> bindings;
+            const int count = project == u"project-a" ? 100000 : secondCount;
+            bindings.reserve(count);
+            for (int i = 0; i < count; ++i)
+                bindings.insert(QStringLiteral("point-%1").arg(i),
+                                {QStringLiteral("binding-%1").arg(i), "channel-1", "iec104", "doublePoint"});
+            return bindings;
+        };
+    };
+    QString error;
+    app::ForwardIngress accepted;
+    QVERIFY2(accepted.start(config, active, &error, loader(100000)), qPrintable(error));
+    accepted.stop();
+    app::ForwardIngress rejected;
+    QVERIFY(!rejected.start(config, active, &error, loader(100001)));
+    QCOMPARE(error, QStringLiteral("节点已发布点位超过接收容量"));
+}
+
+void TestForwardHostCapabilities::legacyIngressBoundsCommittedBindingRefresh()
+{
+    auto config = settings(m_directory.path());
+    config.registrations[0].projectIds = {QStringLiteral("project-a"), QStringLiteral("project-b")};
+    const auto loader = [](QStringView, QStringView, QStringView revision, QString *)
+        -> std::optional<QHash<QString, fw::TrustedSnapshotBinding>> {
+        const int count = revision == u"revision-5" ? 100001 : 100000;
+        QHash<QString, fw::TrustedSnapshotBinding> bindings;
+        bindings.reserve(count);
+        for (int i = 0; i < count; ++i)
+            bindings.insert(QStringLiteral("point-%1").arg(i),
+                            {QStringLiteral("binding-%1").arg(i), "channel-1", "iec104", "doublePoint"});
+        return bindings;
+    };
+    app::ForwardIngress ingress;
+    QString error;
+    QVERIFY2(ingress.start(config, {{"project-a", "revision-3"}, {"project-b", "revision-3"}},
+                           &error, loader), qPrintable(error));
+    QSignalSpy installed(&ingress, &app::ForwardIngress::committedBindingsInstalled);
+    project::PublicationTask task;
+    task.publicationId = "publication-1"; task.projectId = "project-a";
+    task.revisionId = "revision-4"; task.nodeId = "node-1"; task.initiatedBy = "tester";
+    task.sourceRowVersion = 1; task.artifactRowVersion = 1; task.modelSha256 = QByteArray(64, 'a');
+    task.status = project::PublicationTaskStatus::Completed;
+    task.createdAtUtc = task.updatedAtUtc = QDateTime::currentDateTimeUtc();
+    QVERIFY(ingress.adoptCommittedSingleNode(task));
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(), 1, 30000);
+    QCOMPARE(installed.takeFirst().at(2).toBool(), true);
+    task.revisionId = "revision-5";
+    QVERIFY(ingress.adoptCommittedSingleNode(task));
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(), 1, 30000);
+    QCOMPARE(installed.takeFirst().at(2).toBool(), false);
+    ingress.stop();
+}
 
 void TestForwardHostCapabilities::partitionSessionRequiresCommittedRevision()
 {

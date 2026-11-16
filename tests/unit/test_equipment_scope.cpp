@@ -29,6 +29,43 @@ equipment::SecurityGraphRecord graph() {equipment::SecurityGraphRecord g;equipme
 class EquipmentScopeTest:public QObject {
  Q_OBJECT
 private slots:
+ void publicationGraphSupportsTwoHundredThousandLongIdentifiers() {
+    QSet<QString> ids;
+    equipment::PointAssignmentRecord assignments{"project","revision",2,{}};
+    ids.reserve(200001); assignments.assignments.reserve(200000);
+    for (int i=0; i<200000; ++i) {
+        const auto id=QString(58, QChar('x'))+QStringLiteral("%1").arg(i,6,10,QChar('0'));
+        ids.insert(id); assignments.assignments.append({id,"equipment","device",1});
+    }
+    equipment::SecurityGraphRecord record; QString error;
+    QVERIFY2(equipment::buildSecurityGraph(directory(),assignments,ids,{}, {4,1,2,3,1}, &record,&error),qPrintable(error));
+    QVERIFY(record.graphJson.size()>8*1024*1024);
+    QVERIFY(record.graphJson.size()<=equipment::MaximumSecurityGraphBytes);
+    QVERIFY(equipment::validateSecurityGraph(record,&error));
+    identity::ScopeGraph graph; QVERIFY2(identity::decodeScopeGraph(record.graphJson,&graph,&error),qPrintable(error));
+    QCOMPARE(graph.points.size(),qsizetype(200000));
+    auto compiled=identity::compileScopeGraph(graph,&error); QVERIFY2(compiled,qPrintable(error));
+    const auto first=QString(58,QChar('x'))+QStringLiteral("000000");
+    auto resolved=compiled->resolve(identity::ScopeType::Point,first); QVERIFY(resolved);
+    QVERIFY(resolved->trustedAncestorIds.value(identity::ScopeType::Equipment).contains("device"));
+    const auto now=QDateTime::currentDateTimeUtc();
+    project::EquipmentScopeSecurityArchive archive{"graph","project",{{"graph",QJsonDocument::fromJson(record.graphJson).object()},{"contentSha256",QString::fromLatin1(record.sha256.toHex())},{"createdAt",now.toString(Qt::ISODateWithMs)}}};
+    const auto payload=project::EquipmentScopeSecurityPackageCodec::encode(archive); QVERIFY(!payload.isEmpty());
+    std::optional<project::EquipmentScopeSecurityArchive> restored;
+    QVERIFY(project::EquipmentScopeSecurityPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,&restored));
+    QVERIFY(restored); QCOMPARE(restored->record["contentSha256"],archive.record["contentSha256"]);
+    ids.insert(QString(58,QChar('x'))+QStringLiteral("200000"));
+    QVERIFY(!equipment::buildSecurityGraph(directory(),assignments,ids,{}, {4,1,2,3,1}, &record));
+ }
+ void assignmentArchiveSegmentsRespectTwoHundredThousandBoundary() {
+    equipment::PointAssignmentRecord page{"project","revision",1,{}};
+    for(int i=0;i<500;++i) page.assignments.append({QStringLiteral("point-%1").arg(i,6,10,QChar('0')),"unassigned",{},1});
+    const auto payload=project::PointAssignmentSegmentPackageCodec::encode({page,399,200000},project::PackageCoverage::FullBackup);
+    QVERIFY(!payload.isEmpty()); project::PointAssignmentSegment restored;
+    QVERIFY(project::PointAssignmentSegmentPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,{},&restored));
+    QCOMPARE(restored.index,399); QCOMPARE(restored.totalCount,200000); QCOMPARE(restored.record.assignments.size(),qsizetype(500));
+    QVERIFY(project::PointAssignmentSegmentPackageCodec::encode({page,399,200001},project::PackageCoverage::FullBackup).isEmpty());
+ }
  void segmentedAssignmentArchivesRequireEveryPageAndCannotMasqueradeAsLegacy() {
     const auto now=QDateTime::currentDateTimeUtc();QVector<QPair<QString,QByteArray>> records;
     project::Project p;p.projectId="project";p.name="Segments";p.createdAtUtc=p.updatedAtUtc=now;

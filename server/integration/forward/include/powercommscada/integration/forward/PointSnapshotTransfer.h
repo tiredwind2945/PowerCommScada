@@ -47,7 +47,7 @@ class PointSnapshotTransferCodec
 {
 public:
     static constexpr qsizetype MaximumPayloadBytes = 1024 * 1024;
-    static constexpr int MaximumPoints = 100000;
+    static constexpr int MaximumPoints = 200000;
     // A small negotiated frame can hold as little as one point.
     static constexpr int MaximumChunks = MaximumPoints;
     static constexpr int MaximumPointsPerChunk = 256;
@@ -66,7 +66,8 @@ class PointSnapshotVerifier final
 {
 public:
     bool begin(QByteArrayView payload, const ForwardWelcome &trustedWelcome,
-               const QSet<QString> &trustedPointIds, QString *error = nullptr);
+               const QSet<QString> &trustedPointIds, QString *error = nullptr,
+               bool allowSubset = false);
     bool acceptChunk(QByteArrayView payload, PointSnapshotChunk *stagingChunk,
                      QString *error = nullptr);
     bool finish(QByteArrayView payload, const PointSnapshotCursor &cursor,
@@ -87,6 +88,7 @@ private:
     QCryptographicHash m_hash{QCryptographicHash::Sha256};
     int m_nextChunkIndex = 0;
     int m_maxPayloadBytes = 0;
+    bool m_allowSubset = false;
 };
 
 }  // namespace powercommscada::integration::forward_

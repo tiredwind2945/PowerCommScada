@@ -169,9 +169,9 @@ class EngineeringContracts(unittest.TestCase):
     def test_published_page_is_bounded_and_count_is_not_page_size(self):
         schema=json.loads((PATH/'published-configuration-page.schema.json').read_text())
         v=Draft202012Validator(schema,resolver=RefResolver.from_schema(schema,store=STORE))
-        body=dict(schemaVersion='1',projectId='project-1',projectName='Stations',revisionId='published-1',revisionRowVersion='2',nodeActualStatus='not_verified',channels=[],points=[],directory=None,pointCount=100000,nextAfterPointId=None,filter=dict(channelId='',equipmentId='',text=''))
+        body=dict(schemaVersion='1',projectId='project-1',projectName='Stations',revisionId='published-1',revisionRowVersion='2',nodeActualStatus='not_verified',channels=[],points=[],directory=None,pointCount=200000,nextAfterPointId=None,filter=dict(channelId='',equipmentId='',text=''))
         v.validate(body)
-        for change in [dict(pointCount=100001),dict(pointCount=-1),dict(nextAfterPointId=''),dict(nodeActualStatus='applied'),dict(filter=dict(text='',channelId='',equipmentId='',approved=True))]:
+        for change in [dict(pointCount=200001),dict(pointCount=-1),dict(nextAfterPointId=''),dict(nodeActualStatus='applied'),dict(filter=dict(text='',channelId='',equipmentId='',approved=True))]:
             self.assertFalse(v.is_valid({**body,**change}))
         point=dict(pointId='point-1',type='single_point',name='Status',unit='',rowVersion='1',iec104Inputs=[],historyPolicy=None)
         body['points']=[point]*101;self.assertFalse(v.is_valid(body))
@@ -223,7 +223,7 @@ class EngineeringContracts(unittest.TestCase):
     def test_plan_response_accepts_large_candidate_and_file_reports(self):
         v=validator('engineering-api','planResponse')
         file=dict(fileId='file-1',channelId='channel-1',sheets=[],headers=[],mapping={},sampleRows=[],rowCount=10000)
-        body=dict(schemaVersion='1',projectId='p',revisionId='r',revisionRowVersion='1',setupRowVersion='1',planSha256='a'*64,templateVersion='auxiliary-monitor.v1',ready=True,issueCount=0,issuesTruncated=False,issues=[],warnings=[],files=[file],candidates=[{}]*100000,channels=[],channelCount=0,pointCount=100000,equipmentCount=0,screenCount=0,drawingCount=0,activeRevisionChanged=False,siteConnected=False,planCreatedAtUtc='2026-11-11T00:00:00.000Z',planToken='b'*64)
+        body=dict(schemaVersion='1',projectId='p',revisionId='r',revisionRowVersion='1',setupRowVersion='1',planSha256='a'*64,templateVersion='auxiliary-monitor.v1',ready=True,issueCount=0,issuesTruncated=False,issues=[],warnings=[],files=[file],candidates=[{}]*200000,channels=[],channelCount=0,pointCount=200000,equipmentCount=0,screenCount=0,drawingCount=0,activeRevisionChanged=False,siteConnected=False,planCreatedAtUtc='2026-11-11T00:00:00.000Z',planToken='b'*64)
         v.validate(body)
         body['candidates'].append({});self.assertFalse(v.is_valid(body))
         body['candidates']=[];body['files'][0]['rowCount']=11001;self.assertFalse(v.is_valid(body))

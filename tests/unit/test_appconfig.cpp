@@ -1,4 +1,5 @@
 #include "powercommscada/app/AppConfig.h"
+#include "powercommscada/app/EngineeringMySqlOptions.h"
 
 #include <QDir>
 #include <QFile>
@@ -41,6 +42,33 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void engineeringMySqlOptionsRespectExplicitConfiguration() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto load=[&](const QJsonObject &mysql){
+            return loadAppConfig(writeConfigFile(dir,QJsonDocument(QJsonObject{{"schemaVersion",1},{"identity",QJsonObject{{"mysql",mysql}}}}).toJson()));
+        };
+        const auto omitted=load({});QVERIFY2(omitted.ok(),qPrintable(omitted.errors.join('\n')));
+        const auto defaults=omitted.config.identity.mysql.connectOptions;
+        QVERIFY(!omitted.config.identity.mysql.connectOptionsExplicit);
+        QCOMPARE(defaults,QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=5;MYSQL_OPT_WRITE_TIMEOUT=5"));
+        const auto engineeringDefault=QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60");
+        QCOMPARE(powercommscada::app::engineeringMySqlConnectOptions(omitted.config.identity.mysql),engineeringDefault);
+        // Explicit settings are preserved byte-for-byte after the existing
+        // configuration parser's outer whitespace normalization.
+        const QStringList values{defaults,QStringLiteral("MYSQL_OPT_READ_TIMEOUT=60;MYSQL_OPT_WRITE_TIMEOUT=60"),
+            QStringLiteral("MYSQL_OPT_CONNECT_TIMEOUT=12"),QStringLiteral(""),
+            QStringLiteral("mysql_opt_read_timeout=5;MYSQL_OPT_READ_TIMEOUT=9;SSL_MODE=REQUIRED")};
+        for(const auto &value:values){const auto parsed=load(QJsonObject{{"connectOptions",value}});QVERIFY2(parsed.ok(),qPrintable(parsed.errors.join('\n')));
+            QVERIFY(parsed.config.identity.mysql.connectOptionsExplicit);QCOMPARE(parsed.config.identity.mysql.connectOptions,value);
+            QCOMPARE(powercommscada::app::engineeringMySqlConnectOptions(parsed.config.identity.mysql),value);}
+        const auto invalid=load(QJsonObject{{"connectOptions",5}});QVERIFY(!invalid.ok());
+        AppConfig::IdentitySettings::MySqlSettings programmatic;
+        programmatic.setConnectOptions(defaults);QVERIFY(programmatic.connectOptionsExplicit);
+        QCOMPARE(powercommscada::app::engineeringMySqlConnectOptions(programmatic),defaults);
+        AppConfig::IdentitySettings::MySqlSettings legacy;
+        legacy.connectOptions=QStringLiteral("MYSQL_OPT_READ_TIMEOUT=17");
+        QCOMPARE(powercommscada::app::engineeringMySqlConnectOptions(legacy),legacy.connectOptions);
+    }
     void archiveReadRequiresExplicitClosedPinnedConfig(){
         QTemporaryDir dir;QVERIFY(dir.isValid());
         for(const auto &value:{QJsonObject{{"manifestFile","relative/set.json"},{"manifestSha256",QString(64,'a')}},QJsonObject{{"manifestFile","/private/set.json"},{"manifestSha256","bad"}},QJsonObject{{"manifestFile","/private/set.json"},{"manifestSha256",QString(64,'a')},{"enabled",true}}}){

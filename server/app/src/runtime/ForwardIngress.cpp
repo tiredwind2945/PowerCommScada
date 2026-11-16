@@ -758,6 +758,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
         if(m_protocolEventPersister)peer.supportedOptionalCapabilities.insert("protocolEventsV1");else peer.supportedOptionalCapabilities.remove("protocolEventsV1");
         peer.supportedOptionalCapabilities.insert(QStringLiteral("publicationQuiesceV1"));
+        peer.supportedOptionalCapabilities.insert(QStringLiteral("largeSingleModelV1"));
         // Transport support belongs to this binary even without a raw writer.
         // The durable-input capabilities still require their actual persisters.
         peer.supportedOptionalCapabilities.insert(QStringLiteral("recoveryObservationTransportV2"));

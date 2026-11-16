@@ -1,0 +1,490 @@
+--- a/app/ARCHITECTURE.md
++++ b/app/ARCHITECTURE.md
+@@ -40,6 +40,13 @@
+ 流量和非终态协议错误使用携带 ChannelId/generation 的类型化事件，旧代事件不计入统计或诊断；
+ diagnostic 事件不改变 Running 状态。ProjectModel 通过 ChannelFailurePolicy
+ 在旧有整体停止语义与产品所需单通道隔离语义间显式选择。
++
++可选的 IEC104 Client 启动总召准入由宿主在 ChannelManager 配置前显式启用；默认保持原有
++立即总召。启用后按通道 FIFO 一次允许一个自动总召，在前一通道结束且宿主确认下游有界
++交付队列及正在执行的订阅回调均已排空时才准入下一通道。等待许可不消耗单通道准备时间，
++工程整体启动期限仍生效；断线、停止、重配和 generation 变化会取消旧请求。该机制不约束
++设备主动上送，也不扩大队列预算或保证任意持续输入速率无损。`PointRuntimeStore::pendingDeliveryCount`
++仅在 Store 所属线程读取，是当前排队事件及正在执行回调数量的准入参考，不是远端持久化回执。
+ 
+ ## 数据路径
+ 
+--- a/app/include/powercomm/app/protocol/iprotocolendpoint.h
++++ b/app/include/powercomm/app/protocol/iprotocolendpoint.h
+@@ -299,6 +299,10 @@
+     virtual AppStatus stop() = 0;
+     virtual AppStatus submit(const EndpointRequest &request) = 0;
+     virtual void cancel(RequestId requestId) = 0;
++    // Optional owner-thread admission for automatic IEC104 GI. Waiting must
++    // retain Initializing and never manufacture a Running state.
++    virtual bool deferAutomaticGi(bool) { return false; }
++    virtual bool grantAutomaticGi(quint64) { return false; }
+     /// Optional atomic owner-thread submission of independent publishes. Each
+     /// returned status refers to the corresponding request; accepted items
+     /// settle through the existing per-request terminal stream.
+@@ -311,6 +315,7 @@
+     }
+ 
+ signals:
++    void automaticGiRequested(PowerComm::App::ChannelId channelId, quint64 generation);
+     void stateChanged(PowerComm::App::ChannelState state,
+                       const PowerComm::App::AppError &error);
+     void stateEventOccurred(const PowerComm::App::EndpointStateEvent &event);
+--- a/app/include/powercomm/app/runtime/channelmanager.h
++++ b/app/include/powercomm/app/runtime/channelmanager.h
+@@ -1,4 +1,6 @@
+ #pragma once
++
++#define POWERCOMM_APP_AUTOMATIC_GI_ADMISSION_V1 1
+ 
+ #include <powercomm/app/protocol/iprotocolendpoint.h>
+ 
+@@ -31,6 +33,9 @@
+     AppStatus stop(const ChannelId &channelId);
+     AppStatus restart(const ChannelId &channelId);
+     AppStatus reconnect(const ChannelId &channelId);
++    // Empty callback keeps the original immediate-GI behavior. The callback
++    // is evaluated in this object's thread before starting another GI.
++    void setAutomaticGiAdmission(std::function<bool()> quiescent);
+     // Owner-thread callback invoked immediately before endpoint submission.
+     // Must revalidate current host authority; absent callback always rejects controls.
+     using PublishAuthorizer = std::function<bool(const PublishRequest &)>;
+@@ -92,6 +97,7 @@
+         quint64 generation = 0;
+         qint64 startedAt = 0;
+         bool reachedReady = false;
++        bool automaticGiWaiting = false;
+         QQueue<TrackedRequest> queue;
+         QHash<quint64, TrackedRequest> inFlight;
+         bool restartRequested = false;
+@@ -134,6 +140,7 @@
+                 CompletionEvidence evidence, const AppError &error);
+     ChannelRuntime *runtimeForEndpoint(QObject *endpoint);
+     bool allChannelsStopped() const;
++    void pumpAutomaticGi();
+ 
+     QHash<QString, QSharedPointer<ChannelRuntime>> m_channels;
+     ResolvedProjectResources m_resources;
+@@ -141,6 +148,10 @@
+     std::shared_ptr<EndpointFactory> m_factory;
+     QElapsedTimer m_clock;
+     QTimer m_deadlineTimer;
++    QTimer m_giTimer;
++    std::function<bool()> m_giQuiescent;
++    QQueue<QPair<QString,quint64>> m_waitingGi;
++    QPair<QString,quint64> m_activeGi;
+     bool m_preservePublishOrder = false;
+     bool m_configured = false;
+     bool m_stopping = false;
+--- a/app/include/powercomm/app/runtime/pointruntimestore.h
++++ b/app/include/powercomm/app/runtime/pointruntimestore.h
+@@ -54,6 +54,9 @@
+     std::optional<PointValue> value(const PointId &id) const;
+     QHash<QString, PointValue> snapshot() const;
+     quint64 sequence() const;
++    // Owner-independent snapshot used as an admission barrier. Zero means
++    // no accepted notification or subscriber callback remains queued.
++    qsizetype pendingDeliveryCount() const;
+     /// 回调严格按 store sequence 排队到 context 所属线程，不在 Store 锁内执行。
+     /// context 销毁、显式取消或 Store 析构都会抑制尚未执行的回调。
+     /// 从注册后的更新开始交付；每订阅最多 256 个待交付事件。
+@@ -99,6 +102,7 @@
+     QHash<QString, PointDefinition> m_definitions;
+     QHash<QString, PointValue> m_values;
+     QQueue<PendingEvent> m_pendingEvents;
++    std::shared_ptr<std::atomic_int> m_executingCallbacks = std::make_shared<std::atomic_int>(0);
+     QHash<PointStoreSubscriptionId, Subscription> m_subscriptions;
+     QMultiHash<QString, PointStoreSubscriptionId> m_subscriptionsByPoint;
+     quint64 m_sequence = 0;
+--- a/app/src/protocol/iec104endpoints.cpp
++++ b/app/src/protocol/iec104endpoints.cpp
+@@ -22,17 +22,26 @@
+                 publishState(ChannelState::Stopped);
+             } else if (state == PowerComm::Iec104::Iec104Client::Connected) {
+                 if (m_config.automaticGeneralInterrogation) {
+-                    publishState(ChannelState::Initializing);
+-                    m_startupGiId = m_client.requestGeneralInterrogation();
+-                    if (!m_startupGiId)
+-                        publishState(ChannelState::Error,
+-                                     protocolError(QStringLiteral("启动总召提交失败")));
++                    if (m_deferredGi) {
++                        m_waitingGi = true;
++                        const auto epoch = ++m_connectionEpoch;
++                        // The manager consumes the queued Connecting event and
++                        // advances its generation before this request is sent.
++                        QMetaObject::invokeMethod(this, [this, epoch] {
++                            if (epoch == m_connectionEpoch && m_waitingGi && !m_stopping && m_client.isConnected()) {
++                                publishState(ChannelState::Initializing);
++                                emit automaticGiRequested(channelId(), generation());
++                            }
++                        }, Qt::QueuedConnection);
++                    } else { publishState(ChannelState::Initializing); startAutomaticGi(); }
+                 } else {
+                     publishState(ChannelState::Running);
+                 }
+             } else if (state == PowerComm::Iec104::Iec104Client::Connecting) {
+                 publishState(ChannelState::Connecting);
+             } else {
++                ++m_connectionEpoch;
++                m_waitingGi = false;
+                 m_selection.reset();
+                 publishState(ChannelState::Disconnected);
+             }
+@@ -177,6 +186,15 @@
+     ChannelId channelId() const override { return m_definition.id; }
+     EndpointCapabilities capabilities() const override
+     { return {false, false, true, false, 1, true, true}; }
++    bool deferAutomaticGi(bool enabled) override {
++        if (!m_config.automaticGeneralInterrogation) return false;
++        m_deferredGi = enabled; return true;
++    }
++    bool grantAutomaticGi(quint64 expectedGeneration) override {
++        if (!m_deferredGi || !m_waitingGi || expectedGeneration != generation()
++            || m_stopping || !m_client.isConnected()) return false;
++        m_waitingGi = false; startAutomaticGi(); return true;
++    }
+     AppStatus start() override {
+         m_stopping = false;
+         m_diagnosticCount = 0;
+@@ -205,6 +223,11 @@
+     void cancel(RequestId) override { m_selection.reset(); m_client.disconnect(); }
+ 
+ private:
++    void startAutomaticGi() {
++        m_startupGiId = m_client.requestGeneralInterrogation();
++        if (!m_startupGiId)
++            publishState(ChannelState::Error, protocolError(QStringLiteral("启动总召提交失败")));
++    }
+     struct PendingControl { RequestId id; Iec104ControlRequest payload; };
+     std::optional<PendingControl> m_control, m_selection;
+     AppStatus submitControl(const EndpointRequest &request) {
+@@ -246,6 +269,8 @@
+     quint64 m_startupGiId = 0;
+     int m_diagnosticCount = 0;
+     bool m_stopping = false;
++    bool m_deferredGi = false, m_waitingGi = false;
++    quint64 m_connectionEpoch = 0;
+ };
+ 
+ class Iec104ServerEndpoint final : public IProtocolEndpoint
+--- a/app/src/runtime/channelmanager.cpp
++++ b/app/src/runtime/channelmanager.cpp
+@@ -6,6 +6,7 @@
+ #include <QDateTime>
+ #include <QDir>
+ #include <QFile>
++#include <QPointer>
+ #include <QThread>
+ 
+ #include <algorithm>
+@@ -134,7 +135,7 @@
+                               {{QStringLiteral("channelId"), channel.id.value}}, {}});
+ }
+ 
+-ChannelManager::ChannelManager(QObject *parent) : QObject(parent), m_deadlineTimer(this)
++ChannelManager::ChannelManager(QObject *parent) : QObject(parent), m_deadlineTimer(this), m_giTimer(this)
+ {
+     m_preservePublishOrder=qEnvironmentVariableIntValue("POWERCOMM_IEC104_BATCH_OUTPUT")==1;
+     qRegisterMetaType<RequestProgress>();
+@@ -152,11 +153,14 @@
+     m_deadlineTimer.setInterval(25);
+     connect(&m_deadlineTimer, &QTimer::timeout,
+             this, &ChannelManager::checkDeadlines);
++    m_giTimer.setInterval(5);
++    connect(&m_giTimer, &QTimer::timeout, this, &ChannelManager::pumpAutomaticGi);
+     m_clock.start();
+ }
+ 
+ ChannelManager::~ChannelManager()
+ {
++    m_giTimer.stop();
+     m_deadlineTimer.stop();
+     for (auto &entry : m_channels) {
+         auto &runtime = *entry;
+@@ -171,6 +175,39 @@
+         }
+         runtime.state = ChannelState::Stopped;
+     }
++}
++
++void ChannelManager::setAutomaticGiAdmission(std::function<bool()> quiescent)
++{
++    Q_ASSERT(QThread::currentThread() == thread());
++    Q_ASSERT(!m_configured);
++    m_giQuiescent = std::move(quiescent);
++}
++
++void ChannelManager::pumpAutomaticGi()
++{
++    if (m_stopping || !m_giQuiescent) { m_giTimer.stop(); return; }
++    if (!m_activeGi.first.isEmpty()) return;
++    if (!m_giQuiescent()) return;
++    while (!m_waitingGi.isEmpty()) {
++        const auto request = m_waitingGi.dequeue();
++        const auto it = m_channels.find(request.first);
++        if (it == m_channels.end()) continue;
++        auto &runtime = **it;
++        if (!runtime.endpoint || !runtime.automaticGiWaiting || runtime.generation != request.second
++            || runtime.state != ChannelState::Initializing) continue;
++        runtime.automaticGiWaiting = false;
++        runtime.startedAt = m_clock.elapsed();
++        m_activeGi = request;
++        if (!runtime.endpoint->grantAutomaticGi(request.second)) {
++            m_activeGi = {};
++            setState(runtime, ChannelState::Error,
++                     {AppErrorCode::InvalidState, QStringLiteral("启动总召许可已失效"), {}, {}});
++            runtime.endpoint->stop();
++        }
++        return;
++    }
++    m_giTimer.stop();
+ }
+ 
+ AppStatus ChannelManager::configure(const ProjectModel &project,
+@@ -219,6 +256,7 @@
+         retainedSnapshots.append(std::move(snapshot));
+     }
+ 
++    m_giTimer.stop();m_waitingGi.clear();m_activeGi = {};
+     m_channels.clear();
+     m_resources = std::move(retainedResources);
+     m_resourceSnapshots = std::move(retainedSnapshots);
+@@ -267,6 +305,7 @@
+                                    QStringLiteral("ChannelManager 必须在所属线程停止"), {}, {}});
+     if (!m_configured) return AppStatus::success();
+     m_stopping = true;
++    m_giTimer.stop();m_waitingGi.clear();m_activeGi = {};
+     const AppError cancelled{AppErrorCode::Cancelled,
+                              QStringLiteral("运行时正在停止"), {}, {}};
+     AppError firstError;
+@@ -394,6 +433,26 @@
+     }
+     auto *endpointPointer = runtime.endpoint.get();
+     endpointPointer->setGeneration(runtime.generation);
++    if (m_giQuiescent && endpointPointer->deferAutomaticGi(true)) {
++        connect(endpointPointer, &IProtocolEndpoint::automaticGiRequested, this,
++                [this, endpoint = QPointer<IProtocolEndpoint>(endpointPointer)](ChannelId channel, quint64 generation) {
++            if (!endpoint) return;
++            auto *runtime = runtimeForEndpoint(endpoint.data());
++            if (!runtime || m_stopping || runtime->generation != generation
++                || runtime->definition.id != channel || runtime->automaticGiWaiting) return;
++            // A reconnect replaces any queued request for the same channel;
++            // the queue is therefore bounded by the configured channel count.
++            QQueue<QPair<QString,quint64>> retained;
++            while (!m_waitingGi.isEmpty()) {
++                const auto existing=m_waitingGi.dequeue();
++                if (existing.first != channel.value) retained.enqueue(existing);
++            }
++            m_waitingGi.swap(retained);
++            runtime->automaticGiWaiting = true;
++            m_waitingGi.enqueue({channel.value, generation});
++            if (!m_giTimer.isActive()) m_giTimer.start();
++        }, Qt::QueuedConnection);
++    }
+     connect(endpointPointer, &IProtocolEndpoint::stateEventOccurred, this,
+             [this, endpoint = endpointPointer](const EndpointStateEvent &event) {
+         auto *runtime = runtimeForEndpoint(endpoint);
+@@ -889,7 +948,7 @@
+         const bool retryingIec104 = runtime.definition.role == ChannelRole::Client
+             && iec104 && iec104->autoReconnect
+             && (runtime.state == ChannelState::Connecting || runtime.state == ChannelState::Disconnected);
+-        if (!m_stopping && runtime.endpoint && !retryingIec104
++        if (!m_stopping && runtime.endpoint && !retryingIec104 && !runtime.automaticGiWaiting
+             && runtime.state != ChannelState::Running
+             && runtime.state != ChannelState::Stopped
+             && runtime.state != ChannelState::Stopping
+@@ -960,6 +1019,13 @@
+     const Timestamp occurredAt = currentTimestamp();
+     emit channelStateChanged({runtime.definition.id, runtime.generation,
+                               state, error, occurredAt});
++    if (m_giQuiescent && (state == ChannelState::Running || state == ChannelState::Disconnected
++            || state == ChannelState::Error || state == ChannelState::Stopping || state == ChannelState::Stopped)) {
++        runtime.automaticGiWaiting = false;
++        if (m_activeGi.first == runtime.definition.id.value && m_activeGi.second == runtime.generation)
++            m_activeGi = {};
++        if (!m_waitingGi.isEmpty() && !m_stopping && !m_giTimer.isActive()) m_giTimer.start();
++    }
+     publishStatistics(runtime);
+ }
+ 
+--- a/app/src/runtime/pointruntimestore.cpp
++++ b/app/src/runtime/pointruntimestore.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <QMetaObject>
+ #include <QReadLocker>
++#include <QScopeGuard>
+ #include <QWriteLocker>
+ 
+ #include <limits>
+@@ -194,6 +195,18 @@
+     return m_sequence;
+ }
+ 
++qsizetype PointRuntimeStore::pendingDeliveryCount() const
++{
++    QReadLocker locker(&m_lock);
++    qsizetype count = m_pendingEvents.size();
++    for (const auto &subscription : m_subscriptions)
++        if (subscription.active->load(std::memory_order_acquire)) {
++            count += subscription.pending->load(std::memory_order_acquire);
++        }
++    count += m_executingCallbacks->load(std::memory_order_acquire);
++    return count;
++}
++
+ AppResult<PointStoreSubscriptionId> PointRuntimeStore::subscribe(
+     const PointId &pointId, QObject *context, PointStoreCallback callback)
+ {
+@@ -237,6 +250,7 @@
+     const auto id = ++m_nextSubscriptionId;
+     auto active = std::make_shared<std::atomic_bool>(true);
+     auto pending = std::make_shared<std::atomic_int>(0);
++    auto executing = m_executingCallbacks;
+     Subscription subscription;
+     subscription.pointId = pointId;
+     subscription.context = context;
+@@ -251,8 +265,10 @@
+         [active] { active->store(false, std::memory_order_release); },
+         Qt::DirectConnection);
+     connect(subscription.dispatcher.get(), &PointStoreDispatcher::deliver,
+-        context, [callback = std::move(callback), active, pending](
++        context, [callback = std::move(callback), active, pending, executing](
+             PointStoreEventKind kind, const PointStoreEvent &event) {
++            executing->fetch_add(1, std::memory_order_acq_rel);
++            const auto finished = qScopeGuard([executing]{executing->fetch_sub(1, std::memory_order_acq_rel);});
+             pending->fetch_sub(1, std::memory_order_acq_rel);
+             if (active->load(std::memory_order_acquire)) callback(kind, event);
+         }, Qt::QueuedConnection);
+--- a/app/tests/suites/runtime_tests.cpp
++++ b/app/tests/suites/runtime_tests.cpp
+@@ -1,8 +1,46 @@
+ #include "../support/test_support.h"
+ #include <QEventLoop>
+ #include <QScopeGuard>
++#include <QSemaphore>
+ 
+ namespace {
++class AdmissionEndpoint final : public IProtocolEndpoint {
++public:
++    explicit AdmissionEndpoint(ChannelId id, QStringList *grants) : m_id(std::move(id)), m_grants(grants) {}
++    ChannelId channelId() const override { return m_id; }
++    EndpointCapabilities capabilities() const override { return {false,false,true,false,1,true,false}; }
++    bool deferAutomaticGi(bool enabled) override { m_deferred = enabled; return true; }
++    bool grantAutomaticGi(quint64 expected) override {
++        if (!m_deferred || !m_waiting || expected != generation()) return false;
++        m_waiting = false; m_grants->append(m_id.value); return true;
++    }
++    AppStatus start() override { request(); return AppStatus::success(); }
++    AppStatus stop() override { m_waiting = false; publishState(ChannelState::Stopped); return AppStatus::success(); }
++    AppStatus submit(const EndpointRequest &) override { return AppStatus::success(); }
++    void cancel(RequestId) override {}
++    void request() {
++        publishState(ChannelState::Connecting); publishState(ChannelState::Initializing); m_waiting = true;
++        emit automaticGiRequested(m_id, generation());
++    }
++    void complete() { publishState(ChannelState::Running); }
++    void disconnectAndReconnect() {
++        publishState(ChannelState::Disconnected); publishState(ChannelState::Connecting);
++        m_waiting = true;
++        QMetaObject::invokeMethod(this, [this]{ publishState(ChannelState::Initializing); emit automaticGiRequested(m_id, generation()); }, Qt::QueuedConnection);
++    }
++private:
++    ChannelId m_id; QStringList *m_grants; bool m_deferred=false, m_waiting=false;
++};
++class AdmissionFactory final : public EndpointFactory {
++public:
++    QStringList grants; QHash<QString,AdmissionEndpoint *> endpoints;
++    AppResult<std::unique_ptr<IProtocolEndpoint>> create(const ChannelDefinition &channel,
++        const QVector<PointBinding> &, const ResolvedProjectResources &) override {
++        auto result=std::make_unique<AdmissionEndpoint>(channel.id,&grants);
++        endpoints.insert(channel.id.value,result.get());
++        return AppResult<std::unique_ptr<IProtocolEndpoint>>::success(std::move(result));
++    }
++};
+ ProjectModel externalOnlyProject()
+ {
+     ProjectModel project;project.points={point("external",PointKind::Measurement,ValueType::Real),point("scaled",PointKind::Measurement,ValueType::Real)};
+@@ -28,6 +66,9 @@
+ {
+     Q_OBJECT
+ private slots:
++    void automaticGiAdmissionHonoursQueueBarrierAndReconnect();
++    void automaticGiAdmissionWithRealServersAndReconnect();
++    void storeQuiescenceIncludesExecutingCallbacks();
+     void externalInputsUseMappingAndExpireWithoutStalePeriodicValues();
+     void externalInputInvalidationCancelsQueuedGoodValues();
+     void externalInputsRejectUntrustedRoutesAndReplay();
+@@ -86,6 +127,67 @@
+     void forwardPeriodicNeedsObservationAndKeepsLatest();
+     void forwardDurableDispatcherIsRequiredAndAvoidsSnapshots();
+ };
++
++void RuntimeTests::automaticGiAdmissionHonoursQueueBarrierAndReconnect()
++{
++    auto factory=std::make_shared<AdmissionFactory>();
++    ProjectModel project;project.channels={client104("a"),client104("b"),client104("c")};
++    for (auto &channel:project.channels) channel.requestQueue.readyTimeoutMs=40;
++    ChannelManager manager;bool quiescent=false;
++    manager.setAutomaticGiAdmission([&]{return quiescent;});
++    QVERIFY(manager.configure(project,{},factory));QVERIFY(manager.start());
++    QTest::qWait(120);QCOMPARE(factory->grants.size(),0);
++    for(const auto &channel:project.channels) QCOMPARE(manager.state(channel.id),ChannelState::Initializing);
++    quiescent=true;QTRY_COMPARE(factory->grants.size(),1);
++    const auto first=factory->grants.first();quiescent=false;factory->endpoints[first]->complete();
++    QTRY_COMPARE(manager.state({first}),ChannelState::Running);
++    QTest::qWait(100);QCOMPARE(factory->grants.size(),1);
++    quiescent=true;QTRY_COMPARE(factory->grants.size(),2);
++    const auto second=factory->grants.last();QVERIFY(second!=first);
++    factory->endpoints[second]->disconnectAndReconnect();
++    QTRY_VERIFY(factory->grants.size()>=3);
++    while(factory->grants.size()<4){factory->endpoints[factory->grants.last()]->complete();QTRY_VERIFY(factory->grants.size()>=4);}
++    QVERIFY(manager.stop());
++    QTRY_COMPARE(manager.state({first}),ChannelState::Stopped);
++    const int stoppedCount=factory->grants.size();QTest::qWait(60);QCOMPARE(factory->grants.size(),stoppedCount);
++    quiescent=false;QVERIFY(manager.configure(project,{},factory));QVERIFY(manager.start());
++    QTest::qWait(80);QCOMPARE(factory->grants.size(),stoppedCount);
++    quiescent=true;QTRY_COMPARE(factory->grants.size(),stoppedCount+1);
++    QVERIFY(manager.stop());
++}
++
++void RuntimeTests::automaticGiAdmissionWithRealServersAndReconnect()
++{
++    const auto old=qgetenv("POWERCOMM_IEC104_GI_ADMISSION");qputenv("POWERCOMM_IEC104_GI_ADMISSION","1");
++    const auto cleanup=qScopeGuard([old]{if(old.isNull())qunsetenv("POWERCOMM_IEC104_GI_ADMISSION");else qputenv("POWERCOMM_IEC104_GI_ADMISSION",old);});
++    const auto firstPort=availableTcpPort(),secondPort=availableTcpPort();QVERIFY(firstPort);QVERIFY(secondPort);QVERIFY(firstPort!=secondPort);
++    PowerComm::Iec104::Iec104Server first,second;first.start("127.0.0.1",firstPort,1);second.start("127.0.0.1",secondPort,1);
++    auto a=client104("real-a"),b=client104("real-b");
++    auto &ca=std::get<Iec104ClientConfig>(a.config),&cb=std::get<Iec104ClientConfig>(b.config);
++    ca.port=firstPort;cb.port=secondPort;ca.autoReconnect=true;cb.autoReconnect=true;ca.reconnectIntervalMs=100;cb.reconnectIntervalMs=100;
++    ca.automaticGeneralInterrogation=true;cb.automaticGeneralInterrogation=true;
++    ProjectModel model;model.channels={a,b};ProjectRuntime runtime;QVERIFY(runtime.load(model,{}));QVERIFY(runtime.start());
++    QTRY_COMPARE_WITH_TIMEOUT(runtime.state(),ProjectRuntimeState::Running,10000);
++    const auto before=runtime.channelManager()->statistics({"real-a"});QVERIFY(before);
++    first.stop();QTRY_COMPARE_WITH_TIMEOUT(runtime.state(),ProjectRuntimeState::Degraded,5000);
++    first.start("127.0.0.1",firstPort,1);QTRY_COMPARE_WITH_TIMEOUT(runtime.state(),ProjectRuntimeState::Running,10000);
++    const auto after=runtime.channelManager()->statistics({"real-a"});QVERIFY(after);QVERIFY(after.value().generation>before.value().generation);
++    QVERIFY(runtime.stop());QTRY_COMPARE_WITH_TIMEOUT(runtime.state(),ProjectRuntimeState::Stopped,5000);first.stop();second.stop();
++}
++
++void RuntimeTests::storeQuiescenceIncludesExecutingCallbacks()
++{
++    PointRuntimeStore store;QVERIFY(store.configure({point("p",PointKind::Measurement,ValueType::Integer)}));
++    QThread worker;auto *context=new QObject;context->moveToThread(&worker);
++    connect(&worker,&QThread::finished,context,&QObject::deleteLater);worker.start();
++    QSemaphore entered,release;
++    const auto cleanup=qScopeGuard([&]{release.release();worker.quit();worker.wait(3000);});
++    auto subscription=store.subscribeAll(context,[&](auto,const auto &){entered.release();release.acquire();});QVERIFY(subscription);
++    QVERIFY(store.update({{"p"},qint64(1),{},{},nowUtc()}));
++    QTRY_VERIFY_WITH_TIMEOUT(entered.available()>0,3000);QVERIFY(store.pendingDeliveryCount()>0);
++    QVERIFY(store.unsubscribe(subscription.value()));QVERIFY(store.pendingDeliveryCount()>0);
++    release.release();QTRY_COMPARE_WITH_TIMEOUT(store.pendingDeliveryCount(),qsizetype(0),3000);
++}
+ 
+ void RuntimeTests::externalInputsUseMappingAndExpireWithoutStalePeriodicValues()
+ {

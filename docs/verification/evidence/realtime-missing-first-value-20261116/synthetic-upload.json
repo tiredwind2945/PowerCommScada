@@ -1,0 +1,17 @@
+{
+  "capturedAtUtc": "2026-11-16T01:49:36.353011+00:00",
+  "testData": "generated CSV; no user file opened",
+  "tlsVerified": true,
+  "httpStatus": 200,
+  "contentType": "application/json; charset=utf-8",
+  "sourceBytes": 577828,
+  "requestBytes": 770809,
+  "generatedRows": 10000,
+  "seconds": 6.716,
+  "valid": true,
+  "issueCount": 0,
+  "generationEligible": false,
+  "projectUnchanged": true,
+  "loggedOut": true,
+  "sessionRevoked": true
+}

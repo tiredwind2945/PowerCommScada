@@ -1,0 +1,2 @@
+-- DM migration input; configuration_json is already an unbounded BLOB.
+-- Target database verification remains required.

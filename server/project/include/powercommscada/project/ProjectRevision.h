@@ -6,10 +6,12 @@
 #include <QString>
 #include <QStringView>
 
+class QJsonObject;
+
 namespace powercommscada::project {
 
-// Base64 must fit in the 64 MiB single-frame publication and backup record.
-inline constexpr qsizetype MaximumForwardRuntimeModelBytes = 47 * 1024 * 1024;
+// A 256 MiB model plus Base64 and metadata fits in the 384 MiB frame/record budget.
+inline constexpr qsizetype MaximumForwardRuntimeModelBytes = 256 * 1024 * 1024;
 inline constexpr qsizetype MaximumForwardRuntimeModelRecordBytes =
     ((MaximumForwardRuntimeModelBytes + 2) / 3) * 4 + 64 * 1024;
 
@@ -39,7 +41,8 @@ struct ProjectRevision
 };
 
 bool validateForwardRuntimeModelArtifact(QByteArrayView modelJson,
-                                         QByteArrayView sha256);
+                                         QByteArrayView sha256,
+                                         QJsonObject *validatedModel = nullptr);
 
 QString projectRevisionStatusName(ProjectRevisionStatus status);
 bool parseProjectRevisionStatus(QStringView text, ProjectRevisionStatus *status);

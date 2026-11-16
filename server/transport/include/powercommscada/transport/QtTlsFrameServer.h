@@ -15,7 +15,7 @@ class QtTlsFrameConnection final : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr qsizetype MaximumFrameBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumFrameBytes = 384 * 1024 * 1024;
     enum class SendResult { Sent, Backpressure, Invalid };
     explicit QtTlsFrameConnection(QSslSocket *socket, QObject *parent = nullptr);
     QByteArray peerCertificateSha256() const { return m_peerCertificateSha256; }

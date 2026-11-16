@@ -49,7 +49,12 @@ PointStreamReceiver::Outcome PointStreamReceiver::receive(
         if (!PointSnapshotTransferCodec::decodeBegin(payload, &begin, error)
             || !session.allowsPointStream(begin.identity))
             return fail(u"快照来源实际修订与可信会话不符", error);
-        if (!m_staging.begin(payload, *welcome, m_bindings, error))
+        const auto &caps = welcome->negotiatedCapabilities;
+        const bool subset = caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
+            && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+            && !caps.contains(QStringLiteral("recoveryObservationsV1"))
+            && !caps.contains(QStringLiteral("recoveryObservationsV2"));
+        if (!m_staging.begin(payload, *welcome, m_bindings, error, subset))
             return Outcome::Rejected;
         return Outcome::AwaitingSnapshot;
     }

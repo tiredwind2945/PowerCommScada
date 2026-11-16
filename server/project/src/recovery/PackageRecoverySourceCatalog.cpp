@@ -1182,7 +1182,7 @@ bool finalizePackageRecoverySourceCatalog(const PackageManifest &authenticated,
         || !validatePackageRecoveryCatalog(*catalog)
         || authenticated.formatVersion != 2 || authenticated.scope != PackageScope::Instance
         || authenticated.packageType != PackageCoverage::FullBackup
-        || authenticated.sourceSchemaVersion < 30 || authenticated.sourceSchemaVersion > 46
+        || !supportsPackageRecoverySourceSchema(authenticated.sourceSchemaVersion)
         || authenticated.sourceSchemaVersion != catalog->sourceSchemaVersion)
         return fail(error, "RECOVERY_SOURCE_CATALOG_INVALID");
     PackageLimits manifestLimits; manifestLimits.maximumManifestBytes = RecoveryManifestMaximumBytes;
@@ -1245,7 +1245,7 @@ bool PackageRecoverySourceCatalogBuilder::build(QIODevice &source,QByteArrayView
     auto checked=control;const auto prior=checked.validateAuthenticatedManifest;
     checked.validateAuthenticatedManifest=[&](const PackageManifest&m,QString *why){
         if(m.formatVersion!=2||m.scope!=PackageScope::Instance||m.packageType!=PackageCoverage::FullBackup)return fail(why,"STAGING_INSTANCE_BACKUP_REQUIRED");
-        if(m.sourceSchemaVersion<30||m.sourceSchemaVersion>46)return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
+        if(!supportsPackageRecoverySourceSchema(m.sourceSchemaVersion))return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
         declaredSecrets=QSet<QString>(m.externalSecretRefs.cbegin(),m.externalSecretRefs.cend());
         return !prior||prior(m,why);
     };

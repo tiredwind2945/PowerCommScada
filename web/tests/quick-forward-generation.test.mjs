@@ -206,3 +206,14 @@ test('clearing a range-only forwarding configuration writes an empty configurati
   const [cfg]=f.saved[0];
   assert.deepEqual(cfg,{schemaVersion:2,projectId:'project',destinations:[],mappings:[],iec104Ranges:[]});
 });
+
+test('quick forwarding accepts 200000 source points and rejects 200001',async()=>{
+  globalThis.sessionStorage=storage();
+  for(const count of [200000,200001]){
+    let offset=0;const client={draft:async()=>({revisionRowVersion:'3',configurationRowVersion:'0',configuration:{destinations:[],mappings:[]}}),sources:async()=>{
+      const n=Math.min(128,count-offset);offset+=n;return {revisionRowVersion:'3',points:Array.from({length:n},()=>point(1)),nextAfterPointId:offset<count?String(offset):''};
+    }};
+    if(count===200000)assert.equal((await prepareQuickForwarding(context,()=>client)).points.length,count);
+    else await assert.rejects(prepareQuickForwarding(context,()=>client),/200000/);
+  }
+});

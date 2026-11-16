@@ -138,3 +138,13 @@ test('empty numbered pages remain one navigable range and invalid requests issue
  for(const options of [{afterPointId:'point-a'},{pageNumber:0},{pageNumber:'2'},{pageNumber:1.5},{pageNumber:2147483648},{pageSize:0},{pageSize:101},{expectedRevisionRowVersion:'01'}])await assert.rejects(client.page('draft-1',options),{status:400});
  assert.equal(calls,before);
 });
+test('large acquisition catalogs request and retain only the requested last page',async()=>{
+ for(const total of [168744,200000]){
+  const size=50,pages=Math.ceil(total/size),first=(pages-1)*size;
+  const rows=Array.from({length:total-first},(_,i)=>({...point,pointId:`p-${String(first+i).padStart(6,'0')}`}));
+  const body={...page,points:rows,pageNumber:pages,pageSize:size,totalCount:total,totalPages:pages,afterPointId:`p-${String(first-1).padStart(6,'0')}`};
+  const calls=[];const client=createScadaPointClient({projectId:'project-1'},async url=>{calls.push(new URL(url,'http://localhost'));return json(body);});
+  const result=await client.page('draft-1',{pageNumber:'last',pageSize:size,expectedRevisionRowVersion:page.revisionRowVersion});
+  assert.equal(calls.length,1);assert.equal(calls[0].searchParams.get('limit'),'50');assert.equal(result.totalCount,total);assert.equal(result.points.length,total-first);assert.equal(result.points.at(-1).id,`p-${String(total-1).padStart(6,'0')}`);
+ }
+});

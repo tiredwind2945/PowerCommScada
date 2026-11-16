@@ -1,0 +1,1 @@
+ALTER TABLE recovery_chunks DROP CHECK chk_recovery_chunk_record_bytes, DROP CHECK chk_recovery_chunk_indices, ADD CONSTRAINT chk_recovery_chunk_record_bytes CHECK (record_bytes BETWEEN 1 AND 402653184), ADD CONSTRAINT chk_recovery_chunk_indices CHECK (chunk_count BETWEEN 1 AND 384 AND chunk_index BETWEEN 1 AND chunk_count)

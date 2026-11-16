@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "scenario": "unconfigured",
+  "role": "combined",
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "packageId": "0.1.0-325d95d5eb69-20261116T014246Z",
+  "productVersion": "0.1.0",
+  "mode": "user",
+  "prefix": "/home/epacs/powercommscada-latest-review-20261115/install",
+  "configDir": "/home/epacs/powercommscada-latest-review-20261115/config",
+  "dataDir": "/home/epacs/powercommscada-latest-review-20261115/data",
+  "configRefs": {
+    "forward": "/home/epacs/powercommscada-latest-review-20261115/config/forward/runtime.json",
+    "scada": "/home/epacs/powercommscada-latest-review-20261115/config/scada/server.json",
+    "scadaSecrets": "/home/epacs/powercommscada-latest-review-20261115/config/scada/secrets.env"
+  },
+  "services": {
+    "Forward": "powercomm-forwarder-managed.service",
+    "Scada": "powercomm-scada.service"
+  },
+  "sourceManifestSha256": "b188735450b0fd082a0128b0b1d19c3ec4f2ad3e2b5725ab46c7af86801924ca",
+  "installedAt": "2026-11-15T13:19:01.794941+00:00"
+}

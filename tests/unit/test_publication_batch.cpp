@@ -9,21 +9,21 @@ identity::CurrentSessionResult current(){identity::CurrentSessionResult c;c.outc
 class PublicationBatchTest final:public QObject{Q_OBJECT
 private slots:
 void partitionFormatAndCompleteVectorRequired(){
-    auto b=batch();b.nodes.resize(1);b.nodes[0].inputCount=100000;
-    QVERIFY(project::validatePublicationBatch(b));b.nodes[0].inputCount=100001;QVERIFY(!project::validatePublicationBatch(b));b.nodes[0].inputCount=100000;b.nodes[0].task.artifactFormat="bundle_v1";
+    auto b=batch();b.nodes.resize(1);b.nodes[0].inputCount=200000;
+    QVERIFY(project::validatePublicationBatch(b));b.nodes[0].inputCount=200001;QVERIFY(!project::validatePublicationBatch(b));b.nodes[0].inputCount=200000;b.nodes[0].task.artifactFormat="bundle_v1";
     QVERIFY(project::validatePublicationBatch(b));project::PublicationBatch decoded;
     const auto wire=project::publicationBatchJson(b);QCOMPARE(wire["schemaVersion"],QJsonValue(2));QVERIFY(project::decodePublicationBatch(wire,&decoded));QCOMPARE(decoded.nodes[0].task.artifactFormat,QString("bundle_v1"));
-    QJsonArray rows;for(int i=0;i<80;++i)rows.append(QJsonArray{QString("partition-%1").arg(i,3,10,QChar('0')),"1","stream","snapshot","1","1250"});
-    QJsonObject p{{"kind","partitionVector"},{"committed",true},{"inputCount","100000"},{"planSha256",QString(64,'a')},{"partitions",rows}};
-    QVERIFY(project::validatePartitionReadyProof(p,100000));
-    QJsonObject single{{"kind","partitionVector"},{"committed",true},{"inputCount","100000"},{"planSha256",QString(64,'a')},
-        {"partitions",QJsonArray{QJsonArray{"partition-0","1","stream","snapshot","1","100000"}}}};
-    QVERIFY(project::validatePartitionReadyProof(single,100000));
-    auto tooLarge=single;tooLarge["partitions"]=QJsonArray{QJsonArray{"partition-0","1","stream","snapshot","1","100001"}};
-    QVERIFY(!project::validatePartitionReadyProof(tooLarge,100000));
-    auto missing=p;auto fewer=rows;fewer.removeLast();missing["partitions"]=fewer;QVERIFY(!project::validatePartitionReadyProof(missing,100000));
-    auto duplicate=p;auto repeated=rows;repeated[79]=repeated[0];duplicate["partitions"]=repeated;QVERIFY(!project::validatePartitionReadyProof(duplicate,100000));
-    auto malformed=p;auto changed=rows;auto row=changed[0].toArray();row[4]="01";changed[0]=row;malformed["partitions"]=changed;QVERIFY(!project::validatePartitionReadyProof(malformed,100000));
+    QJsonArray rows;for(int i=0;i<80;++i)rows.append(QJsonArray{QString("partition-%1").arg(i,3,10,QChar('0')),"1","stream","snapshot","1","2500"});
+    QJsonObject p{{"kind","partitionVector"},{"committed",true},{"inputCount","200000"},{"planSha256",QString(64,'a')},{"partitions",rows}};
+    QVERIFY(project::validatePartitionReadyProof(p,200000));
+    QJsonObject single{{"kind","partitionVector"},{"committed",true},{"inputCount","200000"},{"planSha256",QString(64,'a')},
+        {"partitions",QJsonArray{QJsonArray{"partition-0","1","stream","snapshot","1","200000"}}}};
+    QVERIFY(project::validatePartitionReadyProof(single,200000));
+    auto tooLarge=single;tooLarge["partitions"]=QJsonArray{QJsonArray{"partition-0","1","stream","snapshot","1","200001"}};
+    QVERIFY(!project::validatePartitionReadyProof(tooLarge,200000));
+    auto missing=p;auto fewer=rows;fewer.removeLast();missing["partitions"]=fewer;QVERIFY(!project::validatePartitionReadyProof(missing,200000));
+    auto duplicate=p;auto repeated=rows;repeated[79]=repeated[0];duplicate["partitions"]=repeated;QVERIFY(!project::validatePartitionReadyProof(duplicate,200000));
+    auto malformed=p;auto changed=rows;auto row=changed[0].toArray();row[4]="01";changed[0]=row;malformed["partitions"]=changed;QVERIFY(!project::validatePartitionReadyProof(malformed,200000));
 }
 void typedRoundTripAndStableAnchor(){const auto b=batch();QVERIFY(project::validatePublicationBatch(b));QCOMPARE(b.nodes.first().task.publicationId,b.batchId);QVERIFY(b.nodes.last().task.publicationId!=b.batchId);QCOMPARE(project::publicationBatchTaskId(b.batchId,u"input-b",false),b.nodes.last().task.publicationId);project::PublicationBatch decoded;const auto object=project::publicationBatchJson(b);QVERIFY(project::decodePublicationBatch(object,&decoded));QCOMPARE(project::publicationBatchJson(decoded),object);}
 void rejectsIncompleteNodesAndForgedAnchor(){for(int mode=0;mode<7;++mode){auto b=batch();if(mode==0)b.nodes.clear();if(mode==1)b.nodes[1].task.nodeId=b.nodes[0].task.nodeId;if(mode==2)b.nodes[0].inputCount=0;if(mode==3)b.nodes[0].task.publicationId="unrelated";if(mode==4)b.nodes[1].task.expectedActualRevision="other";if(mode==5)b.requestSha256.clear();if(mode==6)b.nodes[1].task.sourceRowVersion=2;QVERIFY(!project::validatePublicationBatch(b));}auto pure=batch();pure.nodes[1].inputCount=0;pure.nodes[1].derived=true;QVERIFY(project::validatePublicationBatch(pure));}

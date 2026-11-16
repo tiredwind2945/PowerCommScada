@@ -31,7 +31,7 @@ realtime::UtcInstant utcNow() {
     const auto ms=QDateTime::currentMSecsSinceEpoch();return {ms/1000,quint32((ms%1000)*1000000)};
 }
 }
-QJsonObject calculatedPointJson(const CalculatedPointView &view) {
+QJsonObject calculatedPointSummaryJson(const CalculatedPointView &view) {
     const auto &result=view.result;
     // Reuse only the typed value/quality encoder; acquisition identifiers are
     // never emitted for a central calculation.
@@ -39,6 +39,15 @@ QJsonObject calculatedPointJson(const CalculatedPointView &view) {
     temporary.quality=result.quality;temporary.receivedTime=result.calculatedAt;
     if(result.value)temporary.value=*result.value;
     const auto encoded=pointStateJson(temporary);
+    return {{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",view.projectId},
+        {"configRevision",view.revisionId},{"pointId",result.pointId},{"definitionSha256",result.definitionSha256},
+        {"executionId",view.executionId},{"sequence",QString::number(view.sequence)},
+        {"availability",result.succeeded()?QStringLiteral("current"):QStringLiteral("unavailable")},
+        {"value",result.value?encoded["value"]:QJsonValue::Null},{"quality",encoded["quality"]},
+        {"sourceTime",QJsonValue::Null},{"calculatedAt",encoded["receivedTime"]},{"errorCode",result.errorCode}};
+}
+QJsonObject calculatedPointJson(const CalculatedPointView &view) {
+    const auto &result=view.result;
     QJsonArray dependencies;for(const auto &id:result.dependencies)if(id!=result.pointId)dependencies.append(id);
     QJsonArray inputs;
     auto ids=result.evidence.keys();std::sort(ids.begin(),ids.end());
@@ -51,13 +60,7 @@ QJsonObject calculatedPointJson(const CalculatedPointView &view) {
         {"evidenceKind",sample.snapshotBoundary?QStringLiteral("snapshotBoundary"):QStringLiteral("increment")},
         {sample.snapshotBoundary?QStringLiteral("nextSequence"):QStringLiteral("sequence"),QString::number(sample.sequence)},
         {"value",original["value"]},{"quality",original["quality"]},{"sourceTime",original["sourceTime"]},{"receivedTime",original["receivedTime"]}});}
-    return {{"schemaVersion",1},{"sourceKind","calculated"},{"projectId",view.projectId},
-        {"configRevision",view.revisionId},{"pointId",result.pointId},{"definitionSha256",result.definitionSha256},
-        {"executionId",view.executionId},{"sequence",QString::number(view.sequence)},
-        {"availability",result.succeeded()?QStringLiteral("current"):QStringLiteral("unavailable")},
-        {"value",result.value?encoded["value"]:QJsonValue::Null},{"quality",encoded["quality"]},
-        {"sourceTime",QJsonValue::Null},{"calculatedAt",encoded["receivedTime"]},
-        {"dependencies",dependencies},{"evidence",inputs},{"errorCode",result.errorCode}};
+    auto summary=calculatedPointSummaryJson(view);summary.insert("dependencies",dependencies);summary.insert("evidence",inputs);return summary;
 }
 CalculationRuntime::CalculationRuntime(Reader reader,Admission admit,Loader loader,QObject *parent)
     :QObject(parent),m_reader(std::move(reader)),m_admit(std::move(admit)),m_loader(std::move(loader)) {

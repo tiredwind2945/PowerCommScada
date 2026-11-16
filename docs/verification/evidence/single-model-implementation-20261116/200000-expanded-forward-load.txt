@@ -1,0 +1,38 @@
+********* Start testing of RealWorkbookPlanningTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : RealWorkbookPlanningTest::initTestCase()
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() automatic ms 31902 input bytes 9899457 issue codes ""
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() generation ms 31771 issue codes ""
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() points 168744 duplicate name entries 25596 generated setup bytes 168869663 plan sha "8daa5485007d059ecedbae74df322e7d37d5e7e2bc8ded79bfa9a11fb327852c"
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() expanded synthetic input points 200000 channels 158
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() real-input single model bytes 228578423 build and validation ms 19533 diagnostic ""
+QINFO  : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs() single-model Forward load ms 11209 ok true
+PASS   : RealWorkbookPlanningTest::allWorkbooksProduceDistinctInputs()
+PASS   : RealWorkbookPlanningTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 101232ms
+********* Finished testing of RealWorkbookPlanningTest *********
+	Command being timed: "/tmp/powercommscada-capacity-candidate/tests/unit/powercommscada_unit_engineering_real_workbooks"
+	User time (seconds): 96.01
+	System time (seconds): 7.06
+	Percent of CPU this job got: 101%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:41.35
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 4142808
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 3786881
+	Voluntary context switches: 11271
+	Involuntary context switches: 755
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 48
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+
+PROCESS_EXIT=0 MIN_AVAILABLE_KIB=5552776

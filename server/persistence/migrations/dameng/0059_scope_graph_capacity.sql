@@ -1,0 +1,2 @@
+-- DM migration input: graph_json and plan_json are already BLOB.
+-- No type change is necessary; target database verification remains required.

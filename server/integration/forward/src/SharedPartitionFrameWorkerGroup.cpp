@@ -1,4 +1,5 @@
 #include "powercommscada/integration/forward/SharedPartitionFrameWorkerGroup.h"
+#include <QDebug>
 #include <chrono>
 #include <algorithm>
 #include <condition_variable>
@@ -28,6 +29,10 @@ bool SharedPartitionFrameBudget::valid() const {
 SharedPartitionFrameBudget SharedPartitionFrameBudget::extendedSnapshots(qsizetype maximumNodes) {
     SharedPartitionFrameBudget result;
     result.maximumNodes=maximumNodes;
+    // Legacy snapshots send their frames before an end-of-snapshot receipt;
+    // the tested 2136-point partitions exceed eight frames. The larger
+    // item allowance remains subject to the node and byte limits below.
+    result.raw.partitionItems=32;
     result.staging.partitionBytes=256*1024*1024;result.staging.nodeBytes=256*1024*1024;
     result.writers.perNode.partitionBytes=128*1024*1024;result.writers.perNode.nodeBytes=256*1024*1024;
     result.writers.globalBytes=512*1024*1024;result.nodeTotalBytes=640*1024*1024;
@@ -236,6 +241,15 @@ PartitionFrameSubmission SharedPartitionFrameWorkerGroup::submit(const Partition
     if(!s.nextTicket||used.items>=s.budget.raw.partitionItems||route->node.items>=s.budget.raw.nodeItems
         ||s.items>=s.budget.globalRawItems||charge>s.budget.raw.partitionBytes-used.bytes
         ||charge>s.budget.raw.nodeBytes-route->node.bytes||charge>s.budget.globalRawBytes-s.bytes) {
+        if (s.rejected < 16)
+            qWarning().noquote() << "PARTITION_RAW_QUEUE_REJECTED" << *partition
+                << "partitionItems" << used.items << "partitionLimit" << s.budget.raw.partitionItems
+                << "nodeItems" << route->node.items << "nodeLimit" << s.budget.raw.nodeItems
+                << "globalItems" << s.items << "globalLimit" << s.budget.globalRawItems
+                << "partitionBytes" << used.bytes << "partitionByteLimit" << s.budget.raw.partitionBytes
+                << "nodeBytes" << route->node.bytes << "nodeByteLimit" << s.budget.raw.nodeBytes
+                << "globalBytes" << s.bytes << "globalByteLimit" << s.budget.globalRawBytes
+                << "incomingBytes" << charge;
         ++s.rejected;route->controlOutstanding.insert(*partition);route->controls.insert(*partition,session);s.changed.notify_all();
         return {PartitionFrameSubmitStatus::PartitionResyncScheduled,0};
     }

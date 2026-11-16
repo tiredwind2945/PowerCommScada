@@ -155,7 +155,7 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
         if(!screens::collectorPublishReady(scene))return DbResult<void>::failure({DbErrorCode::InvalidData,QStringLiteral("集电画面仍有未绑定设备或未确认的分合映射"),QStringLiteral("SCREEN_PUBLICATION_NOT_READY"),false});
     }
     sceneQuery.finish();
-    QDeadlineTimer deadline(20000);
+    QDeadlineTimer deadline(modelJson.size()>8*1024*1024 ? project::LargeForwardingBudgetMillis : project::NormalForwardingBudgetMillis);
     if (!project::isForwardingIdentifier(projectId)
         || !project::isForwardingIdentifier(revisionId)
         || (!nodeId.isEmpty() && !project::isForwardingIdentifier(nodeId))
@@ -165,7 +165,7 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     if (!candidateDocument.isObject())
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_JSON_INVALID"));
     const auto candidate = candidateDocument.object();
-    if (candidate.value(QStringLiteral("points")).toArray().size() > 200000
+    if (candidate.value(QStringLiteral("points")).toArray().size() > 400000
         || candidate.value(QStringLiteral("channels")).toArray().size() > 384
         || candidate.value(QStringLiteral("bindings")).toArray().size() > 400000
         || candidate.value(QStringLiteral("mappings")).toArray().size() > project::MaximumForwardingMappings
@@ -302,7 +302,8 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
         while (pointQuery.next()) {
             ++found;
             if (deadline.hasExpired()) return forwarding_private::timedOut();
-            if (source.points.size() >= 40000)
+            if (source.points.size() == 40000) deadline.setRemainingTime(project::LargeForwardingBudgetMillis);
+            if (source.points.size() >= project::MaximumForwardingMappings)
                 return invalid(QStringLiteral("FORWARDING_ARTIFACT_POINT_LIMIT"));
             project::LogicalPoint point;
             point.projectId = projectId.toString();

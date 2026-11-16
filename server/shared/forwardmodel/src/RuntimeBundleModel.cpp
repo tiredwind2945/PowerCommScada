@@ -1,6 +1,7 @@
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/app/validation/projectvalidator.h>
+#include <powercomm/iec104/iec104server.h>
 #include <QHash>
 #include <QHostAddress>
 #include <QSet>
@@ -27,6 +28,7 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
         result.plan.partitions.append({partition.partitionId, partition.channelId, {}});
     }
     QHash<QString, QByteArray> channelBytes, groupBytes, ruleBytes;
+    QHash<QString, qsizetype> outputPointsByChannel;
     QSet<QString> points, bindings, endpoints, addresses, mappingIds;
     qsizetype outputCount=0;
     for (qsizetype i = 0; i < bundle.blocks.size(); ++i) {
@@ -44,7 +46,7 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
             || !ProjectValidator{}.validate(model).isValid())
             return fail("RUNTIME_BUNDLE_MODEL_SCOPE");
         outputCount+=model.mappings.size();
-        if(outputCount>100000)return fail("RUNTIME_BUNDLE_OUTPUT_CAPACITY");
+        if(outputCount>200000)return fail("RUNTIME_BUNDLE_OUTPUT_CAPACITY");
         auto &partition = result.plan.partitions[partitions.value(descriptor.partitionId)];
         QHash<QString,ChannelRole> blockChannels;
         int inputs=0;
@@ -105,7 +107,11 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
             if(input) {
                 inputPoints.insert(binding.pointId.value);
                 partition.points.append({binding.pointId.value,binding.id.value,binding.channelId.value});
-            } else outputPoints.insert(binding.pointId.value);
+            } else {
+                if (++outputPointsByChannel[binding.channelId.value] > Iec104::Iec104Server::MaximumPointCount)
+                    return fail("RUNTIME_BUNDLE_IEC104_OUTPUT_CAPACITY");
+                outputPoints.insert(binding.pointId.value);
+            }
             result.model.bindings.append(binding);
         }
         if(inputPoints.size()!=descriptor.pointCount)return fail("RUNTIME_BUNDLE_INPUT_COUNT");

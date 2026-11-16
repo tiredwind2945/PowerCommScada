@@ -526,6 +526,25 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     }
     migrations.push_back(MigrationDefinition{58,QStringLiteral("0058-system-info-permission"),MigrationPhase::Expand,
         systemInfoStatements,QStringLiteral("为现有完整内置管理员授予系统信息只读及委派权限，并刷新授权版本；普通角色和已恢复的受限管理员不扩权"),true});
+    QStringList scopeCapacityStatements;
+    for (const auto &file : {"0059_01_scope_graph_capacity.sql", "0059_02_scope_plan_capacity.sql", "0059_03_forwarding_config_size.sql"}) {
+        const auto statement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/")+QString::fromLatin1(file));
+        if(!statement)return DbResult<QVector<MigrationDefinition>>::failure(statement.error());scopeCapacityStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{59,QStringLiteral("0059-scope-graph-capacity"),MigrationPhase::Expand,
+        scopeCapacityStatements,QStringLiteral("扩大安全图、安全计划与转发配置存储，不修改既有数据或授权"),true});
+    const auto partitionCapacityStatement=loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/0060_partition_batch_capacity.sql"));
+    if(!partitionCapacityStatement)return DbResult<QVector<MigrationDefinition>>::failure(partitionCapacityStatement.error());
+    migrations.push_back(MigrationDefinition{60,QStringLiteral("0060-partition-batch-capacity"),MigrationPhase::Expand,
+        {partitionCapacityStatement.value()},QStringLiteral("扩展分区批次点数约束，不更改旧批次、发布状态或授权"),true});
+    QStringList singleModelCapacityStatements;
+    for (const auto &file : {"0061_01_node_runtime_artifact_size.sql", "0061_02_recovery_record_capacity.sql"}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + QString::fromLatin1(file));
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        singleModelCapacityStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{61, QStringLiteral("0061-single-model-capacity"), MigrationPhase::Expand,
+        singleModelCapacityStatements, QStringLiteral("扩大单体运行工件及恢复记录容量，保留现有数据与权限"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

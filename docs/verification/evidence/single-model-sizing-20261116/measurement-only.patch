@@ -1,0 +1,53 @@
+--- a/server/integration/forward/src/RuntimeModelBuilder.cpp
++++ b/server/integration/forward/src/RuntimeModelBuilder.cpp
+@@ -152,6 +152,8 @@
+     if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
+     if(!targetNodeId.isEmpty()&&model.channels.isEmpty())return {{},QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
+     auto encoded = ProjectModelJsonCodec::encode(model);
++    if (encoded) qInfo("SINGLE_MODEL_ENCODED_BYTES=%lld", static_cast<long long>(encoded.value().size()));
++    if (encoded) return {encoded.value(), {}}; // isolated measurement only
+     if (!encoded || encoded.value().size() > 64 * 1024 * 1024)
+         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
+     if(!extension.isEmpty()||!evExtension.isEmpty()){
+--- a/tests/unit/test_engineering_real_workbooks.cpp
++++ b/tests/unit/test_engineering_real_workbooks.cpp
+@@ -79,6 +79,39 @@
+          {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",12404},{"commonAddress",1},{"maximumConnections",4},{"independentSessions",false},{"interrogationEnabled",true},{"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+        runtime.forwardingConfigurationJson=encoded(QJsonObject{{"schemaVersion",1},{"projectId",s.project.projectId},{"destinations",QJsonArray{destination}},{"mappings",QJsonArray{}}});
+        plan={};checked={};input={};s.setup.setupJson.clear();pointIds.clear();bindingIds.clear();addresses.clear();names.clear();sourceStatus.clear();sourceAnalog.clear();
++       timer.restart();
++       auto measured=FrameworkAppRuntimeModelBuilder{}.build(runtime,u"node-1");
++       qInfo()<<"ONE_TO_ONE result"<<measured.diagnosticCode<<"bytes"<<measured.modelJson.size()<<"ms"<<timer.elapsed();
++       QVERIFY2(measured.valid(),qPrintable(measured.diagnosticCode));
++       qInfo()<<"ONE_TO_ONE base64 bytes"<<4*((measured.modelJson.size()+2)/3);
++       measured={};
++       QHash<QString,QString> extraChannels;
++       const qsizetype extraCount=200000-runtime.points.size();
++       for(qsizetype i=0;i<extraCount;++i){
++          auto point=runtime.points.at(i);auto &binding=point.inputs[0];
++          const auto oldChannel=binding.channelId;
++          if(!extraChannels.contains(oldChannel)){
++             auto it=std::find_if(runtime.channels.cbegin(),runtime.channels.cend(),[&](const auto &c){return c.channelId==oldChannel;});
++             QVERIFY(it!=runtime.channels.cend());auto extra=*it;extra.channelId+=QStringLiteral("-expanded");extra.name=extra.channelId;++extra.port;
++             extraChannels.insert(oldChannel,extra.channelId);runtime.channels.append(extra);
++          }
++          point.pointId+=QStringLiteral("-expanded");binding.bindingId+=QStringLiteral("-expanded");binding.channelId=extraChannels.value(oldChannel);
++          point.rangeOutputs[0].mappingId+=QStringLiteral("-expanded");point.rangeOutputs[0].ioa+=168744;
++          runtime.points.append(point);
++       }
++       timer.restart();measured=FrameworkAppRuntimeModelBuilder{}.build(runtime,u"node-1");
++       qInfo()<<"EXPANDED_200000 result"<<measured.diagnosticCode<<"bytes"<<measured.modelJson.size()<<"ms"<<timer.elapsed()<<"channels"<<runtime.channels.size();
++       QVERIFY2(measured.valid(),qPrintable(measured.diagnosticCode));
++       qInfo()<<"EXPANDED_200000 base64 bytes"<<4*((measured.modelJson.size()+2)/3);
++       return;
++       measured={};
++       for(auto &point:runtime.points) point.rangeOutputs.clear();
++       runtime.forwardingConfigurationJson.clear();timer.restart();
++       measured=FrameworkAppRuntimeModelBuilder{}.build(runtime,u"node-1");
++       qInfo()<<"INPUT_ONLY result"<<measured.diagnosticCode<<"bytes"<<measured.modelJson.size()<<"ms"<<timer.elapsed();
++       QVERIFY2(measured.valid(),qPrintable(measured.diagnosticCode));
++       qInfo()<<"INPUT_ONLY base64 bytes"<<4*((measured.modelJson.size()+2)/3);
++       return;
+        timer.restart();const auto bundle=FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(runtime,u"draft",1,u"node-1",nullptr,&error);
+        QVERIFY2(bundle,qPrintable(error));qsizetype totalBytes=0;for(const auto &block:bundle->blocks)totalBytes+=block.size();
+        qInfo()<<"real-input bundle bytes"<<totalBytes<<"blocks"<<bundle->blocks.size()<<"build ms"<<timer.elapsed();

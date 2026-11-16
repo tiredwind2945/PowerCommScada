@@ -1,0 +1,33 @@
+[OUTPUT] 
+Internal ctest changing into directory: /tmp/powercommscada-capacity-candidate
+
+[HANDLER_OUTPUT] 
+Test project /tmp/powercommscada-capacity-candidate
+
+    Start   7: powercomm_app_model_tests
+1/8 Test   #7: powercomm_app_model_tests ................................   Passed    0.04 sec
+    Start 115: powercommforwarder_runtime_tests
+2/8 Test #115: powercommforwarder_runtime_tests .........................   Passed   90.81 sec
+    Start 192: powercommscada_unit_encrypted_package_capture
+3/8 Test #192: powercommscada_unit_encrypted_package_capture ............   Passed    0.01 sec
+    Start 221: powercommscada_unit_forward_session_guard
+4/8 Test #221: powercommscada_unit_forward_session_guard ................   Passed    0.01 sec
+    Start 223: powercommscada_unit_forward_publication_workflow
+5/8 Test #223: powercommscada_unit_forward_publication_workflow .........   Passed    0.32 sec
+    Start 226: powercommscada_unit_forward_tls_session
+6/8 Test #226: powercommscada_unit_forward_tls_session ..................   Passed   88.87 sec
+    Start 262: powercommscada_unit_package_recovery_isolation_crypto
+7/8 Test #262: powercommscada_unit_package_recovery_isolation_crypto ....   Passed    9.69 sec
+    Start 316: powercommscada_integration_forward_process_publication
+8/8 Test #316: powercommscada_integration_forward_process_publication ...   Passed    8.30 sec
+
+100% tests passed, 0 tests failed out of 8
+
+Label Time Summary:
+app            =   0.04 sec*proc (1 test)
+forward        =   8.30 sec*proc (1 test)
+integration    =   8.30 sec*proc (1 test)
+model          =   0.04 sec*proc (1 test)
+process        =   8.30 sec*proc (1 test)
+
+Total Test time (real) = 198.06 sec

@@ -67,6 +67,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/EquipmentHttpApi.h
     src/http/EngineeringHttpApi.cpp
     include/powercommscada/app/EngineeringHttpApi.h
+    include/powercommscada/app/EngineeringMySqlOptions.h
     src/http/ForwardingHttpApi.cpp
     src/http/CalculationHttpApi.cpp
     include/powercommscada/app/CalculationHttpApi.h

@@ -133,7 +133,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
         if (count != m_bindings.size()) return false;
         m_partitioned = true;
     }
-    if (m_bindings.isEmpty() || m_bindings.size() > 100000) {
+    if (m_bindings.isEmpty() || m_bindings.size() > 200000) {
         m_bindings.clear();
         return true;
     }

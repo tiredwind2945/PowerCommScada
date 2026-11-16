@@ -55,6 +55,7 @@
 
 #include <limits>
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 using namespace PowerComm::App;
@@ -62,6 +63,12 @@ using PowerCommForwarder::ForwardRuntimeHost;
 namespace Scada = PowerCommForwarder::Scada;
 
 namespace {
+std::atomic_int inputOverflowDiagnosticCount{0};
+void captureInputOverflowDiagnostic(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    if(message.startsWith(QStringLiteral("FORWARD_INPUT_RETRY_CAPACITY_EXHAUSTED")))
+        ++inputOverflowDiagnosticCount;
+}
 class SimulatedEndpoint final : public IProtocolEndpoint
 {
 public:
@@ -395,6 +402,7 @@ private slots:
     void nonRetryingOrInitializingInputStillTimesOut();
     void replacementFailureRestoresCommittedSnapshot();
     void configMatchesScadaWireExamples();
+    void largeSinglePrepareCrossesFormerFrameLimit();
     void appliedSnapshotRestoresOnlyAfterRuntimeRunning();
     void corruptOrUnwritableSnapshotNeverReportsApplied();
     void processRestoresAppliedManagedSnapshot();
@@ -412,6 +420,9 @@ private slots:
     void compactPointSnapshotEncodesMoreThan4096();
     void extendedJournalRetainsMoreThan4096Updates();
     void compactPointSnapshotEndToEnd();
+    void subsetPointSnapshotEndToEnd_data();
+    void subsetPointSnapshotEndToEnd();
+    void managedPointStreamDoesNotWaitForMissingFirstValues();
     void rejectsIncompletePointSnapshot();
     void maximumPointSnapshotFitsAdvertisedBudget();
     void managedPointStreamRecoversAfterSmallPeerBudget();
@@ -433,7 +444,38 @@ private slots:
     void managedTlsAlarmAnchorFencesSnapshotAndRequiresExactReceipt();
     void managedCaptureKeepsPendingOutputsButRejectsUnmatchedInput();
     void managedPendingOutputDiagnosticsScale();
+    void inputOverflowDiagnosticIsBounded();
 };
+
+void RuntimeTests::inputOverflowDiagnosticIsBounded()
+{
+    const auto originalBatch=qgetenv("POWERCOMM_IEC104_BATCH_INPUT");
+    const bool hadBatch=qEnvironmentVariableIsSet("POWERCOMM_IEC104_BATCH_INPUT");
+    qputenv("POWERCOMM_IEC104_BATCH_INPUT","0");
+    const auto restoreBatch=qScopeGuard([&]{if(hadBatch)qputenv("POWERCOMM_IEC104_BATCH_INPUT",originalBatch);else qunsetenv("POWERCOMM_IEC104_BATCH_INPUT");});
+    Scada::ManagedConfigService service;
+    auto model=project();PointDefinition point;point.id={"point-1"};point.name="input";model.points={point};
+    auto binding=streamBinding(1);binding.channelId=model.channels.first().id;model.bindings={binding};
+    auto factory=std::make_shared<SimulatedFactory>();
+    QVERIFY(service.runtime().load(model,{},factory));QVERIFY(service.runtime().start());
+    QTRY_COMPARE(service.runtime().state(),ProjectRuntimeState::Running);
+    QObject receiver;QVERIFY(service.runtime().pointStore()->subscribeAll(&receiver,[](PointStoreEventKind,const PointStoreEvent &){}));
+    auto *input=factory->endpoints.value(binding.channelId.value);QVERIFY(input);
+    EndpointDataEvent event;event.channelId=binding.channelId;event.generation=input->generation();event.address=binding.address;
+    event.value=true;event.quality.validity=Validity::Good;event.receiveTimestamp.absoluteUtc=QDateTime::currentDateTimeUtc();
+    for(int i=0;i<PointRuntimeStore::MaximumPendingSubscriptionEvents;++i)input->dataReceived(event);
+    QCoreApplication::sendPostedEvents(service.runtime().channelManager(),QEvent::MetaCall);
+    inputOverflowDiagnosticCount=0;const auto oldHandler=qInstallMessageHandler(captureInputOverflowDiagnostic);
+    const auto restoreHandler=qScopeGuard([&]{qInstallMessageHandler(oldHandler);});
+    event.quality.protocolRawCode=QByteArray(1024*1024,'x');
+    for(int i=0;i<130;++i)input->dataReceived(event);
+    QCoreApplication::sendPostedEvents(service.runtime().channelManager(),QEvent::MetaCall);
+    QCOMPARE(service.runtime().inputDeliveryStatistics().overflows,quint64(1));
+    QCOMPARE(inputOverflowDiagnosticCount.load(),1);
+    service.runtime().runtimeError({AppErrorCode::QueueFull,QStringLiteral("duplicate diagnostic"),{}, {}});
+    QCOMPARE(inputOverflowDiagnosticCount.load(),1);
+    QTRY_COMPARE(service.runtime().state(),ProjectRuntimeState::Stopped);
+}
 
 void RuntimeTests::managedTlsQuiesceAllowsReplacementWithoutOldValues_data()
 {
@@ -1976,6 +2018,86 @@ void RuntimeTests::compactPointSnapshotEndToEnd()
     QCOMPARE(read->sourceGenerations.value(QStringLiteral("binding-%1").arg(count)),quint64(3));
 }
 
+void RuntimeTests::subsetPointSnapshotEndToEnd_data()
+{
+    QTest::addColumn<bool>("compact");
+    QTest::newRow("v1") << false;
+    QTest::newRow("v2") << true;
+}
+
+void RuntimeTests::subsetPointSnapshotEndToEnd()
+{
+    QFETCH(bool, compact);
+    namespace R = powercommscada::integration::forward_;
+    const auto first = streamBinding(1), missing = streamBinding(2);
+    QHash<QString, PointBinding> bindings{{first.pointId.value, first}, {missing.pointId.value, missing}};
+    QHash<QString, R::TrustedSnapshotBinding> trusted;
+    for (const auto &b : bindings)
+        trusted.insert(b.pointId.value, {b.id.value, b.channelId.value, "iec104", "singlePoint", 1});
+    Scada::PointSnapshotIdentity identity{"project-a", "node-1", "instance-1", "revision-4", "stream-1", "snapshot-1"};
+    Scada::PointStreamJournal journal;
+    QString error;
+    QVERIFY(journal.begin(identity, bindings, 0, &error));
+    QVERIFY(journal.observe(streamEvent(first, 1, 3, true), &error));
+    Scada::EncodedPointSnapshot snapshot;
+    QVERIFY(!journal.freezeSnapshot(4096, &snapshot, &error, compact));
+    QVERIFY2(journal.freezeSnapshot(4096, &snapshot, &error, compact, nullptr, true), qPrintable(error));
+    QCOMPARE(QJsonDocument::fromJson(snapshot.begin).object()["pointCount"].toInt(), 1);
+    R::ForwardHello hello;
+    hello.nodeId = "node-1"; hello.instanceId = "instance-1"; hello.machineIdentityId = "machine-1";
+    hello.mode = R::ForwardMode::Managed; hello.appliedConfigRevision = "revision-4";
+    hello.capabilities = {"pointUpdateBatch", "pointSnapshotCursor", "capabilityNegotiationV1", "pointSnapshotSubsetV1", "pointSnapshotCompactV2"};
+    hello.maxBatchBytes = 4096; hello.supportedValueKinds = {"singlePoint"}; hello.sourceProtocols = {"iec104"};
+    R::RegisteredForwardNode registration{"node-1", "machine-1", true, true, {"project-a"}};
+    auto open = [&](R::ForwardSessionGuard &session, quint64 epoch, QSet<QString> caps) {
+        if (compact) caps.insert("pointSnapshotCompactV2");
+        return session.open(hello, u"machine-1", registration, {"pointUpdateBatch"}, {"singlePoint"}, {"iec104"},
+                            {{"project-a", "revision-4"}}, epoch, caps);
+    };
+    R::ForwardSessionGuard legacy;
+    QVERIFY(open(legacy, 7, {}));
+    R::PointStreamReceiver oldPeer(trusted);
+    QCOMPARE(oldPeer.receive(snapshot.begin, legacy), R::PointStreamReceiver::Outcome::Rejected);
+    hello.capabilities.insert("alarmRecoveryAnchorV1");
+    R::ForwardSessionGuard recoverySession;
+    QVERIFY(open(recoverySession, 7, {"pointSnapshotSubsetV1", "alarmRecoveryAnchorV1"}));
+    R::PointStreamReceiver recoveryPeer(trusted);
+    QCOMPARE(recoveryPeer.receive(snapshot.begin, recoverySession), R::PointStreamReceiver::Outcome::Rejected);
+    R::ForwardSessionGuard session;
+    QVERIFY(open(session, 7, {"pointSnapshotSubsetV1"}));
+    auto partition = std::make_shared<powercommscada::realtime::PointPartitionStore>();
+    R::PointStreamReceiver receiver(trusted, partition);
+    auto install = [&](R::PointStreamReceiver &target, const R::ForwardSessionGuard &guard, const Scada::EncodedPointSnapshot &image) {
+        QCOMPARE(target.receive(image.begin, guard, &error), R::PointStreamReceiver::Outcome::AwaitingSnapshot);
+        for (const auto &chunk : image.chunks)
+            QCOMPARE(target.receive(chunk, guard, &error), R::PointStreamReceiver::Outcome::AwaitingSnapshot);
+        QCOMPARE(target.receive(image.cursor, guard, &error), R::PointStreamReceiver::Outcome::AwaitingSnapshot);
+        QCOMPARE(target.receive(image.end, guard, &error), R::PointStreamReceiver::Outcome::SnapshotInstalled);
+    };
+    install(receiver, session, snapshot);
+    QVERIFY(receiver.readView().point(first.pointId.value));
+    QVERIFY(!receiver.readView().point(missing.pointId.value));
+    QVERIFY(journal.observe(streamEvent(first, 2, 3, false), &error));
+    QByteArray update;
+    QVERIFY(journal.previewBatch(4096, &update, &error));
+    QCOMPARE(receiver.receive(update, session, &error), R::PointStreamReceiver::Outcome::BatchApplied);
+    QCOMPARE(std::get<bool>(receiver.readView().point(first.pointId.value)->value), false);
+    QVERIFY(!journal.observe(streamEvent(missing, 3, 4, true), &error));
+    QCOMPARE(error, QStringLiteral("SNAPSHOT_POINT_SET_EXPANDED"));
+    receiver.disconnect();
+    identity.streamId = "stream-2"; identity.snapshotId = "snapshot-2";
+    QVERIFY(journal.begin(identity, bindings, 3, &error));
+    QVERIFY(journal.seed({{first.pointId.value, streamEvent(first, 2, 3, false)},
+                          {missing.pointId.value, streamEvent(missing, 3, 4, true)}}, &error));
+    QVERIFY(journal.freezeSnapshot(4096, &snapshot, &error, compact, nullptr, true));
+    R::ForwardSessionGuard recovered;
+    QVERIFY(open(recovered, 8, {"pointSnapshotSubsetV1"}));
+    R::PointStreamReceiver next(trusted, partition);
+    install(next, recovered, snapshot);
+    QCOMPARE(next.readView().pointCount(), 2);
+    QCOMPARE(std::get<bool>(next.readView().point(missing.pointId.value)->value), true);
+}
+
 void RuntimeTests::maximumPointSnapshotFitsAdvertisedBudget()
 {
     const QString longestId(64, QLatin1Char('a'));
@@ -2131,6 +2253,79 @@ void RuntimeTests::managedPointStreamRecoversAfterSmallPeerBudget()
     QVERIFY(second.isReady());
     QCOMPARE(recoveredFailure.size(), 0);
     second.disconnectFromScada();
+    QVERIFY(service.runtime().stop());
+}
+
+void RuntimeTests::managedPointStreamDoesNotWaitForMissingFirstValues()
+{
+    if (!QSslSocket::supportsSsl() || QStandardPaths::findExecutable("openssl").isEmpty())
+        QSKIP("TLS backend or OpenSSL CLI unavailable");
+    QTemporaryDir directory;
+    QVERIFY(makeTestCertificate(directory.path(), "localhost"));
+    QVERIFY(makeTestCertificate(directory.path(), "client"));
+    auto model = project();
+    for (int i = 1; i <= 2; ++i) {
+        auto binding = streamBinding(i); binding.channelId = {"input"};
+        PointDefinition point; point.id = binding.pointId; point.name = point.id.value;
+        point.kind = PointKind::Status; point.valueType = ValueType::Boolean;
+        model.points.append(point); model.bindings.append(binding);
+    }
+    const auto encoded = ProjectModelJsonCodec::encode(model); QVERIFY(encoded);
+    Scada::PrepareConfig prepared;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(preparePayload(encoded.value()), &prepared));
+    const auto path = directory.filePath("applied.json");
+    QVERIFY(Scada::ManagedConfigSnapshotStore(path).save(prepared));
+    Scada::ManagedConfigService service(5000, path);
+    QSignalSpy restored(&service, &Scada::ManagedConfigService::restored);
+    QVERIFY(service.restore(u"node-1", std::make_shared<SimulatedFactory>()));
+    QTRY_COMPARE_WITH_TIMEOUT(restored.size(), 1, 5000);
+    auto first = streamEvent(model.bindings[0], 1, 5, true);
+    QVERIFY(service.runtime().pointStore()->update(first.current, first.propagation));
+    QTRY_COMPARE(service.pointSource()->latest().size(), 1);
+    QSslServer server;
+    server.setSslConfiguration(testTlsConfiguration(directory.path(), "localhost", "client"));
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QPointer<QSslSocket> socket;
+    connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&] {
+        socket = qobject_cast<QSslSocket *>(server.nextPendingConnection());
+    });
+    auto hello = handshakeHello(); hello.appliedConfigRevision = "revision-4";
+    hello.capabilities.unite({"capabilityNegotiationV1", "pointSnapshotSubsetV1"});
+    auto welcome = QJsonDocument::fromJson(encodedWelcome()).object();
+    welcome["projects"] = QJsonArray{QJsonObject{{"projectId", "project-a"}, {"expectedConfigRevision", "revision-4"}}};
+    welcome["negotiatedCapabilities"] = QJsonArray{"capabilityNegotiationV1", "pointSnapshotSubsetV1"};
+    Scada::ManagedScadaTlsClient client;
+    QSignalSpy failures(&client, &Scada::ManagedScadaTlsClient::pointStreamFailed);
+    QVERIFY(client.connectToScada("127.0.0.1", server.serverPort(), "localhost",
+        testTlsConfiguration(directory.path(), "client", "localhost"), hello, &service));
+    QTRY_VERIFY(socket);
+    QByteArray buffer; QVERIFY(!takeTlsFrame(socket, &buffer).isEmpty());
+    socket->write(tlsFrame(QJsonDocument(welcome).toJson(QJsonDocument::Compact)));
+    const auto begin = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(begin["messageType"].toString(), QStringLiteral("BeginPointSnapshot"));
+    QCOMPARE(begin["pointCount"].toInt(), 1);
+    QCOMPARE(QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object()["points"].toArray().size(), 1);
+    QCOMPARE(QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object()["messageType"].toString(), QStringLiteral("PointSnapshotCursor"));
+    QCOMPARE(QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object()["messageType"].toString(), QStringLiteral("EndPointSnapshot"));
+    QJsonObject ack{{"protocolVersion", "1"}, {"schemaVersion", 1}, {"messageType", "DataAck"},
+        {"projectId", "project-a"}, {"nodeId", "node-1"}, {"instanceId", hello.instanceId},
+        {"configRevision", "revision-4"}, {"streamId", begin["streamId"]}, {"streamKind", "point"},
+        {"sessionEpoch", "7"}, {"nextSequence", "1"}, {"level", "received"},
+        {"checkpointId", QJsonValue::Null}, {"committedConsumers", QJsonArray{}}};
+    socket->write(tlsFrame(QJsonDocument(ack).toJson(QJsonDocument::Compact)));
+    first.current.value = false;
+    QVERIFY(service.runtime().pointStore()->update(first.current, first.propagation));
+    const auto update = QJsonDocument::fromJson(takeTlsFrame(socket, &buffer)).object();
+    QCOMPARE(update["messageType"].toString(), QStringLiteral("PointUpdateBatch"));
+    QCOMPARE(update["updates"].toArray().first().toObject()["value"].toObject()["value"].toBool(), false);
+    const auto second = streamEvent(model.bindings[1], 2, 5, true);
+    QTest::ignoreMessage(QtWarningMsg, "Managed point stream failed: SNAPSHOT_POINT_SET_EXPANDED negotiatedMaxBatchBytes= 4096");
+    QVERIFY(service.runtime().pointStore()->update(second.current, second.propagation));
+    QTRY_COMPARE(failures.size(), 1);
+    QCOMPARE(failures[0][0].toString(), QStringLiteral("SNAPSHOT_POINT_SET_EXPANDED"));
+    QVERIFY(service.pointSource()->canStream());
+    QCOMPARE(service.pointSource()->latest().size(), 2);
+    client.disconnectFromScada();
     QVERIFY(service.runtime().stop());
 }
 
@@ -3481,6 +3676,34 @@ void RuntimeTests::replacementFailureRestoresCommittedSnapshot()
     QVERIFY(service.activate(activatePayload(bytes), welcome));
     service.revokeSession(); // loss of reply must not interrupt the accepted local transaction
     QTRY_COMPARE_WITH_TIMEOUT(service.actualRevision(), QStringLiteral("revision-5"), 3000);
+}
+
+void RuntimeTests::largeSinglePrepareCrossesFormerFrameLimit()
+{
+    using namespace powercommscada::integration::forward_;
+    QByteArray model(50 * 1024 * 1024, ' ');
+    model[0] = '{'; model[1] = '}';
+    ForwardConfigContext context{QStringLiteral("project-a"), QStringLiteral("node-1"),
+        QStringLiteral("instance-1"), 7, QStringLiteral("publication-1"),
+        QStringLiteral("revision-4"), QCryptographicHash::hash(model, QCryptographicHash::Sha256).toHex()};
+    const PrepareForwardConfig request{context, {}, QStringLiteral("user-1"), {}, model};
+    QByteArray payload;
+    QVERIFY(ForwardConfigCodec::encodePrepare(request, &payload));
+    QVERIFY(payload.size() > 64 * 1024 * 1024);
+    Scada::PrepareConfig decoded;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(payload, &decoded));
+    QCOMPARE(decoded.projectModelJson, model);
+    Scada::ManagedConfigService service;
+    QByteArray result;QString diagnostic;
+    QVERIFY(!service.prepare(payload, configWelcome(), &result, {}, {}, &diagnostic));
+    QCOMPARE(diagnostic, QStringLiteral("LARGE_SINGLE_MODEL_NOT_NEGOTIATED"));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const Scada::ManagedConfigSnapshotStore store(directory.filePath("large-snapshot.json"));
+    QVERIFY(store.save(decoded));
+    Scada::ManagedConfigSnapshot snapshot;
+    QVERIFY(store.load(&snapshot));
+    QCOMPARE(snapshot.projectModelJson, model);
 }
 
 void RuntimeTests::configMatchesScadaWireExamples()

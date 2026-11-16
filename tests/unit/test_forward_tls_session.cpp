@@ -455,6 +455,8 @@ private slots:
     void monoAnchorWaitsForExactDurablePrefix();
     void rawDurableAckPreservesPublicationReplyChannel_data();
     void rawDurableAckPreservesPublicationReplyChannel();
+    void largeSingleModelTlsRequiresNegotiation_data();
+    void largeSingleModelTlsRequiresNegotiation();
     void publicationQuiesceBeforeMissingSnapshot_data();
     void publicationQuiesceBeforeMissingSnapshot();
     void validatedObservationGroupsKeepExactBudgets();
@@ -463,6 +465,47 @@ private slots:
 private:
     QTemporaryDir m_directory;
 };
+
+void TestForwardTlsSession::largeSingleModelTlsRequiresNegotiation_data()
+{
+    QTest::addColumn<bool>("supported");
+    QTest::newRow("old-node") << false;
+    QTest::newRow("upgraded-node") << true;
+}
+
+void TestForwardTlsSession::largeSingleModelTlsRequiresNegotiation()
+{
+    QFETCH(bool, supported);
+    const auto certificate = cert(m_directory.path(), "client");
+    const auto fingerprint = QCryptographicHash::hash(certificate.toDer(), QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0, configuration(m_directory.path(), "localhost", {certificate})));
+    QPointer<ForwardTlsSession> session;
+    QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](auto *connection) {
+        session = new ForwardTlsSession(connection, [fingerprint](QByteArrayView actual) -> std::optional<TrustedForwardPeer> {
+            if (actual != fingerprint) return std::nullopt;
+            auto peer = trustedPeer();peer.trustedConfigRevisions["project-a"] = "revision-3";
+            peer.supportedOptionalCapabilities.insert("largeSingleModelV1");return peer;
+        }, 7, &server);
+    });
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto greeting=QJsonDocument::fromJson(hello()).object();auto caps=greeting["capabilities"].toArray();
+    caps.append("capabilityNegotiationV1");caps.append("configReplace");if(supported)caps.append("largeSingleModelV1");greeting["capabilities"]=caps;
+    const auto wire=frame(QJsonDocument(greeting).toJson(QJsonDocument::Compact));QCOMPARE(client.write(wire),wire.size());
+    QTRY_VERIFY(session && session->welcome());QByteArray buffer;QVERIFY(!takeFrame(&client,&buffer).isEmpty());
+    QCOMPARE(session->welcome()->negotiatedCapabilities.contains("largeSingleModelV1"),supported);
+    QByteArray model(50 * 1024 * 1024, ' ');model[0]='{';model[1]='}';
+    PrepareForwardConfig prepare;prepare.context={"project-a","node-1","instance-1",7,"publication-large","revision-4",QCryptographicHash::hash(model,QCryptographicHash::Sha256).toHex()};
+    prepare.expectedActualRevision="revision-3";prepare.initiatedBy="user-1";prepare.projectModelJson=model;
+    QCOMPARE(session->sendPrepare(prepare),supported);
+    if(supported){
+        const auto received=takeFrame(&client,&buffer);QVERIFY(received.size()>64*1024*1024);
+        const auto object=QJsonDocument::fromJson(received).object();QCOMPARE(object["messageType"],QJsonValue("PrepareConfig"));
+        QCOMPARE(QByteArray::fromBase64(object["projectModelBase64"].toString().toLatin1()),model);
+    }
+}
 
 void TestForwardTlsSession::publicationQuiesceBeforeMissingSnapshot_data()
 {

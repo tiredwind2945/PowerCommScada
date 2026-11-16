@@ -10,6 +10,7 @@
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EngineeringSourceOrder.h"
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/ChannelPackageCodec.h"
 #include "powercommscada/project/LogicalPointPackageCodec.h"
@@ -378,6 +379,61 @@ private slots:
         QJsonObject checked;input["generated"]=plan.projection.generated;
         QVERIFY(decodeEngineeringSetup(encoded(input),&checked));
     }
+    void forwardInputBudgets() {
+        QCOMPARE(engineeringQuickRowLimit(u"forward"),qsizetype(200000));
+        QCOMPARE(engineeringQuickRowLimit(u"central"),qsizetype(100000));
+        QCOMPARE(engineeringQuickRowLimit(u"auxiliary"),qsizetype(40000));
+        QCOMPARE(MaximumEngineeringFileRows,qsizetype(10000));
+        auto input=test::centralEngineeringInput(u"project-1",0);input["scheme"]="forward";
+        auto sources=input["sources"].toArray();while(sources.size()>20)sources.removeLast();
+        const QByteArray bytes(2*1024*1024,'x');const auto digest=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+        const auto content=QString::fromLatin1(bytes.toBase64());
+        for(int i=0;i<sources.size();++i){auto source=sources[i].toObject();auto file=source["files"].toArray()[0].toObject();file["contentBase64"]=content;file["sha256"]=digest;source["files"]=QJsonArray{file};sources[i]=source;}
+        input["sources"]=sources;QJsonObject decoded;QString error;
+        QVERIFY2(decodeEngineeringSetup(encoded(input),&decoded,&error),qPrintable(error));
+        auto extra=sources[0].toObject();extra["channelId"]="extra-source";auto extraFile=upload("x");extraFile["fileId"]="extra-file";extra["files"]=QJsonArray{extraFile};sources.append(extra);input["sources"]=sources;
+        QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded,&error));QVERIFY(error.contains(QStringLiteral("40 MiB")));
+        sources.removeLast();input["sources"]=sources;input["scheme"]="central";QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded,&error));
+    }
+    void forwardQuickGenerationAllows200kRows() {
+        if(!qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_200K"))QSKIP("Run in the dedicated 200k capacity test");
+        auto s=snapshot();auto input=test::centralEngineeringInput(s.project.projectId,0);input["scheme"]="forward";
+        auto sources=input["sources"].toArray();while(sources.size()>20)sources.removeLast();
+        QByteArray csv="sourcePointId,name,type,ioa,typeId\n";
+        for(int row=0;row<10000;++row){const auto n=QByteArray::number(row);csv+="p"+n+",Signal "+n+",single_point,"+n+",1\n";}
+        for(int i=0;i<sources.size();++i){auto source=sources[i].toObject();source["equipmentCode"]="";source["equipmentName"]="";auto files=source["files"].toArray();auto file=files[0].toObject();file["contentBase64"]=QString::fromLatin1(csv.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());file["autoRecognize"]=true;file["ioaStart"]=1;file["mapping"]=QJsonObject{{"ioa",-1}};files[0]=file;source["files"]=files;sources[i]=source;}
+        input["sources"]=sources;s.setup.setupJson=encoded(input);
+        QElapsedTimer timer;timer.start();auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);const auto automaticMs=timer.elapsed();
+        qInfo() << "automatic planning ms:" << automaticMs;QVERIFY(automaticMs<240000);
+        QVERIFY2(automatic.ready,qPrintable(QString::fromUtf8(QJsonDocument(automatic.report["issues"].toArray()).toJson(QJsonDocument::Compact))));
+        QCOMPARE(automatic.report["pointCount"].toInt(),200000);QVERIFY(automatic.report["candidates"].toArray().isEmpty());
+        const auto evidence=automatic.report["files"].toArray();QCOMPARE(evidence.size(),20);QSet<QString> evidenceKeys;
+        for(const auto &v:evidence){const auto file=v.toObject();evidenceKeys.insert(file["channelId"].toString()+"/"+file["fileId"].toString());const auto samples=file["sampleRows"].toArray();QVERIFY(!samples.isEmpty());int expected=1;for(const auto &row:samples){const auto sample=row.toObject();QCOMPARE(sample["plannedIoa"].toInt(-1),expected);QCOMPARE(sample["resultIoa"].toInt(-1),expected);++expected;}}
+        for(int i=0;i<20;++i)QVERIFY(evidenceKeys.contains(QString("channel-%1/file-%1").arg(i)));
+        const auto automaticSha=automatic.sha256;automatic={};
+        timer.restart();auto plan=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);
+        qInfo() << "initial planning ms:" << timer.elapsed();QCOMPARE(plan.sha256,automaticSha);
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report["issues"].toArray()).toJson(QJsonDocument::Compact))));
+        QCOMPARE(plan.projection.points.size(),200000);QCOMPARE(plan.report["pointCount"].toInt(),200000);
+        input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);QJsonObject checked;QString error;
+        QVERIFY2(decodeEngineeringSetup(s.setup.setupJson,&checked,&error),qPrintable(error));
+        s.points=plan.projection.points;s.channels=plan.projection.channels;s.screens=plan.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
+        plan={};checked={};qInfo() << "200000-point encoded setup bytes:" << s.setup.setupJson.size();
+        timer.restart();auto repeat=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);qInfo() << "repeat planning ms:" << timer.elapsed();
+        QVERIFY2(repeat.ready,qPrintable(QString::fromUtf8(QJsonDocument(repeat.report["issues"].toArray()).toJson(QJsonDocument::Compact))));
+        QCOMPARE(repeat.projection.points.size(),200000);
+    }
+    void forwardQuickGenerationRejects200001Rows() {
+        if(!qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_200K"))QSKIP("Run in the dedicated 200k capacity test");
+        auto s=snapshot();auto input=test::centralEngineeringInput(s.project.projectId,0);input["scheme"]="forward";
+        auto sources=input["sources"].toArray();while(sources.size()>21)sources.removeLast();
+        QByteArray csv="sourcePointId,name,type,ioa,typeId\n";for(int row=0;row<10000;++row){const auto n=QByteArray::number(row);csv+="p"+n+",Signal "+n+",single_point,"+n+",1\n";}
+        for(int i=0;i<sources.size();++i){auto source=sources[i].toObject();source["equipmentCode"]="";source["equipmentName"]="";auto file=source["files"].toArray()[0].toObject();const auto contents=i==20?QByteArray("sourcePointId,name,type,ioa,typeId\np-extra,Extra,single_point,1,1\n"):csv;file["contentBase64"]=QString::fromLatin1(contents.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(contents,QCryptographicHash::Sha256).toHex());file["autoRecognize"]=true;source["files"]=QJsonArray{file};sources[i]=source;}
+        input["sources"]=sources;s.setup.setupJson=encoded(input);QElapsedTimer timer;timer.start();
+        const auto overflow=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);qInfo() << "overflow planning ms:" << timer.elapsed();
+        QVERIFY2(has(overflow,"ROW_LIMIT"),qPrintable(QString::fromUtf8(QJsonDocument(overflow.report["issues"].toArray()).toJson(QJsonDocument::Compact))));QVERIFY(!overflow.ready);
+    }
     void centralQuickGenerationRejects100001Rows() {
         auto s=snapshot();
         auto input=test::centralEngineeringInput(s.project.projectId,1250);
@@ -562,6 +618,31 @@ private slots:
         QSet<QString> firstIds,repeatedIds;for(const auto &p:plan.projection.points)firstIds.insert(p.pointId);for(const auto &p:repeated.projection.points)repeatedIds.insert(p.pointId);QCOMPARE(firstIds,repeatedIds);
         f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw+QByteArray(" "),QCryptographicHash::Sha256).toHex());f["contentBase64"]=QString::fromLatin1((raw+QByteArray(" ")).toBase64());replaceFiles(s,{f});
         const auto changed=planEngineeringSetup(s,{"node-1"});QVERIFY(!changed.ready);QVERIFY(has(changed,"AUTO_IDENTITY_SOURCE_CHANGED"));
+    }
+    void automaticDeviceChannelTemplateUsesFormulaInputsAndKeepsDuplicateNames() {
+        auto makePlan=[](const QString &path) {
+            QFile in(path);if(!in.open(QIODevice::ReadOnly))return EngineeringPlan{};
+            auto f=upload(in.readAll());f["name"]="device.xlsx";f["format"]="xlsx";f["autoRecognize"]=true;
+            auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";s.setup.setupJson=encoded(input);replaceFiles(s,{f});
+            return planEngineeringSetup(s,{"node-1"});
+        };
+        const auto good=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-format.xlsx"));
+        QVERIFY2(good.ready,qPrintable(QString::fromUtf8(encoded(good.report))));
+        QCOMPARE(good.projection.points.size(),6);QSet<QString> ids;int single=0,analog=0;
+        for(const auto &p:good.projection.points){ids.insert(p.pointId);QCOMPARE(p.iec104Inputs.size(),1);if(p.iec104Inputs[0].typeId==1){++single;QCOMPARE(p.name,QStringLiteral("设备甲状态"));}else {++analog;QCOMPARE(p.name,QStringLiteral("设备甲电压"));}}
+        QCOMPARE(ids.size(),6);QCOMPARE(single,3);QCOMPARE(analog,3);
+        const auto bad=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-unsupported-formula.xlsx"));
+        QVERIFY(!bad.ready);QVERIFY(has(bad,"AUTO_HEADER_REQUIRED"));
+        const auto badRange=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-invalid-shared-range.xlsx"));
+        QVERIFY(!badRange.ready);QVERIFY(has(badRange,"AUTO_HEADER_REQUIRED"));
+        const auto extra=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-unexpected-extra.xlsx"));
+        QVERIFY(!extra.ready);QVERIFY(has(extra,"AUTO_HEADER_REQUIRED"));
+        const auto nested=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-nested-formula.xlsx"));
+        QVERIFY(!nested.ready);QVERIFY(has(nested,"AUTO_HEADER_REQUIRED"));
+        const auto attribute=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-formula-attribute.xlsx"));
+        QVERIFY(!attribute.ready);QVERIFY(has(attribute,"AUTO_HEADER_REQUIRED"));
+        const auto numeric=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-numeric-reference.xlsx"));
+        QVERIFY(!numeric.ready);QVERIFY(has(numeric,"AUTO_HEADER_REQUIRED"));
     }
     void auxiliaryAutomaticWorkbookUsesBothSheetsAndPreservesRowIdentity() {
         QFile in(QFINDTESTDATA("../fixtures/pointtables/automatic-two-sheets.xlsx"));QVERIFY(in.open(QIODevice::ReadOnly));
@@ -776,6 +857,8 @@ private slots:
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
         QMap<QString,quint32> values;for(const auto &p:plan.projection.points)values[p.name]=p.iec104Inputs.first().ioa;
         QCOMPARE(values.value(QStringLiteral("一")),quint32(1));QCOMPARE(values.value(QStringLiteral("备用")),quint32(20));QCOMPARE(values.value(QStringLiteral("三")),quint32(3));
+        const auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);
+        QVERIFY(automatic.ready);QCOMPARE(plan.report["files"],automatic.report["files"]);QCOMPARE(plan.report["issues"],automatic.report["issues"]);QCOMPARE(plan.report["warnings"],automatic.report["warnings"]);QCOMPARE(plan.report["identityReviews"],automatic.report["identityReviews"]);QCOMPARE(plan.projection.generated,automatic.projection.generated);
         const auto evidence=plan.report["files"].toArray()[0].toObject();QCOMPARE(evidence["excludedRows"].toInt(),1);
         const auto samples=evidence["sampleRows"].toArray();QCOMPARE(samples[0].toObject()["plannedIoa"].toInt(),1);QCOMPARE(samples[0].toObject()["ioaSource"].toString(),QString("sequence"));
         QCOMPARE(samples[1].toObject()["plannedIoa"].toInt(),20);QCOMPARE(samples[1].toObject()["ioaSource"].toString(),QString("explicit"));QCOMPARE(samples[1].toObject()["resultIoa"].toInt(),20);

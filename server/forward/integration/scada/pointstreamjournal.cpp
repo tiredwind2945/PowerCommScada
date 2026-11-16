@@ -67,6 +67,7 @@ bool PointStreamJournal::begin(
     m_lastStreamId = m_identity.streamId;
     m_bindings = std::move(bindings);
     m_latest.clear();
+    m_snapshotPoints.clear();
     m_generations.clear();
     m_pending.clear();
     m_pendingCharges.clear(); m_pendingBytes = 0;
@@ -155,6 +156,10 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
         if (error) error->clear();
         return true;
     }
+    // A subset snapshot owns a fixed directory. Keep a newly observed point in
+    // ManagedPointSource and recapture on a fresh session before sending it.
+    if (m_state == State::SnapshotReady && !m_snapshotPoints.contains(pointId))
+        return resync(QStringLiteral("SNAPSHOT_POINT_SET_EXPANDED"), error);
     const auto currentGeneration = m_generations.constFind(binding->id.value);
     if (currentGeneration != m_generations.cend()
         && event.propagation.originGeneration < *currentGeneration)
@@ -196,20 +201,31 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
 bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
                                         EncodedPointSnapshot *snapshot,
                                         QString *error, bool compactCursor,
-                                        QHash<QString, quint64> *frozenGenerations)
+                                        QHash<QString, quint64> *frozenGenerations,
+                                        bool allowSubset)
 {
     if (m_state != State::Collecting || !snapshot)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
-    if (m_latest.size() != m_bindings.size())
+    if (!allowSubset && m_latest.size() != m_bindings.size())
         return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
     QVector<PowerComm::App::PointStoreEvent> observations;
     observations.reserve(m_latest.size());
     for (auto it = m_latest.cbegin(); it != m_latest.cend(); ++it)
         observations.push_back(it.value());
-    if (!PointSnapshotEncoder::encode(m_identity, m_bindings, observations,
+    auto snapshotBindings = m_bindings;
+    if (allowSubset) {
+        for (auto it = snapshotBindings.begin(); it != snapshotBindings.end();) {
+            if (!m_latest.contains(it.key())) it = snapshotBindings.erase(it);
+            else ++it;
+        }
+    }
+    if (!PointSnapshotEncoder::encode(m_identity, snapshotBindings, observations,
                                       m_nextStreamSequence, maxBatchBytes,
                                       snapshot, error, compactCursor))
         return false;
+    m_snapshotPoints.clear();
+    for (auto it = snapshotBindings.cbegin(); it != snapshotBindings.cend(); ++it)
+        m_snapshotPoints.insert(it.key());
     if (frozenGenerations) *frozenGenerations = m_generations;
     m_state = State::SnapshotReady;
     if (error) error->clear();

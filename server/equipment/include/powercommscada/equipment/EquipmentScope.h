@@ -1,5 +1,6 @@
 #pragma once
 #include "powercommscada/equipment/EquipmentDirectory.h"
+#include "powercommscada/identity/ScopeGraph.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include <QDateTime>
 #include <QJsonObject>
@@ -9,7 +10,8 @@
 
 namespace powercommscada::equipment {
 inline constexpr qsizetype MaximumPointAssignments = 10000;
-inline constexpr qsizetype MaximumSecurityGraphBytes = 8 * 1024 * 1024;
+inline constexpr qsizetype MaximumPublishedScopePoints = 200000;
+inline constexpr qsizetype MaximumSecurityGraphBytes = identity::MaximumScopeGraphBytes;
 inline constexpr int ScopePlanLifetimeSeconds = 300;
 struct PointAssignment { QString pointId; QString ownerType; QString ownerId; quint64 rowVersion = 0; };
 struct PointAssignmentChange { QString pointId; QString ownerType; QString ownerId; quint64 expectedRowVersion = 0; };

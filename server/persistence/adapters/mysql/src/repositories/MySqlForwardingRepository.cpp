@@ -203,7 +203,7 @@ DbResult<project::ForwardingSaveResult> MySqlForwardingRepository::saveDraft(
     auto canonical = candidate;
     canonical.configurationJson = project::encodeForwardingConfiguration(configuration);
     canonical.sha256 = digest(canonical.configurationJson);
-    QDeadlineTimer budget(20000);
+    QDeadlineTimer budget(project::forwardingBudgetMillis(configuration));
     const auto requestSha = requestDigest(canonical, expectedConfigurationRowVersion, expectedRevisionRowVersion, operationId, actorUserId);
     if (!m_impl->database.transaction())
         return Result::failure(sqlError(QStringLiteral("无法开始转发配置事务"), m_impl->database.lastError(), QStringLiteral("MYSQL_FORWARDING_BEGIN_FAILED")));

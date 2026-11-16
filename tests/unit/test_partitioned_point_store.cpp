@@ -53,15 +53,16 @@ private slots:
     }
     void extendedSnapshotPassesWriterWithVersionedPlan()
     {
-        const int count=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS")==100000?100000:10000;
+        const int requested=qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_EXTENDED_POINTS");
+        const int count=requested==200000?200000:requested==100000?100000:10000;
         QVector<RuntimePartitionInput> inputs;
         for(int i=0;i<count;++i)inputs.append({QString("p-%1").arg(i,6,10,QChar('0')),QString("b-%1").arg(i),"c-0"});
-        const auto definition=buildRuntimePartitionPlan("project","revision","node",1,std::move(inputs),nullptr,nullptr,100000);
+        const auto definition=buildRuntimePartitionPlan("project","revision","node",1,std::move(inputs),nullptr,nullptr,200000);
         QVERIFY(definition);QCOMPARE(definition->partitions.size(),1);
         auto store=std::make_shared<PartitionedPointStore>(*definition);QVERIFY(store->valid());QVERIFY(store->openSession("instance",1));
         const auto cursor=*store->cursor(definition->partitions.first().partitionId);
         auto snap=snapshot(definition->partitions.first());PartitionWriterBudget budget;
-        if(count==100000){budget.partitionBytes=128*1024*1024;budget.nodeBytes=256*1024*1024;}
+        if(count>=100000){budget.partitionBytes=128*1024*1024;budget.nodeBytes=256*1024*1024;}
         PartitionWriterPool pool(store,budget);QVERIFY(pool.valid());
         QVERIFY(pool.submitSnapshot(cursor,snap));QTRY_COMPARE_WITH_TIMEOUT(pool.status().completed,1,10000);
         const auto results=pool.takeResults();QCOMPARE(results.size(),1);QVERIFY2(results.first().applied,qPrintable(results.first().error));

@@ -1,3 +1,4 @@
+import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import React, {useState} from 'react';
 
 const fieldLabels={station:'站点',project:'工程',deviceIdentity:'设备编号',deviceConcept:'设备类型',attribute:'信号属性',phase:'相别',side:'侧别',purpose:'用途',signalRole:'信号角色',valueType:'值类型',unit:'单位',polarity:'极性',stateMapping:'状态映射',referenceDirection:'参考方向',numericMapping:'数值映射'};
@@ -24,6 +25,6 @@ export function SemanticReview({candidates=[],stale=false}) {
   {hasSemantic?<p>本次语义检查：{matched} / {candidates.length} 个点有字段结果。未命中不代表点位有误。</p>:<p>本次检查未返回语义匹配结果；请重新检查以获取结果。</p>}
   <label>查看范围 <select aria-label="筛选点名语义与单位" value={filter} onChange={event=>{setFilter(event.target.value);setPage(0);}}><option value="all">全部点位</option><option value="semantic">有语义字段结果</option><option value="unit">遥测单位未填写</option></select></label>
   <div className="ps-map-table"><table><thead><tr><th>点名</th><th>点名语义及依据</th><th>单位</th><th>单位候选（待核对）</th></tr></thead><tbody>{rows.slice(current*pageSize,(current+1)*pageSize).map((point,index)=><tr key={`${point.pointId||point.name}-${index}`}><td>{point.name}</td><td>{Array.isArray(point.semanticMatch?.fields)?point.semanticMatch.fields.length?point.semanticMatch.fields.map((field,i)=><FieldEvidence key={`${field.field}-${i}`} field={field}/>):'未匹配到语义字段':'未返回检查结果'}</td><td>{point.unit||'—'}<small> {Object.hasOwn(unitSources,point.unitRecognition)?unitSources[point.unitRecognition]:'来源未记录'}</small></td><td>{point.unitCandidates?.join(' / ')||'—'}</td></tr>)}</tbody></table>{!rows.length&&<p>当前范围没有点位。</p>}</div>
-  <div className="ps-semantic-pagination"><span>{rows.length} 条 · {current+1} / {pageCount} 页</span><button type="button" disabled={!current} onClick={()=>setPage(current-1)}>上一页</button><button type="button" disabled={current+1>=pageCount} onClick={()=>setPage(current+1)}>下一页</button></div>
+  <TablePagination label="语义核对分页" itemLabel="条" pageNumber={current+1} pageSize={pageSize} totalCount={rows.length} totalPages={pageCount} onPage={value=>setPage((value==='last'?pageCount:value)-1)}/>
  </details>;
 }

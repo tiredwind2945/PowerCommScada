@@ -62,7 +62,10 @@ RuntimeModelSource source(int count, int channels)
 }
 auto build(const RuntimeModelSource &value, QString *error)
 {
-    return FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(value, u"revision", 1, u"node", nullptr, error);
+    // These fixtures exercise the original partition protocol; the builder's
+    // current default opts into compact snapshots for extended partitions.
+    return FrameworkAppRuntimeModelBuilder{}.buildRealtimeBundle(
+        value, u"revision", 1, u"node", nullptr, error, RuntimePartitionLimits::PointsPerPartition);
 }
 }
 class PartitionedJournalTest : public QObject {

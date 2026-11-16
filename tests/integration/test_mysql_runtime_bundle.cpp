@@ -9,7 +9,9 @@
 #include "powercommscada/persistence/mysql/MySqlPublicationBatchRepository.h"
 #include "powercommscada/persistence/mysql/MySqlRuntimeCatalogRepository.h"
 #include "powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h"
+#include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <powercomm/iec104/iec104server.h>
@@ -39,7 +41,9 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QRegularExpression>
 #include <QTest>
+#include "../support/FormalMixed104Receiver.h"
 
 using namespace powercommscada;
 using namespace persistence;
@@ -125,6 +129,27 @@ private slots:
         partial.close();partial=QSqlDatabase();QSqlDatabase::removeDatabase("bundle-migration-partial");
         QVERIFY(admin.exec("DROP DATABASE `"+scratch+"`"));admin.finish();setup.close();setup=QSqlDatabase();QSqlDatabase::removeDatabase("bundle-migration-fixture");
     }
+    void singleModelCapacityMigrationPreservesAndExtendsConstraints()
+    {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_runtime_bundle_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Requires disposable MySQL");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="single-capacity-test";options.backupConfirmed=true;
+        QVector<MigrationDefinition> previous;for(const auto &migration:migrations.value())if(migration.logicalVersion<61)previous.append(migration);
+        auto applied=MySqlMigrationRunner::apply(options,{},previous);QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));QCOMPARE(applied.value().versionAfter,quint64(60));
+        auto db=QSqlDatabase::addDatabase("QMYSQL","single-model-capacity");db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());QSqlQuery q(db);
+        QVERIFY(q.exec("INSERT INTO projects(project_id,name,project_status,row_version,created_at,updated_at) VALUES('capacity-project','capacity','pending_activation',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(q.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('capacity-revision','capacity-project',1,'draft','test',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(q.exec("INSERT INTO project_node_runtime_artifacts(revision_id,node_id,source_row_version,model_json,model_sha256,row_version,created_at,updated_at) VALUES('capacity-revision','capacity-node',1,'{}',REPEAT('a',64),1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        applied=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));QCOMPARE(applied.value().versionAfter,quint64(61));
+        QVERIFY(q.exec("SELECT model_json FROM project_node_runtime_artifacts WHERE revision_id='capacity-revision' AND node_id='capacity-node'")&&q.next());QCOMPARE(q.value(0).toByteArray(),QByteArray("{}"));
+        QVERIFY2(q.exec("UPDATE project_node_runtime_artifacts SET model_json=REPEAT('x',52428800) WHERE revision_id='capacity-revision' AND node_id='capacity-node'"),qPrintable(q.lastError().text()));
+        QVERIFY(q.exec("SELECT OCTET_LENGTH(model_json) FROM project_node_runtime_artifacts WHERE revision_id='capacity-revision' AND node_id='capacity-node'")&&q.next());QCOMPARE(q.value(0).toLongLong(),qint64(52428800));
+        QVERIFY(q.exec("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='chk_node_runtime_model_size'")&&q.next());QVERIFY(q.value(0).toString().contains("268435456"));
+        QVERIFY(q.exec("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='chk_recovery_chunk_record_bytes'")&&q.next());QVERIFY(q.value(0).toString().contains("402653184"));
+        QVERIFY(q.exec("SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND CONSTRAINT_NAME='chk_recovery_chunk_indices'")&&q.next());QVERIFY(q.value(0).toString().contains("384"));
+    }
+
     void publicationBundleBindingAndStaleSource()
     {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

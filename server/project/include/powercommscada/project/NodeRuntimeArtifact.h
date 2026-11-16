@@ -4,6 +4,8 @@
 #include <QDateTime>
 #include <QString>
 
+class QJsonObject;
+
 namespace powercommscada::project {
 
 // Derived, node-scoped bytes. The revision remains the configuration authority.
@@ -24,6 +26,7 @@ struct NodeRuntimeArtifact
 };
 
 bool validateNodeRuntimeArtifact(const NodeRuntimeArtifact &artifact,
-                                 QString *error = nullptr);
+                                 QString *error = nullptr,
+                                 QJsonObject *validatedModel = nullptr);
 
 } // namespace powercommscada::project

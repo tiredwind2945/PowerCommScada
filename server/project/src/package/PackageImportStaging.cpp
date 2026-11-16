@@ -420,6 +420,10 @@ bool PackageImportStaging::visitRecoveryRecords(const OwnedPackageArtifactRef &r
     checked.validateAuthenticatedManifest=[&](const PackageManifest &m,QString *why){
         if(m.formatVersion!=2||m.scope!=PackageScope::Instance||m.packageType!=PackageCoverage::FullBackup)return fail(why,"STAGING_INSTANCE_BACKUP_REQUIRED");
         if(!m_impl->limits.acceptedSourceSchemaVersions.contains(m.sourceSchemaVersion))return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
+        // A deployment preflight allowlist cannot authorize replay of a newer
+        // format than the source catalog knows how to validate. Check this
+        // authenticated manifest before exposing any records to the visitor.
+        if(!supportsPackageRecoverySourceSchema(m.sourceSchemaVersion))return fail(why,"STAGING_SOURCE_SCHEMA_UNSUPPORTED");
         if(!m.unmetDependencies.isEmpty())return fail(why,"STAGING_REFERENCE_INCOMPLETE");
         declaredRefs=QSet<QString>(m.externalSecretRefs.cbegin(),m.externalSecretRefs.cend());return !prior||prior(m,why);
     };

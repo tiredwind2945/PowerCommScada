@@ -20,6 +20,7 @@
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/app/validation/projectvalidator.h>
 #include <powercomm/app/runtime/projectruntime.h>
+#include <powercomm/iec104/iec104server.h>
 #endif
 
 namespace powercommscada::integration::forward_ {
@@ -264,7 +265,7 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
         for(const auto &item:object.value("channels").toArray()){
             if(!item.isObject())return {false,"MODEL_EV8000_EXTENSION_INVALID"};
             const auto channel=item.toObject();const auto id=channel.value("channelId").toString();
-            if(channel.size()!=6||id.isEmpty()||seenChannels.contains(id)||channel.value("profile")!=QJsonValue("ev8000.point.v1")||!validInt(channel.value("stationId"))||!QTimeZone::isTimeZoneIdAvailable(channel.value("timestampZone").toString().toUtf8())||(channel.value("missingSourceTime")!=QJsonValue("reject")&&channel.value("missingSourceTime")!=QJsonValue("sendTime"))||!channel.value("mappings").isArray()||channel.value("mappings").toArray().isEmpty()||channel.value("mappings").toArray().size()>40000)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+            if(channel.size()!=6||id.isEmpty()||seenChannels.contains(id)||channel.value("profile")!=QJsonValue("ev8000.point.v1")||!validInt(channel.value("stationId"))||!QTimeZone::isTimeZoneIdAvailable(channel.value("timestampZone").toString().toUtf8())||(channel.value("missingSourceTime")!=QJsonValue("reject")&&channel.value("missingSourceTime")!=QJsonValue("sendTime"))||!channel.value("mappings").isArray()||channel.value("mappings").toArray().isEmpty()||channel.value("mappings").toArray().size()>200000)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
             if(!evIds.contains(id))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
             seenChannels.insert(id);const ChannelDefinition *native=nullptr;for(const auto &candidate:decoded.value().channels)if(candidate.id.value==id)native=&candidate;
             const auto *udp=native?std::get_if<UdpSenderConfig>(&native->config):nullptr;
@@ -282,6 +283,15 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
             for(const auto &binding:decoded.value().bindings)if(binding.enabled&&binding.channelId.value==id&&binding.mode==BindingMode::DataOutput&&!channelBindings.contains(binding.id.value))return {false,"MODEL_EV8000_EXTENSION_INVALID"};
         }
         if(seenChannels!=evIds)return {false,"MODEL_EV8000_EXTENSION_INVALID"};
+    }
+    // Reject an IEC 104 output that the linked Framework cannot hold before
+    // publication, even while older 100k-capacity nodes remain supported.
+    QHash<QString, qsizetype> outputPointsByChannel;
+    for (const auto &binding : decoded.value().bindings) {
+        if (binding.enabled && binding.mode == PowerComm::App::BindingMode::DataOutput
+            && std::holds_alternative<PowerComm::App::Iec104Address>(binding.address)
+            && ++outputPointsByChannel[binding.channelId.value] > PowerComm::Iec104::Iec104Server::MaximumPointCount)
+            return {false,"MODEL_IEC104_OUTPUT_CAPACITY"};
     }
     const PowerComm::App::ProjectValidator validator;
     if (!validator.validate(decoded.value()).isValid()) return {false,"FRAMEWORK_MODEL_STATIC_INVALID"};
@@ -388,7 +398,7 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
         } else return false;
         result.insert(binding.pointId.value,source);
     }
-    if (result.size()>100000) return false;
+    if (result.size()>200000) return false;
     if (result.isEmpty()) {
         // A source-less model is usable only when a real, nonempty derived
         // route set survives full native/load/configure validation. An empty
@@ -414,14 +424,14 @@ bool FrameworkAppRuntimeModelValidator::catalogMetadata(QByteArrayView input,
     RuntimeCatalogModelMetadata *output, QString *error) const
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
-    if (!output || input.isEmpty() || input.size() > 64 * 1024 * 1024) return false;
+    if (!output || input.isEmpty() || input.size() > ForwardConfigCodec::MaximumModelBytes) return false;
     const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
     if(catalogProjectionCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
     if (!decoded || decoded.value().schemaVersion != 6) return false;
     using namespace PowerComm::App;
     const auto &model = decoded.value();
-    if (model.points.size() > 200000 || model.channels.size() > 4096 || model.bindings.size() > 1048576)
+    if (model.points.size() > 400000 || model.channels.size() > 4096 || model.bindings.size() > 1048576)
         return false;
     RuntimeCatalogModelMetadata result;
     QHash<QString, ChannelDefinition> channels;

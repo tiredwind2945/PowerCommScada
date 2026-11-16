@@ -62,7 +62,7 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname]}));
   await page.getByLabel('替换 recognized.xlsx',{exact:true}).waitFor();await page.waitForTimeout(50);assert.equal(await page.getByRole('dialog').count(),0,'recognized multi-sheet import is accepted');
   assert.equal(checks.at(-1).file.sheetName,'');assert.equal(checks.at(-1).file.autoRecognize,true);
   scenario='warnings';await page.getByLabel('替换 recognized.xlsx',{exact:true}).setInputFiles({name:'warning.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('warning-fixture')});
-  await page.getByRole('dialog',{name:'点表检查提示'}).getByText(/其他工作表未处理/).waitFor();await page.getByRole('button',{name:'知道了',exact:true}).click();
+  await page.locator('.point-file-warnings summary').click();await page.locator('.point-file-warnings').getByText(/其他工作表未处理/).waitFor();assert.equal(await page.getByRole('dialog',{name:'点表检查提示'}).count(),0);
   scenario='sheets';
   await page.getByLabel('替换 warning.xlsx',{exact:true}).setInputFiles({name:'multi.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('fixture')});
   const sheetDialog=page.getByRole('dialog',{name:'点表检查未通过'});

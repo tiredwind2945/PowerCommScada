@@ -1,0 +1,56 @@
+--- a/app/src/model/projectmodeljsoncodec.cpp
++++ b/app/src/model/projectmodeljsoncodec.cpp
+@@ -12,7 +12,7 @@
+ namespace PowerComm::App {
+ namespace {
+ 
+-constexpr qsizetype maximumProjectJsonBytes = 16 * 1024 * 1024;
++constexpr qsizetype maximumProjectJsonBytes = 256 * 1024 * 1024;
+ 
+ const QStringList sendModes{QStringLiteral("onChange"), QStringLiteral("everyUpdate"),
+                            QStringLiteral("periodic"), QStringLiteral("changeOrPeriodic")};
+@@ -531,7 +531,7 @@
+ AppResult<ProjectModel> ProjectModelJsonCodec::decode(const QByteArray &json)
+ {
+     if (json.isEmpty() || json.size() > maximumProjectJsonBytes)
+-        return AppResult<ProjectModel>::failure(jsonError(QStringLiteral("工程 JSON 为空或超过 16 MiB")));
++        return AppResult<ProjectModel>::failure(jsonError(QStringLiteral("工程 JSON 为空或超过 256 MiB")));
+     QJsonParseError parseError;
+     const auto document = QJsonDocument::fromJson(json, &parseError);
+     if (parseError.error != QJsonParseError::NoError || !document.isObject())
+--- a/app/tests/suites/model_tests.cpp
++++ b/app/tests/suites/model_tests.cpp
+@@ -8,6 +8,7 @@
+     void mappingOperationsAndPrecision();
+     void v1MigrationCreatesExplicitRules();
+     void projectModelJsonRoundTrips();
++    void projectModelDecodeCapacity();
+     void modbusModelValidationAndMigration();
+     void forwardPolicyCodecIsStrictAndDefaultsCompatible();
+ };
+@@ -75,6 +76,17 @@
+     QVERIFY(!rejected);
+     QCOMPARE(rejected.error().context.value(QStringLiteral("mappingId")).toString(),
+              QStringLiteral("orphan-map"));
++}
++
++void ModelTests::projectModelDecodeCapacity()
++{
++    auto json = ProjectModelJsonCodec::encode(ProjectModel{});
++    QVERIFY(json);
++    auto expanded = json.value();
++    expanded.append(QByteArray(16 * 1024 * 1024, ' '));
++    QVERIFY(ProjectModelJsonCodec::decode(expanded));
++    expanded.resize(256 * 1024 * 1024 + 1);
++    QVERIFY(!ProjectModelJsonCodec::decode(expanded));
+ }
+ 
+ void ModelTests::projectModelJsonRoundTrips()
+--- a/app/ARCHITECTURE.md
++++ b/app/ARCHITECTURE.md
+@@ -249,3 +249,5 @@
+ include batch calls and bounded drain-turn maxima. App public structs/vtables are
+ extended: static consumers must rebuild from the matching SDK. `POWERCOMM_APP_PUBLISH_BATCH_V1`
+ allows a product to compile optional observation only when that SDK surface exists.
++
++The standalone ProjectModel JSON decoder accepts at most 256 MiB. Applications must enforce their own transport, authorization, memory, and compatibility budgets; this codec limit does not grant permission to accept an untrusted large frame.

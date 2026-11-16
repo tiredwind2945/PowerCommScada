@@ -43,6 +43,7 @@ private slots:
     void boundedRecordAndTotalQuotas();
     void neverReplacesDestinationEvenIfCreatedDuringCapture();
     void freshNonceForEveryCapture();
+    void largeRecordExceedsFormerLimit();
 };
 void TestEncryptedPackageCapture::encryptedRoundTripWithZeroParticipant() {
     QTemporaryDir dir;
@@ -118,6 +119,17 @@ void TestEncryptedPackageCapture::neverReplacesDestinationEvenIfCreatedDuringCap
     QVERIFY(!w->finish(manifest(w->entries()), &error));
     QVERIFY(f.open(QIODevice::ReadOnly)); QCOMPARE(f.readAll(), QByteArray("keep"));
     QVERIFY(!EncryptedPackageCaptureWriter::open(path, Key, registry(), {}, &error));
+}
+void TestEncryptedPackageCapture::largeRecordExceedsFormerLimit() {
+    if(!qEnvironmentVariableIsSet("POWERCOMMSCADA_TEST_LARGE_PACKAGE_RECORD"))QSKIP("Explicit large record test only");
+    QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+    QByteArray record("{\"data\":\"");record.append(QByteArray(193*1024*1024,'x'));record.append("\"}");
+    const auto path=dir.filePath("large-record.pcspkg");
+    auto writer=EncryptedPackageCaptureWriter::open(path,Key,registry(),{},&error);QVERIFY2(writer,qPrintable(error));
+    QVERIFY2(writer->append(QStringLiteral("project.metadata"),record,&error),qPrintable(error));
+    QVERIFY2(writer->finish(manifest(writer->entries()),&error),qPrintable(error));writer.reset();
+    PackageManifest decoded;QVERIFY2(EncryptedPackageCaptureVerifier::verify(path,Key,registry(),&decoded,{},&error),qPrintable(error));
+    QCOMPARE(decoded.entries.size(),2);QCOMPARE(decoded.entries[0].recordCount+decoded.entries[1].recordCount,quint64(1));
 }
 void TestEncryptedPackageCapture::freshNonceForEveryCapture() {
     QTemporaryDir dir; QString error;

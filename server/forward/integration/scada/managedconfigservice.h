@@ -156,6 +156,7 @@ private:
     bool m_activating = false;
     bool m_restoring = false;
     bool m_actualUnknown = false;
+    bool m_inputOverflowReported = false;
     QTimer m_activationDeadline;
     int m_legacyActivationTimeoutMs = 10000;
     QThreadPool m_bundleIo;

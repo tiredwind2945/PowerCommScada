@@ -1,3 +1,4 @@
+import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createPublishedPageClient} from './../../features/project/published-client.mjs';
 import {AcquisitionConnection} from '../../features/channels/AcquisitionConnection.jsx';
@@ -9,11 +10,11 @@ import './published-configuration.css';
 const PAGE = 16, POINT_PAGE = 32;
 function Pager({page, count, size = PAGE, onChange, label}) {
   const total = Math.max(1, Math.ceil(count / size));
-  return <nav className="eg-published-pager" aria-label={label}><button type="button" disabled={!page} onClick={() => onChange(page - 1)}>上一页</button><span>第 {page + 1} / {total} 页 · 共 {count} 项</span><button type="button" disabled={page + 1 >= total} onClick={() => onChange(page + 1)}>下一页</button></nav>;
+  return <TablePagination label={label} itemLabel="项" pageNumber={page+1} pageSize={size} totalCount={count} totalPages={total} onPage={value=>onChange((value==='last'?total:value)-1)}/>;
 }
 function PointPager({paging}) {
   if(!paging)return null;
-  return <nav className="eg-published-pager" aria-label="已发布点表分页"><button type="button" disabled={paging.busy||!paging.index} onClick={paging.previous}>上一页</button><span>第 {paging.index+1} 页 · 本页 {paging.count} 点 · 工程共 {paging.total} 点</span><button type="button" disabled={paging.busy||!paging.nextAfterPointId} onClick={paging.next}>下一页</button></nav>;
+  return <TablePagination label="已发布点表分页" pageNumber={paging.index+1} pageSize={50} unknownText={`本页 ${paging.count} 点 · 工程共 ${paging.total} 点`} hasNext={!!paging.nextAfterPointId} disabled={paging.busy} onPage={value=>{if(value===1)paging.first();else if(value===paging.index)paging.previous();else if(value===paging.index+2)paging.next();}}/>;
 }
 function ChannelConfiguration({data, paging}) {
   const [query, setQuery] = useState(''), [page, setPage] = useState(0), [selected, setSelected] = useState('');
@@ -86,7 +87,7 @@ export function PublishedConfiguration({context}) {
   const matched=visible&&result?.scope===scope&&result.requestKey===requestKey;
   const data = visible && result?.scope===scope ? (matched?result.data:{...result.data,points:[],nextAfterPointId:null,filter:current.filter}) : null;
   const paging={filter:current.filter,index:current.index,busy:busy||!matched,count:data?.points.length||0,total:data?.pointCount||0,nextAfterPointId:data?.nextAfterPointId,
-    change,previous:()=>setSelection({...current,index:Math.max(0,current.index-1)}),
+    change,first:()=>setSelection({...current,index:0}),previous:()=>setSelection({...current,index:Math.max(0,current.index-1)}),
     next:()=>{if(data?.nextAfterPointId)setSelection({...current,cursors:[...current.cursors.slice(0,current.index+1),data.nextAfterPointId],index:current.index+1});}};
   return <section className="eg-published" aria-label="已发布配置只读浏览"><header className="eg-published-heading"><div><h1>{context.section === 'acquisition' ? '采集配置' : context.section === 'equipment' && context.business!=='forward' ? '站点与设备' : '工程概况'}</h1><p>已发布配置 · 只读浏览</p></div><button type="button" disabled={busy || !visible || !revisionId} onClick={() => {setResult(null);setRefresh(value => value + 1);callbacks.current.onRefreshProject?.();}}>刷新已发布配置</button></header>
     <dl className="eg-published-versions"><div><dt>中心已发布</dt><dd>{revisionId || '尚未发布'}</dd></div><div><dt>编辑草稿</dt><dd>{context.draftRevisionId || (context.hasDrafts ? '已有保存版本，点击开始编辑选择' : '未选择')}</dd></div><div><dt>节点实际生效</dt><dd>未核验</dd></div></dl>

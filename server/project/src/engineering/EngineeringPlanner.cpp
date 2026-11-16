@@ -284,6 +284,12 @@ struct Planner {
                 headerSeen=true;headers=record.cells;
                 if(headers.isEmpty()){inputReadIncomplete=true;issue("HEADER_EMPTY",QStringLiteral("表头为空"),"mapping",channelId,fileId,record.row);return false;}
                 if(file.value("autoRecognize").toBool())for(int i=0;i<headers.size();++i)if(headers[i].trimmed()==QStringLiteral("序号")){if(ordinalColumn>=0){inputReadIncomplete=true;issue("HEADER_AMBIGUOUS",QStringLiteral("序号列不唯一，请明确核对点表"),"mapping",channelId,fileId,record.row);return false;}ordinalColumn=i;}
+                if(file.value("autoRecognize").toBool()&&file.value("format")=="xlsx"&&headerRow==1
+                   &&(sheet==QStringLiteral("遥信")||sheet==QStringLiteral("遥测"))&&engineering_fields::isDeviceChannelPointTable(headers)) {
+                    bool conventionalName=false;for(const auto &header:headers)conventionalName|=engineering_fields::headerMatches(u"name",header);
+                    if(!mapping.contains("name")&&!conventionalName)for(int i=0;i<headers.size();++i)if(headers[i].trimmed().compare(QStringLiteral("装置ID"),Qt::CaseInsensitive)==0){mapping.insert("name",i);break;}
+                    warnings.append(QJsonObject{{"code","DEVICE_CHANNEL_NOTES_SKIPPED"},{"message",QStringLiteral("%1 的表头外说明列未生成点位，请核对点名及现场地址。" ).arg(sheet)}});
+                }
                 mapping=resolveColumns(headers,mapping,[&](QString code,QString message,QString field){issue(code,message,"mapping",channelId,fileId,record.row,field);});
                 return true;
             }
@@ -329,7 +335,7 @@ struct Planner {
             return true;
         };
         Import::ReadError error;
-        if(file.value("format")=="xlsx")error=powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume);
+        if(file.value("format")=="xlsx")error=powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume,{},file.value("autoRecognize").toBool());
         else if(file.value("format")=="xls")error=powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,headerRow,consume,{},11000);
         else if(file.value("format")=="txt")error=Import::readTextRecords(raw,headerRow,consume,{},11000);
         else error=Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume,{},11000);
@@ -551,6 +557,8 @@ struct Planner {
         // encountered before another entry marks the same file ID as changed.
         if(detail==EngineeringPlanDetail::Generation) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId}});
+        } else if(detail==EngineeringPlanDetail::Automatic) {
+            rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId},{"channelId",channelId},{"sourceSheet",file.value("sheetName")},{"row",row}});
         } else {
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
             {"row",row},{"sourcePointKey",sourceKey},{"equipmentId",unassigned?QString{}:deviceId},{"equipmentName",unassigned?QStringLiteral("未分配设备"):displayName},{"category",categoryId},{"unit",p.unit},{"unitRecognition",unitRecognition},{"unitCandidates",p.unit.isEmpty()&&unitRecognition!="manual"?unitCandidates(name,type):QJsonArray{}},{"stateDefaultCandidate",stateDefaultJson(stateCandidate,name)},{"semanticMatch",semanticMatch(pointId,sourceKey,name)},{"recognition",recognition},{"structure",structure}});
@@ -732,7 +740,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             row.insert("stateDefaultCandidate",stateDefaultJson(stateDefaultCandidate(point.name,point.type,p.data),point.name));
             p.rows[rowIndex]=row;}
     }
-    if(plan.ready&&detail==EngineeringPlanDetail::Full) {
+    if(plan.ready&&detail!=EngineeringPlanDetail::Generation) {
         // Each file has only a few preview samples. Index the rows once rather
         // than rescanning the full 100k-point result for every sample.
         QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;
@@ -753,7 +761,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"revisionRowVersion",QString::number(snapshot.revision.rowVersion)},{"setupRowVersion",QString::number(snapshot.setup.rowVersion)},
         {"planSha256",QString::fromLatin1(plan.sha256)},{"templateVersion",EngineeringTemplateVersion},{"ready",plan.ready},
         {"issueCount",p.issueCount},{"issuesTruncated",p.issueCount>p.issues.size()},{"issues",p.issues},{"warnings",p.warnings},
-        {"files",p.files},{"candidates",p.rows},{"identityReviews",p.identityReviews},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
+        {"files",p.files},{"candidates",detail==EngineeringPlanDetail::Automatic?QJsonArray{}:p.rows},{"identityReviews",p.identityReviews},{"channels",reviewChannels},{"channelCount",p.channels.size()},{"pointCount",p.points.size()},
         {"equipmentCount",p.devices.size()},{"screenCount",p.baselineScreens.size()},{"drawingCount",p.data.value("drawings").toArray().size()},
         {"activeRevisionChanged",false},{"siteConnected",false}};
     return plan;

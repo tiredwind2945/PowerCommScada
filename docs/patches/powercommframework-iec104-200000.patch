@@ -1,0 +1,33 @@
+--- a/core/include/powercomm/iec104/iec104server.h
++++ b/core/include/powercomm/iec104/iec104server.h
+@@ -25,7 +25,7 @@
+ {
+     Q_OBJECT
+ public:
+-    static constexpr int MaximumPointCount = 100000;
++    static constexpr int MaximumPointCount = 200000;
+ 
+     explicit Iec104Server(QObject *parent = nullptr);
+     ~Iec104Server() override;
+--- a/core/tests/iec104/testiec104protocol.cpp
++++ b/core/tests/iec104/testiec104protocol.cpp
+@@ -517,7 +517,7 @@
+ void Iec104ProtocolTest::incompleteBatchModelRejectsGi()
+ {
+     Iec104Server server;QVERIFY(server.setRequiredModelPointCount(2));
+-    QVERIFY(!server.setRequiredModelPointCount(-1));QVERIFY(!server.setRequiredModelPointCount(100001));
++    QVERIFY(!server.setRequiredModelPointCount(-1));QVERIFY(!server.setRequiredModelPointCount(Iec104Server::MaximumPointCount + 1));
+     server.setPointValue(1,PointType::YX,true,0);quint16 port=0;startServer(server,&port);
+     WirePeer peer;peer.socket.connectToHost("127.0.0.1",port);QTRY_VERIFY(peer.active);
+     peer.send(hex("64010600010000000014"));QTRY_COMPARE(peer.received.size(),1);
+--- a/core/docs/api-stability.md
++++ b/core/docs/api-stability.md
+@@ -317,7 +317,7 @@
+ through `setCommandMapping(commandIoa, PointType::YK/YT, feedbackIoa)`. The mapped
+ feedback point must exist and have the matching YX/YC type before confirmation; otherwise
+ the command receives a negative activation confirmation. Execution updates and spontaneously
+-reports the mapped feedback IOA. `MaximumPointCount` is the shared 100,000-point limit for
++reports the mapped feedback IOA. `MaximumPointCount` is the shared 200,000-point limit for
+ configured and remotely received telemetry; excess new points are rejected before entering
+ the interrogation data source, while updates to existing points remain accepted.
+ 

@@ -1,0 +1,2 @@
+ALTER TABLE project_node_runtime_artifacts DROP CONSTRAINT chk_node_runtime_model_size, ADD CONSTRAINT chk_node_runtime_model_size CHECK (OCTET_LENGTH(model_json) BETWEEN 1 AND 268435456);
+ALTER TABLE recovery_chunks DROP CONSTRAINT chk_recovery_chunk_record_bytes, DROP CONSTRAINT chk_recovery_chunk_indices, ADD CONSTRAINT chk_recovery_chunk_record_bytes CHECK (record_bytes BETWEEN 1 AND 402653184), ADD CONSTRAINT chk_recovery_chunk_indices CHECK (chunk_count BETWEEN 1 AND 384 AND chunk_index BETWEEN 1 AND chunk_count);

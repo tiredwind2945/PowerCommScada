@@ -8,7 +8,7 @@
 
 namespace powercommscada::persistence::mysql {
 struct PackageSnapshotOptions {
-    quint64 maximumRecordBytes = 192 * 1024 * 1024;
+    quint64 maximumRecordBytes = 384 * 1024 * 1024;
     quint64 maximumRecords = 100000000;
     quint64 maximumTotalBytes = 10ULL * 1024 * 1024 * 1024;
     int timeoutMilliseconds = 300000;

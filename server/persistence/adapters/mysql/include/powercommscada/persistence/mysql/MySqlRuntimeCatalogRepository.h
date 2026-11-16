@@ -9,7 +9,8 @@ public:
     // Covers a 40,000-point acquisition draft plus per-target derived outputs.
     static constexpr qsizetype MaximumDistinctPoints = 200000;
     static constexpr qsizetype MaximumArtifacts = 64;
-    static constexpr qint64 MaximumArtifactBytes = 64 * 1024 * 1024;
+    static constexpr qint64 MaximumArtifactBytes = 256 * 1024 * 1024;
+    static constexpr qint64 MaximumCalculationBytes = 64 * 1024 * 1024;
     static DbResult<std::unique_ptr<MySqlRuntimeCatalogRepository>> connect(
         const MySqlProbeConfig &config, QStringView password);
     ~MySqlRuntimeCatalogRepository() override;

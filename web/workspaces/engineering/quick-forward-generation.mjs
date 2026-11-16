@@ -68,7 +68,7 @@ export async function prepareQuickForwarding(context, makeClient = createForward
         throw Error('采集点属于多个节点，请分别配置转发目标。');
       nodeId = eligible.nodeId;
       points.push(point);
-      if (points.length > 40000) throw Error('单个转发目标最多支持 40000 个点，请减少采集点。');
+      if (points.length > 200000) throw Error('单个转发目标最多支持 200000 个点，请减少采集点。');
     }
     cursor = page.nextAfterPointId;
   } while (cursor);

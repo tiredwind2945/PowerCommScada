@@ -30,6 +30,6 @@ export function rangeIssues(configuration, validId) {
       if(other.sourceChannelId===range.sourceChannelId && other.sourceTypeId===range.sourceTypeId && overlap(range.firstInputIoa,range.lastInputIoa,other.firstInputIoa,other.lastInputIoa))errors.push('同一出口的来源区间重叠。');
     }
   }
-  if(capacity>100000)errors.push('区间地址跨度与逐点映射合计超过十万点。');
+  if(capacity>200000)errors.push('区间地址跨度与逐点映射合计超过二十万点。');
   return errors;
 }

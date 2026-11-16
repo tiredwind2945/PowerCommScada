@@ -41,7 +41,7 @@ ManagedScadaTlsClient::ManagedScadaTlsClient(QObject *parent,
                                              int pointAckTimeoutMs)
     : QObject(parent), m_pointAckTimeoutMs(qMax(1, pointAckTimeoutMs))
 {
-    m_socket.setReadBufferSize(MaximumFrameBytes + 4);
+    m_socket.setReadBufferSize(ForwardHandshakeCodec::MaximumWelcomeBytes + 4);
     m_controlPool.setMaxThreadCount(1);
     m_controlPool.setExpiryTimeout(-1);
     m_bundlePool.setMaxThreadCount(1);
@@ -121,6 +121,7 @@ bool ManagedScadaTlsClient::connectToScada(
     m_factory = std::move(factory);
     m_buffer.clear();
     m_welcome.reset();
+    m_socket.setReadBufferSize(ForwardHandshakeCodec::MaximumWelcomeBytes + 4);
     m_used = true;
     m_active = true;
     QSslConfiguration secure = tls;
@@ -199,7 +200,10 @@ void ManagedScadaTlsClient::partitionBytesWritten(qint64 bytes)
 void ManagedScadaTlsClient::readFrames()
 {
     if (!m_active) return;
-    const qint64 remaining = MaximumFrameBytes + 4 - m_buffer.size();
+    const qint64 limit = !m_welcome ? ForwardHandshakeCodec::MaximumWelcomeBytes
+        : m_welcome->negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1"))
+            ? MaximumFrameBytes : 64 * 1024 * 1024;
+    const qint64 remaining = limit + 4 - m_buffer.size();
     if (remaining < 1) {
         close();
         return;
@@ -217,7 +221,9 @@ void ManagedScadaTlsClient::parseFrames()
         const quint32 length = qFromBigEndian<quint32>(
             reinterpret_cast<const uchar *>(m_buffer.constData()));
         const quint32 limit = m_welcome
-            ? MaximumFrameBytes : ForwardHandshakeCodec::MaximumWelcomeBytes;
+            ? (m_welcome->negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1"))
+                ? MaximumFrameBytes : 64 * 1024 * 1024)
+            : ForwardHandshakeCodec::MaximumWelcomeBytes;
         if (length == 0 || length > limit) {
             close();
             return;
@@ -249,6 +255,8 @@ void ManagedScadaTlsClient::receive(const QByteArray &payload)
             closeWithReason("OBSERVATION_CAPTURE_CONFIGURATION_FAILED");return;
         }
         m_welcome = std::move(candidate);
+        m_socket.setReadBufferSize((m_welcome->negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1"))
+            ? MaximumFrameBytes : 64 * 1024 * 1024) + 4);
         m_welcomeDeadline.stop();
         startPointStream();
         if (!m_active) return;
@@ -768,6 +776,7 @@ void ManagedScadaTlsClient::startPointStream()
     m_pointSource = source;
     m_dataPhase = DataPhase::Streaming;
     const quint64 generation = ++m_dataGeneration;
+    m_firstValuesClock.start();
     m_pointObservedConnection = connect(source, &ManagedPointSource::projectedObserved,
         this, [this, generation](const ProjectedPointObservation &observation) {
             if (!pointContextCurrent(generation)) return;
@@ -805,6 +814,7 @@ void ManagedScadaTlsClient::stopDataSession(DataPhase phase)
     if (m_eventSender) m_eventSender->suspend();
     if (m_observationSender) m_observationSender->suspend();
     m_pointPumpTimer.stop();
+    m_firstValuesClock.invalidate();
     m_partitionDeadlineTimer.stop();
     m_partitionWrites.clear();
     if (m_partitionSender) { m_partitionSender->clear(); m_partitionSender.reset(); }
@@ -842,8 +852,19 @@ void ManagedScadaTlsClient::pumpPointStream()
     const int limit = std::min(m_welcome->maxBatchBytes,
                                PointSnapshotEncoder::MaximumMessageBytes);
     if (m_pointJournal.state() == PointStreamJournal::State::Collecting) {
-        if (m_pointSource->latest().size() != m_pointSource->bindings().size())
-            return;
+        const auto &caps = m_welcome->negotiatedCapabilities;
+        const bool subset = caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
+            && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+            && !caps.contains(QStringLiteral("recoveryObservationsV1"))
+            && !caps.contains(QStringLiteral("recoveryObservationsV2"));
+        if (m_pointSource->latest().size() != m_pointSource->bindings().size()) {
+            if (!subset || m_pointSource->latest().isEmpty()) return;
+            const auto elapsed = m_firstValuesClock.elapsed();
+            if (elapsed < 1000) {
+                m_pointPumpTimer.start(int(1000 - elapsed));
+                return;
+            }
+        }
         // Keep a bounded latest-value baseline while the independent raw
         // sender drains older durable input. Check the current source and SQL
         // queue tails each time: a previously acknowledged probe is not proof
@@ -863,7 +884,7 @@ void ManagedScadaTlsClient::pumpPointStream()
             QStringLiteral("pointSnapshotCompactV2"));
         if (!m_pointJournal.freezeSnapshot(limit, &snapshot, &error, compactSnapshot,
                 m_welcome->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
-                    ? &frozenGenerations : nullptr)) {
+                    ? &frozenGenerations : nullptr, subset)) {
             // A peer's smaller message budget does not invalidate the source.
             // Keep its subscription and provenance available for the next session.
             failPointStream(error);
@@ -1210,6 +1231,7 @@ void ManagedScadaTlsClient::close()
     if (m_eventSender) { m_eventSender->disconnect(this); m_eventSender->deleteLater(); m_eventSender.clear(); }
     if (m_observationSender) { m_observationSender->suspend();m_observationSender->disconnect(this);m_observationSender->deleteLater();m_observationSender.clear(); }
     m_welcome.reset();
+    m_socket.setReadBufferSize(ForwardHandshakeCodec::MaximumWelcomeBytes + 4);
     m_buffer.clear();
     m_socket.abort();
     QObject::disconnect(m_activationConnection);

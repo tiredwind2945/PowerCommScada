@@ -47,7 +47,7 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
     const project::CalculationConfiguration *replacementCalculations = nullptr)
 {
     using namespace forwarding_private;
-    QDeadlineTimer deadline(20000);
+    QDeadlineTimer deadline(project::forwardingBudgetMillis(configuration));
     if (configuration.projectId != projectId || !project::validateForwardingConfiguration(configuration))
         return invalid(QStringLiteral("FORWARDING_CONFIGURATION_INVALID"));
     if ((replacement && (replacement->projectId != projectId || replacement->revisionId != revisionId))

@@ -1,0 +1,21 @@
+********* Start testing of MySqlRuntimeBundleTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlRuntimeBundleTest::initTestCase()
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+WARNING: MYSQL_OPT_RECONNECT is deprecated and will be removed in a future version.
+FAIL!  : MySqlRuntimeBundleTest::formalPartitionPublication(200000-points-80-compact-output) Compared values are not the same
+   Actual   (limit.numRowsAffected()): 0
+   Expected (qint64(1))              : 1
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/runtime_bundle_formal_publication.inc(150)]
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(200000-points-80-compact-output) Forward TLS 会话结束：节点 formal-node-200000-gi，代次 1，阶段 ready，消息 ForwardHello，原因 service_stopped
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(200000-points-80-compact-output) scada.forward.ingress: Forward 会话结束：节点 formal-node-200000-gi，代次 1，原因 service_stopped
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(200000-points-80-compact-output) Forward diagnostic counts timeouts 0 senderResync 0 journalRejected 0
+QINFO  : MySqlRuntimeBundleTest::formalPartitionPublication(200000-points-80-compact-output) Source GI totals 0 0 failed 0
+PASS   : MySqlRuntimeBundleTest::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 141883ms
+********* Finished testing of MySqlRuntimeBundleTest *********
+
+MONITOR minimum_available_kib=6303016 elapsed=142.0

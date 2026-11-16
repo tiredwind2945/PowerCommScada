@@ -10,6 +10,8 @@
 
 namespace powercommscada::identity {
 
+inline constexpr qsizetype MaximumScopeGraphBytes = 32 * 1024 * 1024;
+
 struct ScopeGraphStation { QString stationId; };
 struct ScopeGraphArea { QString areaId; QString stationId; QString parentAreaId; };
 struct ScopeGraphEquipment { QString equipmentId; QString stationId; QString areaId; };

@@ -63,7 +63,7 @@ private:
         qint64 deadline = 0;
         bool transportDone = false, ackDone = false;
     };
-    void fail(Entry &);
+    void fail(Entry &, const char *reason);
     void finish(Entry &, qint64 now);
     void applyJournalFailures();
     PowerComm::ForwardWire::PartitionDataIdentity identity(const Entry &) const;

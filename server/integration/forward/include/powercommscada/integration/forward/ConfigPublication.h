@@ -42,8 +42,8 @@ struct ForwardConfigResult
 class ForwardConfigCodec final
 {
 public:
-    static constexpr qsizetype MaximumModelBytes = 64 * 1024 * 1024;
-    static constexpr qsizetype MaximumPrepareBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumModelBytes = 256 * 1024 * 1024;
+    static constexpr qsizetype MaximumPrepareBytes = 384 * 1024 * 1024;
     static constexpr qsizetype MaximumSmallMessageBytes = 4096;
 
     static bool encodePrepare(const PrepareForwardConfig &request,

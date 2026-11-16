@@ -318,7 +318,7 @@ QFuture<transport::HttpResponse> RuntimeCatalogHttpApi::handle(const transport::
                         if (!stableId(point.pointId) || (query.sourceOrder ? (point.pointId==after || pageIds.contains(point.pointId)) : point.pointId<=previous))
                             return R::failure({persistence::DbErrorCode::InvalidData,"目录顺序无效","RUNTIME_CATALOG_PAGE_INVALID",false});
                         previous=point.pointId;pageIds.insert(point.pointId);
-                        if (++scanned>100000 || taskDeadline.hasExpired())
+                        if (++scanned>200000 || taskDeadline.hasExpired())
                             return R::failure({persistence::DbErrorCode::CapacityExceeded,"目录扫描预算用尽","RUNTIME_CATALOG_BUDGET_EXCEEDED",true});
                         // Once a channel has a witness, later points belonging
                         // only to that channel cannot change the directory.

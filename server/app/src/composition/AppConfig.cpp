@@ -258,6 +258,8 @@ void readIdentitySettings(const QJsonObject &root, AppConfig *config,
         readOptionalString(mysql, QStringLiteral("connectOptions"),
                            QStringLiteral("identity.mysql"),
                            &config->identity.mysql.connectOptions, errors);
+        config->identity.mysql.connectOptionsExplicit =
+            mysql.value(QStringLiteral("connectOptions")).isString();
         int port = config->identity.mysql.port;
         readBoundedInteger(mysql, QStringLiteral("port"),
                            QStringLiteral("identity.mysql"), 1, 65535,

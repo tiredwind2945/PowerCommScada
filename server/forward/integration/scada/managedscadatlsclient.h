@@ -118,7 +118,7 @@ private:
         quint64 storeSequence = 0;
         QHash<QString, quint64> sourceGenerations;
     };
-    static constexpr qsizetype MaximumFrameBytes = 64 * 1024 * 1024;
+    static constexpr qsizetype MaximumFrameBytes = 384 * 1024 * 1024;
     bool send(QByteArrayView payload, quint64 partitionTicket = 0);
     void readFrames();
     void parseFrames();
@@ -164,6 +164,7 @@ private:
     QSslSocket m_socket;
     QTimer m_welcomeDeadline;
     QTimer m_pointPumpTimer;
+    QElapsedTimer m_firstValuesClock;
     QTimer m_partitionDeadlineTimer;
     QElapsedTimer m_partitionClock;
     qint64 m_lastPartitionDiagnosticMs = 0;

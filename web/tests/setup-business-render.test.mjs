@@ -109,7 +109,7 @@ test('compact point entry uses channel names and exposes the default TI without 
 
 
 test('table pagination exposes total, first/previous/next/last, page size and a labelled quick jump',()=>{
- const html=render(TablePagination,{pageNumber:200,pageSize:50,totalCount:10000,totalPages:200});
+ const html=render(TablePagination,{pageNumber:200,pageSize:50,totalCount:10000,totalPages:200,onPageSize:()=>{}});
  assert.match(html,/共 10,000 点/);assert.match(html,/9,951–10,000/);assert.match(html,/每页条数/);assert.match(html,/跳转页码/);
  for(const label of ['首页','上一页','下一页','末页'])assert.match(html,new RegExp('aria-label="'+label+'"'));
  assert.match(html,/aria-label="末页"[^>]*disabled/);assert.doesNotMatch(html,/aria-label="上一页"[^>]*disabled/);

@@ -1,0 +1,23 @@
+{
+  "scope": "reference-workbooks-quick-generation",
+  "workbooks": 79,
+  "sourceBytes": 9899457,
+  "complete": true,
+  "lastRequest": {
+    "route": "/api/v1/engineering/setup",
+    "status": 200,
+    "elapsedMs": 11892
+  },
+  "saveMs": 1107,
+  "planMs": 59651,
+  "planReady": true,
+  "issueCount": 0,
+  "issueCodes": [],
+  "pointCount": 168744,
+  "generateMs": 92184,
+  "persistedCounts": {
+    "analog": 70310,
+    "single_point": 98434
+  },
+  "sourceFilesUnchanged": true
+}

@@ -156,10 +156,10 @@ QByteArray encodeScopeGraph(const ScopeGraph &graph) {
         object["schemaVersion"]="3";object["owners"]=owners;object["points"]=rows;
         encoded=QJsonDocument(object).toJson(QJsonDocument::Compact);
     }
-    return encoded.size() <= 8 * 1024 * 1024 ? encoded : QByteArray{};
+    return encoded.size() <= MaximumScopeGraphBytes ? encoded : QByteArray{};
 }
 bool decodeScopeGraph(QByteArrayView bytes, ScopeGraph *graph, QString *error) {
-    if (!graph || bytes.isEmpty() || bytes.size() > 8 * 1024 * 1024) return fail(u"安全图载荷为空或超限", error);
+    if (!graph || bytes.isEmpty() || bytes.size() > MaximumScopeGraphBytes) return fail(u"安全图载荷为空或超限", error);
     QJsonParseError parseError; const auto document = QJsonDocument::fromJson(bytes.toByteArray(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject() || duplicateKeys(bytes)) return fail(u"安全图JSON无效或字段重复",error);
     const auto o = document.object(); ScopeGraph result;

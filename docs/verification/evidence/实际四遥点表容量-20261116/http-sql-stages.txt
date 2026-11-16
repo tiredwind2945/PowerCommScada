@@ -1,0 +1,4 @@
+ENGINEERING_SQL_TRACE stage=setup elapsed_ms=0 bytes=127
+ENGINEERING_SQL_TRACE stage=setup elapsed_ms=498 bytes=13243566
+ENGINEERING_SQL_TRACE stage=setup elapsed_ms=5733 bytes=169375526 native=2013
+scada.engineering: operation failed diagnostic= QMYSQL:2013

@@ -12,6 +12,7 @@
 #include "powercommscada/identity/audit/AuditEvent.h"
 
 namespace powercommscada::app {
+bool completeEngineeringAddressSamples(const QJsonObject &setup,const QJsonObject &report);
 using EngineeringBackendFactory=std::function<std::unique_ptr<project::IEngineeringSetupRepository>()>;
 EngineeringBackendFactory createMySqlEngineeringBackendFactory(AppConfig::IdentitySettings,std::shared_ptr<const ISecretProvider>);
 class EngineeringHttpApi final {

@@ -45,7 +45,7 @@ void ManagedScadaTlsClient::pumpChannelStates(const QJsonObject &request)
     }
     // These replaceable display snapshots have no journal. Congestion drops the
     // current sample; the next challenge samples anew. Point/event queues retain priority.
-    if(m_socket.bytesToWrite()>MaximumFrameBytes/2)return;
+    if(m_socket.bytesToWrite()>(64 * 1024 * 1024)/2)return;
     if(m_channelStateSequence==std::numeric_limits<quint64>::max()){close();return;}
     QJsonObject batch{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ChannelStateBatch"},{"projectId",project},
         {"configRevision",revision},{"nodeId",m_welcome->nodeId},{"instanceId",m_welcome->instanceId},

@@ -12,13 +12,19 @@ bool PointSnapshotInstaller::install(
     realtime::PointPartitionStore *partition,
     PointBatchSequenceGate *sequenceGate, QString *error)
 {
+    const auto &caps = currentWelcome.negotiatedCapabilities;
+    const bool subset = caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
+        && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
+        && !caps.contains(QStringLiteral("recoveryObservationsV1"))
+        && !caps.contains(QStringLiteral("recoveryObservationsV2"));
     if (!partition || !sequenceGate || image.sessionEpoch == 0
         || currentWelcome.sessionEpoch != image.sessionEpoch
         || currentWelcome.nodeId != image.identity.nodeId
         || currentWelcome.instanceId != image.identity.instanceId
         || currentWelcome.expectedConfigRevisions.value(image.identity.projectId)
                != image.identity.configRevision
-        || trustedBindings.size() != image.points.size()
+        || (subset ? image.points.size() > trustedBindings.size()
+                   : trustedBindings.size() != image.points.size())
         || image.points.size() > realtime::PointPartitionStore::MaximumPoints
         || image.sourceGenerations.size()
                > realtime::PointPartitionStore::MaximumSourceBindings)

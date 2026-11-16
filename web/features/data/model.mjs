@@ -121,10 +121,16 @@ export function plotSamples(samples, sharedRange) {
   }))};
 }
 
-export function validCalculatedHistory(sample, pointId) {
-  const fields = ['schemaVersion','sourceKind','projectId','configRevision','pointId','definitionSha256','executionId','sequence','availability','value','quality','sourceTime','calculatedAt','dependencies','evidence','errorCode'];
+export function validCalculatedSummary(sample, pointId) {
+  const fields = ['schemaVersion','sourceKind','projectId','configRevision','pointId','definitionSha256','executionId','sequence','availability','value','quality','sourceTime','calculatedAt','errorCode'];
   if (!sample || Object.keys(sample).length !== fields.length || fields.some(key => !(key in sample)) || sample.schemaVersion !== 1 || sample.sourceKind !== 'calculated' || sample.pointId !== pointId || !validId(sample.projectId) || !validId(sample.configRevision) || !validId(sample.executionId) || !validUnsigned(sample.sequence) || sample.sequence === '0' || !/^[a-f0-9]{64}$/.test(sample.definitionSha256) || !validQuality(sample.quality) || sample.sourceTime !== null || !validTime(sample.calculatedAt) || typeof sample.errorCode !== 'string' || sample.errorCode.length > 64) return false;
   if (sample.availability === 'current' ? !validValue(sample.value) || sample.errorCode !== '' : sample.availability !== 'unavailable' || sample.value !== null || !sample.errorCode || sample.quality.validity !== 'bad') return false;
+  return true;
+}
+export function validCalculatedHistory(sample, pointId) {
+  if (!sample || typeof sample !== 'object') return false;
+  const {dependencies, evidence, ...summary} = sample;
+  if (!validCalculatedSummary(summary, pointId)) return false;
   if (!Array.isArray(sample.dependencies) || !sample.dependencies.length || sample.dependencies.length > 64 || new Set(sample.dependencies).size !== sample.dependencies.length || sample.dependencies.some(id => !validId(id) || id === pointId) || !Array.isArray(sample.evidence) || sample.evidence.length > 64 || new Set(sample.evidence.map(item => item.pointId)).size !== sample.evidence.length) return false;
   return sample.evidence.every(item => sample.dependencies.includes(item.pointId) && validId(item.nodeId) && validId(item.streamId) && validUnsigned(item.sourceGeneration) && item.sourceGeneration !== '0' && ['snapshotBoundary','increment'].includes(item.evidenceKind) && validUnsigned(item[item.evidenceKind === 'snapshotBoundary' ? 'nextSequence' : 'sequence']) && validValue(item.value) && validQuality(item.quality) && (item.sourceTime === null || validTime(item.sourceTime, true)) && validTime(item.receivedTime));
 }

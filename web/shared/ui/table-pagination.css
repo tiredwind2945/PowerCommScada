@@ -12,3 +12,4 @@
 .pc-table-pagination :is(button,input,select):focus-visible{outline:2px solid var(--pc-focus,#4186f4);outline-offset:2px}
 .pc-table-page-error{flex-basis:100%;margin:0;color:#a23721}
 @media(max-width:600px){.pc-table-pagination{padding:10px 12px}.pc-table-page-controls{justify-content:flex-start;margin-left:0}.pc-table-page-navigation>span{min-width:90px}.pc-table-page-range{display:none}}
+.pc-table-pagination .pc-table-page-controls .pc-table-page-jump input{height:var(--pc-compact-size,34px);min-height:var(--pc-compact-size,34px);width:56px;padding:0 6px;font:400 13px/20px var(--pc-font)}

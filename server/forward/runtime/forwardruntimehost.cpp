@@ -2,8 +2,14 @@
 #include "forwardruntimehost.h"
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include <powercomm/iec104/iec104server.h>
-static_assert(PowerComm::Iec104::Iec104Server::MaximumPointCount >= 100000,
-              "Rebuild Framework with the 100000-point IEC104 server capacity contract");
+#include <powercomm/app/model/projectmodeljsoncodec.h>
+static_assert(PowerComm::App::ProjectModelJsonCodec::MaximumDecodedBytes >= 256 * 1024 * 1024,
+              "Rebuild Framework with the 256 MiB model decoder capacity contract");
+#ifndef POWERCOMM_APP_AUTOMATIC_GI_ADMISSION_V1
+#error "Rebuild Framework with automatic IEC104 GI admission support"
+#endif
+static_assert(PowerComm::Iec104::Iec104Server::MaximumPointCount >= 200000,
+              "Rebuild Framework with the 200000-point IEC104 server capacity contract");
 #include "ev8000pointendpoint.h"
 #include "../application/iec61850resources.h"
 #include <QCryptographicHash>
@@ -17,6 +23,14 @@ static_assert(PowerComm::Iec104::Iec104Server::MaximumPointCount >= 100000,
 namespace PowerCommForwarder {
 
 using namespace PowerComm::App;
+
+ForwardRuntimeHost::ForwardRuntimeHost()
+{
+    m_runtime.channelManager()->setAutomaticGiAdmission([this] {
+        return m_runtime.inputDeliveryStatistics().pendingEvents == 0
+            && m_runtime.pointStore()->pendingDeliveryCount() == 0;
+    });
+}
 
 namespace {
 using EndpointConfigs = QHash<QString, Ev8000PointEndpointConfig>;

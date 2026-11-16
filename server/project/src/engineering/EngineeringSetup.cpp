@@ -24,7 +24,7 @@ bool number(const QJsonValue &v,int maximum,int minimum=0) {
 bool identifier(const QJsonValue &v) {return v.isString()&&equipment::isEquipmentIdentifier(v.toString());}
 const QSet<QString> columns={"sourcePointId","pointId","name","type","ioa","typeId","unit","equipmentCode",
     "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId","monitorIndex"};
-bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,QString *error) {
+bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,qsizetype rawLimit,QString *error) {
     if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"},{"ioaStart","dataEndRow","autoRecognize"})
         || !identifier(o.value("fileId"))||ids.contains(o.value("fileId").toString())
         ||!text(o.value("name"),256,false)||!text(o.value("sheetName"),128)
@@ -45,7 +45,7 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
         ||!o.value("sha256").isString()||QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex()!=o.value("sha256").toString().toLatin1())
         return fail(QStringLiteral("文件正文或 SHA-256 无法核验"),error);
     if(format=="pdf"){pdfBytes+=raw.size();if(pdfBytes>MaximumEngineeringPdfBytes||!raw.startsWith("%PDF-")||!raw.last(qMin<qsizetype>(4096,raw.size())).contains("%%EOF"))return fail(QStringLiteral("PDF头尾或总容量无效"),error);}
-    else bytes+=raw.size(); if (bytes>MaximumEngineeringRawBytes) return fail(QStringLiteral("原始文件总量超过 8 MiB"),error);
+    else bytes+=raw.size(); if (bytes>rawLimit) return fail(QStringLiteral("原始文件总量超过 %1 MiB").arg(rawLimit / (1024 * 1024)),error);
     if (drawing && format=="dxf" && (raw.contains('\0') || !raw.contains("SECTION") || !raw.contains("EOF")))
         return fail(QStringLiteral("CAD 附件不是受支持的 ASCII DXF"),error);
     if (drawing && format=="dwg" && (raw.size()<128||!QSet<QByteArray>{"AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"}.contains(raw.first(6))))
@@ -138,6 +138,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         }
     }
     QSet<QString> channelIds,fileIds;qsizetype totalBytes=0,pdfBytes=0;int fileCount=0;
+    const auto rawLimit=o["scheme"]=="forward"?MaximumForwardEngineeringRawBytes:MaximumEngineeringRawBytes;
     for (const auto &v:o.value("sources").toArray()) {
         if (!v.isObject()) return fail(QStringLiteral("采集来源无效"),error);const auto s=v.toObject();
         if (!fields(s,{"channelId","name","vendor","protocolId","nodeId","remoteAddress","port","commonAddress",
@@ -165,10 +166,10 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         channelIds.insert(s.value("channelId").toString());
         for (const auto &f:s.value("files").toArray()) {
             if (++fileCount>engineeringPointFileLimit(o.value("scheme").toString())) return fail(QStringLiteral("点表文件总数超过当前业务预算"),error);
-            if (!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,pdfBytes,error)) return false;
+            if (!f.isObject()||!file(f.toObject(),false,fileIds,totalBytes,pdfBytes,rawLimit,error)) return false;
         }
     }
-    for (const auto &f:o.value("drawings").toArray()) if (!f.isObject()||!file(f.toObject(),true,fileIds,totalBytes,pdfBytes,error)) return false;
+    for (const auto &f:o.value("drawings").toArray()) if (!f.isObject()||!file(f.toObject(),true,fileIds,totalBytes,pdfBytes,rawLimit,error)) return false;
     const auto resolutions=o.value("resolutions").toObject();
     for (auto i=resolutions.begin();i!=resolutions.end();++i) if(i.key().isEmpty()||i.key().size()>256
         ||!QSet<QString>{"retain","keep_manual","use_source"}.contains(i.value().toString()))

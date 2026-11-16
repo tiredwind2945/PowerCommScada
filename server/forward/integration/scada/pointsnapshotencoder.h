@@ -32,7 +32,7 @@ struct EncodedPointSnapshot
 class PointSnapshotEncoder final
 {
 public:
-    static constexpr int MaximumPoints = 100000;
+    static constexpr int MaximumPoints = 200000;
     static constexpr int MaximumPointsPerChunk = 256;
     static constexpr int MaximumMessageBytes = 1024 * 1024;
 

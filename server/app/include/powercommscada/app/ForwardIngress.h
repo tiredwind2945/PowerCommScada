@@ -39,7 +39,9 @@ class ForwardIngress final : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr qsizetype MaximumPublishedPointsPerNode = 65536;
+    // Aggregate trusted bindings across all projects registered to one node.
+    // Keep this aligned with the snapshot and point-store admission budgets.
+    static constexpr qsizetype MaximumPublishedPointsPerNode = 200000;
     static constexpr qsizetype MaximumPendingBindingLoads = 64;
     using PublishedBindingsLoader = std::function<std::optional<
         QHash<QString, integration::forward_::TrustedSnapshotBinding>>(

@@ -36,7 +36,7 @@ export function validatePublishedPage(body, projectId, revisionId, options = {})
   const {pointCount, nextAfterPointId, filter, directory, ...base} = body || {};
   const {afterPointId = '', channelId = '', equipmentId = '', text = '', limit = 50, expectedRevisionRowVersion = ''} = options;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-      !Number.isSafeInteger(pointCount) || pointCount < 0 || pointCount > 100000 ||
+      !Number.isSafeInteger(pointCount) || pointCount < 0 || pointCount > 200000 ||
       !filter || Object.keys(filter).length !== 3 || filter.channelId !== channelId || filter.equipmentId !== equipmentId || filter.text !== text ||
       !Array.isArray(base.points) || base.points.length > limit || base.points.length > pointCount ||
       (!afterPointId && !channelId && !equipmentId && !text && base.points.length !== Math.min(limit, pointCount)) ||

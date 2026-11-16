@@ -16,7 +16,7 @@ void ManagedScadaTlsClient::startProtocolEvents(){
         auto bounded=events;const auto maximum=qMin(P::MaximumBatchBytes,m_welcome->maxBatchBytes-4);
         while(!bounded.isEmpty()&&P::bytes(batch).size()>maximum){bounded.removeLast();batch["events"]=bounded;}
         if(!P::batch(batch)){m_protocolTimer.stop();return;}
-        if(m_socket.bytesToWrite()>MaximumFrameBytes/4)return;
+        if(m_socket.bytesToWrite()>(64 * 1024 * 1024)/4)return;
         m_protocolBatch=batch;m_protocolDeadline.start();
         if(!send(P::bytes(batch)))closeWithReason("PROTOCOL_EVENT_SEND_FAILED");
     });
@@ -30,7 +30,7 @@ void ManagedScadaTlsClient::pumpProtocolEvents(){
     if(!m_active||!m_welcome||!m_configService||dataSuspendedByActivation()||!m_protocolBatch.isEmpty()||m_protocolAckPending||m_protocolPagePending){
         if(!m_protocolBatch.isEmpty()&&!m_protocolAckPending&&m_protocolDeadline.isValid()&&m_protocolDeadline.elapsed()>=10000)closeWithReason("PROTOCOL_EVENT_ACK_TIMEOUT");return;
     }
-    if(m_socket.bytesToWrite()>MaximumFrameBytes/4||m_configService->activeProjectId().isEmpty()
+    if(m_socket.bytesToWrite()>(64 * 1024 * 1024)/4||m_configService->activeProjectId().isEmpty()
         ||m_configService->isApplying()||m_welcome->expectedConfigRevisions.value(m_configService->activeProjectId())!=m_configService->actualRevision())return;
     auto queue=m_configService->protocolQueue();if(!queue)return;
     m_protocolPageId=P::uuid();

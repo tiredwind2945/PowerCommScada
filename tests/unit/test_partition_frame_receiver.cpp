@@ -9,11 +9,20 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <atomic>
+#include <utility>
 using namespace powercommscada;
 using namespace integration::forward_;
 using namespace realtime;
 using namespace PowerComm::ForwardWire;
 namespace {
+// Most fixtures use schema 1 wire payloads. Keep their plan explicit now
+// that production defaults to extended, compact schema 2 snapshots.
+auto buildLegacyPartitionPlan(QString project, QString revision, QString node, quint64 version,
+                              QVector<RuntimePartitionInput> inputs)
+{
+    return buildRuntimePartitionPlan(std::move(project), std::move(revision), std::move(node),
+        version, std::move(inputs), nullptr, nullptr, RuntimePartitionLimits::PointsPerPartition);
+}
 QByteArray encode(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
 QJsonObject common(QString type,int n) {
     return {{"protocolVersion","1"},{"schemaVersion",1},{"messageType",type},
@@ -83,7 +92,7 @@ private slots:
             const auto p=QString("point-%1").arg(i),b=QString("binding-%1").arg(i),c=QString("channel-%1").arg(i);
             points.append({p,b,c});bindings.insert(p,{b,c,"iec104","singlePoint",1});
         }
-        const auto plan=buildRuntimePartitionPlan("project","revision","node",1,points);QVERIFY(plan);
+        const auto plan=buildLegacyPartitionPlan("project","revision","node",1,points);QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         SharedPartitionFrameWorkerGroup group;
         QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store,
@@ -133,7 +142,7 @@ private slots:
     }
     void snapshotBoundaryWaitsForDurableConsumerBeforeAck() {
         SharedPartitionFrameWorkerGroup group;
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         std::atomic<int> attempts{0};std::atomic<bool> available{false},valid{true};
@@ -164,7 +173,7 @@ private slots:
     void historyHoldsOriginalBatchCreditUntilCommitAndFencesRetry() {
         QFETCH(bool,expires);
         SharedPartitionFrameWorkerGroup group;
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         std::atomic<int> attempts{0},commits{0};std::atomic<bool> available{false},valid{true};
@@ -212,7 +221,7 @@ private slots:
     void completeSnapshotDeltaBarrierAndIsolateGap() {
         QVector<RuntimePartitionInput> points;
         for(int i=0;i<2;++i)points.append({QString("point-%1").arg(i),QString("binding-%1").arg(i),QString("channel-%1").arg(i)});
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,points);QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,points);QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         GlobalPartitionWriterPool pool;PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
         QHash<QString,TrustedSnapshotBinding> bindings;
@@ -276,7 +285,7 @@ private slots:
     }
     void revokedSessionCannotAcknowledgeQueuedSnapshot() {
         QVector<RuntimePartitionInput> points{{"point-0","binding-0","channel-0"}};
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,points);QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,points);QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         GlobalPartitionWriterPool pool;PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
@@ -298,7 +307,7 @@ private slots:
         QCOMPARE(store->status().current,0);
     }
     void senderResyncIsIdempotentAndSessionBound() {
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         GlobalPartitionWriterPool pool;PartitionWriterRoute route{"project","revision","node",1};QVERIFY(pool.installRoute(route,store));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
@@ -320,7 +329,7 @@ private slots:
         QCOMPARE(store->cursor(old.partitionId)->incarnation,old.incarnation+1);
     }
     void rawQueueRetainsCreditsAndResynchronizesOnlyTheFullPartition() {
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"},{"point-1","binding-1","channel-1"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"},{"point-1","binding-1","channel-1"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         PartitionWriterRoute route{"project","revision","node",1};
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}},
@@ -363,8 +372,8 @@ private slots:
         SharedPartitionFrameBudget invalid;invalid.nodeTotalBytes=1;QVERIFY(!invalid.valid());
         SharedPartitionFrameBudget budget;budget.raw.partitionItems=1;budget.raw.nodeItems=2;
         SharedPartitionFrameWorkerGroup group(budget);QVERIFY(group.valid());
-        auto plan1=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});
-        auto plan2=buildRuntimePartitionPlan("project","revision","node-2",1,{{"point-0","binding-0","channel-0"}});
+        auto plan1=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});
+        auto plan2=buildLegacyPartitionPlan("project","revision","node-2",1,{{"point-0","binding-0","channel-0"}});
         QVERIFY(plan1);QVERIFY(plan2);
         auto store1=std::make_shared<PartitionedPointStore>(*plan1);
         auto store2=std::make_shared<PartitionedPointStore>(*plan2);
@@ -424,7 +433,7 @@ private slots:
     }
     void sharedOwnerSkipsEmptyReservedPartitions() {
         SharedPartitionFrameWorkerGroup group;QVERIFY(group.valid());
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         plan->partitions.prepend({"0-reserved","channel-0",{}});QVERIFY(validateRuntimePartitionPlan(*plan));
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QCOMPARE(store->status().partitions,1);QCOMPARE(store->status().missing,1);
@@ -441,7 +450,7 @@ private slots:
     }
     void sharedProtocolFailureCarriesSessionAndRoute() {
         SharedPartitionFrameWorkerGroup group;QVERIFY(group.valid());
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",4},store));
@@ -462,7 +471,7 @@ private slots:
     }
     void sharedRouteReopensAfterPriorSessionDrains() {
         SharedPartitionFrameWorkerGroup group;QVERIFY(group.valid());
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store));
@@ -497,7 +506,7 @@ private slots:
     void sharedOwnersExpireIncompleteSnapshots() {
         SharedPartitionFrameBudget budget;budget.staging.snapshotTimeoutMs=1000;
         SharedPartitionFrameWorkerGroup group(budget);QVERIFY(group.valid());
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto store=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(store->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},store));
@@ -515,7 +524,7 @@ private slots:
     }
     void sharedOwnerFencesOldWritesBeforeReregisteringNode() {
         SharedPartitionFrameWorkerGroup group;QVERIFY(group.valid());
-        auto plan=buildRuntimePartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
+        auto plan=buildLegacyPartitionPlan("project","revision","node",1,{{"point-0","binding-0","channel-0"}});QVERIFY(plan);
         auto oldStore=std::make_shared<PartitionedPointStore>(*plan);QVERIFY(oldStore->openSession("instance",7));
         QHash<QString,TrustedSnapshotBinding> bindings{{"point-0",{"binding-0","channel-0","iec104","singlePoint",1}}};
         QVERIFY(group.registerRoute(*plan,bindings,{"project","revision","node",1},oldStore));

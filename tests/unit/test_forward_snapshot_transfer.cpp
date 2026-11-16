@@ -212,6 +212,12 @@ void TestForwardSnapshotTransfer::rejectsDigestCursorAndContextMismatch()
 void TestForwardSnapshotTransfer::rejectsMalformedAndOversizedMessages()
 {
     PointSnapshotBoundary parsed;
+    auto compact = boundary(QStringLiteral("BeginPointSnapshot"), 200000, 782);
+    compact[QStringLiteral("schemaVersion")] = 2;
+    QVERIFY(PointSnapshotTransferCodec::decodeBegin(bytes(compact), &parsed));
+    QCOMPARE(parsed.pointCount, 200000);
+    compact[QStringLiteral("pointCount")] = 200001;
+    QVERIFY(!PointSnapshotTransferCodec::decodeBegin(bytes(compact), &parsed));
     auto invalidBegin = boundary(QStringLiteral("BeginPointSnapshot"));
     invalidBegin.insert(QStringLiteral("chunkCount"), 0);
     QVERIFY(!PointSnapshotTransferCodec::decodeBegin(bytes(invalidBegin), &parsed));

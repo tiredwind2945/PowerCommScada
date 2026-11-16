@@ -34,18 +34,18 @@ class RuntimePartitionPlanTest : public QObject {
 private slots:
     void optInExtendedSinglePartitionRetainsStableOwnership()
     {
-        const auto values=inputs(100000);
-        const auto extended=buildRuntimePartitionPlan("project","r1","node",1,values,nullptr,nullptr,100000);
+        const auto values=inputs(200000);
+        const auto extended=buildRuntimePartitionPlan("project","r1","node",1,values,nullptr,nullptr,200000);
         QVERIFY(extended);QCOMPARE(extended->schemaVersion,2);QCOMPARE(extended->partitions.size(),1);
-        QCOMPARE(extended->partitions.first().points.size(),100000);
+        QCOMPARE(extended->partitions.first().points.size(),200000);
         const auto encoded=encodeRuntimePartitionPlan(*extended);QVERIFY(!encoded.isEmpty());
         const auto decoded=decodeRuntimePartitionPlan(encoded);QVERIFY(decoded);QCOMPARE(decoded->schemaVersion,2);
         QCOMPARE(runtimePartitionPlanDigest(*decoded),runtimePartitionPlanDigest(*extended));
         auto oldFormat=*extended;oldFormat.schemaVersion=1;QVERIFY(!validateRuntimePartitionPlan(oldFormat));
         QVERIFY(!buildRuntimePartitionPlan("project","r1","node",1,inputs(1),nullptr,nullptr,0));
-        QVERIFY(!buildRuntimePartitionPlan("project","r1","node",1,inputs(1),nullptr,nullptr,100001));
+        QVERIFY(!buildRuntimePartitionPlan("project","r1","node",1,inputs(1),nullptr,nullptr,200001));
         QVERIFY(!buildRuntimePartitionPlan("project","r2","node",2,values,&*extended,nullptr,4096));
-        const auto next=buildRuntimePartitionPlan("project","r2","node",2,values,&*extended,nullptr,100000);
+        const auto next=buildRuntimePartitionPlan("project","r2","node",2,values,&*extended,nullptr,200000);
         QVERIFY(next);QCOMPARE(owners(*next),owners(*extended));
     }
     void moreThan4096PointsRemainInOnePartition()
@@ -56,15 +56,15 @@ private slots:
     }
     void fullCapacityCanonicalAndOrderIndependent()
     {
-        auto values = inputs(100000, 100);
+        auto values = inputs(200000, 100);
         const auto first = plan(values); QVERIFY(first); QCOMPARE(first->partitions.size(), 100);
         const auto bytes = encodeRuntimePartitionPlan(*first);
         QVERIFY(!bytes.isEmpty()); QVERIFY(decodeRuntimePartitionPlan(bytes));
-        QCOMPARE(owners(*first).size(), 100000);
+        QCOMPARE(owners(*first).size(), 200000);
         std::reverse(values.begin(), values.end());
         const auto second = plan(values); QVERIFY(second);
         QCOMPARE(runtimePartitionPlanDigest(*first), runtimePartitionPlanDigest(*second));
-        QVERIFY(!plan(inputs(100001, 80)));
+        QVERIFY(!plan(inputs(200001, 80)));
         QVERIFY(!plan(inputs(101, 101)));
     }
     void incrementalOwnershipAndBindingReplacement()

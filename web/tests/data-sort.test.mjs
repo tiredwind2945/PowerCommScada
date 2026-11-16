@@ -9,3 +9,6 @@ assert.equal(points[0].displayOrdinal,undefined);
 assert.deepEqual(sortPointDirectory(Array.from({length:1252},(_,i)=>({name:`点${1252-i}`})),{key:'name'})[0].displayOrdinal,1252);
 assert.deepEqual(sortPointDirectory(points,{key:'ordinal'},100).map(p=>p.displayOrdinal),[101,102,103]);
 assert.deepEqual(sortPointDirectory(points,{key:'name'},100).map(p=>p.displayOrdinal),[102,103,101]);
+const times={a:{seconds:'9223372036854775807',nanos:1},b:{seconds:'9223372036854775807',nanos:2}};
+assert.deepEqual(sortPointDirectory(points,{key:'receivedTime'},0,times).map(p=>p.pointId),['a','b','c']);
+assert.deepEqual(sortPointDirectory(points,{key:'receivedTime',direction:'descending'},0,times).map(p=>p.pointId),['b','a','c']);

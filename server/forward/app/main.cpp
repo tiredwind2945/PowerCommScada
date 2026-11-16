@@ -419,6 +419,8 @@ int main(int argc, char *argv[])
     stopPoll.setInterval(100);
     QObject::connect(&stopPoll, &QTimer::timeout, &app, [&] {
         if (!stopRequested) return;
+        if (qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ACTIVATION_STOP") == 1)
+            qInfo().noquote() << "FORWARD_PROCESS_STOP_REQUESTED";
         stopPoll.stop();
         stopDeadline.start(30000);
         if (runtime->state() == PowerComm::App::ProjectRuntimeState::Empty
@@ -464,7 +466,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.unite({QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
+            hello.capabilities.unite({QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));
@@ -501,6 +503,7 @@ int main(int argc, char *argv[])
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
             // Preserve the v1 hello bound and all existing control capabilities.
             if(protocolQueue&&protocolQueue->status()["ready"].toBool())hello.capabilities.insert("protocolEventsV1");
+            if(hello.capabilities.size()>32)hello.capabilities.remove("largeSingleModelV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("networkDiagnosticsV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("protocolEventsV1");
             scadaClient = std::make_unique<PowerCommForwarder::Scada::ManagedScadaTlsClient>();

@@ -25,6 +25,7 @@ class ForwardingConfigurationTest final:public QObject {
 private slots:
     void untimedAddressesRoundTripAndPreserveNumericFamilies();
     void strictBoundedIdentityAndLosslessRoundTrip();
+    void longIdentifierConfigurationAndBackupExceedFormerLimit();
     void rejectsUnknownFieldsWrongTypesAndUnsupportedControl();
     void bindingsReserveAddressesEvenWhenDisabled();
     void rejectsOverlappingModbusRangesAndListenerEndpoints();
@@ -37,6 +38,19 @@ private slots:
     void ev8000ProfileRoundTripAndSafety();
     void boundedRangesPreserveIdentityAndRejectCollisions();
 };
+void ForwardingConfigurationTest::longIdentifierConfigurationAndBackupExceedFormerLimit()
+{
+    auto c=sample(); c.destinations[0].destinationId=QString(64,QChar('d')); auto templateMapping=c.mappings[0];templateMapping.destinationId=c.destinations[0].destinationId; c.mappings.clear(); c.mappings.reserve(200000);
+    for(int i=0;i<200000;++i){auto m=templateMapping;const auto suffix=QStringLiteral("%1").arg(i,6,10,QChar('0'));m.mappingId=QString(58,QChar('m'))+suffix;m.sourcePointId=QString(58,QChar('p'))+suffix;m.iec104Address->ioa=quint32(i+1);c.mappings.append(std::move(m));}
+    QString error; QVERIFY2(validateForwardingConfiguration(c,&error),qPrintable(error));
+    const auto data=encodeForwardingConfiguration(c);qInfo()<<"encoded bytes"<<data.size();QVERIFY(data.size()>64*1024*1024);QVERIFY(data.size()<MaximumForwardingConfigurationBytes);
+    ForwardingConfiguration decoded;QVERIFY2(decodeForwardingConfiguration(data,&decoded,&error),qPrintable(error));QCOMPARE(decoded.mappings.size(),qsizetype(200000));
+    decoded={};c={};
+    ForwardingConfigurationRecord original{"project-1","revision-1",1,data,QCryptographicHash::hash(data,QCryptographicHash::Sha256)};
+    const auto archive=ForwardingConfigurationPackageCodec::encode(original);QVERIFY(!archive.isEmpty());
+    ForwardingConfigurationRecord restored;QVERIFY2(ForwardingConfigurationPackageCodec::decode(archive,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+    QCOMPARE(restored.configurationJson,data);QCOMPARE(restored.sha256,original.sha256);
+}
 void ForwardingConfigurationTest::strictBoundedIdentityAndLosslessRoundTrip()
 {
     QVERIFY(isForwardingIdentifier(QString(64,'a')));QVERIFY(!isForwardingIdentifier(QString(65,'a')));QVERIFY(!isForwardingIdentifier(u"a\n"));QVERIFY(!isForwardingIdentifier(u"_a"));
@@ -128,7 +142,7 @@ void ForwardingConfigurationTest::ev8000ProfileRoundTripAndSafety()
 void ForwardingConfigurationTest::boundedRangesPreserveIdentityAndRejectCollisions()
 {
     auto c=sample(); c.mappings.clear();
-    c.iec104Ranges.append({"range-1","upstream-1","channel-1",1,1,100000,1,1,true});
+    c.iec104Ranges.append({"range-1","upstream-1","channel-1",1,1,200000,1,1,true});
     QString error; QVERIFY2(validateForwardingConfiguration(c,&error),qPrintable(error));
     ForwardingConfiguration decoded; const auto data=encodeForwardingConfiguration(c);
     QVERIFY(decodeForwardingConfiguration(data,&decoded)); QCOMPARE(encodeForwardingConfiguration(decoded),data);
@@ -136,12 +150,12 @@ void ForwardingConfigurationTest::boundedRangesPreserveIdentityAndRejectCollisio
     QVector<ForwardingMapping> expanded; auto p=point(LogicalPointType::SinglePoint,1);
     QVERIFY(expandForwardingRangesForPoint(c,p,&expanded)); QCOMPARE(expanded.size(),1);
     const auto id=expanded[0].mappingId; QCOMPARE(expanded[0].iec104Address->ioa,quint32(1));
-    p.iec104Inputs[0].ioa=100000; QVERIFY(expandForwardingRangesForPoint(c,p,&expanded));
-    QCOMPARE(expanded[0].mappingId,id); QCOMPARE(expanded[0].iec104Address->ioa,quint32(100000));
-    p.iec104Inputs[0].ioa=100001; QVERIFY(expandForwardingRangesForPoint(c,p,&expanded)); QVERIFY(expanded.isEmpty());
+    p.iec104Inputs[0].ioa=200000; QVERIFY(expandForwardingRangesForPoint(c,p,&expanded));
+    QCOMPARE(expanded[0].mappingId,id); QCOMPARE(expanded[0].iec104Address->ioa,quint32(200000));
+    p.iec104Inputs[0].ioa=200001; QVERIFY(expandForwardingRangesForPoint(c,p,&expanded)); QVERIFY(expanded.isEmpty());
     p.iec104Inputs[0].ioa=1; p.iec104Inputs.append({"input-2","another",2,1,true});
     QVERIFY(!expandForwardingRangesForPoint(c,p,&expanded));
-    auto bad=c; bad.iec104Ranges[0].lastInputIoa=100001; QVERIFY(!validateForwardingConfiguration(bad));
+    auto bad=c; bad.iec104Ranges[0].lastInputIoa=200001; QVERIFY(!validateForwardingConfiguration(bad));
     bad=c; bad.iec104Ranges[0].firstOutputIoa=0xffffff; QVERIFY(!validateForwardingConfiguration(bad));
     bad=c; bad.iec104Ranges[0].outputTypeId=13; QVERIFY(!validateForwardingConfiguration(bad));
     c.iec104Ranges[0].lastInputIoa=100;

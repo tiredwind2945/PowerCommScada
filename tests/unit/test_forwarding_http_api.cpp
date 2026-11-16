@@ -29,6 +29,7 @@ struct State
     identity::IssuedSession session;
     std::atomic<bool> revoked{false};
     bool revokeBeforeCommit = false;
+    int delayBeforeCommitMillis = 0;
     bool revokeAfterCommit = false;
     bool revokeOnRead = false;
     bool changeRevisionOnRead = false;
@@ -172,6 +173,7 @@ public:
         quint64 expectedRevision, QStringView operation, QStringView actor,
         std::function<bool()> authorize) override
     {
+        if (m_state->delayBeforeCommitMillis) QThread::msleep(m_state->delayBeforeCommitMillis);
         if (m_state->revokeBeforeCommit) {
             QMutexLocker lock(&m_state->mutex);
             m_state->authorization.bindings.clear();
@@ -468,6 +470,23 @@ private slots:
         QCOMPARE(wait(h.api.draft(request)).status, 409);
         h.state->draft.basedOnRevisionId = "old-live";
         QCOMPARE(wait(h.api.draft(h.request())).status, 409);
+    }
+    void largeSaveCanFinishPastNormalBudgetAndStillRechecksAuthorization()
+    {
+        auto model=configuration();model.mappings.reserve(40001);
+        for(int i=0;i<40001;++i) { project::ForwardingMapping m;m.mappingId=QStringLiteral("map-%1").arg(i);m.sourcePointId=QStringLiteral("point-%1").arg(i);m.destinationId=model.destinations[0].destinationId;m.iec104Address=project::ForwardingIec104Address{quint32(i+1),30};model.mappings.append(m); }
+        QVERIFY(project::forwardingLargeCapacityConfiguration(model));
+        auto smaller=model;smaller.mappings.removeLast();QCOMPARE(project::forwardingBudgetMillis(smaller),project::NormalForwardingBudgetMillis);
+        QCOMPARE(project::forwardingBudgetMillis(model),project::LargeForwardingBudgetMillis);
+        Harness h;h.state->delayBeforeCommitMillis=21000;
+        const auto response=wait(h.api.saveDraft(h.saveRequest(model)));
+        QCOMPARE(response.status,200);QCOMPARE(h.state->saves.load(),1);QCOMPARE(h.state->commitAuthorizationChecks.load(),1);
+        Harness revoked;revoked.state->revokeBeforeCommit=true;
+        QCOMPARE(wait(revoked.api.saveDraft(revoked.saveRequest(model))).status,403);
+        QCOMPARE(revoked.state->saves.load(),0);QCOMPARE(revoked.state->commitAuthorizationChecks.load(),1);
+        Harness after;after.state->revokeAfterCommit=true;
+        const auto unknown=wait(after.api.saveDraft(after.saveRequest(model)));
+        QCOMPARE(unknown.status,503);QVERIFY(unknown.body.contains("FORWARDING_SAVE_RESULT_UNKNOWN"));QCOMPARE(after.state->saves.load(),1);
     }
     void saveReturnsDurableReceiptAndReplaysOldResultAfterNewerSaves()
     {

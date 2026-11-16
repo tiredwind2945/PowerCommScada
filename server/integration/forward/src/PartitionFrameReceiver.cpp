@@ -387,7 +387,11 @@ PartitionFrameResult PartitionFrameReceiver::completed(const GlobalPartitionWrit
         }
         return {};
     }
-    if (!result.write.applied) return s.invalidate(pending.ack.identity,pending.cursor,*entry);
+    if (!result.write.applied) {
+        qWarning().noquote() << "PARTITION_FRAME_WRITE_REJECTED" << pending.partition
+            << "incarnation" << pending.cursor.incarnation << "ackKind" << int(pending.ack.kind);
+        return s.invalidate(pending.ack.identity,pending.cursor,*entry);
+    }
     entry->gate=std::move(pending.gate); entry->stream=std::move(pending.stream); entry->snapshotId=std::move(pending.snapshotId);
     if (pending.ack.kind==PartitionDataKind::SnapshotAck) entry->ready=true;
     else if (pending.ack.kind==PartitionDataKind::DeltaAck) {
@@ -407,6 +411,9 @@ QVector<PartitionDataFrame> PartitionFrameReceiver::expire(qint64 now)
     auto &s=*m_impl;
     for (auto it=s.entries.begin();it!=s.entries.end();++it)
         if (it.value()->receiving && now>it.value()->deadline) {
+            qWarning().noquote() << "PARTITION_FRAME_EXPIRED" << it.key()
+                << "incarnation" << it.value()->stagingCursor.incarnation
+                << "pending" << it.value()->pending;
             const auto result = s.invalidate(it.value()->stagingIdentity,it.value()->stagingCursor,*it.value());
             if (result.ack) expired.append(*result.ack);
         }

@@ -58,10 +58,10 @@ PartitionDataIdentity PartitionedPointSender::identity(const Entry &e) const
 {
     return {m_plan.projectId,m_plan.revisionId,m_plan.nodeId,m_instance,e.id,m_planDigest,m_sessionEpoch,e.incarnation};
 }
-void PartitionedPointSender::fail(Entry &e)
+void PartitionedPointSender::fail(Entry &e, const char *reason)
 {
     if (e.phase == Phase::Resync) return;
-    qWarning().noquote()<<"PARTITION_SENDER_RESYNC"<<e.id<<"incarnation"<<e.incarnation<<"phase"<<int(e.phase)<<"sentKind"<<int(e.sentKind)<<"ticket"<<e.ticket<<"transportDone"<<e.transportDone<<"ackDone"<<e.ackDone;
+    qWarning().noquote()<<"PARTITION_SENDER_RESYNC"<<e.id<<"reason"<<reason<<"incarnation"<<e.incarnation<<"phase"<<int(e.phase)<<"sentKind"<<int(e.sentKind)<<"ticket"<<e.ticket<<"transportDone"<<e.transportDone<<"ackDone"<<e.ackDone;
     m_journal.failPartition(e.id, e.incarnation);
     e.phase = Phase::Resync; e.snapshot = {}; e.receipt.clear(); e.deadline = 0;
     e.ackDone = false; ++m_resynchronizations;
@@ -73,7 +73,7 @@ void PartitionedPointSender::fail(Entry &e)
 void PartitionedPointSender::applyJournalFailures()
 {
     for (const auto &id : m_journal.takeResyncTransitions()) {
-        auto it = m_entries.find(id); if (it != m_entries.end()) fail(*it);
+        auto it = m_entries.find(id); if (it != m_entries.end()) fail(*it, "journal");
     }
 }
 bool PartitionedPointSender::observe(const ProjectedPointObservation &value, QString *error)
@@ -89,7 +89,7 @@ void PartitionedPointSender::expire(qint64 now)
     for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
         auto &e = *it;
         if (!e.deadline || now < e.deadline) continue;
-        if (e.phase != Phase::Resync) {qWarning().noquote()<<"PARTITION_SENDER_TIMEOUT"<<e.id<<"now"<<now<<"deadline"<<e.deadline; fail(e);}
+        if (e.phase != Phase::Resync) {qWarning().noquote()<<"PARTITION_SENDER_TIMEOUT"<<e.id<<"now"<<now<<"deadline"<<e.deadline; fail(e, "timeout");}
         else if (e.ticket && e.transportDone) {
             // The response was lost. Retry the same old incarnation; the
             // authority must return its cached old-to-new decision.
@@ -122,14 +122,14 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
             if (!snapshot) {
                 if (!snapshotError.isEmpty() && snapshotError != QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE")) {
                     if (error) *error = snapshotError;
-                    fail(e);
+                    fail(e, "snapshot_encode");
                 }
                 continue;
             }
             const auto begin = QJsonDocument::fromJson(snapshot->snapshot.begin).object();
             bool ok = false; const auto sequence = begin.value("nextSequence").toString().toULongLong(&ok);
             if (!ok || !sequence || begin.value("streamId").toString().isEmpty()
-                || begin.value("snapshotId").toString().isEmpty()) { fail(e); continue; }
+                || begin.value("snapshotId").toString().isEmpty()) { fail(e, "snapshot_metadata"); continue; }
             e.sequence = sequence; e.streamId = begin.value("streamId").toString();
             e.snapshotId = begin.value("snapshotId").toString(); e.snapshot = std::move(snapshot->snapshot);
             e.snapshotIndex = 0; e.phase = Phase::SendingSnapshot; e.deadline = now + m_budget.timeoutMs;
@@ -152,7 +152,7 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
                 bool okFirst = false, okLast = false;
                 const auto first = updates.isEmpty() ? 0 : updates.first().toObject().value("sequence").toString().toULongLong(&okFirst);
                 const auto last = updates.isEmpty() ? 0 : updates.last().toObject().value("sequence").toString().toULongLong(&okLast);
-                if (!okFirst || !okLast || first != e.sequence || last < first || last == std::numeric_limits<quint64>::max()) { fail(e); continue; }
+                if (!okFirst || !okLast || first != e.sequence || last < first || last == std::numeric_limits<quint64>::max()) { fail(e, "batch_sequence"); continue; }
                 frame.kind = PartitionDataKind::Delta; frame.sequence = first; frame.payload = batch->payload;
                 e.sentNextSequence = last + 1;
             }
@@ -160,7 +160,7 @@ std::optional<PartitionSenderOffer> PartitionedPointSender::next(qint64 now, QSt
             frame.kind = PartitionDataKind::Resync; frame.sequence = 1;
         } else continue;
         const auto bytes = encodePartitionDataFrame(frame);
-        if (bytes.isEmpty() || bytes.size() + 4 > m_budget.maxFrameBytes) { fail(e); continue; }
+        if (bytes.isEmpty() || bytes.size() + 4 > m_budget.maxFrameBytes) { fail(e, "frame_encode"); continue; }
         const auto charge = bytes.size() + 4;
         if (charge > m_budget.nodeWireBytes - m_wireBytes) continue;
         if (m_nextTicket == std::numeric_limits<quint64>::max()) { m_active = false; return std::nullopt; }
@@ -183,12 +183,12 @@ void PartitionedPointSender::finish(Entry &e, qint64 now)
     m_wireBytes -= e.wireBytes; m_tickets.remove(e.ticket); e.ticket = 0; e.wireBytes = 0;
     if (e.phase == Phase::Resync) return;
     if (e.sentKind == PartitionDataKind::SnapshotEnd) {
-        if (!m_journal.acknowledgeSnapshot(e.id,e.incarnation,e.receipt)) { fail(e); return; }
+        if (!m_journal.acknowledgeSnapshot(e.id,e.incarnation,e.receipt)) { fail(e, "snapshot_receipt"); return; }
         const auto target = m_journal.nextSequence(e.id,e.incarnation);
-        if (!target) { fail(e); return; }
+        if (!target) { fail(e, "snapshot_sequence"); return; }
         e.catchupTarget = *target; e.phase = Phase::Catchup; e.snapshot = {}; e.deadline = 0;
     } else if (e.sentKind == PartitionDataKind::Delta) {
-        if (!m_journal.acknowledgeBatch(e.id,e.incarnation,e.receipt)) { fail(e); return; }
+        if (!m_journal.acknowledgeBatch(e.id,e.incarnation,e.receipt)) { fail(e, "batch_receipt"); return; }
         e.sequence = e.sentNextSequence; e.deadline = 0;
     } else if (e.sentKind == PartitionDataKind::SyncBarrier) {
         e.phase = Phase::Live; e.deadline = 0;
@@ -204,7 +204,7 @@ bool PartitionedPointSender::completed(quint64 ticket, bool sent, qint64 now)
     if (!m_active || now < 0 || now > std::numeric_limits<qint64>::max() - m_budget.timeoutMs
         || it == m_entries.end() || it->ticket != ticket || it->transportDone) return false;
     auto &e = *it; e.transportDone = true;
-    if (!sent) { m_wireBytes -= e.wireBytes; m_tickets.remove(ticket); e.ticket = 0; e.wireBytes = 0; fail(e); return true; }
+    if (!sent) { m_wireBytes -= e.wireBytes; m_tickets.remove(ticket); e.ticket = 0; e.wireBytes = 0; fail(e, "transport"); return true; }
     if (e.phase == Phase::Resync && e.sentKind != PartitionDataKind::Resync) {
         m_wireBytes -= e.wireBytes; m_tickets.remove(ticket); e.ticket = 0; e.wireBytes = 0; return true;
     }
@@ -228,7 +228,7 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
         // The center may have detected a gap first. Fence this partition
         // immediately, then either consume its authorization or ask again
         // after an outstanding transport write completes.
-        if (e.phase != Phase::Resync) fail(e);
+        if (e.phase != Phase::Resync) fail(e, "peer_resync");
         if (e.ticket && !e.transportDone) return true;
         if (e.ticket) { m_wireBytes -= e.wireBytes; m_tickets.remove(e.ticket); e.ticket = 0; e.wireBytes = 0; }
         if (!m_journal.restartPartition(e.id,e.incarnation,latest,error)) return false;
@@ -256,7 +256,12 @@ bool PartitionedPointSender::receive(const PartitionDataFrame &frame, qint64 now
         || (e.sentKind == PartitionDataKind::SyncBarrier && frame.kind == PartitionDataKind::SyncBarrierAck
             && frame.streamId == e.streamId && frame.snapshotId == e.snapshotId);
     if (!e.ticket || e.ackDone || frame.sequence != e.sentSequence || frame.receiptSha256 != e.receipt || !matches) {
-        fail(e); return true;
+        qWarning().noquote() << "PARTITION_SENDER_ACK_MISMATCH" << e.id
+            << "receivedKind" << int(frame.kind) << "sentKind" << int(e.sentKind)
+            << "ticket" << e.ticket << "ackDone" << e.ackDone
+            << "sequenceMatches" << (frame.sequence == e.sentSequence)
+            << "receiptMatches" << (frame.receiptSha256 == e.receipt) << "kindMatches" << matches;
+        fail(e, "unexpected_ack"); return true;
     }
     if (frame.kind == PartitionDataKind::SnapshotAck) e.lastSnapshotAck=frame;
     else if (frame.kind == PartitionDataKind::SnapshotProgressAck) e.lastProgressAck=frame;

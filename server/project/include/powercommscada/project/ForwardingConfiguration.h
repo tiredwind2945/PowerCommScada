@@ -9,12 +9,12 @@
 
 namespace powercommscada::project {
 
-inline constexpr qsizetype MaximumForwardingConfigurationBytes = 64 * 1024 * 1024;
+inline constexpr qsizetype MaximumForwardingConfigurationBytes = 128 * 1024 * 1024;
 inline constexpr qsizetype MaximumForwardingDestinations = 100;
-inline constexpr qsizetype MaximumForwardingMappings = 100000;
-inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 40000;
+inline constexpr qsizetype MaximumForwardingMappings = 200000;
+inline constexpr qsizetype MaximumForwardingMappingsPerDestination = 200000;
 inline constexpr qsizetype MaximumForwardingIec104Ranges = 256;
-inline constexpr qsizetype MaximumForwardingRangePoints = 100000;
+inline constexpr qsizetype MaximumForwardingRangePoints = 200000;
 
 enum class ForwardingProtocol { Iec104Server, ModbusTcpServer, UdpSender };
 enum class ForwardingQualityLossPolicy { AllowWithDiagnostic, Reject };
@@ -124,6 +124,23 @@ struct ForwardingConfiguration {
     QVector<ForwardingMapping> mappings;
     QVector<ForwardingIec104Range> iec104Ranges;
 };
+
+// Larger configurations retain the same bounded pools and authorization checks,
+// but need a wider per-operation deadline for complete reference validation.
+inline bool forwardingLargeCapacityConfiguration(const ForwardingConfiguration &configuration)
+{
+    quint64 points = quint64(configuration.mappings.size());
+    for (const auto &range : configuration.iec104Ranges) {
+        if (range.lastInputIoa >= range.firstInputIoa)
+            points += quint64(range.lastInputIoa) - range.firstInputIoa + 1;
+        if (points > 40000) return true;
+    }
+    return points > 40000;
+}
+inline constexpr int NormalForwardingBudgetMillis = 20000;
+inline constexpr int LargeForwardingBudgetMillis = 180000;
+inline int forwardingBudgetMillis(const ForwardingConfiguration &configuration)
+{ return forwardingLargeCapacityConfiguration(configuration) ? LargeForwardingBudgetMillis : NormalForwardingBudgetMillis; }
 
 struct ForwardingConfigurationRecord {
     QString projectId;

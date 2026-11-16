@@ -1,0 +1,5 @@
+Isolated MySQL 8.0.46, 2026-11-16, temporary datadir only.
+0059_01_scope_graph_capacity.sql and 0059_02_scope_plan_capacity.sql applied to isolated MEDIUMBLOB tables with existing rows.
+Both columns became LONGBLOB; original 14-byte and 13-byte rows survived and 20,000,000-byte values were inserted and read back in both tables. SHA-256 values of the 20,000,000-byte values: graph 99f41978a82beb997f5ea2eb43afce3f07c4c019c402998f11076f94ae20f050; plan 3ec5a92c42ba846317bb2840cd50a044c84fee84f785628a8653e8b9142b8e19.
+Separately, powercommscada_integration_mysql_system_info used a newly created temporary database, applied the registered migrations through 57, then upgraded to 59, and tested permissions and revocation: 3 passed, 0 failed, 0 skipped (21009 ms).
+MySQL temporary server shut down normally; see runner.log and test.log. No existing instance was accessed or changed.

@@ -32,7 +32,7 @@ bool validatePointAssignments(const PointAssignmentRecord&r,const EquipmentDirec
 }
 bool validateSecurityGraph(const SecurityGraphRecord&r,QString*e){identity::ScopeGraph g;if(!r.graphVersion||r.sha256.size()!=32||sha(r.graphJson)!=r.sha256||!identity::decodeScopeGraph(r.graphJson,&g,e))return false;return g.projectId==r.projectId&&g.revisionId==r.revisionId&&g.graphVersion==r.graphVersion&&g.directoryRowVersion==r.directoryRowVersion&&g.assignmentRowVersion==r.assignmentRowVersion;}
 bool buildSecurityGraph(const EquipmentDirectory&d,const PointAssignmentRecord&a,const QSet<QString>&points,const std::optional<SecurityGraphRecord>&previous,const ScopeVersionStamp&stamp,SecurityGraphRecord*out,QString*e){
- if(!out||!stamp.graphVersion||!stamp.iamVersion||points.size()>100000||a.assignments.size()>100000)return false;
+ if(!out||!stamp.graphVersion||!stamp.iamVersion||points.size()>MaximumPublishedScopePoints||a.assignments.size()>MaximumPublishedScopePoints)return false;
  if(a.assignments.size()<=MaximumPointAssignments){if(!validatePointAssignments(a,d,points,e))return false;}
  else {QSet<QString> seen;for(qsizetype offset=0;offset<a.assignments.size();offset+=500){PointAssignmentRecord page=a;page.assignments=a.assignments.mid(offset,500);if(!validatePointAssignments(page,d,points,e))return false;for(const auto &row:page.assignments){if(seen.contains(row.pointId))return fail(e,"主归属重复");seen.insert(row.pointId);}}}
  identity::ScopeGraph g;g.projectId=d.projectId;g.revisionId=a.revisionId;g.graphVersion=stamp.graphVersion;g.iamVersion=stamp.iamVersion;g.directoryRowVersion=stamp.directoryRowVersion;g.assignmentRowVersion=stamp.assignmentRowVersion;

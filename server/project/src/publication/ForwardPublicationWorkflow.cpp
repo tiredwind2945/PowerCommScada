@@ -93,6 +93,8 @@ bool ForwardPublicationWorkflow::begin(
                != source.expectedActualRevision
         || !session.expectedConfigRevisions.contains(source.projectId))
         return false;
+    if (!source.runtimeBundle && source.projectModelJson.size() > 16 * 1024 * 1024
+        && !session.negotiatedCapabilities.contains(QStringLiteral("largeSingleModelV1"))) return false;
     PrepareForwardConfig candidate;
     candidate.context = {
         source.projectId, source.nodeId, session.instanceId,

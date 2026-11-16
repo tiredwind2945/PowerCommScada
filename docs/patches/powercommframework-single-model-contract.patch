@@ -1,0 +1,21 @@
+--- a/app/src/model/projectmodeljsoncodec.cpp
++++ b/app/src/model/projectmodeljsoncodec.cpp
+@@ -12,7 +12,7 @@
+ namespace PowerComm::App {
+ namespace {
+ 
+-constexpr qsizetype maximumProjectJsonBytes = 256 * 1024 * 1024;
++constexpr qsizetype maximumProjectJsonBytes = ProjectModelJsonCodec::MaximumDecodedBytes;
+ 
+ const QStringList sendModes{QStringLiteral("onChange"), QStringLiteral("everyUpdate"),
+                            QStringLiteral("periodic"), QStringLiteral("changeOrPeriodic")};
+--- a/app/include/powercomm/app/model/projectmodeljsoncodec.h
++++ b/app/include/powercomm/app/model/projectmodeljsoncodec.h
+@@ -11,6 +11,7 @@
+ class ProjectModelJsonCodec
+ {
+ public:
++    static constexpr qsizetype MaximumDecodedBytes = 256 * 1024 * 1024;
+     static AppResult<QByteArray> encode(const ProjectModel &project);
+     static AppResult<ProjectModel> decode(const QByteArray &json);
+ };

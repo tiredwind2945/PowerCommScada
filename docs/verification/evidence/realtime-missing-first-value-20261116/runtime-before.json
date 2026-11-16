@@ -1,0 +1,85 @@
+{
+  "project": {
+    "activeRevisionId": "draft-01f42d3c-234b-4657-b37b-30803a1ec616",
+    "name": "默认工程",
+    "projectId": "default-project",
+    "rowVersion": "5",
+    "status": "active"
+  },
+  "runtime": {
+    "nodes": [
+      {
+        "nodeId": "node-1",
+        "observation": {
+          "evidence": {
+            "configRevision": "draft-01f42d3c-234b-4657-b37b-30803a1ec616",
+            "instanceId": "18b2a6b7-b5f7-46d1-b3e2-98e99b7b5fbd",
+            "nodeId": "node-1",
+            "projectId": "default-project",
+            "requestId": "62e754c4-4e26-4f44-8efc-5ca067e3a863",
+            "sampledTime": {
+              "nanos": 275000000,
+              "seconds": "1794791886"
+            },
+            "sequence": "588",
+            "sessionEpoch": "2"
+          },
+          "reason": "",
+          "receivedTime": {
+            "nanos": 277000000,
+            "seconds": "1794791886"
+          },
+          "runtimeStatistics": [
+            {
+              "channelId": "channel-0afd11e4-1b59-4c2c-a98c-cafd812aa6ec",
+              "completedRequests": "0",
+              "failedRequests": "0",
+              "generation": "1",
+              "lastReceiveTime": "2026-11-16T00:59:54.355Z",
+              "lastSubmitTime": null,
+              "queuedRequests": 0,
+              "receivedPoints": "10002",
+              "state": "running",
+              "submittedRequests": "0",
+              "udp": null
+            },
+            {
+              "channelId": "channel-1a363f3c-5088-4c1a-a077-0642df9151b0",
+              "completedRequests": "0",
+              "failedRequests": "0",
+              "generation": "10",
+              "lastReceiveTime": "2026-11-16T00:59:19.163Z",
+              "lastSubmitTime": null,
+              "queuedRequests": 0,
+              "receivedPoints": "21727",
+              "state": "running",
+              "submittedRequests": "0",
+              "udp": null
+            },
+            {
+              "channelId": "channel-6a16df15-efd5-4027-9064-c0ec058ccea7",
+              "completedRequests": "0",
+              "failedRequests": "0",
+              "generation": "270",
+              "lastReceiveTime": null,
+              "lastSubmitTime": null,
+              "queuedRequests": 0,
+              "receivedPoints": "0",
+              "state": "disconnected",
+              "submittedRequests": "0",
+              "udp": null
+            }
+          ],
+          "schemaVersion": 1,
+          "status": "current",
+          "validForMillis": 5876
+        },
+        "outputs": []
+      }
+    ],
+    "projectId": "default-project",
+    "revisionId": "draft-01f42d3c-234b-4657-b37b-30803a1ec616",
+    "schemaVersion": 1
+  },
+  "loggedOut": true
+}

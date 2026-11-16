@@ -95,16 +95,24 @@ test('state preview rejects altered scope, digest, totals, ordering, point ident
  const invalid=[b=>b.revisionRowVersion='3',b=>b.setupRowVersion='2',b=>b.projectId='other',b=>b.filter.text='other',b=>b.totalCount=2,b=>b.totalPages=2,b=>b.pageNumber=2,b=>b.pageSize=100,b=>b.previewSha256='invalid',b=>b.rows[0].point.revisionId='other',b=>b.rows[0].point.stateSemantics={schemaVersion:1,falseText:'人工0',trueText:'人工1'},b=>b.rows[0].candidate.plannedPoint.iec104Inputs[0].enabled=false,b=>b.rows[0].candidate.stateDefaultCandidate.evidence=['x'.repeat(129)],b=>b.rows[0].candidate.stateDefaultCandidate.origin='manual',b=>{b.totalCount=2;b.rows.push(structuredClone(b.rows[0]));}];
  for(const mutate of invalid){const body=previewResponse();mutate(body);const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>reply(body)});await assert.rejects(client.stateDefaultsPage(previewFields),e=>e.status===502);}
 });
-test('state preview supports 10000 candidates, last page and empty filtered results without reading other pages',async()=>{
- let calls=0;let body={...previewResponse(),pageNumber:200,totalCount:10000,totalPages:200};body.rows=Array.from({length:50},(_,i)=>{const row=structuredClone(body.rows[0]);row.point.pointId=row.candidate.pointId='point-'+String(9950+i).padStart(5,'0');return row;});
+test('state preview supports 200000 candidates, last page and empty filtered results without reading other pages',async()=>{
+ let calls=0;let body={...previewResponse(),pageNumber:4000,totalCount:200000,totalPages:4000};body.rows=Array.from({length:50},(_,i)=>{const row=structuredClone(body.rows[0]);row.point.pointId=row.candidate.pointId='point-'+String(199950+i).padStart(6,'0');return row;});
  const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async()=>{calls++;return reply(body);}});
  assert.equal((await client.stateDefaultsPage({...previewFields,page:'last',expectedPreviewSha256:'a'.repeat(64)})).rows.length,50);assert.equal(calls,1);
+ const over={...body,totalCount:200001,totalPages:4001,pageNumber:4001,rows:body.rows.slice(0,1)};body=over;
+ await assert.rejects(client.stateDefaultsPage({...previewFields,page:'last',expectedPreviewSha256:'a'.repeat(64)}),e=>e.status===502);
  body={...body,totalCount:0,totalPages:1,pageNumber:1,rows:[],filter:{channelId:'c',category:'alarm',text:'none'}};
- assert.equal((await client.stateDefaultsPage({...previewFields,channelId:'c',category:'alarm',text:' none '})).totalCount,0);assert.equal(calls,2);
+ assert.equal((await client.stateDefaultsPage({...previewFields,channelId:'c',category:'alarm',text:' none '})).totalCount,0);assert.equal(calls,3);
  body={...body,previewSha256:'b'.repeat(64)};await assert.rejects(client.stateDefaultsPage({...previewFields,channelId:'c',category:'alarm',text:'none',expectedPreviewSha256:'a'.repeat(64)}),e=>e.status===502);
 });
 test('state preview refuses invalid paging before sending and discards stale session replies',async()=>{
  const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:()=>assert.fail('must not send')});
  for(const patch of [{page:2},{page:'last'},{limit:101},{page:0},{expectedRevisionRowVersion:'0'},{category:'invalid'},{text:'\u0000'},{channelId:'bad id'}])await assert.rejects(client.stateDefaultsPage({...previewFields,...patch}),e=>e.status===400);
  const stale=createSetupClient({projectId:'p',csrfToken:'csrf',isCurrent:()=>false,fetchImpl:async()=>reply(previewResponse())});await assert.rejects(stale.stateDefaultsPage(previewFields),/切换/);
+});
+
+test('automatic plan declares its actual detail and never presents a compact blocked report',async()=>{
+ const fields={revisionId:'r',expectedRevisionRowVersion:'2',expectedSetupRowVersion:'1',detail:'automatic'};let report={schemaVersion:'1',projectId:'p',revisionId:'r',revisionRowVersion:'2',setupRowVersion:'1',ready:true,issues:[],files:[],candidates:[],channels:[],planSha256:'a'.repeat(64),planToken:'b'.repeat(64),planDetail:'automatic'};
+ const client=createSetupClient({projectId:'p',fetchImpl:async()=>reply(report)});assert.equal((await client.plan(fields)).planDetail,'automatic');report={...report,planDetail:'full',ready:false};assert.equal((await client.plan(fields)).planDetail,'full');
+ for(const altered of [{...report,planDetail:'automatic'},{...report,planDetail:'invalid'},{...report,planDetail:undefined}]){report=altered;await assert.rejects(client.plan(fields),/无法核验/);}
 });

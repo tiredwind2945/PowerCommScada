@@ -49,7 +49,7 @@ DbResult<std::unique_ptr<MySqlPackageSnapshotRepository>> MySqlPackageSnapshotRe
 }
 namespace package_snapshot {
 PackageSnapshotResult captureCurrentStorage(QSqlDatabase &db,const PackageSnapshotSink &sink,const PackageSnapshotOptions &options,std::function<void()> boundaryCheck) {
-    require(bool(sink) && options.maximumRecordBytes && options.maximumRecordBytes <= 192ULL * 1024 * 1024
+    require(bool(sink) && options.maximumRecordBytes && options.maximumRecordBytes <= 384ULL * 1024 * 1024
         && options.maximumRecords && options.maximumTotalBytes >= options.maximumRecordBytes
         && options.timeoutMilliseconds > 0 && options.timeoutMilliseconds <= 3600000,
         QStringLiteral("PACKAGE_SNAPSHOT_OPTIONS_INVALID"));
@@ -175,7 +175,7 @@ DbResult<PackageSnapshotResult> MySqlPackageSnapshotRepository::captureInstance(
     if(!access)return R::failure(access.error());
     history_retention::CaptureLease protection(m_impl->db);
     try {
-        require(bool(sink)&&options.maximumRecordBytes&&options.maximumRecordBytes<=192ULL*1024*1024
+        require(bool(sink)&&options.maximumRecordBytes&&options.maximumRecordBytes<=384ULL*1024*1024
             &&options.maximumRecords&&options.maximumTotalBytes>=options.maximumRecordBytes
             &&options.timeoutMilliseconds>0&&options.timeoutMilliseconds<=3600000,
             QStringLiteral("PACKAGE_SNAPSHOT_OPTIONS_INVALID"));

@@ -48,7 +48,7 @@ bool PointSnapshotStaging::sameSession(const ForwardWelcome &welcome) const
 bool PointSnapshotStaging::begin(
     QByteArrayView payload, const ForwardWelcome &currentWelcome,
     const QHash<QString, TrustedSnapshotBinding> &trustedBindings,
-    QString *error)
+    QString *error, bool allowSubset)
 {
     clear();
     if (trustedBindings.size() > PointSnapshotTransferCodec::MaximumPoints)
@@ -66,7 +66,7 @@ bool PointSnapshotStaging::begin(
         channelsByBinding.insert(binding.bindingId, binding.channelId);
         pointIds.insert(it.key());
     }
-    if (!m_verifier.begin(payload, currentWelcome, pointIds, error)) {
+    if (!m_verifier.begin(payload, currentWelcome, pointIds, error, allowSubset)) {
         m_verifier.clear();
         return false;
     }

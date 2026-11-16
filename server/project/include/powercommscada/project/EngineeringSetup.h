@@ -16,13 +16,16 @@ namespace powercommscada::project {
 inline constexpr qsizetype MaximumEngineeringSetupBytes = 192 * 1024 * 1024 - 4096;
 inline constexpr qsizetype MaximumEngineeringFileBytes = 2 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringRawBytes = 8 * 1024 * 1024;
+inline constexpr qsizetype MaximumForwardEngineeringRawBytes = 40 * 1024 * 1024;
 inline constexpr qsizetype MaximumEngineeringPdfBytes = 128 * 1024 * 1024;
-// Central quick generation supports up to ten 10,000-row point tables.
+// Auxiliary and central retain their existing budgets; forward supports 200,000 rows.
 inline constexpr qsizetype MaximumEngineeringRows = 40000;
 inline constexpr qsizetype MaximumCentralEngineeringRows = 100000;
+inline constexpr qsizetype MaximumForwardEngineeringRows = 200000;
 inline constexpr qsizetype MaximumEngineeringFileRows = 10000;
 inline qsizetype engineeringQuickRowLimit(QStringView scheme) {
-    return scheme == u"central" ? MaximumCentralEngineeringRows : MaximumEngineeringRows;
+    return scheme == u"central" ? MaximumCentralEngineeringRows
+        : scheme == u"forward" ? MaximumForwardEngineeringRows : MaximumEngineeringRows;
 }
 inline constexpr auto EngineeringTemplateVersion = "auxiliary-monitor.v1";
 
@@ -91,7 +94,7 @@ QByteArray engineeringStructureDigest(const QJsonObject &);
 // Shared recognition for imported points and existing-point previews in all businesses.
 std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &name, LogicalPointType, const QJsonObject &setup);
 QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &, const QJsonObject &setup);
-enum class EngineeringPlanDetail { Full, Generation };
+enum class EngineeringPlanDetail { Full, Generation, Automatic };
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {},
                                      EngineeringPlanDetail detail = EngineeringPlanDetail::Full);
 int engineeringSourceLimit(QStringView scheme);

@@ -1,0 +1,20 @@
+{
+  "tlsVerified": true,
+  "assets": [
+    {
+      "path": "/assets/index-DFoUgLyX.js",
+      "bytes": 2736741,
+      "sha256": "35c9e9f148c22f8a08ba1b6581e7a2b6de11423333bdb3888516e8678e7270c0",
+      "matches": true
+    },
+    {
+      "path": "/assets/index-DyB6ICdf.css",
+      "bytes": 597901,
+      "sha256": "160d9571fc49072e2f10847656748a0c1f13d830e4fa09f2a28ac6b5fee2a492",
+      "matches": true
+    }
+  ],
+  "healthStatus": "ok",
+  "nonOk": [],
+  "checkCount": 27
+}

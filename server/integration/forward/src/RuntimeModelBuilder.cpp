@@ -1,4 +1,5 @@
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include "powercommscada/integration/forward/ConfigPublication.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include "ForwardingModelProjection_p.h"
 
@@ -12,6 +13,8 @@
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 #include <powercomm/app/model/projectmodel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
+static_assert(PowerComm::App::ProjectModelJsonCodec::MaximumDecodedBytes >= 256 * 1024 * 1024,
+              "Rebuild Framework with the 256 MiB model decoder capacity contract");
 #endif
 
 namespace powercommscada::integration::forward_ {
@@ -21,7 +24,7 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
 {
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     using namespace PowerComm::App;
-    if (source.channels.size() > 256 || source.points.size() > 40000)
+    if (source.channels.size() > 256 || source.points.size() > 200000)
         return {{}, QStringLiteral("MODEL_SOURCE_LIMIT_EXCEEDED")};
     ProjectModel model;
     QHash<QString, const RuntimeIec104ChannelSource *> channels;
@@ -152,7 +155,7 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     if(!forwardingFailure.isEmpty())return {{},forwardingFailure};
     if(!targetNodeId.isEmpty()&&model.channels.isEmpty())return {{},QStringLiteral("MODEL_NODE_NO_ENABLED_CHANNELS")};
     auto encoded = ProjectModelJsonCodec::encode(model);
-    if (!encoded || encoded.value().size() > 64 * 1024 * 1024)
+    if (!encoded || encoded.value().size() > ForwardConfigCodec::MaximumModelBytes)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
     if(!extension.isEmpty()||!evExtension.isEmpty()){
         auto json=QJsonDocument::fromJson(encoded.value()).object();if(!extension.isEmpty())json["scadaDerivedInputs"]=extension;if(!evExtension.isEmpty())json["ev8000Outputs"]=evExtension;

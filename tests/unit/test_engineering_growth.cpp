@@ -8,6 +8,7 @@
 using namespace powercommscada;
 using namespace powercommscada::project;
 namespace {
+void compareFiles(const EngineeringPlan &a,const EngineeringPlan &b) { QCOMPARE(a.report["files"],b.report["files"]); }
 QByteArray encoded(const QJsonObject &o){return QJsonDocument(o).toJson(QJsonDocument::Compact);}
 void comparePlans(const EngineeringPlan &full,const EngineeringPlan &generation) {
     QCOMPARE(full.ready,generation.ready);QCOMPARE(full.sha256,generation.sha256);
@@ -39,13 +40,13 @@ private slots:
         const auto first=planEngineeringSetup(s,{"node-1"});QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report)).left(2000)));
         s.channels=first.projection.channels;s.points=first.projection.points;s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
         ++s.revision.rowVersion;++s.setup.rowVersion;auto generated=first.projection.generated;const auto original=generated["origins"].toObject();QCOMPARE(original.size(),2);auto priorPoints=generated["points"].toObject();for(const auto &id:priorPoints.keys()){auto point=priorPoints[id].toObject();point["name"]="Old name";priorPoints[id]=point;}generated["points"]=priorPoints;
-        const auto check=[&](int change){auto origins=original;if(change>=0){const auto id=origins.keys().at(change);auto origin=origins[id].toObject();origin["autoSourceSha256"]=QString(64,'a');origins[id]=origin;}auto g=generated;g["origins"]=origins;auto testInput=input;testInput["generated"]=g;s.setup.setupJson=encoded(testInput);const auto plan=planEngineeringSetup(s,{"node-1"});comparePlans(plan,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));if(change<0)QVERIFY(plan.ready);else {QVERIFY(!plan.ready);bool found=false;for(const auto &item:plan.report["issues"].toArray())found|=item.toObject()["code"]=="AUTO_IDENTITY_REVIEW";QVERIFY(found);}};
+        const auto check=[&](int change){auto origins=original;if(change>=0){const auto id=origins.keys().at(change);auto origin=origins[id].toObject();origin["autoSourceSha256"]=QString(64,'a');origins[id]=origin;}auto g=generated;g["origins"]=origins;auto testInput=input;testInput["generated"]=g;s.setup.setupJson=encoded(testInput);const auto plan=planEngineeringSetup(s,{"node-1"});comparePlans(plan,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));comparePlans(plan,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic));if(change<0)QVERIFY(plan.ready);else {QVERIFY(!plan.ready);bool found=false;for(const auto &item:plan.report["issues"].toArray())found|=item.toObject()["code"]=="AUTO_IDENTITY_REVIEW";QVERIFY(found);}};
         check(-1);check(0);check(1);
         const auto changedFile=[&](const QByteArray &bytes,const QString &expected){
             auto changed=input;auto sources=changed["sources"].toArray();auto source=sources[0].toObject();auto files=source["files"].toArray();auto file=files[0].toObject();
             file["contentBase64"]=QString::fromLatin1(bytes.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
             files[0]=file;source["files"]=files;sources[0]=source;changed["sources"]=sources;changed["generated"]=first.projection.generated;s.setup.setupJson=encoded(changed);
-            const auto full=planEngineeringSetup(s,{"node-1"});comparePlans(full,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));
+            const auto full=planEngineeringSetup(s,{"node-1"});comparePlans(full,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));comparePlans(full,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic));
             QVERIFY(!full.ready);bool found=false;for(const auto &item:full.report["issues"].toArray())found|=item.toObject()["code"]==expected;QVERIFY(found);
         };
         changedFile("name,typeId,ioa\nRenamed,1,1\nSecond,1,2\n","AUTO_IDENTITY_REVIEW");
@@ -55,7 +56,7 @@ private slots:
     void generationDetailPreservesErrorsAndConflictChecks() {
         EngineeringSnapshot s;s.project.projectId="growth-project";s.project.name="Growth";s.project.activeRevisionId="published-base";s.revision.projectId=s.project.projectId;s.revision.revisionId="draft-growth";s.revision.basedOnRevisionId=s.project.activeRevisionId;
         auto input=growthInput(1,4);s.setup={s.project.projectId,s.revision.revisionId,1,encoded(input)};
-        auto check=[&](){const auto full=planEngineeringSetup(s,{"node-1"});comparePlans(full,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));return full;};
+        auto check=[&](){const auto full=planEngineeringSetup(s,{"node-1"});comparePlans(full,planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation));const auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);comparePlans(full,automatic);compareFiles(full,automatic);return full;};
         for(const auto *scheme:{"forward","central","auxiliary"}){input["scheme"]=scheme;s.setup.setupJson=encoded(input);QVERIFY(check().ready);}input["scheme"]="forward";s.setup.setupJson=encoded(input);
         const auto first=check();QVERIFY(first.ready);s.channels=first.projection.channels;s.points=first.projection.points;s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
         input["generated"]=first.projection.generated;++s.revision.rowVersion;++s.setup.rowVersion;s.setup.setupJson=encoded(input);QVERIFY(check().ready);
@@ -87,12 +88,13 @@ private slots:
         ++s.revision.rowVersion;++s.setup.rowVersion;input=growthInput(3,perChannel);input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
         timer.restart();const auto next=planEngineeringSetup(s,{"node-1"});const auto expandedMs=timer.elapsed();
         timer.restart();const auto generation=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);const auto generationMs=timer.elapsed();comparePlans(next,generation);
+        timer.restart();const auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);const auto automaticMs=timer.elapsed();comparePlans(next,automatic);QCOMPARE(next.report["files"],automatic.report["files"]);
         timer.restart();const auto fullAgain=planEngineeringSetup(s,{"node-1"});const auto fullAgainMs=timer.elapsed();comparePlans(fullAgain,generation);
         QVERIFY2(next.ready,qPrintable(QString::fromUtf8(encoded(next.report)).left(2000)));QCOMPARE(next.projection.points.size(),3*perChannel);QCOMPARE(next.projection.channels.size(),3);QVERIFY(next.projection.directory.equipment.isEmpty());
         QHash<QString,const LogicalPoint*> points;for(const auto &point:next.projection.points)points.insert(point.pointId,&point);
         for(const auto &point:s.points){QVERIFY(points.contains(point.pointId));const auto &retained=*points.value(point.pointId);QCOMPARE(retained.name,point.name);QCOMPARE(retained.unit,point.unit);QCOMPARE(retained.iec104Inputs,point.iec104Inputs);QCOMPARE(bool(retained.historyPolicy),bool(point.historyPolicy));}
         QString error;auto output=input;output["generated"]=next.projection.generated;QJsonObject checked;QVERIFY2(decodeEngineeringSetup(encoded(output),&checked,&error),qPrintable(error));
-        qInfo().nospace()<<"points="<<next.projection.points.size()<<" initialMs="<<initialMs<<" fullMs="<<expandedMs<<" generationMs="<<generationMs<<" fullAgainMs="<<fullAgainMs<<" planSha="<<next.sha256<<" reportSha="<<engineeringDigest(next.report)<<" generatedSha="<<engineeringDigest(next.projection.generated);
+        qInfo().nospace()<<"points="<<next.projection.points.size()<<" initialMs="<<initialMs<<" fullMs="<<expandedMs<<" generationMs="<<generationMs<<" automaticMs="<<automaticMs<<" fullAgainMs="<<fullAgainMs<<" planSha="<<next.sha256<<" reportSha="<<engineeringDigest(next.report)<<" generatedSha="<<engineeringDigest(next.projection.generated);
     }
 };
 QTEST_GUILESS_MAIN(EngineeringGrowthTest)

@@ -613,18 +613,31 @@ QString cellValue(const QString &type, const QString &raw, const QString &inline
 }
 
 Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStringList &strings, const Styles &dateStyles,
-                const Import::Callbacks &callbacks, const std::function<bool(const Import::Record &)> &consume)
+                const Import::Callbacks &callbacks, const std::function<bool(const Import::Record &)> &consume,
+                bool deviceChannelTemplate = false)
 {
     phase(callbacks, "worksheet");
     Xml xml(archive.part(sheet.path), callbacks.cancelled);
     QStringList stack;
     bool root = false, inRow = false, inCell = false, text = false, valueText = false, formula = false, dateStyle = false;
-    bool headerSent = false, sheetData = false, seenValue = false, seenInline = false, seenFormula = false;
+    bool headerSent = false, sheetData = false, seenValue = false, seenInline = false, seenFormula = false, formulaAttrsValid = true;
     int row = 0, previousRow = 0, column = -1, previousColumn = -1, width = 0, rowsRead = 0;
-    QString cellType, raw, inlineText;
+    QString cellType, raw, inlineText, formulaText, formulaType, formulaIndex, formulaRange;
+    struct SharedConcat { int first; int last; int column; int right; };
+    QMap<QString,SharedConcat> sharedConcats;
+    QMap<int,int> rowConcats;
+    QSet<int> rowTextCells;
+    bool deviceTemplate = false;
     Import::Record record;
     const auto sendHeader = [&](Import::Record header) {
         while (!header.cells.isEmpty() && header.cells.last().isEmpty()) header.cells.removeLast();
+        if(deviceChannelTemplate && headerRow==1 && (sheet.name==QStringLiteral("遥信")||sheet.name==QStringLiteral("遥测"))) {
+            QStringList required{QStringLiteral("序号"),QStringLiteral("装置ID"),QStringLiteral("通道ID"),QStringLiteral("装置名称"),QStringLiteral("通道名称")};
+            if(sheet.name==QStringLiteral("遥测"))required.append({QStringLiteral("系数"),QStringLiteral("遥测类型"),QStringLiteral("关联信号名称"),QStringLiteral("调度系数")});
+            else required.append({QStringLiteral("遥信类型"),QStringLiteral("关联信号名称")});
+            deviceTemplate=header.cells.size()==required.size();
+            for(int i=0;i<required.size()&&deviceTemplate;++i)deviceTemplate=header.cells[i].trimmed()==required[i];
+        }
         headerSent = true; width = int(header.cells.size());
         return consume(header);
     };
@@ -636,7 +649,7 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
             }
             const QString parent = stack.isEmpty() ? QString{} : stack.last();
             stack.append(spreadsheetNamespace(xml.reader.namespaceUri()) ? xml.reader.name().toString() : "!" + xml.reader.name().toString());
-            if (parent == "v") reject("XLSX_CELL_INVALID", "单元格 v 值不得嵌套元素", row, column);
+            if (parent == "v" || parent == "f") reject("XLSX_CELL_INVALID", "单元格值或公式不得嵌套元素", row, column);
             if (!spreadsheetNamespace(xml.reader.namespaceUri())) continue;
             if (xml.reader.name() == "sheetData") {
                 if (parent != "worksheet" || sheetData) reject("XLSX_XML_INVALID", "sheetData 位置无效或重复");
@@ -650,7 +663,7 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                 if (!headerSent && row > headerRow) {
                     if (!sendHeader({headerRow, {}, {}})) return {};
                 }
-                previousRow = row; inRow = true; previousColumn = -1; record = {row, {}, {}};
+                previousRow = row; inRow = true; previousColumn = -1; record = {row, {}, {}};rowConcats.clear();rowTextCells.clear();
             } else if (xml.reader.name() == "c") {
                 if (parent != "row" || !inRow || inCell) reject("XLSX_CELL_INVALID", "c 必须是 row 的直接子元素且不得嵌套", row, column);
                 const QString reference = xml.reader.attributes().value("r").toString();
@@ -658,7 +671,7 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                 column = previousColumn + 1;
                 if ((!reference.isEmpty() && (!coordinate(reference, &column, &referenceRow) || referenceRow != row)) || column <= previousColumn)
                     reject("XLSX_CELL_REFERENCE_INVALID", "单元格坐标无效、重复或顺序倒退", row, column);
-                previousColumn = column; inCell = true; formula = false; text = false; valueText = false; raw.clear(); inlineText.clear();
+                previousColumn = column; inCell = true; formula = false; text = false; valueText = false; raw.clear(); inlineText.clear();formulaText.clear();formulaType.clear();formulaIndex.clear();formulaRange.clear();
                 cellType = xml.reader.attributes().value("t").toString();
                 seenValue = seenInline = seenFormula = false;
                 int style = 0;
@@ -669,6 +682,8 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
             } else if (xml.reader.name() == "f") {
                 if (!inCell || parent != "c" || seenFormula) reject("XLSX_CELL_INVALID", "公式 f 必须是 c 的唯一直接子元素", row, column);
                 seenFormula = formula = true;
+                formulaType=xml.reader.attributes().value("t").toString();formulaIndex=xml.reader.attributes().value("si").toString();formulaRange=xml.reader.attributes().value("ref").toString();
+                formulaAttrsValid=true;for(const auto &a:xml.reader.attributes())if(!a.namespaceUri().isEmpty()||(a.name()!="t"&&a.name()!="si"&&a.name()!="ref"))formulaAttrsValid=false;
             } else if (xml.reader.name() == "v") {
                 if (!inCell || parent != "c" || seenValue || seenInline || cellType == "inlineStr") reject("XLSX_CELL_INVALID", "值 v 必须是 c 的唯一直接子元素", row, column);
                 seenValue = valueText = true;
@@ -682,7 +697,8 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
         } else if (xml.reader.isCharacters() && inCell && row >= headerRow) {
             if (valueText) raw += xml.reader.text();
             if (text) inlineText += xml.reader.text();
-            if (raw.size() > Import::MaximumFieldUnits || inlineText.size() > Import::MaximumFieldUnits)
+            if (!stack.isEmpty() && stack.last()=="f") formulaText += xml.reader.text();
+            if (raw.size() > Import::MaximumFieldUnits || inlineText.size() > Import::MaximumFieldUnits || formulaText.size()>Import::MaximumFieldUnits)
                 reject("FIELD_TOO_LONG", "字段超过 2048 个 UTF-16 单元", row, column);
         } else if (xml.reader.isEndElement()) {
             const auto name = xml.reader.name();
@@ -694,7 +710,28 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                         if (seenValue || seenInline || seenFormula)
                             reject("COLUMN_LIMIT_EXCEEDED", "工作表数据超过 64 列", row, column);
                     } else if (row >= headerRow) {
-                        const QString value = cellValue(cellType, raw, inlineText, formula, dateStyle, strings, column, &record.errors);
+                        bool allowedFormula=false;
+                        if(formula && formulaAttrsValid && deviceTemplate && (column==1 || (sheet.name==QStringLiteral("遥测")&&column==9))) {
+                            const int right=sheet.name==QStringLiteral("遥测")?7:6;
+                            const QString expected=QStringLiteral("D")+QString::number(row)+QStringLiteral("&")+(right==7?QStringLiteral("H"):QStringLiteral("G"))+QString::number(row);
+                            if(formulaType.isEmpty()&&formulaIndex.isEmpty()&&formulaRange.isEmpty()&&formulaText==expected) allowedFormula=true;
+                            else if(formulaType=="shared"&&!formulaIndex.isEmpty()) {
+                                if(!formulaText.isEmpty()) {
+                                    static const QRegularExpression range(QStringLiteral("^([A-Z]+)([0-9]+):([A-Z]+)([0-9]+)$"));
+                                    const auto m=range.match(formulaRange);int startCol=-1,startRow=0,endCol=-1,endRow=0;
+                                    if(m.hasMatch()&&coordinate(m.captured(1)+m.captured(2),&startCol,&startRow)&&coordinate(m.captured(3)+m.captured(4),&endCol,&endRow)
+                                       &&startCol==column&&endCol==column&&startRow==row&&endRow>=row&&!sharedConcats.contains(formulaIndex)&&formulaText==expected) {
+                                        sharedConcats.insert(formulaIndex,{startRow,endRow,column,right});allowedFormula=true;
+                                    }
+                                } else if(formulaRange.isEmpty()&&sharedConcats.contains(formulaIndex)) {
+                                    const auto c=sharedConcats.value(formulaIndex);
+                                    allowedFormula=c.column==column&&c.right==right&&row>=c.first&&row<=c.last;
+                                }
+                            }
+                            if(allowedFormula)rowConcats.insert(column,right);
+                        }
+                        const QString value = allowedFormula?QString{}:cellValue(cellType, raw, inlineText, formula, dateStyle, strings, column, &record.errors);
+                        if(!formula&&(cellType=="s"||cellType=="str"||cellType=="inlineStr"))rowTextCells.insert(column);
                         if (value.size() > Import::MaximumFieldUnits) reject("FIELD_TOO_LONG", "字段超过 2048 个 UTF-16 单元", row, column);
                         while (record.cells.size() <= column) record.cells.append(QString{});
                         record.cells[column] = value;
@@ -703,6 +740,14 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                 }
                 if (name == "row" && inRow) {
                     inRow = false;
+                    for(auto it=rowConcats.cbegin();it!=rowConcats.cend();++it) {
+                        if(record.cells.size()<=it.value()||!rowTextCells.contains(3)||!rowTextCells.contains(it.value())||!record.errors.isEmpty()) {
+                            record.errors.append(cellIssue(it.key(),"XLSX_FORMULA_UNSUPPORTED", "公式引用无效，不能使用缓存结果"));continue;
+                        }
+                        const auto value=record.cells[3]+record.cells[it.value()];
+                        if(value.size()>Import::MaximumFieldUnits)reject("FIELD_TOO_LONG", "字段超过 2048 个 UTF-16 单元", row, it.key());
+                        while(record.cells.size()<=it.key())record.cells.append(QString{});record.cells[it.key()]=value;
+                    }
                     if (row == headerRow) {
                         if (!sendHeader(record)) return {};
                         phase(callbacks, "rows");
@@ -713,7 +758,21 @@ Error worksheet(Archive &archive, const Sheet &sheet, int headerRow, const QStri
                             ++rowsRead;
                             if (record.cells.size() > width) {
                                 bool outside = false;
-                                for (int index = width; index < record.cells.size(); ++index) outside = outside || !record.cells.at(index).trimmed().isEmpty();
+                                for (int index = width; index < record.cells.size(); ++index) {
+                                    const auto value=record.cells.at(index).trimmed();
+                                    if(deviceTemplate&&sheet.name==QStringLiteral("遥测")) {
+                                        if(index==9&&rowConcats.contains(9)&&record.cells.size()>1&&record.cells[9]==record.cells[1])continue;
+                                        static const QMap<int,QString> notes{{3,QStringLiteral("箱变遥测：16")},{4,QStringLiteral("汇流箱遥测：364")},{5,QStringLiteral("逆变器遥测：60")}};
+                                        if(index==12&&!value.isEmpty()&&notes.value(row)==value)continue;
+                                    }
+                                    if(deviceTemplate&&sheet.name==QStringLiteral("遥信")) {
+                                        static const QMap<int,QString> detail{{103,QStringLiteral("防雷失效")},{104,QStringLiteral("断路器闭合")}};
+                                        static const QMap<int,QString> notes{{3,QStringLiteral("箱变遥信：25")},{4,QStringLiteral("汇流箱遥信：280")},{5,QStringLiteral("逆变器遥信：26")},{6,QStringLiteral("有效点：331")}};
+                                        if(index==7&&!value.isEmpty()&&detail.value(row)==value&&record.cells.size()>1&&record.cells[1].endsWith(value))continue;
+                                        if(index==9&&!value.isEmpty()&&notes.value(row)==value)continue;
+                                    }
+                                    outside = outside || !record.cells.at(index).trimmed().isEmpty();
+                                }
                                 if (outside) record.errors.append(cellIssue(width, "ROW_COLUMN_COUNT", "数据行在表头列宽以外包含值"));
                                 record.cells = record.cells.mid(0, width);
                             }
@@ -751,7 +810,7 @@ Import::Result failed(const Error &error)
 }
 }
 
-XlsxPointTable::Inspection XlsxPointTable::inspect(const QByteArray &bytes, const QString &sheetName, int headerRow, const Import::Cancel &cancelled)
+XlsxPointTable::Inspection XlsxPointTable::inspect(const QByteArray &bytes, const QString &sheetName, int headerRow, const Import::Cancel &cancelled, bool deviceChannelTemplate)
 {
     Inspection result;
     result.headerRow = headerRow;
@@ -778,7 +837,7 @@ XlsxPointTable::Inspection XlsxPointTable::inspect(const QByteArray &bytes, cons
                     if (record.cells.isEmpty()) return false;
                 } else result.sampleRows.append(QJsonObject{{"row", record.row}, {"cells", QJsonArray::fromStringList(record.cells)}});
                 return result.sampleRows.size() < 5;
-            });
+            }, deviceChannelTemplate);
         }
         result.valid = true;
     } catch (const Failure &failure) {
@@ -810,14 +869,14 @@ Import::Result XlsxPointTable::build(const Import::Request &request, const Impor
 PointTableImport::ReadError XlsxPointTable::readRecords(const QByteArray &bytes,
     const QString &sheetName, int headerRow,
     const std::function<bool(const PointTableImport::Record &)> &consume,
-    const PointTableImport::Callbacks &callbacks)
+    const PointTableImport::Callbacks &callbacks, bool deviceChannelTemplate)
 {
     try {
         selectionValid(sheetName, headerRow, false);
         Archive archive(bytes, callbacks); archive.open();
         Workbook workbook(archive, callbacks); workbook.open();
         return worksheet(archive, workbook.select(sheetName), headerRow,
-            workbook.strings(), workbook.dateStyles(), callbacks, consume);
+            workbook.strings(), workbook.dateStyles(), callbacks, consume, deviceChannelTemplate);
     } catch (const Failure &failure) { return failure.error; }
 }
 } // namespace powercomm::pointtable

@@ -1,5 +1,8 @@
 #include "powercommscada/app/CalculationHttpApi.h"
+#include "ScopeReadTestSupport.h"
+#include "powercommscada/app/CalculatedPointWebSocketApi.h"
 #include "powercommscada/identity/Session.h"
+#include "powercommscada/transport/QtHttpTransport.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -9,9 +12,15 @@
 #include <QDeadlineTimer>
 #include <QTest>
 #include <QThread>
+#include <QUrl>
+#include <QNetworkRequest>
+#include <QSignalSpy>
+#include <QWebSocket>
 
 #include <atomic>
+#include <algorithm>
 #include <memory>
+#include <vector>
 
 using namespace powercommscada;
 namespace {
@@ -277,6 +286,14 @@ transport::HttpResponse wait(QFuture<transport::HttpResponse> future)
 { QDeadlineTimer deadline(5000);while(!future.isFinished()&&!deadline.hasExpired())QTest::qWait(1);if(!future.isFinished())qFatal("HTTP future timeout");return future.result(); }
 QJsonObject json(const transport::HttpResponse &response)
 { return QJsonDocument::fromJson(response.body).object(); }
+class Peer final:public transport::IWebSocketPeer {
+public:
+ QVector<QByteArray> sent;bool closed=false,aborted=false;qint64 backlog=0;
+ bool sendText(const QByteArray &data)override{sent.append(data);return true;}
+ qint64 queuedBytes()const override{return backlog;}
+ void close()override{if(!closed){closed=true;emit disconnected();}}
+ void abort()override{aborted=true;close();}
+};
 }  // namespace
 
 class CalculationHttpApiTest final:public QObject {
@@ -322,6 +339,70 @@ private slots:
   h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"})};auto result=wait(h.api.latest(request));QCOMPARE(result.status,200);
   QVERIFY(!json(result).contains("nodeId"));QCOMPARE(json(result)["sourceKind"].toString(),QString("calculated"));
   h.state->authorization.bindings={input,workspace};QCOMPARE(wait(h.api.latest(request)).status,403);QCOMPARE(reads,2);
+ }
+ void pointSetChecksOneSessionAndAllOutputsAndDependencies() {
+  Harness h;QStringList points;for(int i=0;i<100;++i)points.append(QString("p%1").arg(i));
+  app::CalculatedPointView view;view.projectId="project-1";view.revisionId="revision-live";view.result.dependencies={"input"};
+  view.result.definitionSha256=QString(64,'a');view.result.value=1.0;view.result.quality.validity=realtime::Validity::Good;view.result.quality.freshness=realtime::Freshness::Fresh;view.executionId="execution";view.sequence=1;
+  int reads=0;h.api.setRuntimeReader([&](QStringView,QStringView point)->std::optional<app::CalculatedPointView>{++reads;if(point==u"p99")return {};auto copy=view;copy.result.pointId=point.toString();return copy;},{});
+  const auto before=h.state->authentications.load();auto result=wait(h.api.latestSet(h.request(),"project-1",points));QCOMPARE(result.status,200);QCOMPARE(h.state->authentications.load()-before,1);QCOMPARE(reads,100);
+  const auto values=json(result)["points"].toArray();QCOMPARE(values.size(),100);QVERIFY(values.last().toObject()["point"].isNull());QVERIFY(!values.first().toObject()["point"].toObject().contains("evidence"));
+  auto tooMany=points;tooMany.append("p100");QCOMPARE(wait(h.api.latestSet(h.request(),"project-1",tooMany)).status,400);QCOMPARE(wait(h.api.latestSet(h.request(),"project-1",{"p0","p0"})).status,400);
+  h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"},identity::ScopeType::Point,"p0"),binding({"workspace.ops.enter"})};
+  const auto prior=reads;QCOMPARE(wait(h.api.latestSet(h.request(),"project-1",{"p0","p1"})).status,403);QCOMPARE(reads,prior);
+  QCOMPARE(wait(h.api.latestSet(h.request(),"project-1",{"p0"})).status,403);
+ }
+ void pointSetOutboundGuardFencesRevocation() {
+  Harness h;h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"})};
+  auto resolver=std::make_shared<scope_read_test::Resolver>();
+  app::CalculatedPointView view;view.projectId="project-1";view.revisionId="revision-live";view.result.pointId="point-1";view.result.dependencies={"point-2"};view.result.definitionSha256=QString(64,'a');view.result.value=1.0;view.result.quality.validity=realtime::Validity::Good;view.result.quality.freshness=realtime::Freshness::Fresh;view.executionId="execution";view.sequence=1;
+  h.api.setRuntimeReader([&](QStringView,QStringView){return std::optional{view};},resolver->access());
+  auto response=wait(h.api.latestSet(h.request(),"project-1",{"point-1"}));QCOMPARE(response.status,200);QVERIFY(response.outboundGuard);
+  resolver->revoke();bool sent=false;QVERIFY(!response.outboundGuard([&]{sent=true;}));QVERIFY(!sent);
+ }
+ void pointSetWebSocketSupportsSixPagesAndRejectsInvalidRanges() {
+  Harness h;h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"})};
+  app::CalculatedPointView view;view.projectId="project-1";view.revisionId="revision-live";view.result.dependencies={"input"};view.result.definitionSha256=QString(64,'a');view.result.value=1.0;view.result.quality.validity=realtime::Validity::Good;view.result.quality.freshness=realtime::Freshness::Fresh;view.executionId="execution";view.sequence=1;
+  h.api.setRuntimeReader([&](QStringView,QStringView point)->std::optional<app::CalculatedPointView>{auto copy=view;copy.result.pointId=point.toString();return copy;},{});
+  app::CalculationRuntime runtime({}, {}, []{return okay(QVector<rules::CalculationConfiguration>{});});
+  app::CalculatedPointWebSocketApi ws(h.api,runtime,{"https://scada.example.com"});
+  QJsonArray ids;for(int i=0;i<100;++i)ids.append(QString("p%1").arg(i));
+  auto request=h.request();request.query="projectId=project-1&pointIds="+QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact))));
+  QVERIFY(ws.canAcceptSet(request));auto bad=request;bad.headers["origin"]="https://evil.example.com";QVERIFY(!ws.canAcceptSet(bad));
+  bad=request;bad.query="projectId=project-1&pointIds=%5B%22p0%22%2C%22p0%22%5D";QVERIFY(!ws.canAcceptSet(bad));
+  QJsonArray longest;for(int i=0;i<100;++i)longest.append(QString::number(i).rightJustified(3,u'0')+QString(61,u'p'));
+  bad=request;bad.query="projectId="+QString(64,u'p')+"&pointIds="+QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(longest).toJson(QJsonDocument::Compact))));
+  QVERIFY(bad.query.size()<8192);QVERIFY(ws.canAcceptSet(bad));
+  longest.append("p100");bad.query="projectId=project-1&pointIds="+QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(longest).toJson(QJsonDocument::Compact))));QVERIFY(!ws.canAcceptSet(bad));
+  std::vector<std::unique_ptr<Peer>> peers;for(int i=0;i<6;++i){peers.emplace_back(std::make_unique<Peer>());ws.acceptSet(request,peers.back().get());}
+  QTRY_VERIFY_WITH_TIMEOUT(std::all_of(peers.cbegin(),peers.cend(),[](const auto &peer){return !peer->sent.isEmpty();}),5000);
+  for(const auto &peer:peers){const auto frame=QJsonDocument::fromJson(peer->sent.first()).object();QCOMPARE(frame["messageType"],QJsonValue("CalculatedPoints"));QCOMPARE(frame["states"].toObject()["points"].toArray().size(),100);}
+  view.result.value=2.0;emit runtime.changed("project-1","p99");
+  QTRY_VERIFY_WITH_TIMEOUT(std::all_of(peers.cbegin(),peers.cend(),[](const auto &peer){return peer->sent.size()>=2;}),5000);
+  ws.invalidateScopes(u"project-1");for(const auto &peer:peers)QVERIFY(peer->aborted);
+ }
+ void realWebSocketTransportsSixLongIdPages() {
+  Harness h;h.state->authorization.bindings={binding({"workspace.ops.enter","point.read"})};
+  app::CalculatedPointView view;view.projectId="project-1";view.revisionId="revision-live";view.result.dependencies={"input"};view.result.definitionSha256=QString(64,'a');view.result.value=1.0;view.result.quality.validity=realtime::Validity::Good;view.result.quality.freshness=realtime::Freshness::Fresh;view.executionId="execution";view.sequence=1;
+  h.api.setRuntimeReader([&](QStringView,QStringView point)->std::optional<app::CalculatedPointView>{auto copy=view;copy.result.pointId=point.toString();return copy;},{});
+  app::CalculationRuntime runtime({}, {}, []{return okay(QVector<rules::CalculationConfiguration>{});});
+  app::CalculatedPointWebSocketApi ws(h.api,runtime,{"https://scada.example.com"});transport::QtHttpTransport transport;
+  transport.addWebSocketRoute("/api/v1/calculations/points/subscribe",[&](const auto &r){return ws.canAcceptSet(r);},[&](const auto &r,auto *peer){ws.acceptSet(r,peer);});
+  QString error;if(!transport.listen("127.0.0.1",0,&error))QSKIP(qPrintable(QString("本机回环不可用: ")+error));
+  QJsonArray ids;for(int i=0;i<100;++i)ids.append(QString::number(i).rightJustified(3,u'0')+QString(61,u'p'));
+  const auto query=QByteArray("projectId=project-1&pointIds=")+QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact)));
+  const auto url=QUrl::fromEncoded(QByteArray("ws://127.0.0.1:")+QByteArray::number(transport.boundPort())+"/api/v1/calculations/points/subscribe?"+query);
+  QNetworkRequest request(url);request.setRawHeader("Cookie",app::session_http::kSessionCookieName+'='+h.state->session.rawToken.toLatin1());
+  std::vector<std::unique_ptr<QWebSocket>> sockets;std::vector<std::unique_ptr<QSignalSpy>> frames;
+  for(int i=0;i<6;++i){sockets.emplace_back(std::make_unique<QWebSocket>(QStringLiteral("https://scada.example.com")));frames.emplace_back(std::make_unique<QSignalSpy>(sockets.back().get(),&QWebSocket::textMessageReceived));sockets.back()->open(request);}
+  QTRY_VERIFY_WITH_TIMEOUT(std::all_of(frames.cbegin(),frames.cend(),[](const auto &spy){return !spy->isEmpty();}),10000);
+  for(const auto &spy:frames){const auto frame=QJsonDocument::fromJson(spy->first().first().toString().toUtf8()).object();QCOMPARE(frame["messageType"],QJsonValue("CalculatedPoints"));QCOMPARE(frame["states"].toObject()["points"].toArray().size(),100);}
+  for(int change=1;change<=10;++change){
+      view.result.value=double(change+1);emit runtime.changed("project-1",ids.last().toString());
+      QTRY_VERIFY_WITH_TIMEOUT(std::all_of(frames.cbegin(),frames.cend(),[change](const auto &spy){return spy->size()>=change+1;}),5000);
+      for(const auto &spy:frames){const auto frame=QJsonDocument::fromJson(spy->at(change).first().toString().toUtf8()).object();QCOMPARE(frame["states"].toObject()["points"].toArray().last().toObject()["point"].toObject()["value"].toObject()["value"],QJsonValue(double(change+1)));}
+  }
+  ws.invalidateScopes(u"project-1");QTRY_VERIFY_WITH_TIMEOUT(std::all_of(sockets.cbegin(),sockets.cend(),[](const auto &socket){return socket->state()==QAbstractSocket::UnconnectedState;}),5000);transport.stop();
  }
 };
 QTEST_GUILESS_MAIN(CalculationHttpApiTest)
