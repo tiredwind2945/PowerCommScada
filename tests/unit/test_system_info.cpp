@@ -4,7 +4,12 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalServer>
+#include <QLockFile>
+#include <QLibraryInfo>
+#include <QProcess>
 #include <QSemaphore>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
 #include <QElapsedTimer>
@@ -97,6 +102,43 @@ void actualUnprivilegedLinuxProbe(){
     QCOMPARE(raw["processes"].toArray().size(),1);QVERIFY(raw["filesystems"].toArray().size()<=32);QVERIFY(raw["networks"].toArray().size()<=64);
 #endif
 }
+void localForwardProcessUsesOnlyItsOwnLockedSocket(){
+#ifndef Q_OS_LINUX
+    QSKIP("Linux process identity");
+#else
+    QTemporaryDir dir;QVERIFY(dir.isValid());const auto binary=dir.filePath("powercomm-forwarderd");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(),binary));
+    auto run=[&](bool viaLoader) {
+        const auto socket=dir.filePath(viaLoader?"loader.sock":"direct.sock");QProcess process;
+        const QStringList arguments{"--system-info-forward-fixture","--local-runtime-socket",socket};
+        if(viaLoader)process.start("/lib64/ld-linux-x86-64.so.2",QStringList{"--library-path",QLibraryInfo::path(QLibraryInfo::LibrariesPath),binary}+arguments);
+        else process.start(binary,arguments);
+        if(!process.waitForStarted(5000))return false;
+        QElapsedTimer wait;wait.start();while(!QFileInfo::exists(socket+".lock")&&wait.elapsed()<5000)QTest::qWait(10);
+        if(!QFileInfo::exists(socket)){process.kill();process.waitForFinished();return false;}
+        const QJsonObject config{{"dataDirectory",dir.path()},{"skipCapacity",true},{"scadaPid",QString::number(QCoreApplication::applicationPid())},
+            {"scadaExecutable",QCoreApplication::applicationFilePath()},{"localForwardSocket",socket}};
+        const auto rows=app::collectSystemProbe(config)["processes"].toArray();bool platform=false,forward=false;
+        for(const auto &value:rows) {const auto row=value.toObject();platform|=row["id"].toString()==QString::number(QCoreApplication::applicationPid())&&row["name"]=="管理服务";
+            forward|=row["id"].toString()==QString::number(process.processId())&&row["name"]=="采集转发服务";}
+        auto wrong=config;wrong["localForwardSocket"]=dir.filePath("other.sock");
+        const auto isolated=app::collectSystemProbe(wrong)["processes"].toArray();
+        process.kill();process.waitForFinished();return platform&&forward&&rows.size()==2&&isolated.size()==1;
+    };
+    QVERIFY(run(false));QVERIFY(run(true));
+    const auto firstSocket=dir.filePath("first.sock"), secondSocket=dir.filePath("second.sock");QProcess first,second;
+    first.start(binary,{"--system-info-forward-fixture","--local-runtime-socket",firstSocket});
+    second.start(binary,{"--system-info-forward-fixture","--local-runtime-socket",secondSocket});
+    QVERIFY(first.waitForStarted(5000));QVERIFY(second.waitForStarted(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(firstSocket)&&QFileInfo::exists(secondSocket),5000);
+    QJsonObject configuration{{"dataDirectory",dir.path()},{"skipCapacity",true},{"scadaPid",QString::number(QCoreApplication::applicationPid())},
+        {"scadaExecutable",QCoreApplication::applicationFilePath()},{"localForwardSocket",firstSocket}};
+    const auto rows=app::collectSystemProbe(configuration)["processes"].toArray();QSet<QString> ids;
+    for(const auto &v:rows)ids.insert(v.toObject()["id"].toString());
+    QVERIFY(ids.contains(QString::number(first.processId())));QVERIFY(!ids.contains(QString::number(second.processId())));
+    first.kill();second.kill();first.waitForFinished();second.waitForFinished();
+#endif
+}
 void helperIsIsolatedAndSlowCapacityDoesNotStopCpu(){
 #ifdef Q_OS_LINUX
     qputenv("PC_TEST_SYSTEM_PROBE_SLOW_CAPACITY","1");
@@ -119,6 +161,12 @@ void periodicSamplerIsSharedAndRestarts(){
 };
 int main(int argc,char **argv) {
     QCoreApplication application(argc,argv);
+    if(application.arguments().contains("--system-info-forward-fixture")) {
+        const auto args=application.arguments();const auto index=args.indexOf("--local-runtime-socket");
+        if(index<0||index+1>=args.size())return 2;const auto path=args[index+1];
+        QLockFile lock(path+".lock");if(!lock.tryLock())return 3;QLocalServer listener;if(!listener.listen(path))return 4;
+        return application.exec();
+    }
     if(application.arguments().contains("--internal-system-info-probe")) {
         if(qEnvironmentVariableIsSet("PC_TEST_SYSTEM_PROBE_SLOW_CAPACITY")) {
             QFile input;if(!input.open(stdin,QIODevice::ReadOnly))return 2;

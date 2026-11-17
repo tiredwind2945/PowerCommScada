@@ -238,7 +238,7 @@ export function ForwardingEditor({context}) {
       const n=begin();setMessage('正在保存并生效…');
       try{const receipt=await client.save(structuredClone(configuration),page.configurationRowVersion,page.revisionRowVersion,'',controller.current.signal);if(n!==serial.current)return false;
         const body=await client.draft(controller.current.signal);if(n!==serial.current)return false;install(body);setMessage(receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，请核对运行状态。');callbacks.current.onChanged?.(context.revisionId);return true;
-      }catch(error){if(n===serial.current){if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(`配置已保存、未运行：${error.message}`);}else failure(error);}return false;
+      }catch(error){if(n===serial.current){if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}else failure(error);}return false;
       }finally{releaseOperation();if(n===serial.current)setBusy(false);}
     }
     const value = structuredClone(configuration), operationId = newStableId('operation');

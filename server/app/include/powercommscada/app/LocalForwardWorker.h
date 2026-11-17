@@ -29,6 +29,7 @@ public:
         QString soeEpoch;
         quint64 soeFirst=0,soeNext=0;
         quint64 soeRejected=0;
+        QJsonObject catalog;
     };
     LocalForwardWorker(QString dataDirectory, QString runtimeSocket);
     ~LocalForwardWorker();
@@ -36,6 +37,7 @@ public:
     void stop();
     QFuture<Reply> read();
     QFuture<Reply> readDirectory();
+    QFuture<Reply> readCatalog(QJsonObject query);
     QFuture<Reply> inspect();
     QFuture<Reply> saveAndApply(QJsonObject configuration, qint64 expectedGeneration);
     QFuture<Reply> reconcile();

@@ -4,6 +4,7 @@
 #include <QJsonParseError>
 #include <QSet>
 #include <QUrlQuery>
+#include <algorithm>
 #include <limits>
 
 namespace powercommscada::app {
@@ -47,6 +48,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     }
     if ((action==Action::Read || action==Action::Directory || action==Action::Preview || action==Action::Import) && successful)
         object.insert("configuration",reply.snapshot.configuration);
+    if (action==Action::Catalog && successful) object.insert("catalog",reply.catalog);
     if ((action==Action::Points || action==Action::Changes || action==Action::Events) && successful) {
         object.insert("points",reply.points); object.insert("streamEpoch",reply.streamEpoch);
         object.insert("nextSequence",QString::number(reply.nextSequence));
@@ -85,9 +87,9 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         S::wipe(actual); S::wipe(expected);
         if (!valid) { S::wipe(session.value); return S::ready(bad(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败"))); }
     }
-    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
+    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
         && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
-    if (action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
+    if (action!=Action::Catalog && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
         S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
@@ -139,6 +141,20 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             || (action==Action::Restore && !generation(request.headers.value("x-expected-generation"),&expectedGeneration))) {
             S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("备份内容或代次无效")));
         }
+    } else if (action==Action::Catalog) {
+        const QSet<QString> allowed{"generation","sha256","channelId","destinationId","pointId","q","kind","after","limit"};
+        QSet<QString> seen; bool valid=true;
+        for (const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
+            if (!allowed.contains(item.first) || seen.contains(item.first) || item.second.size()>1024) {valid=false;break;}
+            seen.insert(item.first);input.insert(item.first,item.second);
+        }
+        qint64 gen=0; bool limitOk=false;const auto limit=input.value("limit").toString().toInt(&limitOk);
+        const auto hash=input.value("sha256").toString();const auto kind=input.value("kind").toString();
+        valid=valid && generation(input.value("generation"),&gen) && hash.size()==64 && hash.toLatin1().size()==64
+            && std::all_of(hash.begin(),hash.end(),[](QChar c){return (c>='0' && c<='9') || (c>='a' && c<='f');})
+            && limitOk && limit>=1 && limit<=400 && (kind.isEmpty() || kind=="signal" || kind=="measurement" || kind=="other");
+        if (!valid) {S::wipe(session.value);return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点表参数无效")));}
+        input.insert("limit",limit);
     } else if (action==Action::Points || action==Action::Channels) {
         const QUrlQuery query(request.query); const auto items=query.queryItems(QUrl::FullyDecoded); QSet<QString> seen;
         for (const auto &item : items) {
@@ -173,6 +189,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         switch (action) {
         case Action::Read: pending=m_worker.read(); break;
         case Action::Directory: pending=m_worker.readDirectory(); break;
+        case Action::Catalog: pending=m_worker.readCatalog(input); break;
         case Action::Status: pending=m_worker.inspect(); break;
         case Action::Apply: pending=m_worker.saveAndApply(input["configuration"].toObject(),expectedGeneration); break;
         case Action::Retry: pending=m_worker.reconcile(); break;

@@ -10,7 +10,7 @@
 namespace powercommscada::integration::forward_ {
 using namespace PowerComm::ForwardWire;
 namespace {
-constexpr int NormalTimeoutMs = 5000, ValidationTimeoutMs = 180000;
+constexpr int NormalTimeoutMs = 5000, LifecycleTimeoutMs = 120000, ValidationTimeoutMs = 180000;
 QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 bool digest(const QString &text) {
     if (text.size() != 64) return false;
@@ -107,9 +107,11 @@ LocalRuntimeClient::Result LocalRuntimeClient::request(QJsonObject body, int tim
     return result;
 }
 LocalRuntimeClient::Result LocalRuntimeClient::status() { return request({{"type","status"}},NormalTimeoutMs); }
-LocalRuntimeClient::Result LocalRuntimeClient::stop() { return request({{"type","stop"}},NormalTimeoutMs); }
+LocalRuntimeClient::Result LocalRuntimeClient::stop() { return request({{"type","stop"}},LifecycleTimeoutMs); }
 LocalRuntimeClient::Result LocalRuntimeClient::activate(qint64 gen, const QByteArray &hash) {
-    return request({{"type","activate"},{"generation",QString::number(gen)},{"configSha256",QString::fromLatin1(hash)}},NormalTimeoutMs);
+    // Loading a large model and starting its channels can take much longer
+    // than a status request; expiry still means unknown, never retry activate.
+    return request({{"type","activate"},{"generation",QString::number(gen)},{"configSha256",QString::fromLatin1(hash)}},LifecycleTimeoutMs);
 }
 LocalRuntimeClient::Result LocalRuntimeClient::readPoints(const QStringList &pointIds) {
     if (pointIds.isEmpty() || pointIds.size()>256 || QSet<QString>(pointIds.begin(),pointIds.end()).size()!=pointIds.size())

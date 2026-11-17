@@ -145,7 +145,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     } catch (reason) {
       if (serial === sequence.current && requestScope === activeScope.current) {
         setPage(null);
-        if(context.localForward&&reason.saved){setEditor(null);setFailure(true);setMessage(`配置已保存、未运行：${reason.message}`);context.onChanged(effectiveRevisionId);return;}
+        if(context.localForward&&reason.saved){setEditor(null);setFailure(true);setMessage(reason.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${reason.message}`);context.onChanged(effectiveRevisionId);return;}
         if (!committed && [0, 502, 503, 504].includes(reason.status)) {
           if(!editing){setUnknownPoint({pointId:point.id,scope:requestScope});setReadback(null);}
           context.onChanged(effectiveRevisionId);
@@ -181,7 +181,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       if(embedded)pageNumberRef.current=result.pageNumber;setPage({...result,afterPointId:embedded?result.afterPointId:''});setMessage(context.localForward?`“${target.name||target.id}”已删除并生效。`:`“${target.name||target.id}”已从草稿删除，发布后生效。`);
     } catch(reason) {
       if(serial!==sequence.current||requestScope!==activeScope.current)return;
-      if(context.localForward&&reason.saved){setDeletion(null);setPage(null);setFailure(true);setMessage(`配置已保存、未运行：${reason.message}`);context.onChanged(effectiveRevisionId);}
+      if(context.localForward&&reason.saved){setDeletion(null);setPage(null);setFailure(true);setMessage(reason.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${reason.message}`);context.onChanged(effectiveRevisionId);}
       else if(committed){setFailure(true);setMessage(`“${target.name||target.id}”已从草稿删除，但列表刷新失败，请重新读取。`);}
       else if([0,502,503,504].includes(reason.status)){
         setDeletion(previous=>({...previous,unknown:true,checked:false}));setPage(null);context.onChanged(effectiveRevisionId);

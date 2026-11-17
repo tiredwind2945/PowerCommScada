@@ -16,6 +16,9 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QElapsedTimer>
+#include <QLocalServer>
+#include <QSemaphore>
+#include <QThread>
 #include <QProcess>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -52,6 +55,41 @@ QJsonObject config() {
 class LocalForwardModelTests final : public QObject {
     Q_OBJECT
 private slots:
+    void activationAcceptsResponseAfterNormalStatusTimeout() {
+        for (const bool stopping : {false,true}) {
+        QTemporaryDir dir; QVERIFY(dir.isValid()); const auto path=dir.filePath("delayed.sock");
+        QSemaphore ready; bool listening=false;
+        auto server=std::unique_ptr<QThread>(QThread::create([&] {
+            QLocalServer listener; listening=listener.listen(path); ready.release();
+            if (!listening || !listener.waitForNewConnection(10000)) return;
+            std::unique_ptr<QLocalSocket> socket(listener.nextPendingConnection());
+            PowerComm::ForwardWire::LocalRuntimeFrameReader reader;
+            QJsonObject message; QElapsedTimer timer; timer.start();
+            while (message.isEmpty() && timer.elapsed()<10000) {
+                if (!socket->bytesAvailable() && !socket->waitForReadyRead(10000)) return;
+                const auto bytes=socket->readAll(); qsizetype pos=0;
+                while (pos<bytes.size()) {
+                    qsizetype used=0; const auto state=reader.feed(QByteArrayView(bytes).sliced(pos),&used); pos+=used;
+                    if (!used || state==PowerComm::ForwardWire::LocalRuntimeFrameReader::Status::Invalid) return;
+                    if (state==PowerComm::ForwardWire::LocalRuntimeFrameReader::Status::Ready) { message=reader.take(); break; }
+                }
+            }
+            const QString command=stopping ? "stop" : "activate";
+            if (message.value("type")!=command) return;
+            QThread::msleep(5500);
+            const auto response=PowerComm::ForwardWire::LocalRuntimeFrame::encode({{"schemaVersion",1},{"type","result"},
+                {"requestId",message.value("requestId")},{"instanceId","runtime"},{"command",command},{"ok",true},
+                {"code","OK"},{"state",stopping?"stopped":"running"},{"generation","1"},{"configSha256",QString(64,'a')},{"error",""}});
+            if (socket->write(response)==response.size()) socket->waitForBytesWritten(5000);
+        }));
+        server->start(); ready.acquire();
+        if (!listening) { server->wait(); QSKIP("local socket unavailable"); }
+        powercommscada::integration::forward_::LocalRuntimeClient client(path); QString error;
+        const auto connected=client.connectToRuntime(&error);
+        const auto result=connected ? (stopping?client.stop():client.activate(1,QByteArray(64,'a'))) : powercommscada::integration::forward_::LocalRuntimeClient::Result{};
+        server->wait(); QVERIFY2(connected,qPrintable(error)); QVERIFY2(result.ok,qPrintable(result.code)); QCOMPARE(result.state,stopping?QString("stopped"):QString("running"));
+        }
+    }
     void boundedPointJournalReportsOverflowAndEpochReset() {
         PowerCommForwarder::LocalPointJournal journal; const auto epoch=journal.epoch();
         QVERIFY(journal.read(epoch,0).ok);
@@ -471,6 +509,49 @@ private slots:
         QVERIFY2(observed.status==Status::Ok,qPrintable(observed.code)); QCOMPARE(observed.snapshot.generation,3);
         worker.stop(); process.kill(); QVERIFY(process.waitForFinished(5000));
         QCOMPARE(QDir(data.path()).entryList(QDir::Files|QDir::NoDotAndDotDot),QStringList{"forward-config.sqlite"});
+    }
+    void workerCatalogPagesUsePinnedConfiguration() {
+        using Worker=powercommscada::app::LocalForwardWorker;
+        using Status=powercommscada::integration::forward_::LocalForwardCoordinator::Status;
+        QTemporaryDir data; QVERIFY(data.isValid()); QByteArray digest;
+        {
+            QString error; PowerCommForwarder::LocalForwardConfigStore store(data.path()); QVERIFY2(store.open(&error),qPrintable(error));
+            auto input=config(); QJsonArray points;
+            for (int i=249;i>=0;--i) points.append(QJsonObject{{"id",QString("p%1").arg(i,3,10,QChar('0'))},{"channelId","c1"},{"name",i%2?"Switch":"Voltage"},{"type",i%2?"single_point":"analog"}});
+            input["points"]=points;input["mappings"]=QJsonArray{QJsonObject{{"id","m1"},{"pointId","p001"},{"destinationId","d1"}},QJsonObject{{"id","m2"},{"pointId","p003"},{"destinationId","d1"},{"enabled",false}}};
+            const auto saved=store.replace(input,0);QVERIFY2(saved.ok(),qPrintable(saved.error));digest=saved.snapshot.sha256;
+        }
+        QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
+        QJsonObject query{{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}};
+        auto first=worker.readCatalog(query).result();QCOMPARE(first.status,Status::Ok);
+        QCOMPARE(first.catalog["count"].toInt(),250);QCOMPARE(first.catalog["points"].toArray().size(),100);
+        QCOMPARE(first.catalog["cursors"].toArray(),QJsonArray({"","p099","p199"}));
+        QCOMPARE(first.catalog["nextAfterPointId"].toString(),QString("p099"));
+        query["after"]="p199";auto last=worker.readCatalog(query).result();QCOMPARE(last.catalog["points"].toArray().size(),50);QVERIFY(last.catalog["nextAfterPointId"].isNull());
+        query["after"]="";query["kind"]="signal";query["q"]="switch";auto filtered=worker.readCatalog(query).result();
+        QCOMPARE(filtered.catalog["count"].toInt(),125);QCOMPARE(filtered.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
+        query["destinationId"]="d1";auto mapped=worker.readCatalog(query).result();QCOMPARE(mapped.catalog["count"].toInt(),1);QCOMPARE(mapped.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
+        query["generation"]="0";QCOMPARE(worker.readCatalog(query).result().status,Status::Conflict);
+        worker.stop();
+    }
+    void largeCatalogDoesNotReadFullConfiguration() {
+        using Worker=powercommscada::app::LocalForwardWorker;
+        using Status=powercommscada::integration::forward_::LocalForwardCoordinator::Status;
+        QTemporaryDir data;QVERIFY(data.isValid());QByteArray digest;
+        {
+            QString error;PowerCommForwarder::LocalForwardConfigStore store(data.path());QVERIFY2(store.open(&error),qPrintable(error));
+            auto input=config();QJsonArray points;
+            for(int i=0;i<168744;++i) points.append(QJsonObject{{"id",QString("p%1").arg(i,6,10,QChar('0'))},{"channelId","c1"},{"name","point"},{"type","single_point"}});
+            input["points"]=points;input["mappings"]=QJsonArray{};const auto saved=store.replace(input,0);
+            QVERIFY2(saved.ok(),qPrintable(saved.error));digest=saved.snapshot.sha256;
+        }
+        QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
+        QElapsedTimer timer;timer.start();const auto page=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}}).result();const auto pageMs=timer.elapsed();
+        timer.restart();const auto full=worker.read().result();const auto fullMs=timer.elapsed();
+        QCOMPARE(page.status,Status::Ok);QCOMPARE(full.status,Status::Ok);QCOMPARE(page.catalog["count"].toInt(),168744);
+        QCOMPARE(page.catalog["points"].toArray().size(),100);QCOMPARE(page.catalog["cursors"].toArray().size(),1688);
+        qInfo("168744 points: catalog=%lld ms, full read=%lld ms",static_cast<long long>(pageMs),static_cast<long long>(fullMs));
+        worker.stop();
     }
     void workerRejectsSharedDirectoryWithoutChangingItsPermissions() {
         using Worker = powercommscada::app::LocalForwardWorker;

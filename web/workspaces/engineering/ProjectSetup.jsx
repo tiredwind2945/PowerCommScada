@@ -323,7 +323,7 @@ export function ProjectSetup({context}) {
       } catch(error){
         if(error.saved){
           try{const info=await client.read();if(current.current){setLoaded(info);setInput(editable(info.setup));setDirty(false);}}catch{}
-          if(current.current){setFailure(true);setMessage(`配置已保存、未运行：${error.message}`);}
+          if(current.current){setFailure(true);setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}
         }else if(error.unknown){if(current.current){setFailure(true);setUncertain(true);setMessage(error.message);}}
         else errorMessage(error);
       }finally{

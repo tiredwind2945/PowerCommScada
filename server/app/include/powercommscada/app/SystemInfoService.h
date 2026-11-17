@@ -26,7 +26,7 @@ int systemInfoProbeMain();
 class SystemInfoService final {
 public:
     using Probe = std::function<QJsonObject()>;
-    explicit SystemInfoService(QString dataDirectory, QString logDirectory, Probe probe = {});
+    explicit SystemInfoService(QString dataDirectory, QString logDirectory, Probe probe = {}, bool localForward = false);
     ~SystemInfoService();
     void start();
     void stop();
@@ -42,6 +42,7 @@ private:
     QString m_dataDirectory, m_logDirectory, m_generation, m_startedAt;
     QString m_error;
     Probe m_probe;
+    bool m_localForward = false;
     mutable QMutex m_mutex;
     QJsonObject m_info, m_previous, m_latest;
     QVector<QJsonObject> m_samples;

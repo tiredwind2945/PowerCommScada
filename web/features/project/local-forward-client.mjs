@@ -2,6 +2,7 @@
 // server owns the only configuration; there are no project or draft writes.
 const base = '/api/forward-local/v1/';
 const generation = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) && BigInt(value) <= 9223372036854775807n;
+const uncertainRuntime = code => ['RESPONSE_UNKNOWN','SEND_UNKNOWN','SEND_FAILED','RUNTIME_DISCONNECTED','RESPONSE_INVALID','RESPONSE_UNEXPECTED','RUNTIME_INSTANCE_CHANGED'].includes(code);
 const configuration = value => value && value.schemaVersion === 1 && ['channels','points','destinations','mappings'].every(key => Array.isArray(value[key]));
 const canonical = value => {
   if (Array.isArray(value)) return value.map(canonical).sort((a,b) => String(a?.id || '').localeCompare(String(b?.id || '')));
@@ -9,8 +10,8 @@ const canonical = value => {
   return value;
 };
 export class LocalForwardError extends Error {
-  constructor(message,{status=0,code='NETWORK',saved=false,unknown=false,runtimeState=''}={}) {
-    super(message);this.name='LocalForwardError';this.status=status;this.code=code;this.saved=saved;this.unknown=unknown;this.runtimeState=runtimeState;
+  constructor(message,{status=0,code='NETWORK',saved=false,unknown=false,runtimeState='',generation='',sha256=''}={}) {
+    super(message);this.name='LocalForwardError';this.status=status;this.code=code;this.saved=saved;this.unknown=unknown;this.runtimeState=runtimeState;this.generation=generation;this.sha256=sha256;
   }
 }
 export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,isCurrent=()=>true}={}) {
@@ -30,7 +31,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     if(response.ok && response.headers.get('content-type')?.startsWith('application/zip'))return response.blob();
     let result;try {result=await response.json();}catch{throw new LocalForwardError('服务响应无效。',{status:response.status,code:'INVALID_RESPONSE'});}
     if(!response.ok)throw new LocalForwardError(result.detail||result.message||result.code||'请求失败。',{
-      status:response.status,code:result.code||'HTTP_ERROR',saved:result.configurationSaved===true,runtimeState:result.runtimeState||''});
+      status:response.status,code:result.code||'HTTP_ERROR',saved:result.configurationSaved===true,unknown:result.configurationSaved===true&&uncertainRuntime(result.code),runtimeState:result.runtimeState||'',generation:result.generation||'',sha256:result.sha256||''});
     if(result.schemaVersion!==1||result.ok!==true)throw new LocalForwardError('服务响应无法核验。',{status:response.status,code:'INVALID_RESPONSE'});
     return result;
   }
@@ -51,22 +52,38 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     while(Date.now()<until) {
       try {
         const status=await deadlineRequest(signal=>request('status',{signal}),Math.min(3000,Math.max(1,until-Date.now())));
-        if(status.generation!==receipt.generation)return {...receipt,runtimeState:'unknown'};
+        if(status.generation!==receipt.generation||(receipt.sha256&&status.sha256!==receipt.sha256))return {...receipt,runtimeState:'unknown'};
         if(status.runtimeState!=='starting')return {...receipt,runtimeState:status.runtimeState||'unknown'};
       } catch(error) {
-        if(error.saved&&['error','stopped'].includes(error.runtimeState))throw error;
+        if(error.saved&&['error','stopped'].includes(error.runtimeState)&&(!receipt.sha256||(error.generation===receipt.generation&&error.sha256===receipt.sha256)))throw error;
         return {...receipt,runtimeState:'unknown'};
       }
       await new Promise(resolve=>setTimeout(resolve,Math.min(750,Math.max(0,until-Date.now()))));
     }
     return {...receipt,runtimeState:'unknown'};
   }
+  async function reconcileSavedActivation(error,expectedGeneration) {
+    if(!error.saved || !uncertainRuntime(error.code)
+       || !generation(error.generation) || BigInt(error.generation)!==BigInt(expectedGeneration)+1n || !/^[a-f0-9]{64}$/.test(error.sha256))return null;
+    const receipt={schemaVersion:1,ok:true,configurationSaved:true,generation:error.generation,sha256:error.sha256,code:'RECOVERED',runtimeState:'unknown'};
+    try {
+      const status=await deadlineRequest(signal=>request('status',{signal}),15000);
+      if(status.generation!==receipt.generation||status.sha256!==receipt.sha256)return receipt;
+      if(!['running','degraded','starting','stopped','error'].includes(status.runtimeState))return receipt;
+      return settleRuntime({...receipt,runtimeState:status.runtimeState});
+    } catch(statusError) {
+      if(statusError.saved&&statusError.generation===receipt.generation&&statusError.sha256===receipt.sha256&&['error','stopped'].includes(statusError.runtimeState))throw statusError;
+      return receipt;
+    }
+  }
   async function apply(candidate,expectedGeneration) {
     if(!configuration(candidate)||!generation(expectedGeneration))throw new LocalForwardError('配置或代次无效。',{code:'INVALID_INPUT'});
     let receipt;
-    try{receipt=await deadlineRequest(signal=>request('apply',{method:'POST',json:{schemaVersion:1,expectedGeneration,configuration:candidate},signal}),180000);}
+    try{receipt=await deadlineRequest(signal=>request('apply',{method:'POST',json:{schemaVersion:1,expectedGeneration,configuration:candidate},signal}),300000);}
     catch(error){
       if(error.name==='AbortError')throw error;
+      const recovered=await reconcileSavedActivation(error,expectedGeneration);
+      if(recovered)return recovered;
       const unknown=error.code==='NETWORK'||(error.code==='INVALID_RESPONSE'&&error.status>=200&&error.status<300);
       if(!unknown)throw error;
       try {
@@ -95,9 +112,11 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
       if(!generation(expectedGeneration))throw new LocalForwardError('配置代次无效。',{code:'INVALID_INPUT'});
       if(!configuration(expectedConfiguration))throw new LocalForwardError('备份预览无效。',{code:'INVALID_INPUT'});
       let receipt;
-      try{receipt=await deadlineRequest(signal=>request('backup/restore',{method:'POST',body:archive,contentType:'application/zip',headers:{'X-Expected-Generation':expectedGeneration},signal}),180000);}
+      try{receipt=await deadlineRequest(signal=>request('backup/restore',{method:'POST',body:archive,contentType:'application/zip',headers:{'X-Expected-Generation':expectedGeneration},signal}),300000);}
       catch(error){
         if(error.name==='AbortError')throw error;
+        const recovered=await reconcileSavedActivation(error,expectedGeneration);
+        if(recovered)return recovered;
         const unknown=error.code==='NETWORK'||(error.code==='INVALID_RESPONSE'&&error.status>=200&&error.status<300);
         if(!unknown)throw error;
         try{const current=await deadlineRequest(signal=>read(signal),20000);if(JSON.stringify(canonical(current.configuration))===JSON.stringify(canonical(expectedConfiguration)))
@@ -107,6 +126,7 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
       return settleRuntime(receipt);
     },
     points:ids=>request('points?'+ids.map(id=>'pointId='+encodeURIComponent(id)).join('&')),
+    catalog:(fields,signal)=>request('catalog?'+new URLSearchParams(fields),{signal}),
     channels:ids=>request('channels?'+ids.map(id=>'channelId='+encodeURIComponent(id)).join('&')),
     events:(epoch,after)=>request('events?'+new URLSearchParams({epoch,after})),
     async diagnostics(){

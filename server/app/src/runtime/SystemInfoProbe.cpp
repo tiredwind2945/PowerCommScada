@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSysInfo>
@@ -15,6 +16,7 @@
 #include <net/if.h>
 #include <netdb.h>
 #include <sys/statvfs.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -40,6 +42,39 @@ QString unescapeMount(QString value) {
 bool containsPath(const QString &mount, const QString &path) {
     return !path.isEmpty() && (mount=="/" || path==mount || path.startsWith(mount+'/'));
 }
+#ifdef Q_OS_LINUX
+// A local instance's private listener lock identifies the owning PID. Verify
+// the socket, process owner, executable form and exact socket argument before
+// attributing resource usage; never connect to or modify the endpoint.
+qint64 localForwardPid(const QString &socket) {
+    if(socket.isEmpty() || !QDir::isAbsolutePath(socket) || QDir::cleanPath(socket)!=socket)return 0;
+    struct stat socketInfo{}, lockInfo{}; const auto path=QFile::encodeName(socket),lockPath=QFile::encodeName(socket+".lock");
+    if(::lstat(path.constData(),&socketInfo) || !S_ISSOCK(socketInfo.st_mode) || socketInfo.st_uid!=geteuid()
+       || ::lstat(lockPath.constData(),&lockInfo) || !S_ISREG(lockInfo.st_mode) || lockInfo.st_uid!=geteuid())return 0;
+    QLockFile lock(socket+".lock");qint64 pid=0;QString host,application;
+    if(!lock.getLockInfo(&pid,&host,&application) || pid<=0 || host!=QSysInfo::machineHostName())return 0;
+    return pid;
+}
+bool localForwardProcess(const QString &proc,const QString &exe,const QString &socket) {
+    if(QFileInfo(proc).ownerId()!=uint(geteuid()) || exe.isEmpty())return false;
+    const auto args=read(proc+"/cmdline",16384).split(QChar(0),Qt::SkipEmptyParts);
+    if(args.size()<3 || QFileInfo(args[0]).canonicalFilePath()!=exe)return false;
+    int firstArgument=1;
+    if(QFileInfo(exe).fileName().startsWith("ld-linux")) {
+        if(args.size()<6 || args[1]!="--library-path")return false;
+        const QFileInfo program(args[3]);
+        if(!program.isAbsolute() || program.fileName()!="powercomm-forwarderd" || !program.isFile()
+           || !program.isExecutable() || program.ownerId()!=uint(geteuid()))return false;
+        firstArgument=4;
+    } else if(QFileInfo(exe).fileName()!="powercomm-forwarderd")return false;
+    int matches=0;
+    for(int i=firstArgument;i<args.size();++i) {
+        if(args[i]=="--local-runtime-socket" && i+1<args.size()) { if(args[++i]!=socket)return false; ++matches; }
+        else if(args[i].startsWith("--local-runtime-socket=")) {if(args[i].mid(23)!=socket)return false; ++matches;}
+    }
+    return matches==1 && QFileInfo(proc+"/exe").symLinkTarget()==exe && read(proc+"/cmdline",16384).split(QChar(0),Qt::SkipEmptyParts)==args;
+}
+#endif
 }
 
 QJsonObject collectSystemProbe(const QJsonObject &config) {
@@ -213,8 +248,11 @@ QJsonObject collectSystemProbe(const QJsonObject &config) {
     QJsonArray processes;
     const auto scada=config["scadaExecutable"].toString(),forward=QFileInfo(QFileInfo(scada).absolutePath()+"/powercomm-forwarderd").canonicalFilePath();
     const auto scadaPid=config["scadaPid"].toString();
-    QStringList pids{scadaPid};QDirIterator entries("/proc",QDir::Dirs|QDir::NoDotAndDotDot);
-    while(entries.hasNext()&&pids.size()<4097){entries.next();bool ok=false;entries.fileName().toULongLong(&ok);if(ok&&entries.fileName()!=scadaPid)pids.append(entries.fileName());}
+    const auto localSocket=config["localForwardSocket"].toString();const auto localPid=localForwardPid(localSocket);
+    QStringList pids{scadaPid};
+    if(!localSocket.isEmpty()) {if(localPid>0 && QString::number(localPid)!=scadaPid)pids.append(QString::number(localPid));}
+    else {QDirIterator entries("/proc",QDir::Dirs|QDir::NoDotAndDotDot);
+        while(entries.hasNext()&&pids.size()<4097){entries.next();bool ok=false;entries.fileName().toULongLong(&ok);if(ok&&entries.fileName()!=scadaPid)pids.append(entries.fileName());}}
     int inspected=0;
     for(const auto &pid:pids) {
         bool pidOk=false;pid.toULongLong(&pidOk);if(!pidOk)continue;
@@ -223,6 +261,9 @@ QJsonObject collectSystemProbe(const QJsonObject &config) {
         const auto exe=QFileInfo(path+"/exe").symLinkTarget();
         const bool self=pid==scadaPid&&exe==scada;
         if(!self) {
+            if(!localSocket.isEmpty()) {
+                if(pid!=QString::number(localPid)||!localForwardProcess(path,exe,localSocket))continue;
+            } else {
             const auto expected=config["forwardDataDirectory"].toString();
             if(forward.isEmpty()||exe!=forward||expected.isEmpty())continue;
             const auto args=read(path+"/cmdline",16384).split(QChar(0),Qt::SkipEmptyParts);
@@ -232,6 +273,7 @@ QJsonObject collectSystemProbe(const QJsonObject &config) {
                 else if(args[i].startsWith("--data-dir=")){directory=args[i].mid(11);++matches;}
             }
             if(matches!=1||!QDir::isAbsolutePath(directory)||QDir::cleanPath(directory)!=expected)continue;
+            }
         }
         const auto stat=read(path+"/stat",16384);const auto end=stat.lastIndexOf(')');if(end<0)continue;
         const auto f=stat.mid(end+2).simplified().split(' ');if(f.size()<22)continue;
@@ -239,7 +281,9 @@ QJsonObject collectSystemProbe(const QJsonObject &config) {
         if(hz<=0||page<=0)continue;
         // Recheck executable after stat to reject a concurrent exec/PID reuse.
         if(QFileInfo(path+"/exe").symLinkTarget()!=exe)continue;
-        processes.append(QJsonObject{{"id",pid},{"identity",QString::number(start)},{"name",pid==scadaPid?"Scada":"Forward"},
+        const QString name=localSocket.isEmpty()?(self?QStringLiteral("Scada"):QStringLiteral("Forward"))
+            :(self?QStringLiteral("管理服务"):QStringLiteral("采集转发服务"));
+        processes.append(QJsonObject{{"id",pid},{"identity",QString::number(start)},{"name",name},
             {"state",f[0]},{"cpuTicks",QString::number(f[11].toULongLong()+f[12].toULongLong())},
             {"rssBytes",QString::number(qMax(qint64(0),f[21].toLongLong())*page)},
             {"uptimeSeconds",qMax(0.0,uptime-double(start)/hz)}});

@@ -3,6 +3,7 @@
 @media screen {
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) {--pc-accent:#285fc5;--pc-ink:#102e57;--pc-muted:#60718a;--pc-border:#d7e2f2;--pc-canvas:#f1f5fa}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-main {padding:12px 16px;background:#f1f5fa}
+  .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-main:has(#ops-panel:not([hidden]) #ops-data-pane:not([hidden]) .pc-central-realtime) {padding-bottom:0}
   @media(min-width:1440px) {
     .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-main {padding:24px}
   }

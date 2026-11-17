@@ -105,8 +105,8 @@ private:pid_t pid=-1;
 #else
 class SystemInfoService::ProbeProcess {};
 #endif
-SystemInfoService::SystemInfoService(QString data,QString logs,Probe probe)
-    :m_process(std::make_unique<ProbeProcess>()),m_capacityProcess(std::make_unique<ProbeProcess>()),m_dataDirectory(std::move(data)),m_logDirectory(std::move(logs)),m_probe(std::move(probe)){}
+SystemInfoService::SystemInfoService(QString data,QString logs,Probe probe,bool localForward)
+    :m_process(std::make_unique<ProbeProcess>()),m_capacityProcess(std::make_unique<ProbeProcess>()),m_dataDirectory(std::move(data)),m_logDirectory(std::move(logs)),m_probe(std::move(probe)),m_localForward(localForward){}
 SystemInfoService::~SystemInfoService(){stop();}
 void SystemInfoService::start(){
     if(!m_stopping.exchange(false))return;
@@ -119,6 +119,7 @@ void SystemInfoService::run(){
     QMutexLocker lock(&m_mutex);m_error=QStringLiteral("当前平台尚未支持系统信息采集");return;
 #endif
     const QJsonObject config{{"dataDirectory",m_dataDirectory},{"logDirectory",m_logDirectory},{"skipCapacity",true},
+        {"localForwardSocket",m_localForward?QDir(m_dataDirectory).filePath("runtime.sock"):QString{}},
         {"forwardDataDirectory",QFileInfo(m_dataDirectory).fileName()=="scada"?QDir::cleanPath(m_dataDirectory+"/../forward"):QString{}},
         {"scadaPid",QString::number(QCoreApplication::applicationPid())},{"scadaExecutable",QCoreApplication::applicationFilePath()}};
     while(!m_stopping){

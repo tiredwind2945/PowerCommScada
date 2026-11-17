@@ -6,29 +6,39 @@ import {subscribeLocalPage} from '../features/data/local-live.mjs';
 import {referenceKey,channelKeyFor} from '../features/data/model.mjs';
 const config={schemaVersion:1,channels:[{id:'c1',name:'装置',enabled:true}],points:[{id:'p1',channelId:'c1',name:'开关',type:'single_point',address:1,typeId:1}],destinations:[],mappings:[]};
 const sha256='a'.repeat(64);
-const response=()=>new Response(JSON.stringify({schemaVersion:1,ok:true,generation:'3',sha256,configuration:config}),{headers:{'Content-Type':'application/json'}});
-test('original directory view uses current v1 config and refuses mismatched generation',async()=>{
- const urls=[];const client=createLocalDataClient({fetchImpl:async url=>{urls.push(url);return response();}});
- const project=await client.projects();assert.equal(project.projects[0].activeRevisionId,'local-g3');
+function fixture(configuration) {
+ const urls=[];
+ const fetchImpl=async url=>{
+  urls.push(url);let result={schemaVersion:1,ok:true,generation:'3',sha256};
+  if(url.endsWith('/directory'))result.configuration={schemaVersion:1,channels:configuration.channels,destinations:configuration.destinations};
+  else if(url.includes('/catalog?')){
+   const q=new URL(url,'http://local').searchParams;
+   const points=[...configuration.points].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(p=>(!q.get('channelId')||p.channelId===q.get('channelId'))&&(!q.get('destinationId')||configuration.mappings.some(m=>m.destinationId===q.get('destinationId')&&m.pointId===p.id&&m.enabled!==false))&&(!q.get('pointId')||p.id===q.get('pointId'))&&(!q.get('q')||p.name.toLowerCase().includes(q.get('q').toLowerCase()))&&(!q.get('kind')||q.get('kind')==='signal'&&['single_point','double_point'].includes(p.type)||q.get('kind')==='measurement'&&p.type==='analog'||q.get('kind')==='other'&&!['single_point','double_point','analog'].includes(p.type)));
+   const page=points.filter(p=>p.id>q.get('after')).slice(0,Number(q.get('limit'))).map(p=>({...p,channelEnabled:configuration.channels.find(c=>c.id===p.channelId)?.enabled!==false}));
+   result.catalog={points:page,count:points.length,cursors:['',...points.filter((_,i)=>i%100===99&&i+1<points.length).map(p=>p.id)],nextAfterPointId:page.length&&points.at(-1).id!==page.at(-1).id?page.at(-1).id:null};
+  } else throw Error('unexpected request '+url);
+  return new Response(JSON.stringify(result),{headers:{'Content-Type':'application/json'}});
+ };return {urls,client:createLocalDataClient({fetchImpl})};
+}
+test('local directory reads bounded catalog and rejects stale generation',async()=>{
+ const {client,urls}=fixture(config);const project=await client.projects();assert.equal(project.projects[0].activeRevisionId,'local-g3');
  const channels=await client.channels({expectedActiveRevisionId:'local-g3'});assert.equal(channels.channels[0].channelKey,channelKeyFor({nodeId:'local-node',channelId:'c1'}));
  const page=await client.points({expectedActiveRevisionId:'local-g3',limit:100});assert.equal(page.points[0].name,'开关');assert.equal(page.points[0].canReadHistory,false);
- await assert.rejects(client.points({expectedActiveRevisionId:'local-g2'}),error=>error.status===409);assert.deepEqual(urls,['/api/forward-local/v1/directory','/api/forward-local/v1/configuration']);
+ await assert.rejects(client.points({expectedActiveRevisionId:'local-g2'}),error=>error.status===409);assert.equal(urls.length,2);assert.match(urls[1],/\/catalog\?/);
 });
-test('directory loads without full points and indexed pages preserve filters and cursors',async()=>{
+test('bounded pages preserve filters, cursors and reuse one index response',async()=>{
  const points=Array.from({length:1050},(_,i)=>({id:`p${String(1049-i).padStart(4,'0')}`,channelId:i%2?'c1':'c2',name:i%3?'Switch':'Voltage',type:i%3?'single_point':'analog'}));
  const large={...config,channels:[...config.channels,{id:'c2',name:'other'}],points,destinations:[{id:'d1'}],mappings:points.filter((_,i)=>i%5===0).map(p=>({pointId:p.id,destinationId:'d1'}))};
- const urls=[];const client=createLocalDataClient({fetchImpl:async url=>{urls.push(url);const configuration=url.endsWith('/directory')?{schemaVersion:1,channels:large.channels,destinations:large.destinations}:large;return new Response(JSON.stringify({schemaVersion:1,ok:true,generation:'3',sha256,configuration}),{headers:{'Content-Type':'application/json'}});}});
- await Promise.all([client.projects(),client.channels({expectedActiveRevisionId:'local-g3'}),client.configuration()]);
- assert.deepEqual(urls,['/api/forward-local/v1/directory']);
+ const {client,urls}=fixture(large);await Promise.all([client.projects(),client.channels({expectedActiveRevisionId:'local-g3'}),client.configuration()]);assert.equal(urls.length,1);
  const fields={expectedActiveRevisionId:'local-g3',channelKey:channelKeyFor({nodeId:'local-node',channelId:'c1'}),q:'switch',pointKind:'signal',destinationId:'d1'};
  const expected=points.filter(p=>p.channelId==='c1'&&p.name==='Switch'&&large.mappings.some(m=>m.pointId===p.id)).map(p=>p.id).sort();
- let after='',actual=[];do{const page=await client.pointIndex({...fields,limit:17,afterPointId:after});actual.push(...page.points.map(p=>p.pointId));after=page.nextAfterPointId;}while(after);
- assert.deepEqual(actual,expected);const page=await client.points({...fields,limit:17,afterPointId:expected[16]});assert.deepEqual(page.points.map(p=>p.pointId),expected.slice(17,34));
- assert.deepEqual(urls,['/api/forward-local/v1/directory','/api/forward-local/v1/configuration']);
- await assert.rejects(client.channels({...fields,expectedActiveRevisionId:'local-g4'}),e=>e.status===409);
+ const page=await client.points({...fields,limit:100});assert.deepEqual(page.points.map(p=>p.pointId),expected.slice(0,100));
+ const index=await client.completePointIndex(fields,'local-g3',sha256,new AbortController().signal);assert.equal(index.count,expected.length);assert.deepEqual(index.cursors,['']);assert.equal(urls.length,2);
+ let after='',actual=[];do{const part=await client.pointIndex({...fields,limit:17,afterPointId:after});actual.push(...part.points.map(p=>p.pointId));after=part.nextAfterPointId;}while(after);assert.deepEqual(actual,expected);
+ assert.ok(urls.every(url=>!url.endsWith('/configuration')));
 });
-test('full point configuration must match the directory generation and digest',async()=>{
- const client=createLocalDataClient({fetchImpl:async url=>new Response(JSON.stringify({schemaVersion:1,ok:true,generation:'3',sha256:url.endsWith('/directory')?sha256:'b'.repeat(64),configuration:config}),{headers:{'Content-Type':'application/json'}})});
+test('catalog response must match directory generation and digest',async()=>{
+ const client=createLocalDataClient({fetchImpl:async url=>new Response(JSON.stringify(url.endsWith('/directory')?{schemaVersion:1,ok:true,generation:'3',sha256,configuration:config}:{schemaVersion:1,ok:true,generation:'3',sha256:'b'.repeat(64),catalog:{}}),{headers:{'Content-Type':'application/json'}})});
  await assert.rejects(client.points({expectedActiveRevisionId:'local-g3'}),e=>e.status===409);
 });
 test('local output channel identity matches runtime projection and status is tied to saved generation',async()=>{

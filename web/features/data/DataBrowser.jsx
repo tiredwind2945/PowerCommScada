@@ -249,8 +249,7 @@ export function DataBrowser({context}) {
       frame = requestAnimationFrame(() => {
         const top = viewport.getBoundingClientRect().top + window.scrollY;
         const toolsHeight = tools && !tools.hidden ? tools.getBoundingClientRect().height + 20 : 0;
-        const workspace = viewport.closest('.pc-workspace-main');
-        const bottomSpace = sharedRealtime && workspace ? (parseFloat(getComputedStyle(workspace).paddingBottom) || 0) + 14 : 42;
+        const bottomSpace = sharedRealtime ? 0 : 42;
         const height = Math.min(1800, Math.max(240, Math.floor(window.innerHeight - top - (footer?.getBoundingClientRect().height || 60) - toolsHeight - bottomSpace)));
         setViewportHeight(height);
         viewport.style.height = `${height}px`;

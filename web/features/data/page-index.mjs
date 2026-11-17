@@ -1,6 +1,11 @@
 // Scan the same authorized, revision-pinned directory in bounded batches.
 // Only page boundary IDs are kept; no point contents are cached.
 export async function scanPointPages({client, fields, revision, fingerprint, signal, onProgress, maxPages = 2000}) {
+  if (client.completePointIndex) {
+    const result = await client.completePointIndex(fields, revision, fingerprint, signal);
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    onProgress(result);return result;
+  }
   const cursors = [''];
   const seen = new Set(['']);
   let count = 0, afterPointId = '';

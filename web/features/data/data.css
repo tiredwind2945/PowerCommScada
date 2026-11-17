@@ -248,7 +248,7 @@
 .pc-runtime-tree button{font:inherit;cursor:pointer}
 .pc-runtime-tree-heading{height:auto;min-height:var(--pc-compact-size,34px);display:flex;align-items:center;gap:7px;width:100%;border:0;border-radius:7px;background:transparent;color:#405770;text-align:left;padding:9px 7px}
 .pc-runtime-tree-heading:hover{background:#f1f5fa}
-.pc-runtime-tree-heading>span{flex:1;font-weight:650}
+.pc-runtime-tree-heading>span{flex:1;font-weight:650;white-space:nowrap}
 .pc-runtime-tree-heading>b{font-size:10px;font-weight:600;color:#657b91;background:#edf2f7;border-radius:10px;padding:1px 7px}
 .pc-runtime-tree-chevron{color:#8495a7;transition:transform .15s;flex:none}
 .pc-runtime-tree-heading[aria-expanded=true] .pc-runtime-tree-chevron{transform:rotate(90deg)}

@@ -203,9 +203,14 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await outputHeading.click({button:'right'});await page.getByRole('menuitemradio',{name:'只显示在线通道'}).click();
     if(await outputRow.count()!==1)throw Error('running output missing from online filter');
     await outputHeading.click({button:'right'});await page.getByRole('menuitemradio',{name:'显示全部通道'}).click();
+    const catalogResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/catalog',{timeout:15000});
+    const transitionRequests=[];const observeTransition=request=>transitionRequests.push(new URL(request.url()).pathname);
+    page.on('request',observeTransition);
     await page.locator('.pc-runtime-tree-item').filter({hasText:'fixture-offline'}).click();
     const switchRow=page.getByRole('row').filter({has:page.getByRole('button',{name:'Switch',exact:true})});
     await switchRow.waitFor({timeout:20000});
+    if(!(await catalogResponse).ok()||transitionRequests.includes('/api/forward-local/v1/configuration'))throw Error('realtime page did not use the bounded catalog');
+    page.off('request',observeTransition);
     const valueCell=switchRow.locator('td').nth(3);
     await page.waitForFunction(cell=>cell.textContent.trim()==='0',await valueCell.elementHandle(),{timeout:20000});
     device.stdin.write('1\n');

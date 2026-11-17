@@ -7,6 +7,8 @@
 #include <QMetaObject>
 #include <QMutexLocker>
 #include <QPromise>
+#include <QSet>
+#include <QHash>
 #include <QTimer>
 #include <memory>
 #include <utility>
@@ -76,6 +78,40 @@ public:
             {"channels",configuration.value("channels")},
             {"destinations",configuration.value("destinations")}};
         return {Coordinator::Status::Ok,snapshot,{},"OK",{},false,{}};
+    }
+    Reply readCatalog(const QJsonObject &query) {
+        if (query.value("generation").toString()!=QString::number(m_snapshot.generation)
+            || query.value("sha256").toString()!=QString::fromLatin1(m_snapshot.sha256))
+            return {Coordinator::Status::Conflict,{}, {},"CONFIGURATION_CHANGED",QStringLiteral("当前配置已变化，请刷新点表。"),false,{}};
+        const auto config=m_snapshot.configuration;
+        const auto channel=query.value("channelId").toString(), destination=query.value("destinationId").toString();
+        const auto exact=query.value("pointId").toString(), search=query.value("q").toString();
+        const auto kind=query.value("kind").toString(), after=query.value("after").toString();
+        const int limit=query.value("limit").toInt();
+        QSet<QString> mapped;
+        if (!destination.isEmpty()) for (const auto &v:config.value("mappings").toArray()) {
+            const auto m=v.toObject(); if (m.value("destinationId").toString()==destination && m.value("enabled").toBool(true)) mapped.insert(m.value("pointId").toString());
+        }
+        QHash<QString,bool> enabled;
+        for (const auto &v:config.value("channels").toArray()) {const auto c=v.toObject();enabled.insert(c.value("id").toString(),c.value("enabled").toBool(true));}
+        QJsonArray rows,cursors{QString()}; int count=0; QString last; bool more=false;
+        for (const auto &v:config.value("points").toArray()) {
+            const auto p=v.toObject(); const auto id=p.value("id").toString(), type=p.value("type").toString();
+            if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
+                || (!exact.isEmpty() && exact!=id) || (!search.isEmpty() && !p.value("name").toString().contains(search,Qt::CaseInsensitive))
+                || (kind=="signal" && type!="single_point" && type!="double_point") || (kind=="measurement" && type!="analog")
+                || (kind=="other" && (type=="single_point" || type=="double_point" || type=="analog"))) continue;
+            if (count && count%100==0 && cursors.size()<2001) cursors.append(last);
+            ++count; last=id;
+            if (id<=after) continue;
+            if (rows.size()>=limit) {more=true;continue;}
+            auto row=p; row.insert("channelEnabled",enabled.value(p.value("channelId").toString(),true)); rows.append(row);
+        }
+        Reply reply{Coordinator::Status::Ok,m_snapshot,{},"OK",{},false,{}};
+        reply.snapshot.configuration={};
+        reply.catalog={{"points",rows},{"nextAfterPointId",more?QJsonValue(rows.last().toObject().value("id")):QJsonValue(QJsonValue::Null)},
+            {"count",count},{"cursors",count<=200000?cursors:QJsonArray{}}};
+        return reply;
     }
     void remember(const Coordinator::Result &r) { if (r.saved.sha256.size()==64) m_snapshot=r.saved; }
     Reply from(const Coordinator::Result &r) {
@@ -187,6 +223,7 @@ QFuture<Reply> LocalForwardWorker::submit(std::function<Reply(Worker &)> action)
 }
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
 QFuture<Reply> LocalForwardWorker::readDirectory() { return submit([](Worker &w){return w.readDirectory();}); }
+QFuture<Reply> LocalForwardWorker::readCatalog(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readCatalog(query);}); }
 QFuture<Reply> LocalForwardWorker::inspect() { return submit([](Worker &w){return w.inspect();}); }
 QFuture<Reply> LocalForwardWorker::reconcile() { return submit([](Worker &w){return w.reconcile();}); }
 QFuture<Reply> LocalForwardWorker::saveAndApply(QJsonObject value,qint64 gen) { return submit([value=std::move(value),gen](Worker &w){return w.apply(value,gen);}); }

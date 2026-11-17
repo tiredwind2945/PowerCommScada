@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlencode
 import websocket
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +138,17 @@ def main():
             status, _, body = request(port, 'GET', endpoint + 'directory', headers=auth)
             directory=json.loads(body)
             assert status==200 and directory['generation']=='1' and directory['configuration']=={'schemaVersion':1,'channels':config['channels'],'destinations':[]}, (status,body)
+            catalog_query={'generation':'1','sha256':directory['sha256'],'limit':'100','channelId':'c1','kind':'signal'}
+            catalog_url=endpoint+'catalog?'+urlencode(catalog_query)
+            status, _, _=request(port,'GET',catalog_url)
+            assert status==401,status
+            status, _, body=request(port,'GET',catalog_url,headers=auth)
+            catalog=json.loads(body)['catalog']
+            assert status==200 and catalog['count']==1 and catalog['cursors']==[''] and catalog['points'][0]['id']=='p1' and not catalog['points'][0]['channelEnabled'],(status,body)
+            status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'generation':'0'}),headers=auth)
+            assert status==409,status
+            status, _, _=request(port,'GET',catalog_url+'&limit=1',headers=auth)
+            assert status==400,status
             status, _, _ = request(port, 'GET', endpoint + 'directory')
             assert status==401, status
             status, _, _ = request(port, 'POST', endpoint + 'apply', payload, headers)

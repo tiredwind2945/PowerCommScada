@@ -49,7 +49,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     if (!worker.start(&error)) { qCritical("local configuration initialization failed"); auth.stop(); return 3; }
     AuthenticationHttpPolicy policy; policy.allowedOrigins.insert(parser.value(origin));
     AuthenticationHttpApi identityApi(auth,policy);
-    SystemInfoService systemInfo(directory,QString{});
+    SystemInfoService systemInfo(directory,QString{}, {}, true);
     SystemInfoHttpApi systemInfoApi(auth,systemInfo);
     LocalForwardHttpApi localApi(auth,worker,policy);
     LocalForwardRealtimeApi realtime(localApi,policy);
@@ -80,7 +80,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     const auto route=[&](const QString &method,const QString &path,Action action) {
         http.addAsyncRoute(method,"/api/forward-local/v1/"+path,[&localApi,action](const auto &r) { return localApi.handle(r,action); });
     };
-    route("GET","configuration",Action::Read); route("GET","directory",Action::Directory); route("GET","status",Action::Status);
+    route("GET","configuration",Action::Read); route("GET","directory",Action::Directory); route("GET","catalog",Action::Catalog); route("GET","status",Action::Status);
     route("POST","apply",Action::Apply); route("POST","retry",Action::Retry);
     route("POST","point-table/parse",Action::Import); route("GET","backup",Action::Backup);
     route("POST","backup/preview",Action::Preview); route("POST","backup/restore",Action::Restore);

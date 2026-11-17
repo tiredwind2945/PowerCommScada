@@ -20,6 +20,12 @@ test('a different generation is not treated as the saved runtime',async()=>{
   const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>response(url.endsWith('/apply')?{schemaVersion:1,ok:true,generation:'2',runtimeState:'starting'}:{schemaVersion:1,ok:true,generation:'3',runtimeState:'running'})});
   assert.equal((await client.apply(empty,'1')).runtimeState,'unknown');
 });
+test('starting status must keep the saved digest as well as the generation',async()=>{
+  const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>response(url.endsWith('/apply')
+    ?{schemaVersion:1,ok:true,generation:'2',sha256:'a'.repeat(64),runtimeState:'starting'}
+    :{schemaVersion:1,ok:true,generation:'2',sha256:'b'.repeat(64),runtimeState:'running'})});
+  assert.equal((await client.apply(empty,'1')).runtimeState,'unknown');
+});
 test('failed runtime status after a committed save is surfaced as saved',async()=>{
   const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>url.endsWith('/apply')?response({schemaVersion:1,ok:true,generation:'2',runtimeState:'starting'}):response({code:'SAVED_NOT_RUNNING',configurationSaved:true,runtimeState:'error',detail:'启动失败'},503)});
   await assert.rejects(client.apply(empty,'1'),error=>error.saved&&error.message==='启动失败');
@@ -39,6 +45,39 @@ test('unmatched unknown result remains unknown',async()=>{
 test('saved but failed start and generation conflict are not retried',async()=>{
   for(const status of [503,409]){let calls=0;const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async()=>{calls++;return response({code:'FAILED',configurationSaved:status===503},status);}});
     await assert.rejects(client.apply(empty,'1'),error=>error.status===status&&error.saved===(status===503));assert.equal(calls,1);}
+});
+test('a saved unknown activation checks the exact generation and digest without resubmitting',async()=>{
+  const calls=[];const hash='b'.repeat(64);
+  const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>{calls.push(url);return url.endsWith('/apply')
+    ?response({code:'RESPONSE_UNKNOWN',configurationSaved:true,generation:'2',sha256:hash},503)
+    :response({schemaVersion:1,ok:true,generation:'2',sha256:hash,runtimeState:'degraded'});}});
+  const result=await client.apply(empty,'1');assert.equal(result.runtimeState,'degraded');assert.equal(result.code,'RECOVERED');
+  assert.deepEqual(calls,['/api/forward-local/v1/apply','/api/forward-local/v1/status']);
+});
+test('a different runtime digest or an unreadable status stays unknown',async()=>{
+  for(const statusBody of [{schemaVersion:1,ok:true,generation:'2',sha256:'c'.repeat(64),runtimeState:'running'},null]){
+    const calls=[];const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>{calls.push(url);
+      if(url.endsWith('/apply'))return response({code:'RESPONSE_UNKNOWN',configurationSaved:true,generation:'2',sha256:'b'.repeat(64)},503);
+      if(statusBody)return response(statusBody);throw new TypeError('offline');}});
+    assert.equal((await client.apply(empty,'1')).runtimeState,'unknown');assert.equal(calls.filter(x=>x.endsWith('/apply')).length,1);
+  }
+});
+test('a saved unknown result without verifiable identity is never called not running',async()=>{
+  const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async()=>response({code:'RESPONSE_UNKNOWN',configurationSaved:true},503)});
+  await assert.rejects(client.apply(empty,'1'),error=>error.saved&&error.unknown);
+});
+test('a confirmed failed activation stays a failure',async()=>{
+  const hash='b'.repeat(64);const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>url.endsWith('/apply')
+    ?response({code:'RESPONSE_UNKNOWN',configurationSaved:true,generation:'2',sha256:hash},503)
+    :response({code:'SAVED_NOT_RUNNING',configurationSaved:true,generation:'2',sha256:hash,runtimeState:'error',detail:'启动失败'},503)});
+  await assert.rejects(client.apply(empty,'1'),error=>error.saved&&error.message==='启动失败');
+});
+test('unknown restored activation is checked without repeating the restore',async()=>{
+  const calls=[];const hash='b'.repeat(64);const client=createLocalForwardClient({csrfToken:'csrf',fetchImpl:async(url)=>{calls.push(url);
+    return url.endsWith('/backup/restore')?response({code:'RESPONSE_UNKNOWN',configurationSaved:true,generation:'2',sha256:hash},503)
+      :response({schemaVersion:1,ok:true,generation:'2',sha256:hash,runtimeState:'running'});}});
+  const result=await client.restoreBackup(new Blob(['zip']),'1',empty);assert.equal(result.runtimeState,'running');
+  assert.deepEqual(calls,['/api/forward-local/v1/backup/restore','/api/forward-local/v1/status']);
 });
 
 test('invalid successful response is resolved by reading, never resubmitted',async()=>{

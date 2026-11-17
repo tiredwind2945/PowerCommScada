@@ -25,7 +25,7 @@ function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpe
   useEffect(()=>{onPendingChange?.(busy||unknown);},[busy,unknown,onPendingChange]);
   useEffect(()=>{onOpenChange?.(open);},[open,onOpenChange]);
   useEffect(()=>()=>{onOpenChange?.(false);},[onOpenChange]);
-  async function task(fn){if(busyRef.current)return;busyRef.current=true;setBusy(true);setFailure(false);setMessage('');try{await fn();}catch(error){if(alive.current){setFailure(true);setMessage(error.saved?`配置已保存、未运行：${error.message}`:error.message||'操作未完成。');if(error.unknown)setUnknown(true);}}finally{busyRef.current=false;if(alive.current)setBusy(false);}}
+  async function task(fn){if(busyRef.current)return;busyRef.current=true;setBusy(true);setFailure(false);setMessage('');try{await fn();}catch(error){if(alive.current){setFailure(true);setMessage(error.saved?(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`):error.message||'操作未完成。');if(error.unknown)setUnknown(true);}}finally{busyRef.current=false;if(alive.current)setBusy(false);}}
   async function download(){await task(async()=>{const blob=await client.current.backup();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='forward-config.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('配置已导出。');});}
   async function chooseFile(file){await task(async()=>{
     setArchive(null);setPreview(null);setFileName('');setGeneration(null);
