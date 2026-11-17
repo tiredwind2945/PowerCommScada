@@ -145,6 +145,12 @@ def main():
             status, _, body=request(port,'GET',catalog_url,headers=auth)
             catalog=json.loads(body)['catalog']
             assert status==200 and catalog['count']==1 and catalog['cursors']==[''] and catalog['points'][0]['id']=='p1' and not catalog['points'][0]['channelEnabled'],(status,body)
+            maintenance={**catalog_query,'pageNumber':'last','searchFields':'nameId','q':'p1'}
+            status, _, body=request(port,'GET',endpoint+'catalog?'+urlencode(maintenance),headers=auth)
+            page=json.loads(body)['catalog']
+            assert status==200 and page['count']==1 and page['pageNumber']==1 and page['afterPointId']=='' and page['points'][0]['id']=='p1',(status,body)
+            status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**maintenance,'after':'p1'}),headers=auth)
+            assert status==400,status
             status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'generation':'0'}),headers=auth)
             assert status==409,status
             status, _, _=request(port,'GET',catalog_url+'&limit=1',headers=auth)

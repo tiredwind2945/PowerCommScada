@@ -7,11 +7,13 @@ export function createLocalPointClient({csrfToken},fetchImpl) {
  const read=async signal=>{abort(signal);const result=await local.read();abort(signal);return result;};
  const pointView=(point,generation)=>({id:point.id,name:point.name,type:point.type,unit:point.unit||'',rowVersion:generation,inputs:[{bindingId:point.id,channelId:point.channelId,ioa:point.address,typeId:point.typeId,enabled:point.enabled??true}],historyPolicy:null});
  async function page(_revision,{pageNumber=1,pageSize=50,channelId='',text='',expectedRevisionRowVersion}={},signal){
-   const s=await read(signal);if(expectedRevisionRowVersion&&s.generation!==expectedRevisionRowVersion)throw conflict();
-   const rows=s.configuration.points.filter(p=>(!channelId||p.channelId===channelId)&&(!text||`${p.name} ${p.id}`.toLowerCase().includes(text.toLowerCase()))).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-   const totalPages=Math.max(1,Math.ceil(rows.length/pageSize)),current=pageNumber==='last'?totalPages:Math.min(pageNumber,totalPages),start=(current-1)*pageSize;
-   const selected=rows.slice(start,start+pageSize);
-   return {revisionRowVersion:s.generation,points:selected.map(p=>pointView(p,s.generation)),afterPointId:start?rows[start-1].id:'',nextAfterPointId:start+selected.length<rows.length?selected.at(-1).id:null,pageNumber:current,pageSize,totalCount:rows.length,totalPages};
+   abort(signal);const s=await local.directory(signal);abort(signal);
+   if(expectedRevisionRowVersion&&s.generation!==expectedRevisionRowVersion)throw conflict();
+   const result=await local.catalog({generation:s.generation,sha256:s.sha256,limit:String(pageSize),pageNumber:String(pageNumber),channelId,q:text,searchFields:'nameId'},signal);abort(signal);
+   if(result.generation!==s.generation||result.sha256!==s.sha256)throw conflict();
+   const data=result.catalog,totalPages=Math.max(1,Math.ceil(data?.count/pageSize));
+   if(!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize||typeof data.afterPointId!=='string'||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('采集点表响应无效。');
+   return {revisionRowVersion:s.generation,points:data.points.map(p=>pointView(p,s.generation)),afterPointId:data.afterPointId,nextAfterPointId:data.nextAfterPointId,pageNumber:data.pageNumber,pageSize,totalCount:data.count,totalPages};
  }
  async function get(_revision,id,signal){const s=await read(signal),point=s.configuration.points.find(p=>p.id===id);if(!point)throw new LocalForwardError('点位不存在。',{status:404,code:'POINT_NOT_FOUND'});return pointView(point,s.generation);}
  async function save(_revision,expected,point,editing,signal){

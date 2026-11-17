@@ -527,10 +527,22 @@ private slots:
         QCOMPARE(first.catalog["count"].toInt(),250);QCOMPARE(first.catalog["points"].toArray().size(),100);
         QCOMPARE(first.catalog["cursors"].toArray(),QJsonArray({"","p099","p199"}));
         QCOMPARE(first.catalog["nextAfterPointId"].toString(),QString("p099"));
+        query["limit"]=50;query["pageNumber"]="3";auto numbered=worker.readCatalog(query).result();
+        QCOMPARE(numbered.catalog["count"].toInt(),250);QCOMPARE(numbered.catalog["pageNumber"].toInt(),3);
+        QCOMPARE(numbered.catalog["afterPointId"].toString(),QString("p099"));QCOMPARE(numbered.catalog["nextAfterPointId"].toString(),QString("p149"));
+        query["pageNumber"]="last";numbered=worker.readCatalog(query).result();QCOMPARE(numbered.catalog["pageNumber"].toInt(),5);
+        QCOMPARE(numbered.catalog["afterPointId"].toString(),QString("p199"));QVERIFY(numbered.catalog["nextAfterPointId"].isNull());
+        query["pageNumber"]="99";numbered=worker.readCatalog(query).result();QCOMPARE(numbered.catalog["pageNumber"].toInt(),5);QCOMPARE(numbered.catalog["points"].toArray().size(),50);
+        query["limit"]=20;query["pageNumber"]="last";numbered=worker.readCatalog(query).result();QCOMPARE(numbered.catalog["pageNumber"].toInt(),13);
+        QCOMPARE(numbered.catalog["afterPointId"].toString(),QString("p239"));QCOMPARE(numbered.catalog["points"].toArray().size(),10);
+        query["q"]="no matching name";numbered=worker.readCatalog(query).result();QCOMPARE(numbered.catalog["pageNumber"].toInt(),1);QCOMPARE(numbered.catalog["count"].toInt(),0);QVERIFY(numbered.catalog["points"].toArray().isEmpty());
+        query.remove("q");
+        query.remove("pageNumber");query["limit"]=100;
         query["after"]="p199";auto last=worker.readCatalog(query).result();QCOMPARE(last.catalog["points"].toArray().size(),50);QVERIFY(last.catalog["nextAfterPointId"].isNull());
         query["after"]="";query["kind"]="signal";query["q"]="switch";auto filtered=worker.readCatalog(query).result();
         QCOMPARE(filtered.catalog["count"].toInt(),125);QCOMPARE(filtered.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
         query["destinationId"]="d1";auto mapped=worker.readCatalog(query).result();QCOMPARE(mapped.catalog["count"].toInt(),1);QCOMPARE(mapped.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
+        query.remove("destinationId");query["q"]="p023";query["searchFields"]="nameId";auto searched=worker.readCatalog(query).result();QCOMPARE(searched.catalog["count"].toInt(),1);
         query["generation"]="0";QCOMPARE(worker.readCatalog(query).result().status,Status::Conflict);
         worker.stop();
     }
@@ -547,10 +559,12 @@ private slots:
         }
         QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
         QElapsedTimer timer;timer.start();const auto page=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}}).result();const auto pageMs=timer.elapsed();
+        timer.restart();const auto maintenance=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",50},{"pageNumber","1"},{"channelId","c1"},{"searchFields","nameId"}}).result();const auto maintenanceMs=timer.elapsed();
         timer.restart();const auto full=worker.read().result();const auto fullMs=timer.elapsed();
         QCOMPARE(page.status,Status::Ok);QCOMPARE(full.status,Status::Ok);QCOMPARE(page.catalog["count"].toInt(),168744);
         QCOMPARE(page.catalog["points"].toArray().size(),100);QCOMPARE(page.catalog["cursors"].toArray().size(),1688);
-        qInfo("168744 points: catalog=%lld ms, full read=%lld ms",static_cast<long long>(pageMs),static_cast<long long>(fullMs));
+        QCOMPARE(maintenance.status,Status::Ok);QCOMPARE(maintenance.catalog["points"].toArray().size(),50);QCOMPARE(maintenance.catalog["count"].toInt(),168744);
+        qInfo("168744 points: catalog=%lld ms, maintenance=%lld ms, full read=%lld ms",static_cast<long long>(pageMs),static_cast<long long>(maintenanceMs),static_cast<long long>(fullMs));
         worker.stop();
     }
     void workerRejectsSharedDirectoryWithoutChangingItsPermissions() {

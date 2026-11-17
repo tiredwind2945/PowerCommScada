@@ -218,8 +218,14 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const voltage=page.getByRole('row').filter({has:page.getByRole('button',{name:'Voltage',exact:true})});
     await voltage.getByText('尚无采集值',{exact:true}).waitFor({timeout:10000});
     await page.locator('#engineering-nav-setup').click();
-    await page.getByRole('button',{name:'采集点维护',exact:true}).click();
+    const maintenanceTab=page.getByRole('button',{name:'采集点维护',exact:true});await maintenanceTab.waitFor({timeout:15000});
+    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='采集点维护'&&!b.disabled),null,{timeout:15000});
+    const maintenanceRequests=[];const observeMaintenance=request=>maintenanceRequests.push(new URL(request.url()).pathname);page.on('request',observeMaintenance);
+    const maintenanceResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/catalog',{timeout:15000});
+    await maintenanceTab.click();
     await page.getByRole('button',{name:'编辑Voltage'}).click({timeout:15000});
+    if(!(await maintenanceResponse).ok()||maintenanceRequests.includes('/api/forward-local/v1/configuration'))throw Error('point maintenance did not use the bounded catalog');
+    page.off('request',observeMaintenance);
     const pointEditor=page.locator('.ps-point-editor');await pointEditor.getByLabel('单位（选填）').fill('kV');
     const pointResponse=await guardedApply(page,pointEditor.getByRole('button',{name:'保存并生效'}));
     if(!pointResponse.ok())throw Error(`point save failed: ${pointResponse.status()} ${await pointResponse.text()}`);

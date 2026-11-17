@@ -87,21 +87,35 @@ public:
         const auto channel=query.value("channelId").toString(), destination=query.value("destinationId").toString();
         const auto exact=query.value("pointId").toString(), search=query.value("q").toString();
         const auto kind=query.value("kind").toString(), after=query.value("after").toString();
+        const auto pageNumber=query.value("pageNumber").toString();
+        const bool numbered=!pageNumber.isEmpty(), lastRequested=pageNumber=="last", nameOrId=query.value("searchFields").toString()=="nameId";
         const int limit=query.value("limit").toInt();
+        const int requested=lastRequested?1:pageNumber.toInt();
+        const qint64 start=numbered?qint64(requested-1)*limit:0;
         QSet<QString> mapped;
         if (!destination.isEmpty()) for (const auto &v:config.value("mappings").toArray()) {
             const auto m=v.toObject(); if (m.value("destinationId").toString()==destination && m.value("enabled").toBool(true)) mapped.insert(m.value("pointId").toString());
         }
         QHash<QString,bool> enabled;
         for (const auto &v:config.value("channels").toArray()) {const auto c=v.toObject();enabled.insert(c.value("id").toString(),c.value("enabled").toBool(true));}
-        QJsonArray rows,cursors{QString()}; int count=0; QString last; bool more=false;
+        QJsonArray rows,lastPage,cursors{QString()}; int count=0; QString last,previous,lastPagePrevious; bool more=false;
         for (const auto &v:config.value("points").toArray()) {
             const auto p=v.toObject(); const auto id=p.value("id").toString(), type=p.value("type").toString();
             if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
-                || (!exact.isEmpty() && exact!=id) || (!search.isEmpty() && !p.value("name").toString().contains(search,Qt::CaseInsensitive))
+                || (!exact.isEmpty() && exact!=id) || (!search.isEmpty() && !(nameOrId?(p.value("name").toString()+" "+id):p.value("name").toString()).contains(search,Qt::CaseInsensitive))
                 || (kind=="signal" && type!="single_point" && type!="double_point") || (kind=="measurement" && type!="analog")
                 || (kind=="other" && (type=="single_point" || type=="double_point" || type=="analog"))) continue;
             if (count && count%100==0 && cursors.size()<2001) cursors.append(last);
+            if (numbered) {
+                const bool select=!lastRequested && count>=start && count<start+limit;
+                const bool keepLast=lastRequested || requested>1;
+                if (select || keepLast) {
+                    auto row=p;row.insert("channelEnabled",enabled.value(p.value("channelId").toString(),true));
+                    if (keepLast) {if (count%limit==0) {lastPage={};lastPagePrevious=last;}lastPage.append(row);}
+                    if (select) {if (count==start) previous=last;rows.append(row);}
+                }
+                ++count;last=id;continue;
+            }
             ++count; last=id;
             if (id<=after) continue;
             if (rows.size()>=limit) {more=true;continue;}
@@ -109,7 +123,13 @@ public:
         }
         Reply reply{Coordinator::Status::Ok,m_snapshot,{},"OK",{},false,{}};
         reply.snapshot.configuration={};
-        reply.catalog={{"points",rows},{"nextAfterPointId",more?QJsonValue(rows.last().toObject().value("id")):QJsonValue(QJsonValue::Null)},
+        if (numbered) {
+            const int pages=qMax(1,(count+limit-1)/limit),current=lastRequested?pages:qMin(requested,pages);
+            if (lastRequested || requested>pages) {rows=lastPage;previous=lastPagePrevious;}
+            const bool hasNext=current<pages;
+            reply.catalog={{"points",rows},{"nextAfterPointId",hasNext?QJsonValue(rows.last().toObject().value("id")):QJsonValue(QJsonValue::Null)},
+                {"afterPointId",previous},{"pageNumber",current},{"count",count},{"cursors",count<=200000?cursors:QJsonArray{}}};
+        } else reply.catalog={{"points",rows},{"nextAfterPointId",more?QJsonValue(rows.last().toObject().value("id")):QJsonValue(QJsonValue::Null)},
             {"count",count},{"cursors",count<=200000?cursors:QJsonArray{}}};
         return reply;
     }
