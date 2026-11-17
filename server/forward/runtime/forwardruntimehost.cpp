@@ -24,9 +24,9 @@ namespace PowerCommForwarder {
 
 using namespace PowerComm::App;
 
-ForwardRuntimeHost::ForwardRuntimeHost()
+ForwardRuntimeHost::ForwardRuntimeHost(bool serializeAutomaticGi)
 {
-    m_runtime.channelManager()->setAutomaticGiAdmission([this] {
+    if (serializeAutomaticGi) m_runtime.channelManager()->setAutomaticGiAdmission([this] {
         return m_runtime.inputDeliveryStatistics().pendingEvents == 0
             && m_runtime.pointStore()->pendingDeliveryCount() == 0;
     });

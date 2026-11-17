@@ -4,6 +4,8 @@ import {runtimeFocus} from './runtime-focus.mjs';
 import {addSelectedPoints, describeIoaConflicts, readAllSelectedSources} from './select-points.mjs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
+import {createLocalForwardingClient} from './local-forward-client.mjs';
+import {beginLocalForwardOperation} from '../project/local-forward-operation.mjs';
 import {importForwardingCsv} from './csv-import.mjs';
 import {protocolLabels, pointLabels, sendModeLabels, createDestination, createMapping, sourceEligibility, validateConfiguration, configurationRuntimeIssues, mappingCanRun, sourceCanRun, newStableId} from './model.mjs';
 import {readPendingForwardingOperation, persistPendingForwardingOperation, clearPendingForwardingOperation} from './pending.mjs';
@@ -29,10 +31,10 @@ export function ForwardingEditor({context}) {
   const [leaveAction, setLeaveAction] = useState(null);
   const leaveState = useRef(null), leaveAfterResolution = useRef(null);
   const latestFailure = useRef(null);
-  const [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false), [unknown, setUnknown] = useState(() => readPendingForwardingOperation(context)), [rcdPending,setRcdPending] = useState(false), [accessBlocked,setAccessBlocked] = useState(false);
+  const [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false), [unknown, setUnknown] = useState(() => context.localForward?null:readPendingForwardingOperation(context)), [rcdPending,setRcdPending] = useState(false), [accessBlocked,setAccessBlocked] = useState(false);
   const [published, setPublished] = useState(null), [message, setMessage] = useState('选择工程草稿后配置转发目标。');
   const callbacks = useRef(context), serial = useRef(0), controller = useRef(null), suspended = useRef(null), publishAfterSave = useRef(''); callbacks.current = context;
-  const client = useMemo(() => createForwardingClient(context), [context.projectId, context.revisionId, context.csrfToken]);
+  const client = useMemo(() => context.localForward?createLocalForwardingClient(context):createForwardingClient(context), [context.projectId, context.revisionId, context.csrfToken,context.localForward]);
   const dirty = !!configuration && JSON.stringify(configuration) !== baseline;
   const editable = context.editable && !busy && !conflict && !unknown && !accessBlocked;
   const selected = configuration?.destinations.find(item => item.destinationId === selectedId);
@@ -216,7 +218,7 @@ export function ForwardingEditor({context}) {
       setSourceTrail(previous => direction === 'first' ? [] : direction === 'next' ? [...previous, sourceAfter] : previous.slice(0, -1)); setSourceAfter(afterPointId);
       setSourceNodes(body.nodes); setSourceQuery(search); setSourceVersion(page.revisionRowVersion);
 
-      setMessage(sharedForwarding ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
+      if(!context.localForward)setMessage(sharedForwarding ? '' : '已读取冻结草稿来源。采集点复用同节点唯一来源；计算点明确采用中心结果与短租约，不创建采集通道。');
     } catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
   }
@@ -231,6 +233,14 @@ export function ForwardingEditor({context}) {
     if (!editable || !page || rcdPending || editorPending) return false;
     if (!dirty) { if (publish && !errors.length) callbacks.current.onPublish?.(context.revisionId); return !errors.length; }
     if (errors.length) { setStep(3); setMessage(errors.join(' ')); return false; }
+    if(context.localForward){
+      const releaseOperation=beginLocalForwardOperation();
+      const n=begin();setMessage('正在保存并生效…');
+      try{const receipt=await client.save(structuredClone(configuration),page.configurationRowVersion,page.revisionRowVersion,'',controller.current.signal);if(n!==serial.current)return false;
+        const body=await client.draft(controller.current.signal);if(n!==serial.current)return false;install(body);setMessage(receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，请核对运行状态。');callbacks.current.onChanged?.(context.revisionId);return true;
+      }catch(error){if(n===serial.current){if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(`配置已保存、未运行：${error.message}`);}else failure(error);}return false;
+      }finally{releaseOperation();if(n===serial.current)setBusy(false);}
+    }
     const value = structuredClone(configuration), operationId = newStableId('operation');
     if (!persistPendingForwardingOperation(context, operationId)) { setUnknown(readPendingForwardingOperation(context)); setMessage('无法保存待查证操作引用，请检查浏览器会话存储后重试。'); return false; }
     const n = begin(); setUnknown({projectId: context.projectId, revisionId: context.revisionId, actorUserId: context.actorUserId, operationId}); setMessage('正在保存中心转发草稿；保留本次操作 ID。');
@@ -258,6 +268,7 @@ export function ForwardingEditor({context}) {
   async function verify() {
     if (busy || !unknown) return;
     const n = begin();
+    if(context.localForward){try{const body=await client.draft(controller.current.signal);if(n===serial.current){install(body);setUnknown(null);setMessage('已重新读取当前配置，请核对运行状态。');}}catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}return;}
     try { const receipt = await client.operation(unknown.operationId, controller.current.signal); if (n === serial.current) await finish(receipt, n); }
     catch (error) { if (n === serial.current) { if (error.status === 404) setMessage('尚未找到原转发操作凭证，结果仍未确认。请稍后查询同一操作。'); else failure(error); } }
     finally { if (n === serial.current) setBusy(false); }

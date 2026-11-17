@@ -66,6 +66,18 @@ target_link_libraries(powercommforwarder_configuration_repository
     PRIVATE Qt6::Sql
 )
 
+# The lightweight local configuration store is independent of the legacy
+# managed-node repositories and never opens their event or audit databases.
+powercomm_forward_library(powercommforwarder_local_config
+    infrastructure/repositories/LocalForwardConfigStore.cpp
+    infrastructure/repositories/LocalForwardConfigStore.h
+    application/LocalForwardConfigActivation.cpp
+    application/LocalForwardConfigActivation.h
+    application/LocalForwardConfigBackup.cpp
+    application/LocalForwardConfigBackup.h
+)
+target_link_libraries(powercommforwarder_local_config PUBLIC Qt6::Core PRIVATE Qt6::Sql ZLIB::ZLIB)
+
 # Model/resource preparation is shared by standalone and managed assembly.
 powercomm_forward_library(powercommforwarder_configuration
     application/iec104configuration.cpp
@@ -156,9 +168,13 @@ target_link_libraries(powercommforwarder_application PUBLIC
 powercomm_forward_library(powercommforwarder_transport
     api/managementserver.cpp
     api/managementserver.h
+    api/localruntimeservice.cpp
+    api/localruntimeservice.h
+    api/localpointjournal.cpp
+    api/localpointjournal.h
 )
 target_link_libraries(powercommforwarder_transport PUBLIC
-    powercommforwarder_application Qt6::Core Qt6::Network Qt6::WebSockets
+    powercommforwarder_application powercomm_local_transport Qt6::Core Qt6::Network Qt6::WebSockets
 )
 
 # Preserve the consumer target while the implementation is modularized.

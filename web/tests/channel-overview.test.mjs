@@ -34,3 +34,10 @@ test('过期统计不作为当前数量，空目录、未核验、加载与错�
  assert.match(render({channels:null,configuration:null,error:'当前权限已变化'}),/当前权限已变化/);
  const partial=render({partial:true});assert.match(partial,/尚未读取完整/);assert.match(partial,/已读取通道/);
 });
+test('本机总览使用采集与转发运行状态并在过期时清除',()=>{
+ const states={observedAt:performance.now(),states:{'input:a':'running','input:b':'disconnected','output:out':'running'}};
+ const html=render({runtime:null,localChannelStates:states});
+ assert.match(html,/正常采集/);assert.match(html,/已断开/);assert.match(html,/上级转发/);assert.match(html,/运行中/);
+ const stale=render({runtime:null,localChannelStates:{...states,observedAt:performance.now()-13000}});
+ assert.doesNotMatch(stale,/>已断开</);assert.match(stale,/不可观测/);
+});

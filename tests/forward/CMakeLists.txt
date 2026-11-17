@@ -1,6 +1,42 @@
 # Forward runtime, persistence and process tests for the unified source tree.
 find_package(Qt6 6.10 REQUIRED COMPONENTS Test)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(powercommforwarder_local_iec104_fixture local_iec104_fixture.cpp)
+    target_link_libraries(powercommforwarder_local_iec104_fixture PRIVATE powercommforwarder_runtime Qt6::Core)
+endif()
+
+add_executable(powercommforwarder_local_config_tests local_forward_config_tests.cpp)
+add_executable(powercommforwarder_local_config_crash_fixture local_config_crash_fixture.cpp)
+target_link_libraries(powercommforwarder_local_config_crash_fixture PRIVATE powercommforwarder_local_config Qt6::Core)
+add_dependencies(powercommforwarder_local_config_tests powercommforwarder_local_config_crash_fixture)
+target_compile_definitions(powercommforwarder_local_config_tests PRIVATE
+    LOCAL_CONFIG_CRASH_FIXTURE="$<TARGET_FILE:powercommforwarder_local_config_crash_fixture>")
+target_link_libraries(powercommforwarder_local_config_tests PRIVATE
+    powercommforwarder_local_config Qt6::Test Qt6::Sql)
+add_test(NAME powercommforwarder_local_config_tests COMMAND powercommforwarder_local_config_tests)
+set_tests_properties(powercommforwarder_local_config_tests PROPERTIES TIMEOUT 60)
+
+add_executable(powercommforwarder_local_model_tests local_forward_model_tests.cpp)
+target_link_libraries(powercommforwarder_local_model_tests PRIVATE
+    powercommscada_forward_local_model powercommscada_local_forward_worker powercommforwarder_transport Qt6::Test Qt6::Sql)
+target_compile_definitions(powercommforwarder_local_model_tests PRIVATE
+    FORWARDER_EXECUTABLE="$<TARGET_FILE:powercommforwarder>"
+    LOCAL_POINT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/pointtables")
+add_dependencies(powercommforwarder_local_model_tests powercommforwarder)
+add_test(NAME powercommforwarder_local_model_tests COMMAND powercommforwarder_local_model_tests)
+set_tests_properties(powercommforwarder_local_model_tests PROPERTIES TIMEOUT 60)
+
+add_executable(powercommforwarder_local_frame_tests local_runtime_frame_tests.cpp)
+target_link_libraries(powercommforwarder_local_frame_tests PRIVATE powercomm_forwardwire Qt6::Test)
+add_test(NAME powercommforwarder_local_frame_tests COMMAND powercommforwarder_local_frame_tests)
+set_tests_properties(powercommforwarder_local_frame_tests PROPERTIES TIMEOUT 30)
+
+add_executable(powercommforwarder_local_socket_tests local_runtime_socket_tests.cpp)
+target_link_libraries(powercommforwarder_local_socket_tests PRIVATE powercomm_local_transport Qt6::Test)
+add_test(NAME powercommforwarder_local_socket_tests COMMAND powercommforwarder_local_socket_tests)
+set_tests_properties(powercommforwarder_local_socket_tests PROPERTIES TIMEOUT 30)
+
 add_executable(powercommforwarder_partitioned_journal_tests partitioned_journal_tests.cpp)
 target_link_libraries(powercommforwarder_partitioned_journal_tests PRIVATE
     powercommforwarder_scada powercommscada_integration_forward powercomm_forwardmodel Qt6::Test)

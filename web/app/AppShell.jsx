@@ -6,6 +6,7 @@ import {createNativeRouter, resolveRoute, workspaceForPath} from './router.mjs';
 import {businessNames, businessModules, businessForLogin, quickSetupWorkspace} from './business-context.mjs';
 import {defaultWorkspace} from './default-entry.mjs';
 import {WorkspaceNavigation} from './WorkspaceNavigation.jsx';
+import {LocalForwardOperationOverlay} from '../features/project/LocalForwardOperationOverlay.jsx';
 import './app-shell.css';
 import '../features/common/workspace-ui.css';
 import './management-theme.css';
@@ -166,6 +167,7 @@ export function PasswordForm({session, busy, message, onSubmit, onBack}) {
 }
 
 export default function AppShell({registry, transport = globalThis.fetch, browser = window}) {
+  const localForward = !!browser.document?.querySelector?.('meta[name="powercomm-profile"][content="forward-local"]');
   const scope = useMemo(createRequestScope, []);
   const client = useMemo(() => createHostClient(registry, {transport, scope}), [registry, transport, scope]);
   const [state, setState] = useState({phase: 'loading', session: null, context: null, host: null, message: '', busy: false});
@@ -229,7 +231,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         if (scope.current(generation)) {
           // Restore a fixed business to its default entry; never select a
           // workspace based on a supplied URL or saved browser history.
-          const target = browser.location.pathname === '/password' ? null : await defaultWorkspace(registry, context, setting.state === 'fixed' ? setting.business : null, transport);
+          const target = browser.location.pathname === '/password' ? null : await defaultWorkspace(registry, context, setting.state === 'fixed' ? setting.business : null, transport, {localForward});
           if (!scope.current(generation)) return;
           if (target) {
             setSelectedWorkspaceId(target.id);
@@ -242,7 +244,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       }
     }
     boot(); return () => scope.close();
-  }, [client, registry, browser, scope]);
+  }, [client, registry, browser, scope, localForward]);
 
   useEffect(() => {
     if (!state.session || !state.context) return undefined;
@@ -273,7 +275,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     // authorization refresh and history without treating the URL as a grant.
     if (route.page === 'workspaces' && state.session && quickSetupWorkspace(registry, state.context, selectedBusiness)) {
       let cancelled = false;
-      defaultWorkspace(registry, state.context, selectedBusiness, transport).then(target => {
+      defaultWorkspace(registry, state.context, selectedBusiness, transport, {localForward}).then(target => {
         if (!cancelled && target && canNavigate(target.entryPath)) {
           setSelectedWorkspaceId(target.id);
           router.current?.navigate(target.entryPath, {replace:true, force:true});
@@ -285,7 +287,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     if (route.page === 'workspaces') setSelectedWorkspaceId(null);
     if (route.page === 'workspace') setLastWorkspace(route.workspace);
     browser.document.body.dataset.view = route.page === 'workspace' ? route.workspace : route.page;
-  }, [state.phase, state.session, state.context, route.path, route.page, route.workspace, path, browser, registry, selectedBusiness, canNavigate]);
+  }, [state.phase, state.session, state.context, route.path, route.page, route.workspace, path, browser, registry, selectedBusiness, canNavigate, localForward]);
 
   const navigate = useCallback(function go(to, afterNavigate) {
     if (!registry.documentRoutes.includes(to) || !canNavigate(to, () => go(to, afterNavigate))) return false;
@@ -313,7 +315,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       const context = await client.context(session);
       if (!scope.current(generation)) return;
       const selected = registry.hostKind === 'scada' ? businessForLogin(setting, business) : null;
-      const target = await defaultWorkspace(registry, context, selected, transport);
+      const target = await defaultWorkspace(registry, context, selected, transport, {localForward});
       if (!scope.current(generation)) return;
       setSelectedWorkspaceId(target?.id || null); setLastWorkspace(null);
       if (registry.hostKind === 'scada') setSelectedBusiness(selected);
@@ -369,10 +371,10 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   },[authorityPaused,publicationAuthorityRecheck,authorityInvalidation,scope,browser]);
   const refreshAuthorizationContext = useCallback(() => revalidator.current?.refresh(), []);
   const requestGeneration = scope.generation;
-  const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness,
+  const workspaceContext = useMemo(() => state.context && ({...state.context, business: selectedBusiness, localForward,
     modules: registry.hostKind === 'scada' ? businessModules(state.context.modules, selectedBusiness) : state.context.modules,
     maintenanceTab, onMaintenanceTabChanged:setMaintenanceTab, requestGeneration, registerNavigationGuard, setWorkspaceNavigationLock, onAuthorizationChanged: refreshAuthorizationContext}),
-    [state.context, selectedBusiness, maintenanceTab, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext]);
+    [state.context, selectedBusiness, maintenanceTab, registry.hostKind, requestGeneration, registerNavigationGuard, refreshAuthorizationContext, localForward]);
   const Workspace = registry.Workspace;
   const rawNavigation = registry.navigation || state.context?.workspaces.map(item => ({id: item.id, label: item.name, path: item.entryPath})) || [];
   const maintenanceEntries = rawNavigation.filter(item => ['/engineering','/diagnostics'].includes(item.path));
@@ -397,7 +399,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind} data-business={selectedBusiness || undefined}>
     <header className="pc-brand-bar">{centralNavigation && state.session && contentVisible && <button ref={centralMenuToggle} type="button" className="pc-central-menu-toggle" aria-label={centralMenuOpen?'关闭导航':'打开导航'} aria-expanded={centralMenuOpen} aria-controls="workspace-navigation" onClick={()=>setCentralMenuOpen(open=>!open)}><List size={22} aria-hidden="true"/></button>}<a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); navigate('/workspaces');}}>{selectedBusiness === 'central' ? <img className="pc-brand-mark pc-central-brand-mark" src="/assets/home/central-brand-mark.png" alt=""/> : <span className="pc-brand-mark" aria-hidden="true">P</span>}<strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
       {centralNavigation && state.session && contentVisible && <div id="central-project-header-slot"/>}
-      {state.session && <div id="header-session" className="pc-session-tools">{registry.hostKind === 'scada' && selectedBusiness && <span className="pc-business-fixed">{businessNames[selectedBusiness]}</span>}{registry.authKind === 'sessionCookie' && <button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码">{centralNavigation && <User size={20} aria-hidden="true"/>}<span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>}
+      {state.session && <div id="header-session" className="pc-session-tools">{registry.hostKind === 'scada' && selectedBusiness && <span className="pc-business-fixed">{businessNames[selectedBusiness]}</span>}{registry.authKind === 'sessionCookie' && (localForward?<span className="pc-account"><span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span></span>:<button id="change-password-button" className="pc-account" onClick={() => navigate('/password')} title="修改账户密码">{centralNavigation && <User size={20} aria-hidden="true"/>}<span id="session-user-name">{state.session.user?.displayName || state.session.user?.username || '用户'}</span><small>修改密码</small></button>)}
         <button id="logout-button" onClick={logout}>退出登录</button></div>}
     </header>
     {state.phase === 'loading' && <main className="pc-bootstrap-state" role="status">正在连接服务…</main>}
@@ -414,5 +416,6 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         <main className="pc-workspace-main" aria-label={path==='/system-info' ? '系统信息' : inMaintenance ? '配置与维护' : currentWorkspace?.name || '工作区'}>{inMaintenance && !centralNavigation && <div className="pc-maintenance-tabs pc-tabs" role="tablist" aria-label="配置与维护">{maintenanceTabs.map(([key,label,to])=><button className="pc-tab" key={key} type="button" role="tab" aria-selected={path===to && (to==='/engineering'||maintenanceTab===key)} onClick={()=>{const selectTab=()=>setMaintenanceTab(key === 'engineering' ? 'audit' : key);if(to===path)selectTab();else navigate(to,selectTab);}}>{label}</button>)}</div>}{authorityPaused?<section aria-label="安全范围重新核验"><h2>正在同步配置与发布状态</h2><p role="status">{publicationAuthorityRecheck?'正在自动重新核验当前权限，随后继续查询原发布进度…':'当前服务暂时无法核验，可在此继续查询。'}</p>{!publicationAuthorityRecheck&&<button type="button" disabled={authorityChecking} onClick={()=>setPublicationAuthorityRecheck(true)}>继续核验</button>}</section>:<Workspace key={`${requestGeneration}:${selectedBusiness || 'local'}`} session={state.session} context={workspaceContext} workspace={route.workspace || lastWorkspace} path={path} visible={contentVisible} onNavigate={navigate} onLogout={logout} onSessionExpired={expire} onPassword={() => navigate('/password')}/>}</main>
       </div>}
     </>}
+    {localForward&&state.session&&<LocalForwardOperationOverlay/>}
   </div>;
 }

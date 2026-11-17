@@ -64,3 +64,17 @@ ul.sf-error{padding-left:30px}
 .sf-page .eg-dialog-footer{box-sizing:border-box;min-width:0;flex-wrap:wrap}
 .sf-page .pc-forwarding-warning{min-width:0;overflow-wrap:anywhere}
 .sf-page .pc-forwarding-warning code{overflow-wrap:anywhere}
+
+/* The local forwarding page shares the acquisition page's sticky controls. */
+.sf-page--local-forward .sf-workspace-bar{position:sticky;top:0;z-index:5;gap:8px 12px;margin:0 0 12px;padding:10px 12px;border:1px solid #d7e2f2;border-radius:8px;background:#fff}
+.sf-page--local-forward .sf-workspace-tabs{border-bottom:0}
+.sf-page--local-forward .sf-actions{justify-content:flex-end;margin:0 0 0 auto}
+.sf-page--local-forward .sf-local-actions{position:sticky;bottom:0;z-index:1;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px;padding:12px 0;background:var(--pc-canvas,#f3f6fa)}
+.sf-page--local-forward .sf-local-actions>span{margin-right:auto;color:var(--pc-muted,#60718a);font-size:13px}
+.sf-page--local-forward .sf-local-actions>button{height:40px;min-height:40px;padding:0 22px;white-space:nowrap}
+.sf-page--local-forward .sf-target-table-wrap{border-color:var(--pc-border);border-radius:6px}
+.sf-page--local-forward .sf-target-table th{background:var(--pc-surface-subtle);color:var(--pc-muted)}
+.sf-page--local-forward .sf-target-table tbody tr:hover{background:var(--pc-accent-soft)}
+.sf-page--local-forward .sf-target-table td:first-child .sf-name-link{color:var(--pc-ink);font-weight:600}
+.sf-page--local-forward .sf-row-actions button{padding:0 6px;border:0;background:transparent;color:var(--pc-accent)}
+.sf-page--local-forward .sf-row-actions button:not(:disabled):hover{background:var(--pc-accent-soft)}

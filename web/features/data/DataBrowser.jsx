@@ -12,6 +12,8 @@ import {CalculatedValue} from '../calculations/CalculatedValue.jsx';
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {Icon} from '../screens/ScreenUI.jsx';
 import {createDataClient} from './client.mjs';
+import {createLocalDataClient,localDestinationChannelId} from './local-client.mjs';
+import {subscribeLocalPage} from './local-live.mjs';
 import {subscribePage} from './live.mjs';
 import {pollDirectory} from './poll.mjs';
 import {readContinuousDirectory, virtualWindow, ROW_HEIGHT} from './continuous.mjs';
@@ -202,6 +204,7 @@ export function DataBrowser({context}) {
   const [pageIndex,setPageIndex]=useState(null),[indexRetry,setIndexRetry]=useState(0),[indexEvidence,setIndexEvidence]=useState(null);
   const [publishedForwarding,setPublishedForwarding]=useState(null);
   const [runtimeSnapshot,setRuntimeSnapshot]=useState(null),[inputConfiguration,setInputConfiguration]=useState(null);
+  const [localChannelStates,setLocalChannelStates]=useState(null);
   const [runtimeDetailRequest,setRuntimeDetailRequest]=useState(null);
   const [foreground, setForeground] = useState(!globalThis.document.hidden);
   const [projects, setProjects] = useState(null), [projectId, setProjectId] = useState(context.projectId || ''), [projectName, setProjectName] = useState(context.projectName || ''), [projectQuery, setProjectQuery] = useState(''), [projectSearch, setProjectSearch] = useState(''), [projectAfter, setProjectAfter] = useState(''), [projectTrail, setProjectTrail] = useState([]);
@@ -209,7 +212,7 @@ export function DataBrowser({context}) {
   const [channels, setChannels] = useState(null), [channelKey, setChannelKey] = useState(''), [channelAfter, setChannelAfter] = useState(''), [channelTrail, setChannelTrail] = useState([]);
   const [channelError,setChannelError]=useState('');
   const [pointPage, setPointPage] = useState(null), [queryInput, setQueryInput] = useState(''), [query, setQuery] = useState(''), [pointKind, setPointKind] = useState(''), [exactPointId, setExactPointId] = useState(''), [readings, setReadings] = useState({});
-  const [runtimeOverview,setRuntimeOverview]=useState(()=>!!context.overviewRequest);
+  const [runtimeOverview,setRuntimeOverview]=useState(()=>context.localForward?!context.refreshVersion&&!context.openPoint:!!context.overviewRequest);
   const [compareMode, setCompareMode] = useState(false), [directoryOpen, setDirectoryOpen] = useState(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [selected, setSelected] = useState([]), [details, setDetails] = useState(null), [history, setHistory] = useState(null), [menu, setMenu] = useState(null), [refresh, setRefresh] = useState(0), [note, setNote] = useState(''), [failure, setFailure] = useState(false), [busy, setBusy] = useState(false), [projectBusy, setProjectBusy] = useState(false), [channelBusy, setChannelBusy] = useState(false);
@@ -263,8 +266,11 @@ export function DataBrowser({context}) {
   // Window/tab visibility does not end the current realtime view or its socket.
   // Route changes and authority epochs still dispose the view as before.
   const visible = context.visible && (purpose === 'realtime' || foreground);
-  const client = useMemo(() => createDataClient({projectId, purpose}), [projectId, purpose]);
-  const projectClient = useMemo(() => createDataClient({purpose}), [purpose]);
+  const localRefreshKey=context.localForward?`${context.visible}:${refresh}`:'';
+  const clientProjectId=context.localForward?'':projectId;
+  const client = useMemo(() => context.localForward?createLocalDataClient():createDataClient({projectId:clientProjectId, purpose}), [clientProjectId, purpose,context.localForward,localRefreshKey]);
+  const remoteProjectClient = useMemo(() => createDataClient({purpose}), [purpose]);
+  const projectClient = context.localForward ? client : remoteProjectClient;
   useEffect(() => {
     if (typeof context.projectId === 'string' && context.projectId !== projectRef.current) {
       setProjectId(context.projectId);setProjectName(context.projectName || '');
@@ -303,7 +309,7 @@ export function DataBrowser({context}) {
           : await readContinuousDirectory(client, fields, controller.signal, isActive);
         if (!isActive() || !body) return;
         const taggedBody={...body,__pageKey:pointPageKey};
-        if (JSON.stringify(taggedBody) !== JSON.stringify(pointRef.current)) {setReadings({});setPointPage(taggedBody);setSelected([]);setDetails(null);setHistory(null);}
+        if (context.localForward || JSON.stringify(taggedBody) !== JSON.stringify(pointRef.current)) {setReadings({});setPointPage(taggedBody);setSelected([]);setDetails(null);setHistory(null);}
         const reference = pendingOpen.current;
         if (reference?.projectId === projectId) {
           pendingOpen.current = null;
@@ -320,6 +326,22 @@ export function DataBrowser({context}) {
   }, [client, projectId, purpose, channelKey, targetFilter?.destinationId, targetFilter?.revisionId, currentRevisionId, query, pointKind, exactPointId, refresh, visible, pagedCatalog, sharedRealtime, runtimeOverview, knownUnpublished, pointAfter, pageRevision]);
   const pointRevisionId = pointPage?.projectId === projectId && pointPage.purpose === purpose ? pointPage.activeRevisionId : null;
   const activeRevisionId = sharedRealtime ? (channels?.projectId===projectId&&channels.activeRevisionId===currentRevisionId?channels.activeRevisionId:null) : pointRevisionId;
+  useEffect(()=>{
+    if(!context.localForward||!visible||!currentRevisionId)return;
+    let stopped=false,timer;const abort=new AbortController();setLocalChannelStates(null);
+    const load=async()=>{try{
+      const snapshot=await client.configuration(abort.signal);if(stopped||`local-g${snapshot.generation}`!==currentRevisionId)return;
+      const inputs={projectId,revisionId:currentRevisionId,channels:snapshot.configuration.channels.map(c=>({id:c.id,nodeId:'local-node',enabled:c.enabled,protocol:c.protocol,settings:{remoteAddress:c.address,port:c.port,commonAddress:c.commonAddress}}))};
+      const destinations=snapshot.configuration.destinations.map(d=>({destinationId:d.id,nodeId:'local-node',name:d.name,enabled:d.enabled,protocol:d.protocol,[d.protocol]:d.protocol==='udpSender'?{remoteAddress:d.address,remotePort:d.port}:{listenAddress:d.address,port:d.port,commonAddress:d.commonAddress}}));
+      setInputConfiguration(inputs);setPublishedForwarding({projectId,revisionId:currentRevisionId,configuration:{destinations}});
+      const sourceIds=(channels?.channels||[]).map(c=>c.channelId);
+      const outputIds=await Promise.all(destinations.map(async d=>({destinationId:d.destinationId,channelId:await localDestinationChannelId(d.destinationId)})));
+      const ids=[...new Set([...sourceIds,...outputIds.map(d=>d.channelId)])],states=[];
+      for(let offset=0;offset<ids.length;offset+=256)states.push(...(await client.channelsStatus(ids.slice(offset,offset+256),snapshot)).channels);
+      if(!stopped){const byId=new Map(states.map(c=>[c.id,c.state]));setLocalChannelStates({observedAt:performance.now(),states:Object.fromEntries([...sourceIds.map(id=>[`input:${id}`,byId.get(id)||'unavailable']),...outputIds.map(d=>[`output:${d.destinationId}`,byId.get(d.channelId)||'unavailable'])])});}
+    }catch{if(!stopped)setLocalChannelStates(null);}finally{if(!stopped)timer=window.setTimeout(load,2000);}};
+    void load();return()=>{stopped=true;abort.abort();window.clearTimeout(timer);};
+  },[context.localForward,visible,currentRevisionId,client,projectId,channels]);
   useEffect(() => {
     setChannels(null);setChannelError('');if (!projectId || !visible || knownUnpublished) return;
     let stopped = false;const controller = new AbortController();setChannelBusy(true);
@@ -336,7 +358,7 @@ export function DataBrowser({context}) {
   useEffect(()=>{
     setPageIndex(null);
     if(!pagedRealtime||!visible||runtimeOverview||!projectId||!activeRevisionId||exactPointId||!fingerprint)return;
-    let storage;try {storage=globalThis.sessionStorage;} catch {}
+    let storage;if(!context.localForward)try {storage=globalThis.sessionStorage;} catch {}
     const cached=getCachedIndex(storage,context.actorUserId,cacheKey,fingerprint);
     if(cached){setPageIndex({key:indexKey,...cached});return;}
     const controller=new AbortController();let stopped=false;
@@ -379,14 +401,15 @@ export function DataBrowser({context}) {
     const key=target.destinationId?'':target.channelKey||channels?.channels.find(c=>c.nodeId===target.nodeId&&c.channelId===target.channelId)?.channelKey;
     if(!target.destinationId&&!key){setFailure(true);setNote('无法核验采集通道，请刷新目录。');return;}
     const next={...target,revisionId:target.revisionId||activeRevisionId,channelKey:key||''};
-    try {globalThis.sessionStorage?.setItem(`forward-runtime:${projectId}:${next.revisionId}`,JSON.stringify({channelKey:next.channelKey,destinationId:next.destinationId||''}));} catch {}
+    if(!context.localForward)try {globalThis.sessionStorage?.setItem(`forward-runtime:${projectId}:${next.revisionId}`,JSON.stringify({channelKey:next.channelKey,destinationId:next.destinationId||''}));} catch {}
     setTargetFilter(next);setDirectoryOpen(false);setDetails(null);setChannelKey(key||'');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');
   }
   function showOverview(){setRuntimeOverview(true);try {globalThis.sessionStorage?.removeItem(`forward-runtime:${projectId}:${currentRevisionId}`);} catch {}setTargetFilter(null);setChannelKey('');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');setDetails(null);}
+  useEffect(()=>{if(context.localForward&&context.refreshVersion)setRuntimeOverview(false);},[context.localForward,context.refreshVersion]);
   useEffect(()=>{if(sharedRealtime&&visible&&context.overviewRequest){restoredSelection.current=`forward-runtime:${projectId}:${currentRevisionId}`;showOverview();}},[context.overviewRequest,sharedRealtime,visible,projectId,currentRevisionId]);
   useEffect(()=>{if(!sharedRealtime||!visible)return;const overview=()=>showOverview();globalThis.addEventListener('powercomm:forward-runtime-overview',overview);return()=>globalThis.removeEventListener('powercomm:forward-runtime-overview',overview);},[sharedRealtime,visible,projectId,currentRevisionId]);
   useEffect(()=>{
-    if(!sharedRealtime||!visible||!projectId||!activeRevisionId||!channels)return;
+    if(context.localForward||!sharedRealtime||!visible||!projectId||!activeRevisionId||!channels)return;
     const key=`forward-runtime:${projectId}:${activeRevisionId}`;
     if(restoredSelection.current===key)return;
     const target=context.publicationTarget;
@@ -416,7 +439,8 @@ export function DataBrowser({context}) {
   }, [sharedRealtime, filteredDirectory, windowPoints, details]);
   useEffect(() => {
     setReadings({});if (!usablePage || purpose !== 'realtime') return;
-    return subscribePage({projectId, activeRevisionId: usablePage.activeRevisionId, points: subscribedPoints}, next => {
+    const subscribe=context.localForward?subscribeLocalPage:subscribePage;
+    return subscribe({projectId, activeRevisionId: usablePage.activeRevisionId, points: subscribedPoints,sha256:usablePage.indexFingerprint}, next => {
       setReadings(next);
       if (Object.keys(next).length && Object.values(next).every(item => item.confirmed)) {setFailure(false);setNote('本页点位实时同步；详情点位持续更新。');}
     }, reason => {
@@ -434,6 +458,7 @@ export function DataBrowser({context}) {
   useEffect(() => {
     const reference = context.openPoint;
     if (!reference || reference.nonce === openNonce.current || !visible) return;
+    setRuntimeOverview(false);
     clearTimeout(searchTimer.current);openNonce.current = reference.nonce;pendingOpen.current = reference;
     chooseProject({projectId: reference.projectId, name: reference.projectName || ''});
     setChannelKey('');setQuery('');setPointKind('');setExactPointId(reference.pointId);setQueryInput('');setPointPage(null);setReadings({});
@@ -451,7 +476,7 @@ export function DataBrowser({context}) {
   const current = windowPoints.filter(point => readingStatus(point, reading(point)) === '当前有效').length;
   function reading(point) {if(point.sourceStatus==='calculated')return readings[referenceKey({pointId:point.pointId})];const source = uniqueSource(point);return source ? readings[referenceKey({nodeId: source.nodeId, pointId: point.pointId})] : null;}
   function contextMenu(event, point) {event.preventDefault();const box = event.currentTarget.getBoundingClientRect();setMenu({point, target: event.currentTarget, x: Math.min(event.clientX || box.left + 20, globalThis.innerWidth - 190), y: Math.min(event.clientY || box.top + 20, globalThis.innerHeight - 100)});}
-  const detailsFrame = details && !history && <PointDetailsFrame pointId={details.pointId} onClose={() => setDetails(null)}><PointDetailsContent key={JSON.stringify([context.actorUserId, context.epoch, projectId, activeRevisionId, details.pointId])} point={details} projectId={projectId} revisionId={activeRevisionId} context={{...context, visible}} onClose={() => setDetails(null)} initialTab={context.openPoint?.diagnostics && context.openPoint.projectId === projectId && context.openPoint.pointId === details.pointId ? 'diagnostics' : 'data'}>{purpose === 'realtime' && <dl className="pc-data-detail-values"><dt>原始值</dt><dd><ValueDisplay value={reading(details)?.state?.point.value} raw/> {details.unit || ''}</dd><dt>采集状态</dt><dd>{readingStatus(details, reading(details))}</dd><dt>数据质量</dt><dd>{reading(details)?.state ? qualityLabel(reading(details).state.point.quality) : '待同步'}</dd><dt title="采集装置随数据提供的时间戳；未携带时标时不以接收时间替代。">源时间（北京时间）</dt><dd>{reading(details)?.state?.point.sourceTime ? formatBeijingPointTime(reading(details).state.point.sourceTime) : reading(details)?.state ? '未携带时标' : '待同步'}</dd><dt>接收时间（北京时间）</dt><dd>{formatBeijingPointTime(reading(details)?.state?.point.receivedTime)}</dd></dl>}{details.sourceStatus==='calculated' && details.canReadRealtime && <CalculatedValue projectId={projectId} pointId={details.pointId} visible={context.visible} onSessionExpired={context.onSessionExpired}/>}<p>{details.sourceStatus === 'archived' ? '此点已从当前点表移除，历史记录仍可按权限查询。' : '当前已发布目录中的逻辑点。实时有效性以采集状态和质量为准。'}</p>{sharedRealtime && <PointForwarding projectId={projectId} revisionId={activeRevisionId} point={details} published={publishedForwarding} onSessionExpired={context.onSessionExpired}/>}<button type="button" disabled={!details.canReadHistory} onClick={event => showHistory([details], event.currentTarget)}><Icon name="history" size={16}/>{sharedRealtime ? '查询已有历史' : '查看历史'}</button><details><summary>高级信息与稳定 ID</summary><dl><dt>工程 ID</dt><dd>{projectId}</dd><dt>逻辑点 ID</dt><dd>{details.pointId}<button type="button" onClick={() => {void globalThis.navigator.clipboard?.writeText(details.pointId).catch(() => {});}}>复制</button></dd><dt>元数据修订</dt><dd>{details.metadataRevisionId || '缺失'}</dd><dt>来源</dt><dd>{details.sources.length ? details.sources.map(source => <div key={JSON.stringify([source.nodeId, source.bindingId])}>{source.nodeId} / {source.channelId} / {source.bindingId} · {source.enabled ? '启用' : '停用'}</div>) : '无当前来源'}</dd></dl></details></PointDetailsContent></PointDetailsFrame>;
+  const detailsFrame = details && !history && <PointDetailsFrame pointId={details.pointId} onClose={() => setDetails(null)}><PointDetailsContent key={JSON.stringify([context.actorUserId, context.epoch, projectId, activeRevisionId, details.pointId])} point={details} projectId={projectId} revisionId={activeRevisionId} context={{...context, visible}} onClose={() => setDetails(null)} initialTab={context.openPoint?.diagnostics && context.openPoint.projectId === projectId && context.openPoint.pointId === details.pointId ? 'diagnostics' : 'data'}>{purpose === 'realtime' && <dl className="pc-data-detail-values"><dt>原始值</dt><dd><ValueDisplay value={reading(details)?.state?.point.value} raw/> {details.unit || ''}</dd><dt>采集状态</dt><dd>{readingStatus(details, reading(details))}</dd><dt>数据质量</dt><dd>{reading(details)?.state ? qualityLabel(reading(details).state.point.quality) : '待同步'}</dd><dt title="采集装置随数据提供的时间戳；未携带时标时不以接收时间替代。">源时间（北京时间）</dt><dd>{reading(details)?.state?.point.sourceTime ? formatBeijingPointTime(reading(details).state.point.sourceTime) : reading(details)?.state ? '未携带时标' : '待同步'}</dd><dt>接收时间（北京时间）</dt><dd>{formatBeijingPointTime(reading(details)?.state?.point.receivedTime)}</dd></dl>}{details.sourceStatus==='calculated' && details.canReadRealtime && <CalculatedValue projectId={projectId} pointId={details.pointId} visible={context.visible} onSessionExpired={context.onSessionExpired}/>}<p>{details.sourceStatus === 'archived' ? '此点已从当前点表移除，历史记录仍可按权限查询。' : '当前已发布目录中的逻辑点。实时有效性以采集状态和质量为准。'}</p>{sharedRealtime && !context.localForward && <PointForwarding projectId={projectId} revisionId={activeRevisionId} point={details} published={publishedForwarding} onSessionExpired={context.onSessionExpired}/>}<button type="button" disabled={!details.canReadHistory} onClick={event => showHistory([details], event.currentTarget)}><Icon name="history" size={16}/>{sharedRealtime ? '查询已有历史' : '查看历史'}</button><details><summary>高级信息与稳定 ID</summary><dl><dt>工程 ID</dt><dd>{projectId}</dd><dt>逻辑点 ID</dt><dd>{details.pointId}<button type="button" onClick={() => {void globalThis.navigator.clipboard?.writeText(details.pointId).catch(() => {});}}>复制</button></dd><dt>元数据修订</dt><dd>{details.metadataRevisionId || '缺失'}</dd><dt>来源</dt><dd>{details.sources.length ? details.sources.map(source => <div key={JSON.stringify([source.nodeId, source.bindingId])}>{source.nodeId} / {source.channelId} / {source.bindingId} · {source.enabled ? '启用' : '停用'}</div>) : '无当前来源'}</dd></dl></details></PointDetailsContent></PointDetailsFrame>;
   if (centralHistory) {
     const selectedHistoryPoint = history?.[0];
     const picker = <label className="pc-central-history-point">选择点位<select aria-label="选择历史点位" value={selectedHistoryPoint?.pointId||''} disabled={!projectId||busy} onChange={event=>{const point=pointRows.find(item=>item.pointId===event.target.value);setHistory(point?[point]:null);}}><option value="">请选择点位</option>{selectedHistoryPoint&&!pointRows.some(item=>item.pointId===selectedHistoryPoint.pointId)&&<option value={selectedHistoryPoint.pointId}>{selectedHistoryPoint.name}</option>}{pointRows.filter(point=>point.canReadHistory).map(point=><option key={point.pointId} value={point.pointId}>{point.name||point.pointId}</option>)}</select></label>;
@@ -466,9 +491,9 @@ export function DataBrowser({context}) {
     </section>;
   }
   if (sharedRealtime && !centralEmpty && !projectError) return <section className="pc-data-app pc-central-realtime oc-page oc-realtime-page" aria-label="实时数据浏览">
-    {sharedRealtime && visible && globalThis.document.getElementById('forward-runtime-navigation') && createPortal(<ForwardChannelTree channels={activeRevisionId?channels?.channels||[]:[]} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} selection={targetFilter} loading={channelBusy} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>,globalThis.document.getElementById('forward-runtime-navigation'))}
-    {sharedRealtime && <RuntimeStatus projectId={projectId} activeRevisionId={currentRevisionId} visible={visible} onSessionExpired={context.onSessionExpired} onPoints={showRuntimePoints} detailRequest={runtimeDetailRequest} onConfigure={context.onConfigureRuntime} openReference={context.runtimeReference} onPublishedConfiguration={setPublishedForwarding} onRuntimeSnapshot={setRuntimeSnapshot} onInputConfiguration={setInputConfiguration}/>}
-    {runtimeOverview && <ForwardRuntimeOverview channels={activeRevisionId?channels?.channels:null} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} loading={channelBusy} error={channelError} partial={!!channels?.nextAfterChannelKey} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>}
+    {sharedRealtime && visible && globalThis.document.getElementById('forward-runtime-navigation') && createPortal(<ForwardChannelTree channels={activeRevisionId?channels?.channels||[]:[]} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} localChannelStates={context.localForward?localChannelStates:undefined} selection={targetFilter} loading={channelBusy} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>,globalThis.document.getElementById('forward-runtime-navigation'))}
+    {sharedRealtime && !context.localForward && <RuntimeStatus projectId={projectId} activeRevisionId={currentRevisionId} visible={visible} onSessionExpired={context.onSessionExpired} onPoints={showRuntimePoints} detailRequest={runtimeDetailRequest} onConfigure={context.onConfigureRuntime} openReference={context.runtimeReference} onPublishedConfiguration={setPublishedForwarding} onRuntimeSnapshot={setRuntimeSnapshot} onInputConfiguration={setInputConfiguration}/>}
+    {runtimeOverview && <ForwardRuntimeOverview channels={activeRevisionId?channels?.channels:null} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} localChannelStates={context.localForward?localChannelStates:undefined} loading={channelBusy} error={channelError} partial={!!channels?.nextAfterChannelKey} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>}
     <div hidden={runtimeOverview}>
     {visible && !projects ? <p className="pc-data-note" role="status">正在读取授权工程目录…</p> : <>
       {context.openPoint?.equipmentId&&context.openPoint.projectId===projectId&&!history&&<p className="pc-data-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button type="button" onClick={()=>context.onReturn?.(context.openPoint)}>返回设备详情</button></p>}
@@ -515,7 +540,7 @@ export function DataBrowser({context}) {
     {sharedRealtime && visible && globalThis.document.getElementById('forward-runtime-navigation') && createPortal(<ForwardChannelTree channels={activeRevisionId?channels?.channels||[]:[]} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} selection={targetFilter} loading={channelBusy} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>,globalThis.document.getElementById('forward-runtime-navigation'))}
     {context.openPoint?.equipmentId&&context.openPoint.projectId===projectId&&!history&&<p className="pc-data-context">来自设备：{context.openPoint.equipmentName||context.openPoint.equipmentId} · {context.openPoint.pointId} <button type="button" onClick={()=>context.onReturn?.(context.openPoint)}>返回设备详情</button></p>}
     {purpose === 'history' && context.business !== 'central' && <header className="pc-data-heading"><div><span className="pc-data-eyebrow">运行监控 / 历史查询</span><h2>历史查询</h2><p className="pc-data-subtitle">按点位检索历史记录与变化趋势</p></div><span className="pc-data-readonly"><Icon name="history" size={16}/>独立历史目录</span></header>}
-    {context.business==='forward' && purpose==='realtime' && <RuntimeStatus projectId={projectId} activeRevisionId={currentRevisionId} visible={visible} onSessionExpired={context.onSessionExpired} onPoints={showRuntimePoints} detailRequest={runtimeDetailRequest} onConfigure={context.onConfigureRuntime} openReference={context.runtimeReference} onPublishedConfiguration={setPublishedForwarding} onRuntimeSnapshot={setRuntimeSnapshot} onInputConfiguration={setInputConfiguration}/>}
+    {context.business==='forward' && !context.localForward && purpose==='realtime' && <RuntimeStatus projectId={projectId} activeRevisionId={currentRevisionId} visible={visible} onSessionExpired={context.onSessionExpired} onPoints={showRuntimePoints} detailRequest={runtimeDetailRequest} onConfigure={context.onConfigureRuntime} openReference={context.runtimeReference} onPublishedConfiguration={setPublishedForwarding} onRuntimeSnapshot={setRuntimeSnapshot} onInputConfiguration={setInputConfiguration}/>}
     <SimulationDataNotice simulation={context.patrolUdpSimulation} projectId={projectId} selectedProjectId={context.projectId} purpose={purpose} visible={visible}/>
     {projects && !projects.projects.length && <p className="pc-data-note">{projectSearch ? '没有匹配的授权工程。' : `当前账号没有可浏览${purpose === 'history' ? '历史' : '实时'}点位的工程。`}</p>}
     {runtimeOverview && <ForwardRuntimeOverview channels={activeRevisionId?channels?.channels:null} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} loading={channelBusy} error={channelError} partial={!!channels?.nextAfterChannelKey} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>}

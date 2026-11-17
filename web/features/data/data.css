@@ -272,6 +272,8 @@
 .pc-runtime-tree-menu button{display:block;width:100%;border:0;border-radius:5px;padding:9px 10px;text-align:left;background:transparent;color:#304b68;font:inherit;cursor:pointer}
 .pc-runtime-tree-menu button:hover:not(:disabled),.pc-runtime-tree-menu button:focus-visible{background:#eaf2fc;outline:none;color:#1c5da7}
 .pc-runtime-tree-menu button:disabled{color:#9aa8b6;cursor:not-allowed}
+.pc-runtime-tree-menu p{max-width:210px;margin:4px 10px;color:#65788b;font-size:11px;line-height:1.4}
+.pc-runtime-tree-heading small{font-size:10px;font-weight:500;color:#2563a9}
 @media(prefers-reduced-motion:reduce){.pc-runtime-tree-chevron{transition:none}}
 .pc-data-app--forward .pc-forward-runtime-grid:has(> :only-child){grid-template-columns:minmax(0,1fr)}
 .pc-data-app.pc-data-app--forward .pc-data-summary h2{margin:0 6px 0 0;font-size:15px;line-height:24px;font-weight:600;letter-spacing:0}
@@ -294,7 +296,7 @@
 .pc-forward-channel-section{margin-top:16px;min-width:0}
 .pc-forward-channel-heading{display:flex;align-items:center;min-height:34px;margin-bottom:8px}
 .pc-forward-channel-heading h3>span{margin-left:8px;color:var(--pc-muted);font-size:13px;font-weight:400}
-.pc-forward-channel-scroll{overflow:auto;max-height:min(60vh,640px);border:1px solid var(--pc-border);border-radius:6px;background:var(--pc-surface)}
+.pc-forward-channel-scroll{overflow:auto;max-height:max(240px,calc(100dvh - 270px));border:1px solid var(--pc-border);border-radius:6px;background:var(--pc-surface)}
 .pc-forward-channel-scroll:focus-visible{outline:2px solid var(--pc-focus);outline-offset:2px}
 .pc-data-app .pc-forward-channel-table{width:100%;min-width:1040px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13px;line-height:20px;text-align:left}
 .pc-forward-channel-table .pc-channel-name-col{width:180px}.pc-forward-channel-table .pc-channel-address-col{width:210px}.pc-forward-channel-table .pc-channel-state-col{width:96px}.pc-forward-channel-table .pc-channel-time-col{width:170px}.pc-forward-channel-table .pc-channel-count-col{width:140px}.pc-forward-channel-table .pc-channel-failure-col{width:100px}.pc-forward-channel-table .pc-channel-actions-col{width:144px}

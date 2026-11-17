@@ -4,10 +4,12 @@
 #include "../integration/scada/managedconfigservice.h"
 #include "../integration/scada/managedscadatlsclient.h"
 #include "../api/managementserver.h"
+#include "../api/localruntimeservice.h"
 #include <QDir>
 #include <QLockFile>
 #include <QEventLoop>
 #include "../infrastructure/durableeventqueue.h"
+#include <powercomm/forwardwire/LocalMemoryLog.h>
 #include "../infrastructure/durableobservationqueue.h"
 #include "../infrastructure/configauthority.h"
 #include <QJsonDocument>
@@ -76,6 +78,8 @@ int main(int argc, char *argv[])
     const QCommandLineOption projectOption({QStringLiteral("p"), QStringLiteral("project")},
         QStringLiteral("Explicit local schemaVersion=6 project JSON"), QStringLiteral("path"));
     parser.addOption(projectOption);
+    parser.addOption({QStringLiteral("local-runtime-socket"),
+        QStringLiteral("Run the local-only volatile runtime on a private Unix socket"),QStringLiteral("path")});
     const QCommandLineOption managedSnapshotOption(
         QStringLiteral("managed-snapshot"),
         QStringLiteral("Restore an already applied managed runtime snapshot"),
@@ -116,6 +120,23 @@ int main(int argc, char *argv[])
              QStringLiteral("authority-actor"),QStringLiteral("authority-reason")})
         parser.addOption({name,QStringLiteral("Offline configuration authority %1").arg(name),QStringLiteral("value")});
     parser.process(app);
+    if (parser.isSet(QStringLiteral("local-runtime-socket"))) {
+        if (parser.optionNames() != QStringList{QStringLiteral("local-runtime-socket")}
+            || !parser.positionalArguments().isEmpty()) {
+            qCritical() << "Local runtime mode does not accept other options"; return 2;
+        }
+        PowerComm::ForwardWire::LocalMemoryLog::install();
+        PowerCommForwarder::LocalRuntimeService service; QString error;
+        if (!service.listen(parser.value(QStringLiteral("local-runtime-socket")),&error)) {
+            qCritical().noquote() << error; return 3;
+        }
+        std::signal(SIGINT,requestStop); std::signal(SIGTERM,requestStop);
+        QTimer poll; poll.setInterval(100);
+        QObject::connect(&poll,&QTimer::timeout,&app,[&] {
+            if (stopRequested) { poll.stop(); service.shutdown(); app.quit(); }
+        });
+        poll.start(); return app.exec();
+    }
     PowerCommForwarder::DurableObservationQueue::Limits observationLimits;
     const bool explicitObservationLimits=parser.isSet("observation-max-records")||parser.isSet("observation-max-bytes");
     if(explicitObservationLimits){

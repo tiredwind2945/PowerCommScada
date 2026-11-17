@@ -10,6 +10,12 @@ file(READ "${_audit_classification}" POWERCOMM_AUDIT_CLASSIFICATION)
 configure_file(src/audit/AuditClassificationData.h.in generated/AuditClassificationData.h @ONLY)
 target_include_directories(powercommscada_identity PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
+add_library(powercommscada_local_forward_identity STATIC
+    include/powercommscada/identity/LocalForwardIdentityBackend.h
+    src/LocalForwardIdentityBackend.cpp)
+target_include_directories(powercommscada_local_forward_identity PUBLIC include)
+target_link_libraries(powercommscada_local_forward_identity PUBLIC powercommscada_identity Qt6::Core)
+
 target_sources(powercommscada_identity PRIVATE
     include/powercommscada/identity/ForwardNodeTrust.h
     src/ForwardNodeTrust.cpp

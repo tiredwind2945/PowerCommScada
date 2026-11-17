@@ -23,10 +23,13 @@ export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, i
         return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={(item.active ?? path === item.path) ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, item.afterNavigate || (business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined));}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;
       })}
     </section>;
-  return <nav id={id} className={`pc-app-navigation${business==='forward'?' pc-app-navigation--forward':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
+  const navigationContent=<>
     {businessNames[business] && <div className={`pc-navigation-business${central?' pc-navigation-business--central':''}`}><span>当前业务</span><strong>{businessNames[business]}</strong></div>}
     {onBack && <button id="back-to-workspaces" className="pc-workspace-back" onClick={onBack}>← 返回工作区</button>}
     {central ? <>{groups.filter(group => group !== 'maintenance').map(renderGroup)}{children}{groups.filter(group => group === 'maintenance').map(renderGroup)}<div id="central-extra-navigation" inert={locked || undefined}/></> : <>{groups.map(renderGroup)}{children}</>}
+  </>;
+  return <nav id={id} className={`pc-app-navigation${business==='forward'?' pc-app-navigation--forward':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
+    {business==='forward'?<div className="pc-navigation-scroll">{navigationContent}</div>:navigationContent}
     {business==='forward'&&<NavigationClock/>}
   </nav>;
 }

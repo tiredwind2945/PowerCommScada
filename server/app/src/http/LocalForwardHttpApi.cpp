@@ -1,0 +1,200 @@
+#include "powercommscada/app/LocalForwardHttpApi.h"
+#include <powercomm/forwardwire/LocalMemoryLog.h>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QSet>
+#include <QUrlQuery>
+#include <limits>
+
+namespace powercommscada::app {
+namespace {
+namespace S = session_http;
+using Action = LocalForwardHttpApi::Action;
+using Reply = LocalForwardWorker::Reply;
+using Status = LocalForwardWorker::Coordinator::Status;
+using HttpResponse = transport::HttpResponse;
+constexpr qsizetype MaximumBackupBytes=64*1024*1024;
+constexpr qsizetype MaximumConfigurationBytes=64*1024*1024;
+constexpr qsizetype MaximumPointTableBytes=2*1024*1024;
+
+bool exactKeys(const QJsonObject &object, const QSet<QString> &required, const QSet<QString> &optional={}) {
+    for (const auto &key : required) if (!object.contains(key)) return false;
+    for (auto i=object.begin();i!=object.end();++i) if (!required.contains(i.key()) && !optional.contains(i.key())) return false;
+    return true;
+}
+bool generation(const QJsonValue &value,qint64 *out) {
+    if (!value.isString()) return false;
+    const auto text=value.toString(); bool ok=false; const auto number=text.toLongLong(&ok);
+    if (!ok || number<0 || text!=QString::number(number)) return false;
+    *out=number; return true;
+}
+HttpResponse bad(const transport::HttpRequest &r, int status, const QString &code, const QString &message) {
+    return S::publicError(r,status,code,message);
+}
+HttpResponse output(const transport::HttpRequest &context, Action action, const Reply &reply) {
+    const bool successful=reply.status==Status::Ok;
+    const int code=successful ? 200 : reply.status==Status::Invalid ? 422 : reply.status==Status::Conflict ? 409 : 503;
+    if (successful && action==Action::Backup) {
+        HttpResponse response; response.status=200; response.contentType="application/zip"; response.body=reply.archive;
+        response.headers.push_back({"Content-Disposition","attachment; filename=forward-config.zip"}); S::disableCaching(&response); return response;
+    }
+    QJsonObject object{{"schemaVersion",1},{"ok",successful},{"code",reply.code},
+        {"configurationSaved",reply.configurationSaved},{"runtimeState",reply.runtimeState}};
+    if (!reply.detail.isEmpty()) object.insert("detail",reply.detail);
+    if (!reply.snapshot.sha256.isEmpty()) {
+        object.insert("generation",QString::number(reply.snapshot.generation));
+        object.insert("sha256",QString::fromLatin1(reply.snapshot.sha256));
+    }
+    if ((action==Action::Read || action==Action::Directory || action==Action::Preview || action==Action::Import) && successful)
+        object.insert("configuration",reply.snapshot.configuration);
+    if ((action==Action::Points || action==Action::Changes || action==Action::Events) && successful) {
+        object.insert("points",reply.points); object.insert("streamEpoch",reply.streamEpoch);
+        object.insert("nextSequence",QString::number(reply.nextSequence));
+        object.insert("droppedEvents",QString::number(reply.droppedEvents));
+    }
+    if (action==Action::Channels && successful) object.insert("channels",reply.points);
+    if (action==Action::Status) object.insert("buffers",QJsonObject{{"soeRetained",QString::number(reply.soeRetained)},
+        {"soeDropped",QString::number(reply.soeDropped)},{"soeRejected",QString::number(reply.soeRejected)},{"pointDropped",QString::number(reply.pointDropped)},
+        {"soeEpoch",reply.soeEpoch},{"soeFirst",QString::number(reply.soeFirst)},{"soeNext",QString::number(reply.soeNext)}});
+    if (!successful) object.insert("requestId",context.requestId);
+    auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
+}
+bool isWrite(Action a) { return a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
+bool active(const identity::CurrentSessionResult &current) {
+    if (!current.succeeded() || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec()!=Qt::UTC) return false;
+    const auto age=current.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
+    return age>=0 && age<=2000 && current.success->user.username=="admin" && current.success->user.enabled;
+}
+}
+
+LocalForwardHttpApi::LocalForwardHttpApi(identity::BoundedAuthenticationWorker &auth, LocalForwardWorker &worker,
+                                         AuthenticationHttpPolicy policy, QObject *parent)
+    : QObject(parent),m_auth(auth),m_worker(worker),m_policy(std::move(policy)) {}
+
+QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &request, Action action) {
+    const auto context=S::responseContext(request); const bool write=isWrite(action);
+    if (request.method!=(write?"POST":"GET")) return S::ready(bad(context,405,"METHOD_INVALID",QStringLiteral("请求方法无效")));
+    if (write && !S::originAllowed(request,m_policy)) return S::ready(bad(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
+    auto session=S::cookie(request,S::kSessionCookieName);
+    if (session.state!=S::CookieState::Found || !S::canonicalToken(session.value)) {
+        S::wipe(session.value); return S::ready(bad(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话已失效")));
+    }
+    if (write) {
+        auto actual=request.headers.value("x-csrf-token").toLatin1(), expected=S::csrfToken(session.value);
+        const bool valid=S::canonicalToken(actual) && S::constantTimeEqual(actual,expected);
+        S::wipe(actual); S::wipe(expected);
+        if (!valid) { S::wipe(session.value); return S::ready(bad(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败"))); }
+    }
+    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
+        && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
+    if (action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
+        S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
+    }
+    QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
+    integration::forward_::LocalForwardPointImportRequest pointRequest;
+    if (action==Action::Apply || action==Action::Retry || action==Action::Import) {
+        const auto maximum=action==Action::Import
+            ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
+        QJsonParseError error;
+        if (!S::contentTypeIsJson(request) || request.body.isEmpty() || request.body.size()>maximum) {
+            S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效或超出限制")));
+        }
+        const auto doc=QJsonDocument::fromJson(request.body,&error);
+        if (error.error!=QJsonParseError::NoError || !doc.isObject()) {
+            S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求格式无效")));
+        }
+        input=doc.object(); bool valid=input.value("schemaVersion")==1;
+        if (action==Action::Apply) valid=valid && exactKeys(input,{"schemaVersion","expectedGeneration","configuration"})
+            && generation(input.value("expectedGeneration"),&expectedGeneration) && input.value("configuration").isObject();
+        if (action==Action::Retry) valid=valid && exactKeys(input,{"schemaVersion"});
+        if (action==Action::Import) {
+            valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","format","contentBase64","columns"},
+                {"sheetName","headerRow","generateIds","defaultTypeId","autoRecognize","ioaStart","dataEndRow"}) && input.value("configuration").isObject()
+                && input.value("channelId").isString() && input.value("format").isString()
+                && input.value("contentBase64").isString() && input.value("columns").isObject();
+            if (input.contains("sheetName")) valid=valid && input.value("sheetName").isString();
+            if (input.contains("headerRow")) valid=valid && input.value("headerRow").isDouble() && input.value("headerRow").toDouble()==input.value("headerRow").toInt();
+            if (input.contains("autoRecognize")) valid=valid && input.value("autoRecognize").isBool();
+            if (input.contains("ioaStart")) valid=valid && input.value("ioaStart").isDouble() && input.value("ioaStart").toDouble()==input.value("ioaStart").toInt();
+            if (input.contains("dataEndRow")) valid=valid && input.value("dataEndRow").isDouble() && input.value("dataEndRow").toDouble()==input.value("dataEndRow").toInt();
+            if (input.contains("generateIds")) valid=valid && input.value("generateIds").isBool();
+            if (input.contains("defaultTypeId")) valid=valid && input.value("defaultTypeId").isDouble() && input.value("defaultTypeId").toDouble()==input.value("defaultTypeId").toInt();
+            const auto encoded=input.value("contentBase64").toString().toLatin1();
+            const auto decoded=QByteArray::fromBase64Encoding(encoded,QByteArray::AbortOnBase64DecodingErrors);
+            valid=valid && decoded && !encoded.isEmpty() && decoded.decoded.size()<=MaximumPointTableBytes && decoded.decoded.toBase64()==encoded;
+            if (valid) {
+                pointRequest.content=decoded.decoded; pointRequest.configuration=input["configuration"].toObject();
+                pointRequest.channelId=input["channelId"].toString(); pointRequest.format=input["format"].toString();
+                pointRequest.sheetName=input["sheetName"].toString(); pointRequest.headerRow=input["headerRow"].toInt(1);
+                pointRequest.autoRecognize=input["autoRecognize"].toBool(false);
+                pointRequest.ioaStart=input["ioaStart"].toInt(1);pointRequest.dataEndRow=input["dataEndRow"].toInt(0);
+                pointRequest.generateIds=input["generateIds"].toBool(false); pointRequest.defaultTypeId=input["defaultTypeId"].toInt(0);
+                pointRequest.columns=input["columns"].toObject();
+            }
+        }
+        if (!valid) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求字段无效"))); }
+    } else if (action==Action::Preview || action==Action::Restore) {
+        if (request.body.isEmpty() || request.body.size()>MaximumBackupBytes
+            || request.headers.value("content-type").trimmed().toLower()!="application/zip"
+            || (action==Action::Restore && !generation(request.headers.value("x-expected-generation"),&expectedGeneration))) {
+            S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("备份内容或代次无效")));
+        }
+    } else if (action==Action::Points || action==Action::Channels) {
+        const QUrlQuery query(request.query); const auto items=query.queryItems(QUrl::FullyDecoded); QSet<QString> seen;
+        for (const auto &item : items) {
+            if (item.first!=(action==Action::Points?"pointId":"channelId") || item.second.isEmpty() || item.second.size()>128 || seen.contains(item.second)) {
+                S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点位参数无效")));
+            }
+            seen.insert(item.second); pointIds.append(item.second);
+        }
+        if (pointIds.isEmpty() || pointIds.size()>256) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点位数量无效"))); }
+    } else if (action==Action::Changes || action==Action::Events) {
+        const auto items=QUrlQuery(request.query).queryItems(QUrl::FullyDecoded); QString sequence; bool valid=items.size()==2;
+        for (const auto &item : items) {
+            if (item.first=="epoch" && epoch.isEmpty()) epoch=item.second;
+            else if (item.first=="after" && sequence.isEmpty()) sequence=item.second;
+            else valid=false;
+        }
+        bool ok=false; after=sequence.toULongLong(&ok);
+        valid=valid && !epoch.isEmpty() && epoch.size()<=64 && ok && QString::number(after)==sequence;
+        if (!valid) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点流游标无效"))); }
+    }
+    auto token=QString::fromLatin1(session.value);
+    auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false}); S::wipe(session.value);
+    if (!submitted.accepted()) { S::wipe(token); return S::ready(S::unavailableResponse(context,false)); }
+    return submitted.result.then(this,[this,context,action,input=std::move(input),expectedGeneration,
+            pointRequest=std::move(pointRequest),pointIds=std::move(pointIds),epoch=std::move(epoch),after,bytes=request.body,token=std::move(token)](identity::CurrentSessionResult current) mutable -> QFuture<HttpResponse> {
+        if (!active(current)) return S::ready(bad(context,current.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
+            current.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用")));
+        if (action==Action::Diagnostics) {
+            auto response=HttpResponse::json(PowerComm::ForwardWire::LocalMemoryLog::snapshot()); S::disableCaching(&response); return S::ready(response);
+        }
+        QFuture<Reply> pending;
+        switch (action) {
+        case Action::Read: pending=m_worker.read(); break;
+        case Action::Directory: pending=m_worker.readDirectory(); break;
+        case Action::Status: pending=m_worker.inspect(); break;
+        case Action::Apply: pending=m_worker.saveAndApply(input["configuration"].toObject(),expectedGeneration); break;
+        case Action::Retry: pending=m_worker.reconcile(); break;
+        case Action::Import: pending=m_worker.parsePointTable(std::move(pointRequest)); break;
+        case Action::Backup: pending=m_worker.exportBackup(); break;
+        case Action::Preview: pending=m_worker.previewBackup(bytes); break;
+        case Action::Restore: pending=m_worker.restore(bytes,expectedGeneration); break;
+        case Action::Points: pending=m_worker.readPoints(std::move(pointIds)); break;
+        case Action::Changes: pending=m_worker.readChanges(std::move(epoch),after); break;
+        case Action::Events: pending=m_worker.readSoe(std::move(epoch),after); break;
+        case Action::Channels: pending=m_worker.readChannels(std::move(pointIds)); break;
+        case Action::Diagnostics: break;
+        }
+        return pending.then(this,[this,context,action,token=std::move(token)](const Reply &reply) mutable -> QFuture<HttpResponse> {
+            auto checked=m_auth.submit(identity::CurrentSessionRequest{token,{},false}); S::wipe(token);
+            if (!checked.accepted()) return S::ready(S::unavailableResponse(context,false));
+            return checked.result.then(this,[context,action,reply](identity::CurrentSessionResult final) {
+                if (!active(final)) return bad(context,final.outcome==identity::CurrentSessionOutcome::InvalidSession?401:503,
+                    final.outcome==identity::CurrentSessionOutcome::InvalidSession?"AUTH_SESSION_INVALID":"AUTH_UNAVAILABLE",QStringLiteral("登录会话无效或认证暂不可用"));
+                return output(context,action,reply);
+            });
+        }).unwrap();
+    }).unwrap();
+}
+}

@@ -4,11 +4,12 @@ import {channelTreeObservation} from './channel-tree-model.mjs';
 
 const categories=[['good','运行中'],['bad','异常'],['unknown','待核验'],['pending','其他状态'],['neutral','已停用']];
 
-export function ForwardRuntimeOverview({channels, configuration, runtime, inputs, loading, error, partial, onSelect, onDetails}) {
+export function ForwardRuntimeOverview({channels, configuration, runtime, inputs, localChannelStates, loading, error, partial, onSelect, onDetails}) {
   const [now,setNow]=useState(()=>performance.now());
   useEffect(()=>{const timer=setInterval(()=>setNow(performance.now()),1000);return()=>clearInterval(timer);},[]);
-  const sources=(channels||[]).map((channel,index)=>({key:channel.channelKey,name:channelDisplayName(channel,index,channels.length),kind:'采集通道',target:{kind:'input',channelKey:channel.channelKey,nodeId:channel.nodeId,channelId:channel.channelId,name:channelDisplayName(channel,index,channels.length)},observation:channelTreeObservation({nodeId:channel.nodeId,channelId:channel.channelId,runtime,inputs,now})}));
-  const outputs=(configuration?.destinations||[]).map(destination=>({key:destination.destinationId,name:destination.name,kind:'转发通道',target:{kind:'output',destinationId:destination.destinationId,nodeId:destination.nodeId,name:destination.name},observation:channelTreeObservation({nodeId:destination.nodeId,destination,runtime,inputs,now})}));
+  const localState=key=>localChannelStates===undefined?undefined:localChannelStates&&now-localChannelStates.observedAt<12000?localChannelStates.states[key]||'unavailable':'unavailable';
+  const sources=(channels||[]).map((channel,index)=>({key:channel.channelKey,name:channelDisplayName(channel,index,channels.length),kind:'采集通道',target:{kind:'input',channelKey:channel.channelKey,nodeId:channel.nodeId,channelId:channel.channelId,name:channelDisplayName(channel,index,channels.length)},observation:channelTreeObservation({nodeId:channel.nodeId,channelId:channel.channelId,runtime,inputs,now,localState:localState(`input:${channel.channelId}`)})}));
+  const outputs=(configuration?.destinations||[]).map(destination=>({key:destination.destinationId,name:destination.name,kind:'转发通道',target:{kind:'output',destinationId:destination.destinationId,nodeId:destination.nodeId,name:destination.name},observation:channelTreeObservation({nodeId:destination.nodeId,destination,runtime,inputs,now,localState:localState(`output:${destination.destinationId}`)})}));
   const priority={bad:0,unknown:1,pending:2,good:3,neutral:4};
   const rows=[...sources,...outputs].sort((a,b)=>priority[a.observation.tone]-priority[b.observation.tone]||a.kind.localeCompare(b.kind,'zh-CN')||a.name.localeCompare(b.name,'zh-CN',{numeric:true})||a.key.localeCompare(b.key));
   function summary(title,items,available){

@@ -1,8 +1,8 @@
 import React from 'react';
 import {ArrowClockwise} from '@phosphor-icons/react/ArrowClockwise';
 
-export function AuditRefresh({disabled, onRefresh}) {
-  return <button className="pc-iam-refresh" type="button" aria-label="刷新授权与数据" title="刷新授权与数据" disabled={disabled} onClick={onRefresh}><ArrowClockwise size={18} aria-hidden="true"/></button>;
+export function AuditRefresh({disabled, onRefresh, label = '刷新授权与数据'}) {
+  return <button className="pc-iam-refresh" type="button" aria-label={label} title={label} disabled={disabled} onClick={onRefresh}><ArrowClockwise size={18} aria-hidden="true"/></button>;
 }
 
 export const utcTime = value => value ? value.replace('T', ' ').replace(/\.000Z$/, ' UTC').replace(/Z$/, ' UTC') : '—';

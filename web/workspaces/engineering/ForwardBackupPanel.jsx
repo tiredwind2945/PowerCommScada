@@ -2,6 +2,8 @@ import React, {useEffect,useRef,useState} from 'react';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {clearPendingWrite,readPendingWrite,rememberPendingWrite,unknownWriteStatus,withPendingWriteLock} from '../../features/project/pending-write.mjs';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {createLocalForwardClient} from '../../features/project/local-forward-client.mjs';
+import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import './forward-backup.css';
 
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
@@ -9,7 +11,50 @@ const validVersion=value=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(val
 const badEvidence=()=>Object.assign(new ScadaApiError(502,'服务返回的数据无法核验，请查询原操作。'),{invalidEvidence:true});
 const backupTime=value=>{const time=new Date(value);return Number.isNaN(time.getTime())?value:new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(time);};
 
-export function ForwardBackupPanel({projectId,revisionId,publishedRevisionId,actorId,csrfToken,disabled,dirty,onPendingChange,onImported,initialOpen=false,onInitialOpenConsumed}) {
+export function ForwardBackupPanel(props) {
+  return props.localForward?<LocalForwardBackupPanel {...props}/>:<LegacyForwardBackupPanel {...props}/>;
+}
+
+function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,initialOpen=false,onInitialOpenConsumed}) {
+  const [open,setOpen]=useState(initialOpen),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
+  const [archive,setArchive]=useState(null),[preview,setPreview]=useState(null),[generation,setGeneration]=useState(null),[fileName,setFileName]=useState(''),[unknown,setUnknown]=useState(false);
+  const alive=useRef(true),busyRef=useRef(false);
+  const client=useRef(null);if(!client.current)client.current=createLocalForwardClient({csrfToken,isCurrent:()=>alive.current});
+  useEffect(()=>()=>{alive.current=false;},[]);
+  useEffect(()=>{if(initialOpen)onInitialOpenConsumed?.();},[]);
+  useEffect(()=>{onPendingChange?.(busy||unknown);},[busy,unknown,onPendingChange]);
+  useEffect(()=>{onOpenChange?.(open);},[open,onOpenChange]);
+  useEffect(()=>()=>{onOpenChange?.(false);},[onOpenChange]);
+  async function task(fn){if(busyRef.current)return;busyRef.current=true;setBusy(true);setFailure(false);setMessage('');try{await fn();}catch(error){if(alive.current){setFailure(true);setMessage(error.saved?`配置已保存、未运行：${error.message}`:error.message||'操作未完成。');if(error.unknown)setUnknown(true);}}finally{busyRef.current=false;if(alive.current)setBusy(false);}}
+  async function download(){await task(async()=>{const blob=await client.current.backup();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='forward-config.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('配置已导出。');});}
+  async function chooseFile(file){await task(async()=>{
+    setArchive(null);setPreview(null);setFileName('');setGeneration(null);
+    if(!file)return;if(file.size<=0||file.size>64*1024*1024)throw Error('请选择不超过 64 MiB 的备份压缩包。');
+    const current=await client.current.read();const result=await client.current.previewBackup(file);
+    const cfg=result.configuration;if(!cfg||!['channels','points','destinations','mappings'].every(key=>Array.isArray(cfg[key])))throw Error('备份预览无法核验。');
+    setArchive(file);setPreview(cfg);setGeneration(current.generation);setFileName(file.name);
+  });}
+  async function restore(){await task(async()=>{
+    const releaseOperation=beginLocalForwardOperation('正在恢复并生效');
+    try{const receipt=await client.current.restoreBackup(archive,generation,preview);
+      setArchive(null);setPreview(null);setFileName('');setGeneration(null);await onImported?.(receipt);
+      setMessage(receipt.code==='RECOVERED'?'当前配置与备份一致，请核对运行状态。':'配置已恢复，请核对运行状态。');
+    }finally{releaseOperation();}
+  });}
+  async function reconcile(){await task(async()=>{await client.current.read();await client.current.status();setUnknown(false);setArchive(null);setPreview(null);setFileName('');await onImported?.({});setMessage('已重新读取当前配置和运行状态，请核对后再操作。');});}
+  const locked=busy||disabled||dirty||unknown;
+  return <><button type="button" className="eg-button" disabled={open||(disabled&&!unknown)} onClick={()=>setOpen(true)}>备份和导入</button>
+    {open&&<Dialog title="备份和导入" onClose={()=>{if(!busy)setOpen(false);}} busy={busy} footer={<><span className="ps-backup-footer-note">恢复会整体替换当前配置。</span><button type="button" className="eg-button" disabled={busy} onClick={()=>setOpen(false)}>关闭</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:preview&&<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</>}>
+      <div className="ps-backup-dialog"><p className="ps-backup-intro">导出未加密的 ZIP 配置备份，或恢复本机配置。</p>
+        {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}
+        <section className="ps-backup-section"><div><h3>导出配置</h3><p>导出当前已保存的配置。</p></div><div className="ps-backup-export-row"><button type="button" className="eg-button" disabled={locked} onClick={()=>void download()}>导出 ZIP</button></div></section>
+        <section className="ps-backup-section"><div><h3>恢复配置</h3><p>恢复前请核对通道和地址。</p></div><div className="ps-backup-file-row"><label className={`ps-backup-file-button${locked?' is-disabled':''}`}>选择 ZIP 文件<input aria-label="选择 ZIP 文件" type="file" accept=".zip,application/zip" disabled={locked} onChange={event=>{const file=event.target.files?.[0];event.target.value='';void chooseFile(file);}}/></label><span>{fileName||'尚未选择文件，最大 64 MiB'}</span></div>
+          {preview&&<div className="ps-backup-preview" aria-label="备份预检结果"><div className="ps-backup-preview-heading"><strong>备份信息</strong><span>确认后整体替换</span></div><div className="ps-backup-counts"><span>通道 <strong>{preview.channels.length}</strong></span><span>点位 <strong>{preview.points.length}</strong></span><span>转发目标 <strong>{preview.destinations.length}</strong></span><span>映射 <strong>{preview.mappings.length}</strong></span></div><p>{preview.channels.map(c=>`${c.name}（${c.address}:${c.port}）`).join('、')}</p><p>{preview.destinations.map(d=>`${d.name}（${d.address}:${d.port}）`).join('、')}</p></div>}
+        </section>{busy&&<p className="ps-backup-notice" role="status">正在处理，请稍候…</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
+    </Dialog>}</>;
+}
+
+function LegacyForwardBackupPanel({projectId,revisionId,publishedRevisionId,actorId,csrfToken,disabled,dirty,onPendingChange,onImported,initialOpen=false,onInitialOpenConsumed}) {
   const [open,setOpen]=useState(initialOpen),[pending,setPending]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [preview,setPreview]=useState(null),[zip,setZip]=useState(''),[nodeMap,setNodeMap]=useState({}),[fileName,setFileName]=useState('');
   const [selected,setSelected]=useState(revisionId||publishedRevisionId||'');

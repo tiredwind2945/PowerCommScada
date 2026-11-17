@@ -3,6 +3,10 @@ import {DataBrowser} from './DataBrowser.jsx';
 import {CurrentProjectState, useCurrentProject} from '../project/CurrentProject.jsx';
 
 export function RealtimeDataWorkspace({context}) {
+  return context.localForward?<DataBrowser context={{...context,projectId:'local-project',projectName:'采集转发',singleProject:true}}/>:<ProjectRealtimeDataWorkspace context={context}/>;
+}
+
+function ProjectRealtimeDataWorkspace({context}) {
   const state = useCurrentProject(context);
   const project = state.project;
   useEffect(() => {if (project && project.projectId !== context.projectId) context.onProjectChanged?.(project.projectId);}, [project?.projectId, context.projectId]);

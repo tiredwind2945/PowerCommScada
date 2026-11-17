@@ -7,6 +7,7 @@ import {auditContextKeys, auditQuery, auditCsv, defaultAuditFilters, fromUtc, ca
 import {auditActions, auditActionLabel, outcomeNames, permissionLabel} from './labels.mjs';
 import {auditDisplayTime, auditReasonLabel, auditModuleLabel, auditOutcome, auditDetailText} from './audit-presentation.mjs';
 import {AuditRefresh, EmptyRows, Message} from './components.jsx';
+import {createLocalForwardClient} from '../project/local-forward-client.mjs';
 
 const objectNames = {human_user: '用户账号', system: '系统主体', role: '角色', binding: '角色范围绑定', project: '工程', session: '登录会话', membership: '工程成员', equipment: '设备', alarm: '告警', publication_task: '发布任务', point: '逻辑点', node: '节点', channel: '通道', audit: '审计'};
 const contextNames = {requestId: '请求', sessionId: '会话', sourceId: '来源', reasonCode: '原因码', taskId: '任务', commandId: '命令', configRevision: '配置版本', authzVersion: '授权版本'};
@@ -18,6 +19,25 @@ function detailValue(value, key) {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : JSON.stringify(value);
 }
 export function AuditPanel({context, client, actions, onActions, onUnauthorized, initialQuery, onRelated, nameOf, onRefresh}) {
+  return context.localForward?<LocalAuditPanel context={context}/>:<ProjectAuditPanel context={context} client={client} actions={actions} onActions={onActions} onUnauthorized={onUnauthorized} initialQuery={initialQuery} onRelated={onRelated} nameOf={nameOf} onRefresh={onRefresh}/>;
+}
+
+function LocalAuditPanel({context}) {
+  const [tab,setTab]=useState('logs'),[logs,setLogs]=useState(null),[events,setEvents]=useState(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const client=useRef(null),alive=useRef(true);if(!client.current)client.current=createLocalForwardClient({csrfToken:context.csrfToken,isCurrent:()=>alive.current});
+  useEffect(()=>()=>{alive.current=false;},[]);
+  async function load(){if(busy)return;setBusy(true);setMessage('');try{
+    if(tab==='logs')setLogs(await client.current.diagnostics());
+    else {const status=await client.current.status(),buffer=status.buffers;if(!buffer?.soeEpoch||!/^(0|[1-9][0-9]*)$/.test(buffer.soeFirst||''))throw Error('事件缓冲尚不可用。');const first=BigInt(buffer.soeFirst);setEvents(await client.current.events(buffer.soeEpoch,String(first>0n?first-1n:0n)));}
+  }catch(error){if(alive.current){setMessage(error.message||'读取失败。');if(error.status===401)context.onSessionExpired?.();}}finally{if(alive.current)setBusy(false);}}
+  useEffect(()=>{if(context.visible)void load();},[context.visible,tab]);
+  return <section className="pc-iam-audit-panel" aria-label="日志与事件"><div className="pc-iam-toolbar pc-iam-local-audit-toolbar"><div className="pc-tabs" role="tablist" aria-label="日志类型"><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='logs'} onClick={()=>setTab('logs')}>运行日志</button><button className="pc-tab" type="button" role="tab" disabled={busy} aria-selected={tab==='events'} onClick={()=>setTab('events')}>事件</button></div><div className="pc-iam-actions"><AuditRefresh label="刷新当前列表" disabled={busy} onRefresh={()=>void load()}/></div></div>
+    <p className="pc-iam-muted">仅显示本次进程运行期间的有界内存记录，重启后清空。{tab==='logs'&&logs?` 已丢弃 ${logs.dropped} 条。`:tab==='events'&&events?` 已丢弃 ${events.droppedEvents} 条。`:''}</p>
+    {message&&<Message error>{message}</Message>}<div className="pc-iam-table-wrap"><table><caption className="pc-iam-sr-only">{tab==='logs'?'运行日志':'事件记录'}</caption><thead><tr>{(tab==='logs'?['时间','级别','来源','内容']:['序号','事件内容']).map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{tab==='logs'?logs?.entries.map((entry,index)=><tr key={`${entry.time}:${index}`}><td>{entry.time}</td><td>{entry.level}</td><td>{entry.category||'—'}</td><td>{entry.message}</td></tr>):events?.points.map((entry,index)=><tr key={`${entry.sequence}:${index}`}><td>{entry.sequence}</td><td><pre>{JSON.stringify(entry)}</pre></td></tr>)}{!(tab==='logs'?logs?.entries.length:events?.points.length)&&<EmptyRows columns={tab==='logs'?4:2} busy={busy} loaded={tab==='logs'?!!logs:!!events}/>}</tbody></table></div>
+  </section>;
+}
+
+function ProjectAuditPanel({context, client, actions, onActions, onUnauthorized, initialQuery, onRelated, nameOf, onRefresh}) {
   const [filters, setFilters] = useState(() => ({...defaultAuditFilters(), auditScope: canAction(actions, 'listAudit') ? 'project' : 'instance', ...initialQuery, offset: '+08:00'}));
   const [archived,setArchived]=useState(null);
   const [page, setPage] = useState(null), [applied, setApplied] = useState(null), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState(false);

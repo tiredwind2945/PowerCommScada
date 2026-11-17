@@ -16,6 +16,7 @@
 .pc-iam-panel :is(button,input,select,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--pc-focus); outline-offset:2px; }
 .pc-iam-actions, .pc-iam-row-actions, .pc-iam-list-footer { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .pc-iam-refresh { --pc-control-padding:0; flex:0 0 var(--pc-compact-size,34px); width:var(--pc-compact-size,34px); margin-inline-start:auto; }
+.pc-iam-local-audit-toolbar .pc-iam-refresh { --pc-field-size:var(--pc-compact-size,34px); }
 .pc-iam-refresh-recovery { margin-bottom:12px; }
 .pc-iam-row-actions { min-width:0; }
 .pc-iam-message { margin:0 0 12px; color:var(--pc-muted); line-height:20px; overflow-wrap:anywhere; }

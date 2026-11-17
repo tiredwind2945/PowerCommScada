@@ -12,6 +12,7 @@ import {canSwitchConfigurationSection, configurationSectionLabels} from '../../f
 import {firstForwardSetupIncomplete} from '../../workspaces/engineering/first-forward-setup.mjs';
 import {runtimeEntry} from '../../features/project/runtime-entry.mjs';
 import {centralRuntimeCapabilities, centralRuntimeDefault} from '../../features/project/central-runtime-navigation.mjs';
+import {createLocalForwardClient} from '../../features/project/local-forward-client.mjs';
 /** Native SCADA business controller hosted by the shared React AppShell.
  * Authentication, account forms, workspace selection and browser history are not owned here.
  */
@@ -241,6 +242,7 @@ function canNavigate(toPath, retry) {
   renderEngineering(); return false;
 }
 function firstSetupLocked() {
+  if (callbacks.context?.localForward) return false;
   const data=state.engineering;
   const project=data.projects.find(item=>item.projectId===data.selectedProjectId);
   const generated=data.setupGeneration?.projectId===project?.projectId && data.setupGeneration?.revisionId===data.channelRevisionId && data.setupGeneration.generated;
@@ -287,7 +289,7 @@ function canSelectEngineeringView(next) {
   if (callbacks.context?.business === 'central' && next === 'screens' && !activeModules.has('configuration')) return false;
   if (callbacks.context?.business === 'central' && next === 'placement') return false;
   if (callbacks.context?.business === 'central' && next === 'acquisition' && (data.browsingPublished || !data.pointRevisionId)) return false;
-  if (currentPath === '/engineering' && callbacks.context?.business === 'forward' && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
+  if (currentPath === '/engineering' && callbacks.context?.business === 'forward' && !callbacks.context?.localForward && next === 'forwarding' && !data.projects.find(item=>item.projectId===data.selectedProjectId)?.activeRevisionId) return false;
   if (firstSetupLocked() && next !== 'setup' && !(next === 'publication' && data.flow.phase === 'unknown' && data.flow.task)) return false;
   if (data.browsingPublished && ['setup', 'forwarding', 'control', 'alarms', 'screens'].includes(next)
       && !(singlePageEngineering() && ['setup','forwarding'].includes(next))
@@ -368,6 +370,10 @@ function renderEngineeringView() {
   dom.querySelector('#engineering-main').setAttribute('data-published-view', String(published));
   for (const id of ['forwarding', 'control', 'alarms', 'screens', 'publication'])
     dom.querySelector(`#engineering-nav-${id}`).hidden = published && id !== 'publication';
+  if (callbacks.context?.localForward) {
+    dom.querySelector('#engineering-nav-publication').hidden = true;
+    dom.querySelector('#engineering-nav-users').hidden = true;
+  }
   if (callbacks.context?.business === 'central') dom.querySelector('#engineering-nav-screens').hidden = false;
   dom.querySelector('#engineering-nav-publication').querySelector('span').textContent = published ? '发布状态核查' : '检查与发布';
   dom.querySelector('#publication-flow-panel').hidden = !!state.engineering.partitionPublication || hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:state.engineering.selectedProjectId}) || published && !state.engineering.flow.task;
@@ -402,6 +408,7 @@ function renderEngineeringView() {
     if(activeModules.has('forwarding')) dom.querySelector('#engineering-nav-forwarding').hidden=false;
     if(callbacks.context?.business==='central')dom.querySelector('#engineering-nav-acquisition').hidden=!activeModules.has('acquisition');
   }
+  moreSettings.hidden = !moreSettings.querySelector(':scope > button:not([hidden])');
   if (single) {
     setupRoot.hidden = false;
     dom.querySelector('#engineering-layout').hidden = false;
@@ -463,8 +470,8 @@ function retirePublishedDraft() {
 function renderEngineering() {
   if (disposed) return;
   const data = state.engineering;
-  const screenOperations=findScreenBatches({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.screenRevisionId});
-  const equipmentOperations=findPendingEquipmentOperations({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId});
+  const screenOperations=callbacks.context?.localForward?[]:findScreenBatches({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.screenRevisionId});
+  const equipmentOperations=callbacks.context?.localForward?[]:findPendingEquipmentOperations({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId,revisionId:data.equipmentRevisionId});
   data.pendingSources.screenBatch=screenOperations.length>0;
   data.pendingSources.equipmentOperation=equipmentOperations.length>0;
   data.pendingEdits=Object.values(data.pendingSources).some(Boolean);
@@ -536,7 +543,7 @@ function renderEngineering() {
     }
   };
   ui?.updateProjectSetup?.({
-    business:callbacks.context?.business, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
+    business:callbacks.context?.business, localForward:!!callbacks.context?.localForward, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
     canOpenForwarding:activeModules.has('forwarding'), canOpenScreens:activeModules.has('screens'),
     singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
     publicationPhase:data.flow.phase, publicationDenied:!!data.flow.publishDenied,
@@ -545,7 +552,7 @@ function renderEngineering() {
     onPublicationDetails:data.flow.phase==='completed' ? ()=>{if(!current())return;data.showCompletedPublication=!data.showCompletedPublication;renderEngineering();} : undefined,
     publicationDetailsVisible:!!data.showCompletedPublication,
     project:selectedProject,projects:data.projects,drafts:data.draftCandidates,draftMore:data.draftNext,revisionId:data.channelRevisionId,csrfToken:state.csrfToken,epoch,
-    pointContext:{projectId,csrfToken:state.csrfToken,epoch,activeRevisionId:selectedProject?.activeRevisionId||'',refreshVersion:data.pointRefreshVersion,editable:!!canEditProject&&!data.browsingPublished&&!data.creatingDraft&&!data.sealedRevisionId&&!flowLocked&&!data.discoveringDrafts,onSessionExpired:commonExpired,onChanged:revisionId=>changed('point',revisionId)},
+    pointContext:{projectId,localForward:!!callbacks.context?.localForward,csrfToken:state.csrfToken,epoch,activeRevisionId:selectedProject?.activeRevisionId||'',refreshVersion:data.pointRefreshVersion,editable:!!canEditProject&&!data.browsingPublished&&!data.creatingDraft&&!data.sealedRevisionId&&!flowLocked&&!data.discoveringDrafts,onSessionExpired:commonExpired,onChanged:revisionId=>changed('point',revisionId)},
     visible:data.view==='setup'&&currentPath==='/engineering',loading:data.loadingProjects||data.discoveringDrafts,
     locked:flowLocked||data.creatingDraft||Object.entries(data.pendingSources).some(([key,value])=>key!=='setup'&&value),setupNavigationLocked:firstSetupLocked(),directoryMessage:data.message,
     runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId),
@@ -577,6 +584,7 @@ function renderEngineering() {
       // Only this explicit Publish action may continue from preparation to dispatch.
       window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);
     },
+    onLocalSaveApplied:()=>{if(current()&&callbacks.context?.localForward)openProjectRuntime(projectId,{realtime:true});},
     onSelectDraft:async draft=>{await selectEngineeringDraft(draft);if(current()){data.view=data.runtimeReference?.destinationId?'forwarding':'setup';renderEngineering();if(data.runtimeReference?.destinationId&&singlePageEngineering())openInlineSection('forwarding');}},
     onMoreDrafts:()=>void discoverEngineeringDrafts(true),
     onStartEditing:async()=>{await startSimpleEditing();if(current()){data.view='setup';renderEngineering();}},
@@ -634,7 +642,7 @@ function renderEngineering() {
   ui?.updateAlarms?.({...commonContext, business:callbacks.context?.business, revisionId: data.alarmRevisionId,
     refreshVersion: data.alarmRefreshVersion, visible: data.view === "alarms",
     onPendingChange: pending => engineeringPendingChanged(pending, "alarms"), onChanged: revisionId => changed("alarm", revisionId)});
-  ui?.updateForwarding?.({...commonContext, business:callbacks.context?.business, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
+  ui?.updateForwarding?.({...commonContext, business:callbacks.context?.business, localForward:!!callbacks.context?.localForward, publicationDenied:!!data.flow.publishDenied, runtimeReference:data.runtimeReference,onReturnRuntime:()=>openProjectRuntime(projectId), editable:commonContext.editable&&(!singlePageEngineering()||!Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="forwarding"&&pending)), actorUserId: state.session?.user?.userId, revisionId: data.forwardingRevisionId,
     registerLeaveHandler: handler => {if(current())forwardingLeaveHandler=handler;},
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
     onPublish: revisionId=>{if(current())window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);},
@@ -732,6 +740,17 @@ async function loadProjects(append = false, discoverDrafts = true) {
   data.message = "正在读取授权工程…";
   renderEngineering();
   try {
+    if (callbacks.context?.localForward) {
+      // These identifiers only key the existing editor's component state; no
+      // project, revision, or draft is created or sent to the local service.
+      await createLocalForwardClient({csrfToken:state.csrfToken,fetchImpl:fetch,
+        isCurrent:()=>epoch===state.epoch&&!disposed}).read();
+      if (epoch !== state.epoch) return;
+      data.projects=[{projectId:'local-project',name:'采集转发',status:'active',activeRevisionId:''}];
+      data.selectedProjectId='local-project';data.channelRevisionId='local-config';data.forwardingRevisionId='local-config';
+      data.browsingPublished=false;data.view='setup';data.loaded=true;data.message='';
+      return true;
+    }
     const params = new URLSearchParams({ limit: "20" });
     if (append && data.projectCursor)
       params.set("afterProjectId", data.projectCursor);
@@ -820,7 +839,7 @@ async function loadProjects(append = false, discoverDrafts = true) {
     if (epoch === state.epoch) {
       data.loadingProjects = false;
       renderEngineering();
-      if (discoverDrafts && !append && !data.channelRevisionId && !data.pendingEdits && !simpleFlowLocked(data))
+      if (!callbacks.context?.localForward && discoverDrafts && !append && !data.channelRevisionId && !data.pendingEdits && !simpleFlowLocked(data))
         void discoverEngineeringDrafts();
     }
     if (data.projectLoadDone === loadDone) data.projectLoadDone = null;
@@ -2802,14 +2821,14 @@ function renderOpsViews() {
   const reportPane=dom.querySelector('#ops-reports-pane');if(reportPane)reportPane.hidden=state.opsView!=='reports'||!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   dom.querySelector('#ops-tab-reports').hidden=!supportsReports(callbacks.context?.business)||!activeModules.has('monitoring');
   ui?.updateReports?.({business:callbacks.context?.business,epoch:state.epoch,visible:visible&&!reportPane?.hidden,projectId:state.opsProjectId,actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
-  ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, epoch: state.epoch, visible: visible && !data?.hidden,
+  ui?.updateDataBrowser?.({onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,business:callbacks.context?.business, localForward:!!callbacks.context?.localForward, epoch: state.epoch, visible: visible && !data?.hidden,
     refreshVersion:state.opsRuntimeRefreshVersion||0, publicationTarget:state.opsPublicationTarget,
     overviewRequest:state.opsRealtimeOverviewRequest||0,
-    actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken, canDiagnose:activeModules.has("pointDiagnostics"),
+    actorUserId:state.session?.user?.userId, csrfToken:state.csrfToken, canDiagnose:!callbacks.context?.localForward&&activeModules.has("pointDiagnostics"),
     patrolUdpSimulation: callbacks.context?.patrolUdpSimulation,
     mode: state.opsView === "history" ? "history" : "realtime", openPoint: state.opsOpenPoint,
     runtimeReference:state.opsRuntimeReference,onConfigureRuntime:workspaces().some(w=>w.entryPath==='/engineering')?openRuntimeEngineering:undefined,
-    projectId: state.opsProjectId,onReturn:reference=>returnToAuxiliaryDevice(reference), onProjectChanged: selectOpsProject, onSessionExpired: expireSession});
+    projectId: callbacks.context?.localForward?'local-project':state.opsProjectId,onReturn:reference=>returnToAuxiliaryDevice(reference), onProjectChanged: selectOpsProject, onSessionExpired: expireSession});
 }
 
 
@@ -2863,7 +2882,7 @@ function renderRoute() {
   if (currentPath !== "/engineering") ui?.updateIdentity?.({epoch: state.epoch, projectId: state.engineering.selectedProjectId,
     csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession, onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
   ui?.updateIdentityAudit?.({epoch: state.epoch, csrfToken: state.csrfToken, visible: false, onSessionExpired: expireSession});
-  ui?.updatePointDiagnostics?.({business:callbacks.context?.business,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, maintenanceTab:unifiedNavigation ? undefined : callbacks.context?.maintenanceTab, onMaintenanceTabChanged:callbacks.context?.onMaintenanceTabChanged, csrfToken:state.csrfToken, projectId:state.opsProjectId || state.engineering.selectedProjectId, canAudit:activeModules.has("identity"), visible: currentPath === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
+  ui?.updatePointDiagnostics?.({business:callbacks.context?.business,localForward:!!callbacks.context?.localForward,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, maintenanceTab:unifiedNavigation ? undefined : callbacks.context?.maintenanceTab, onMaintenanceTabChanged:callbacks.context?.onMaintenanceTabChanged, csrfToken:state.csrfToken, projectId:state.opsProjectId || state.engineering.selectedProjectId, canAudit:activeModules.has("identity"), visible: currentPath === "/diagnostics" && !!state.session, onSessionExpired: expireSession});
   renderOpsViews();
   ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,

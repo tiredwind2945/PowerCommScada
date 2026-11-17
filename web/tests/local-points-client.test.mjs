@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createLocalPointClient} from '../features/points/local-client.mjs';
+const point={id:'p1',name:'one',channelId:'c1',type:'single_point',address:1,typeId:1,unit:'',enabled:true};
+const cfg={schemaVersion:1,channels:[{id:'c1',name:'ch'}],points:[point],destinations:[],mappings:[]};
+const response=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
+function fixture(mappings=[]){let snapshot=structuredClone({...cfg,mappings}),gen='2',calls=[];return {calls,getConfig:()=>snapshot,client:createLocalPointClient({csrfToken:'csrf'},async(url,opt)=>{calls.push(url);if(url.endsWith('/configuration'))return response({schemaVersion:1,ok:true,generation:gen,sha256:'a'.repeat(64),configuration:snapshot});if(url.endsWith('/apply')){const body=JSON.parse(opt.body);assert.equal(body.expectedGeneration,gen);snapshot=body.configuration;gen=String(Number(gen)+1);return response({schemaVersion:1,ok:true,configurationSaved:true});}throw Error(url);})};}
+test('edits a point by replacing the complete v1 configuration with compare-and-swap',async()=>{const f=fixture(),page=await f.client.page('local-config');const p={...page.points[0],name:'renamed'};const stored=await f.client.save('local-config',page.revisionRowVersion,p,true);assert.equal(stored.name,'renamed');assert.equal(f.getConfig().points[0].name,'renamed');assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,1);});
+test('a mapped point cannot be removed and stale versions do not write',async()=>{const f=fixture([{id:'m1',pointId:'p1',destinationId:'d1'}]),page=await f.client.page('local-config');await assert.rejects(f.client.remove('local-config','2',page.points[0]),/转发映射/);await assert.rejects(f.client.save('local-config','1',page.points[0],true),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,0);});

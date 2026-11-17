@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {defaultInput, pointTypeLabel, suggestPointUnits, validatePoint} from '@powercomm/point-ui/model';
 
 // Preserve the complete point definition; this form changes only the fields it shows.
-export function CompactPointEditor({value,onChange,onSave,onCancel,onAdvanced,busy,canSave,editing=true,channelOptions=[],fixedChannelId,referenceName}) {
+export function CompactPointEditor({value,onChange,onSave,onCancel,onAdvanced,busy,canSave,editing=true,channelOptions=[],fixedChannelId,referenceName,localForward=false}) {
   const [error,setError]=useState('');
   const input=value.inputs[0];
   const change=(key,next)=>{setError('');onChange({...value,[key]:next});};
@@ -21,6 +21,6 @@ export function CompactPointEditor({value,onChange,onSave,onCancel,onAdvanced,bu
     {(['analog','counter'].includes(value.type)||value.unit)&&<label>单位（选填）<input value={value.unit} maxLength={32} list="ps-point-units" disabled={busy} onChange={event=>change('unit',event.target.value)} placeholder="例如 kV"/><datalist id="ps-point-units">{[unitSuggestions.explicit,...unitSuggestions.candidates].filter(Boolean).map(unit=><option key={unit} value={unit}/>)}</datalist></label>}
     <details className="ps-point-protocol"><summary>协议设置<span>IEC 104 · TI {input.typeId}</span></summary><label>IEC 104 类型标识（TI）<select required value={input.typeId} disabled={busy} onChange={event=>changeInput('typeId',Number(event.target.value))}>{(typeIds[value.type]||[input.typeId]).map(id=><option key={id} value={id}>TI {id}</option>)}</select></label></details>
     {error&&<p className="eg-inline-alert" role="alert">{error}</p>}
-    <div className="ps-compact-point-actions"><button type="button" className="ps-point-more" disabled={busy} onClick={onAdvanced}>更多设置</button><button type="button" className="eg-button" disabled={busy} onClick={onCancel}>取消</button><button type="submit" className="eg-button primary" disabled={busy||!canSave}>保存</button></div>
+    <div className="ps-compact-point-actions">{!localForward&&<button type="button" className="ps-point-more" disabled={busy} onClick={onAdvanced}>更多设置</button>}<button type="button" className="eg-button" disabled={busy} onClick={onCancel}>取消</button><button type="submit" className="eg-button primary" disabled={busy||!canSave}>{localForward?'保存并生效':'保存'}</button></div>
   </form>;
 }

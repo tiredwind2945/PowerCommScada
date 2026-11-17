@@ -109,3 +109,13 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions {gap:6px}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot .ps-heading-actions button {min-height:34px;padding:0 8px;font-size:13px}
 }
+/* Keep the clock visible while long forward navigation scrolls independently. */
+.pc-app-shell[data-business='forward'] .pc-app-navigation--forward {overflow:hidden}
+.pc-app-shell[data-business='forward'] .pc-navigation-scroll {flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.pc-app-shell[data-business='forward'] .pc-navigation-scroll>.pc-navigation-group:last-of-type {border-bottom:0;margin-bottom:0}
+.pc-app-shell[data-business='forward'] .pc-app-navigation--forward .pc-navigation-clock {display:block;flex:0 0 auto;margin:0;padding:16px 14px 0}
+.pc-app-shell[data-business='forward'] .pc-navigation-clock time {display:block;margin-top:6px}
+.pc-app-shell[data-business='forward'] .pc-navigation-clock strong {font-size:21px}
+@media(min-width:851px) {
+  .pc-app-shell[data-business='forward'] .pc-app-navigation--forward {position:sticky;top:60px;align-self:start;box-sizing:border-box;height:calc(100dvh - 60px);min-height:0}
+}

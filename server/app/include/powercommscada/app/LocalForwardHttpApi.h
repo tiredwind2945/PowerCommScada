@@ -1,0 +1,23 @@
+#pragma once
+
+#include "powercommscada/app/LocalForwardWorker.h"
+#include "powercommscada/app/SessionHttpSecurity.h"
+#include "powercommscada/identity/AuthenticationWorker.h"
+#include <QObject>
+
+namespace powercommscada::app {
+
+// The local profile has one fixed administrator and one configuration scope.
+// All database, parsing and runtime socket work remains on LocalForwardWorker.
+class LocalForwardHttpApi final : public QObject {
+public:
+    enum class Action { Read, Directory, Status, Apply, Retry, Import, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics };
+    LocalForwardHttpApi(identity::BoundedAuthenticationWorker &, LocalForwardWorker &,
+                        AuthenticationHttpPolicy, QObject *parent = nullptr);
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Action);
+private:
+    identity::BoundedAuthenticationWorker &m_auth;
+    LocalForwardWorker &m_worker;
+    AuthenticationHttpPolicy m_policy;
+};
+}

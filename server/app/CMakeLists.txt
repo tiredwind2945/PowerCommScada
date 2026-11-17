@@ -123,6 +123,18 @@ add_library(powercommscada_app STATIC
 
 target_include_directories(powercommscada_app PUBLIC include)
 
+# Forward-only configuration work owns its SQLite connection and blocking local
+# runtime client on one dedicated worker thread.
+add_library(powercommscada_local_forward_worker STATIC
+    include/powercommscada/app/LocalForwardWorker.h src/composition/LocalForwardWorker.cpp)
+target_include_directories(powercommscada_local_forward_worker PUBLIC include)
+target_link_libraries(powercommscada_local_forward_worker PUBLIC powercommscada_forward_local_model Qt6::Core)
+target_sources(powercommscada_app PRIVATE
+    include/powercommscada/app/LocalForwardHttpApi.h src/http/LocalForwardHttpApi.cpp
+    include/powercommscada/app/LocalForwardRealtimeApi.h src/http/LocalForwardRealtimeApi.cpp
+    include/powercommscada/app/LocalForwardMain.h src/composition/LocalForwardMain.cpp)
+target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_worker powercommscada_local_forward_identity)
+
 # 组合根是唯一装配具体传输实现的地方（REQ-CPP-05）。
 target_link_libraries(powercommscada_app
     PUBLIC

@@ -3,6 +3,7 @@
 #include "powercommscada/app/SystemInfoService.h"
 namespace powercommscada::app { int rcdInspectorMain(); }
 #include "powercommscada/app/AuthenticationComposition.h"
+#include "powercommscada/app/LocalForwardMain.h"
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -45,6 +46,8 @@ int main(int argc, char *argv[])
         return powercommscada::app::systemInfoProbeMain();
     if (app.arguments() == QStringList{app.arguments().value(0), QStringLiteral("--internal-rcd-inspector")})
         return powercommscada::app::rcdInspectorMain();
+    if (app.arguments().contains(QStringLiteral("--forward-local")))
+        return powercommscada::app::runLocalForwardMain(app);
     QCoreApplication::setApplicationName(QStringLiteral("powercommscada-server"));
     QCoreApplication::setApplicationVersion(QStringLiteral(POWERCOMMSCADA_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("PowerComm"));

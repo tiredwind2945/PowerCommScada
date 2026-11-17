@@ -27,6 +27,8 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     if (source.channels.size() > 256 || source.points.size() > 200000)
         return {{}, QStringLiteral("MODEL_SOURCE_LIMIT_EXCEEDED")};
     ProjectModel model;
+    if (source.isolateChannelFailures)
+        model.channelFailurePolicy = ChannelFailurePolicy::IsolateChannel;
     QHash<QString, const RuntimeIec104ChannelSource *> channels;
     QSet<QString> pointIds;
     QSet<QString> bindingIds;

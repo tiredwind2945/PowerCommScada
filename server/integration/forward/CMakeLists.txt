@@ -65,3 +65,15 @@ if(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     target_compile_definitions(powercommscada_integration_forward PRIVATE
         POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
 endif()
+
+# Local-only configuration projection is separate from the managed-node path.
+add_library(powercommscada_forward_local_model STATIC
+    include/powercommscada/integration/forward/LocalForwardRuntimeModel.h
+    include/powercommscada/integration/forward/LocalRuntimeClient.h
+    include/powercommscada/integration/forward/LocalForwardCoordinator.h
+    include/powercommscada/integration/forward/LocalForwardPointImport.h
+    src/LocalForwardRuntimeModel.cpp src/LocalRuntimeClient.cpp src/LocalForwardCoordinator.cpp
+    src/LocalForwardPointImport.cpp)
+target_include_directories(powercommscada_forward_local_model PUBLIC include)
+target_link_libraries(powercommscada_forward_local_model PUBLIC
+    powercommscada_integration_forward powercommscada_project powercommforwarder_local_config powercomm_local_transport powercomm_pointtable Qt6::Core Qt6::Network)

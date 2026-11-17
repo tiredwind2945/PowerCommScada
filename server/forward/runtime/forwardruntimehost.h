@@ -16,7 +16,7 @@ namespace PowerCommForwarder {
 class ForwardRuntimeHost final
 {
 public:
-    ForwardRuntimeHost();
+    explicit ForwardRuntimeHost(bool serializeAutomaticGi = true);
     PowerComm::App::AppStatus load(
         const QByteArray &projectJson,
         std::shared_ptr<PowerComm::App::EndpointFactory> factory = {},
