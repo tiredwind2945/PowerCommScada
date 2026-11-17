@@ -4,7 +4,6 @@
 .project-setup--local-forward .ps-acquisition-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin:0 0 12px;padding:10px 12px;border:1px solid #d7e2f2;border-radius:8px;background:#fff}
 .project-setup--local-forward .ps-acquisition-header .ps-point-tabs{margin:0}
 .project-setup--local-forward .ps-channel-toolbar-actions{justify-content:flex-end}
-.project-setup--local-forward .ps-channel-count{margin-right:auto;color:var(--pc-muted);font-size:13px}
 #engineering-setup-root{height:100%;overflow:auto}
 .project-setup:has(.aux-prototype-host){max-width:1800px;width:100%}
 .ps-quick-sheet{margin:12px 0;padding:14px;background:#f7f9fc;border:1px solid #dce4ef;border-radius:5px}.ps-quick-sheet>strong{display:block;font-size:13px;overflow-wrap:anywhere;margin-bottom:12px}.ps-quick-sheet>.ps-grid{grid-template-columns:minmax(0,2fr) minmax(100px,1fr)}.ps-quick-sheet>small{display:block;margin-top:10px;color:#68798f;line-height:1.6}@media(max-width:480px){.ps-quick-sheet>.ps-grid{grid-template-columns:1fr}}
@@ -98,9 +97,6 @@
 .ps-point-maintenance>.eg-device-points:not(.ps-point-editing)>.ps-point-list>.eg-empty{flex:1 1 auto}
 .ps-point-list>.eg-pane-footnote:has(>p[hidden]:only-child){display:none}
 .ps-point-maintenance>aside nav>div{min-width:0}
-.ps-point-maintenance>aside nav button{display:block;width:100%;height:var(--pc-compact-size,34px);padding:0 10px;border:0;border-radius:6px;background:transparent;text-align:left;color:#34455e;font-size:13px;line-height:20px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ps-point-maintenance>aside nav button[aria-pressed=true]{background:#e6f0ff;color:#1256aa;font-weight:600}
-.ps-point-maintenance>aside nav button:disabled{cursor:default;opacity:.65}
 .ps-channel-group{display:block;padding:10px 8px 3px;color:#617087;font-size:12px}
 .ps-point-editing{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:12px;align-items:start;min-width:0}
 .ps-point-editor{min-width:0;border:1px solid #dce3ec;border-radius:6px;background:#fff}

@@ -17,14 +17,36 @@ async function assertActions(page,expected){
     return Object.entries(expected).every(([label,disabled])=>{const button=buttons.find(element=>(element.getAttribute('aria-label')||element.textContent.trim())===label);return button&&button.disabled===disabled;});
   },expected,{timeout:10000});
 }
+async function assertViewportFill(page,panelSelector,footerSelector){
+  const geometry=await page.evaluate(([panelSelector,footerSelector])=>{const panel=document.querySelector(panelSelector)?.getBoundingClientRect(),footer=document.querySelector(footerSelector)?.getBoundingClientRect();if(!panel||!footer)return null;return {panelTop:panel.top,panelBottom:panel.bottom,panelHeight:panel.height,footerTop:footer.top,footerBottom:footer.bottom,viewport:innerHeight};},[panelSelector,footerSelector]);
+  if(!geometry||geometry.panelHeight<geometry.viewport*.4||geometry.panelBottom<geometry.viewport-150||geometry.footerBottom>geometry.viewport+3||geometry.footerTop<geometry.panelBottom-2)throw Error(`page does not fill available height: ${panelSelector} ${JSON.stringify(geometry)}`);
+}
+async function toolbarTabStyle(page,selector){
+  return await page.locator(selector).evaluate(nav=>{const pick=(element,properties)=>{const s=getComputedStyle(element);return Object.fromEntries(properties.map(name=>[name,s.getPropertyValue(name)]));};const tabProperties=['background-color','border-top-width','border-bottom-width','border-color','border-radius','color','font-size','font-weight','height','padding-left','padding-right'];const navProperties=['background-color','border-top-width','border-bottom-width','border-color','border-radius','gap','padding'];return {nav:pick(nav,navProperties),tabs:[...nav.querySelectorAll(':scope > .pc-tab')].slice(0,2).map(button=>pick(button,tabProperties))};});
+}
+async function assertRowBorders(page,selector){
+  const borders=await page.locator(selector).evaluate(table=>[...table.querySelectorAll('tbody tr')].map(row=>{const s=getComputedStyle(row.querySelector('td'));return {width:s.borderBottomWidth,style:s.borderBottomStyle,color:s.borderBottomColor};}));
+  if(!borders.length||borders.some(border=>border.width!=='1px'||border.style!=='solid'))throw Error(`missing row separator: ${selector} ${JSON.stringify(borders)}`);
+}
+async function tableVisualStyle(page,selector){
+  return page.locator(selector).evaluate(table=>{const pick=(element,properties)=>{const s=getComputedStyle(element);return Object.fromEntries(properties.map(name=>[name,s.getPropertyValue(name)]));};return {header:pick(table.querySelector('th'),['background-color','color','font-size','font-weight','padding-top','padding-bottom','border-bottom-color','border-bottom-width']),cell:pick(table.querySelector('tbody td'),['font-size','padding-top','padding-bottom','border-bottom-color','border-bottom-width'])};});
+}
+async function pointTreeStyle(page,selector){
+  return page.locator(selector).evaluate(tree=>{const item=tree.querySelector('.pc-point-tree__item[aria-pressed=true]');if(!item)throw Error('no selected tree item');const s=getComputedStyle(item),heading=tree.querySelector('.pc-point-tree__heading'),h=getComputedStyle(heading);return {background:s.backgroundColor,color:s.color,height:s.height,padding:s.padding,borderRadius:s.borderRadius,weight:s.fontWeight,shadow:s.boxShadow,headingBorder:h.borderBottomColor,headingPadding:h.padding};});
+}
+async function assertLongTableScroll(page,containerSelector){
+  const result=await page.evaluate(selector=>{const container=document.querySelector(selector),body=container?.querySelector('tbody'),row=body?.querySelector('tr');if(!row)return null;const added=[];for(let i=0;i<40;i++){const copy=row.cloneNode(true);body.appendChild(copy);added.push(copy);}container.scrollTop=container.scrollHeight;const last=added.at(-1).getBoundingClientRect(),clip=container.getBoundingClientRect();const result={scrollable:container.scrollHeight>container.clientHeight,atEnd:container.scrollTop>0,lastVisible:last.bottom<=clip.bottom+2&&last.top>=clip.top};for(const item of added)item.remove();container.scrollTop=0;return result;},containerSelector);
+  if(!result?.scrollable||!result.atEnd||!result.lastVisible)throw Error(`long table could not scroll to last row: ${containerSelector} ${JSON.stringify(result)}`);
+}
 async function assertStickyToolbar(page,selector){
   const original=page.viewportSize();
   for(const width of [1366,390]){
     await page.setViewportSize({width,height:800});
-    await page.evaluate(selector=>{window.scrollTo(0,0);const toolbar=document.querySelector(selector);if(!toolbar)throw Error('missing toolbar '+selector);const spacer=document.createElement('div');spacer.id='test-sticky-spacer';spacer.style.height='1400px';toolbar.parentElement.appendChild(spacer);},selector);
+    await page.evaluate(selector=>{window.scrollTo(0,0);const toolbar=document.querySelector(selector);if(!toolbar)throw Error('missing toolbar '+selector);const spacer=document.createElement('div');spacer.id='test-sticky-spacer';spacer.style.height='1400px';spacer.style.flexShrink='0';toolbar.parentElement.appendChild(spacer);},selector);
     await page.evaluate(()=>window.scrollTo(0,500));
     const position=await page.evaluate(async selector=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const header=document.querySelector('.pc-brand-bar'),bar=document.querySelector(selector),h=header.getBoundingClientRect(),b=bar.getBoundingClientRect();const hit=document.elementFromPoint(b.left+Math.min(40,b.width/2),b.top+Math.min(15,b.height/2));return {scroll:window.scrollY,headerTop:h.top,headerBottom:h.bottom,barTop:b.top,barBottom:b.bottom,headerPosition:getComputedStyle(header).position,barPosition:getComputedStyle(bar).position,barReachable:bar.contains(hit)};},selector);
-    if(position.scroll<100||Math.abs(position.headerTop)>1||position.headerPosition!=='sticky'||position.barPosition!=='sticky'||Math.abs(position.barTop-position.headerBottom)>2||position.barBottom>800||!position.barReachable)throw Error(`sticky ${selector} ${width}px: ${JSON.stringify(position)}`);
+    const boundedForward=selector==='.sf-page--local-forward .sf-workspace-bar'&&position.scroll===0;
+    if((position.scroll<100&&!boundedForward)||Math.abs(position.headerTop)>1||position.headerPosition!=='sticky'||position.barPosition!=='sticky'||(boundedForward?position.barTop<position.headerBottom:Math.abs(position.barTop-position.headerBottom)>2)||position.barBottom>800||!position.barReachable)throw Error(`sticky ${selector} ${width}px: ${JSON.stringify(position)}`);
     await page.evaluate(()=>{document.getElementById('test-sticky-spacer')?.remove();window.scrollTo(0,0);});
   }
   await page.setViewportSize(original);
@@ -194,6 +216,13 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const acquisitionReads=[];const observeAcquisition=request=>acquisitionReads.push(new URL(request.url()).pathname);page.on('request',observeAcquisition);
     await page.locator('#engineering-nav-setup').click();
     await page.getByText('已保存，运行中',{exact:true}).first().waitFor({timeout:15000});
+    await assertViewportFill(page,'.project-setup--local-forward .ps-channel-table-wrap','.project-setup--local-forward .ps-acquisition-actions');
+    if(await page.getByRole('group',{name:'采集配置操作'}).getByText(/\d+ 个通道/).count())throw Error('acquisition footer still shows the channel count');
+    await assertRowBorders(page,'.ps-channel-table');
+    const acquisitionTableStyle=await tableVisualStyle(page,'.ps-channel-table');
+    const acquisitionTabStyle=await toolbarTabStyle(page,'.ps-acquisition-header .ps-point-tabs');
+    await assertLongTableScroll(page,'.project-setup--local-forward .ps-channel-table-wrap');
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'acquisition.png')});
     page.off('request',observeAcquisition);
     if(!acquisitionReads.includes('/api/forward-local/v1/directory')||acquisitionReads.includes('/api/forward-local/v1/configuration'))throw Error(`acquisition initial requests were not bounded: ${acquisitionReads}`);
     if(await page.getByText('配置已保存，部分通道运行异常，请检查通道状态。',{exact:true}).count())throw Error('offline channel was presented as a save failure');
@@ -202,35 +231,89 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const forwardingReads=[];const observeForwarding=request=>forwardingReads.push(new URL(request.url()).pathname);page.on('request',observeForwarding);
     await page.locator('#engineering-nav-forwarding').click();
     await page.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='添加转发目标');return b&&!b.disabled;},{timeout:15000});
+    const forwardingTabStyle=await toolbarTabStyle(page,'.sf-workspace-tabs');
+    if(JSON.stringify(acquisitionTabStyle)!==JSON.stringify(forwardingTabStyle))throw Error(`top tab styles differ: ${JSON.stringify({acquisitionTabStyle,forwardingTabStyle})}`);
     page.off('request',observeForwarding);
     if(!forwardingReads.includes('/api/forward-local/v1/directory')||forwardingReads.includes('/api/forward-local/v1/configuration'))throw Error(`forwarding initial requests were not bounded: ${forwardingReads}`);
     await assertStickyToolbar(page,'.sf-page--local-forward .sf-workspace-bar');
+    await page.setViewportSize({width:1280,height:720});
+    await assertViewportFill(page,'.sf-page--local-forward .sf-empty--targets','.sf-page--local-forward .sf-local-actions');
+    if(await page.getByRole('group',{name:'转发配置操作'}).getByText(/\d+ 个转发目标/).count())throw Error('forwarding footer still shows the target count');
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forwarding.png')});
     await page.getByRole('button',{name:'添加转发目标'}).click({timeout:15000});
     const target=page.getByRole('dialog',{name:'添加转发目标'}),targetPort=await reserve();
+    if(await page.getByText('保存并生效会应用完整配置，采集连接可能短暂重连。').count())throw Error('local publication note should be removed');
     await target.getByLabel('目标名称').fill('local-test-target');
-    await target.locator('summary').filter({hasText:'连接参数与地址说明'}).click();
+    await target.getByLabel('转发协议').selectOption('udpSender');
+    if(!await target.getByLabel('接收方 IP').isVisible()||!await target.getByLabel('接收方端口').isVisible())throw Error('UDP connection fields should remain visible');
+    if(!await target.getByLabel('转发协议').evaluate(e=>Math.abs(e.getBoundingClientRect().top-document.querySelector('[aria-label="接收方端口"]').getBoundingClientRect().top)<2))throw Error('UDP protocol and port are not on the same row');
+    await target.getByLabel('转发协议').selectOption('iec104Server');
+    if(!await target.getByLabel('目标名称').evaluate(e=>{const name=e.getBoundingClientRect(),protocol=document.querySelector('[aria-label="转发协议"]').getBoundingClientRect(),port=document.querySelector('[aria-label="监听端口"]').getBoundingClientRect();return name.bottom<protocol.top&&Math.abs(protocol.top-port.top)<2&&name.width>protocol.width*1.8;}))throw Error('target name, protocol and port layout is incorrect');
+    if(!await target.getByRole('button',{name:'添加接收方 IP'}).evaluate(e=>{const row=e.closest('.sf-allowed-row'),remove=row?.querySelector('button');return !!remove&&remove.nextElementSibling===e&&Math.abs(remove.getBoundingClientRect().top-e.getBoundingClientRect().top)<2;}))throw Error('add receiver button is not after remove');
+    if(await target.getByLabel('本机监听 IP').isVisible()||await target.getByLabel('公共地址 CA').isVisible())throw Error('default connection parameters should be collapsed');
     await target.getByLabel('监听端口').fill(String(targetPort));
-    await target.getByRole('button',{name:'添加',exact:true}).click();
+    await target.getByRole('button',{name:'下一步：选择采集点',exact:true}).click();
     await target.getByText('请填写有效且不重复的接收方 IP。').waitFor();
+    const receiver=target.getByLabel('允许连接的接收方 IP 1');
+    if(!await receiver.evaluate(e=>e.required&&e.getAttribute('aria-invalid')==='true'&&document.activeElement===e&&document.getElementById(e.getAttribute('aria-describedby'))?.textContent.includes('接收方 IP')))throw Error('receiver error is not associated with the focused input');
+    if(!await target.locator('.eg-dialog-footer').evaluate(e=>{const d=e.closest('dialog').getBoundingClientRect(),r=e.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom&&r.bottom<=innerHeight;}))throw Error('target dialog footer is clipped');
     await target.getByLabel('允许连接的接收方 IP 1').fill('127.0.0.1');
-    await target.getByRole('button',{name:'添加',exact:true}).click();await target.waitFor({state:'hidden'});
+    await target.locator('summary').filter({hasText:'高级设置'}).click();
+    if(await target.getByLabel('本机监听 IP').inputValue()!=='127.0.0.1'||await target.getByLabel('公共地址 CA').inputValue()!=='1')throw Error('advanced defaults changed');
+    if(!await target.getByLabel('本机监听 IP').evaluate(e=>Math.abs(e.getBoundingClientRect().top-document.querySelector('[aria-label="公共地址 CA"]').getBoundingClientRect().top)<2))throw Error('listener IP and common address are not on the same row');
+    for(let i=0;i<6;i++)await target.getByRole('button',{name:'添加接收方 IP'}).click();
+    if(!await target.locator('.eg-dialog-footer').evaluate(e=>{const d=e.closest('dialog').getBoundingClientRect(),r=e.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom&&r.bottom<=innerHeight;}))throw Error('target dialog footer is clipped with multiple receivers');
+    for(let i=0;i<6;i++)await target.getByRole('button',{name:'移除',exact:true}).last().click();
     const selectionReads=[];const observeSelection=request=>selectionReads.push(new URL(request.url()).pathname);page.on('request',observeSelection);
-    await page.getByRole('button',{name:'选点',exact:true}).click();
-    await page.getByRole('tab',{name:'采集点',exact:true}).click();
+    await target.getByRole('button',{name:'下一步：选择采集点',exact:true}).click();await target.waitFor({state:'hidden'});
+    await page.setViewportSize({width:1366,height:850});
+    await page.getByRole('heading',{name:/选择采集点/}).waitFor();
+    if(await page.getByRole('tab',{name:'采集点',exact:true}).count()||await page.getByRole('tab',{name:/已选转发点/}).count())throw Error('point selection should not be presented as maintenance tabs');
     await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor({timeout:15000});
+    await assertViewportFill(page,'.sf-page--local-forward .fps-card','.sf-page--local-forward .sf-local-actions');
+    await assertLongTableScroll(page,'.sf-page--local-forward .fps-table-wrap');
+    const forwardingTreeStyle=await pointTreeStyle(page,'.sf-point-layout .pc-point-tree');
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forward-points.png')});
+    if(!await page.locator('.sf-point-layout').evaluate(e=>Math.abs(e.querySelector('aside').getBoundingClientRect().bottom-e.querySelector('.fps-card').getBoundingClientRect().bottom)<2))throw Error('target sidebar and point panel are not aligned');
     page.off('request',observeSelection);
     if(selectionReads.includes('/api/forward-local/v1/configuration')||!selectionReads.includes('/api/forward-local/v1/catalog'))throw Error(`empty selection must page without full configuration: ${selectionReads}`);
     await page.getByRole('button',{name:'全选当前节点采集点'}).click({timeout:15000});
+    await page.getByRole('button',{name:'完成选点'}).click();
+    await page.getByRole('heading',{name:'转发点 2 点'}).waitFor();
+    await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forward-points-maintenance.png')});
     const forwardSave=page.getByRole('button',{name:'保存并生效'});const forwardResponse=await guardedApply(page,forwardSave);
     if(!forwardResponse.ok())throw Error(`forward save failed: ${forwardResponse.status()} ${await forwardResponse.text()}`);
     await page.getByText(/配置已保存/).first().waitFor({timeout:15000});
     const forwarded=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(response=>response.json()));
     if(forwarded.configuration.destinations.length!==1||forwarded.configuration.destinations[0].port!==targetPort||forwarded.configuration.destinations[0].allowedClientAddresses?.[0]!=='127.0.0.1'||forwarded.configuration.points.length!==2||forwarded.configuration.mappings.length!==2)throw Error('forwarding configuration did not preserve acquisition, allowed clients and mappings');
     await page.getByRole('navigation',{name:'转发配置内容'}).getByRole('button',{name:'转发配置',exact:true}).click();
+    await assertViewportFill(page,'.sf-page--local-forward .sf-target-table-wrap','.sf-page--local-forward .sf-local-actions');
+    await assertRowBorders(page,'.sf-target-table');
+    const forwardingTableStyle=await tableVisualStyle(page,'.sf-target-table');
+    if(JSON.stringify(acquisitionTableStyle)!==JSON.stringify(forwardingTableStyle))throw Error(`table styles differ: ${JSON.stringify({acquisitionTableStyle,forwardingTableStyle})}`);
+    if(!await page.locator('.sf-target-table tbody tr').first().evaluate(row=>{const cell=row.cells[2],main=cell.querySelector('.sf-target-address'),meta=cell.querySelector('.sf-target-address-meta');return !!main&&!!meta&&cell.querySelectorAll('small').length===1&&meta.textContent.includes('公共地址')&&meta.textContent.includes('允许接收方')&&meta.title.includes('127.0.0.1')&&getComputedStyle(meta).whiteSpace==='nowrap'&&main.getBoundingClientRect().bottom<=meta.getBoundingClientRect().top+4;}))throw Error('connection information should occupy two lines');
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forward-targets.png')});
+    await assertLongTableScroll(page,'.sf-page--local-forward .sf-target-table-wrap');
+    await page.getByRole('region',{name:'转发配置',exact:true}).getByRole('button',{name:'刷新',exact:true}).click();
+    await page.getByRole('button',{name:'添加转发目标'}).click();
+    const second=page.getByRole('dialog',{name:'添加转发目标'});
+    await second.getByLabel('目标名称').fill('second-test-target');
+    await second.getByLabel('允许连接的接收方 IP 1').fill('127.0.0.1');
+    const secondReads=[];const observeSecond=request=>secondReads.push(new URL(request.url()).pathname);page.on('request',observeSecond);
+    await second.getByRole('button',{name:'下一步：选择采集点'}).click();
+    await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor({timeout:15000});page.off('request',observeSecond);
+    if(!secondReads.includes('/api/forward-local/v1/selection')||secondReads.includes('/api/forward-local/v1/configuration'))throw Error(`new target should preserve existing mappings with bounded reads: ${secondReads}`);
+    await page.getByRole('navigation',{name:'选择转发目标'}).getByRole('button',{name:'local-test-target'}).click();
+    await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();
+    await page.getByRole('navigation',{name:'转发配置内容'}).getByRole('button',{name:'转发配置',exact:true}).click();
+    await page.getByRole('button',{name:'移除second-test-target'}).click();
+    await page.getByRole('dialog',{name:'移除转发目标'}).getByRole('button',{name:'确认移除'}).click();
     await page.getByRole('region',{name:'转发配置',exact:true}).getByRole('button',{name:'刷新',exact:true}).click();
     const existingReads=[];const observeExisting=request=>existingReads.push(new URL(request.url()).pathname);page.on('request',observeExisting);
-    await page.getByRole('button',{name:'选点',exact:true}).click();await page.getByRole('tab',{name:'采集点',exact:true}).click();await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor();
-    await page.getByRole('tab',{name:/已选转发点/}).click();await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();page.off('request',observeExisting);
+    await page.getByRole('button',{name:'选点',exact:true}).click();await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'添加采集点'}).click();await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'完成选点'}).click();await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();page.off('request',observeExisting);
     if(existingReads.includes('/api/forward-local/v1/configuration')||!existingReads.includes('/api/forward-local/v1/selection'))throw Error(`existing selection loaded full configuration: ${existingReads}`);
     await page.locator('#ops-tab-realtime').click();
     await page.getByLabel('运行总览').waitFor({timeout:15000});
@@ -270,6 +353,9 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const maintenanceResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/catalog',{timeout:15000});
     await maintenanceTab.click();
     await page.getByRole('button',{name:'编辑Voltage'}).waitFor({timeout:15000});
+    const acquisitionTreeStyle=await pointTreeStyle(page,'.ps-point-maintenance .pc-point-tree');
+    if(JSON.stringify(acquisitionTreeStyle)!==JSON.stringify(forwardingTreeStyle))throw Error(`point tree styles differ: ${JSON.stringify({acquisitionTreeStyle,forwardingTreeStyle})}`);
+    if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'acquisition-points.png')});
     const layout=await page.evaluate(()=>{const node=document.querySelector('.ps-acquisition-header'),header=node.getBoundingClientRect(),content=document.querySelector('.ps-point-maintenance').getBoundingClientRect(),parents=[];for(let n=node.parentElement;n;n=n.parentElement){const s=getComputedStyle(n);if(s.overflowY!=='visible')parents.push({id:n.id,cls:n.className,overflow:s.overflowY,top:n.getBoundingClientRect().top,scroll:n.scrollTop});}return {headerTop:header.top,headerBottom:header.bottom,contentTop:content.top,windowScroll:window.scrollY,parents};});
     if(layout.contentTop-layout.headerBottom<0||layout.contentTop-layout.headerBottom>24)throw Error(`maintenance header/content gap or overlap: ${JSON.stringify(layout)}`);
     await assertStickyToolbar(page,'.project-setup--local-forward .ps-acquisition-header');
