@@ -137,7 +137,12 @@ def main():
             assert status == 200 and json.loads(body)['generation'] == '1', (status, body)
             status, _, body = request(port, 'GET', endpoint + 'directory', headers=auth)
             directory=json.loads(body)
-            assert status==200 and directory['generation']=='1' and directory['configuration']=={'schemaVersion':1,'channels':config['channels'],'destinations':[]}, (status,body)
+            assert status==200 and directory['generation']=='1' and directory['configuration']=={'schemaVersion':1,'channels':config['channels'],'destinations':[],'pointCounts':{'c1':1},'mappingCounts':{}}, (status,body)
+            selection_url=endpoint+'selection?'+urlencode({'generation':'1','sha256':directory['sha256']})
+            status, _, body=request(port,'GET',selection_url,headers=auth)
+            selected=json.loads(body);assert status==200 and selected['configuration']['points']==[] and selected['configuration']['mappings']==[],(status,body)
+            status, _, _=request(port,'GET',endpoint+'selection?'+urlencode({'generation':'0','sha256':directory['sha256']}),headers=auth);assert status==409
+            status, _, _=request(port,'GET',endpoint+'selection?generation=1',headers=auth);assert status==400
             catalog_query={'generation':'1','sha256':directory['sha256'],'limit':'100','channelId':'c1','kind':'signal'}
             catalog_url=endpoint+'catalog?'+urlencode(catalog_query)
             status, _, _=request(port,'GET',catalog_url)
@@ -145,6 +150,9 @@ def main():
             status, _, body=request(port,'GET',catalog_url,headers=auth)
             catalog=json.loads(body)['catalog']
             assert status==200 and catalog['count']==1 and catalog['cursors']==[''] and catalog['points'][0]['id']=='p1' and not catalog['points'][0]['channelEnabled'],(status,body)
+            status, _, body=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'kind':'','pointType':'analog'}),headers=auth)
+            assert status==200 and json.loads(body)['catalog']['count']==0,(status,body)
+            status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'pointType':'invalid'}),headers=auth);assert status==400
             maintenance={**catalog_query,'pageNumber':'last','searchFields':'nameId','q':'p1'}
             status, _, body=request(port,'GET',endpoint+'catalog?'+urlencode(maintenance),headers=auth)
             page=json.loads(body)['catalog']

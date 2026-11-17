@@ -443,7 +443,7 @@ export function DataBrowser({context}) {
       setReadings(next);
       if (Object.keys(next).length && Object.values(next).every(item => item.confirmed)) {setFailure(false);setNote('本页点位实时同步；详情点位持续更新。');}
     }, reason => {
-      setFailure(true);setNote(reason.message);if ([401, 403].includes(reason.status)) accessLost(reason);
+      setFailure(!reason.recovering);setNote(reason.message);if ([401, 403].includes(reason.status)) accessLost(reason);
       else if (reason.status === 409) {setPointPage(null);setRefresh(value => value + 1);}
     });
   }, [usablePage, subscribedPoints, purpose, projectId]);

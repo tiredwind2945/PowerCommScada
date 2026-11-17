@@ -74,9 +74,29 @@ public:
     Reply readDirectory() {
         auto snapshot=m_snapshot;
         const auto configuration=snapshot.configuration;
+        QHash<QString,int> pointCounts, mappingCounts;
+        for (const auto &value:configuration.value("points").toArray()) ++pointCounts[value.toObject().value("channelId").toString()];
+        for (const auto &value:configuration.value("mappings").toArray()) ++mappingCounts[value.toObject().value("destinationId").toString()];
+        QJsonObject pointsByChannel, mappingsByDestination;
+        for (auto it=pointCounts.cbegin();it!=pointCounts.cend();++it) pointsByChannel.insert(it.key(),it.value());
+        for (auto it=mappingCounts.cbegin();it!=mappingCounts.cend();++it) mappingsByDestination.insert(it.key(),it.value());
         snapshot.configuration=QJsonObject{{"schemaVersion",1},
             {"channels",configuration.value("channels")},
-            {"destinations",configuration.value("destinations")}};
+            {"destinations",configuration.value("destinations")},
+            {"pointCounts",pointsByChannel},{"mappingCounts",mappingsByDestination}};
+        return {Coordinator::Status::Ok,snapshot,{},"OK",{},false,{}};
+    }
+    Reply readSelection(const QJsonObject &query) {
+        if (query.value("generation").toString()!=QString::number(m_snapshot.generation)
+            || query.value("sha256").toString()!=QString::fromLatin1(m_snapshot.sha256))
+            return {Coordinator::Status::Conflict,{}, {},"CONFIGURATION_CHANGED",QStringLiteral("当前配置已变化，请刷新转发配置。"),false,{}};
+        const auto configuration=m_snapshot.configuration;
+        const auto mappings=configuration.value("mappings").toArray();
+        QSet<QString> ids;for(const auto &value:mappings)ids.insert(value.toObject().value("pointId").toString());
+        QJsonArray points;for(const auto &value:configuration.value("points").toArray())if(ids.contains(value.toObject().value("id").toString()))points.append(value);
+        auto snapshot=m_snapshot;
+        snapshot.configuration=QJsonObject{{"schemaVersion",1},{"channels",configuration.value("channels")},
+            {"destinations",configuration.value("destinations")},{"mappings",mappings},{"points",points}};
         return {Coordinator::Status::Ok,snapshot,{},"OK",{},false,{}};
     }
     Reply readCatalog(const QJsonObject &query) {
@@ -86,7 +106,7 @@ public:
         const auto config=m_snapshot.configuration;
         const auto channel=query.value("channelId").toString(), destination=query.value("destinationId").toString();
         const auto exact=query.value("pointId").toString(), search=query.value("q").toString();
-        const auto kind=query.value("kind").toString(), after=query.value("after").toString();
+        const auto kind=query.value("kind").toString(), after=query.value("after").toString(), pointType=query.value("pointType").toString();
         const auto pageNumber=query.value("pageNumber").toString();
         const bool numbered=!pageNumber.isEmpty(), lastRequested=pageNumber=="last", nameOrId=query.value("searchFields").toString()=="nameId";
         const int limit=query.value("limit").toInt();
@@ -102,7 +122,7 @@ public:
         for (const auto &v:config.value("points").toArray()) {
             const auto p=v.toObject(); const auto id=p.value("id").toString(), type=p.value("type").toString();
             if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
-                || (!exact.isEmpty() && exact!=id) || (!search.isEmpty() && !(nameOrId?(p.value("name").toString()+" "+id):p.value("name").toString()).contains(search,Qt::CaseInsensitive))
+                || (!exact.isEmpty() && exact!=id) || (!pointType.isEmpty() && type!=pointType) || (!search.isEmpty() && !(nameOrId?(p.value("name").toString()+" "+id):p.value("name").toString()).contains(search,Qt::CaseInsensitive))
                 || (kind=="signal" && type!="single_point" && type!="double_point") || (kind=="measurement" && type!="analog")
                 || (kind=="other" && (type=="single_point" || type=="double_point" || type=="analog"))) continue;
             if (count && count%100==0 && cursors.size()<2001) cursors.append(last);
@@ -243,6 +263,7 @@ QFuture<Reply> LocalForwardWorker::submit(std::function<Reply(Worker &)> action)
 }
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
 QFuture<Reply> LocalForwardWorker::readDirectory() { return submit([](Worker &w){return w.readDirectory();}); }
+QFuture<Reply> LocalForwardWorker::readSelection(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readSelection(query);}); }
 QFuture<Reply> LocalForwardWorker::readCatalog(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readCatalog(query);}); }
 QFuture<Reply> LocalForwardWorker::inspect() { return submit([](Worker &w){return w.inspect();}); }
 QFuture<Reply> LocalForwardWorker::reconcile() { return submit([](Worker &w){return w.reconcile();}); }

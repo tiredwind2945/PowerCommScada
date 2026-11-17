@@ -4,7 +4,8 @@ import {newSource} from './setup-client.mjs';
 
 export function localChannelsForEngineering(configuration) {
   const counts=new Map();
-  for(const point of configuration.points) counts.set(point.channelId,(counts.get(point.channelId)||0)+1);
+  for(const point of configuration.points||[]) counts.set(point.channelId,(counts.get(point.channelId)||0)+1);
+  for(const [id,count] of Object.entries(configuration.pointCounts||{})) counts.set(id,count);
   return configuration.channels.map(channel=>{
     const count=counts.get(channel.id)||0;
     return {...newSource(),channelId:channel.id,name:channel.name,protocolId:channel.protocol,

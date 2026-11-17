@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createLocalDataClient,localDestinationChannelId} from '../features/data/local-client.mjs';
 import {createHash} from 'node:crypto';
 import {subscribeLocalPage} from '../features/data/local-live.mjs';
-import {referenceKey,channelKeyFor} from '../features/data/model.mjs';
+import {referenceKey,channelKeyFor,readingStatus} from '../features/data/model.mjs';
 const config={schemaVersion:1,channels:[{id:'c1',name:'装置',enabled:true}],points:[{id:'p1',channelId:'c1',name:'开关',type:'single_point',address:1,typeId:1}],destinations:[],mappings:[]};
 const sha256='a'.repeat(64);
 function fixture(configuration) {
@@ -56,4 +56,22 @@ test('local subscription shows missing points, updates independently and rejects
  const current={value:true,receiveTime:'2026-11-17T00:00:00.000Z',sourceTime:null,quality:{validity:'good',oldData:false,failure:false,blocked:false,substituted:false,overflow:false,test:false}};
  socket.message({schemaVersion:1,type:'changes',streamEpoch:'epoch',points:[{id:'p1',current,sequence:'1'}]});assert.equal(updates.at(-1)[key].state.point.value.value,true);
  socket.message({schemaVersion:1,type:'snapshot',generation:'4',sha256,streamEpoch:'new',points:[{id:'p1',current}]});assert.equal(errors[0].status,409);assert.equal(updates.at(-1)[key].state,null);stop();
+});
+test('resync preserves last value as unconfirmed and installs the next snapshot atomically',()=>{
+ let socket,nextTimer=0;const scheduled=new Map();
+ class FakeSocket{constructor(){this.handlers={};socket=this;}addEventListener(name,fn){this.handlers[name]=fn;}close(){this.handlers.close?.();}message(data){this.handlers.message({data:JSON.stringify(data)});}}
+ const timers={setTimeout:(fn,ms)=>{const id=++nextTimer;scheduled.set(id,{fn,ms});return id;},clearTimeout:id=>scheduled.delete(id)};
+ const point={pointId:'p1',metadataRevisionId:'local-g3',valueKind:'single_point',canReadRealtime:true,sourceStatus:'active',sources:[{nodeId:'local-node',channelId:'c1',bindingId:'p1',enabled:true}]};
+ const key=referenceKey({nodeId:'local-node',pointId:'p1'}),updates=[],errors=[];
+ const current=value=>({value,receiveTime:'2026-11-17T00:00:00.000Z',sourceTime:null,quality:{validity:'good',oldData:false,failure:false,blocked:false,substituted:false,overflow:false,test:false}});
+ const stop=subscribeLocalPage({points:[point],activeRevisionId:'local-g3',sha256},v=>updates.push(v),e=>errors.push(e),{WebSocket:FakeSocket,baseUrl:'https://local.example',timers});
+ socket.message({schemaVersion:1,type:'snapshot',generation:'3',sha256,streamEpoch:'epoch',points:[{id:'p1',current:current(false)}]});
+ socket.message({schemaVersion:1,type:'unavailable',code:'RESYNC_REQUIRED'});
+ assert.equal(readingStatus(point,updates.at(-1)[key]),'陈旧 / 待同步');assert.equal(updates.at(-1)[key].state.point.value.value,false);assert.equal(errors.at(-1).recovering,true);
+ const before=updates.length;socket.message({schemaVersion:1,type:'snapshot',generation:'3',sha256,streamEpoch:'epoch',points:[{id:'p1',current:current(true)}]});
+ assert.equal(updates.length,before+1);assert.equal(readingStatus(point,updates.at(-1)[key]),'当前有效');assert.equal(updates.at(-1)[key].state.point.value.value,true);assert.equal(scheduled.size,0);
+ socket.message({schemaVersion:1,type:'unavailable',code:'RESYNC_REQUIRED'});assert.equal(scheduled.size,1);
+ const delayed=[...scheduled.values()][0];assert.equal(delayed.ms,1000);delayed.fn();assert.equal(errors.at(-1).recovering,undefined);assert.equal(readingStatus(point,updates.at(-1)[key]),'陈旧 / 待同步');
+ socket.message({schemaVersion:1,type:'snapshot',generation:'4',sha256,streamEpoch:'epoch',points:[{id:'p1',current:current(true)}]});
+ assert.equal(updates.at(-1)[key].state,null);assert.equal(errors.find(error=>error.status===409)?.status,409);stop();
 });

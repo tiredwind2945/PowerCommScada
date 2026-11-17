@@ -11,7 +11,7 @@ namespace powercommscada::app {
 // All database, parsing and runtime socket work remains on LocalForwardWorker.
 class LocalForwardHttpApi final : public QObject {
 public:
-    enum class Action { Read, Directory, Catalog, Status, Apply, Retry, Import, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics };
+    enum class Action { Read, Directory, Selection, Catalog, Status, Apply, Retry, Import, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics };
     LocalForwardHttpApi(identity::BoundedAuthenticationWorker &, LocalForwardWorker &,
                         AuthenticationHttpPolicy, QObject *parent = nullptr);
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Action);

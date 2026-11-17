@@ -306,9 +306,9 @@ function renderForwardingEntryReason(nav) {
   const note=dom.querySelector('#forwarding-entry-reason');
   const data=state.engineering;
   const blocked=nav.disabled&&!nav.hidden&&callbacks.context?.business==='forward';
-  note.hidden=!blocked;
-  note.textContent=!blocked?'':simpleFlowLocked(data)?'发布尚未结束，请在发布状态中核查原任务。':data.pendingEdits?'请先保存当前修改，再进入转发配置。':!data.projects.find(p=>p.projectId===data.selectedProjectId)?.activeRevisionId?'请先完成采集配置并发布，再配置转发。':'当前配置尚未就绪，请等待读取完成后重试。';
-  if(blocked)nav.setAttribute('aria-describedby',note.id);else nav.removeAttribute('aria-describedby');
+  note.textContent=!blocked?'':simpleFlowLocked(data)?'发布尚未结束，请在发布状态中核查原任务。':data.pendingEdits?'':!data.projects.find(p=>p.projectId===data.selectedProjectId)?.activeRevisionId?'请先完成采集配置并发布，再配置转发。':'当前配置尚未就绪，请等待读取完成后重试。';
+  note.hidden=!note.textContent;
+  if(note.textContent)nav.setAttribute('aria-describedby',note.id);else nav.removeAttribute('aria-describedby');
 }
 const singlePageEngineering = () => ["forward", "auxiliary", "central"].includes(callbacks.context?.business);
 const singlePageSections = new Set(["overview", "setup", "acquisition", "forwarding", "publication"]);
@@ -744,7 +744,7 @@ async function loadProjects(append = false, discoverDrafts = true) {
       // These identifiers only key the existing editor's component state; no
       // project, revision, or draft is created or sent to the local service.
       await createLocalForwardClient({csrfToken:state.csrfToken,fetchImpl:fetch,
-        isCurrent:()=>epoch===state.epoch&&!disposed}).read();
+        isCurrent:()=>epoch===state.epoch&&!disposed}).directory();
       if (epoch !== state.epoch) return;
       data.projects=[{projectId:'local-project',name:'采集转发',status:'active',activeRevisionId:''}];
       data.selectedProjectId='local-project';data.channelRevisionId='local-config';data.forwardingRevisionId='local-config';

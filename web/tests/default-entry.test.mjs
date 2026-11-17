@@ -18,7 +18,7 @@ test('default entry never grants a missing workspace',async()=>{
 test('local forward entry reads its SQLite configuration and does not request projects',async()=>{
  const calls=[];const local=async(path,options)=>{calls.push({path,options});return new Response(JSON.stringify({schemaVersion:1,ok:true,generation:'0',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:[],points:[],destinations:[],mappings:[]}}),{status:200,headers:{'Content-Type':'application/json'}});};
  assert.equal((await defaultWorkspace(registry,context,'forward',local,{localForward:true})).id,'engineering');
- assert.deepEqual(calls.map(x=>x.path),['/api/forward-local/v1/configuration']);
+ assert.deepEqual(calls.map(x=>x.path),['/api/forward-local/v1/directory']);
  assert.equal(calls[0].options.credentials,'same-origin');
  await assert.rejects(defaultWorkspace(registry,context,'central',local,{localForward:true}),/业务配置无效/);
 });

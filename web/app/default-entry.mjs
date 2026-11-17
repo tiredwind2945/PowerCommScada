@@ -7,7 +7,7 @@ export async function defaultWorkspace(registry, context, business, transport, {
   if (localForward) {
     if (business !== 'forward') throw Error('本机采集转发服务的业务配置无效。');
     if (setup) {
-      const {configuration}=await createLocalForwardClient({fetchImpl:transport}).read();
+      const {configuration}=await createLocalForwardClient({fetchImpl:transport}).directory();
       if (ops && (configuration.channels.length || configuration.destinations.length)) return ops;
     }
     return setup;

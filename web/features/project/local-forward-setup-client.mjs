@@ -9,7 +9,9 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
   const staged=new Map();let snapshot=null;
   const signature=file=>JSON.stringify([file.sha256,file.format,file.sheetName||'',file.headerRow||1,file.autoRecognize!==false,file.mapping||{},file.defaults||{},file.ioaStart??1,file.dataEndRow??null]);
   async function read() {
-    const result=await local.read();snapshot=result;staged.clear();
+    const result=await local.directory();
+    const counts=result.configuration.pointCounts;if(!counts||typeof counts!=='object'||Array.isArray(counts)||Object.values(counts).some(count=>!Number.isSafeInteger(count)||count<0))throw Error('采集通道点数无法核验，请刷新。');
+    snapshot=result;staged.clear();
     const setup=emptySetup('local-project','forward');setup.sources=localChannelsForEngineering(result.configuration);
     return {schemaVersion:'1',projectId:'local-project',projectName:'采集转发',revisionId:'local-config',
       revisionRowVersion:result.generation,setupRowVersion:result.generation,setup,nodeIds:[],generationInputCurrent:false};
@@ -51,7 +53,10 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
   async function saveAndApply(setup) {
     if(!snapshot)throw Error('请先读取当前配置。');
     if(!setup||!Array.isArray(setup.sources))throw Error('采集通道配置无效。');
-    const original=snapshot.configuration,previous=new Map(original.channels.map(channel=>[channel.id,channel]));
+    const full=await local.read();
+    if(full.generation!==snapshot.generation||full.sha256!==snapshot.sha256)
+      throw new LocalForwardError('配置已变化，请刷新后重新编辑。',{status:409,code:'GENERATION_CONFLICT'});
+    const original=full.configuration,previous=new Map(original.channels.map(channel=>[channel.id,channel]));
     const ids=new Set(),channels=[],points=[];
     const byChannel=new Map();for(const point of original.points){const list=byChannel.get(point.channelId)||[];list.push(point);byChannel.set(point.channelId,list);}
     const oldPoints=new Map(original.points.map(point=>[point.id,point]));

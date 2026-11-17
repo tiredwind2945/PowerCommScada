@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {clearPendingWrite,readPendingWrite,rememberPendingWrite,unknownWriteStatus,withPendingWriteLock} from '../../features/project/pending-write.mjs';
-import {Dialog} from '../../shared/ui/engineering-ui.jsx';
+import {Dialog,Icon} from '../../shared/ui/engineering-ui.jsx';
 import {createLocalForwardClient} from '../../features/project/local-forward-client.mjs';
 import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import './forward-backup.css';
@@ -15,9 +15,10 @@ export function ForwardBackupPanel(props) {
   return props.localForward?<LocalForwardBackupPanel {...props}/>:<LegacyForwardBackupPanel {...props}/>;
 }
 
-function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,initialOpen=false,onInitialOpenConsumed}) {
+function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpenChange,onImported,expectedGeneration,initialOpen=false,onInitialOpenConsumed}) {
   const [open,setOpen]=useState(initialOpen),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [archive,setArchive]=useState(null),[preview,setPreview]=useState(null),[generation,setGeneration]=useState(null),[fileName,setFileName]=useState(''),[unknown,setUnknown]=useState(false);
+  const [view,setView]=useState(initialOpen?'backup':'advanced'),[clearSnapshot,setClearSnapshot]=useState(null),[confirmation,setConfirmation]=useState('');
   const alive=useRef(true),busyRef=useRef(false);
   const client=useRef(null);if(!client.current)client.current=createLocalForwardClient({csrfToken,isCurrent:()=>alive.current});
   useEffect(()=>()=>{alive.current=false;},[]);
@@ -41,10 +42,39 @@ function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpe
       setMessage(receipt.code==='RECOVERED'?'当前配置与备份一致，请核对运行状态。':'配置已恢复，请核对运行状态。');
     }finally{releaseOperation();}
   });}
-  async function reconcile(){await task(async()=>{await client.current.read();await client.current.status();setUnknown(false);setArchive(null);setPreview(null);setFileName('');await onImported?.({});setMessage('已重新读取当前配置和运行状态，请核对后再操作。');});}
+  async function reconcile(){await task(async()=>{await client.current.read();await client.current.status();setUnknown(false);setArchive(null);setPreview(null);setFileName('');setClearSnapshot(null);setConfirmation('');await onImported?.({});if(view==='clear')setView('advanced');setMessage('已重新读取当前配置和运行状态，请核对后再操作。');});}
+  async function prepareClear(){await task(async()=>{
+    const current=await client.current.read();
+    if(current.generation!==expectedGeneration)throw Error('配置已变化，请关闭窗口并刷新后重新操作。');
+    setClearSnapshot(current);setConfirmation('');setView('clear');
+  });}
+  async function clearConfiguration(){await task(async()=>{
+    if(!clearSnapshot||confirmation!=='清空')return;
+    const releaseOperation=beginLocalForwardOperation('正在清空配置');
+    try {
+      const receipt=await client.current.apply({schemaVersion:1,channels:[],points:[],destinations:[],mappings:[]},clearSnapshot.generation);
+      setClearSnapshot(null);setConfirmation('');await onImported?.({...receipt,cleared:true});
+      setMessage(['running','degraded'].includes(receipt.runtimeState)?'所有配置已清空并生效。':'配置已清空，请核对运行状态。');setView('advanced');
+    } catch(error) {
+      if(error.saved){setClearSnapshot(null);setConfirmation('');await onImported?.({cleared:true});if(!error.unknown)setView('advanced');}
+      throw error;
+    } finally {releaseOperation();}
+  });}
   const locked=busy||disabled||dirty||unknown;
-  return <><button type="button" className="eg-button" disabled={open||(disabled&&!unknown)} onClick={()=>setOpen(true)}>备份和导入</button>
-    {open&&<Dialog title="备份和导入" onClose={()=>{if(!busy)setOpen(false);}} busy={busy} footer={<><span className="ps-backup-footer-note">恢复会整体替换当前配置。</span><button type="button" className="eg-button" disabled={busy} onClick={()=>setOpen(false)}>关闭</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:preview&&<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</>}>
+  const close=()=>{if(!busy&&!unknown){setOpen(false);setView('advanced');setMessage('');setClearSnapshot(null);setConfirmation('');}};
+  return <><button type="button" className="eg-button ps-advanced-button" aria-label="高级配置" title="高级配置" disabled={open||(disabled&&!unknown)} onClick={()=>setOpen(true)}><Icon name="gear"/></button>
+    {open&&view==='advanced'&&<Dialog title="高级配置" onClose={close} busy={busy||unknown} footer={<button type="button" className="eg-button" disabled={busy||unknown} onClick={close}>关闭</button>}>
+      <div className="ps-backup-dialog"><section className="ps-advanced-action"><div><h3>备份和导入</h3><p>导出配置备份或从备份恢复。</p></div><button type="button" className="eg-button" disabled={locked} onClick={()=>{setMessage('');setView('backup');}}>备份和导入</button></section>
+      <section className="ps-advanced-action"><div><h3>清空所有配置</h3><p>清除采集通道、点位、转发目标和映射，并停止现有采集与转发。</p></div><button type="button" className="eg-button ps-danger-button" disabled={locked} onClick={()=>void prepareClear()}>清空所有配置</button></section>
+      {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}{message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
+    </Dialog>}
+    {open&&view==='clear'&&<Dialog title="清空所有配置" onClose={close} busy={busy||unknown} footer={<><button type="button" className="eg-button" disabled={busy||unknown} onClick={()=>{setView('advanced');setClearSnapshot(null);setConfirmation('');setMessage('');}}>取消</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:<button type="button" className="eg-button ps-danger-button" disabled={locked||confirmation!=='清空'} onClick={()=>void clearConfiguration()}>确认清空并生效</button>}</>}>
+      <div className="ps-backup-dialog"><p>此操作将清空当前全部采集通道、点位、转发目标和映射，并停止现有采集与转发。建议先导出备份。</p>
+      {clearSnapshot&&<div className="ps-backup-counts"><span>通道 <strong>{clearSnapshot.configuration.channels.length}</strong></span><span>点位 <strong>{clearSnapshot.configuration.points.length}</strong></span><span>转发目标 <strong>{clearSnapshot.configuration.destinations.length}</strong></span><span>映射 <strong>{clearSnapshot.configuration.mappings.length}</strong></span></div>}
+      {!unknown&&<label className="ps-clear-confirmation">输入“清空”以确认<input value={confirmation} disabled={busy} onChange={event=>setConfirmation(event.target.value)} autoComplete="off"/></label>}
+      {message&&<p className={failure?'ps-backup-notice is-error':'ps-backup-notice'} role={failure?'alert':'status'}>{message}</p>}</div>
+    </Dialog>}
+    {open&&view==='backup'&&<Dialog title="备份和导入" onClose={close} busy={busy||unknown} footer={<><span className="ps-backup-footer-note">恢复会整体替换当前配置。</span><button type="button" className="eg-button" disabled={busy||unknown} onClick={()=>{setView('advanced');setMessage('');}}>返回</button>{unknown?<button type="button" className="eg-button primary" disabled={busy} onClick={()=>void reconcile()}>读取当前配置</button>:preview&&<button type="button" className="eg-button primary" disabled={locked} onClick={()=>void restore()}>恢复并生效</button>}</>}>
       <div className="ps-backup-dialog"><p className="ps-backup-intro">导出未加密的 ZIP 配置备份，或恢复本机配置。</p>
         {dirty&&<p className="ps-backup-notice" role="status">页面有未保存的修改，请先保存并生效。</p>}
         <section className="ps-backup-section"><div><h3>导出配置</h3><p>导出当前已保存的配置。</p></div><div className="ps-backup-export-row"><button type="button" className="eg-button" disabled={locked} onClick={()=>void download()}>导出 ZIP</button></div></section>

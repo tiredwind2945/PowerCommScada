@@ -49,31 +49,43 @@ function serializeMapping(value,protocol) {
   return row;
 }
 export function createLocalForwardingClient(context,fetchImpl) {
-  const local=createLocalForwardClient({csrfToken:context.csrfToken,fetchImpl});let snapshot,projected;
+  const local=createLocalForwardClient({csrfToken:context.csrfToken,fetchImpl});let snapshot,projected,snapshotKind;const cachedPoints=new Map();
   const requireSnapshot=()=>{if(!snapshot)throw Error('请先读取当前配置。');};
-  const sourcePoints=()=>{
-    const channels=new Map(snapshot.configuration.channels.map(c=>[c.id,c]));
-    return snapshot.configuration.points.map(p=>{const c=channels.get(p.channelId);return {id:p.id,name:p.name,type:p.type,unit:p.unit||'',sourceStatus:(p.enabled??true)&&(c?.enabled??true)?'active':'disabled',inputs:[{bindingId:p.id,channelId:p.channelId,nodeId,enabled:(p.enabled??true)&&(c?.enabled??true),ioa:p.address,typeId:p.typeId}]};}).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-  };
-  async function draft(signal){
-    abortIfNeeded(signal);snapshot=await local.read();abortIfNeeded(signal);
-    const cfg=emptyConfiguration(context.projectId);const ds=new Map(snapshot.configuration.destinations.map(d=>[d.id,d]));const ps=new Map(snapshot.configuration.points.map(p=>[p.id,p]));
+  async function draft(signal,full=false){
+    abortIfNeeded(signal);
+    if(full){requireSnapshot();snapshot=await local.selection(snapshot.generation,snapshot.sha256,signal);snapshotKind='selection';}
+    else {snapshot=await local.directory(signal);snapshotKind='directory';}
+    abortIfNeeded(signal);cachedPoints.clear();
+    if(full){const channels=new Map(snapshot.configuration.channels.map(channel=>[channel.id,channel]));for(const p of snapshot.configuration.points){const channel=channels.get(p.channelId);const point=pointFromCatalog({...p,channelEnabled:channel?.enabled??true});cachedPoints.set(point.id,point);}}
+    if(!full){const counts=snapshot.configuration.mappingCounts;if(!counts||typeof counts!=='object'||Array.isArray(counts)||Object.values(counts).some(count=>!Number.isSafeInteger(count)||count<0))throw Error('转发点数无法核验，请刷新。');}
+    const cfg=emptyConfiguration(context.projectId);const ds=new Map(snapshot.configuration.destinations.map(d=>[d.id,d]));const ps=new Map((snapshot.configuration.points||[]).map(p=>[p.id,p]));
     cfg.destinations=snapshot.configuration.destinations.map(destination);
-    cfg.mappings=snapshot.configuration.mappings.map(m=>mapping(m,ds.get(m.destinationId)?.protocol,ps.get(m.pointId)));
+    cfg.mappings=(snapshot.configuration.mappings||[]).map(m=>mapping(m,ds.get(m.destinationId)?.protocol,ps.get(m.pointId)));
     const issues=validateConfiguration(cfg);if(issues.length)throw Error(`当前配置无法由原页面安全编辑：${issues[0]}`);
     projected=structuredClone(cfg);
-    return {schemaVersion:1,projectId:context.projectId,revisionId:version,revisionRowVersion:snapshot.generation,configurationRowVersion:snapshot.generation,contentSha256:snapshot.sha256,configuration:cfg};
+    return {schemaVersion:1,projectId:context.projectId,revisionId:version,revisionRowVersion:snapshot.generation,configurationRowVersion:snapshot.generation,contentSha256:snapshot.sha256,configuration:cfg,partial:!full,mappingCounts:full?null:snapshot.configuration.mappingCounts};
   }
+  const pointFromCatalog=p=>({id:p.id,name:p.name,type:p.type,unit:p.unit||'',sourceStatus:(p.enabled??true)&&(p.channelEnabled??true)?'active':'disabled',inputs:[{bindingId:p.id,channelId:p.channelId,nodeId,enabled:(p.enabled??true)&&(p.channelEnabled??true),ioa:p.address,typeId:p.typeId}]});
   async function sources({afterPointId='',nodeId:node='',q='',limit=64}={},signal){
     requireSnapshot();abortIfNeeded(signal);if(node&&node!==nodeId)throw Error('采集来源范围无效。');
-    const all=sourcePoints().filter(p=>p.id>afterPointId&&(!q||p.name.toLowerCase().includes(q.toLowerCase())));const points=all.slice(0,limit);
-    return {revisionRowVersion:snapshot.generation,nodes:[{nodeId}],points,nextAfterPointId:all.length>limit?points.at(-1).id:''};
+    const result=await local.catalog({generation:snapshot.generation,sha256:snapshot.sha256,after:afterPointId,q,limit:String(limit)},signal);
+    if(result.generation!==snapshot.generation||result.sha256!==snapshot.sha256||!Array.isArray(result.catalog?.points))throw new LocalForwardError('采集点目录已变化或响应无效。',{status:409,code:'GENERATION_CONFLICT'});
+    const points=result.catalog.points.map(pointFromCatalog);for(const point of points)cachedPoints.set(point.id,point);
+    return {revisionRowVersion:snapshot.generation,nodes:[{nodeId}],points,nextAfterPointId:result.catalog.nextAfterPointId||''};
   }
   async function sourcePage({revisionRowVersion,pageNumber=1,pageSize=50,nodeId:node='',channelId='',pointType='',q='',selectedPointIds,searchSelectionIndexes=[]},signal){
     requireSnapshot();abortIfNeeded(signal);if(revisionRowVersion!==snapshot.generation)throw new LocalForwardError('配置已变化，请重新读取。',{status:409,code:'GENERATION_CONFLICT'});
     if(node&&node!==nodeId)throw Error('采集来源范围无效。');
-    const all=sourcePoints(),byId=new Map(all.map(p=>[p.id,p]));
-    const indexed=selectedPointIds?selectedPointIds.map((id,index)=>({...byId.get(id),selectionIndex:index})).filter(p=>p.id):all;
+    if(!selectedPointIds){
+      const result=await local.catalog({generation:snapshot.generation,sha256:snapshot.sha256,limit:String(pageSize),pageNumber:String(pageNumber),channelId,pointType,q,searchFields:'nameId'},signal);abortIfNeeded(signal);
+      const data=result.catalog,totalPages=Math.max(1,Math.ceil(data?.count/pageSize));
+      if(result.generation!==snapshot.generation||result.sha256!==snapshot.sha256||!data||!Number.isSafeInteger(data.count)||data.count<0||!Number.isSafeInteger(data.pageNumber)||data.pageNumber<1||data.pageNumber>totalPages||!Array.isArray(data.points)||data.points.length>pageSize)throw new LocalForwardError('采集点目录已变化或响应无效。',{status:409,code:'GENERATION_CONFLICT'});
+      const points=data.points.map(pointFromCatalog);for(const point of points)cachedPoints.set(point.id,point);
+      return {revisionRowVersion:snapshot.generation,points,nodes:[{nodeId}],channels:snapshot.configuration.channels.map(c=>({channelId:c.id,nodeId,name:c.name})),totalCount:data.count,pageNumber:data.pageNumber,pageSize,totalPages};
+    }
+    const byId=cachedPoints;
+    if(selectedPointIds.some(id=>!byId.has(id)))throw Error('已选点资料不完整，请刷新后重试。');
+    const indexed=selectedPointIds.map((id,index)=>({...byId.get(id),selectionIndex:index}));
     const extra=new Set(searchSelectionIndexes);const filtered=indexed.filter(p=>(!channelId||p.inputs.some(i=>i.channelId===channelId))&&(!pointType||p.type===pointType)&&(!q||p.name.toLowerCase().includes(q.toLowerCase())||extra.has(p.selectionIndex)));
     const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize)),actualPage=pageNumber==='last'?totalPages:Math.min(pageNumber,totalPages);
     return {revisionRowVersion:snapshot.generation,points:filtered.slice((actualPage-1)*pageSize,actualPage*pageSize),nodes:[{nodeId}],channels:snapshot.configuration.channels.map(c=>({channelId:c.id,nodeId,name:c.name})),totalCount:filtered.length,pageNumber:actualPage,pageSize,totalPages};
@@ -81,6 +93,22 @@ export function createLocalForwardingClient(context,fetchImpl) {
   async function save(value,expectedGeneration,_revision,_operation,signal){
     requireSnapshot();abortIfNeeded(signal);const issues=validateConfiguration(value);if(issues.length)throw Error(issues[0]);
     if(value.iec104Ranges.length)throw Error('本机配置暂不支持保存地址区间，请先移除区间。');
+    if(snapshotKind!=='complete'){
+      const old=snapshot,kind=snapshotKind;
+      const noMappings=kind==='directory'&&Object.values(old.configuration.mappingCounts).every(count=>count===0);
+      if(kind==='directory'&&!noMappings&&value.mappings.length)throw Error('请先读取转发点后再修改映射。');
+      const full=await local.read(signal);abortIfNeeded(signal);
+      if(full.generation!==old.generation||full.sha256!==old.sha256)throw new LocalForwardError('配置已变化，请刷新后重新编辑。',{status:409,code:'GENERATION_CONFLICT'});
+      if(noMappings&&full.configuration.mappings.length)throw new LocalForwardError('配置已变化，请刷新后重新编辑。',{status:409,code:'GENERATION_CONFLICT'});
+      if(kind==='directory'&&!noMappings){
+        const ids=new Set(value.destinations.map(d=>d.destinationId));
+        const ds=new Map(full.configuration.destinations.map(d=>[d.id,d])),ps=new Map(full.configuration.points.map(p=>[p.id,p]));
+        const fullMappings=full.configuration.mappings.map(m=>mapping(m,ds.get(m.destinationId)?.protocol,ps.get(m.pointId)));
+        value={...value,mappings:fullMappings.filter(m=>ids.has(m.destinationId))};projected={...projected,mappings:fullMappings};
+      }
+      const completeIssues=validateConfiguration(value);if(completeIssues.length)throw Error(completeIssues[0]);
+      snapshot=full;snapshotKind='complete';
+    }
     const existingD=new Map(snapshot.configuration.destinations.map(d=>[d.id,d])),oldD=new Map(projected.destinations.map(d=>[d.destinationId,d]));
     const existingM=new Map(snapshot.configuration.mappings.map(m=>[m.id,m])),oldM=new Map(projected.mappings.map(m=>[m.mappingId,m]));
     const destinations=value.destinations.map(d=>JSON.stringify(d)===JSON.stringify(oldD.get(d.destinationId))?existingD.get(d.destinationId):serializeDestination(d));
@@ -88,5 +116,5 @@ export function createLocalForwardingClient(context,fetchImpl) {
     const mappings=value.mappings.map(m=>JSON.stringify(m)===JSON.stringify(oldM.get(m.mappingId))?existingM.get(m.mappingId):serializeMapping(m,protocols.get(m.destinationId)));
     const result=await local.apply({...snapshot.configuration,destinations,mappings},expectedGeneration);abortIfNeeded(signal);return result;
   }
-  return {draft,sources,sourcePage,save};
+  return {draft,fullDraft:signal=>draft(signal,true),sources,sourcePage,save};
 }

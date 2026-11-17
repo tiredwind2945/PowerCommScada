@@ -37,6 +37,7 @@ public:
     void stop();
     QFuture<Reply> read();
     QFuture<Reply> readDirectory();
+    QFuture<Reply> readSelection(QJsonObject query);
     QFuture<Reply> readCatalog(QJsonObject query);
     QFuture<Reply> inspect();
     QFuture<Reply> saveAndApply(QJsonObject configuration, qint64 expectedGeneration);

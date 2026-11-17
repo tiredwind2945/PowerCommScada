@@ -103,6 +103,13 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
         throw new LocalForwardError('通道目录响应无法核验。',{code:'INVALID_RESPONSE'});
       return result;
     },
+    async selection(generationValue,sha256,signal){
+      if(!generation(generationValue)||!/^[a-f0-9]{64}$/.test(sha256))throw new LocalForwardError('配置代次无效。',{code:'INVALID_INPUT'});
+      const result=await request('selection?'+new URLSearchParams({generation:generationValue,sha256}),{signal});
+      if(result.generation!==generationValue||result.sha256!==sha256||!configuration(result.configuration))
+        throw new LocalForwardError('转发点响应无法核验。',{code:'INVALID_RESPONSE'});
+      return result;
+    },
     status:()=>request('status'),
     retry:()=>request('retry',{method:'POST',json:{schemaVersion:1}}),
     parsePoints:fields=>request('point-table/parse',{method:'POST',json:{...fields,schemaVersion:1}}),

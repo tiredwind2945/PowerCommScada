@@ -522,7 +522,16 @@ private slots:
             const auto saved=store.replace(input,0);QVERIFY2(saved.ok(),qPrintable(saved.error));digest=saved.snapshot.sha256;
         }
         QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
+        const auto directory=worker.readDirectory().result();QCOMPARE(directory.status,Status::Ok);
+        QCOMPARE(directory.snapshot.generation,1);QCOMPARE(directory.snapshot.sha256,digest);
+        QCOMPARE(directory.snapshot.configuration["pointCounts"].toObject()["c1"].toInt(),250);
+        QCOMPARE(directory.snapshot.configuration["mappingCounts"].toObject()["d1"].toInt(),2);
+        QVERIFY(!directory.snapshot.configuration.contains("points"));QVERIFY(!directory.snapshot.configuration.contains("mappings"));
         QJsonObject query{{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}};
+        const auto selected=worker.readSelection(query).result();QCOMPARE(selected.status,Status::Ok);
+        QCOMPARE(selected.snapshot.configuration["mappings"].toArray().size(),2);
+        QCOMPARE(selected.snapshot.configuration["points"].toArray().size(),2);
+        QCOMPARE(worker.readSelection({{"generation","0"},{"sha256",QString::fromLatin1(digest)}}).result().status,Status::Conflict);
         auto first=worker.readCatalog(query).result();QCOMPARE(first.status,Status::Ok);
         QCOMPARE(first.catalog["count"].toInt(),250);QCOMPARE(first.catalog["points"].toArray().size(),100);
         QCOMPARE(first.catalog["cursors"].toArray(),QJsonArray({"","p099","p199"}));
@@ -542,7 +551,8 @@ private slots:
         query["after"]="";query["kind"]="signal";query["q"]="switch";auto filtered=worker.readCatalog(query).result();
         QCOMPARE(filtered.catalog["count"].toInt(),125);QCOMPARE(filtered.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
         query["destinationId"]="d1";auto mapped=worker.readCatalog(query).result();QCOMPARE(mapped.catalog["count"].toInt(),1);QCOMPARE(mapped.catalog["points"].toArray()[0].toObject()["id"].toString(),QString("p001"));
-        query.remove("destinationId");query["q"]="p023";query["searchFields"]="nameId";auto searched=worker.readCatalog(query).result();QCOMPARE(searched.catalog["count"].toInt(),1);
+        query.remove("destinationId");query.remove("q");query.remove("kind");query["pointType"]="analog";auto exactType=worker.readCatalog(query).result();QCOMPARE(exactType.catalog["count"].toInt(),125);
+        query.remove("pointType");query["kind"]="signal";query["q"]="p023";query["searchFields"]="nameId";auto searched=worker.readCatalog(query).result();QCOMPARE(searched.catalog["count"].toInt(),1);
         query["generation"]="0";QCOMPARE(worker.readCatalog(query).result().status,Status::Conflict);
         worker.stop();
     }
@@ -554,17 +564,23 @@ private slots:
             QString error;PowerCommForwarder::LocalForwardConfigStore store(data.path());QVERIFY2(store.open(&error),qPrintable(error));
             auto input=config();QJsonArray points;
             for(int i=0;i<168744;++i) points.append(QJsonObject{{"id",QString("p%1").arg(i,6,10,QChar('0'))},{"channelId","c1"},{"name","point"},{"type","single_point"}});
-            input["points"]=points;input["mappings"]=QJsonArray{};const auto saved=store.replace(input,0);
+            input["points"]=points;input["mappings"]=QJsonArray{QJsonObject{{"id","m1"},{"pointId","p000000"},{"destinationId","d1"}},QJsonObject{{"id","m2"},{"pointId","p000001"},{"destinationId","d1"}}};const auto saved=store.replace(input,0);
             QVERIFY2(saved.ok(),qPrintable(saved.error));digest=saved.snapshot.sha256;
         }
         QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
-        QElapsedTimer timer;timer.start();const auto page=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}}).result();const auto pageMs=timer.elapsed();
+        QElapsedTimer timer;timer.start();const auto directory=worker.readDirectory().result();const auto directoryMs=timer.elapsed();
+        QCOMPARE(directory.status,Status::Ok);QCOMPARE(directory.snapshot.configuration["pointCounts"].toObject()["c1"].toInt(),168744);
+        QVERIFY(!directory.snapshot.configuration.contains("points"));
+        timer.restart();const auto selection=worker.readSelection({{"generation","1"},{"sha256",QString::fromLatin1(digest)}}).result();const auto selectionMs=timer.elapsed();
+        QCOMPARE(selection.status,Status::Ok);QCOMPARE(selection.snapshot.configuration["points"].toArray().size(),2);
+        QCOMPARE(selection.snapshot.configuration["mappings"].toArray().size(),2);
+        timer.restart();const auto page=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",100}}).result();const auto pageMs=timer.elapsed();
         timer.restart();const auto maintenance=worker.readCatalog({{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",50},{"pageNumber","1"},{"channelId","c1"},{"searchFields","nameId"}}).result();const auto maintenanceMs=timer.elapsed();
         timer.restart();const auto full=worker.read().result();const auto fullMs=timer.elapsed();
         QCOMPARE(page.status,Status::Ok);QCOMPARE(full.status,Status::Ok);QCOMPARE(page.catalog["count"].toInt(),168744);
         QCOMPARE(page.catalog["points"].toArray().size(),100);QCOMPARE(page.catalog["cursors"].toArray().size(),1688);
         QCOMPARE(maintenance.status,Status::Ok);QCOMPARE(maintenance.catalog["points"].toArray().size(),50);QCOMPARE(maintenance.catalog["count"].toInt(),168744);
-        qInfo("168744 points: catalog=%lld ms, maintenance=%lld ms, full read=%lld ms",static_cast<long long>(pageMs),static_cast<long long>(maintenanceMs),static_cast<long long>(fullMs));
+        qInfo("168744 points: directory=%lld ms, 2-mapping selection=%lld ms, catalog=%lld ms, maintenance=%lld ms, full read=%lld ms",static_cast<long long>(directoryMs),static_cast<long long>(selectionMs),static_cast<long long>(pageMs),static_cast<long long>(maintenanceMs),static_cast<long long>(fullMs));
         worker.stop();
     }
     void workerRejectsSharedDirectoryWithoutChangingItsPermissions() {

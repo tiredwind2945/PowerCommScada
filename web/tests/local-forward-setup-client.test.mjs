@@ -10,6 +10,7 @@ const response=(value,status=200)=>new Response(JSON.stringify(value),{status,he
 function fixture(parsed=[point]) {
  const calls=[];
  const fetchImpl=async(url,options)=>{calls.push({url,options});
+  if(url.endsWith('/directory'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration:{schemaVersion:1,channels:cfg.channels,destinations:cfg.destinations,pointCounts:{c1:1},mappingCounts:{d1:1}}});
   if(url.endsWith('/configuration'))return response({schemaVersion:1,ok:true,generation:'7',sha256:'a'.repeat(64),configuration:cfg});
   if(url.endsWith('/point-table/parse'))return response({schemaVersion:1,ok:true,configuration:{schemaVersion:1,channels:[channel],points:parsed,destinations:[],mappings:[]}});
   if(url.endsWith('/apply'))return response({schemaVersion:1,ok:true,code:'OK',configurationSaved:true});
@@ -19,7 +20,7 @@ function fixture(parsed=[point]) {
 }
 const file=()=>({fileId:'f1',name:'a.csv',format:'csv',sha256:'b'.repeat(64),contentBase64:'eA==',headerRow:1,sheetName:'',mapping:{},defaults:{},autoRecognize:true,ioaStart:1});
 test('reads normalized configuration into the existing channel representation',async()=>{
- const {client}=fixture();const result=await client.read();assert.equal(result.setup.sources[0].channelId,'c1');assert.equal(result.setup.sources[0].files[0].localNormalized,true);
+ const {client,calls}=fixture();const result=await client.read();assert.equal(calls.some(x=>x.url.endsWith('/configuration')),false);assert.equal(result.setup.sources[0].channelId,'c1');assert.equal(result.setup.sources[0].files[0].localNormalized,true);
 });
 test('uses original automatic parser contract and retains unrelated forwarding mappings',async()=>{
  const {client,calls}=fixture([point,{...point,id:'p2',name:'Q',address:2}]);const result=await client.read();const f=file();result.setup.sources[0].files=[f];
@@ -49,4 +50,13 @@ test('rejects import settings that the local parser cannot represent',async()=>{
  const explicit={...file(),autoRecognize:false,mapping:{equipmentCode:2}};await assert.rejects(client.checkPointFile({channelId:'c1',file:explicit}),/不支持所选字段映射/);
  explicit.mapping={name:-1};await assert.rejects(client.checkPointFile({channelId:'c1',file:explicit}),/不支持忽略/);
  assert.equal(calls.filter(x=>x.url.endsWith('/point-table/parse')).length,0);
+});
+test('rejects a changed configuration before saving channel edits',async()=>{
+ let writes=0;const hash='a'.repeat(64);
+ const client=createLocalForwardSetupClient({csrfToken:'csrf',fetchImpl:async url=>{
+  if(url.endsWith('/directory'))return response({schemaVersion:1,ok:true,generation:'7',sha256:hash,configuration:{schemaVersion:1,channels:cfg.channels,destinations:cfg.destinations,pointCounts:{c1:1},mappingCounts:{d1:1}}});
+  if(url.endsWith('/configuration'))return response({schemaVersion:1,ok:true,generation:'8',sha256:hash,configuration:cfg});
+  writes++;throw Error('unexpected write');
+ }});
+ const result=await client.read();await assert.rejects(client.saveAndApply(result.setup),error=>error.status===409);assert.equal(writes,0);
 });

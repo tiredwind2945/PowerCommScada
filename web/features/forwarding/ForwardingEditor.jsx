@@ -237,7 +237,9 @@ export function ForwardingEditor({context}) {
       const releaseOperation=beginLocalForwardOperation();
       const n=begin();setMessage('正在保存并生效…');
       try{const receipt=await client.save(structuredClone(configuration),page.configurationRowVersion,page.revisionRowVersion,'',controller.current.signal);if(n!==serial.current)return false;
-        const body=await client.draft(controller.current.signal);if(n!==serial.current)return false;install(body);setMessage(receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，请核对运行状态。');callbacks.current.onChanged?.(context.revisionId);return true;
+        let body=await client.draft(controller.current.signal);if(n!==serial.current)return false;
+        if(selectionView&&Object.values(body.mappingCounts||{}).some(count=>count>0))body=await client.fullDraft(controller.current.signal);
+        if(n!==serial.current)return false;install(body);setMessage(receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，请核对运行状态。');callbacks.current.onChanged?.(context.revisionId);return true;
       }catch(error){if(n===serial.current){if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}else failure(error);}return false;
       }finally{releaseOperation();if(n===serial.current)setBusy(false);}
     }
@@ -292,7 +294,21 @@ export function ForwardingEditor({context}) {
   const runtimeTarget=context.runtimeReference?.destinationId?runtimeFocus(context.runtimeReference,{projectId:context.projectId,activeRevisionId:context.activeRevisionId,destinations:configuration?.destinations||[]}):null;
   const leaveDialog = leaveAction && <Dialog title="有未保存的修改" busy={busy} onClose={() => setLeaveAction(null)} footer={<><button type="button" className="eg-button" disabled={busy || !!unknown || rcdPending || accessBlocked} onClick={discardAndLeave}>不保存，离开</button><button type="button" className="eg-button eg-button-primary" disabled={!editable || !!errors.length || rcdPending || accessBlocked || editorPending} onClick={() => void saveAndLeave()}>保存并离开</button></>}><p>{editorPending?'请先确定或取消当前编辑，再保存。也可以放弃本地修改并离开。':'离开前是否保存当前转发配置？'}</p>{errors.length > 0 && <p>请先修正页面上的配置错误，再保存。</p>}</Dialog>;
 
-  function selectPoints(id=selectedId) {setSelectedId(id);setSelectionView(true);}
+  async function selectPoints(id=selectedId) {
+    if(context.localForward&&page?.partial&&Object.values(page.mappingCounts||{}).some(count=>count>0)){
+      const n=begin();setMessage('正在读取转发点…');
+      try {
+        const full=await client.fullDraft(controller.current.signal);if(n!==serial.current)return;
+        if(full.revisionRowVersion!==page.revisionRowVersion||full.contentSha256!==page.contentSha256){setConflict(true);setMessage('配置已变化，请刷新后重新编辑。');return;}
+        const ids=new Set(configuration.destinations.map(item=>item.destinationId));
+        const updated={...configuration,mappings:full.configuration.mappings.filter(item=>ids.has(item.destinationId))};
+        const original=JSON.parse(baseline);setBaseline(JSON.stringify({...original,mappings:full.configuration.mappings}));
+        setPage(full);setConfiguration(updated);setSelectedId(id);setSelectionView(true);setMessage('');
+      } catch(error){if(n===serial.current)failure(error);} finally{if(n===serial.current)setBusy(false);}
+      return;
+    }
+    setSelectedId(id);setSelectionView(true);
+  }
   function batchMappings(ids,action){
     if(!editable||rcdPending)return;const chosen=new Set(ids);
     if(action==='enable'&&mappings.some(mapping=>chosen.has(mapping.mappingId)&&!mappingCanRun(mapping,selected))){setMessage('所选点包含当前协议不能完整发送的类型，未批量启用。请核对输出类型。');return;}
@@ -314,7 +330,7 @@ export function ForwardingEditor({context}) {
     nodes={nodes} sourceReady={sourceReady} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
     dirty={dirty} errors={[...errors,...conflictDetails]} message={message} runtimeTarget={runtimeTarget} selectionView={selectionView}
     onEditorPending={setEditorPending} editorReset={editorReset}
-    onView={setSelectionView} onSelect={setSelectedId} onAdvanced={()=>{setSelectionView(false);setDetailed(true);}}
+    onView={value=>value?void selectPoints():setSelectionView(false)} onSelect={setSelectedId} onAdvanced={()=>{setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
     onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={selectPoints}

@@ -46,7 +46,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
         object.insert("generation",QString::number(reply.snapshot.generation));
         object.insert("sha256",QString::fromLatin1(reply.snapshot.sha256));
     }
-    if ((action==Action::Read || action==Action::Directory || action==Action::Preview || action==Action::Import) && successful)
+    if ((action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Preview || action==Action::Import) && successful)
         object.insert("configuration",reply.snapshot.configuration);
     if (action==Action::Catalog && successful) object.insert("catalog",reply.catalog);
     if ((action==Action::Points || action==Action::Changes || action==Action::Events) && successful) {
@@ -87,9 +87,9 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         S::wipe(actual); S::wipe(expected);
         if (!valid) { S::wipe(session.value); return S::ready(bad(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败"))); }
     }
-    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
+    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
         && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
-    if (action!=Action::Catalog && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
+    if (action!=Action::Catalog && action!=Action::Selection && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
         S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
@@ -141,8 +141,18 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             || (action==Action::Restore && !generation(request.headers.value("x-expected-generation"),&expectedGeneration))) {
             S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("备份内容或代次无效")));
         }
+    } else if (action==Action::Selection) {
+        QSet<QString> seen;bool valid=true;
+        for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
+            if((item.first!="generation"&&item.first!="sha256")||seen.contains(item.first)){valid=false;break;}
+            seen.insert(item.first);input.insert(item.first,item.second);
+        }
+        qint64 gen=0;const auto hash=input.value("sha256").toString();
+        valid=valid&&seen.size()==2&&generation(input.value("generation"),&gen)&&hash.size()==64
+            &&std::all_of(hash.begin(),hash.end(),[](QChar c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+        if(!valid){S::wipe(session.value);return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("转发点参数无效")));}
     } else if (action==Action::Catalog) {
-        const QSet<QString> allowed{"generation","sha256","channelId","destinationId","pointId","q","kind","after","limit","pageNumber","searchFields"};
+        const QSet<QString> allowed{"generation","sha256","channelId","destinationId","pointId","q","kind","pointType","after","limit","pageNumber","searchFields"};
         QSet<QString> seen; bool valid=true;
         for (const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
             if (!allowed.contains(item.first) || seen.contains(item.first) || item.second.size()>1024) {valid=false;break;}
@@ -150,11 +160,12 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         }
         qint64 gen=0; bool limitOk=false;const auto limit=input.value("limit").toString().toInt(&limitOk);
         const auto hash=input.value("sha256").toString();const auto kind=input.value("kind").toString();
-        const auto page=input.value("pageNumber").toString(),searchFields=input.value("searchFields").toString();
+        const auto page=input.value("pageNumber").toString(),searchFields=input.value("searchFields").toString(),pointType=input.value("pointType").toString();
         bool pageOk=false;const auto pageValue=page.toInt(&pageOk);
         valid=valid && generation(input.value("generation"),&gen) && hash.size()==64 && hash.toLatin1().size()==64
             && std::all_of(hash.begin(),hash.end(),[](QChar c){return (c>='0' && c<='9') || (c>='a' && c<='f');})
             && limitOk && limit>=1 && limit<=400 && (kind.isEmpty() || kind=="signal" || kind=="measurement" || kind=="other")
+            && (pointType.isEmpty() || pointType=="single_point" || pointType=="double_point" || pointType=="analog")
             && (searchFields.isEmpty() || searchFields=="nameId")
             && (page.isEmpty() || (input.value("after").toString().isEmpty() && (page=="last" || (pageOk && pageValue>0 && pageValue<=1000000 && page==QString::number(pageValue)))));
         if (!valid) {S::wipe(session.value);return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点表参数无效")));}
@@ -193,6 +204,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         switch (action) {
         case Action::Read: pending=m_worker.read(); break;
         case Action::Directory: pending=m_worker.readDirectory(); break;
+        case Action::Selection: pending=m_worker.readSelection(input); break;
         case Action::Catalog: pending=m_worker.readCatalog(input); break;
         case Action::Status: pending=m_worker.inspect(); break;
         case Action::Apply: pending=m_worker.saveAndApply(input["configuration"].toObject(),expectedGeneration); break;

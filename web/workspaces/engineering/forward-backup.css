@@ -27,4 +27,13 @@ dialog.eg-dialog:has(.ps-backup-dialog)>.eg-dialog-body{flex:1 1 auto;min-height
 .ps-backup-nodes{display:grid;gap:10px;min-width:0;padding-top:14px;border-top:1px solid var(--pc-border,#dce4ed)}.ps-backup-nodes label span{overflow-wrap:anywhere}.ps-backup-nodes select{font-weight:400}
 .ps-backup-notice{padding:10px 12px;border:1px solid #cddff1;border-radius:6px;background:#f4f8fd;overflow-wrap:anywhere}.ps-backup-notice.is-error{border-color:#ebc4c4;background:#fff4f4;color:#ad3434}.ps-backup-warning{color:#98642d!important}
 .ps-backup-footer-note{margin-right:auto;color:var(--pc-muted,#60748a);font-size:12px}
+.project-setup .ps-channel-toolbar-actions .ps-advanced-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;width:34px;min-width:34px;max-width:34px;height:34px;min-height:34px;padding:0;border:1px solid #cbd8ea;border-radius:50%;background:#fff;transition:background-color .15s,border-color .15s,box-shadow .15s}
+.project-setup .ps-channel-toolbar-actions .ps-advanced-button:hover:not(:disabled){border-color:#8eb2e6;background:#edf4ff}
+.project-setup .ps-channel-toolbar-actions .ps-advanced-button:focus-visible{outline:2px solid #1768e8;outline-offset:2px}
+.project-setup .ps-channel-toolbar-actions .ps-advanced-button .eg-icon{flex:none;width:18px;height:18px}
+.ps-advanced-action{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:4px 0 16px;border-bottom:1px solid var(--pc-border,#dce4ed)}
+.ps-advanced-action h3{margin:0 0 4px;font-size:14px}.ps-advanced-action p{color:var(--pc-muted,#60748a)}.ps-advanced-action button{flex:none}
+.ps-danger-button{color:#a33030!important;border-color:#d69b9b!important}
+.ps-clear-confirmation{display:grid;gap:6px;font-weight:600}.ps-clear-confirmation input{min-height:40px;padding:0 10px;border:1px solid var(--pc-control-border,#cbd7e5);border-radius:6px;font:inherit}
 @media(max-width:600px){.ps-backup-export-row{align-items:stretch;flex-direction:column}.ps-backup-export-row label{max-width:none}.ps-backup-export-row .eg-button{align-self:flex-start}.ps-backup-details{grid-template-columns:minmax(0,1fr)}.ps-backup-footer-note{flex-basis:100%}}
+@media(max-width:600px){.ps-advanced-action{align-items:flex-start;flex-direction:column}}
