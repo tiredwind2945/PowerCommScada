@@ -42,6 +42,7 @@ struct ForwardingIec104ServerSettings {
     bool interrogationEnabled = true;
     bool clockSynchronizationEnabled = false;
     QString stationTimeZone = QStringLiteral("UTC");
+    QStringList allowedClientAddresses; // Empty represents a legacy unrestricted target.
 };
 
 struct ForwardingModbusTcpServerSettings {

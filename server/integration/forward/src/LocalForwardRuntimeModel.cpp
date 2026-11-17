@@ -65,7 +65,7 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
         if ((protocol != "iec104Server" && protocol != "modbusTcpServer" && protocol != "udpSender")
             || !hasText(row,"name") || !hasText(row,"address") || !hasNumber(row,"port")) return fail("LOCAL_DESTINATION_INVALID");
         QSet<QString> allowed{"id","name","enabled","protocol","address","port","sendMode","deadband","intervalMs","qualityLossPolicy"};
-        if (protocol == "iec104Server") allowed.unite({"commonAddress","maximumConnections","independentSessions","interrogationEnabled","timeZone"});
+        if (protocol == "iec104Server") allowed.unite({"commonAddress","maximumConnections","independentSessions","interrogationEnabled","timeZone","allowedClientAddresses"});
         else if (protocol == "modbusTcpServer") allowed.unite({"defaultUnitId","maximumConnections"});
         else allowed.unite({"localAddress","localPort","payloadProfileId","maximumDatagramBytes","batchWindowMs","maximumPointsPerBatch","ackMode","ackTimeoutMs","maximumRetries","maximumPendingBatches","stationId","timestampZone","missingSourceTime"});
         for (auto it = row.begin(); it != row.end(); ++it) if (!allowed.contains(it.key())) return fail("LOCAL_DESTINATION_FIELD_UNSUPPORTED");
@@ -73,10 +73,11 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
         const QJsonObject policy{{"mode",row.value("sendMode").toString("onChange")},
             {"deadband",row.value("deadband").toDouble(0)}, {"intervalMs",row.value("intervalMs").toInt(1000)}, {"durable",false}};
         QJsonObject settings;
-        if (protocol == "iec104Server") settings = {{"listenAddress",row.value("address")}, {"port",row.value("port")},
+        if (protocol == "iec104Server") { settings = {{"listenAddress",row.value("address")}, {"port",row.value("port")},
             {"commonAddress",row.value("commonAddress")}, {"maximumConnections",row.value("maximumConnections").toInt(4)},
             {"independentSessions",row.value("independentSessions").toBool(false)}, {"interrogationEnabled",row.value("interrogationEnabled").toBool(true)},
             {"clockSynchronizationEnabled",false}, {"stationTimeZone",row.value("timeZone").toString("UTC")}};
+        if (row.contains("allowedClientAddresses")) settings.insert("allowedClientAddresses",row.value("allowedClientAddresses")); }
         else if (protocol == "modbusTcpServer") settings = {{"listenAddress",row.value("address")}, {"port",row.value("port")},
             {"defaultUnitId",row.value("defaultUnitId").toInt(1)}, {"maximumConnections",row.value("maximumConnections").toInt(16)}, {"writePolicy","reject"}};
         else {

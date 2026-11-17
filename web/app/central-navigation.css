@@ -78,9 +78,12 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-session-tools {display:flex;align-items:center;flex-wrap:nowrap;margin-left:auto}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-account {display:flex;align-items:center;gap:7px;white-space:nowrap}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand {flex:none}
-/* Keep the product bar visible while the acquisition configuration page scrolls. */
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']):has(.pc-workspace-layout:not([hidden]) #engineering-panel:not([hidden]) .project-setup--central) > .pc-brand-bar {position:sticky;top:0;z-index:20}
+/* The common product bar stays visible throughout the active workspace. */
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']):has(.pc-workspace-layout:not([hidden])) > .pc-brand-bar {position:sticky;top:0;z-index:20}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']):has(.pc-workspace-layout:not([hidden]) #engineering-panel:not([hidden]) .project-setup--local-forward) .ps-acquisition-header {top:60px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-setup-root:has(.project-setup--local-forward) {height:auto;overflow:visible}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .sf-page--local-forward .sf-workspace-bar {top:60px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.pc-system-toolbar,.pc-iam-local-audit-toolbar) {position:sticky;top:60px;z-index:5;padding:8px 0;background:#f1f5fa}
 @media(max-width:1180px) {
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-brand>span:last-child {display:none}
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #central-project-header-slot {margin-left:12px}

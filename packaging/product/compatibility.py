@@ -80,8 +80,8 @@ def _development_observations(root: Path, framework: Path) -> tuple[dict, dict, 
             raise ValueError("Unsupported locked wire " + locked_name + " declaration")
         observed[locked_name] = value
     declaration = properties.get("modelSchemaVersion")
-    model_version = declaration.get("const") if isinstance(declaration, dict) else None
-    if type(model_version) is not int or model_version <= 0 or model_version != observed["modelSchemaVersion"]:
+    model_versions = declaration.get("enum", [declaration.get("const")]) if isinstance(declaration, dict) else []
+    if not isinstance(model_versions, list) or not all(type(v) is int and v > 0 for v in model_versions) or observed["modelSchemaVersion"] not in model_versions:
         raise ValueError("Framework model does not match PrepareConfig model schema")
     if type(row.get("modelSchemaVersion")) is not int or row["modelSchemaVersion"] <= 0:
         raise ValueError("Invalid locked model schema declaration")

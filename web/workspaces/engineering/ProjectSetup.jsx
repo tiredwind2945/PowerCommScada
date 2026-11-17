@@ -530,7 +530,7 @@ export function ProjectSetup({context}) {
     {centralHeaderSlot&&projectHeader&&createPortal(projectHeader,centralHeaderSlot)}
     <div className={`project-setup${sharedAcquisition?' project-setup--central':''}${context.localForward?' project-setup--local-forward':''}`}>
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
-    {sharedAcquisition&&ready&&!chooseDraft&&<div className="ps-acquisition-header" style={context.localForward&&pointPage?{position:'relative',top:'auto'}:undefined}><nav className="ps-point-tabs pc-tabs" aria-label="采集配置内容">
+    {sharedAcquisition&&ready&&!chooseDraft&&<div className="ps-acquisition-header"><nav className="ps-point-tabs pc-tabs" aria-label="采集配置内容">
       <button className="pc-tab" type="button" aria-pressed={!pointPage&&!statePage&&!auxiliaryPage} disabled={pageNavigationBlocked} onClick={()=>{setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}>采集配置</button>
       <button className="pc-tab" type="button" aria-pressed={pointPage&&!statePage} disabled={!context.revisionId||pageNavigationBlocked||dirty} onClick={()=>{if(!pointPage)setPointChannel(pointGroups[0]?.items[0]?.channelId||'');setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}>采集点维护</button>
       {!context.localForward&&<button className="pc-tab" type="button" aria-pressed={statePage} disabled={!stateAvailable||disabled||dirty||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||statePageDirty||stateApplyPending} onClick={()=>{setStatePage(true);setPointPage(false);if(auxiliaryPage)closeAuxiliary();setMessage('');setFailure(false);}}>状态含义预设</button>}

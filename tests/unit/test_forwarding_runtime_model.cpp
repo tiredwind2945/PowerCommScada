@@ -33,6 +33,8 @@ QSet<QString> ids(const QJsonArray&array){QSet<QString> out;for(const auto&v:arr
 class ForwardingRuntimeModelTest final:public QObject {
     Q_OBJECT
 private slots:
+    void projectsRestrictedOutputWithNewSchema();
+    void fiveRestrictedTargetsMayReuseIoa();
     void initTestCase(){if(!FrameworkAppRuntimeModelValidator{}.available())QSKIP("Framework/app validation is not linked");}
     void projectsThreeNativeOutputsWithoutDuplicatingAcquisition();
     void untimedOutputsPreserveTypesAndRejectSemanticMismatch();
@@ -50,6 +52,22 @@ private slots:
     void allNativeBudgetsIncludeDerivedOutputObjects();
     void projectsLargeSingleDestination();
 };
+void ForwardingRuntimeModelTest::projectsRestrictedOutputWithNewSchema()
+{
+    auto c=configuration();c.destinations[0].iec104Server->allowedClientAddresses={"192.0.2.4"};
+    const auto result=build(source(),c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));
+    const auto json=model(result);QCOMPARE(json["schemaVersion"],QJsonValue(7));
+    bool found=false;for(const auto &v:json["channels"].toArray()){const auto config=v.toObject()["config"].toObject();if(config["type"]==QJsonValue("iec104-server")){QCOMPARE(config["allowedClientAddresses"].toArray(),QJsonArray{QJsonValue("192.0.2.4")});found=true;}}QVERIFY(found);
+    FrameworkAppRuntimeModelValidator validator;QVERIFY(validator.validate(result.modelJson).valid);
+    auto invalid=json;invalid["schemaVersion"]=6;QVERIFY(!validator.validate(QJsonDocument(invalid).toJson(QJsonDocument::Compact)).valid);
+}
+void ForwardingRuntimeModelTest::fiveRestrictedTargetsMayReuseIoa()
+{
+    auto c=configuration();auto d=c.destinations.takeFirst();auto m=c.mappings.takeFirst();
+    for(int i=0;i<5;++i){auto out=d;auto mapping=m;out.destinationId=QString("destination-%1").arg(i);out.iec104Server->port=quint16(2500+i);out.iec104Server->allowedClientAddresses={QString("192.0.2.%1").arg(i+1)};mapping.mappingId=QString("mapping-%1").arg(i);mapping.destinationId=out.destinationId;mapping.iec104Address->ioa=1;c.destinations.append(out);c.mappings.append(mapping);}
+    QVERIFY(validateForwardingConfiguration(c));const auto result=build(source(),c);QVERIFY2(result.valid(),qPrintable(result.diagnosticCode));
+    const auto json=model(result);QCOMPARE(json["schemaVersion"],QJsonValue(7));int outputs=0;for(const auto&v:json["bindings"].toArray()){const auto binding=v.toObject();if(binding["mode"]==QJsonValue(1)){QCOMPARE(binding["address"].toObject()["ioa"],QJsonValue(1));++outputs;}}QCOMPARE(outputs,5);
+}
 void ForwardingRuntimeModelTest::calculatedSourcesUseSeparateExternalRoutesWithoutProtocolIdentity()
 {
     auto s=source();s.points[0].type=RuntimePointType::Analog;s.points[0].unit="kV";s.points[0].inputs[0].typeId=36;RuntimePointSource p;p.pointId="calculated";p.name="calculated";p.type=RuntimePointType::Analog;p.unit="kV";s.points.append(p);

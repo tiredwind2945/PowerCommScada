@@ -23,6 +23,7 @@ void useModbus(ForwardingConfiguration&c)
 class ForwardingConfigurationTest final:public QObject {
     Q_OBJECT
 private slots:
+    void allowedClientsRoundTripAndRejectInvalid();
     void untimedAddressesRoundTripAndPreserveNumericFamilies();
     void strictBoundedIdentityAndLosslessRoundTrip();
     void longIdentifierConfigurationAndBackupExceedFormerLimit();
@@ -38,6 +39,19 @@ private slots:
     void ev8000ProfileRoundTripAndSafety();
     void boundedRangesPreserveIdentityAndRejectCollisions();
 };
+void ForwardingConfigurationTest::allowedClientsRoundTripAndRejectInvalid()
+{
+    auto c=sample(); auto &s=*c.destinations[0].iec104Server;
+    const auto legacy=encodeForwardingConfiguration(c);QVERIFY(!legacy.contains("allowedClientAddresses"));
+    s.allowedClientAddresses={"192.0.2.1","2001:db8::1"};QString error;
+    QVERIFY2(validateForwardingConfiguration(c,&error),qPrintable(error));
+    const auto encoded=encodeForwardingConfiguration(c);ForwardingConfiguration decoded;
+    QVERIFY2(decodeForwardingConfiguration(encoded,&decoded,&error),qPrintable(error));
+    QCOMPARE(decoded.destinations[0].iec104Server->allowedClientAddresses,s.allowedClientAddresses);
+    for(const auto &bad:QStringList{"0.0.0.0","::","239.1.1.1","not-ip"}){s.allowedClientAddresses={bad};QVERIFY(!validateForwardingConfiguration(c));}
+    s.allowedClientAddresses={"127.0.0.1","::ffff:127.0.0.1"};QVERIFY(!validateForwardingConfiguration(c));
+    auto json=forwardingConfigurationToJson(sample());auto destinations=json["destinations"].toArray();auto destination=destinations[0].toObject();auto settings=destination["iec104Server"].toObject();settings["allowedClientAddresses"]=QJsonArray{};destination["iec104Server"]=settings;destinations[0]=destination;json["destinations"]=destinations;QVERIFY(!decodeForwardingConfiguration(bytes(json),&decoded));
+}
 void ForwardingConfigurationTest::longIdentifierConfigurationAndBackupExceedFormerLimit()
 {
     auto c=sample(); c.destinations[0].destinationId=QString(64,QChar('d')); auto templateMapping=c.mappings[0];templateMapping.destinationId=c.destinations[0].destinationId; c.mappings.clear(); c.mappings.reserve(200000);

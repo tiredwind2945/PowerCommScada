@@ -201,7 +201,7 @@ export function DataBrowser({context}) {
   const pagedCatalog = pagedRealtime || (context.business === 'central' && purpose === 'history');
   const rowHeight = sharedRealtime ? 44 : ROW_HEIGHT;
   const [targetFilter,setTargetFilter]=useState(null);
-  const [pageIndex,setPageIndex]=useState(null),[indexRetry,setIndexRetry]=useState(0),[indexEvidence,setIndexEvidence]=useState(null);
+  const [pageIndex,setPageIndex]=useState(null),[indexEvidence,setIndexEvidence]=useState(null);
   const [publishedForwarding,setPublishedForwarding]=useState(null);
   const [runtimeSnapshot,setRuntimeSnapshot]=useState(null),[inputConfiguration,setInputConfiguration]=useState(null);
   const [localChannelStates,setLocalChannelStates]=useState(null);
@@ -260,6 +260,21 @@ export function DataBrowser({context}) {
     window.addEventListener('resize', measure);measure();
     return () => {observer.disconnect();window.removeEventListener('resize',measure);cancelAnimationFrame(frame);viewport.style.height='';};
   }, [context.visible, purpose, runtimeOverview, centralEmpty, projectError, !!projects]);
+  useEffect(() => {
+    if (!context.visible || !sharedRealtime || runtimeOverview) return;
+    const viewport=tableViewport.current, toolbar=viewport?.closest('.pc-central-realtime')?.querySelector('.oc-realtime-overview');
+    if(!viewport||!toolbar)return;
+    let frame;
+    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{
+      const box=viewport.getBoundingClientRect(),scale=viewport.offsetHeight?box.height/viewport.offsetHeight:1;
+      const overlap=Math.max(0,(toolbar.getBoundingClientRect().bottom-box.top)/scale);
+      const headHeight=(viewport.querySelector('thead')?.getBoundingClientRect().height||0)/scale;
+      viewport.style.setProperty('--pc-table-header-offset',`${Math.min(overlap,Math.max(0,viewport.clientHeight-headHeight))}px`);
+    });};
+    const observer=new ResizeObserver(measure);observer.observe(toolbar);observer.observe(viewport);
+    window.addEventListener('scroll',measure,{passive:true});window.addEventListener('resize',measure);measure();
+    return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('scroll',measure);window.removeEventListener('resize',measure);viewport.style.removeProperty('--pc-table-header-offset');};
+  },[context.visible,sharedRealtime,runtimeOverview,centralEmpty,projectError,!!projects]);
   const callbacks = useRef(context), projectRef = useRef(projectId), pointRef = useRef(pointPage), historyReturn = useRef(null), menuRef = useRef(null), openNonce = useRef(null), pendingOpen = useRef(null);
   callbacks.current = context;projectRef.current = projectId;pointRef.current = pointPage;
   // Window/tab visibility does not end the current realtime view or its socket.
@@ -369,7 +384,7 @@ export function DataBrowser({context}) {
       if(!stopped&&reason.name!=='AbortError'){setPageIndex({key:indexKey,cursors:[''],count:0,complete:false,fingerprint,error:reason.message||'分页统计失败'});if([401,403].includes(reason.status))accessLost(reason);}
     });
     return ()=>{stopped=true;controller.abort();};
-  },[client,indexKey,cacheKey,fingerprint,pagedRealtime,visible,runtimeOverview,projectId,activeRevisionId,exactPointId,indexRetry,context.actorUserId]);
+  },[client,indexKey,cacheKey,fingerprint,pagedRealtime,visible,runtimeOverview,projectId,activeRevisionId,exactPointId,context.actorUserId]);
   const filteredDirectory=useMemo(()=>{
     const points=usablePage?.points||[];
     return targetFilter?.destinationId ? (targetFilter.revisionId===activeRevisionId?points:[]) : runtimeSelectedPoints(points,targetFilter,activeRevisionId);
@@ -378,9 +393,9 @@ export function DataBrowser({context}) {
   useEffect(()=>{
     if(sort.key!=='receivedTime'||!usablePage||!visible){setTimeSnapshot(null);if(!visible||!usablePage)setTimeSortMessage('');return;}
     const controller=new AbortController();let stopped=false;
-    setTimeSortMessage('正在读取本页接收时间用于排序…');
+    setTimeSortMessage('');
     void captureReceiveTimes({client,projectId,revisionId:activeRevisionId,points:filteredDirectory,signal:controller.signal}).then(times=>{
-      if(!stopped){setTimeSnapshot({page:usablePage,sort,times});setTimeSortMessage('按读取时的本页接收时间排序；实时值仍会更新，再次点击可重新排序。');}
+      if(!stopped)setTimeSnapshot({page:usablePage,sort,times});
     }).catch(reason=>{if(!stopped&&reason.name!=='AbortError'){setTimeSnapshot(null);setSort({key:'ordinal',direction:'ascending'});setTimeSortMessage(`接收时间排序失败：${reason.message||'读取失败'}。`);if([401,403].includes(reason.status))accessLost(reason);}});
     return ()=>{stopped=true;controller.abort();};
   },[client,projectId,activeRevisionId,usablePage,filteredDirectory,sort,visible]);
@@ -525,7 +540,6 @@ export function DataBrowser({context}) {
       {(failure||!visible)&&<p className={`pc-data-note${failure?' pc-data-error':''}`} role={failure?'alert':'status'}>{!visible?'数据已暂停，返回页面后重新授权并同步。':note}</p>}
       <div role="tabpanel" id={`${typeTabsId}-panel`} aria-labelledby={`${typeTabsId}-${pointKind || 'all'}`} ref={tableViewport} tabIndex="0" aria-label="连续点位列表" className="oc-table-wrap pc-central-point-table"><table className="oc-table oc-realtime-table" aria-rowcount={pointRows.length+1}><thead><tr>{compareMode&&<th>对比</th>}<SortHeader label="序号" field="ordinal" sort={sort} onSort={changeSort}/><SortHeader label="点位名称" field="name" sort={sort} onSort={changeSort}/><th>类型</th><th>当前值</th><th>质量</th><SortHeader label="接收时间" field="receivedTime" sort={sort} onSort={changeSort}/><th>采集状态</th><th>操作</th></tr></thead><tbody>{windowRange.start>0&&<tr aria-hidden="true"><td colSpan={compareMode?9:8} style={{height:windowRange.start*rowHeight,padding:0}}/></tr>}{windowPoints.map((point,index)=>{const item=reading(point),state=item?.state,status=readingStatus(point,item);return <tr key={point.pointId} aria-rowindex={windowRange.start+index+2} tabIndex="0" aria-label={`${point.name}，${status}`} onContextMenu={event=>contextMenu(event,point)} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')contextMenu(event,point);else if(event.key==='Enter'&&event.target===event.currentTarget){event.preventDefault();setDetails(point);}}}>{compareMode&&<td><input type="checkbox" aria-label={`对比 ${point.name}`} checked={selected.some(item=>item.pointId===point.pointId)} disabled={!point.canReadHistory||!point.historySources.includes('realtime')||selected.length>=4&&!selected.some(item=>item.pointId===point.pointId)} onChange={()=>toggle(point)}/></td>}<td>{point.displayOrdinal}</td><td><button type="button" className="oc-text-button pc-central-point-name" onClick={()=>setDetails(point)}>{point.name||point.pointId}</button>{point.metadataUnavailable&&<small>名称资料缺失</small>}</td><td>{kindLabel(point.valueKind)}</td><td>{state?<ValueDisplay value={state.point.value} compact stateSemantics={point.stateSemantics} current={status==='当前有效'&&!!point.metadataRevisionId&&!point.metadataUnavailable}/>: '—'}</td><td>{state?<span className="pc-data-quality" data-tone={qualityTone(state.point.quality)}>{qualityLabel(state.point.quality)}</span>:'—'}</td><td title={state?exactPointTime(state.point.receivedTime):''}>{state?<PointTime time={state.point.receivedTime}/>: '—'}</td><td>{status}</td><td><button type="button" className="oc-text-button" onClick={()=>setDetails(point)}>详情</button>{context.business!=='forward'&&<button type="button" className="oc-text-button" disabled={!point.canReadHistory} title={point.canReadHistory?'查看点位历史':'当前账号没有历史权限'} onClick={event=>showHistory([point],event.currentTarget)}>查看历史</button>}</td></tr>})}{windowRange.end<pointRows.length&&<tr aria-hidden="true"><td colSpan={compareMode?9:8} style={{height:(pointRows.length-windowRange.end)*rowHeight,padding:0}}/></tr>}</tbody></table>{!windowPoints.length&&<div className="oc-empty">{busy?'正在读取点位':projectId?'没有找到匹配的点位':'正在核验工程状态'}</div>}</div>
       {timeSortMessage&&<p className="pc-data-note" role="status">{timeSortMessage}</p>}
-      {usableIndex?.error&&<button type="button" onClick={()=>setIndexRetry(n=>n+1)}>重新统计页数</button>}
       <TablePagination label="点位列表分页" pageNumber={pageNumber} pageSize={100} totalCount={usableIndex?.complete?usableIndex.count:null} totalPages={Math.max(1,usableIndex?.cursors.length||1)} unknownText={usableIndex?.error?'页数统计失败':'正在统计总页数…'} hasNext={!!usablePage?.nextAfterPointId} disabled={busy} onPage={navigatePage}/>
 
       {detailsFrame}

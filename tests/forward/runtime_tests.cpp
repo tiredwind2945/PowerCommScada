@@ -370,6 +370,7 @@ class RuntimeTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void restrictedModelVersionIsBoundToPrepareAndSnapshot();
     void metricsUseMonotonicWindowsAndPreserveRestartCounters();
     void metricsResetAndDetectAggregateOverflow();
     void collectorCapturesOnlySourceSoeAndRejectsBindingMismatch();
@@ -446,6 +447,16 @@ private slots:
     void managedPendingOutputDiagnosticsScale();
     void inputOverflowDiagnosticIsBounded();
 };
+void RuntimeTests::restrictedModelVersionIsBoundToPrepareAndSnapshot()
+{
+    const QByteArray model=QByteArrayLiteral("{\"schemaVersion\":7}");
+    auto payload=QJsonDocument::fromJson(preparePayload(model)).object();Scada::PrepareConfig request;
+    QVERIFY(!Scada::ConfigPublicationCodec::decodePrepare(QJsonDocument(payload).toJson(QJsonDocument::Compact),&request));
+    payload["modelSchemaVersion"]=7;
+    QVERIFY(Scada::ConfigPublicationCodec::decodePrepare(QJsonDocument(payload).toJson(QJsonDocument::Compact),&request));
+    QTemporaryDir dir;QVERIFY(dir.isValid());Scada::ManagedConfigSnapshotStore store(dir.filePath("snapshot.json"));
+    QVERIFY(store.save(request));Scada::ManagedConfigSnapshot snapshot;QVERIFY(store.load(&snapshot));QCOMPARE(snapshot.projectModelJson,model);
+}
 
 void RuntimeTests::inputOverflowDiagnosticIsBounded()
 {

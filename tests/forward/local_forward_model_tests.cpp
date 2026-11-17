@@ -28,6 +28,9 @@
 #include <QTcpSocket>
 #include <QtTest>
 #include <algorithm>
+#include <array>
+#include <memory>
+#include <vector>
 
 using powercommscada::integration::forward_::buildLocalForwardRuntimeModel;
 
@@ -55,6 +58,26 @@ QJsonObject config() {
 class LocalForwardModelTests final : public QObject {
     Q_OBJECT
 private slots:
+    void fiveIndependent104OutputsAndDeniedPeer() {
+        std::array<QTcpServer,7> probes;for(auto &probe:probes)QVERIFY(probe.listen(QHostAddress::LocalHost,0));
+        std::array<quint16,7> ports{};for(size_t i=0;i<probes.size();++i){ports[i]=probes[i].serverPort();probes[i].close();}
+        PowerComm::Iec104::Iec104Server device;device.setPointValue(1,1,true,0);device.start("127.0.0.1",ports[0]);QTRY_VERIFY_WITH_TIMEOUT(device.isRunning(),5000);
+        auto input=config();auto channels=input["channels"].toArray();auto channel=channels[0].toObject();channel["port"]=ports[0];channels[0]=channel;input["channels"]=channels;
+        auto points=input["points"].toArray();auto point=points[0].toObject();point["typeId"]=1;points[0]=point;input["points"]=points;
+        QJsonArray destinations,mappings;for(int i=0;i<6;++i){destinations.append(QJsonObject{{"id",QString("d%1").arg(i)},{"name",QString("target %1").arg(i)},{"enabled",true},{"protocol","iec104Server"},{"address","127.0.0.1"},{"port",ports[i+1]},{"commonAddress",1},{"timeZone","UTC"},{"allowedClientAddresses",QJsonArray{i==5?"127.0.0.2":"127.0.0.1"}}});mappings.append(QJsonObject{{"id",QString("m%1").arg(i)},{"pointId","p1"},{"destinationId",QString("d%1").arg(i)},{"enabled",true},{"address",1},{"typeId",1}});}input["destinations"]=destinations;input["mappings"]=mappings;
+        const auto built=buildLocalForwardRuntimeModel(input);QVERIFY2(built.ok(),qPrintable(built.error));PowerCommForwarder::ForwardRuntimeHost host;const auto loaded=host.load(built.model);QVERIFY2(loaded,qPrintable(loaded.error().message));const auto started=host.start();QVERIFY2(started,qPrintable(started.error().message));QTRY_VERIFY_WITH_TIMEOUT(host.runtime().pointStore()->value({"p1"}).has_value(),7000);
+        std::vector<std::unique_ptr<PowerComm::Iec104::Iec104Client>> receivers;std::vector<std::unique_ptr<QSignalSpy>> updates;
+        for(int i=0;i<5;++i){receivers.push_back(std::make_unique<PowerComm::Iec104::Iec104Client>());auto &receiver=*receivers.back();receiver.setAutoReconnect(false);updates.push_back(std::make_unique<QSignalSpy>(&receiver,&PowerComm::Iec104::Iec104Client::yxDataReceived));receiver.connectTo("127.0.0.1",ports[i+1]);QTRY_VERIFY_WITH_TIMEOUT(receiver.isConnected(),7000);receiver.sendGeneralInterrogation();QTRY_VERIFY_WITH_TIMEOUT(!updates.back()->isEmpty(),7000);QCOMPARE(updates.back()->last()[0].toUInt(),1u);QCOMPARE(updates.back()->last()[1].toBool(),true);}
+        QTcpSocket denied;QSignalSpy disconnected(&denied,&QTcpSocket::disconnected);denied.connectToHost(QHostAddress::LocalHost,ports[6]);QTRY_VERIFY_WITH_TIMEOUT(!disconnected.isEmpty(),7000);QVERIFY(!denied.bytesAvailable());
+        for(auto &receiver:receivers)receiver->disconnect();host.stop();device.stop();
+    }
+    void allowedClientsPersistAndReachRuntimeModel() {
+        auto input=config();auto targets=input["destinations"].toArray();auto target=targets[0].toObject();target["allowedClientAddresses"]=QJsonArray{"127.0.0.1"};targets[0]=target;input["destinations"]=targets;
+        QTemporaryDir storage;QVERIFY(storage.isValid());QString error;PowerCommForwarder::LocalForwardConfigStore store(storage.path());QVERIFY2(store.open(&error),qPrintable(error));
+        const auto saved=store.replace(input,0);QVERIFY2(saved.ok(),qPrintable(saved.error));const auto built=buildLocalForwardRuntimeModel(store.read().snapshot.configuration);QVERIFY2(built.ok(),qPrintable(built.error));
+        QCOMPARE(QJsonDocument::fromJson(built.model).object()["schemaVersion"],QJsonValue(7));PowerCommForwarder::ForwardRuntimeHost host;const auto loaded=host.load(built.model,{},true);QVERIFY2(loaded,qPrintable(loaded.error().message));
+        bool found=false;for(const auto &channel:host.runtime().project().channels)if(const auto *server=std::get_if<PowerComm::App::Iec104ServerConfig>(&channel.config)){QCOMPARE(server->allowedClientAddresses,QStringList{"127.0.0.1"});found=true;}QVERIFY(found);
+    }
     void activationAcceptsResponseAfterNormalStatusTimeout() {
         for (const bool stopping : {false,true}) {
         QTemporaryDir dir; QVERIFY(dir.isValid()); const auto path=dir.filePath("delayed.sock");

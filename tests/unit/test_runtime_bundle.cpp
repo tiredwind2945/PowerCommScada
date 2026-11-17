@@ -41,6 +41,16 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void restrictedAndLegacyOutputsSurviveMixedBundleBlocks()
+    {
+        auto values=source(501,1);
+        const auto makeDestination=[](const char *id,int port,bool restricted){QJsonObject settings{{"listenAddress","127.0.0.1"},{"port",port},{"commonAddress",1},{"maximumConnections",4},{"independentSessions",true},{"interrogationEnabled",true},{"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}};if(restricted)settings["allowedClientAddresses"]=QJsonArray{"192.0.2.1"};return QJsonObject{{"destinationId",id},{"name",id},{"nodeId","node"},{"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},{"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},{"iec104Server",settings}};};
+        QJsonObject config{{"schemaVersion",2},{"projectId","project"},{"destinations",QJsonArray{makeDestination("legacy",12404,false),makeDestination("limited",12405,true)}},{"mappings",QJsonArray{}},{"iec104Ranges",QJsonArray{}}};
+        for(int i=0;i<values.points.size();++i)values.points[i].rangeOutputs.append({QString("out-%1").arg(i),"legacy",quint32(i+1),1,true});
+        values.points[0].rangeOutputs.append({"limited-out","limited",1,1,true});values.forwardingConfigurationJson=QJsonDocument(config).toJson(QJsonDocument::Compact);
+        QString error;const auto bundle=build(values,&error);QVERIFY2(bundle,qPrintable(error));QVERIFY(bundle->blocks.size()>1);
+        const auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);QVERIFY2(decoded,qPrintable(error));QCOMPARE(decoded->model.schemaVersion,quint32(7));
+    }
     void activationDeadlineScalesWithValidatedInputs()
     {
         const auto manifestFor = [](int channels, int pointsPerChannel) {

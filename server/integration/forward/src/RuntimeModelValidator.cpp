@@ -250,7 +250,7 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))return {false,"MODEL_DERIVED_EXTENSION_INVALID"};
     const auto evIds=normalizeEv8000Channels(&nativeObject);
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(nativeObject).toJson(QJsonDocument::Compact));
-    if (!decoded || decoded.value().schemaVersion!=6) return {false,"FRAMEWORK_MODEL_DECODE_FAILED"};
+    if (!decoded || (decoded.value().schemaVersion!=6 && decoded.value().schemaVersion!=7)) return {false,"FRAMEWORK_MODEL_DECODE_FAILED"};
     const auto canonical=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     auto object=nativeObject;
     object.remove("iec61850Resources");
@@ -346,7 +346,7 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
     for (auto it=original.constBegin();it!=original.constEnd();++it) if (!keys.contains(it.key())) return false;
     auto normalized=original;const auto evIds=normalizeEv8000Channels(&normalized);
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(normalized).toJson(QJsonDocument::Compact));
-    if (!decoded || decoded.value().schemaVersion!=6) return false;
+    if (!decoded || (decoded.value().schemaVersion!=6 && decoded.value().schemaVersion!=7)) return false;
     const auto encoded=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     if (!encoded) return false;
     auto object=QJsonDocument::fromJson(encoded.value()).object();
@@ -373,7 +373,7 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
     const auto key=QCryptographicHash::hash(input.toByteArray(),QCryptographicHash::Sha256);
     if(inputBindingCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
-    if (!decoded || decoded.value().schemaVersion!=6) return false;
+    if (!decoded || (decoded.value().schemaVersion!=6 && decoded.value().schemaVersion!=7)) return false;
     using namespace PowerComm::App;
     QHash<QString,ChannelDefinition> channels;
     QHash<QString,PointDefinition> points;
@@ -440,7 +440,7 @@ bool FrameworkAppRuntimeModelValidator::catalogMetadataImpl(QByteArrayView input
     if (verifyDigest && key.toHex()!=expectedSha256) return false;
     if(catalogProjectionCache().find(key,output)){if(error)error->clear();return true;}
     const auto decoded = PowerComm::App::ProjectModelJsonCodec::decode(input.toByteArray());
-    if (!decoded || decoded.value().schemaVersion != 6) return false;
+    if (!decoded || (decoded.value().schemaVersion != 6 && decoded.value().schemaVersion != 7)) return false;
     using namespace PowerComm::App;
     const auto &model = decoded.value();
     if (model.points.size() > 400000 || model.channels.size() > 4096 || model.bindings.size() > 1048576)

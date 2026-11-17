@@ -20,7 +20,7 @@
     "initiatedBy": {"$ref": "#/$defs/id", "description": "审计关联；不构成授权"},
     "changeScope": {"const": "fullNodeRuntime"},
     "requiredCapabilities": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
-    "modelSchemaVersion": {"const": 6},
+    "modelSchemaVersion": {"enum": [6, 7]},
     "modelBytes": {"type": "integer", "minimum": 1, "maximum": 8388608},
     "modelSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "projectModelBase64": {"type": "string", "maxLength": 11184812, "pattern": "^[A-Za-z0-9+/]*={0,2}$"}

@@ -89,7 +89,10 @@ def verify(scada: Path, framework: Path) -> dict:
     prepare = load(scada / "contracts/forward/v1/prepare-config.schema.json")["properties"]
     require_equal("wire protocol", prepare["protocolVersion"]["const"], row["protocolVersion"])
     require_equal("wire schema", prepare["schemaVersion"]["const"], row["messageSchemaVersion"])
-    require_equal("publication model", prepare["modelSchemaVersion"]["const"], row["modelSchemaVersion"])
+    model_declaration = prepare["modelSchemaVersion"]
+    model_versions = model_declaration.get("enum", [model_declaration.get("const")])
+    if not isinstance(model_versions, list) or row["modelSchemaVersion"] not in model_versions:
+        raise ValueError("publication model does not include the baseline schema")
     shared = scada / "web/shared/communication-inputs"
     package = load(shared / "package.json")
     require_equal("shared Web package", package["name"], "@powercomm/communication-inputs")

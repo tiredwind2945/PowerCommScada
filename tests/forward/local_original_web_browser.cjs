@@ -17,6 +17,18 @@ async function assertActions(page,expected){
     return Object.entries(expected).every(([label,disabled])=>{const button=buttons.find(element=>(element.getAttribute('aria-label')||element.textContent.trim())===label);return button&&button.disabled===disabled;});
   },expected,{timeout:10000});
 }
+async function assertStickyToolbar(page,selector){
+  const original=page.viewportSize();
+  for(const width of [1366,390]){
+    await page.setViewportSize({width,height:800});
+    await page.evaluate(selector=>{window.scrollTo(0,0);const toolbar=document.querySelector(selector);if(!toolbar)throw Error('missing toolbar '+selector);const spacer=document.createElement('div');spacer.id='test-sticky-spacer';spacer.style.height='1400px';toolbar.parentElement.appendChild(spacer);},selector);
+    await page.evaluate(()=>window.scrollTo(0,500));
+    const position=await page.evaluate(async selector=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const header=document.querySelector('.pc-brand-bar'),bar=document.querySelector(selector),h=header.getBoundingClientRect(),b=bar.getBoundingClientRect();const hit=document.elementFromPoint(b.left+Math.min(40,b.width/2),b.top+Math.min(15,b.height/2));return {scroll:window.scrollY,headerTop:h.top,headerBottom:h.bottom,barTop:b.top,barBottom:b.bottom,headerPosition:getComputedStyle(header).position,barPosition:getComputedStyle(bar).position,barReachable:bar.contains(hit)};},selector);
+    if(position.scroll<100||Math.abs(position.headerTop)>1||position.headerPosition!=='sticky'||position.barPosition!=='sticky'||Math.abs(position.barTop-position.headerBottom)>2||position.barBottom>800||!position.barReachable)throw Error(`sticky ${selector} ${width}px: ${JSON.stringify(position)}`);
+    await page.evaluate(()=>{document.getElementById('test-sticky-spacer')?.remove();window.scrollTo(0,0);});
+  }
+  await page.setViewportSize(original);
+}
 async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',title='正在保存并生效'){
   let release,observed;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{observed=resolve;});
   const hold=async route=>{observed();await gate;await route.continue();};
@@ -66,6 +78,7 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     if(await page.getByRole('button',{name:'重试当前配置'}).count())throw Error('removed retry button is still present when runtime is stopped');
     await page.unroute(statusPattern,stoppedStatus);
     console.log('original login and acquisition page rendered');
+    await assertStickyToolbar(page,'.project-setup--local-forward .ps-acquisition-header');
     const idleActions={'保存并生效':true,'高级配置':false,'批量导入':false,'添加采集通道':false};
     await assertActions(page,idleActions);
     const settingsShape=await page.getByRole('button',{name:'高级配置'}).evaluate(button=>{const rect=button.getBoundingClientRect(),style=getComputedStyle(button);return {width:rect.width,height:rect.height,radius:style.borderRadius};});
@@ -191,6 +204,7 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await page.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='添加转发目标');return b&&!b.disabled;},{timeout:15000});
     page.off('request',observeForwarding);
     if(!forwardingReads.includes('/api/forward-local/v1/directory')||forwardingReads.includes('/api/forward-local/v1/configuration'))throw Error(`forwarding initial requests were not bounded: ${forwardingReads}`);
+    await assertStickyToolbar(page,'.sf-page--local-forward .sf-workspace-bar');
     await page.getByRole('button',{name:'添加转发目标'}).click({timeout:15000});
     const target=page.getByRole('dialog',{name:'添加转发目标'}),targetPort=await reserve();
     await target.getByLabel('目标名称').fill('local-test-target');
@@ -232,6 +246,7 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await switchRow.waitFor({timeout:20000});
     if(!(await catalogResponse).ok()||transitionRequests.includes('/api/forward-local/v1/configuration'))throw Error('realtime page did not use the bounded catalog');
     page.off('request',observeTransition);
+    await assertStickyToolbar(page,'.pc-central-realtime .oc-realtime-overview');
     const valueCell=switchRow.locator('td').nth(3);
     await page.waitForFunction(cell=>cell.textContent.trim()==='0',await valueCell.elementHandle(),{timeout:20000});
     await page.waitForFunction(()=>window.__testRealtimeSocket&&window.__testRealtimeSnapshot,null,{timeout:10000});
@@ -251,8 +266,9 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const maintenanceResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/catalog',{timeout:15000});
     await maintenanceTab.click();
     await page.getByRole('button',{name:'编辑Voltage'}).waitFor({timeout:15000});
-    const layout=await page.evaluate(()=>{const header=document.querySelector('.ps-acquisition-header').getBoundingClientRect(),content=document.querySelector('.ps-point-maintenance').getBoundingClientRect();return {headerTop:header.top,headerBottom:header.bottom,contentTop:content.top};});
+    const layout=await page.evaluate(()=>{const node=document.querySelector('.ps-acquisition-header'),header=node.getBoundingClientRect(),content=document.querySelector('.ps-point-maintenance').getBoundingClientRect(),parents=[];for(let n=node.parentElement;n;n=n.parentElement){const s=getComputedStyle(n);if(s.overflowY!=='visible')parents.push({id:n.id,cls:n.className,overflow:s.overflowY,top:n.getBoundingClientRect().top,scroll:n.scrollTop});}return {headerTop:header.top,headerBottom:header.bottom,contentTop:content.top,windowScroll:window.scrollY,parents};});
     if(layout.contentTop-layout.headerBottom<0||layout.contentTop-layout.headerBottom>24)throw Error(`maintenance header/content gap or overlap: ${JSON.stringify(layout)}`);
+    await assertStickyToolbar(page,'.project-setup--local-forward .ps-acquisition-header');
     await page.getByRole('button',{name:'编辑Voltage'}).click({timeout:15000});
     if(!(await maintenanceResponse).ok()||maintenanceRequests.includes('/api/forward-local/v1/configuration'))throw Error('point maintenance did not use the bounded catalog');
     page.off('request',observeMaintenance);
@@ -286,8 +302,10 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     const logResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/diagnostics',{timeout:15000});
     await page.getByRole('link',{name:'日志与事件'}).click();if(!(await logResponse).ok())throw Error('local logs could not be read');
     await page.getByRole('tab',{name:'运行日志'}).waitFor({timeout:15000});
+    await assertStickyToolbar(page,'.pc-iam-local-audit-toolbar');
     const infoResponse=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/v1/system/info',{timeout:15000});
     await page.getByRole('link',{name:'系统信息'}).click();if(!(await infoResponse).ok())throw Error('system information could not be read');
+    await assertStickyToolbar(page,'.pc-system-toolbar');
     if(legacyBusiness.length)throw Error(`legacy business requests observed: ${legacyBusiness.join(', ')}`);
     console.log('post-login content:',(await page.locator('body').innerText()).slice(0,1000).replaceAll('\n',' | '));
     console.log('HTTP errors observed:',JSON.stringify(failures));

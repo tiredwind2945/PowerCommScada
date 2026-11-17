@@ -42,7 +42,16 @@ private slots:
     void writesSharedPrepareAndActivateExamples();
     void readsSharedResultExamples();
     void rejectsWrongDigestAndFalseAppliedResult();
+    void declaresActualRuntimeModelVersion();
 };
+
+void TestForwardConfigPublication::declaresActualRuntimeModelVersion()
+{
+    PrepareForwardConfig request{context(), {}, QStringLiteral("user-1"), {}, QByteArrayLiteral("{\"schemaVersion\":7}")};
+    request.context.modelSha256=QCryptographicHash::hash(request.projectModelJson,QCryptographicHash::Sha256).toHex();
+    QByteArray payload;QVERIFY(ForwardConfigCodec::encodePrepare(request,&payload));
+    QCOMPARE(QJsonDocument::fromJson(payload).object()["modelSchemaVersion"],QJsonValue(7));
+}
 
 void TestForwardConfigPublication::writesSharedPrepareAndActivateExamples()
 {

@@ -62,6 +62,8 @@ bool ManagedConfigSnapshotStore::save(const PrepareConfig &request,
         return fail(u"已应用配置快照参数无效", error);
     if (QFileInfo(m_path).isSymLink())
         return fail(u"已应用配置快照路径不可为符号链接", error);
+    const int modelVersion=QJsonDocument::fromJson(request.projectModelJson).object().value("schemaVersion").toInt(6);
+    if(modelVersion!=6&&modelVersion!=7)return fail(u"已应用配置快照模型版本无效",error);
 
     QJsonObject object{
         {QStringLiteral("formatVersion"), 1},
@@ -69,7 +71,7 @@ bool ManagedConfigSnapshotStore::save(const PrepareConfig &request,
         {QStringLiteral("nodeId"), context.nodeId},
         {QStringLiteral("publicationId"), context.publicationId},
         {QStringLiteral("configRevision"), context.configRevision},
-        {QStringLiteral("modelSchemaVersion"), 6},
+        {QStringLiteral("modelSchemaVersion"), modelVersion},
         {QStringLiteral("modelBytes"), request.projectModelJson.size()},
         {QStringLiteral("modelSha256"), QString::fromLatin1(context.modelSha256)},
         {QStringLiteral("projectModelBase64"),
@@ -141,7 +143,7 @@ bool ManagedConfigSnapshotStore::load(ManagedConfigSnapshot *snapshot,
     }
     if (object.size() != 10
         || object.value(QStringLiteral("formatVersion")) != 1
-        || object.value(QStringLiteral("modelSchemaVersion")) != 6
+        || (object.value(QStringLiteral("modelSchemaVersion")) != 6 && object.value(QStringLiteral("modelSchemaVersion")) != 7)
         || !stableId(object.value(QStringLiteral("projectId")))
         || !stableId(object.value(QStringLiteral("nodeId")))
         || !stableId(object.value(QStringLiteral("publicationId")))
@@ -178,6 +180,8 @@ bool ManagedConfigSnapshotStore::load(ManagedConfigSnapshot *snapshot,
     candidate.publicationId = object.value(QStringLiteral("publicationId")).toString();
     candidate.configRevision = object.value(QStringLiteral("configRevision")).toString();
     candidate.projectModelJson = decoded.decoded;
+    const auto modelVersion=QJsonDocument::fromJson(candidate.projectModelJson).object().value("schemaVersion");
+    if(!modelVersion.isUndefined() && modelVersion!=object.value("modelSchemaVersion"))return fail(u"已应用配置快照模型版本不一致",error);
     *snapshot = std::move(candidate);
     return true;
 }

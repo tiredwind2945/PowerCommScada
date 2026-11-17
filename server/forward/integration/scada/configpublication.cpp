@@ -144,7 +144,7 @@ bool ConfigPublicationCodec::decodePrepare(QByteArrayView payload,
             return fail(u"PrepareConfig 能力要求无效", error);
         decoded.requiredCapabilities.insert(capability);
     }
-    if (object.value(QStringLiteral("modelSchemaVersion")) != 6)
+    if (object.value(QStringLiteral("modelSchemaVersion")) != 6 && object.value(QStringLiteral("modelSchemaVersion")) != 7)
         return fail(u"PrepareConfig 运行模型版本无效", error);
     const QJsonValue count = object.value(QStringLiteral("modelBytes"));
     if (!count.isDouble() || count.toDouble() < 1
@@ -164,6 +164,8 @@ bool ConfigPublicationCodec::decodePrepare(QByteArrayView payload,
                != decoded.context.modelSha256)
         return fail(u"PrepareConfig 模型摘要或长度无效", error);
     decoded.projectModelJson = decodedBase64.decoded;
+    const auto modelVersion=QJsonDocument::fromJson(decoded.projectModelJson).object().value("schemaVersion");
+    if(!modelVersion.isUndefined() && modelVersion!=object.value("modelSchemaVersion"))return fail(u"PrepareConfig 模型版本不一致",error);
     *request = std::move(decoded);
     return true;
 }

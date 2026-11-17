@@ -14,6 +14,7 @@ function destination(row) {
   const cfg=value[protocol];
   if(!cfg)throw Error('当前转发协议不能在原页面编辑。');
   if(protocol==='iec104Server')Object.assign(cfg,{listenAddress:row.address,port:row.port,commonAddress:row.commonAddress,maximumConnections:row.maximumConnections??4,independentSessions:row.independentSessions??false,interrogationEnabled:row.interrogationEnabled??true,stationTimeZone:row.timeZone||'UTC'});
+  if(protocol==='iec104Server'&&Object.hasOwn(row,'allowedClientAddresses'))cfg.allowedClientAddresses=row.allowedClientAddresses;
   if(protocol==='modbusTcpServer')Object.assign(cfg,{listenAddress:row.address,port:row.port,defaultUnitId:row.defaultUnitId??1,maximumConnections:row.maximumConnections??16});
   if(protocol==='udpSender'){
     Object.assign(cfg,{remoteAddress:row.address,remotePort:row.port,localAddress:row.localAddress||'0.0.0.0',localPort:row.localPort??0,payloadProfileId:row.payloadProfileId||'powercomm.point.v1',maximumDatagramBytes:row.maximumDatagramBytes??1400,batchWindowMs:row.batchWindowMs??5,maximumPointsPerBatch:row.maximumPointsPerBatch??64,ackMode:row.ackMode||'none',ackTimeoutMs:row.ackTimeoutMs??1000,maximumRetries:row.maximumRetries??2,maximumPendingBatches:row.maximumPendingBatches??256});
@@ -34,7 +35,7 @@ function serializeDestination(value) {
   if(value.nodeId!==nodeId)throw Error('本机转发目标范围无效。');
   const p=value.protocol,cfg=value[p];
   const row={id:value.destinationId,name:value.name,enabled:value.enabled,protocol:p,address:p==='udpSender'?cfg.remoteAddress:cfg.listenAddress,port:p==='udpSender'?cfg.remotePort:cfg.port,qualityLossPolicy:value.qualityLossPolicy,sendMode:value.sendPolicy.mode,deadband:value.sendPolicy.deadband,intervalMs:value.sendPolicy.intervalMs};
-  if(p==='iec104Server')Object.assign(row,{commonAddress:cfg.commonAddress,maximumConnections:cfg.maximumConnections,independentSessions:cfg.independentSessions,interrogationEnabled:cfg.interrogationEnabled,timeZone:cfg.stationTimeZone});
+  if(p==='iec104Server'){Object.assign(row,{commonAddress:cfg.commonAddress,maximumConnections:cfg.maximumConnections,independentSessions:cfg.independentSessions,interrogationEnabled:cfg.interrogationEnabled,timeZone:cfg.stationTimeZone});if(Object.hasOwn(cfg,'allowedClientAddresses'))row.allowedClientAddresses=cfg.allowedClientAddresses;}
   else if(p==='modbusTcpServer')Object.assign(row,{defaultUnitId:cfg.defaultUnitId,maximumConnections:cfg.maximumConnections});
   else if(p==='udpSender')for(const key of ['localAddress','localPort','payloadProfileId','maximumDatagramBytes','batchWindowMs','maximumPointsPerBatch','ackMode','ackTimeoutMs','maximumRetries','maximumPendingBatches','stationId','timestampZone','missingSourceTime'])if(Object.hasOwn(cfg,key))row[key]=cfg[key];
   else throw Error('转发协议不受支持。');

@@ -1,0 +1,334 @@
+diff --git a/app/include/powercomm/app/model/projectmodel.h b/app/include/powercomm/app/model/projectmodel.h
+--- a/app/include/powercomm/app/model/projectmodel.h
++++ b/app/include/powercomm/app/model/projectmodel.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#define POWERCOMM_IEC104_ALLOWED_CLIENTS_V1 1
+ 
+ #include <powercomm/app/model/types.h>
+ 
+@@ -80,6 +81,8 @@
+     bool interrogationEnabled = true;
+     bool clockSynchronizationEnabled = true;
+     QString stationTimeZone = QStringLiteral("UTC");
++    // Empty preserves legacy unrestricted listeners; configured lists are nonempty.
++    QStringList allowedClientAddresses;
+ };
+ 
+ enum class ReportReservation { None, Reserve, ReserveTimed };
+diff --git a/app/src/model/projectmodeljsoncodec.cpp b/app/src/model/projectmodeljsoncodec.cpp
+--- a/app/src/model/projectmodeljsoncodec.cpp
++++ b/app/src/model/projectmodeljsoncodec.cpp
+@@ -234,6 +234,8 @@
+                 {"interrogationEnabled", value.interrogationEnabled},
+                 {"clockSynchronizationEnabled", value.clockSynchronizationEnabled},
+                 {"stationTimeZone", value.stationTimeZone}};
++            if (!value.allowedClientAddresses.isEmpty())
++                object.insert("allowedClientAddresses", QJsonArray::fromStringList(value.allowedClientAddresses));
+         } else if constexpr (std::is_same_v<T, Iec61850ClientConfig>) {
+             QJsonArray subscriptions;
+             for (const auto &item : value.subscriptions) subscriptions.append(subscriptionToJson(item));
+@@ -317,6 +319,15 @@
+                 QStringLiteral("IEC104 Server stationTimeZone 必须为字符串"),
+                 {{QStringLiteral("field"), QStringLiteral("stationTimeZone")}}, {}});
+         v.stationTimeZone = object.value("stationTimeZone").toString(v.stationTimeZone);
++        if (object.contains("allowedClientAddresses")) {
++            const auto list = object.value("allowedClientAddresses");
++            if (!list.isArray() || list.toArray().isEmpty() || list.toArray().size() > 64)
++                return AppResult<ChannelConfig>::failure(jsonError(QStringLiteral("IEC104 允许来源地址列表无效")));
++            for (const auto &entry : list.toArray()) {
++                if (!entry.isString()) return AppResult<ChannelConfig>::failure(jsonError(QStringLiteral("IEC104 允许来源地址无效")));
++                v.allowedClientAddresses.append(entry.toString());
++            }
++        }
+         return AppResult<ChannelConfig>::success(v);
+     }
+     if (type == QStringLiteral("iec61850-client")) {
+@@ -502,8 +513,11 @@
+ 
+ AppResult<QByteArray> ProjectModelJsonCodec::encode(const ProjectModel &project)
+ {
+-    if (project.schemaVersion != 6)
+-        return AppResult<QByteArray>::failure(jsonError(QStringLiteral("仅能编码 schemaVersion=6 工程")));
++    if (project.schemaVersion != 6 && project.schemaVersion != 7)
++        return AppResult<QByteArray>::failure(jsonError(QStringLiteral("仅能编码 schemaVersion=6/7 工程")));
++    if (project.schemaVersion == 6) for (const auto &channel : project.channels)
++        if (const auto *server = std::get_if<Iec104ServerConfig>(&channel.config); server && !server->allowedClientAddresses.isEmpty())
++            return AppResult<QByteArray>::failure(jsonError(QStringLiteral("接收方 IP 限制需要 schemaVersion=7")));
+     QJsonObject root{{QStringLiteral("schemaVersion"), int(project.schemaVersion)},
+                      {QStringLiteral("forwardConflictPolicy"), int(project.forwardConflictPolicy)},
+                      {QStringLiteral("channelFailurePolicy"), int(project.channelFailurePolicy)}};
+@@ -560,8 +574,8 @@
+         return AppResult<ProjectModel>::failure(
+             unsignedFieldError(QStringLiteral("ProjectModel")));
+     project.schemaVersion = quint32(root.value("schemaVersion").toInteger());
+-    if (project.schemaVersion != 5 && project.schemaVersion != 6)
+-        return AppResult<ProjectModel>::failure(jsonError(QStringLiteral("仅能解码 schemaVersion=5/6 工程"), {{QStringLiteral("schemaVersion"), project.schemaVersion}}));
++    if (project.schemaVersion != 5 && project.schemaVersion != 6 && project.schemaVersion != 7)
++        return AppResult<ProjectModel>::failure(jsonError(QStringLiteral("仅能解码 schemaVersion=5/6/7 工程"), {{QStringLiteral("schemaVersion"), project.schemaVersion}}));
+     if (!validEnumField(root, QStringLiteral("forwardConflictPolicy"),
+                         int(ForwardConflictPolicy::Reject),
+                         int(ForwardConflictPolicy::LatestAccepted)))
+@@ -588,6 +602,8 @@
+     }
+     for (const auto item : root.value("channels").toArray()) {
+         const auto o = item.toObject(); const auto config = configFromJson(o.value("config").toObject()); if (!config) return AppResult<ProjectModel>::failure(config.error());
++        if (project.schemaVersion < 7 && o.value("config").toObject().contains("allowedClientAddresses"))
++            return AppResult<ProjectModel>::failure(jsonError(QStringLiteral("接收方 IP 限制需要 schemaVersion=7")));
+         if (!validEnumField(o, QStringLiteral("protocol"), int(ProtocolKind::Iec104),
+                             int(ProtocolKind::Udp))
+             || !validEnumField(o, QStringLiteral("role"), int(ChannelRole::Client),
+diff --git a/app/src/validation/projectvalidator.cpp b/app/src/validation/projectvalidator.cpp
+--- a/app/src/validation/projectvalidator.cpp
++++ b/app/src/validation/projectvalidator.cpp
+@@ -244,7 +244,7 @@
+ ValidationResult ProjectValidator::validate(const ProjectModel &project) const
+ {
+     ValidationResult result;
+-    if (project.schemaVersion != 6)
++    if (project.schemaVersion != 6 && project.schemaVersion != 7)
+         add(result, QStringLiteral("static"), QStringLiteral("Project"), {},
+             QStringLiteral("schemaVersion"), QStringLiteral("当前运行模型仅支持 schemaVersion=6"));
+     if (project.channelFailurePolicy != ChannelFailurePolicy::StopProject
+@@ -364,6 +364,20 @@
+         }
+         if (const auto *config = std::get_if<Iec104ServerConfig>(&channel.config)) {
+             QHostAddress address;
++            QSet<QHostAddress> allowed;
++            if (config->allowedClientAddresses.size() > 64)
++                add(result, QStringLiteral("static"), QStringLiteral("Channel"), channel.id.value,
++                    QStringLiteral("config.allowedClientAddresses"), QStringLiteral("允许来源地址过多"));
++            for (const auto &text : config->allowedClientAddresses) {
++                QHostAddress peer; const bool valid = text == text.trimmed() && peer.setAddress(text);
++                bool ipv4 = false; const auto value = peer.toIPv4Address(&ipv4);
++                if (ipv4) peer = QHostAddress(value);
++                if (!valid || peer.isNull() || peer.isMulticast() || peer == QHostAddress::AnyIPv4
++                    || peer == QHostAddress::AnyIPv6 || allowed.contains(peer))
++                    add(result, QStringLiteral("static"), QStringLiteral("Channel"), channel.id.value,
++                        QStringLiteral("config.allowedClientAddresses"), QStringLiteral("允许来源地址无效或重复"));
++                allowed.insert(peer);
++            }
+             if (!address.setAddress(config->listenAddress) || config->port == 0
+                 || config->commonAddress == 0 || config->maximumConnections < 1
+                 || config->maximumConnections > 10)
+@@ -1137,7 +1151,7 @@
+ AppResult<ProjectModel> ProjectModelMigrator::migrateToCurrent(
+     const ProjectModel &project) const
+ {
+-    if (project.schemaVersion == 6)
++    if (project.schemaVersion == 6 || project.schemaVersion == 7)
+         return AppResult<ProjectModel>::success(project);
+     if (project.schemaVersion == 2 || project.schemaVersion == 3
+         || project.schemaVersion == 4 || project.schemaVersion == 5) {
+diff --git a/app/src/protocol/iec104endpoints.cpp b/app/src/protocol/iec104endpoints.cpp
+--- a/app/src/protocol/iec104endpoints.cpp
++++ b/app/src/protocol/iec104endpoints.cpp
+@@ -280,6 +280,7 @@
+         : m_definition(std::move(definition)), m_server(this)
+     {
+         m_config = std::get<Iec104ServerConfig>(m_definition.config);
++        m_validClientPolicy = m_server.setAllowedClientAddresses(m_config.allowedClientAddresses);
+         m_server.setServerOptions(m_config.maximumConnections,
+                                   m_config.independentSessions);
+         m_server.setResponseOptions(m_config.interrogationEnabled,
+@@ -379,6 +380,8 @@
+     EndpointCapabilities capabilities() const override
+     { return {true, false, false, false, 1, false}; }
+     AppStatus start() override {
++        if (!m_validClientPolicy)
++            return AppStatus::failure({AppErrorCode::InvalidProject, QStringLiteral("IEC104 允许来源地址无效"), {}, {}});
+         m_stopping = false;
+         m_diagnosticCount = 0;
+         m_server.start(m_config.listenAddress, m_config.port, m_config.commonAddress);
+@@ -530,6 +533,7 @@
+     }
+     ChannelDefinition m_definition;
+     Iec104ServerConfig m_config;
++    bool m_validClientPolicy = false;
+     PowerComm::Iec104::Iec104Server m_server;
+     // Current values may be submitted again after temporary window pressure.
+     // Completion remains local-model evidence, never a remote durable acknowledgement.
+diff --git a/app/README.md b/app/README.md
+--- a/app/README.md
++++ b/app/README.md
+@@ -137,3 +137,8 @@
+ 完整语义见 [App 架构](ARCHITECTURE.md)。
+ 
+ 宿主可在装载工程后、启动前启用 `ProjectRuntime::enableObservedOutputInterrogationBarrier()`，防止已观测点尚未写入 IEC104 出口模型时返回部分成功的总召。恢复期间总召收到否定确认，接收方需要重试；未观测来源不纳入等待。该能力要求重建静态消费者，并与可选批量路径的既有门禁分别配置；详细边界见 [App 架构](ARCHITECTURE.md)。
++
++IEC104 server runtime models may carry `allowedClientAddresses` as a nonempty
++list of exact peer IPs. Such models use schema version 7 so older runtime nodes
++reject them rather than ignoring the restriction. A missing field preserves the
++legacy unrestricted listener; configuration changes require normal activation.
+diff --git a/core/include/powercomm/iec104/iec104server.h b/core/include/powercomm/iec104/iec104server.h
+--- a/core/include/powercomm/iec104/iec104server.h
++++ b/core/include/powercomm/iec104/iec104server.h
+@@ -4,6 +4,7 @@
+ #include <atomic>
+ #include <memory>
+ #include <QVariantMap>
++#include <QStringList>
+ 
+ #define POWERCOMM_IEC104_PUBLISH_BATCH_V1 1
+ #include <QThread>
+@@ -74,6 +75,9 @@
+     /// Options apply to the next start; existing callers retain four connections
+     /// in a single redundancy group. Independent sessions allow concurrent STARTDT.
+     void setServerOptions(int maxConnections, bool independentSessions = false);
++    /// Configure exact client IPs before start. An empty list preserves legacy access.
++    /// Invalid lists are rejected without changing the current policy.
++    bool setAllowedClientAddresses(const QStringList &addresses);
+     /// Configure CA field width (1 or 2 bytes) for the next start. Default is 2.
+     bool setCommonAddressSize(int bytes);
+     /// Configure before start. When false, an unconfirmed outgoing I frame reaching T1
+diff --git a/core/src/iec104/iec104server.cpp b/core/src/iec104/iec104server.cpp
+--- a/core/src/iec104/iec104server.cpp
++++ b/core/src/iec104/iec104server.cpp
+@@ -3,6 +3,7 @@
+ #include "iec104serverworker.h"
+ 
+ #include <atomic>
++#include <QHostAddress>
+ #include <cmath>
+ #include <utility>
+ 
+@@ -175,6 +176,26 @@
+ {
+     QMetaObject::invokeMethod(m_worker, "setServerOptions", Qt::QueuedConnection,
+                              Q_ARG(int, maximum), Q_ARG(bool, independent));
++}
++
++bool Iec104Server::setAllowedClientAddresses(const QStringList &addresses)
++{
++    if (addresses.size() > 64) return false;
++    QList<QHostAddress> parsed;
++    for (const auto &text : addresses) {
++        QHostAddress ip;
++        if (text != text.trimmed() || !ip.setAddress(text) || ip.isNull()
++            || ip.isMulticast() || ip == QHostAddress::AnyIPv4 || ip == QHostAddress::AnyIPv6)
++            return false;
++        bool ipv4 = false; const auto value = ip.toIPv4Address(&ipv4);
++        if (ipv4) ip = QHostAddress(value);
++        if (parsed.contains(ip)) return false;
++        parsed.append(ip);
++    }
++    auto *worker = m_worker;
++    return QMetaObject::invokeMethod(worker, [worker, parsed] {
++        worker->setAllowedClientAddresses(parsed);
++    }, Qt::QueuedConnection);
+ }
+ 
+ bool Iec104Server::setCommonAddressSize(int bytes)
+diff --git a/core/src/iec104/iec104serverworker.h b/core/src/iec104/iec104serverworker.h
+--- a/core/src/iec104/iec104serverworker.h
++++ b/core/src/iec104/iec104serverworker.h
+@@ -9,6 +9,7 @@
+ #include <QBitArray>
+ #include <QSharedPointer>
+ #include <QElapsedTimer>
++#include <QHostAddress>
+ #include <atomic>
+ #include <memory>
+ #include <utility>
+@@ -73,6 +74,7 @@
+     void removeTypedCommandMapping(int commandIoa, quint8 commandTypeId);
+     void setLegacyCommandFormatEnabled(bool enabled) { m_legacyCommands = enabled; }
+     void setServerOptions(int maximum, bool independent);
++    void setAllowedClientAddresses(const QList<QHostAddress> &addresses) { m_allowedClientAddresses = addresses; }
+     void setDisconnectOnIFrameTimeout(bool enabled) { m_disconnectOnIFrameTimeout = enabled; }
+     void setResponseOptions(bool interrogation, bool clockSync);
+     void setRequiredModelPointCount(int points) { m_requiredModelPoints=points; }
+@@ -249,6 +251,7 @@
+     quint64 m_nextSessionId = 1;
+     int m_maxConnections = 4;
+     int m_connectionLimit = 4;
++    QList<QHostAddress> m_allowedClientAddresses;
+     bool m_independentSessions = false;
+     bool m_disconnectOnIFrameTimeout = true;
+     bool m_activeDisconnectOnIFrameTimeout = true;
+diff --git a/core/src/iec104/iec104serverworker.cpp b/core/src/iec104/iec104serverworker.cpp
+--- a/core/src/iec104/iec104serverworker.cpp
++++ b/core/src/iec104/iec104serverworker.cpp
+@@ -629,6 +629,17 @@
+     auto *self = static_cast<Iec104ServerWorker *>(parameter);
+     const QString endpoint = QString::fromUtf8(ipAddress);
+     self->reportEvent(QString("连接请求：%1").arg(endpoint));
++    if (!self->m_allowedClientAddresses.isEmpty()) {
++        QHostAddress peer;
++        bool valid = peer.setAddress(endpoint);
++        bool ipv4 = false; const auto address = peer.toIPv4Address(&ipv4);
++        if (ipv4) peer = QHostAddress(address);
++        if (!valid || !self->m_allowedClientAddresses.contains(peer)) {
++            emit self->connectionRejected(self->m_generation, endpoint,
++                                          QStringLiteral("来源地址不在允许列表"));
++            return false;
++        }
++    }
+     if (self->m_sessions.size() >= self->m_connectionLimit) {
+         emit self->connectionRejected(self->m_generation, endpoint,
+                                       QStringLiteral("已达到服务端连接数上限"));
+diff --git a/core/src/iec104/README.md b/core/src/iec104/README.md
+--- a/core/src/iec104/README.md
++++ b/core/src/iec104/README.md
+@@ -287,3 +287,5 @@
+ 可选 `requestPointUpdates` 在 `start()`/`stop()` 换代时也会结算未收到回执的批次一次。
+ 此时空结果表示效果未知，不能据此重放；旧 Worker 的回执不会污染新批次。
+ `interruptedBatchSettlesOnce` 回归覆盖停止、重启、完成回调内再次提交和重复停止。
++
++服务端可在启动前设置允许连接的来源 IP 列表；缺省为空表示维持原无限制行为。配置非空列表后，连接请求在创建会话前按实际来源地址检查；这不替代身份认证。
+diff --git a/core/tests/iec104/testiec104protocol.cpp b/core/tests/iec104/testiec104protocol.cpp
+--- a/core/tests/iec104/testiec104protocol.cpp
++++ b/core/tests/iec104/testiec104protocol.cpp
+@@ -103,6 +103,7 @@
+     void serverSessionsAndResponseOptions();
+     void serverRejectsOccupiedEndpoint();
+     void serverConnectionLimitValidation();
++    void serverAllowedClientAddresses();
+     void initTestCase() { qRegisterMetaType<Iec104Client::ConnState>("Iec104Client::ConnState"); }
+     void telemetry_data();
+     void telemetry();
+@@ -1516,6 +1517,27 @@
+     }
+ }
+ 
++void Iec104ProtocolTest::serverAllowedClientAddresses()
++{
++    Iec104Server server;
++    QVERIFY(server.setAllowedClientAddresses({QStringLiteral("127.0.0.2")}));
++    QVERIFY(!server.setAllowedClientAddresses({QStringLiteral("bad-address")}));
++    quint16 port; startServer(server, &port);
++    QSignalSpy rejected(&server, &Iec104Server::connectionRejected);
++    WirePeer denied;
++    denied.socket.connectToHost(QStringLiteral("127.0.0.1"), port);
++    QTRY_COMPARE_WITH_TIMEOUT(rejected.size(), 1, 3000);
++    QCOMPARE(rejected.first().at(0).toString(), QStringLiteral("127.0.0.1"));
++    QVERIFY(!denied.active);
++    QSignalSpy stopped(&server, &Iec104Server::stopped);
++    server.stop(); QTRY_COMPARE(stopped.size(), 1);
++    QVERIFY(server.setAllowedClientAddresses({QStringLiteral("127.0.0.1")}));
++    server.start(QStringLiteral("127.0.0.1"), port, 1); QTRY_VERIFY(server.isRunning());
++    WirePeer allowed; allowed.socket.connectToHost(QStringLiteral("127.0.0.1"), port);
++    QTRY_VERIFY_WITH_TIMEOUT(allowed.active, 3000);
++    QCOMPARE(server.clientCount(), 1);
++}
++
+ void Iec104ProtocolTest::serverRejectsOccupiedEndpoint()
+ {
+     Iec104Server first, second;
+diff --git a/core/docs/api-stability.md b/core/docs/api-stability.md
+--- a/core/docs/api-stability.md
++++ b/core/docs/api-stability.md
+@@ -1067,3 +1067,13 @@
+ after all authorizers and progress observers. Local terminal observers can revoke
+ a previously retained prefix; the final check repeats until it is stable. Expired
+ or revoked entries finish as not applied without replaying already admitted items.
++
++## IEC104 accepted client addresses (development)
++
++`Iec104Server::setAllowedClientAddresses` validates a bounded list of exact IP
++addresses and queues it on the server worker. An empty list retains the legacy
++unrestricted behavior. Invalid addresses or duplicates do not change the
++policy. Configure the policy before starting the server; subsequent policy
++changes do not disconnect existing sessions. The connection callback checks
++new peers before admitting an IEC 104 session. This source-address check is not
++cryptographic authentication and observes addresses after any network NAT.

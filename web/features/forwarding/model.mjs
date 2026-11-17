@@ -14,6 +14,18 @@ export function literalIp(value) {
   if (!value.includes(':') || /[^0-9a-fA-F:.]/.test(value)) return false;
   try { return new URL(`http://[${value}]/`).hostname.startsWith('['); } catch { return false; }
 }
+export function validAllowedClientAddresses(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 64) return false;
+  const normalized = new Set();
+  for (const address of value) {
+    if (!literalIp(address) || address === '0.0.0.0' || address === '::' || /^ff/i.test(address)
+      || (!address.includes(':') && Number(address.split('.')[0]) >= 224)) return false;
+    let canonical; try { canonical = new URL(`http://${address.includes(':') ? `[${address}]` : address}/`).hostname; } catch { return false; }
+    if (normalized.has(canonical)) return false;
+    normalized.add(canonical);
+  }
+  return true;
+}
 export function newStableId(prefix) { return `${prefix}-${globalThis.crypto.randomUUID()}`; }
 export const emptyConfiguration = projectId => ({schemaVersion: 2, projectId, destinations: [], mappings: [], iec104Ranges: []});
 
@@ -87,7 +99,7 @@ export function validateConfiguration(value) {
     if (!exact(send, ['mode', 'deadband', 'intervalMs', 'durable']) || !Object.hasOwn(sendModeLabels, send.mode) || !finite(send.deadband) || send.deadband < 0 || !integer(send.intervalMs, 100, 86400000) || send.durable !== false) errors.push(`${prefix}：发送策略无效。当前仅支持非持久转发。`);
     const config = destination[destination.protocol];
     let configValid = false;
-    if (destination.protocol === 'iec104Server') configValid = exact(config, ['listenAddress', 'port', 'commonAddress', 'maximumConnections', 'independentSessions', 'interrogationEnabled', 'clockSynchronizationEnabled', 'stationTimeZone']) && literalIp(config.listenAddress) && integer(config.port, 1, 65535) && integer(config.commonAddress, 1, 65535) && integer(config.maximumConnections, 1, 64) && typeof config.independentSessions === 'boolean' && typeof config.interrogationEnabled === 'boolean' && config.clockSynchronizationEnabled === false && text(config.stationTimeZone, 128);
+    if (destination.protocol === 'iec104Server') configValid = exact(config, ['listenAddress', 'port', 'commonAddress', 'maximumConnections', 'independentSessions', 'interrogationEnabled', 'clockSynchronizationEnabled', 'stationTimeZone',...(Object.hasOwn(config||{},'allowedClientAddresses')?['allowedClientAddresses']:[])]) && (!Object.hasOwn(config,'allowedClientAddresses')||validAllowedClientAddresses(config.allowedClientAddresses)) && literalIp(config.listenAddress) && integer(config.port, 1, 65535) && integer(config.commonAddress, 1, 65535) && integer(config.maximumConnections, 1, 64) && typeof config.independentSessions === 'boolean' && typeof config.interrogationEnabled === 'boolean' && config.clockSynchronizationEnabled === false && text(config.stationTimeZone, 128);
     if (destination.protocol === 'modbusTcpServer') configValid = exact(config, ['listenAddress', 'port', 'defaultUnitId', 'maximumConnections', 'writePolicy']) && literalIp(config.listenAddress) && integer(config.port, 1, 65535) && integer(config.defaultUnitId, 1, 247) && integer(config.maximumConnections, 1, 64) && config.writePolicy === 'reject';
     if (destination.protocol === 'udpSender') {
       const patrol = config?.payloadProfileId === 'ev8000.point.v1';

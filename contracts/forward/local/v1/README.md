@@ -1,5 +1,7 @@
 # 本机采集转发配置候选 v1
 
+IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧版无限制行为。限制仅对实际 TCP 来源地址匹配，运行模型使用 schemaVersion 7，并在配置激活后生效。
+
 本目录规定本机采集转发开发候选的规范化配置和接口；完整产品验收尚未完成。顶层为 `schemaVersion: 1` 和 `channels`、`points`、`destinations`、`mappings` 四个数组；每条记录的 `id` 在所属数组内唯一，点引用通道，映射引用点和转发目标。保存按 ID 排序后计算 SHA-256。未知字段拒绝，不存原始点表或运行数据。
 
 首批模型适配 IEC 104 采集：通道 `protocol: iec104`。通道包含 `id`、`name`、`enabled`、设备 `address`、`port`、`commonAddress`、`timeZone`，可包含 `localAddress`、`autoReconnect`、`reconnectIntervalMs` 和 `automaticGeneralInterrogation`。未指定重连间隔时为 20000 毫秒，显式设置仍按该值生效（底层最短 100 毫秒）；总召或启动就绪超时的单通道重试使用相同间隔。点包含 `id`、`channelId`、`name`、`enabled`、`type`（`single_point`、`double_point`、`analog` 或 `counter`）、信息体 `address`、IEC 类型 `typeId` 与 `unit`。

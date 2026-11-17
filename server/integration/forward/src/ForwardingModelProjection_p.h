@@ -89,6 +89,14 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
         if(protocol==u"iec104Server"){
             Iec104ServerConfig s;s.listenAddress=settings.value("listenAddress").toString();s.port=quint16(settings.value("port").toInt());s.commonAddress=quint16(settings.value("commonAddress").toInt());
             s.maximumConnections=settings.value("maximumConnections").toInt();s.independentSessions=settings.value("independentSessions").toBool();s.interrogationEnabled=settings.value("interrogationEnabled").toBool();
+            if(settings.contains("allowedClientAddresses")){
+#if defined(POWERCOMM_IEC104_ALLOWED_CLIENTS_V1)
+                const auto list=settings.value("allowedClientAddresses");if(!list.isArray()||list.toArray().isEmpty()||list.toArray().size()>64)return QStringLiteral("MODEL_FORWARDING_INVALID");for(const auto&value:list.toArray()){if(!value.isString())return QStringLiteral("MODEL_FORWARDING_INVALID");s.allowedClientAddresses.append(value.toString());}
+                model->schemaVersion=7;
+#else
+                return QStringLiteral("MODEL_FORWARD_ALLOWED_CLIENTS_UNSUPPORTED");
+#endif
+            }
             if(settings.value("clockSynchronizationEnabled")!=QJsonValue(false))return QStringLiteral("MODEL_FORWARD_CONTROL_DISABLED");
             s.clockSynchronizationEnabled=false;s.stationTimeZone=settings.value("stationTimeZone").toString();channel.protocol=ProtocolKind::Iec104;channel.role=ChannelRole::Server;channel.config=s;
         }else if(protocol==u"modbusTcpServer"){

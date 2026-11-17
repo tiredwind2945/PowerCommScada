@@ -205,9 +205,9 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
 #endif
     }
     if (!decoded) return AppStatus::failure(decoded.error());
-    if (decoded.value().schemaVersion != 6)
+    if (decoded.value().schemaVersion != 6 && decoded.value().schemaVersion != 7)
         return AppStatus::failure({AppErrorCode::InvalidProject,
-                                   QStringLiteral("运行工程须为 schemaVersion=6"), {}, {}});
+                                   QStringLiteral("运行工程须为 schemaVersion=6/7"), {}, {}});
     EndpointConfigs configs;
     QHash<QString,std::shared_ptr<Ev8000SendStatistics>> sendStatistics;
     if (!patrolExtension.isUndefined()) {

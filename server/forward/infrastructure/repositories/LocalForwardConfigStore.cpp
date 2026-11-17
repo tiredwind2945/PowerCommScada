@@ -30,7 +30,7 @@ const QStringList Tables{"channels", "points", "destinations", "mappings"};
 const QList<QSet<QString>> Fields{
     {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation"},
     {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled"},
-    {"id", "name", "enabled", "protocol", "address", "localAddress", "localPort", "port", "commonAddress", "timeZone", "intervalMs", "deadband", "sendMode", "maximumConnections", "independentSessions", "interrogationEnabled", "qualityLossPolicy", "defaultUnitId", "payloadProfileId", "maximumDatagramBytes", "batchWindowMs", "maximumPointsPerBatch", "ackMode", "ackTimeoutMs", "maximumRetries", "maximumPendingBatches", "stationId", "timestampZone", "missingSourceTime"},
+    {"id", "name", "enabled", "protocol", "address", "localAddress", "localPort", "port", "commonAddress", "timeZone", "intervalMs", "deadband", "sendMode", "maximumConnections", "independentSessions", "interrogationEnabled", "qualityLossPolicy", "defaultUnitId", "payloadProfileId", "maximumDatagramBytes", "batchWindowMs", "maximumPointsPerBatch", "ackMode", "ackTimeoutMs", "maximumRetries", "maximumPendingBatches", "stationId", "timestampZone", "missingSourceTime", "allowedClientAddresses"},
     {"id", "pointId", "destinationId", "enabled", "address", "type", "typeId", "operation", "scale", "offset", "unitId", "table", "valueEncoding", "registerCount", "wordOrder", "byteOrder", "key", "monitorIndex"}
 };
 
@@ -61,6 +61,11 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 if (!Fields[group].contains(it.key())) { *error = "unknown configuration field"; return false; }
                 const auto v = it.value();
                 const QString key = it.key();
+                if (key == "allowedClientAddresses") {
+                    if (group != 2 || !v.isArray() || v.toArray().isEmpty() || v.toArray().size() > 64) { *error = "invalid allowed client addresses"; return false; }
+                    for (const auto &address : v.toArray()) if (!address.isString() || address.toString().size() > 45) { *error = "invalid allowed client address"; return false; }
+                    continue;
+                }
                 const bool stringField = key == "id" || key == "channelId" || key == "pointId"
                     || key == "destinationId" || key == "name" || key == "protocol"
                     || key == "type" || key == "unit" || key == "timeZone" || key == "localAddress"

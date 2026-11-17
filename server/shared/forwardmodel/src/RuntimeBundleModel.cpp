@@ -38,7 +38,7 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
         const auto &model = decoded.value();
         const auto encoded = ProjectModelJsonCodec::encode(model);
         if (!encoded || encoded.value() != bundle.blocks[i]) return fail("RUNTIME_BUNDLE_MODEL_CANONICAL");
-        if (model.schemaVersion != 6 || model.channels.isEmpty() || model.channels.size()>129
+        if ((model.schemaVersion != 6 && model.schemaVersion != 7) || model.channels.isEmpty() || model.channels.size()>129
             || model.points.size()!=descriptor.pointCount+model.mappings.size()
             || model.bindings.size()!=model.points.size()
             || model.forwardConflictPolicy!=result.model.forwardConflictPolicy
@@ -61,7 +61,11 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
                     return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
             } else if(channel.role!=ChannelRole::Server||!output||output->clockSynchronizationEnabled)
                 return fail("RUNTIME_BUNDLE_OUTPUT_CHANNEL_SCOPE");
-            ProjectModel single;single.channels.append(channel);
+            ProjectModel single;
+#if defined(POWERCOMM_IEC104_ALLOWED_CLIENTS_V1)
+            if (output && !output->allowedClientAddresses.isEmpty()) { single.schemaVersion=7; result.model.schemaVersion=7; }
+#endif
+            single.channels.append(channel);
             const auto bytes=ProjectModelJsonCodec::encode(single);
             if(!bytes)return fail("RUNTIME_BUNDLE_CHANNEL_ENCODING");
             const auto existing=channelBytes.constFind(channel.id.value);

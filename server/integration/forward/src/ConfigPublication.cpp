@@ -108,7 +108,10 @@ bool ForwardConfigCodec::encodePrepare(const PrepareForwardConfig &request,
                   request.expectedActualRevision.isEmpty()
                       ? QJsonValue(QJsonValue::Null)
                       : QJsonValue(request.expectedActualRevision));
-    object.insert(QStringLiteral("modelSchemaVersion"), 6);
+    const auto modelObject=QJsonDocument::fromJson(request.projectModelJson).object();
+    const auto version=modelObject.value("schemaVersion").toInt(6);
+    if(version!=6&&version!=7)return fail(u"PrepareConfig 运行模型版本无效",error);
+    object.insert(QStringLiteral("modelSchemaVersion"), version);
     object.insert(QStringLiteral("initiatedBy"), request.initiatedBy);
     object.insert(QStringLiteral("changeScope"), QStringLiteral("fullNodeRuntime"));
     object.insert(QStringLiteral("requiredCapabilities"), capabilities);
