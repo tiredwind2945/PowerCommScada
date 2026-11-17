@@ -210,9 +210,13 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await target.getByLabel('目标名称').fill('local-test-target');
     await target.locator('summary').filter({hasText:'连接参数与地址说明'}).click();
     await target.getByLabel('监听端口').fill(String(targetPort));
+    await target.getByRole('button',{name:'添加',exact:true}).click();
+    await target.getByText('请填写有效且不重复的接收方 IP。').waitFor();
+    await target.getByLabel('允许连接的接收方 IP 1').fill('127.0.0.1');
     await target.getByRole('button',{name:'添加',exact:true}).click();await target.waitFor({state:'hidden'});
     const selectionReads=[];const observeSelection=request=>selectionReads.push(new URL(request.url()).pathname);page.on('request',observeSelection);
     await page.getByRole('button',{name:'选点',exact:true}).click();
+    await page.getByRole('tab',{name:'采集点',exact:true}).click();
     await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor({timeout:15000});
     page.off('request',observeSelection);
     if(selectionReads.includes('/api/forward-local/v1/configuration')||!selectionReads.includes('/api/forward-local/v1/catalog'))throw Error(`empty selection must page without full configuration: ${selectionReads}`);
@@ -221,11 +225,11 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     if(!forwardResponse.ok())throw Error(`forward save failed: ${forwardResponse.status()} ${await forwardResponse.text()}`);
     await page.getByText(/配置已保存/).first().waitFor({timeout:15000});
     const forwarded=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(response=>response.json()));
-    if(forwarded.configuration.destinations.length!==1||forwarded.configuration.destinations[0].port!==targetPort||forwarded.configuration.points.length!==2||forwarded.configuration.mappings.length!==2)throw Error('forwarding configuration did not preserve acquisition and mappings');
+    if(forwarded.configuration.destinations.length!==1||forwarded.configuration.destinations[0].port!==targetPort||forwarded.configuration.destinations[0].allowedClientAddresses?.[0]!=='127.0.0.1'||forwarded.configuration.points.length!==2||forwarded.configuration.mappings.length!==2)throw Error('forwarding configuration did not preserve acquisition, allowed clients and mappings');
     await page.getByRole('navigation',{name:'转发配置内容'}).getByRole('button',{name:'转发配置',exact:true}).click();
     await page.getByRole('region',{name:'转发配置',exact:true}).getByRole('button',{name:'刷新',exact:true}).click();
     const existingReads=[];const observeExisting=request=>existingReads.push(new URL(request.url()).pathname);page.on('request',observeExisting);
-    await page.getByRole('button',{name:'选点',exact:true}).click();await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'选点',exact:true}).click();await page.getByRole('tab',{name:'采集点',exact:true}).click();await page.getByRole('region',{name:'采集点表'}).getByText('Switch',{exact:true}).waitFor();
     await page.getByRole('tab',{name:/已选转发点/}).click();await page.getByRole('region',{name:'已选转发点表'}).getByText('Switch',{exact:true}).waitFor();page.off('request',observeExisting);
     if(existingReads.includes('/api/forward-local/v1/configuration')||!existingReads.includes('/api/forward-local/v1/selection'))throw Error(`existing selection loaded full configuration: ${existingReads}`);
     await page.locator('#ops-tab-realtime').click();
