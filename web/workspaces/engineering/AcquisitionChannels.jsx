@@ -8,7 +8,7 @@ export function AcquisitionChannelActions({sources, disabled, limit, onAdd, onBa
   return <div className="ps-channel-toolbar-actions">{toolbarActions}<button type="button" className="eg-button" disabled={disabled||sources.length>=limit} onClick={onBatchImport}>批量导入</button><button type="button" className="eg-button primary" disabled={disabled||sources.length>=limit} onClick={onAdd}><Plus size={16} aria-hidden="true"/>添加采集通道</button></div>;
 }
 
-export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,onEdit,onRemove,sourceRef,runtimeChannelId,warnings=[],toolbarActions,showToolbar=true}) {
+export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,onEdit,onRemove,onExport,exportDisabled=false,sourceRef,runtimeChannelId,warnings=[],toolbarActions,showToolbar=true}) {
   return <section className="ps-acquisition-channels" aria-label="采集通道">
     {showToolbar&&<div className="ps-channel-toolbar"><span>{sources.length} 个通道</span><AcquisitionChannelActions {...{sources,disabled,limit,onAdd,onBatchImport,toolbarActions}}/></div>}
     {sources.length ? <div className="ps-channel-table-wrap"><table className="ps-channel-table">
@@ -18,7 +18,7 @@ export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,
         <td><span className="ps-channel-address">{source.remoteAddress||'—'}</span><small>端口 {source.port||'自动'} · 公共地址 {source.commonAddress||'自动'}</small></td>
         <td><span className="ps-channel-file-name" title={source.files.map(file=>file.name).join('、')}><FileText size={17} aria-hidden="true"/>{source.files.map(file=>file.name).join('、')||'未选择点表'}</span>{source.files.map(file=><PointFileWarnings key={file.fileId} warnings={warnings.find(item=>item.fileId===file.fileId&&item.sha256===file.sha256)?.items}/>)}</td>
         <td><span className="ps-channel-status">{source.remoteAddress&&source.files.length?'已填写':'待完善'}</span></td>
-        <td><div className="ps-channel-row-actions"><button type="button" disabled={disabled} aria-label={`编辑${source.name}`} onClick={()=>onEdit(index)}>编辑</button><button type="button" disabled={disabled} aria-label={`移除${source.name}`} onClick={()=>onRemove(index)}>移除</button></div></td>
+        <td><div className="ps-channel-row-actions"><button type="button" disabled={disabled} aria-label={`编辑${source.name}`} onClick={()=>onEdit(index)}>编辑</button><button type="button" disabled={disabled} aria-label={`移除${source.name}`} onClick={()=>onRemove(index)}>移除</button>{onExport&&<button type="button" disabled={disabled||exportDisabled} aria-label={`导出${source.name}采集点表`} title={exportDisabled?'请先保存并生效':'导出已保存的采集点表'} onClick={()=>onExport(source)}>导出点表</button>}</div></td>
       </tr>)}</tbody>
     </table></div> : <div className="ps-channel-empty"><strong>还没有采集通道</strong><span>选择点表，填写装置 IP 即可添加。</span></div>}
   </section>;

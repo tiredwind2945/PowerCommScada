@@ -7,6 +7,7 @@ import {createPortal} from 'react-dom';
 import {FileText, PencilSimple} from '@phosphor-icons/react';
 import {createSetupClient,emptySetup,newSource,readSetupFile,setupInputLimits,validateSetupFiles} from './../../features/project/setup-client.mjs';
 import {createLocalForwardSetupClient} from '../../features/project/local-forward-setup-client.mjs';
+import {choosePointTableFile,readLocalPointTable,writePointTable} from '../../features/project/local-point-table-export.mjs';
 import {localForwardRuntimeTitle,localForwardSaveNotice} from '../../features/project/local-forward-status.mjs';
 import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import {createScreenClient} from '../../features/screens/client.mjs';
@@ -176,6 +177,15 @@ export function ProjectSetup({context}) {
   },[context.revisionId,context.project?.activeRevisionId,busy,dirty]);
   useEffect(()=>{if(!loaded&&!dirty)setName(context.project?.name||'');},[context.project?.name,loaded,dirty]);
   function errorMessage(error){if(!current.current)return;setFailure(true);setMessage(error.message||'工程操作未完成，请重新读取。');if(error.operationId)setUncertain(true);if(error.status===401)callbacks.current.onSessionExpired?.();}
+  async function exportChannel(source){
+    if(!context.localForward||dirty||busyRef.current||!loaded?.revisionRowVersion)return;
+    busyRef.current=true;setBusy(true);setFailure(false);setMessage('');
+    const token=++serial.current,epoch=context.epoch,projectId=context.project?.projectId;
+    const isCurrent=()=>current.current&&serial.current===token&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.project?.projectId===projectId;
+    try{const handle=await choosePointTableFile('acquisition',source.name);if(!isCurrent())return;setMessage('正在读取已保存的采集点表…');const table=await readLocalPointTable({kind:'acquisition',id:source.channelId,generation:loaded.revisionRowVersion,csrfToken:context.csrfToken,isCurrent});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage('');}
+    catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else errorMessage(error);}}
+    finally{if(current.current&&serial.current===token){busyRef.current=false;setBusy(false);}}
+  }
   function edit(next){if(!busyRef.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}setChannelError('');if(next.auxiliaryDraft?.runtime)next.auxiliaryDraft.runtime.confirmed=false;setInput(next);setImportEvidence(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&file.sha256===entry.sourceSha256))));setImportWarnings(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))));setDirty(true);setPreview(false);setFailure(false);setMessage('');}
   function closeAuxiliary(){setAuxiliaryPage(false);setAuxiliaryPending(false);if(revision.current)void load(revision.current);}
   function sourceEdit(index,key,value){const data=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));if(sharedAcquisition&&!data.sources[index]&&index===0)data.sources.push(structuredClone(pendingQuickSource.current));data.sources[index][key]=value;edit(data);}
@@ -455,7 +465,7 @@ export function ProjectSetup({context}) {
     onImported={async receipt=>{const info=await load(context.revisionId,{preserveMessage:true});callbacks.current.onCommitted?.({revisionId:context.localForward?info?.revisionId:receipt.revisionId,projectName:info?.projectName||project.name,revisionRowVersion:context.localForward?info?.revisionRowVersion:receipt.revisionRowVersion,generated:context.localForward||!!(info?.generationInputCurrent??info?.generationCurrent),forwardingSaved:true});setFailure(!info);setMessage(context.localForward?(info?(receipt.cleared?'配置已清空，请核对运行状态。':'已恢复配置，请核对运行状态。'):'配置已提交，但读取失败，请重新读取。'):(info?'已导入，待检查与发布。请核对现场地址和节点。':'导入已提交，但配置读取失败，请重新读取后检查。'));}}/>;
   const backupToolbarAction=business==='forward'&&ready&&!chooseDraft&&(backupControl||(!project.activeRevisionId&&<button type="button" className="eg-button" disabled={disabled||dirty||!!context.drafts?.length} onClick={()=>void createImportDraft()}>导入配置</button>));
   const sourceFields=sharedAcquisition?<>
-    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} toolbarActions={backupToolbarAction} showToolbar={!context.localForward} onAdd={addSource} onBatchImport={()=>setBatchImport(true)} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
+    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} toolbarActions={backupToolbarAction} showToolbar={!context.localForward} onAdd={addSource} onBatchImport={()=>setBatchImport(true)} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={context.localForward?exportChannel:undefined} exportDisabled={dirty||!loaded?.revisionRowVersion} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
       const next=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));next.sources.push(...sources);validateSetupFiles(next);const cleared=clearSequentialResolutions(next);edit(next);
       setImportEvidence(previous=>[...previous,...rows.flatMap(row=>row.result.files.map(entry=>({...entry,sourceSha256:row.upload.sha256})))]);

@@ -5,6 +5,7 @@ import {addSelectedPoints, applyIec104ChannelBatch, insertIec104ForwardPoint, ve
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {createLocalForwardingClient} from './local-forward-client.mjs';
+import {choosePointTableFile,readLocalPointTable,writePointTable} from '../project/local-point-table-export.mjs';
 import {beginLocalForwardOperation} from '../project/local-forward-operation.mjs';
 import {importForwardingCsv} from './csv-import.mjs';
 import {protocolLabels, pointLabels, sendModeLabels, createDestination, createMapping, sourceEligibility, validateConfiguration, configurationRuntimeIssues, mappingCanRun, sourceCanRun, newStableId} from './model.mjs';
@@ -126,6 +127,15 @@ export function ForwardingEditor({context}) {
     try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return; install(body); setMessage(sharedForwarding ? '' : '工程中心是正式配置权威。保存草稿后，通过工程检查与发布使节点生效。'); }
     catch (error) { if (n === serial.current) failure(error); }
     finally { if (n === serial.current) setBusy(false); }
+  }
+  async function exportTarget(target) {
+    if(!context.localForward||dirty||busy||!page||editorPending)return;
+    const n=begin(),epoch=context.epoch,projectId=context.projectId,revisionId=context.revisionId;
+    const isCurrent=()=>n===serial.current&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.projectId===projectId&&callbacks.current.revisionId===revisionId;
+    setMessage('');
+    try{const handle=await choosePointTableFile('forwarding',target.name);if(!isCurrent())return;setMessage('正在读取已保存的转发点表…');const table=await readLocalPointTable({kind:'forwarding',id:target.destinationId,generation:page.revisionRowVersion,csrfToken:context.csrfToken,isCurrent,signal:controller.current.signal});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage('');}
+    catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else failure(error);}}
+    finally{if(n===serial.current)setBusy(false);}
   }
   function update(transform) { if (editable) setConfiguration(previous => transform(structuredClone(previous))); }
   function patchDestination(values) { update(next => ({...next, destinations: next.destinations.map(item => item.destinationId === selectedId ? {...item, ...values} : item)})); }
@@ -379,7 +389,7 @@ export function ForwardingEditor({context}) {
     onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
-    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}}
+    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={context.localForward?target=>void exportTarget(target):undefined}
     onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
