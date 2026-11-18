@@ -81,7 +81,7 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
           const oldPoint=oldPoints.get(point.id);
           if(oldPoint && (oldPoint.name!==point.name || (oldPoint.unit||'')!==(point.unit||'')))
             throw Error('替换点表会改变已有点名或单位，请先核对并通过点表维护处理。');
-          points.push(oldPoint?{...point,...oldPoint}:point);
+          points.push(oldPoint?{...point,...oldPoint,...(point.sourceOrder===undefined?{}:{sourceOrder:point.sourceOrder,sourceSheet:point.sourceSheet,sourceSheetOrder:point.sourceSheetOrder})}:point);
         }
       }
     }

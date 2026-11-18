@@ -16,6 +16,15 @@ const receipt = {schemaVersion: 1, projectId: context.projectId, revisionId: con
 const storage = () => { const values = new Map(); return {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values}; };
 const sourcePage = () => ({schemaVersion: 1, projectId: context.projectId, revisionId: context.revisionId, revisionRowVersion: '9007199254740993', nodes: [{nodeId: 'node-1'}, {nodeId: 'node-2'}], points: [{pointId: point.id, name: point.name, type: point.type, unit: point.unit, sourceStatus: point.sourceStatus, sources: structuredClone(point.inputs)}], nextAfterPointId: ''});
 
+test('new IEC 104 destinations listen on all IPv4 interfaces while existing addresses remain valid', () => {
+  const value = fixture('iec104Server');
+  assert.equal(value.destinations[0].iec104Server.listenAddress, '0.0.0.0');
+  assert.deepEqual(validateConfiguration(value), []);
+  value.destinations[0].iec104Server.listenAddress = '127.0.0.1';
+  assert.deepEqual(validateConfiguration(value), []);
+  assert.equal(createDestination('modbusTcpServer').modbusTcpServer.listenAddress, '127.0.0.1');
+});
+
 test('source chooser requires a verified active unique source on the selected node', () => {
   assert.equal(sourceEligibility(point, 'node-1').eligible, true);
   assert.match(sourceEligibility(point, 'other-node').reason, /其他执行节点/);

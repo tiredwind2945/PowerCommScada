@@ -29,7 +29,7 @@ const QStringList Names{"channels", "points", "destinations", "mappings"};
 const QStringList Tables{"channels", "points", "destinations", "mappings"};
 const QList<QSet<QString>> Fields{
     {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation"},
-    {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled"},
+    {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled", "sourceOrder", "sourceSheet", "sourceSheetOrder"},
     {"id", "name", "enabled", "protocol", "address", "localAddress", "localPort", "port", "commonAddress", "timeZone", "intervalMs", "deadband", "sendMode", "maximumConnections", "independentSessions", "interrogationEnabled", "qualityLossPolicy", "defaultUnitId", "payloadProfileId", "maximumDatagramBytes", "batchWindowMs", "maximumPointsPerBatch", "ackMode", "ackTimeoutMs", "maximumRetries", "maximumPendingBatches", "stationId", "timestampZone", "missingSourceTime", "allowedClientAddresses"},
     {"id", "pointId", "destinationId", "enabled", "address", "type", "typeId", "operation", "scale", "offset", "unitId", "table", "valueEncoding", "registerCount", "wordOrder", "byteOrder", "key", "monitorIndex"}
 };
@@ -45,7 +45,8 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
         *error = "invalid configuration format"; return false;
     }
     *output = {{"schemaVersion", 1}};
-    QSet<QString> channelIds, pointIds, destinationIds;
+    QSet<QString> channelIds, pointIds, destinationIds, pointOrders;
+    QHash<QString,QString> sheetNames;
     qsizetype total = 0;
     for (int group = 0; group < Names.size(); ++group) {
         const auto value = input.value(Names[group]);
@@ -68,7 +69,7 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 }
                 const bool stringField = key == "id" || key == "channelId" || key == "pointId"
                     || key == "destinationId" || key == "name" || key == "protocol"
-                    || key == "type" || key == "unit" || key == "timeZone" || key == "localAddress"
+                    || key == "type" || key == "unit" || key == "sourceSheet" || key == "timeZone" || key == "localAddress"
                     || key == "sendMode" || key == "operation" || key == "qualityLossPolicy"
                     || key == "payloadProfileId" || key == "ackMode" || key == "timestampZone" || key == "missingSourceTime"
                     || key == "table" || key == "valueEncoding" || key == "wordOrder" || key == "byteOrder" || key == "key"
@@ -83,13 +84,13 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 if (key == "port" || key == "localPort" || key == "commonAddress" || key == "intervalMs" || key == "reconnectIntervalMs"
                     || key == "maximumConnections" || key == "typeId" || key == "defaultUnitId" || key == "unitId" || key == "registerCount"
                     || key == "maximumDatagramBytes" || key == "batchWindowMs" || key == "maximumPointsPerBatch" || key == "ackTimeoutMs"
-                    || key == "maximumRetries" || key == "maximumPendingBatches" || key == "stationId" || key == "monitorIndex"
+                    || key == "maximumRetries" || key == "maximumPendingBatches" || key == "stationId" || key == "monitorIndex" || key == "sourceOrder" || key == "sourceSheetOrder"
                     || (key == "address" && !stringField)) {
                     const double number = v.toDouble();
                     const double maximum = key == "port" || key == "localPort" || key == "commonAddress" || key == "stationId" || key == "monitorIndex" ? 65535.0
                         : key == "typeId" || key == "defaultUnitId" || key == "unitId" ? 255.0
                         : key == "address" ? 16777215.0 : 2147483647.0;
-                    if (number < 0 || number > maximum || number != std::floor(number)) {
+                    if (number < (key == "sourceOrder" || key == "sourceSheetOrder" ? 1 : 0) || number > maximum || number != std::floor(number)) {
                         *error = "configuration number out of range"; return false;
                     }
                 }
@@ -104,6 +105,18 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
             if ((group == 1 && !ref("channelId", channelIds)) ||
                 (group == 3 && (!ref("pointId", pointIds) || !ref("destinationId", destinationIds)))) {
                 *error = "configuration reference not found"; return false;
+            }
+            if (group == 1 && (row.contains("sourceOrder") || row.contains("sourceSheet") || row.contains("sourceSheetOrder"))) {
+                if (!row.contains("sourceOrder") || !row.contains("sourceSheet") || !row.contains("sourceSheetOrder")) {
+                    *error="incomplete source point order";return false;
+                }
+                const auto sheetKey=row.value("channelId").toString()+u'\0'+QString::number(row.value("sourceSheetOrder").toInt());
+                const auto orderKey=sheetKey+u'\0'+QString::number(row.value("sourceOrder").toInt());
+                const auto sheet=row.value("sourceSheet").toString();
+                if(pointOrders.contains(orderKey) || (sheetNames.contains(sheetKey) && sheetNames.value(sheetKey)!=sheet)) {
+                    *error="duplicate source point order";return false;
+                }
+                pointOrders.insert(orderKey);sheetNames.insert(sheetKey,sheet);
             }
             ids.insert(id.toString()); rows.append(row);
         }

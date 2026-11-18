@@ -30,7 +30,7 @@ export function newStableId(prefix) { return `${prefix}-${globalThis.crypto.rand
 export const emptyConfiguration = projectId => ({schemaVersion: 2, projectId, destinations: [], mappings: [], iec104Ranges: []});
 
 export function createDestination(protocol = 'iec104Server', nodeId = '') {
-  const config = protocol === 'iec104Server' ? {listenAddress: '127.0.0.1', port: 2404, commonAddress: 1, maximumConnections: 4, independentSessions: false, interrogationEnabled: true, clockSynchronizationEnabled: false, stationTimeZone: 'UTC'} :
+  const config = protocol === 'iec104Server' ? {listenAddress: '0.0.0.0', port: 2404, commonAddress: 1, maximumConnections: 4, independentSessions: false, interrogationEnabled: true, clockSynchronizationEnabled: false, stationTimeZone: 'UTC'} :
     protocol === 'modbusTcpServer' ? {listenAddress: '127.0.0.1', port: 502, defaultUnitId: 1, maximumConnections: 16, writePolicy: 'reject'} :
       {remoteAddress: '127.0.0.1', remotePort: 9000, localAddress: '127.0.0.1', localPort: 0, payloadProfileId: 'powercomm.point.v1', maximumDatagramBytes: 1400, batchWindowMs: 5, maximumPointsPerBatch: 64, ackMode: 'none', ackTimeoutMs: 1000, maximumRetries: 2, maximumPendingBatches: 256};
   return {destinationId: newStableId('destination'), name: '新转发目标', nodeId, enabled: false, protocol, [protocol]: config,

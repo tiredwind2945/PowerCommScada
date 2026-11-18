@@ -66,7 +66,7 @@ export function createLocalForwardingClient(context,fetchImpl) {
     projected=structuredClone(cfg);
     return {schemaVersion:1,projectId:context.projectId,revisionId:version,revisionRowVersion:snapshot.generation,configurationRowVersion:snapshot.generation,contentSha256:snapshot.sha256,configuration:cfg,partial:!full,mappingCounts:full?null:snapshot.configuration.mappingCounts};
   }
-  const pointFromCatalog=p=>({id:p.id,name:p.name,type:p.type,unit:p.unit||'',sourceStatus:(p.enabled??true)&&(p.channelEnabled??true)?'active':'disabled',inputs:[{bindingId:p.id,channelId:p.channelId,nodeId,enabled:(p.enabled??true)&&(p.channelEnabled??true),ioa:p.address,typeId:p.typeId}]});
+  const pointFromCatalog=p=>({id:p.id,name:p.name,type:p.type,unit:p.unit||'',...(Number.isSafeInteger(p.sourceOrder)?{sourceOrder:p.sourceOrder,sourceSheet:p.sourceSheet,sourceSheetOrder:p.sourceSheetOrder}:{}),sourceStatus:(p.enabled??true)&&(p.channelEnabled??true)?'active':'disabled',inputs:[{bindingId:p.id,channelId:p.channelId,nodeId,enabled:(p.enabled??true)&&(p.channelEnabled??true),ioa:p.address,typeId:p.typeId}]});
   async function sources({afterPointId='',nodeId:node='',q='',limit=64}={},signal){
     requireSnapshot();abortIfNeeded(signal);if(node&&node!==nodeId)throw Error('采集来源范围无效。');
     const result=await local.catalog({generation:snapshot.generation,sha256:snapshot.sha256,after:afterPointId,q,limit:String(limit)},signal);
@@ -87,7 +87,7 @@ export function createLocalForwardingClient(context,fetchImpl) {
     const byId=cachedPoints;
     if(selectedPointIds.some(id=>!byId.has(id)))throw Error('已选点资料不完整，请刷新后重试。');
     const indexed=selectedPointIds.map((id,index)=>({...byId.get(id),selectionIndex:index}));
-    const extra=new Set(searchSelectionIndexes);const filtered=indexed.filter(p=>(!channelId||p.inputs.some(i=>i.channelId===channelId))&&(!pointType||p.type===pointType)&&(!q||p.name.toLowerCase().includes(q.toLowerCase())||extra.has(p.selectionIndex)));
+    const extra=new Set(searchSelectionIndexes);const filtered=indexed.filter(p=>(!channelId||p.inputs.some(i=>i.channelId===channelId))&&(!pointType||p.type===pointType)&&(!q||p.name.toLowerCase().includes(q.toLowerCase())||p.id.toLowerCase().includes(q.toLowerCase())||extra.has(p.selectionIndex)));
     const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize)),actualPage=pageNumber==='last'?totalPages:Math.min(pageNumber,totalPages);
     return {revisionRowVersion:snapshot.generation,points:filtered.slice((actualPage-1)*pageSize,actualPage*pageSize),nodes:[{nodeId}],channels:snapshot.configuration.channels.map(c=>({channelId:c.id,nodeId,name:c.name})),totalCount:filtered.length,pageNumber:actualPage,pageSize,totalPages};
   }
@@ -117,5 +117,5 @@ export function createLocalForwardingClient(context,fetchImpl) {
     const mappings=value.mappings.map(m=>JSON.stringify(m)===JSON.stringify(oldM.get(m.mappingId))?existingM.get(m.mappingId):serializeMapping(m,protocols.get(m.destinationId)));
     const result=await local.apply({...snapshot.configuration,destinations,mappings},expectedGeneration);abortIfNeeded(signal);return result;
   }
-  return {draft,fullDraft:signal=>draft(signal,true),sources,sourcePage,save};
+  return {draft,fullDraft:signal=>draft(signal,true),sources,sourcePage,save,batchPageSize:400};
 }

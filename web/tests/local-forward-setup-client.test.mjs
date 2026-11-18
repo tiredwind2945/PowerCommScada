@@ -60,3 +60,10 @@ test('rejects a changed configuration before saving channel edits',async()=>{
  }});
  const result=await client.read();await assert.rejects(client.saveAndApply(result.setup),error=>error.status===409);assert.equal(writes,0);
 });
+test('重新导入保留已有映射并更新原表工作表及点序',async()=>{
+ const parsed={...point,sourceOrder:7,sourceSheet:'遥信',sourceSheetOrder:1};
+ const {client,calls}=fixture([parsed]);const result=await client.read();const f=file();result.setup.sources[0].files=[f];
+ await client.checkPointFile({channelId:'c1',file:f});await client.saveAndApply(result.setup);
+ const configuration=JSON.parse(calls.find(x=>x.url.endsWith('/apply')).options.body).configuration;
+ assert.deepEqual(configuration.mappings,cfg.mappings);assert.equal(configuration.points[0].sourceOrder,7);assert.equal(configuration.points[0].sourceSheet,'遥信');assert.equal(configuration.points[0].sourceSheetOrder,1);
+});

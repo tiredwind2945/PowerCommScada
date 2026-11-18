@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QHash>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 #include <utility>
 #ifdef Q_OS_UNIX
@@ -119,7 +120,24 @@ public:
         QHash<QString,bool> enabled;
         for (const auto &v:config.value("channels").toArray()) {const auto c=v.toObject();enabled.insert(c.value("id").toString(),c.value("enabled").toBool(true));}
         QJsonArray rows,lastPage,cursors{QString()}; int count=0; QString last,previous,lastPagePrevious; bool more=false;
-        for (const auto &v:config.value("points").toArray()) {
+        const auto allPoints=config.value("points").toArray();
+        QList<QJsonObject> channelPoints;
+        bool orderedChannel=numbered&&!channel.isEmpty();
+        if (orderedChannel) {
+            for (const auto &value:allPoints) {
+                const auto point=value.toObject();if(point.value("channelId").toString()!=channel)continue;
+                if(!point.contains("sourceOrder")||!point.contains("sourceSheetOrder")||!point.contains("sourceSheet"))orderedChannel=false;
+                channelPoints.append(point);
+            }
+            if(orderedChannel)std::sort(channelPoints.begin(),channelPoints.end(),[](const auto &a,const auto &b){
+                const int aSheet=a.value("sourceSheetOrder").toInt(),bSheet=b.value("sourceSheetOrder").toInt();
+                return aSheet!=bSheet?aSheet<bSheet:a.value("sourceOrder").toInt()<b.value("sourceOrder").toInt();
+            });
+        }
+        QJsonArray orderedPoints;
+        if(orderedChannel)for(const auto &point:channelPoints)orderedPoints.append(point);
+        const auto &catalogPoints=orderedChannel?orderedPoints:allPoints;
+        for (const auto &v:catalogPoints) {
             const auto p=v.toObject(); const auto id=p.value("id").toString(), type=p.value("type").toString();
             if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
                 || (!exact.isEmpty() && exact!=id) || (!pointType.isEmpty() && type!=pointType) || (!search.isEmpty() && !(nameOrId?(p.value("name").toString()+" "+id):p.value("name").toString()).contains(search,Qt::CaseInsensitive))

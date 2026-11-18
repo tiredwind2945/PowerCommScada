@@ -73,7 +73,7 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         EngineeringSnapshot snapshot;snapshot.project.projectId="local-project";snapshot.project.name="local";
         snapshot.revision.projectId="local-project";snapshot.revision.revisionId="local-input";
         snapshot.setup={"local-project","local-input",1,QJsonDocument(setup).toJson(QJsonDocument::Compact)};
-        const auto plan=planEngineeringSetup(snapshot,{"local-node"},EngineeringPlanDetail::Generation);
+        const auto plan=planEngineeringSetup(snapshot,{"local-node"},EngineeringPlanDetail::Full);
         if (!plan.ready) {
             const auto issues=plan.report.value("issues").toArray();
             const auto issue=issues.isEmpty()?QJsonObject{}:issues.first().toObject();
@@ -87,7 +87,18 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         for(const auto &value:points){const auto point=value.toObject();ids.insert(point.value("id").toString());
             if(point.value("channelId").toString()==request.channelId)
                 addresses.insert(QString::number(point.value("address").toInt(-1))+":"+QString::number(point.value("typeId").toInt(-1)));}
+        QHash<QString,QJsonObject> sourceOrders;
+        QHash<QString,int> sheetNumbers, sheetRows;
+        for(const auto &value:plan.report.value("candidates").toArray()) {
+            const auto candidate=value.toObject();const auto pointId=candidate.value("pointId").toString();
+            const auto sheet=candidate.value("sourceSheet").toString();
+            if(pointId.isEmpty()||sourceOrders.contains(pointId))return failure("ORDER_INVALID",QStringLiteral("点表顺序无法核验"));
+            if(!sheetNumbers.contains(sheet))sheetNumbers.insert(sheet,sheetNumbers.size()+1);
+            sourceOrders.insert(pointId,QJsonObject{{"sourceSheet",sheet},{"sourceSheetOrder",sheetNumbers.value(sheet)},{"sourceOrder",++sheetRows[sheet]}});
+        }
+        if(sourceOrders.size()!=plan.projection.points.size())return failure("ORDER_INVALID",QStringLiteral("点表顺序无法核验"));
         for(const auto &point:plan.projection.points) {
+            if(!sourceOrders.contains(point.pointId))return failure("ORDER_INVALID",QStringLiteral("点表顺序无法核验"));
             if(point.iec104Inputs.size()!=1 || point.iec104Inputs.first().channelId!=request.channelId)
                 return failure("POINT_UNSUPPORTED",QStringLiteral("点表含不支持的采集点绑定"));
             const auto input=point.iec104Inputs.first();const auto type=pointType(input.typeId);
@@ -99,6 +110,7 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
             ids.insert(id);addresses.insert(address);
             QJsonObject row{{"id",id},{"channelId",request.channelId},{"name",point.name},{"type",type},
                 {"address",int(input.ioa)},{"typeId",int(input.typeId)},{"enabled",input.enabled}};
+            const auto order=sourceOrders.value(point.pointId);for(auto it=order.begin();it!=order.end();++it)row.insert(it.key(),it.value());
             if(!point.unit.isEmpty())row.insert("unit",point.unit);points.append(row);
         }
         config.insert("points",points);
@@ -162,7 +174,7 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         }
         ids.insert(id); addresses.insert(QString::number(address)+":"+QString::number(type));
         QJsonObject point{{"id",id},{"channelId",request.channelId},{"name",name},{"type",pointType(type)},
-                          {"address",address},{"typeId",type},{"enabled",true}};
+                          {"address",address},{"typeId",type},{"enabled",true},{"sourceOrder",result.count},{"sourceSheet",request.sheetName},{"sourceSheetOrder",1}};
         if (request.columns.contains("unit")) point.insert("unit",cell("unit"));
         points.append(point); return true;
     };

@@ -67,3 +67,11 @@ test('existing selection can add a newly paged point and shows both pending and 
  const selected=await f.client.sourcePage({revisionRowVersion:'3',pageNumber:1,pageSize:50,selectedPointIds:['p1','p2']});assert.deepEqual(selected.points.map(p=>p.id),['p1','p2']);
  await f.client.save(body.configuration,'3','3','');assert.equal(f.getConfig().mappings.length,2);assert.deepEqual(f.getConfig().points,[point,other]);
 });
+
+test('selected point search matches names and IDs without matching output addresses',async()=>{
+ const target={id:'d1',name:'target',enabled:true,protocol:'iec104Server',address:'127.0.0.1',port:2404,commonAddress:1};
+ const row={id:'m1',pointId:'p1',destinationId:'d1',enabled:true,address:12345,typeId:1};
+ const f=fixture({...original,destinations:[target],mappings:[row]});await f.client.draft();await f.client.fullDraft();
+ const read=q=>f.client.sourcePage({revisionRowVersion:'3',selectedPointIds:['p1'],q});
+ assert.equal((await read('开关')).totalCount,1);assert.equal((await read('P1')).totalCount,1);assert.equal((await read('12345')).totalCount,0);
+});

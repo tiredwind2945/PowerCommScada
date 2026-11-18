@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {createDestination, emptyConfiguration, validateConfiguration} from '../features/forwarding/model.mjs';
-import {addSelectedPoints, describeIoaConflicts, readAllSelectedSources} from '../features/forwarding/select-points.mjs';
+import {addSelectedPoints, applyIec104ChannelBatch, describeIoaConflicts, nextIec104OutputIoa, planIec104ChannelBatch, readAllSelectedSources, readChannelBatchSources} from '../features/forwarding/select-points.mjs';
 
 globalThis.crypto ||= webcrypto;
 const point = (id, ioa) => ({id, name:id, type:'single_point', sourceStatus:'active', inputs:[{enabled:true,nodeId:'node-1',channelId:'ch-1',typeId:1,ioa}]});
@@ -10,6 +10,22 @@ function fixture() {
   const destination=createDestination('iec104Server','node-1');
   return {destination, configuration:{...emptyConfiguration('project-1'),destinations:[destination]}};
 }
+
+test('本机遥信遥测分别建议当前目标的续号，包含停用点', () => {
+  const {destination, configuration}=fixture();
+  assert.equal(nextIec104OutputIoa([],destination.destinationId,'signal'),1);
+  assert.equal(nextIec104OutputIoa([],destination.destinationId,'analog'),1);
+  const next=addSelectedPoints(configuration,destination.destinationId,[point('a',8),point('b',3)]);
+  next.mappings[0].enabled=false;
+  next.mappings.push({destinationId:'other',iec104Address:{ioa:999}});
+  assert.equal(nextIec104OutputIoa(next.mappings,destination.destinationId,'signal'),9);
+  assert.equal(nextIec104OutputIoa(next.mappings,destination.destinationId,'analog'),1);
+  next.mappings.push({destinationId:destination.destinationId,expectedPointType:'analog',iec104Address:{ioa:20}});
+  assert.equal(nextIec104OutputIoa(next.mappings,destination.destinationId,'analog'),21);
+  assert.equal(nextIec104OutputIoa(next.mappings,destination.destinationId,'signal'),9);
+  next.mappings[0].iec104Address.ioa=0xffffff;
+  assert.equal(nextIec104OutputIoa(next.mappings,destination.destinationId,'signal'),0x1000000);
+});
 
 test('全选只加入当前点，保留现有映射及地址', () => {
   const {destination, configuration}=fixture();
@@ -66,4 +82,75 @@ test('全选快照取消或游标不前进时停止，不保留半份选择', as
   await assert.rejects(readAllSelectedSources({sources:async()=>{reads++;return {};}},{revisionRowVersion:'2',nodeId:'node-1',signal:controller.signal}),{name:'AbortError'});assert.equal(reads,0);
   const client={sources:async()=>({revisionRowVersion:'2',points:[point('p1',1)],nextAfterPointId:'p1'})};
   await assert.rejects(readAllSelectedSources(client,{revisionRowVersion:'2',nodeId:'node-1'}),/未向前推进/);
+});
+
+test('按通道顺序和采集 IOA 连续分配，仅新增点，保留已有映射', () => {
+  const {destination, configuration}=fixture();
+  const old=addSelectedPoints(configuration,destination.destinationId,[point('old',40)]);
+  const onChannel=(id,ioa,channelId,type='single_point')=>({...point(id,ioa),type,inputs:[{...point(id,ioa).inputs[0],channelId,typeId:type==='analog'?13:1}]});
+  const points=[onChannel('b2',2,'ch-2'),onChannel('a2',2,'ch-1'),onChannel('a1',1,'ch-1'),onChannel('b1',1,'ch-2')];
+  const options={channelIds:['ch-1','ch-2'],points,pointType:'signal',startIoa:1};
+  const {configuration:next,plan}=applyIec104ChannelBatch(old,destination.destinationId,options);
+  assert.deepEqual(plan.rows.map(row=>[row.point.id,row.outputIoa]),[['a1',1],['a2',2],['b1',3],['b2',4]]);
+  assert.deepEqual(next.mappings[0],old.mappings[0]);assert.equal(old.mappings.length,1);
+  assert.deepEqual(next.mappings.slice(1).map(row=>row.iec104Address.ioa),[1,2,3,4]);
+  assert.deepEqual(validateConfiguration(next),[]);
+});
+
+test('批量预览检查现有地址、区间、溢出和来源范围，失败不修改原配置', () => {
+  const {destination, configuration}=fixture();
+  const existing=addSelectedPoints(configuration,destination.destinationId,[point('old',2)]);
+  const args={destination,mappings:existing.mappings,channelIds:['ch-1'],points:[point('new',2)],pointType:'signal',startIoa:2};
+  assert.throws(()=>planIec104ChannelBatch(args),/IOA 2.*冲突/);
+  assert.throws(()=>planIec104ChannelBatch({...args,mappings:[],ranges:[{destinationId:destination.destinationId,firstOutputIoa:2,firstInputIoa:1,lastInputIoa:1}]}),/IOA 2.*冲突/);
+  assert.throws(()=>planIec104ChannelBatch({...args,mappings:[],startIoa:0xffffff,points:[point('a',1),point('b',2)]}),/地址上限/);
+  assert.throws(()=>planIec104ChannelBatch({...args,mappings:[],channelIds:['other']}),/不属于所选通道/);
+  assert.equal(existing.mappings.length,1);assert.equal(existing.mappings[0].iec104Address.ioa,2);
+});
+
+test('遥信范围报告不支持的双点并保留已选点，不影响后续地址', () => {
+  const {destination, configuration}=fixture();
+  const existing=addSelectedPoints(configuration,destination.destinationId,[point('old',40)]);
+  const double={...point('double',3),type:'double_point',inputs:[{...point('double',3).inputs[0],typeId:3}]};
+  const disabled={...point('disabled',4),sourceStatus:'disabled',inputs:[{...point('disabled',4).inputs[0],enabled:false}]};
+  const result=planIec104ChannelBatch({destination,mappings:existing.mappings,channelIds:['ch-1'],points:[point('old',40),point('new',1),double,disabled],pointType:'signal',startIoa:1});
+  assert.deepEqual(result.rows.map(row=>[row.point.id,row.outputIoa]),[['new',1]]);
+  assert.equal(result.alreadySelected,1);assert.equal(result.skipped,2);
+});
+
+test('按通道跨页读取，保持指定点类型并拒绝中途变化', async () => {
+  const calls=[];const client={sourcePage:async options=>{calls.push(options);const count=options.pointType==='double_point'?0:options.channelId==='ch-1'?101:1;const n=options.pageNumber===1?Math.min(100,count):1;return {revisionRowVersion:'2',pageNumber:options.pageNumber,totalCount:count,totalPages:Math.max(1,Math.ceil(count/100)),points:Array.from({length:n},(_,i)=>point(`${options.channelId}-${options.pageNumber}-${i}`,i+1))};}};
+  const values=await readChannelBatchSources(client,{revisionRowVersion:'2',nodeId:'node-1',channelIds:['ch-1','ch-2'],pointType:'signal'});
+  assert.equal(values.length,102);assert.deepEqual(calls.map(c=>[c.channelId,c.pageNumber,c.pointType]),[['ch-1',1,'single_point'],['ch-1',2,'single_point'],['ch-1',1,'double_point'],['ch-2',1,'single_point'],['ch-2',1,'double_point']]);
+  const changed={sourcePage:async options=>({...await client.sourcePage(options),revisionRowVersion:'3'})};
+  await assert.rejects(readChannelBatchSources(changed,{revisionRowVersion:'2',nodeId:'node-1',channelIds:['ch-1'],pointType:''}),/已变化/);
+});
+
+test('本机批量预览使用 400 点分页，并保留版本核对', async () => {
+  const calls=[];const client={batchPageSize:400,sourcePage:async options=>{calls.push(options);const n=options.pageNumber===1?400:1;return {revisionRowVersion:'2',pageNumber:options.pageNumber,totalCount:401,totalPages:2,points:Array.from({length:n},(_,i)=>point(`p-${options.pageNumber}-${i}`,i+1))};}};
+  const values=await readChannelBatchSources(client,{revisionRowVersion:'2',nodeId:'node-1',channelIds:['ch-1'],pointType:''});
+  assert.equal(values.length,401);assert.deepEqual(calls.map(call=>call.pageSize),[400,400]);
+});
+
+test('本机编号按原点表顺序而非地址或标识，缺失或重复序号拒绝', () => {
+  const {destination, configuration}=fixture();
+  const points=[{...point('a',1),sourceOrder:3,sourceSheet:'yx',sourceSheetOrder:1},{...point('z',99),sourceOrder:1,sourceSheet:'yx',sourceSheetOrder:1},{...point('m',2),sourceOrder:2,sourceSheet:'yx',sourceSheetOrder:1}];
+  const args={destination,mappings:configuration.mappings,channelIds:['ch-1'],points,pointType:'signal',startIoa:10,useSourceOrder:true};
+  assert.deepEqual(planIec104ChannelBatch(args).rows.map(row=>[row.point.id,row.outputIoa]),[['z',10],['m',11],['a',12]]);
+  assert.throws(()=>planIec104ChannelBatch({...args,points:[point('old',7)]}),/顺序不完整/);
+  assert.throws(()=>planIec104ChannelBatch({...args,points:[points[0],{...points[1],sourceOrder:3}]}),/顺序不完整/);
+});
+
+test('本机按点表顺序选择时读取通道全部类型，确保能发现缺失顺序', async () => {
+  const calls=[];const client={sourcePage:async options=>{calls.push(options);return {revisionRowVersion:'1',pageNumber:1,totalCount:0,totalPages:1,points:[]};}};
+  await readChannelBatchSources(client,{revisionRowVersion:'1',nodeId:'node-1',channelIds:['ch-1'],pointType:'signal',allTypesForOrder:true});
+  assert.deepEqual(calls.map(call=>call.pointType),['']);
+});
+
+
+test('不同工作表各自从 1 编号，并按工作表顺序处理', () => {
+  const {destination, configuration}=fixture();
+  const points=[{...point('later',1),sourceOrder:1,sourceSheet:'B',sourceSheetOrder:2},{...point('first',20),sourceOrder:1,sourceSheet:'A',sourceSheetOrder:1}];
+  const args={destination,mappings:configuration.mappings,channelIds:['ch-1'],points,pointType:'signal',startIoa:1,useSourceOrder:true};
+  assert.deepEqual(planIec104ChannelBatch(args).rows.map(row=>row.point.id),['first','later']);
 });

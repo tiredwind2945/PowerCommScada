@@ -9,14 +9,15 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
+const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding', 'ForwardPointSelection'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-forwarding-render-'));
-let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding;
+let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding, ForwardPointSelection;
 try {
   for (const output of compiled.outputFiles.filter(file => file.path.endsWith('.js'))) await writeFile(join(temporary, basename(output.path).replace(/\.js$/, '.mjs')), output.text);
   ({ForwardingEditor, ForwardingAddressFields} = await import(pathToFileURL(join(temporary, 'ForwardingEditor.mjs')).href));
   ({ForwardingUnknownSave} = await import(pathToFileURL(join(temporary, 'ForwardingUI.mjs')).href));
   ({SimpleForwarding} = await import(pathToFileURL(join(temporary, 'SimpleForwarding.mjs')).href));
+  ({ForwardPointSelection} = await import(pathToFileURL(join(temporary, 'ForwardPointSelection.mjs')).href));
 } finally { await rm(temporary, {recursive: true, force: true}); }
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 const simpleProps = {context: {revisionId: 'draft-1'}, page: {}, configuration: {destinations: [], iec104Ranges: []}, mappings: [], nodes: [], sourceReady: true, newProtocol: 'iec104Server', editable: true, errors: []};
@@ -53,6 +54,19 @@ test('central compact view retains forwarding errors and publication warning', (
   const forward = render(SimpleForwarding, {...simpleProps, context: {business:'forward', revisionId:'draft-1'}});
   assert.match(forward, /sf-page--central/);
   assert.doesNotMatch(forward, /每个目标单独设置连接和转发点/);
+});
+test('local point maintenance has no save button and directs unsaved edits to forwarding configuration', () => {
+  const context = {business:'forward', revisionId:'draft-1', localForward:true};
+  for (const batchView of [false, true]) {
+    const markup = render(SimpleForwarding, {...simpleProps, context, selectionView:true, batchView, dirty:true});
+    assert.doesNotMatch(markup, /<button[^>]*>保存并生效<\/button>/);
+    if (!batchView) assert.match(markup, /修改尚未生效，请在转发配置中保存并生效。/);
+  }
+  const configuration = render(SimpleForwarding, {...simpleProps, context, dirty:true});
+  assert.match(configuration, /<button[^>]*>保存并生效<\/button>/);
+  const central = render(SimpleForwarding, {...simpleProps, context:{business:'central', revisionId:'draft-1'}, selectionView:true, dirty:true});
+  assert.match(central, />保存草稿<\/button>/);
+  assert.match(central, />检查与发布<\/button>/);
 });
 test('unknown write exposes original lookup without generating a new write', () => {
   const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});
@@ -94,4 +108,11 @@ test('central forwarding lists real targets and their selected point counts', ()
   assert.equal(forward, markup, 'forward and central render the same target table');
   const auxiliary = render(SimpleForwarding, {...simpleProps, context:{business:'auxiliary',revisionId:'draft-1'}, configuration, selected:destination, selectedId:'target-1', mappings:configuration.mappings.slice(0,2), nodes:['node-1']});
   assert.equal(auxiliary, markup, 'auxiliary uses the same target table');
+});
+
+test('forward point toolbar keeps type and name or ID search without batch actions', () => {
+  const markup=render(ForwardPointSelection,{selected:{protocol:'iec104Server',destinationId:'d1',nodeId:'n1'},mappings:[],client:{},page:{revisionRowVersion:'1'},visible:true,editable:true});
+  assert.match(markup,/aria-label="点类型筛选"/);assert.match(markup,/>遥信<\/option>/);assert.match(markup,/>遥测<\/option>/);assert.doesNotMatch(markup,/>全部类型<\/option>/);assert.match(markup,/<option value="signal" selected="">遥信<\/option>/);
+  assert.match(markup,/placeholder="搜索名称或点位 ID"/);assert.match(markup,/>搜索<\/button>/);assert.match(markup,/aria-label="重新读取点表"/);assert.match(markup,/>添加点<\/button>/);
+  assert.doesNotMatch(markup,/aria-label="采集通道筛选"|aria-label="转发点启用状态"|批量编号|批量启用|批量停用|移除所选|取消勾选|勾选本页/);
 });

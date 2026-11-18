@@ -137,6 +137,8 @@ private slots:
         auto result=importLocalForwardPoints(input); QVERIFY2(result.ok(),qPrintable(result.message));
         QCOMPARE(result.count,2); const auto points=result.configuration["points"].toArray();
         QCOMPARE(points.size(),2); QCOMPARE(points[1].toObject()["type"],QJsonValue("analog"));
+        QCOMPARE(points[0].toObject()["sourceOrder"],QJsonValue(1));
+        QCOMPARE(points[1].toObject()["sourceOrder"],QJsonValue(2));
         input.content=QByteArrayLiteral("id,name,address,type,unit\np1,first,1,1,\np2,second,1,1,\n");
         result=importLocalForwardPoints(input); QVERIFY(!result.ok()); QCOMPARE(result.row,3);
         input.content=QByteArrayLiteral("id,name,address,type,unit\np1,first,1,1\n");
@@ -161,10 +163,20 @@ private slots:
         QCOMPARE(parsed.count,2);const auto first=parsed.configuration["points"].toArray();
         QCOMPARE(first.size(),2);QCOMPARE(importLocalForwardPoints(input).configuration,parsed.configuration);
         for(const auto &value:first){const auto point=value.toObject();QVERIFY(point["id"].toString().startsWith("point-"));QVERIFY(!point.contains("contentBase64"));}
+        QHash<QString,int> order;for(const auto &value:first){const auto point=value.toObject();order.insert(point["name"].toString(),point["sourceOrder"].toInt());}
+        QCOMPARE(order.value("Switch"),1);QCOMPARE(order.value("Voltage"),2);
+        input.content=QByteArrayLiteral("name,typeId,ioa\nZ,1,99\nA,13,2\nM,1,1\n");
+        parsed=importLocalForwardPoints(input);QVERIFY2(parsed.ok(),qPrintable(parsed.message));
+        QHash<QString,int> scrambled;for(const auto &value:parsed.configuration["points"].toArray()){const auto point=value.toObject();scrambled.insert(point["name"].toString(),point["sourceOrder"].toInt());}
+        QCOMPARE(scrambled.value("Z"),1);QCOMPARE(scrambled.value("A"),2);QCOMPARE(scrambled.value("M"),3);
         QFile workbook(QStringLiteral(LOCAL_POINT_FIXTURES "/automatic-two-sheets.xlsx"));QVERIFY(workbook.open(QIODevice::ReadOnly));
         input.content=workbook.readAll();input.format="xlsx";
         parsed=importLocalForwardPoints(input);QVERIFY2(parsed.ok(),qPrintable(parsed.code+":"+parsed.message));
         QCOMPARE(parsed.count,4);
+        QHash<QString,QSet<int>> sheetOrders;QHash<QString,int> sheetIndices;
+        for(const auto &value:parsed.configuration["points"].toArray()) {const auto point=value.toObject();const auto sheet=point["sourceSheet"].toString();sheetOrders[sheet].insert(point["sourceOrder"].toInt());sheetIndices.insert(sheet,point["sourceSheetOrder"].toInt());}
+        QCOMPARE(sheetOrders.size(),2);QCOMPARE(sheetOrders.value(QStringLiteral("遥信")),(QSet<int>{1,2}));QCOMPARE(sheetOrders.value(QStringLiteral("遥测")),(QSet<int>{1,2}));QVERIFY(sheetIndices.value(QStringLiteral("遥信"))!=sheetIndices.value(QStringLiteral("遥测")));
+        QVERIFY(PowerCommForwarder::LocalForwardConfigStore::validate(parsed.configuration).ok());
         input.columns={{"name",0}};QVERIFY(!importLocalForwardPoints(input).ok());
         input.columns={};input.format="csv";input.content=QByteArrayLiteral("name,typeId\nFirst,1\nSecond,1\nThird,1\n");
         input.ioaStart=100;input.dataEndRow=3;
@@ -175,6 +187,16 @@ private slots:
         QCOMPARE(addresses,(QSet<int>{100,101}));
         input.dataEndRow=1;QVERIFY(!importLocalForwardPoints(input).ok());
         input.dataEndRow=0;input.ioaStart=0;QVERIFY(!importLocalForwardPoints(input).ok());
+    }
+    void sourceOrderIsPreservedAndValidated() {
+        auto input=config();auto points=input["points"].toArray();auto first=points[0].toObject();first["sourceOrder"]=2;first["sourceSheet"]="yx";first["sourceSheetOrder"]=1;points[0]=first;
+        auto second=first;second["id"]="p2";second["name"]="second";second["address"]=2;second["sourceOrder"]=1;points.append(second);input["points"]=points;
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;PowerCommForwarder::LocalForwardConfigStore store(dir.path());QVERIFY2(store.open(&error),qPrintable(error));
+        const auto saved=store.replace(input,0);QVERIFY2(saved.ok(),qPrintable(saved.error));const auto read=store.read();QVERIFY(read.ok());
+        const auto stored=read.snapshot.configuration["points"].toArray();QCOMPARE(stored[0].toObject()["sourceOrder"],QJsonValue(2));QCOMPARE(stored[1].toObject()["sourceOrder"],QJsonValue(1));
+        QVERIFY(buildLocalForwardRuntimeModel(read.snapshot.configuration).ok());
+        second["sourceOrder"]=2;points[1]=second;input["points"]=points;QVERIFY(!PowerCommForwarder::LocalForwardConfigStore::validate(input).ok());
+        second["sourceOrder"]=0;points[1]=second;input["points"]=points;QVERIFY(!PowerCommForwarder::LocalForwardConfigStore::validate(input).ok());
     }
     void buildsModelAcceptedByRuntime() {
         const auto built = buildLocalForwardRuntimeModel(config()); QVERIFY2(built.ok(), qPrintable(built.error));
@@ -578,6 +600,18 @@ private slots:
         query.remove("pointType");query["kind"]="signal";query["q"]="p023";query["searchFields"]="nameId";auto searched=worker.readCatalog(query).result();QCOMPARE(searched.catalog["count"].toInt(),1);
         query["generation"]="0";QCOMPARE(worker.readCatalog(query).result().status,Status::Conflict);
         worker.stop();
+    }
+    void numberedChannelCatalogPreservesSheetOrderAndCursorStillUsesIds() {
+        using Worker=powercommscada::app::LocalForwardWorker;using Status=powercommscada::integration::forward_::LocalForwardCoordinator::Status;
+        QTemporaryDir data;QVERIFY(data.isValid());QByteArray digest;
+        {QString error;PowerCommForwarder::LocalForwardConfigStore store(data.path());QVERIFY2(store.open(&error),qPrintable(error));auto input=config();
+         QJsonArray points;for(int i=0;i<3;++i)points.append(QJsonObject{{"id",QString("p%1").arg(i)},{"channelId","c1"},{"name","point"},{"type","single_point"},{"sourceSheet","yx"},{"sourceSheetOrder",1},{"sourceOrder",3-i}});
+         input["points"]=points;input["mappings"]=QJsonArray{};const auto saved=store.replace(input,0);QVERIFY2(saved.ok(),qPrintable(saved.error));digest=saved.snapshot.sha256;}
+        QString error;Worker worker(data.path(),data.filePath("missing.sock"));QVERIFY2(worker.start(&error),qPrintable(error));
+        QJsonObject query{{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",2},{"channelId","c1"},{"pageNumber","1"}};
+        const auto first=worker.readCatalog(query).result();QCOMPARE(first.status,Status::Ok);QCOMPARE(first.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p2"));QCOMPARE(first.catalog["points"].toArray()[1].toObject()["id"],QJsonValue("p1"));
+        query["pageNumber"]="2";const auto second=worker.readCatalog(query).result();QCOMPARE(second.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p0"));
+        query.remove("pageNumber");query["after"]="p0";const auto cursor=worker.readCatalog(query).result();QCOMPARE(cursor.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p1"));worker.stop();
     }
     void largeCatalogDoesNotReadFullConfiguration() {
         using Worker=powercommscada::app::LocalForwardWorker;
