@@ -148,3 +148,39 @@ export async function readAllSelectedSources(client, {revisionRowVersion, nodeId
   } while (cursor);
   return points;
 }
+
+// Insert after the reference mapping while preserving other targets and point types.
+export function insertIec104ForwardPoint(configuration, destinationId, referenceId, point) {
+  const destination=configuration.destinations.find(item=>item.destinationId===destinationId);
+  const reference=configuration.mappings.find(item=>item.mappingId===referenceId&&item.destinationId===destinationId);
+  const group=type=>type==='analog'?'analog':['single_point','double_point'].includes(type)?'signal':'';
+  if(!destination||destination.protocol!=='iec104Server'||!reference?.iec104Address||!group(reference.expectedPointType))throw Error('参考转发点已变化或当前协议不支持插入，请刷新后重试。');
+  if(!point||point.sourceKind==='calculated'||group(point.type)!==group(reference.expectedPointType)||!sourceEligibility(point,destination.nodeId).eligible||!sourceCanRun(point,destination))throw Error('请选择同类型、来源有效且协议支持的采集点。');
+  if(configuration.mappings.some(item=>item.destinationId===destinationId&&item.sourcePointId===point.id))throw Error('该采集点已经加入当前转发目标。');
+  if(configuration.mappings.length>=200000)throw Error('转发点已达到数量上限。');
+  const ioa=reference.iec104Address.ioa;
+  if(!Number.isInteger(ioa)||ioa<1||ioa>=0xffffff)throw Error('参考点输出地址无效或已达到上限。');
+  const mappings=configuration.mappings.map(item=>{
+    if(item.destinationId!==destinationId||!item.iec104Address||group(item.expectedPointType)!==group(reference.expectedPointType)||item.iec104Address.ioa<=ioa)return item;
+    if(!Number.isInteger(item.iec104Address.ioa)||item.iec104Address.ioa>=0xffffff)throw Error('后续输出地址达到上限，无法顺延。');
+    return {...item,iec104Address:{...item.iec104Address,ioa:item.iec104Address.ioa+1}};
+  });
+  const added=createMapping(destination,point);added.iec104Address.ioa=ioa+1;
+  const all=[...mappings,added],occupied=new Set();
+  const ranges=(configuration.iec104Ranges||[]).filter(range=>range.destinationId===destinationId);
+  for(const item of all){if(item.destinationId!==destinationId||!item.iec104Address)continue;
+    const address=item.iec104Address.ioa;
+    if(!Number.isInteger(address)||address<1||address>0xffffff||occupied.has(address)||ranges.some(range=>address>=range.firstOutputIoa&&address<=range.firstOutputIoa+range.lastInputIoa-range.firstInputIoa))throw Error(`顺延后输出 IOA ${address} 冲突，请核对转发点和地址区间。`);
+    occupied.add(address);
+  }
+  return {configuration:{...configuration,mappings:all},inserted:added,shifted:mappings.filter((item,index)=>item!==configuration.mappings[index]).length};
+}
+
+export function verifyInsertedForwardMappings(expected, actual, destinationId) {
+  const signature=item=>JSON.stringify([item.mappingId,item.destinationId,item.sourcePointId,item.expectedPointType,item.enabled,item.operation,item.scale,item.offset,item.iec104Address?.ioa,item.iec104Address?.typeId]);
+  const expectedRows=expected.mappings.filter(item=>item.destinationId===destinationId);
+  const actualRows=actual.mappings.filter(item=>item.destinationId===destinationId);
+  if(expectedRows.length!==actualRows.length)return false;
+  const byId=new Map(actualRows.map(item=>[item.mappingId,signature(item)]));
+  return byId.size===actualRows.length&&expectedRows.every(item=>byId.get(item.mappingId)===signature(item));
+}

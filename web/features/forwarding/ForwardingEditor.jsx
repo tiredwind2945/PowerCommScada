@@ -1,7 +1,7 @@
 import {Iec104Ranges} from './Iec104Ranges.jsx';
 import {withIec104Ranges} from './iec104-ranges.mjs';
 import {runtimeFocus} from './runtime-focus.mjs';
-import {addSelectedPoints, applyIec104ChannelBatch, describeIoaConflicts, readAllSelectedSources} from './select-points.mjs';
+import {addSelectedPoints, applyIec104ChannelBatch, insertIec104ForwardPoint, verifyInsertedForwardMappings, describeIoaConflicts, readAllSelectedSources} from './select-points.mjs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {createLocalForwardingClient} from './local-forward-client.mjs';
@@ -205,6 +205,19 @@ export function ForwardingEditor({context}) {
       return '';
     } catch (error) { return error.message || '无法应用选点，请重新预览。'; }
   }
+  async function insertForwardPoint(reference,point) {
+    if(!editable||!page||!selected?.nodeId||rcdPending)return '当前不能插入，请刷新后重试。';
+    if(reference.baseline!==JSON.stringify({destination:selected,mappings,ranges:configuration.iec104Ranges}))return '转发配置已变化，请关闭后重新选择。';
+    try {
+      const result=insertIec104ForwardPoint(configuration,selectedId,reference.mapping.mappingId,point);
+      const issues=[...validateConfiguration(result.configuration),...configurationRuntimeIssues(result.configuration),...describeIoaConflicts(result.configuration,pointNames)];
+      if(issues.length)return issues[0];
+      if(context.localForward){const saved=await saveLocal(result.configuration,{verifyTargetId:selectedId});if(!saved)return '插入结果未确认，请查看页面提示并核对配置。';}
+      else {setConfiguration(result.configuration);setMessage(`已插入转发点，${result.shifted} 个后续输出地址已顺延；请保存草稿并发布。`);}
+      setKnownPoints(previous=>[...new Map([...previous,point].map(item=>[item.id,item])).values()]);
+      return '';
+    } catch(error){return error.message||'插入失败，请重新读取后重试。';}
+  }
   async function importCsv(file) {
     if (!file || !editable || !selected || !sourceReady || rcdPending) return;
     const n = begin();
@@ -250,7 +263,7 @@ export function ForwardingEditor({context}) {
     try { const body = await client.draft(controller.current.signal); if (n !== serial.current) return false; install(body); setMessage(`转发草稿已保存，配置版本 ${receipt.configurationRowVersion}。节点生效版本须在工程发布后核验。`); return true; }
     catch (error) { if (n === serial.current) { setConflict(true); setMessage('保存凭证已确认；重新读取配置失败，请读取最新配置后继续编辑。'); if (error.status === 401) callbacks.current.onSessionExpired?.(); } return false; }
   }
-  async function saveLocal(value) {
+  async function saveLocal(value,{verifyTargetId}={}) {
     const releaseOperation=beginLocalForwardOperation();
     const n=begin();setMessage('正在保存并生效…');
     let saved=false;
@@ -258,7 +271,7 @@ export function ForwardingEditor({context}) {
       saved=true;
       let body=await client.draft(controller.current.signal);if(n!==serial.current)return false;
       if(selectionView&&Object.values(body.mappingCounts||{}).some(count=>count>0))body=await client.fullDraft(controller.current.signal);
-      if(n!==serial.current)return false;install(body);setMessage(receipt.runtimeState==='running'?'配置已保存，系统运行中。':receipt.runtimeState==='degraded'?'配置已保存并生效，部分通道状态需关注。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':['stopped','error'].includes(receipt.runtimeState)?'配置已保存，未运行，请检查运行状态。':'配置已保存，运行状态待核验。');callbacks.current.onChanged?.(context.revisionId);return true;
+      if(n!==serial.current)return false;if(verifyTargetId&&!verifyInsertedForwardMappings(value,body.configuration,verifyTargetId))throw Error('插入后转发点回读不一致。');install(body);setMessage(receipt.runtimeState==='running'?'配置已保存，系统运行中。':receipt.runtimeState==='degraded'?'配置已保存并生效，部分通道状态需关注。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':['stopped','error'].includes(receipt.runtimeState)?'配置已保存，未运行，请检查运行状态。':'配置已保存，运行状态待核验。');callbacks.current.onChanged?.(context.revisionId);return true;
     }catch(error){if(n===serial.current){if(saved){setConflict(true);setMessage('配置已保存，但重新读取失败；请刷新配置后核验。');if(error.status===401)callbacks.current.onSessionExpired?.();else if(error.status===403)failure(error,value);}else{if(error.unknown)setUnknown({local:true});if(error.saved){try{const body=await client.draft(controller.current.signal);if(n===serial.current)install(body);}catch{}setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}else failure(error,value);}}return false;
     }finally{releaseOperation();if(n===serial.current)setBusy(false);}
   }
@@ -371,7 +384,7 @@ export function ForwardingEditor({context}) {
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}
     onEditorPending={setEditorPending} onBatchViewChange={setBatchView} localForward={context.localForward} editorReset={editorReset} onSourceError={failure} onFinishSelection={()=>setNewSelectionId('')}
-    onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
+    onAdd={addPoint} onAll={()=>void addAllCurrentPoints()} onApplyChannelBatch={applyChannelBatch} onAddPage={addPagePoints} onRemovePage={removePagePoints} onBatch={batchMappings} onInsert={insertForwardPoint} onApplyMapping={applyMapping} onRenumber={renumberMappings} ranges={configuration.iec104Ranges}
     renderAddress={(mapping,point,onPatch)=><ForwardingAddressFields mapping={mapping} sourcePoint={point} protocol={selected.protocol} patrol={selected.udpSender?.payloadProfileId==='ev8000.point.v1'} editable={editable} onPatch={onPatch}/>}/>:<div className="sf-empty">请先添加转发目标。</div>}</SimpleForwarding></>;
 
   return <section className="pc-forwarding-panel" aria-label="中心转发草稿">

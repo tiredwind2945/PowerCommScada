@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {createDestination, emptyConfiguration, validateConfiguration} from '../features/forwarding/model.mjs';
-import {addSelectedPoints, applyIec104ChannelBatch, describeIoaConflicts, nextIec104OutputIoa, planIec104ChannelBatch, readAllSelectedSources, readChannelBatchSources} from '../features/forwarding/select-points.mjs';
+import {addSelectedPoints, applyIec104ChannelBatch, insertIec104ForwardPoint, verifyInsertedForwardMappings, describeIoaConflicts, nextIec104OutputIoa, planIec104ChannelBatch, readAllSelectedSources, readChannelBatchSources} from '../features/forwarding/select-points.mjs';
 
 globalThis.crypto ||= webcrypto;
 const point = (id, ioa) => ({id, name:id, type:'single_point', sourceStatus:'active', inputs:[{enabled:true,nodeId:'node-1',channelId:'ch-1',typeId:1,ioa}]});
@@ -153,4 +153,43 @@ test('不同工作表各自从 1 编号，并按工作表顺序处理', () => {
   const points=[{...point('later',1),sourceOrder:1,sourceSheet:'B',sourceSheetOrder:2},{...point('first',20),sourceOrder:1,sourceSheet:'A',sourceSheetOrder:1}];
   const args={destination,mappings:configuration.mappings,channelIds:['ch-1'],points,pointType:'signal',startIoa:1,useSourceOrder:true};
   assert.deepEqual(planIec104ChannelBatch(args).rows.map(row=>row.point.id),['first','later']);
+});
+
+test('插入参考点之后并只顺延同类型后续输出地址',()=>{
+ const {destination,configuration}=fixture();const existing=addSelectedPoints(configuration,destination.destinationId,[point('a',1),point('b',2),point('c',4)]);
+ const original=structuredClone(existing);const inserted=insertIec104ForwardPoint(existing,destination.destinationId,existing.mappings[0].mappingId,point('new',88));
+ assert.deepEqual(inserted.configuration.mappings.map(m=>[m.sourcePointId,m.iec104Address.ioa]),[['a',1],['b',3],['c',5],['new',2]]);
+ assert.equal(inserted.shifted,2);assert.deepEqual(existing,original);
+});
+test('插入遇到其他类型、区间或地址上限冲突时不改变原配置',()=>{
+ const {destination,configuration}=fixture();const signal=point('s',1),analog={...point('a',2),type:'analog',inputs:[{...point('a',2).inputs[0],typeId:13}]};
+ const existing=addSelectedPoints(configuration,destination.destinationId,[signal,analog]);const original=structuredClone(existing),ref=existing.mappings[0].mappingId;
+ assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,ref,point('new',10)),/冲突/);assert.deepEqual(existing,original);
+ existing.mappings[1].iec104Address.ioa=5;existing.iec104Ranges=[{destinationId:destination.destinationId,firstOutputIoa:2,firstInputIoa:1,lastInputIoa:1}];
+ assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,ref,point('new',10)),/冲突/);
+ existing.iec104Ranges=[];existing.mappings[0].iec104Address.ioa=0xffffff;assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,ref,point('new',10)),/上限/);
+});
+test('插入拒绝已转发点、不同类型和失效参考点',()=>{
+ const {destination,configuration}=fixture();const existing=addSelectedPoints(configuration,destination.destinationId,[point('a',1)]),ref=existing.mappings[0].mappingId;
+ assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,ref,point('a',1)),/已经加入/);
+ const analog={...point('b',2),type:'analog',inputs:[{...point('b',2).inputs[0],typeId:13}]};assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,ref,analog),/同类型/);
+ assert.throws(()=>insertIec104ForwardPoint(existing,destination.destinationId,'missing',point('c',3)),/参考/);
+});
+
+test('插入回读要求同一目标全部映射及输出地址一致',()=>{
+ const {destination,configuration}=fixture();const initial=addSelectedPoints(configuration,destination.destinationId,[point('a',1),point('b',2)]);
+ const next=insertIec104ForwardPoint(initial,destination.destinationId,initial.mappings[0].mappingId,point('new',3)).configuration;
+ const readback=structuredClone(next);readback.mappings.reverse();assert.equal(verifyInsertedForwardMappings(next,readback,destination.destinationId),true);
+ readback.mappings.find(m=>m.sourcePointId==='b').iec104Address.ioa=2;assert.equal(verifyInsertedForwardMappings(next,readback,destination.destinationId),false);
+ readback.mappings.pop();assert.equal(verifyInsertedForwardMappings(next,readback,destination.destinationId),false);
+});
+
+test('插入不改变其他目标映射及目标的不同类型点',()=>{
+ const {destination,configuration}=fixture();const other=createDestination('iec104Server','node-1');const withTargets={...configuration,destinations:[destination,other]};
+ const analog={...point('analog',9),type:'analog',inputs:[{...point('analog',9).inputs[0],typeId:13}]};
+ const first=addSelectedPoints(withTargets,destination.destinationId,[point('a',1),point('b',2),analog]);const both=addSelectedPoints(first,other.destinationId,[point('other',2)]);const before=structuredClone(both);
+ const result=insertIec104ForwardPoint(both,destination.destinationId,both.mappings[0].mappingId,point('new',44));
+ assert.deepEqual(result.configuration.mappings.find(m=>m.sourcePointId==='other'),before.mappings.find(m=>m.sourcePointId==='other'));
+ assert.deepEqual(result.configuration.mappings.find(m=>m.sourcePointId==='analog'),before.mappings.find(m=>m.sourcePointId==='analog'));
+ assert.equal(result.configuration.mappings.find(m=>m.sourcePointId==='b').iec104Address.ioa,3);
 });
