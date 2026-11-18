@@ -71,6 +71,31 @@ EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void localPointImportKeepsFullPlanDecisionsAndSourceOrder() {
+        const QList<QByteArray> inputs{goodCsv, QByteArray("sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\np1,First,single_point,1,1,,,,\np2,Broken,single_point,2,255,,,,\n"),
+            QByteArray("name,typeId,ioa\nSwitch,1,1\nVoltage,13,2\n"),QByteArray("name,typeId,ioa\nSwitch,1,1\nBroken,255,2\n")};
+        for (int index=0;index<inputs.size();++index) {
+            auto s=snapshot();auto file=upload(inputs[index]);
+            if(index>=2){file["autoRecognize"]=true;file["ioaStart"]=1;}
+            replaceFiles(s,QJsonArray{file});
+            auto setup=QJsonDocument::fromJson(s.setup.setupJson).object();setup["scheme"]="forward";s.setup.setupJson=encoded(setup);
+            const auto full=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Full);
+            const auto compact=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::LocalPointImport);
+            QCOMPARE(compact.ready,full.ready);QCOMPARE(compact.sha256,full.sha256);
+            QCOMPARE(compact.report["issues"],full.report["issues"]);
+            QCOMPARE(compact.report["warnings"],full.report["warnings"]);
+            QCOMPARE(compact.projection.points.size(),full.projection.points.size());
+            const auto fullRows=full.report["candidates"].toArray(),compactRows=compact.report["candidates"].toArray();
+            QCOMPARE(compactRows.size(),fullRows.size());
+            for(int i=0;i<fullRows.size();++i)for(const auto &key:{"pointId","fileId","channelId","sourceSheet","row"})
+                QCOMPARE(compactRows[i].toObject().value(key),fullRows[i].toObject().value(key));
+            for(int i=0;i<full.projection.points.size();++i) {
+                const auto &a=full.projection.points[i],&b=compact.projection.points[i];
+                QCOMPARE(a.pointId,b.pointId);QCOMPARE(a.name,b.name);QCOMPARE(a.unit,b.unit);
+                QCOMPARE(encodeIec104InputBindings(a.iec104Inputs),encodeIec104InputBindings(b.iec104Inputs));
+            }
+        }
+    }
     void sourceOrderPreservesFileRowsAndAppendsUnidentified() {
         const auto s=snapshot();
         const auto input=QJsonDocument::fromJson(s.setup.setupJson).object();

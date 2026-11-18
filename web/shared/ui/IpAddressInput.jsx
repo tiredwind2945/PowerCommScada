@@ -2,7 +2,7 @@ import React, {useId, useRef, useState} from 'react';
 import {ipInputAllowed, ipValid} from '../validation/host.mjs';
 import './ip-address-input.css';
 
-export function IpAddressInput({value = '', onChange, ...props}) {
+export function IpAddressInput({value = '', onChange, showEmptyError = true, ...props}) {
   const errorId = useId();
   const composing = useRef(false);
   const [composition, setComposition] = useState(null);
@@ -24,7 +24,7 @@ export function IpAddressInput({value = '', onChange, ...props}) {
       autoComplete="off" spellCheck={false} autoCapitalize="none"
       aria-invalid={!!message} aria-describedby={message ? errorId : undefined}
       onFocus={() => setFocused(true)}
-      onBlur={() => {setFocused(false);if (!value) setError('请填写装置 IP 地址。');}}
+      onBlur={() => {setFocused(false);if (!value) setError(showEmptyError ? '请填写装置 IP 地址。' : '');}}
       onCompositionStart={() => {composing.current = true;setComposition(value);}}
       onCompositionEnd={event => {composing.current = false;setComposition(null);accept(event.currentTarget);}}
       onChange={event => {if (composing.current) setComposition(event.target.value);else accept(event.currentTarget);}}/>

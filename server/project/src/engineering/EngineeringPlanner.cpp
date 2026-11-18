@@ -598,7 +598,7 @@ struct Planner {
         // encountered before another entry marks the same file ID as changed.
         if(detail==EngineeringPlanDetail::Generation) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId}});
-        } else if(detail==EngineeringPlanDetail::Automatic) {
+        } else if(detail==EngineeringPlanDetail::Automatic || detail==EngineeringPlanDetail::LocalPointImport) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId},{"channelId",channelId},{"sourceSheet",file.value("sheetName")},{"row",row}});
         } else {
         rows.append(QJsonObject{{"pointId",pointId},{"name",name},{"type",logicalPointTypeName(type)},{"channelId",channelId},{"fileId",fileId},{"sourceSheet",file.value("sheetName")},
@@ -781,7 +781,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             row.insert("stateDefaultCandidate",stateDefaultJson(stateDefaultCandidate(point.name,point.type,p.data),point.name));
             p.rows[rowIndex]=row;}
     }
-    if(plan.ready&&detail!=EngineeringPlanDetail::Generation) {
+    if(plan.ready&&detail!=EngineeringPlanDetail::Generation&&detail!=EngineeringPlanDetail::LocalPointImport) {
         // Each file has only a few preview samples. Index the rows once rather
         // than rescanning the full 100k-point result for every sample.
         QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;

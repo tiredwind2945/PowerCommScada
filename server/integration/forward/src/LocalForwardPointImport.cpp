@@ -73,7 +73,9 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         EngineeringSnapshot snapshot;snapshot.project.projectId="local-project";snapshot.project.name="local";
         snapshot.revision.projectId="local-project";snapshot.revision.revisionId="local-input";
         snapshot.setup={"local-project","local-input",1,QJsonDocument(setup).toJson(QJsonDocument::Compact)};
-        const auto plan=planEngineeringSetup(snapshot,{"local-node"},EngineeringPlanDetail::Full);
+        // The local importer needs point identity and source order, not the
+        // full engineering review cards or preview sample enrichment.
+        const auto plan=planEngineeringSetup(snapshot,{"local-node"},EngineeringPlanDetail::LocalPointImport);
         if (!plan.ready) {
             const auto issues=plan.report.value("issues").toArray();
             const auto issue=issues.isEmpty()?QJsonObject{}:issues.first().toObject();
