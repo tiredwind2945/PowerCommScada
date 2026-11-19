@@ -33,7 +33,7 @@ const appearanceRoot=production?root:ownerDocument.documentElement;
 let snapshot=options.snapshot,disposed=false,placement=null,lastPointIds='';
 const cleanup=[],document=ownerDocument,window=ownerDocument.defaultView;
 const activeElement=()=>root.getRootNode().activeElement||ownerDocument.activeElement;
-const assetSource=name=>options.asset?.(name)||new URL('./assets'+name,import.meta.url).href;
+const assetSource=name=>options.asset?.(name)||new URL('./assets/'+name,import.meta.url).href;
 const asset=name=>production?'aux-asset:'+name:assetSource(name);
 const listen=(target,name,fn)=>{target.addEventListener(name,fn);cleanup.push(()=>target.removeEventListener(name,fn));};
 const requestAnimationFrame=fn=>window.requestAnimationFrame(()=>{if(!disposed)fn();});

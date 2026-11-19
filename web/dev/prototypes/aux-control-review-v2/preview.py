@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 PROTOTYPE_ROOT = Path(__file__).resolve().parent
-WEB_ROOT = PROTOTYPE_ROOT.parent.parent
+WEB_ROOT = PROTOTYPE_ROOT.parent.parent.parent
 
 
 class PreviewHandler(SimpleHTTPRequestHandler):
@@ -19,10 +19,12 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         relative = Path(super().translate_path(path)).relative_to(WEB_ROOT)
         if relative.parts and relative.parts[0] == "contracts":
             return str(WEB_ROOT.parent / relative)
-        if relative.parts and relative.parts[0] in {"prototypes", "features", "shared"}:
+        if relative.parts and relative.parts[0] == "prototypes":
+            return str(WEB_ROOT / "dev" / relative)
+        if relative.parts and relative.parts[0] in {"features", "shared"}:
             return str(WEB_ROOT / relative)
         if relative.parts and relative.parts[0] == "aux-device-cards-review":
-            return str(WEB_ROOT / "prototypes" / relative)
+            return str(WEB_ROOT / "dev" / "prototypes" / relative)
         return str(PROTOTYPE_ROOT / relative)
 
 
