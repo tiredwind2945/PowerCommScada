@@ -41,6 +41,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     }
     QJsonObject object{{"schemaVersion",1},{"ok",successful},{"code",reply.code},
         {"configurationSaved",reply.configurationSaved},{"runtimeState",reply.runtimeState}};
+    if (!reply.draft.isEmpty()) object.insert("draft",reply.draft);
     if (!reply.detail.isEmpty()) object.insert("detail",reply.detail);
     if (!reply.snapshot.sha256.isEmpty()) {
         object.insert("generation",QString::number(reply.snapshot.generation));
@@ -61,7 +62,7 @@ HttpResponse output(const transport::HttpRequest &context, Action action, const 
     if (!successful) object.insert("requestId",context.requestId);
     auto response=HttpResponse::json(object,code); S::disableCaching(&response); return response;
 }
-bool isWrite(Action a) { return a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
+bool isWrite(Action a) { return a==Action::SaveDraft || a==Action::PublishDraft || a==Action::Apply || a==Action::Retry || a==Action::Import || a==Action::Preview || a==Action::Restore; }
 bool active(const identity::CurrentSessionResult &current) {
     if (!current.succeeded() || !current.evaluatedAtUtc.isValid() || current.evaluatedAtUtc.timeSpec()!=Qt::UTC) return false;
     const auto age=current.evaluatedAtUtc.msecsTo(QDateTime::currentDateTimeUtc());
@@ -87,14 +88,14 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         S::wipe(actual); S::wipe(expected);
         if (!valid) { S::wipe(session.value); return S::ready(bad(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败"))); }
     }
-    if ((action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
+    if ((action==Action::ReadDraft || action==Action::Backup || action==Action::Read || action==Action::Directory || action==Action::Selection || action==Action::Catalog || action==Action::Status || action==Action::Points || action==Action::Changes || action==Action::Events || action==Action::Channels || action==Action::Diagnostics)
         && !request.body.isEmpty()) { S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求内容无效"))); }
-    if (action!=Action::Catalog && action!=Action::Selection && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
+    if (action!=Action::ReadDraft && action!=Action::Catalog && action!=Action::Selection && action!=Action::Points && action!=Action::Changes && action!=Action::Events && action!=Action::Channels && !request.query.isEmpty()) {
         S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("请求参数无效")));
     }
     QJsonObject input; qint64 expectedGeneration=0; QStringList pointIds; QString epoch; quint64 after=0;
     integration::forward_::LocalForwardPointImportRequest pointRequest;
-    if (action==Action::Apply || action==Action::Retry || action==Action::Import) {
+    if (action==Action::SaveDraft || action==Action::PublishDraft || action==Action::Apply || action==Action::Retry || action==Action::Import) {
         const auto maximum=action==Action::Import
             ? MaximumConfigurationBytes+((MaximumPointTableBytes+2)/3)*4+64*1024 : MaximumConfigurationBytes;
         QJsonParseError error;
@@ -108,6 +109,11 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         input=doc.object(); bool valid=input.value("schemaVersion")==1;
         if (action==Action::Apply) valid=valid && exactKeys(input,{"schemaVersion","expectedGeneration","configuration"})
             && generation(input.value("expectedGeneration"),&expectedGeneration) && input.value("configuration").isObject();
+        if (action==Action::SaveDraft) valid=valid && exactKeys(input,{"schemaVersion","draftId","expectedGeneration","configuration"})
+            && PowerCommForwarder::LocalForwardConfigStore::validDraftId(input.value("draftId").toString())
+            && generation(input.value("expectedGeneration"),&expectedGeneration) && input.value("configuration").isObject();
+        if (action==Action::PublishDraft) valid=valid && exactKeys(input,{"schemaVersion","draftId"})
+            && PowerCommForwarder::LocalForwardConfigStore::validDraftId(input.value("draftId").toString());
         if (action==Action::Retry) valid=valid && exactKeys(input,{"schemaVersion"});
         if (action==Action::Import) {
             valid=valid && exactKeys(input,{"schemaVersion","configuration","channelId","format","contentBase64","columns"},
@@ -141,6 +147,12 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             || (action==Action::Restore && !generation(request.headers.value("x-expected-generation"),&expectedGeneration))) {
             S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("备份内容或代次无效")));
         }
+    } else if (action==Action::ReadDraft) {
+        const auto items=QUrlQuery(request.query).queryItems(QUrl::FullyDecoded);
+        if (items.size()!=1 || items[0].first!="draftId" || !PowerCommForwarder::LocalForwardConfigStore::validDraftId(items[0].second)) {
+            S::wipe(session.value); return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("草稿标识无效")));
+        }
+        input.insert("draftId",items[0].second);
     } else if (action==Action::Selection) {
         QSet<QString> seen;bool valid=true;
         for(const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
@@ -203,6 +215,9 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
         }
         QFuture<Reply> pending;
         switch (action) {
+        case Action::SaveDraft: pending=m_worker.saveDraft(input["draftId"].toString(),input["configuration"].toObject(),expectedGeneration); break;
+        case Action::ReadDraft: pending=m_worker.readDraft(input["draftId"].toString()); break;
+        case Action::PublishDraft: pending=m_worker.publishDraft(input["draftId"].toString()); break;
         case Action::Read: pending=m_worker.read(); break;
         case Action::Directory: pending=m_worker.readDirectory(); break;
         case Action::Selection: pending=m_worker.readSelection(input); break;

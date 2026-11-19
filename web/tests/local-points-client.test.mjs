@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
 import {createLocalPointClient,insertLocalPoint} from '../features/points/local-client.mjs';
 const point={id:'p1',name:'one',channelId:'c1',type:'single_point',address:1,typeId:1,unit:'',enabled:true};
 const cfg={schemaVersion:1,channels:[{id:'c1',name:'ch'}],points:[point],destinations:[],mappings:[]};
 const response=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
-function fixture(mappings=[],initial=cfg){let snapshot=structuredClone({...initial,mappings}),gen='2',calls=[];return {calls,getConfig:()=>snapshot,client:createLocalPointClient({csrfToken:'csrf'},async(url,opt)=>{
+function fixture(mappings=[],initial=cfg){let snapshot=structuredClone({...initial,mappings}),gen='2',calls=[],draft,pending;return {calls,getConfig:()=>snapshot,client:createLocalPointClient({csrfToken:'csrf'},async(url,opt)=>{
  calls.push(url);const stamp={schemaVersion:1,ok:true,generation:gen,sha256:'a'.repeat(64)};
  if(url.endsWith('/configuration'))return response({...stamp,configuration:snapshot});
  if(url.endsWith('/directory'))return response({...stamp,configuration:{schemaVersion:1,channels:snapshot.channels,destinations:snapshot.destinations}});
@@ -14,10 +16,11 @@ function fixture(mappings=[],initial=cfg){let snapshot=structuredClone({...initi
   const limit=Number(q.get('limit')),pages=Math.max(1,Math.ceil(rows.length/limit)),current=q.get('pageNumber')==='last'?pages:Math.min(Number(q.get('pageNumber')),pages),start=(current-1)*limit,selected=rows.slice(start,start+limit);
   return response({...stamp,catalog:{points:selected,count:rows.length,pageNumber:current,afterPointId:start?rows[start-1].id:'',nextAfterPointId:start+selected.length<rows.length?selected.at(-1).id:null}});
  }
- if(url.endsWith('/apply')){const body=JSON.parse(opt.body);assert.equal(body.expectedGeneration,gen);snapshot=body.configuration;gen=String(Number(gen)+1);return response({schemaVersion:1,ok:true,configurationSaved:true,runtimeState:'running'});}throw Error(url);
+ if(url.endsWith('/draft')){const body=JSON.parse(opt.body);assert.equal(body.expectedGeneration,gen);pending=body.configuration;draft={draftId:body.draftId,baseGeneration:gen,sha256:'a'.repeat(64),state:'draft',publishedGeneration:null};return response({...stamp,draft});}
+ if(url.endsWith('/publish')){assert.equal(JSON.parse(opt.body).draftId,draft.draftId);snapshot=pending;gen=String(Number(gen)+1);return response({...stamp,generation:gen,configurationSaved:true,runtimeState:'running',draft:{...draft,state:'published',publishedGeneration:gen}});}throw Error(url);
  })};}
-test('edits a point by replacing the complete v1 configuration with compare-and-swap',async()=>{const f=fixture(),page=await f.client.page('local-config');const p={...page.points[0],name:'renamed'};const stored=await f.client.save('local-config',page.revisionRowVersion,p,true);assert.equal(stored.name,'renamed');assert.equal(f.getConfig().points[0].name,'renamed');assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,1);});
-test('a mapped point cannot be removed and stale versions do not write',async()=>{const f=fixture([{id:'m1',pointId:'p1',destinationId:'d1'}]),page=await f.client.page('local-config');await assert.rejects(f.client.remove('local-config','2',page.points[0]),/转发映射/);await assert.rejects(f.client.save('local-config','1',page.points[0],true),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,0);});
+test('edits a point by replacing the complete v1 configuration with compare-and-swap',async()=>{const f=fixture(),page=await f.client.page('local-config');const p={...page.points[0],name:'renamed'};const stored=await f.client.save('local-config',page.revisionRowVersion,p,true);assert.equal(stored.name,'renamed');assert.equal(f.getConfig().points[0].name,'renamed');assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,1);});
+test('a mapped point cannot be removed and stale versions do not write',async()=>{const f=fixture([{id:'m1',pointId:'p1',destinationId:'d1'}]),page=await f.client.page('local-config');await assert.rejects(f.client.remove('local-config','2',page.points[0]),/转发映射/);await assert.rejects(f.client.save('local-config','1',page.points[0],true),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,0);});
 
 test('maintenance loads bounded pages with channel, name and ID search and pinned versions',async()=>{
  const points=Array.from({length:235},(_,i)=>({...point,id:`p${String(i).padStart(3,'0')}`,name:i%2?'Switch':'Voltage',channelId:i%3?'c1':'c2'}));
@@ -40,7 +43,7 @@ test('new point suggestions use all channel points, independent type spaces and 
  const points=[{...point,address:7},{...point,id:'p2',address:32,type:'double_point',typeId:3},{...point,id:'p3',address:12,type:'analog',typeId:13},{...point,id:'p4',channelId:'c2',address:99},{...point,id:'p5',type:'counter',typeId:15,address:0xffffff}];
  const f=fixture([],{...cfg,channels:[...cfg.channels,{id:'c2',name:'ch2'}],points});
  assert.deepEqual(await f.client.nextAddresses('2'),{c1:{signal:33,measurement:13,counter:''},c2:{signal:100}});
- await assert.rejects(f.client.nextAddresses('1'),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,0);
+ await assert.rejects(f.client.nextAddresses('1'),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,0);
 });
 test('point type filters apply before pagination and keep search and channel scope',async()=>{
  const points=Array.from({length:180},(_,i)=>({...point,id:`p${String(i).padStart(3,'0')}`,name:i%3?'match':'other',type:i%2?'analog':i%4?'double_point':'single_point',channelId:i%5?'c1':'c2'}));
@@ -62,7 +65,7 @@ test('local insertion shifts later points in the same kind and sheet order in on
  const actual=f.getConfig();const byId=new Map(actual.points.map(p=>[p.id,p]));
  assert.deepEqual(['p1','new','p2','p3'].map(id=>[byId.get(id).address,byId.get(id).sourceOrder]),[[10,1],[11,2],[12,3],[13,4]]);
  assert.equal(byId.get('yc').address,16385);assert.equal(byId.get('other').address,11);assert.deepEqual(actual.mappings,mappings);
- assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,1);
+ assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,1);
 });
 test('local insertion refuses missing order, conflicting shifts, upper bounds and stale versions',async()=>{
  const row=(id,address,sourceOrder)=>({...point,id,address,sourceOrder,sourceSheet:'yx',sourceSheetOrder:1});
@@ -71,13 +74,14 @@ test('local insertion refuses missing order, conflicting shifts, upper bounds an
  assert.throws(()=>insertLocalPoint({...original,points:[row('p1',10,1),{...row('p2',11,2),sourceOrder:undefined}]},candidate,'p1'),/原始顺序/);
  assert.throws(()=>insertLocalPoint({...original,points:[row('earlier',12,1),row('p1',10,2),row('p2',11,3)]},candidate,'p1'),/冲突/);
  assert.throws(()=>insertLocalPoint({...original,points:[row('p1',10,1),row('p2',0xffffff,2)]},candidate,'p1'),/上限/);
- const f=fixture([],original);await assert.rejects(f.client.insert('local-config','1',candidate,'p1'),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/apply')).length,0);
+ const f=fixture([],original);await assert.rejects(f.client.insert('local-config','1',candidate,'p1'),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,0);
 });
 test('a committed insert with failed readback is reported as saved and is not resent',async()=>{
- const ordered={...point,sourceOrder:1,sourceSheet:'yx',sourceSheetOrder:1},snapshot={...cfg,points:[ordered]};let reads=0,writes=0;
- const client=createLocalPointClient({csrfToken:'csrf'},async url=>{
+ const ordered={...point,sourceOrder:1,sourceSheet:'yx',sourceSheetOrder:1},snapshot={...cfg,points:[ordered]};let reads=0,writes=0,draft;
+ const client=createLocalPointClient({csrfToken:'csrf'},async(url,opt)=>{
   if(url.endsWith('/configuration')){if(++reads>1)return new Response(JSON.stringify({code:'UNAVAILABLE'}),{status:503,headers:{'Content-Type':'application/json'}});return response({schemaVersion:1,ok:true,generation:'2',sha256:'a'.repeat(64),configuration:snapshot});}
-  if(url.endsWith('/apply')){writes++;return response({schemaVersion:1,ok:true,configurationSaved:true,runtimeState:'running'});}
+  if(url.endsWith('/draft')){draft={draftId:JSON.parse(opt.body).draftId,baseGeneration:'2',sha256:'a'.repeat(64),state:'draft',publishedGeneration:null};return response({schemaVersion:1,ok:true,draft});}
+  if(url.endsWith('/publish')){writes++;return response({schemaVersion:1,ok:true,configurationSaved:true,generation:'3',sha256:draft.sha256,runtimeState:'running',draft:{...draft,state:'published',publishedGeneration:'3'}});}
   throw Error(url);
  });
  const entry={id:'new',name:'new',type:'single_point',unit:'',historyPolicy:null,inputs:[{bindingId:'b',channelId:'c1',ioa:2,typeId:1,enabled:true}]};

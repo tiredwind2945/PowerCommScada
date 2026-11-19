@@ -40,6 +40,85 @@ public:
 class LocalForwardConfigTests final : public QObject {
     Q_OBJECT
 private slots:
+    void draftsPersistWithoutChangingRunningConfiguration() {
+        QTemporaryDir dir; QString error; const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            Store store(dir.path()); QVERIFY2(store.open(&error),qPrintable(error));
+            QVERIFY(store.saveDraft(id,sample(),0).ok());
+            QCOMPARE(store.read().snapshot.generation,0);
+            QVERIFY(store.read().snapshot.configuration["points"].toArray().isEmpty());
+            QCOMPARE(store.readDraft(id).draft.state,QString("draft"));
+        }
+        Store reopened(dir.path()); QVERIFY2(reopened.open(&error),qPrintable(error));
+        QCOMPARE(reopened.readDraft(id).draft.candidate.configuration,sample());
+        QCOMPARE(reopened.read().snapshot.generation,0);
+    }
+    void migratesV1WithoutChangingExistingConfiguration() {
+        QTemporaryDir dir; QString error; QByteArray sha;
+        { Store store(dir.path()); QVERIFY(store.open(&error)); sha=store.replace(sample(),0).snapshot.sha256; }
+        { Connection old(dir.path()); QVERIFY(old.db.open()); QSqlQuery q(old.db);
+          QVERIFY(q.exec("DROP TABLE configuration_drafts")); QVERIFY(q.exec("PRAGMA user_version=1")); }
+        Store store(dir.path()); QVERIFY2(store.open(&error),qPrintable(error));
+        QCOMPARE(store.read().snapshot.generation,1); QCOMPARE(store.read().snapshot.sha256,sha);
+        QVERIFY(store.saveDraft(QUuid::createUuid().toString(QUuid::WithoutBraces),sample(),1).ok());
+    }
+    void draftIdentityAndBaselineCannotBeReused() {
+        QTemporaryDir dir; QString error; Store store(dir.path()); QVERIFY(store.open(&error));
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(store.saveDraft(id,sample(),0).ok()); QVERIFY(store.saveDraft(id,sample(),0).ok());
+        auto other=sample(); other["mappings"]=QJsonArray{};
+        QCOMPARE(store.saveDraft(id,other,0).error,QString("DRAFT_ID_REUSED"));
+        QVERIFY(store.replace(other,0).ok());
+        QCOMPARE(store.claimDraft(id).error,QString("GENERATION_CONFLICT"));
+        QCOMPARE(store.readDraft(id).draft.state,QString("draft"));
+    }
+    void publicationReceiptCommitsAtomicallyAndCannotReplay() {
+        QTemporaryDir dir; QString error; Store store(dir.path()); QVERIFY(store.open(&error));
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(store.saveDraft(id,sample(),0).ok());
+        QCOMPARE(store.replace(sample(),0,id).status,Store::Status::Conflict);
+        QVERIFY(store.claimDraft(id).ok());
+        QCOMPARE(store.claimDraft(id).error,QString("DRAFT_ALREADY_DISPATCHED"));
+        Connection injector(dir.path()); QVERIFY(injector.db.open()); QSqlQuery q(injector.db);
+        QVERIFY(q.exec("CREATE TRIGGER fail_draft_commit BEFORE UPDATE OF generation ON metadata BEGIN SELECT RAISE(FAIL,'injected'); END"));
+        QVERIFY(!store.replace(sample(),0,id).ok());
+        QCOMPARE(store.read().snapshot.generation,0); QCOMPARE(store.readDraft(id).draft.state,QString("publishing"));
+        QCOMPARE(store.readDraft(id).draft.publishedGeneration,-1);
+        QVERIFY(q.exec("DROP TRIGGER fail_draft_commit"));
+        QVERIFY(store.replace(sample(),0,id).ok());
+        QCOMPARE(store.readDraft(id).draft.publishedGeneration,1); QCOMPARE(store.readDraft(id).draft.state,QString("published"));
+        QVERIFY(!store.failDraft(id)); QVERIFY(!store.replace(sample(),1,id).ok());
+        QCOMPARE(store.read().snapshot.generation,1);
+    }
+    void unchangedPublicationStillHasDurableReceipt() {
+        QTemporaryDir dir; QString error; Store store(dir.path()); QVERIFY(store.open(&error)); QVERIFY(store.replace(sample(),0).ok());
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(store.saveDraft(id,sample(),1).ok()); QVERIFY(store.claimDraft(id).ok());
+        QVERIFY(store.replace(sample(),1,id).ok());
+        QCOMPARE(store.read().snapshot.generation,1); QCOMPARE(store.readDraft(id).draft.publishedGeneration,1);
+    }
+    void interruptedPublicationRemainsUnknownAfterReopen() {
+        QTemporaryDir dir; QString error; const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        { Store store(dir.path()); QVERIFY(store.open(&error)); QVERIFY(store.saveDraft(id,sample(),0).ok()); QVERIFY(store.claimDraft(id).ok()); }
+        Store store(dir.path()); QVERIFY(store.open(&error));
+        QCOMPARE(store.readDraft(id).draft.state,QString("publishing"));
+        QVERIFY(!store.claimDraft(id).ok()); QCOMPARE(store.read().snapshot.generation,0);
+    }
+    void draftCapacityDoesNotEvictPendingWork() {
+        QTemporaryDir dir; QString error; Store store(dir.path()); QVERIFY(store.open(&error)); QString first;
+        for(int i=0;i<16;++i) { const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces); if(i==0)first=id; QVERIFY(store.saveDraft(id,sample(),0).ok()); }
+        const auto next=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QCOMPARE(store.saveDraft(next,sample(),0).error,QString("DRAFT_CAPACITY_EXCEEDED"));
+        QVERIFY(store.failDraft(first)); QVERIFY(store.saveDraft(next,sample(),0).ok());
+        QCOMPARE(store.readDraft(first).error,QString("DRAFT_NOT_FOUND"));
+    }
+    void draftTamperingIsRejected() {
+        QTemporaryDir dir; QString error; Store store(dir.path()); QVERIFY(store.open(&error));
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces); QVERIFY(store.saveDraft(id,sample(),0).ok());
+        Connection injector(dir.path()); QVERIFY(injector.db.open()); QSqlQuery q(injector.db);
+        QVERIFY(q.exec("UPDATE configuration_drafts SET sha256='invalid'"));
+        QCOMPARE(store.readDraft(id).error,QString("DRAFT_INTEGRITY_FAILED")); QVERIFY(!store.claimDraft(id).ok());
+    }
     void roundTripConflictAndNoop() {
         QTemporaryDir dir; QVERIFY(dir.isValid()); QString error;
         QByteArray hash;
@@ -85,7 +164,7 @@ private slots:
         { Store store(dir.path()); QVERIFY(!store.open(&error)); }
         {
             Connection injector(dir.path()); QVERIFY(injector.db.open()); QSqlQuery q(injector.db);
-            QVERIFY(q.exec("PRAGMA user_version=2"));
+            QVERIFY(q.exec("PRAGMA user_version=99"));
         }
         { Store store(dir.path()); QVERIFY(!store.open(&error)); }
     }

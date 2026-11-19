@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QThread>
+#include <QUuid>
 #include <limits>
 
 namespace powercommscada::integration::forward_ {
@@ -112,6 +113,30 @@ LocalForwardCoordinator::PointReadResult LocalForwardCoordinator::readSoe(const 
     return {{Status::Ok,saved,read.state,"OK",true,read.error},read.points,read.streamEpoch,read.nextSequence,read.droppedEvents};
 }
 LocalForwardCoordinator::Result LocalForwardCoordinator::saveAndApply(const QJsonObject &configuration, qint64 expectedGeneration) {
+    const auto draft=m_store.saveDraft(QUuid::createUuid().toString(QUuid::WithoutBraces),configuration,expectedGeneration);
+    if (!draft.ok()) return {draft.status==Store::Status::Conflict?Status::Conflict:draft.status==Store::Status::Invalid?Status::Invalid:Status::StorageError,{}, {},draft.error,false};
+    return publishDraft(draft.draft.id);
+}
+LocalForwardCoordinator::Result LocalForwardCoordinator::publishDraft(const QString &id) {
+    const auto read=m_store.readDraft(id);
+    if (!read.ok()) return {read.status==Store::Status::Conflict?Status::Conflict:read.status==Store::Status::Invalid?Status::Invalid:Status::StorageError,{}, {},read.error,false};
+    const auto &draft=read.draft;
+    if (draft.state=="published") {
+        const auto current=m_store.read();
+        if (!current.ok()) return {Status::StorageError,{}, {},current.error,false};
+        if (current.snapshot.generation!=draft.publishedGeneration || current.snapshot.sha256!=draft.candidate.sha256)
+            return {Status::Conflict,current.snapshot,{},"PUBLICATION_SUPERSEDED",false};
+        return inspectSnapshot(current.snapshot);
+    }
+    if (draft.state=="publishing") return {Status::Unknown,{}, {},"PUBLICATION_UNKNOWN",false};
+    if (draft.state=="failed") return {Status::Conflict,{}, {},"PUBLICATION_FAILED",false};
+    const auto claimed=m_store.claimDraft(id);
+    if (!claimed.ok()) return {claimed.status==Store::Status::Conflict?Status::Conflict:Status::StorageError,{}, {},claimed.error,false};
+    const auto result=applyDraft(draft.candidate.configuration,draft.baseGeneration,id);
+    if (result.status!=Status::Ok && result.status!=Status::Unknown && !result.configurationSaved) m_store.failDraft(id);
+    return result;
+}
+LocalForwardCoordinator::Result LocalForwardCoordinator::applyDraft(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId) {
     const auto candidate = Store::validate(configuration);
     if (!candidate.ok()) return {Status::Invalid,{}, {},candidate.error,false};
     const auto previous = m_store.read();
@@ -127,6 +152,8 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::saveAndApply(const QJso
         if (!blank && !matching) return {Status::RuntimeError,previous.snapshot,runtime.state,"RUNTIME_MISMATCH",false};
         if (runtime.state == "error" || (runtime.state == "stopped" && hasEnabledChannels(previous.snapshot.configuration)))
             return {Status::RuntimeError,previous.snapshot,runtime.state,"SAVED_NOT_RUNNING",false};
+        const auto committed=m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId);
+        if (!committed.ok()) return {Status::StorageError,previous.snapshot,runtime.state,committed.error,false};
         return {Status::Ok,previous.snapshot,runtime.state,"UNCHANGED",false};
     }
     if (expectedGeneration == std::numeric_limits<qint64>::max())
@@ -137,10 +164,15 @@ LocalForwardCoordinator::Result LocalForwardCoordinator::saveAndApply(const QJso
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
     step = stopUntilStopped(step);
     if (!step.ok) return {runtimeFailure(step),previous.snapshot,step.state,step.code,false};
-    const auto saved = m_store.replace(candidate.snapshot.configuration,expectedGeneration);
+    const auto saved = m_store.replace(candidate.snapshot.configuration,expectedGeneration,draftId);
     if (!saved.ok()) {
         const auto observed = m_store.read();
         if (!observed.ok()) return {Status::Unknown,{},"stopped","COMMIT_UNKNOWN",false};
+        if (observed.snapshot.generation == expectedGeneration+1 && observed.snapshot.sha256 == candidate.snapshot.sha256) {
+            const auto receipt=m_store.readDraft(draftId);
+            if (receipt.ok() && receipt.draft.state=="published" && receipt.draft.publishedGeneration==observed.snapshot.generation)
+                return {Status::Unknown,observed.snapshot,"stopped","COMMIT_UNKNOWN",true};
+        }
         if (observed.snapshot.generation != previous.snapshot.generation || observed.snapshot.sha256 != previous.snapshot.sha256)
             return {Status::Conflict,observed.snapshot,"stopped","GENERATION_CONFLICT",false};
         QString restoredState = "stopped";

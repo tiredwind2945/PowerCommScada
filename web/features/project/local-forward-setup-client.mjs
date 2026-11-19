@@ -89,7 +89,7 @@ export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=
     if(original.mappings.some(mapping=>!retained.has(mapping.pointId)))
       throw Error('操作会移除有关联转发映射的点位，请先处理映射。');
     const candidate={...original,channels,points};
-    return local.apply(candidate,snapshot.generation);
+    return local.saveAndPublish(candidate,snapshot.generation);
   }
   return {read,checkPointFile,saveAndApply,status:local.status,retry:local.retry};
 }

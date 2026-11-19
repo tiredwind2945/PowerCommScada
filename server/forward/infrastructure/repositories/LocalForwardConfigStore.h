@@ -24,6 +24,23 @@ public:
         bool ok() const { return status == Status::Ok; }
     };
 
+    struct Draft {
+        QString id, state;
+        Snapshot candidate;
+        qint64 baseGeneration = 0, publishedGeneration = -1;
+    };
+    struct DraftResult {
+        Status status = Status::Unavailable;
+        Draft draft;
+        QString error;
+        bool ok() const { return status == Status::Ok; }
+    };
+    DraftResult saveDraft(const QString &id, const QJsonObject &configuration, qint64 baseGeneration);
+    DraftResult readDraft(const QString &id);
+    DraftResult claimDraft(const QString &id);
+    bool failDraft(const QString &id);
+    static bool validDraftId(const QString &id);
+
     explicit LocalForwardConfigStore(QString directory);
     ~LocalForwardConfigStore();
     LocalForwardConfigStore(const LocalForwardConfigStore &) = delete;
@@ -32,7 +49,7 @@ public:
     bool open(QString *error);
     static Result validate(const QJsonObject &configuration);
     Result read();
-    Result replace(const QJsonObject &configuration, qint64 expectedGeneration);
+    Result replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId = {});
 
 private:
     struct Impl;

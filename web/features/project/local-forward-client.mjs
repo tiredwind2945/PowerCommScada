@@ -1,5 +1,6 @@
+import {createConfigurationLifecycle} from './configuration-lifecycle.mjs';
 // In-memory adapter for the original engineering and runtime views.  The
-// server owns the only configuration; there are no project or draft writes.
+// server owns draft persistence, publication and the current configuration.
 const base = '/api/forward-local/v1/';
 const generation = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) && BigInt(value) <= 9223372036854775807n;
 const uncertainRuntime = code => ['RESPONSE_UNKNOWN','SEND_UNKNOWN','SEND_FAILED','RUNTIME_DISCONNECTED','RESPONSE_INVALID','RESPONSE_UNEXPECTED','RUNTIME_INSTANCE_CHANGED'].includes(code);
@@ -113,8 +114,18 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
     }
     return settleRuntime(receipt);
   }
+  const lifecycle=createConfigurationLifecycle({isCurrent,onRecovery,recoveryDelays,
+    saveDraft:(draftId,candidate,expectedGeneration)=>deadlineRequest(signal=>request('draft',{method:'POST',json:{schemaVersion:1,draftId,expectedGeneration,configuration:candidate},signal}),900000),
+    readDraft:draftId=>deadlineRequest(signal=>request('draft?'+new URLSearchParams({draftId}),{signal}),60000),
+    publishDraft:draftId=>deadlineRequest(signal=>request('publish',{method:'POST',json:{schemaVersion:1,draftId},signal}),900000),
+    readRuntime:()=>deadlineRequest(signal=>request('status',{signal}),15000),
+  });
   return {
     read,apply,
+    async saveAndPublish(candidate,expectedGeneration) {
+      if(!configuration(candidate)||!generation(expectedGeneration))throw new LocalForwardError('配置或代次无效。',{code:'INVALID_INPUT'});
+      return settleRuntime(await lifecycle.saveAndPublish(candidate,expectedGeneration));
+    },
     async directory(signal){
       const result=await request('directory',{signal});
       if(!generation(result.generation)||!/^[a-f0-9]{64}$/.test(result.sha256)||result.configuration?.schemaVersion!==1||!Array.isArray(result.configuration.channels)||!Array.isArray(result.configuration.destinations))

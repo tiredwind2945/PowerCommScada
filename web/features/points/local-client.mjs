@@ -45,19 +45,19 @@ export function createLocalPointClient({csrfToken},fetchImpl) {
    const next={...(old||{}),id:point.id,channelId:input.channelId,name:point.name,type:point.type,address:input.ioa,typeId:input.typeId,unit:point.unit,enabled:input.enabled};
    if(old&&old.channelId!==next.channelId){delete next.sourceOrder;delete next.sourceSheet;delete next.sourceSheetOrder;}
    const points=editing?s.configuration.points.map(p=>p.id===next.id?next:p):[...s.configuration.points,next];
-   await local.apply({...s.configuration,points},expected);abort(signal);const actual=await read(signal),stored=actual.configuration.points.find(p=>p.id===point.id);if(!stored)throw Error('保存后无法核验点位。');return pointView(stored,actual.generation);
+   await local.saveAndPublish({...s.configuration,points},expected);abort(signal);const actual=await read(signal),stored=actual.configuration.points.find(p=>p.id===point.id);if(!stored)throw Error('保存后无法核验点位。');return pointView(stored,actual.generation);
  }
  async function remove(_revision,expected,point,signal){
    const s=await read(signal);if(s.generation!==expected||point.rowVersion!==expected)throw conflict();
    if(s.configuration.mappings.some(m=>m.pointId===point.id))throw new LocalForwardError('点位仍有关联的转发映射，请先移除映射。',{status:409,code:'DRAFT_POINT_REFERENCED'});
    if(!s.configuration.points.some(p=>p.id===point.id))throw conflict();
-   await local.apply({...s.configuration,points:s.configuration.points.filter(p=>p.id!==point.id)},expected);abort(signal);return {deleted:true};
+   await local.saveAndPublish({...s.configuration,points:s.configuration.points.filter(p=>p.id!==point.id)},expected);abort(signal);return {deleted:true};
  }
  async function insert(_revision,expected,point,referenceId,signal){
    const s=await read(signal);if(s.generation!==expected)throw conflict();
    if(!Array.isArray(point.inputs)||point.inputs.length!==1||point.historyPolicy!==null||point.stateSemantics!=null||point.sourceKind==='unbound')throw Error('本机点位仅支持一个采集来源，不支持历史或额外状态配置。');
    const candidate=insertLocalPoint(s.configuration,point,referenceId);
-   const receipt=await local.apply(candidate,expected);
+   const receipt=await local.saveAndPublish(candidate,expected);
    try{
      abort(signal);const actual=await read(signal),byId=new Map(actual.configuration.points.map(p=>[p.id,p]));
      if(byId.size!==candidate.points.length)throw Error('点数不一致。');

@@ -205,7 +205,19 @@ bool LocalForwardConfigStore::open(QString *error) {
         if (!insert.exec() || !execute(db, "PRAGMA user_version=1") || !db.commit()) {
             db.rollback(); *error = "cannot commit configuration schema"; return false;
         }
-    } else if (schema != 1) { *error = "unsupported database version"; return false; }
+    } else if (schema != 1 && schema != 2) { *error = "unsupported database version"; return false; }
+    if (schema < 2) {
+        if (!db.transaction()) { *error="cannot begin draft schema transaction"; return false; }
+        if (!execute(db, "CREATE TABLE configuration_drafts (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, base_generation INTEGER NOT NULL CHECK(base_generation>=0), sha256 TEXT NOT NULL, data BLOB NOT NULL, state TEXT NOT NULL CHECK(state IN ('draft','publishing','published','failed')), published_generation INTEGER)")
+            || !execute(db,"PRAGMA user_version=2") || !db.commit()) {
+            db.rollback(); *error="cannot migrate draft schema"; return false;
+        }
+    }
+    QSqlQuery drafts(db);
+    if (!drafts.exec("SELECT id,base_generation,sha256,data,state,published_generation FROM configuration_drafts LIMIT 0")) {
+        *error="draft schema unavailable"; return false;
+    }
+    drafts.finish();
     const auto result = read();
     if (!result.ok()) { *error = result.error; return false; }
     return true;
@@ -259,18 +271,31 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::read() {
     return {Status::Ok, {normalized, expected, generation}, {}};
 }
 
-LocalForwardConfigStore::Result LocalForwardConfigStore::replace(const QJsonObject &configuration, qint64 expectedGeneration) {
+LocalForwardConfigStore::Result LocalForwardConfigStore::replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId) {
     if (!d->onOwner() || !d->db.isOpen()) return failure(Status::Unavailable, "configuration database unavailable");
     QJsonObject normalized; QString error;
     if (!normalize(configuration, &normalized, &error) || expectedGeneration < 0) return failure(Status::Invalid, error);
     const auto current = read(); if (!current.ok()) return current;
     if (current.snapshot.generation != expectedGeneration) return failure(Status::Conflict, "configuration generation changed");
     const auto hash = digest(normalized);
-    if (hash == current.snapshot.sha256) return current;
-    if (expectedGeneration == std::numeric_limits<qint64>::max()) return failure(Status::Unavailable, "configuration generation exhausted");
+    if (hash == current.snapshot.sha256 && draftId.isEmpty()) return current;
+    if (hash != current.snapshot.sha256 && expectedGeneration == std::numeric_limits<qint64>::max()) return failure(Status::Unavailable, "configuration generation exhausted");
     auto &db = d->db;
     if (!db.transaction()) return failure(Status::Unavailable, "cannot begin configuration transaction");
     const auto fail = [&]() { db.rollback(); return failure(Status::Unavailable, "cannot commit configuration"); };
+    if (!draftId.isEmpty()) {
+        QSqlQuery draft(db);
+        draft.prepare("UPDATE configuration_drafts SET state='published',published_generation=? WHERE id=? AND state='publishing' AND base_generation=? AND sha256=?");
+        draft.addBindValue(hash == current.snapshot.sha256 ? expectedGeneration : expectedGeneration+1);
+        draft.addBindValue(draftId); draft.addBindValue(expectedGeneration); draft.addBindValue(QString::fromLatin1(hash));
+        if (!draft.exec() || draft.numRowsAffected()!=1) { db.rollback(); return failure(Status::Conflict,"DRAFT_CONFLICT"); }
+        if (hash == current.snapshot.sha256) {
+            // Lock/check the baseline in the same transaction, including no-op publications.
+            QSqlQuery check(db); check.prepare("SELECT generation,sha256 FROM metadata WHERE id=1");
+            if (!check.exec() || !check.next() || check.value(0).toLongLong()!=expectedGeneration || check.value(1).toByteArray()!=hash) return fail();
+            check.finish(); if (!db.commit()) return fail(); return current;
+        }
+    }
     for (const auto &table : QStringList{"mappings", "points", "destinations", "channels"})
         if (!execute(db, "DELETE FROM " + table)) return fail();
     const QStringList sql{
@@ -292,5 +317,72 @@ LocalForwardConfigStore::Result LocalForwardConfigStore::replace(const QJsonObje
     update.addBindValue(expectedGeneration + 1); update.addBindValue(QString::fromLatin1(hash)); update.addBindValue(expectedGeneration);
     if (!update.exec() || update.numRowsAffected() != 1 || !db.commit()) return fail();
     return {Status::Ok, {normalized, hash, expectedGeneration + 1}, {}};
+}
+
+bool LocalForwardConfigStore::validDraftId(const QString &id) {
+    return id.size()==36 && !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces)==id;
+}
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::readDraft(const QString &id) {
+    if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
+    if (!validDraftId(id)) return {Status::Invalid,{},"DRAFT_ID_INVALID"};
+    QSqlQuery q(d->db); q.prepare("SELECT base_generation,sha256,data,state,published_generation FROM configuration_drafts WHERE id=?"); q.addBindValue(id);
+    if (!q.exec()) return {Status::Unavailable,{},"DRAFT_READ_FAILED"};
+    if (!q.next()) return {Status::Conflict,{},"DRAFT_NOT_FOUND"};
+    const auto bytes=q.value(2).toByteArray();
+    if (bytes.size()>MaxBytes) return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
+    QJsonParseError error; const auto doc=QJsonDocument::fromJson(bytes,&error);
+    const auto candidate=validate(doc.object());
+    const auto base=q.value(0).toLongLong(), published=q.value(4).isNull()?-1:q.value(4).toLongLong();
+    const auto state=q.value(3).toString();
+    if (error.error!=QJsonParseError::NoError || !candidate.ok() || candidate.snapshot.sha256!=q.value(1).toByteArray()
+        || base<0 || !QStringList{"draft","publishing","published","failed"}.contains(state)
+        || (state=="published" ? (published<base || (published>base && published-base!=1)) : published!=-1))
+        return {Status::Unavailable,{},"DRAFT_INTEGRITY_FAILED"};
+    return {Status::Ok,{id,state,candidate.snapshot,base,published},{}};
+}
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::saveDraft(const QString &id, const QJsonObject &configuration, qint64 base) {
+    if (!d->onOwner() || !d->db.isOpen()) return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
+    const auto candidate=validate(configuration);
+    if (!validDraftId(id) || base<0 || !candidate.ok()) return {Status::Invalid,{},"DRAFT_INVALID"};
+    const auto existing=readDraft(id);
+    if (existing.ok()) {
+        if (existing.draft.baseGeneration==base && existing.draft.candidate.sha256==candidate.snapshot.sha256) return existing;
+        return {Status::Conflict,{},"DRAFT_ID_REUSED"};
+    }
+    if (existing.error!="DRAFT_NOT_FOUND") return existing;
+    auto &db=d->db;
+    if (!db.transaction()) return {Status::Unavailable,{},"DRAFT_SAVE_FAILED"};
+    const auto fail=[&](Status status,const QString &code) { db.rollback(); return DraftResult{status,{},code}; };
+    QSqlQuery meta(db);
+    if (!meta.exec("SELECT generation FROM metadata WHERE id=1") || !meta.next()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
+    if (meta.value(0).toLongLong()!=base) return fail(Status::Conflict,"GENERATION_CONFLICT");
+    meta.finish(); const auto bytes=serialize(candidate.snapshot.configuration);
+    for (;;) {
+        QSqlQuery budget(db);
+        if (!budget.exec("SELECT count(*),coalesce(sum(length(data)),0) FROM configuration_drafts") || !budget.next()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
+        const bool fits=budget.value(0).toInt()<16 && budget.value(1).toLongLong()+bytes.size()<=128*1024*1024;
+        budget.finish(); if (fits) break;
+        QSqlQuery prune(db);
+        if (!prune.exec("DELETE FROM configuration_drafts WHERE ordinal=(SELECT min(ordinal) FROM configuration_drafts WHERE state IN ('published','failed'))")) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
+        if (prune.numRowsAffected()!=1) return fail(Status::Conflict,"DRAFT_CAPACITY_EXCEEDED");
+    }
+    QSqlQuery insert(db); insert.prepare("INSERT INTO configuration_drafts(id,base_generation,sha256,data,state) VALUES(?,?,?,?,'draft')");
+    insert.addBindValue(id); insert.addBindValue(base); insert.addBindValue(QString::fromLatin1(candidate.snapshot.sha256)); insert.addBindValue(bytes);
+    if (!insert.exec() || !db.commit()) return fail(Status::Unavailable,"DRAFT_SAVE_FAILED");
+    return {Status::Ok,{id,"draft",candidate.snapshot,base,-1},{}};
+}
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::claimDraft(const QString &id) {
+    const auto result=readDraft(id); if (!result.ok()) return result;
+    if (result.draft.state!="draft") return {Status::Conflict,result.draft,"DRAFT_ALREADY_DISPATCHED"};
+    QSqlQuery q(d->db);
+    q.prepare("UPDATE configuration_drafts SET state='publishing' WHERE id=? AND state='draft' AND base_generation=(SELECT generation FROM metadata WHERE id=1)"); q.addBindValue(id);
+    if (!q.exec()) return {Status::Unavailable,result.draft,"DRAFT_CLAIM_FAILED"};
+    if (q.numRowsAffected()!=1) return {Status::Conflict,result.draft,"GENERATION_CONFLICT"};
+    auto claimed=result; claimed.draft.state="publishing"; return claimed;
+}
+bool LocalForwardConfigStore::failDraft(const QString &id) {
+    if (!d->onOwner() || !d->db.isOpen() || !validDraftId(id)) return false;
+    QSqlQuery q(d->db); q.prepare("UPDATE configuration_drafts SET state='failed' WHERE id=? AND state IN ('draft','publishing')"); q.addBindValue(id);
+    return q.exec() && q.numRowsAffected()==1;
 }
 } // namespace PowerCommForwarder

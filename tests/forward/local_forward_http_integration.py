@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import uuid
 from urllib.parse import urlencode
 import websocket
 
@@ -133,8 +134,22 @@ def main():
             assert status==422,status
             status, _, body=request(port,'GET',endpoint+'configuration',headers=auth)
             assert status==200 and json.loads(body)['generation']=='0' and not json.loads(body)['configuration']['channels'],(status,body)
-            status, _, body = request(port, 'POST', endpoint + 'apply', payload, headers)
-            assert status == 200 and json.loads(body)['generation'] == '1', (status, body)
+            draft_id=str(uuid.uuid4())
+            draft_payload=json.dumps({'schemaVersion':1,'draftId':draft_id,'expectedGeneration':'0','configuration':config}).encode()
+            status,_,_=request(port,'POST',endpoint+'draft',draft_payload,bad_origin);assert status==403,status
+            status,_,_=request(port,'POST',endpoint+'draft',draft_payload,{**headers,'X-CSRF-Token':''});assert status==403,status
+            status,_,body=request(port,'POST',endpoint+'draft',draft_payload,headers)
+            assert status==200 and json.loads(body)['draft']['state']=='draft',(status,body)
+            status,_,body=request(port,'GET',endpoint+'configuration',headers=auth)
+            assert status==200 and json.loads(body)['generation']=='0',(status,body)
+            status,_,body=request(port,'GET',endpoint+'draft?draftId='+draft_id,headers=auth)
+            assert status==200 and json.loads(body)['draft']['publishedGeneration'] is None,(status,body)
+            publish_payload=json.dumps({'schemaVersion':1,'draftId':draft_id}).encode()
+            status,_,body=request(port,'POST',endpoint+'publish',publish_payload,headers)
+            assert status==200 and json.loads(body)['generation']=='1' and json.loads(body)['draft']['state']=='published',(status,body)
+            status,_,body=request(port,'POST',endpoint+'publish',publish_payload,headers)
+            assert status==200 and json.loads(body)['generation']=='1',(status,body)
+
             status, _, body = request(port, 'GET', endpoint + 'directory', headers=auth)
             directory=json.loads(body)
             assert status==200 and directory['generation']=='1' and directory['configuration']=={'schemaVersion':1,'channels':config['channels'],'destinations':[],'pointCounts':{'c1':1},'mappingCounts':{}}, (status,body)
@@ -227,7 +242,7 @@ def main():
             assert status == 200 and json.loads(body)['generation'] == '2', (status, body)
             db = sqlite3.connect(f'file:{data}/forward-config.sqlite?mode=ro',uri=True)
             tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-            assert tables=={'metadata','channels','points','destinations','mappings'}, tables
+            assert tables=={'metadata','channels','points','destinations','mappings','configuration_drafts'}, tables
             before_version=db.execute('PRAGMA data_version').fetchone()[0]
             before_rows=[list(db.execute(f'SELECT * FROM {table} ORDER BY id')) for table in sorted(tables)]
             deadline = time.monotonic() + 10

@@ -67,6 +67,25 @@ public:
         });
         m_timer->start(); return true;
     }
+    Reply draftReply(const Store::DraftResult &value) {
+        Reply reply;
+        reply.status=value.ok()?Coordinator::Status::Ok:value.status==Store::Status::Conflict?Coordinator::Status::Conflict:value.status==Store::Status::Invalid?Coordinator::Status::Invalid:Coordinator::Status::StorageError;
+        reply.code=value.ok()?"OK":value.error;
+        if (value.ok()) {
+            const auto &draft=value.draft;
+            reply.draft={{"draftId",draft.id},{"state",draft.state},{"baseGeneration",QString::number(draft.baseGeneration)},
+                {"sha256",QString::fromLatin1(draft.candidate.sha256)},
+                {"publishedGeneration",draft.publishedGeneration<0?QJsonValue(QJsonValue::Null):QJsonValue(QString::number(draft.publishedGeneration))}};
+        }
+        return reply;
+    }
+    Reply saveDraft(const QString &id,const QJsonObject &configuration,qint64 base) { return draftReply(m_store->saveDraft(id,configuration,base)); }
+    Reply readDraft(const QString &id) { return draftReply(m_store->readDraft(id)); }
+    Reply publishDraft(const QString &id) {
+        const auto result=m_coordinator->publishDraft(id);
+        m_needReconcile=result.status==Coordinator::Status::Unknown;
+        auto reply=from(result); reply.draft=readDraft(id).draft; return reply;
+    }
     Reply read() {
         const auto value=m_store->read();
         return value.ok() ? Reply{Coordinator::Status::Ok,value.snapshot,{},"OK",{},false,{}}
@@ -299,6 +318,9 @@ QFuture<Reply> LocalForwardWorker::submit(std::function<Reply(Worker &)> action)
     if (!queued) { --m_pending; promise->addResult({Coordinator::Status::RuntimeError,{}, {},"WORKER_UNAVAILABLE",{},false,{}}); promise->finish(); }
     return future;
 }
+QFuture<Reply> LocalForwardWorker::saveDraft(QString id,QJsonObject configuration,qint64 base) { return submit([id=std::move(id),configuration=std::move(configuration),base](Worker &w){return w.saveDraft(id,configuration,base);}); }
+QFuture<Reply> LocalForwardWorker::readDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.readDraft(id);}); }
+QFuture<Reply> LocalForwardWorker::publishDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.publishDraft(id);}); }
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
 QFuture<Reply> LocalForwardWorker::readDirectory() { return submit([](Worker &w){return w.readDirectory();}); }
 QFuture<Reply> LocalForwardWorker::readSelection(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readSelection(query);}); }

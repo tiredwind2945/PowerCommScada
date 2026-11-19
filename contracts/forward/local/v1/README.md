@@ -1,5 +1,7 @@
 # 本机采集转发配置候选 v1
 
+2026-11-19：新增持久草稿与按草稿发布，SQLite 配置库 v1→v2；正式网页一键生效经 draft/publish，兼容 apply 与恢复在服务端也经过同一路径。详见[统一配置生命周期](../../../configuration/v1/README.md)。下文配置载荷 schemaVersion 仍为1，不能与数据库版本混淆。
+
 IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧版无限制行为。限制仅对实际 TCP 来源地址匹配，运行模型使用 schemaVersion 7，并在配置激活后生效。
 
 本目录规定本机采集转发开发候选的规范化配置和接口；完整产品验收尚未完成。顶层为 `schemaVersion: 1` 和 `channels`、`points`、`destinations`、`mappings` 四个数组；每条记录的 `id` 在所属数组内唯一，点引用通道，映射引用点和转发目标。保存按 ID 排序后计算 SHA-256。未知字段拒绝，不存原始点表或运行数据。

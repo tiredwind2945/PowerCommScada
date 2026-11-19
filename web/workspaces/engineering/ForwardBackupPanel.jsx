@@ -53,7 +53,7 @@ function LocalForwardBackupPanel({csrfToken,disabled,dirty,onPendingChange,onOpe
     if(!clearSnapshot||confirmation!=='清空')return;
     const releaseOperation=beginLocalForwardOperation('正在清空配置');
     try {
-      const receipt=await client.current.apply({schemaVersion:1,channels:[],points:[],destinations:[],mappings:[]},clearSnapshot.generation);
+      const receipt=await client.current.saveAndPublish({schemaVersion:1,channels:[],points:[],destinations:[],mappings:[]},clearSnapshot.generation);
       setClearSnapshot(null);setConfirmation('');await onImported?.({...receipt,cleared:true});
       setMessage(['running','degraded'].includes(receipt.runtimeState)?'所有配置已清空并生效。':'配置已清空，请核对运行状态。');setView('advanced');
     } catch(error) {

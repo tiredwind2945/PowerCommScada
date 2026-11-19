@@ -51,11 +51,11 @@ async function assertStickyToolbar(page,selector){
   }
   await page.setViewportSize(original);
 }
-async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',title='正在保存并生效'){
+async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish',title='正在保存并生效'){
   let release,observed;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{observed=resolve;});
   const hold=async route=>{observed();await gate;await route.continue();};
   await page.route(pattern,hold);
-  const response=page.waitForResponse(result=>result.request().method()==='POST'&&result.url().includes(pattern.endsWith('/apply')?'/api/forward-local/v1/apply':'/api/forward-local/v1/backup/restore'),{timeout:30000});void response.catch(()=>{});
+  const response=page.waitForResponse(result=>result.request().method()==='POST'&&result.url().includes(pattern.endsWith('/publish')?'/api/forward-local/v1/publish':'/api/forward-local/v1/backup/restore'),{timeout:30000});void response.catch(()=>{});
   await button.click();await started;
   const overlay=page.getByRole('dialog',{name:title});await overlay.waitFor({timeout:10000});
   await page.keyboard.press('Escape');if(!await overlay.isVisible())throw Error(`operation overlay closed while ${title}`);
@@ -126,10 +126,10 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await assertActions(page,{...idleActions,'保存并生效':false});
     let releaseApply,markApplyObserved,applyCount=0;
     const applyGate=new Promise(resolve=>{releaseApply=resolve;}),applyObserved=new Promise(resolve=>{markApplyObserved=resolve;});
-    const applyPattern='**/api/forward-local/v1/apply';
+    const applyPattern='**/api/forward-local/v1/publish';
     const holdApply=async route=>{applyCount++;markApplyObserved();await applyGate;const response=await route.fetch();const result=await response.json();result.runtimeState='starting';await route.fulfill({response,json:result});};
     await page.route(applyPattern,holdApply);
-    const applied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/apply',{timeout:30000});
+    const applied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
     void applied.catch(()=>{});
     await save.click();await applyObserved;
     const operation=page.getByRole('dialog',{name:'正在保存并生效'});await operation.waitFor({timeout:10000});
@@ -166,12 +166,12 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await assertActions(page,{...idleActions,'保存并生效':false});
     const rejectApply=route=>route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({schemaVersion:1,ok:false,code:'TEST_REJECTED',message:'模拟保存失败'})});
     await page.route(applyPattern,rejectApply);
-    const rejected=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/apply'&&result.status()===422,{timeout:10000});
+    const rejected=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish'&&result.status()===422,{timeout:10000});
     await save.click();await rejected;await page.unroute(applyPattern,rejectApply);
     await page.getByRole('dialog',{name:'正在保存并生效'}).waitFor({state:'hidden'});
     if(!page.url().endsWith('/engineering'))throw Error('failed save navigated away');
     await assertActions(page,{...idleActions,'保存并生效':false});
-    const editedApply=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/apply',{timeout:30000});
+    const editedApply=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
     await save.click();if(!(await editedApply).ok())throw Error('edited channel save failed');
     await page.waitForURL('**/ops',{timeout:15000});
     if(await page.locator('#ops-tab-realtime').getAttribute('aria-selected')!=='true')throw Error('running save did not open realtime data');
@@ -183,7 +183,7 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await offlineEdit.locator('summary').filter({hasText:'高级设置'}).click();
     await offlineEdit.getByLabel('通道名称').fill('fixture-offline');
     await offlineEdit.getByRole('button',{name:'确定',exact:true}).click();await offlineEdit.waitFor({state:'hidden'});
-    const offlineApplied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/apply',{timeout:30000});
+    const offlineApplied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
     await page.getByRole('button',{name:'保存并生效'}).click();if(!(await offlineApplied).ok())throw Error('offline save failed');
     await page.waitForURL('**/ops',{timeout:20000});
     if(await page.locator('#ops-tab-realtime').getAttribute('aria-selected')!=='true')throw Error('offline save did not open realtime data');
@@ -384,11 +384,11 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await batchTable.getByText('Switch',{exact:true}).waitFor({timeout:30000});
     await page.getByRole('button',{name:'生成编号预览'}).click();await page.getByText(/新增 1 点/).waitFor();
     let rejectedWrites=0;const rejectBatchApply=route=>{rejectedWrites++;return route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({code:'TEST_REJECTED',detail:'测试保存失败'})});};
-    await page.route('**/api/forward-local/v1/apply',rejectBatchApply);
+    await page.route('**/api/forward-local/v1/publish',rejectBatchApply);
     await page.getByRole('button',{name:'应用到转发点表'}).click();
     await page.getByText('测试保存失败',{exact:true}).waitFor();await page.getByRole('heading',{name:/^转发点表/}).waitFor();
     if(rejectedWrites!==1||await page.getByRole('button',{name:'保存并生效'}).count()||!await page.getByText('修改尚未生效，请在转发配置中保存并生效。').isVisible())throw Error('failed batch save did not retain a visible unsaved draft');
-    await page.unroute('**/api/forward-local/v1/apply',rejectBatchApply);
+    await page.unroute('**/api/forward-local/v1/publish',rejectBatchApply);
     const afterRejected=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(response=>response.json()));
     if(afterRejected.configuration.destinations.length!==1||afterRejected.configuration.mappings.length!==2)throw Error('rejected batch unexpectedly modified saved configuration');
     await page.getByRole('navigation',{name:'选择转发目标'}).getByRole('button',{name:'local-test-target'}).click();
@@ -490,7 +490,7 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     await assertActions(page,idleActions);
     await page.getByRole('button',{name:'采集点维护',exact:true}).click();await page.getByRole('combobox',{name:'采集点类型'}).selectOption('measurement');await page.getByRole('button',{name:'编辑Voltage',exact:true}).click({timeout:15000});
     const pointEditAgain=page.locator('.ps-point-editor');await pointEditAgain.getByLabel('单位（选填）').fill('V');
-    const changedAgain=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/apply',{timeout:30000});
+    const changedAgain=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
     await pointEditAgain.getByRole('button',{name:'保存并生效'}).click();if(!(await changedAgain).ok())throw Error('second point edit failed');
     await page.getByRole('button',{name:'采集配置',exact:true}).last().click();await page.getByRole('button',{name:'高级配置'}).click();await page.getByRole('dialog',{name:'高级配置'}).getByRole('button',{name:'备份和导入'}).click();
     await backup.getByLabel('选择 ZIP 文件').setInputFiles(archive);
@@ -561,15 +561,15 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/apply',
     if(!beforeClear.configuration.channels.length||!beforeClear.configuration.points.length||!beforeClear.configuration.destinations.length||!beforeClear.configuration.mappings.length)throw Error('clear fixture is incomplete');
     await advanced.getByRole('button',{name:'清空所有配置'}).click();await clear.getByLabel('输入“清空”以确认').fill('清空');
     const conflict=async route=>{const payload=route.request().postDataJSON();payload.expectedGeneration='0';await route.continue({postData:JSON.stringify(payload)});};
-    await page.route('**/api/forward-local/v1/apply',conflict);
-    const clearRejected=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/forward-local/v1/apply');
+    await page.route('**/api/forward-local/v1/draft',conflict);
+    const clearRejected=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/forward-local/v1/draft');
     await confirm.click();if((await clearRejected).status()!==409)throw Error('stale generation was not rejected');
-    await clear.getByRole('alert').waitFor();await page.unroute('**/api/forward-local/v1/apply',conflict);
+    await clear.getByRole('alert').waitFor();await page.unroute('**/api/forward-local/v1/draft',conflict);
     const afterConflict=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(response=>response.json()));
     if(JSON.stringify(beforeClear.configuration)!==JSON.stringify(afterConflict.configuration))throw Error('conflicting clear modified configuration');
     await clear.getByRole('button',{name:'取消'}).click();await advanced.getByRole('button',{name:'清空所有配置'}).click();
     await clear.getByLabel('输入“清空”以确认').fill('清空');
-    const cleared=await guardedApply(page,confirm,'**/api/forward-local/v1/apply','正在清空配置');
+    const cleared=await guardedApply(page,confirm,'**/api/forward-local/v1/publish','正在清空配置');
     if(!cleared.ok())throw Error(`clear failed: ${cleared.status()} ${await cleared.text()}`);
     await advanced.getByText(/配置已清空/).waitFor({timeout:15000});
     const afterClear=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(response=>response.json()));

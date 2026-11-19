@@ -30,12 +30,16 @@ public:
         quint64 soeFirst=0,soeNext=0;
         quint64 soeRejected=0;
         QJsonObject catalog;
+        QJsonObject draft;
     };
     LocalForwardWorker(QString dataDirectory, QString runtimeSocket);
     ~LocalForwardWorker();
     bool start(QString *error);
     void stop();
     QFuture<Reply> read();
+    QFuture<Reply> saveDraft(QString id, QJsonObject configuration, qint64 baseGeneration);
+    QFuture<Reply> readDraft(QString id);
+    QFuture<Reply> publishDraft(QString id);
     QFuture<Reply> readDirectory();
     QFuture<Reply> readSelection(QJsonObject query);
     QFuture<Reply> readCatalog(QJsonObject query);

@@ -1,0 +1,26 @@
+/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1467
+  let error = new Error(text);
+              ^
+
+Error: Build failed with 16 errors:
+../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/engineering-ui.jsx:2:24: ERROR: No loader is configured for ".svg" files: ../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/icons/devices.svg
+../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/engineering-ui.jsx:3:23: ERROR: No loader is configured for ".svg" files: ../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/icons/points.svg
+../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/engineering-ui.jsx:4:24: ERROR: No loader is configured for ".svg" files: ../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/icons/forward.svg
+../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/engineering-ui.jsx:5:21: ERROR: No loader is configured for ".svg" files: ../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/icons/plus.svg
+../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/engineering-ui.jsx:6:23: ERROR: No loader is configured for ".svg" files: ../../../../tmp/configuration-baseline-cOp1ax/web/shared/ui/icons/search.svg
+...
+    at failureErrorWithLog (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1467:15)
+    at /home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:926:25
+    at runOnEndCallbacks (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1307:45)
+    at buildResponseToResult (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:924:7)
+    at /home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:951:16
+    at responseCallbacks.<computed> (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:603:9)
+    at handleIncomingPacket (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:658:12)
+    at Socket.readFromStdout (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:581:7)
+    at Socket.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:561:12) {
+  errors: [Getter/Setter],
+  warnings: [Getter/Setter]
+}
+
+Node.js v22.23.3

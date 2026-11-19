@@ -88,6 +88,7 @@ int runLocalForwardMain(QCoreApplication &application) {
         http.addAsyncRoute(method,"/api/forward-local/v1/"+path,[&localApi,action](const auto &r) { return localApi.handle(r,action); });
     };
     route("GET","configuration",Action::Read); route("GET","directory",Action::Directory); route("GET","selection",Action::Selection); route("GET","catalog",Action::Catalog); route("GET","status",Action::Status);
+    route("POST","draft",Action::SaveDraft); route("GET","draft",Action::ReadDraft); route("POST","publish",Action::PublishDraft);
     route("POST","apply",Action::Apply); route("POST","retry",Action::Retry);
     route("POST","point-table/parse",Action::Import); route("GET","backup",Action::Backup);
     route("POST","backup/preview",Action::Preview); route("POST","backup/restore",Action::Restore);

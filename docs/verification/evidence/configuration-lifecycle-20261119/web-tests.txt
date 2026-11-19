@@ -1,0 +1,1400 @@
+
+> powercomm-web@0.1.0 test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: tests/alarm-batch-acknowledgement.test.mjs
+ok 1 - tests/alarm-batch-acknowledgement.test.mjs
+  ---
+  duration_ms: 186.84541
+  type: 'test'
+  ...
+# Subtest: tests/alarm-batch-maintenance.test.mjs
+ok 2 - tests/alarm-batch-maintenance.test.mjs
+  ---
+  duration_ms: 190.515594
+  type: 'test'
+  ...
+# Subtest: tests/alarm-calculated.test.mjs
+ok 3 - tests/alarm-calculated.test.mjs
+  ---
+  duration_ms: 250.801913
+  type: 'test'
+  ...
+# Subtest: tests/alarm-central-layout.test.mjs
+ok 4 - tests/alarm-central-layout.test.mjs
+  ---
+  duration_ms: 974.052482
+  type: 'test'
+  ...
+# Subtest: tests/alarm-coverage.test.mjs
+ok 5 - tests/alarm-coverage.test.mjs
+  ---
+  duration_ms: 235.223925
+  type: 'test'
+  ...
+# Subtest: tests/alarm-cross-point.test.mjs
+ok 6 - tests/alarm-cross-point.test.mjs
+  ---
+  duration_ms: 263.261998
+  type: 'test'
+  ...
+# Subtest: tests/alarm-inhibition.test.mjs
+ok 7 - tests/alarm-inhibition.test.mjs
+  ---
+  duration_ms: 271.98158
+  type: 'test'
+  ...
+# Subtest: tests/alarm-integer.test.mjs
+ok 8 - tests/alarm-integer.test.mjs
+  ---
+  duration_ms: 185.78349
+  type: 'test'
+  ...
+# Subtest: tests/alarm-node-connection.test.mjs
+ok 9 - tests/alarm-node-connection.test.mjs
+  ---
+  duration_ms: 188.984851
+  type: 'test'
+  ...
+# Subtest: tests/alarm-node-loss.test.mjs
+ok 10 - tests/alarm-node-loss.test.mjs
+  ---
+  duration_ms: 189.077189
+  type: 'test'
+  ...
+# Subtest: tests/alarm-observation-mono.test.mjs
+ok 11 - tests/alarm-observation-mono.test.mjs
+  ---
+  duration_ms: 193.432452
+  type: 'test'
+  ...
+# Subtest: tests/alarm-observation-recovery.test.mjs
+ok 12 - tests/alarm-observation-recovery.test.mjs
+  ---
+  duration_ms: 194.885286
+  type: 'test'
+  ...
+# Subtest: tests/alarm-presentation.test.mjs
+ok 13 - tests/alarm-presentation.test.mjs
+  ---
+  duration_ms: 223.91002
+  type: 'test'
+  ...
+# Subtest: tests/alarm-recommendations.test.mjs
+ok 14 - tests/alarm-recommendations.test.mjs
+  ---
+  duration_ms: 184.947824
+  type: 'test'
+  ...
+# Subtest: tests/alarm-shelving.test.mjs
+ok 15 - tests/alarm-shelving.test.mjs
+  ---
+  duration_ms: 225.230616
+  type: 'test'
+  ...
+# Subtest: tests/alarm-source.test.mjs
+ok 16 - tests/alarm-source.test.mjs
+  ---
+  duration_ms: 163.492233
+  type: 'test'
+  ...
+# Subtest: tests/alarm-summary.test.mjs
+ok 17 - tests/alarm-summary.test.mjs
+  ---
+  duration_ms: 124.817022
+  type: 'test'
+  ...
+# Subtest: tests/alarm-workspace-reminder.test.mjs
+ok 18 - tests/alarm-workspace-reminder.test.mjs
+  ---
+  duration_ms: 107.630013
+  type: 'test'
+  ...
+# Subtest: tests/alarms.test.mjs
+ok 19 - tests/alarms.test.mjs
+  ---
+  duration_ms: 489.373729
+  type: 'test'
+  ...
+# Subtest: tests/app-host-client.test.mjs
+ok 20 - tests/app-host-client.test.mjs
+  ---
+  duration_ms: 172.352803
+  type: 'test'
+  ...
+# /home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1467
+#   let error = new Error(text);
+#               ^
+# Error: Build failed with 16 errors:
+# shared/ui/engineering-ui.jsx:2:24: ERROR: No loader is configured for ".svg" files: shared/ui/icons/devices.svg
+# shared/ui/engineering-ui.jsx:3:23: ERROR: No loader is configured for ".svg" files: shared/ui/icons/points.svg
+# shared/ui/engineering-ui.jsx:4:24: ERROR: No loader is configured for ".svg" files: shared/ui/icons/forward.svg
+# shared/ui/engineering-ui.jsx:5:21: ERROR: No loader is configured for ".svg" files: shared/ui/icons/plus.svg
+# shared/ui/engineering-ui.jsx:6:23: ERROR: No loader is configured for ".svg" files: shared/ui/icons/search.svg
+# ...
+#     at failureErrorWithLog (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1467:15)
+#     at /home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:926:25
+#     at runOnEndCallbacks (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:1307:45)
+#     at buildResponseToResult (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:924:7)
+#     at /home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:951:16
+#     at responseCallbacks.<computed> (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:603:9)
+#     at handleIncomingPacket (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:658:12)
+#     at Socket.readFromStdout (/home/epacs/Code/powercommscada/web/node_modules/esbuild/lib/main.js:581:7)
+#     at Socket.emit (node:events:519:28)
+#     at addChunk (node:internal/streams/readable:561:12) {
+#   errors: [Getter/Setter],
+#   warnings: [Getter/Setter]
+# }
+# Node.js v22.23.3
+# Subtest: tests/app-shell-render.test.mjs
+not ok 21 - tests/app-shell-render.test.mjs
+  ---
+  duration_ms: 1697.692671
+  type: 'test'
+  location: '/tmp/powercomm-configuration-lifecycle-source/web/tests/app-shell-render.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: tests/archived-audit.test.mjs
+ok 22 - tests/archived-audit.test.mjs
+  ---
+  duration_ms: 101.945136
+  type: 'test'
+  ...
+# Subtest: tests/audit-performance.test.mjs
+ok 23 - tests/audit-performance.test.mjs
+  ---
+  duration_ms: 184.752178
+  type: 'test'
+  ...
+# Subtest: tests/aux-v2-monitoring.test.mjs
+ok 24 - tests/aux-v2-monitoring.test.mjs
+  ---
+  duration_ms: 244.35084
+  type: 'test'
+  ...
+# Subtest: tests/aux-v2-station-regions.test.mjs
+ok 25 - tests/aux-v2-station-regions.test.mjs
+  ---
+  duration_ms: 179.227278
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-alarm-summary.test.mjs
+ok 26 - tests/auxiliary-alarm-summary.test.mjs
+  ---
+  duration_ms: 174.608362
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-configuration.test.mjs
+ok 27 - tests/auxiliary-configuration.test.mjs
+  ---
+  duration_ms: 183.247795
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-creation.test.mjs
+ok 28 - tests/auxiliary-creation.test.mjs
+  ---
+  duration_ms: 114.361292
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-device-cards.test.mjs
+ok 29 - tests/auxiliary-device-cards.test.mjs
+  ---
+  duration_ms: 185.73433
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-environment-overview.test.mjs
+ok 30 - tests/auxiliary-environment-overview.test.mjs
+  ---
+  duration_ms: 155.933209
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-live.test.mjs
+ok 31 - tests/auxiliary-live.test.mjs
+  ---
+  duration_ms: 96.23554
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-location-presentation.test.mjs
+ok 32 - tests/auxiliary-location-presentation.test.mjs
+  ---
+  duration_ms: 166.453489
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-location.test.mjs
+ok 33 - tests/auxiliary-location.test.mjs
+  ---
+  duration_ms: 292.048867
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-monitoring.test.mjs
+ok 34 - tests/auxiliary-monitoring.test.mjs
+  ---
+  duration_ms: 276.195224
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-navigation.test.mjs
+ok 35 - tests/auxiliary-navigation.test.mjs
+  ---
+  duration_ms: 75.948676
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-overview-locations.test.mjs
+ok 36 - tests/auxiliary-overview-locations.test.mjs
+  ---
+  duration_ms: 95.389335
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-overview-room-markers.test.mjs
+ok 37 - tests/auxiliary-overview-room-markers.test.mjs
+  ---
+  duration_ms: 136.320035
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-overview-v2.test.mjs
+ok 38 - tests/auxiliary-overview-v2.test.mjs
+  ---
+  duration_ms: 148.602622
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-point-budget.test.mjs
+ok 39 - tests/auxiliary-point-budget.test.mjs
+  ---
+  duration_ms: 93.95076
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-point-scope.test.mjs
+ok 40 - tests/auxiliary-point-scope.test.mjs
+  ---
+  duration_ms: 134.229332
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-professional-overview.test.mjs
+ok 41 - tests/auxiliary-professional-overview.test.mjs
+  ---
+  duration_ms: 377.013891
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-projection.test.mjs
+ok 42 - tests/auxiliary-projection.test.mjs
+  ---
+  duration_ms: 122.838188
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-quick-setup-render.test.mjs
+ok 43 - tests/auxiliary-quick-setup-render.test.mjs
+  ---
+  duration_ms: 1840.648764
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-render.test.mjs
+ok 44 - tests/auxiliary-render.test.mjs
+  ---
+  duration_ms: 610.310531
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-runtime.test.mjs
+ok 45 - tests/auxiliary-runtime.test.mjs
+  ---
+  duration_ms: 210.796977
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-styles.test.mjs
+ok 46 - tests/auxiliary-styles.test.mjs
+  ---
+  duration_ms: 219.50473
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-summary.test.mjs
+ok 47 - tests/auxiliary-summary.test.mjs
+  ---
+  duration_ms: 80.133791
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary-topology.test.mjs
+ok 48 - tests/auxiliary-topology.test.mjs
+  ---
+  duration_ms: 241.241656
+  type: 'test'
+  ...
+# Subtest: tests/auxiliary.test.mjs
+ok 49 - tests/auxiliary.test.mjs
+  ---
+  duration_ms: 194.776377
+  type: 'test'
+  ...
+# Subtest: tests/batch-ip.test.mjs
+ok 50 - tests/batch-ip.test.mjs
+  ---
+  duration_ms: 82.626065
+  type: 'test'
+  ...
+# Subtest: tests/binding-client.test.mjs
+ok 51 - tests/binding-client.test.mjs
+  ---
+  duration_ms: 247.988705
+  type: 'test'
+  ...
+# Subtest: tests/binding-model.test.mjs
+ok 52 - tests/binding-model.test.mjs
+  ---
+  duration_ms: 152.733517
+  type: 'test'
+  ...
+# Subtest: tests/bundle-workflow.test.mjs
+ok 53 - tests/bundle-workflow.test.mjs
+  ---
+  duration_ms: 261.355313
+  type: 'test'
+  ...
+# Subtest: tests/business-context.test.mjs
+ok 54 - tests/business-context.test.mjs
+  ---
+  duration_ms: 150.951339
+  type: 'test'
+  ...
+# Subtest: tests/card-template-lifecycle.test.mjs
+ok 55 - tests/card-template-lifecycle.test.mjs
+  ---
+  duration_ms: 182.895122
+  type: 'test'
+  ...
+# Subtest: tests/central-history-layout.test.mjs
+ok 56 - tests/central-history-layout.test.mjs
+  ---
+  duration_ms: 1790.971062
+  type: 'test'
+  ...
+# Subtest: tests/central-runtime-navigation.test.mjs
+ok 57 - tests/central-runtime-navigation.test.mjs
+  ---
+  duration_ms: 1900.174676
+  type: 'test'
+  ...
+# Subtest: tests/channel-client.test.mjs
+ok 58 - tests/channel-client.test.mjs
+  ---
+  duration_ms: 299.238257
+  type: 'test'
+  ...
+# Subtest: tests/channel-connection-alarm.test.mjs
+ok 59 - tests/channel-connection-alarm.test.mjs
+  ---
+  duration_ms: 187.135015
+  type: 'test'
+  ...
+# Subtest: tests/channel-overview.test.mjs
+ok 60 - tests/channel-overview.test.mjs
+  ---
+  duration_ms: 600.406709
+  type: 'test'
+  ...
+# Subtest: tests/channel-state.test.mjs
+ok 61 - tests/channel-state.test.mjs
+  ---
+  duration_ms: 257.579991
+  type: 'test'
+  ...
+# Subtest: tests/channel-tree-model.test.mjs
+ok 62 - tests/channel-tree-model.test.mjs
+  ---
+  duration_ms: 160.717433
+  type: 'test'
+  ...
+# Subtest: tests/configuration-lifecycle.test.mjs
+ok 63 - tests/configuration-lifecycle.test.mjs
+  ---
+  duration_ms: 196.977327
+  type: 'test'
+  ...
+# Subtest: tests/configuration-navigation.test.mjs
+ok 64 - tests/configuration-navigation.test.mjs
+  ---
+  duration_ms: 86.386777
+  type: 'test'
+  ...
+# Subtest: tests/control-capabilities.test.mjs
+ok 65 - tests/control-capabilities.test.mjs
+  ---
+  duration_ms: 319.075248
+  type: 'test'
+  ...
+# Subtest: tests/control-feedback.test.mjs
+ok 66 - tests/control-feedback.test.mjs
+  ---
+  duration_ms: 204.826245
+  type: 'test'
+  ...
+# Subtest: tests/control-permissives.test.mjs
+ok 67 - tests/control-permissives.test.mjs
+  ---
+  duration_ms: 114.343062
+  type: 'test'
+  ...
+# Subtest: tests/control-release.test.mjs
+ok 68 - tests/control-release.test.mjs
+  ---
+  duration_ms: 191.789601
+  type: 'test'
+  ...
+# Subtest: tests/control-render.test.mjs
+ok 69 - tests/control-render.test.mjs
+  ---
+  duration_ms: 616.075306
+  type: 'test'
+  ...
+# Subtest: tests/control-scene-run.test.mjs
+ok 70 - tests/control-scene-run.test.mjs
+  ---
+  duration_ms: 148.949345
+  type: 'test'
+  ...
+# Subtest: tests/control-scenes.test.mjs
+ok 71 - tests/control-scenes.test.mjs
+  ---
+  duration_ms: 134.766542
+  type: 'test'
+  ...
+# Subtest: tests/control.test.mjs
+ok 72 - tests/control.test.mjs
+  ---
+  duration_ms: 208.600307
+  type: 'test'
+  ...
+# Subtest: tests/counter-input.test.mjs
+ok 73 - tests/counter-input.test.mjs
+  ---
+  duration_ms: 226.718329
+  type: 'test'
+  ...
+# Subtest: tests/current-project.test.mjs
+ok 74 - tests/current-project.test.mjs
+  ---
+  duration_ms: 145.416809
+  type: 'test'
+  ...
+# Subtest: tests/data-client.test.mjs
+ok 75 - tests/data-client.test.mjs
+  ---
+  duration_ms: 341.733219
+  type: 'test'
+  ...
+# Subtest: tests/data-continuous.test.mjs
+ok 76 - tests/data-continuous.test.mjs
+  ---
+  duration_ms: 288.683338
+  type: 'test'
+  ...
+# Subtest: tests/data-directory-labels.test.mjs
+ok 77 - tests/data-directory-labels.test.mjs
+  ---
+  duration_ms: 290.621003
+  type: 'test'
+  ...
+# Subtest: tests/data-index-cache.test.mjs
+ok 78 - tests/data-index-cache.test.mjs
+  ---
+  duration_ms: 188.368292
+  type: 'test'
+  ...
+# Subtest: tests/data-live.test.mjs
+ok 79 - tests/data-live.test.mjs
+  ---
+  duration_ms: 158.424204
+  type: 'test'
+  ...
+# Subtest: tests/data-model.test.mjs
+ok 80 - tests/data-model.test.mjs
+  ---
+  duration_ms: 273.374825
+  type: 'test'
+  ...
+# Subtest: tests/data-page-index.test.mjs
+ok 81 - tests/data-page-index.test.mjs
+  ---
+  duration_ms: 305.771339
+  type: 'test'
+  ...
+# Subtest: tests/data-poll.test.mjs
+ok 82 - tests/data-poll.test.mjs
+  ---
+  duration_ms: 119.061776
+  type: 'test'
+  ...
+# Subtest: tests/data-sort.test.mjs
+ok 83 - tests/data-sort.test.mjs
+  ---
+  duration_ms: 141.327594
+  type: 'test'
+  ...
+# Subtest: tests/data-time-sort.test.mjs
+ok 84 - tests/data-time-sort.test.mjs
+  ---
+  duration_ms: 270.904499
+  type: 'test'
+  ...
+# Subtest: tests/default-entry.test.mjs
+ok 85 - tests/default-entry.test.mjs
+  ---
+  duration_ms: 316.559384
+  type: 'test'
+  ...
+# Subtest: tests/diagnostics-presentation.test.mjs
+ok 86 - tests/diagnostics-presentation.test.mjs
+  ---
+  duration_ms: 171.709804
+  type: 'test'
+  ...
+# Subtest: tests/diagnostics-query.test.mjs
+ok 87 - tests/diagnostics-query.test.mjs
+  ---
+  duration_ms: 173.00836
+  type: 'test'
+  ...
+# Subtest: tests/diagnostics-render.test.mjs
+ok 88 - tests/diagnostics-render.test.mjs
+  ---
+  duration_ms: 547.299409
+  type: 'test'
+  ...
+# Subtest: tests/diagnostics.test.mjs
+ok 89 - tests/diagnostics.test.mjs
+  ---
+  duration_ms: 226.019891
+  type: 'test'
+  ...
+# Subtest: tests/dwg-conversion.test.mjs
+ok 90 - tests/dwg-conversion.test.mjs
+  ---
+  duration_ms: 417.251043
+  type: 'test'
+  ...
+# Subtest: tests/engineering-cad.test.mjs
+ok 91 - tests/engineering-cad.test.mjs
+  ---
+  duration_ms: 258.831118
+  type: 'test'
+  ...
+# Subtest: tests/engineering-review-model.test.mjs
+ok 92 - tests/engineering-review-model.test.mjs
+  ---
+  duration_ms: 166.94775
+  type: 'test'
+  ...
+# Subtest: tests/engineering-runtime-entry.test.mjs
+ok 93 - tests/engineering-runtime-entry.test.mjs
+  ---
+  duration_ms: 123.83193
+  type: 'test'
+  ...
+# Subtest: tests/engineering-setup.test.mjs
+ok 94 - tests/engineering-setup.test.mjs
+  ---
+  duration_ms: 28192.521737
+  type: 'test'
+  ...
+# Subtest: tests/engineering-workflow.test.mjs
+ok 95 - tests/engineering-workflow.test.mjs
+  ---
+  duration_ms: 552.82619
+  type: 'test'
+  ...
+# Subtest: tests/equipment-event-comparison.test.mjs
+ok 96 - tests/equipment-event-comparison.test.mjs
+  ---
+  duration_ms: 323.341911
+  type: 'test'
+  ...
+# Subtest: tests/equipment-events.test.mjs
+ok 97 - tests/equipment-events.test.mjs
+  ---
+  duration_ms: 265.726903
+  type: 'test'
+  ...
+# Subtest: tests/equipment-pending-discovery.test.mjs
+ok 98 - tests/equipment-pending-discovery.test.mjs
+  ---
+  duration_ms: 212.547755
+  type: 'test'
+  ...
+# Subtest: tests/equipment-render.test.mjs
+ok 99 - tests/equipment-render.test.mjs
+  ---
+  duration_ms: 635.336237
+  type: 'test'
+  ...
+# Subtest: tests/equipment-scope.test.mjs
+ok 100 - tests/equipment-scope.test.mjs
+  ---
+  duration_ms: 123.969138
+  type: 'test'
+  ...
+# Subtest: tests/equipment-trends.test.mjs
+ok 101 - tests/equipment-trends.test.mjs
+  ---
+  duration_ms: 246.781715
+  type: 'test'
+  ...
+# Subtest: tests/equipment.test.mjs
+ok 102 - tests/equipment.test.mjs
+  ---
+  duration_ms: 362.586031
+  type: 'test'
+  ...
+# Subtest: tests/first-forward-setup.test.mjs
+ok 103 - tests/first-forward-setup.test.mjs
+  ---
+  duration_ms: 186.350179
+  type: 'test'
+  ...
+# Subtest: tests/forward-configuration-context.test.mjs
+ok 104 - tests/forward-configuration-context.test.mjs
+  ---
+  duration_ms: 131.197987
+  type: 'test'
+  ...
+# Subtest: tests/forward-flow-review.test.mjs
+ok 105 - tests/forward-flow-review.test.mjs
+  ---
+  duration_ms: 163.086909
+  type: 'test'
+  ...
+# Subtest: tests/forward-inspection.test.mjs
+ok 106 - tests/forward-inspection.test.mjs
+  ---
+  duration_ms: 128.941068
+  type: 'test'
+  ...
+# Subtest: tests/forward-output-state.test.mjs
+ok 107 - tests/forward-output-state.test.mjs
+  ---
+  duration_ms: 114.670686
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-allowed-clients.test.mjs
+ok 108 - tests/forwarding-allowed-clients.test.mjs
+  ---
+  duration_ms: 135.97089
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-calculated.test.mjs
+ok 109 - tests/forwarding-calculated.test.mjs
+  ---
+  duration_ms: 81.031284
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-csv-import.test.mjs
+ok 110 - tests/forwarding-csv-import.test.mjs
+  ---
+  duration_ms: 105.718388
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-rcd-import.test.mjs
+ok 111 - tests/forwarding-rcd-import.test.mjs
+  ---
+  duration_ms: 145.708404
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-render.test.mjs
+ok 112 - tests/forwarding-render.test.mjs
+  ---
+  duration_ms: 1860.891243
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-renumber.test.mjs
+ok 113 - tests/forwarding-renumber.test.mjs
+  ---
+  duration_ms: 135.43328
+  type: 'test'
+  ...
+# Subtest: tests/forwarding-select-points.test.mjs
+ok 114 - tests/forwarding-select-points.test.mjs
+  ---
+  duration_ms: 5190.422424
+  type: 'test'
+  ...
+# Subtest: tests/forwarding.test.mjs
+ok 115 - tests/forwarding.test.mjs
+  ---
+  duration_ms: 237.259397
+  type: 'test'
+  ...
+# Subtest: tests/generation-terminal.test.mjs
+ok 116 - tests/generation-terminal.test.mjs
+  ---
+  duration_ms: 105.053309
+  type: 'test'
+  ...
+# Subtest: tests/history-selection-client.test.mjs
+ok 117 - tests/history-selection-client.test.mjs
+  ---
+  duration_ms: 92.35684
+  type: 'test'
+  ...
+# Subtest: tests/identity-admin.test.mjs
+ok 118 - tests/identity-admin.test.mjs
+  ---
+  duration_ms: 583.13454
+  type: 'test'
+  ...
+# Subtest: tests/iec104-ranges.test.mjs
+not ok 119 - tests/iec104-ranges.test.mjs
+  ---
+  duration_ms: 140.470589
+  type: 'test'
+  location: '/tmp/powercomm-configuration-lifecycle-source/web/tests/iec104-ranges.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: tests/insecure-lan-crypto.test.mjs
+ok 120 - tests/insecure-lan-crypto.test.mjs
+  ---
+  duration_ms: 198.461529
+  type: 'test'
+  ...
+# Subtest: tests/inspection-client.test.mjs
+ok 121 - tests/inspection-client.test.mjs
+  ---
+  duration_ms: 69.040411
+  type: 'test'
+  ...
+# Subtest: tests/ip-address.test.mjs
+ok 122 - tests/ip-address.test.mjs
+  ---
+  duration_ms: 139.884119
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-client.test.mjs
+ok 123 - tests/local-forward-client.test.mjs
+  ---
+  duration_ms: 3488.721598
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-operation.test.mjs
+ok 124 - tests/local-forward-operation.test.mjs
+  ---
+  duration_ms: 111.324576
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-projection.test.mjs
+ok 125 - tests/local-forward-projection.test.mjs
+  ---
+  duration_ms: 124.294061
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-realtime.test.mjs
+ok 126 - tests/local-forward-realtime.test.mjs
+  ---
+  duration_ms: 339.349711
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-setup-client.test.mjs
+ok 127 - tests/local-forward-setup-client.test.mjs
+  ---
+  duration_ms: 255.685825
+  type: 'test'
+  ...
+# Subtest: tests/local-forward-status.test.mjs
+ok 128 - tests/local-forward-status.test.mjs
+  ---
+  duration_ms: 118.529026
+  type: 'test'
+  ...
+# Subtest: tests/local-forwarding-client.test.mjs
+ok 129 - tests/local-forwarding-client.test.mjs
+  ---
+  duration_ms: 245.782884
+  type: 'test'
+  ...
+# Subtest: tests/local-point-table-export.test.mjs
+ok 130 - tests/local-point-table-export.test.mjs
+  ---
+  duration_ms: 213.815662
+  type: 'test'
+  ...
+# Subtest: tests/local-points-client.test.mjs
+ok 131 - tests/local-points-client.test.mjs
+  ---
+  duration_ms: 204.109728
+  type: 'test'
+  ...
+# Subtest: tests/module-boundaries.test.mjs
+ok 132 - tests/module-boundaries.test.mjs
+  ---
+  duration_ms: 721.326381
+  type: 'test'
+  ...
+# Subtest: tests/monitoring-checks.test.mjs
+ok 133 - tests/monitoring-checks.test.mjs
+  ---
+  duration_ms: 125.658306
+  type: 'test'
+  ...
+# Subtest: tests/monitoring-import.test.mjs
+ok 134 - tests/monitoring-import.test.mjs
+  ---
+  duration_ms: 365.501518
+  type: 'test'
+  ...
+# Subtest: tests/monitoring-links.test.mjs
+ok 135 - tests/monitoring-links.test.mjs
+  ---
+  duration_ms: 103.017997
+  type: 'test'
+  ...
+# Subtest: tests/new-project-review.test.mjs
+ok 136 - tests/new-project-review.test.mjs
+  ---
+  duration_ms: 156.497299
+  type: 'test'
+  ...
+# Subtest: tests/pending-write.test.mjs
+ok 137 - tests/pending-write.test.mjs
+  ---
+  duration_ms: 257.895315
+  type: 'test'
+  ...
+# Subtest: tests/point-bulk-history.test.mjs
+ok 138 - tests/point-bulk-history.test.mjs
+  ---
+  duration_ms: 106.294817
+  type: 'test'
+  ...
+# Subtest: tests/point-client.test.mjs
+ok 139 - tests/point-client.test.mjs
+  ---
+  duration_ms: 253.758159
+  type: 'test'
+  ...
+# Subtest: tests/point-entry.test.mjs
+ok 140 - tests/point-entry.test.mjs
+  ---
+  duration_ms: 116.778588
+  type: 'test'
+  ...
+# Subtest: tests/point-forwarding-render.test.mjs
+ok 141 - tests/point-forwarding-render.test.mjs
+  ---
+  duration_ms: 339.448319
+  type: 'test'
+  ...
+# Subtest: tests/point-forwarding.test.mjs
+ok 142 - tests/point-forwarding.test.mjs
+  ---
+  duration_ms: 142.302695
+  type: 'test'
+  ...
+# Subtest: tests/point-model.test.mjs
+ok 143 - tests/point-model.test.mjs
+  ---
+  duration_ms: 86.266579
+  type: 'test'
+  ...
+# Subtest: tests/point-name-presentation.test.mjs
+ok 144 - tests/point-name-presentation.test.mjs
+  ---
+  duration_ms: 102.047284
+  type: 'test'
+  ...
+# Subtest: tests/point-published-readings.test.mjs
+ok 145 - tests/point-published-readings.test.mjs
+  ---
+  duration_ms: 104.067127
+  type: 'test'
+  ...
+# Subtest: tests/point-recognition-import-render.test.mjs
+ok 146 - tests/point-recognition-import-render.test.mjs
+  ---
+  duration_ms: 1749.740172
+  type: 'test'
+  ...
+# Subtest: tests/point-recognition.test.mjs
+ok 147 - tests/point-recognition.test.mjs
+  ---
+  duration_ms: 159.302988
+  type: 'test'
+  ...
+# Subtest: tests/point-unit-rules.test.mjs
+ok 148 - tests/point-unit-rules.test.mjs
+  ---
+  duration_ms: 147.187657
+  type: 'test'
+  ...
+# Subtest: tests/points-bulk-switch-states.test.mjs
+ok 149 - tests/points-bulk-switch-states.test.mjs
+  ---
+  duration_ms: 85.711
+  type: 'test'
+  ...
+# Subtest: tests/project-template-applications.test.mjs
+ok 150 - tests/project-template-applications.test.mjs
+  ---
+  duration_ms: 112.414586
+  type: 'test'
+  ...
+# Subtest: tests/project-template-batch.test.mjs
+ok 151 - tests/project-template-batch.test.mjs
+  ---
+  duration_ms: 299.56531
+  type: 'test'
+  ...
+# Subtest: tests/project-templates.test.mjs
+ok 152 - tests/project-templates.test.mjs
+  ---
+  duration_ms: 186.545745
+  type: 'test'
+  ...
+# Subtest: tests/protocol-incidents.test.mjs
+ok 153 - tests/protocol-incidents.test.mjs
+  ---
+  duration_ms: 125.669567
+  type: 'test'
+  ...
+# Subtest: tests/publication-batch-pending.test.mjs
+ok 154 - tests/publication-batch-pending.test.mjs
+  ---
+  duration_ms: 171.560607
+  type: 'test'
+  ...
+# Subtest: tests/publication-batch.test.mjs
+ok 155 - tests/publication-batch.test.mjs
+  ---
+  duration_ms: 167.036258
+  type: 'test'
+  ...
+# Subtest: tests/publication-presentation.test.mjs
+ok 156 - tests/publication-presentation.test.mjs
+  ---
+  duration_ms: 96.19956
+  type: 'test'
+  ...
+# Subtest: tests/publication-read.test.mjs
+ok 157 - tests/publication-read.test.mjs
+  ---
+  duration_ms: 80.066462
+  type: 'test'
+  ...
+# Subtest: tests/publication-recovery.test.mjs
+ok 158 - tests/publication-recovery.test.mjs
+  ---
+  duration_ms: 121.55945
+  type: 'test'
+  ...
+# Subtest: tests/publish-from-click.test.mjs
+ok 159 - tests/publish-from-click.test.mjs
+  ---
+  duration_ms: 66.178683
+  type: 'test'
+  ...
+# Subtest: tests/published-configuration-render.test.mjs
+ok 160 - tests/published-configuration-render.test.mjs
+  ---
+  duration_ms: 1692.892431
+  type: 'test'
+  ...
+# Subtest: tests/published-page.test.mjs
+ok 161 - tests/published-page.test.mjs
+  ---
+  duration_ms: 181.024835
+  type: 'test'
+  ...
+# Subtest: tests/quick-forward-address-review.test.mjs
+ok 162 - tests/quick-forward-address-review.test.mjs
+  ---
+  duration_ms: 75.751599
+  type: 'test'
+  ...
+# Subtest: tests/quick-forward-browse-model.test.mjs
+ok 163 - tests/quick-forward-browse-model.test.mjs
+  ---
+  duration_ms: 157.940162
+  type: 'test'
+  ...
+# Subtest: tests/quick-forward-generation.test.mjs
+ok 164 - tests/quick-forward-generation.test.mjs
+  ---
+  duration_ms: 1015.408069
+  type: 'test'
+  ...
+# Subtest: tests/quick-forward-receiver-render.test.mjs
+ok 165 - tests/quick-forward-receiver-render.test.mjs
+  ---
+  duration_ms: 290.492044
+  type: 'test'
+  ...
+# Subtest: tests/quick-forward-setup.test.mjs
+ok 166 - tests/quick-forward-setup.test.mjs
+  ---
+  duration_ms: 290.583703
+  type: 'test'
+  ...
+# Subtest: tests/reports.test.mjs
+ok 167 - tests/reports.test.mjs
+  ---
+  duration_ms: 178.55143
+  type: 'test'
+  ...
+# Subtest: tests/retention-tasks.test.mjs
+ok 168 - tests/retention-tasks.test.mjs
+  ---
+  duration_ms: 103.91889
+  type: 'test'
+  ...
+# Subtest: tests/runtime-selection.test.mjs
+ok 169 - tests/runtime-selection.test.mjs
+  ---
+  duration_ms: 76.565494
+  type: 'test'
+  ...
+# Subtest: tests/scada-workspace-lifecycle.test.mjs
+ok 170 - tests/scada-workspace-lifecycle.test.mjs
+  ---
+  duration_ms: 129.044406
+  type: 'test'
+  ...
+# Subtest: tests/screens-binding-directory.test.mjs
+ok 171 - tests/screens-binding-directory.test.mjs
+  ---
+  duration_ms: 158.64242
+  type: 'test'
+  ...
+# Subtest: tests/screens-cad-layout.test.mjs
+ok 172 - tests/screens-cad-layout.test.mjs
+  ---
+  duration_ms: 3228.478153
+  type: 'test'
+  ...
+# Subtest: tests/screens-client.test.mjs
+ok 173 - tests/screens-client.test.mjs
+  ---
+  duration_ms: 125.666377
+  type: 'test'
+  ...
+# Subtest: tests/screens-collector-equipment.test.mjs
+ok 174 - tests/screens-collector-equipment.test.mjs
+  ---
+  duration_ms: 160.570885
+  type: 'test'
+  ...
+# Subtest: tests/screens-collector-image.test.mjs
+ok 175 - tests/screens-collector-image.test.mjs
+  ---
+  duration_ms: 491.445789
+  type: 'test'
+  ...
+# Subtest: tests/screens-collector-manual-binding.test.mjs
+ok 176 - tests/screens-collector-manual-binding.test.mjs
+  ---
+  duration_ms: 281.512786
+  type: 'test'
+  ...
+# Subtest: tests/screens-collector-match.test.mjs
+ok 177 - tests/screens-collector-match.test.mjs
+  ---
+  duration_ms: 74.859476
+  type: 'test'
+  ...
+# Subtest: tests/screens-collector.test.mjs
+ok 178 - tests/screens-collector.test.mjs
+  ---
+  duration_ms: 763.367999
+  type: 'test'
+  ...
+# Subtest: tests/screens-component-panels-render.test.mjs
+ok 179 - tests/screens-component-panels-render.test.mjs
+  ---
+  duration_ms: 593.287686
+  type: 'test'
+  ...
+# Subtest: tests/screens-components.test.mjs
+ok 180 - tests/screens-components.test.mjs
+  ---
+  duration_ms: 598.914574
+  type: 'test'
+  ...
+# Subtest: tests/screens-dialog-submit.test.mjs
+ok 181 - tests/screens-dialog-submit.test.mjs
+  ---
+  duration_ms: 64.262777
+  type: 'test'
+  ...
+# Subtest: tests/screens-drawicon-geometry.test.mjs
+ok 182 - tests/screens-drawicon-geometry.test.mjs
+  ---
+  duration_ms: 142.936224
+  type: 'test'
+  ...
+# Subtest: tests/screens-editing.test.mjs
+ok 183 - tests/screens-editing.test.mjs
+  ---
+  duration_ms: 393.946502
+  type: 'test'
+  ...
+# Subtest: tests/screens-editor-panels.test.mjs
+ok 184 - tests/screens-editor-panels.test.mjs
+  ---
+  duration_ms: 378.684379
+  type: 'test'
+  ...
+# Subtest: tests/screens-fill-style-fields.test.mjs
+ok 185 - tests/screens-fill-style-fields.test.mjs
+  ---
+  duration_ms: 445.690437
+  type: 'test'
+  ...
+# Subtest: tests/screens-fire-render.test.mjs
+ok 186 - tests/screens-fire-render.test.mjs
+  ---
+  duration_ms: 762.549513
+  type: 'test'
+  ...
+# Subtest: tests/screens-geometry.test.mjs
+ok 187 - tests/screens-geometry.test.mjs
+  ---
+  duration_ms: 237.199529
+  type: 'test'
+  ...
+# Subtest: tests/screens-inspector-drafts.test.mjs
+ok 188 - tests/screens-inspector-drafts.test.mjs
+  ---
+  duration_ms: 121.288245
+  type: 'test'
+  ...
+# Subtest: tests/screens-isometric-model.test.mjs
+ok 189 - tests/screens-isometric-model.test.mjs
+  ---
+  duration_ms: 342.234167
+  type: 'test'
+  ...
+# Subtest: tests/screens-isometric-render.test.mjs
+ok 190 - tests/screens-isometric-render.test.mjs
+  ---
+  duration_ms: 2085.925377
+  type: 'test'
+  ...
+# Subtest: tests/screens-layout-25d.test.mjs
+ok 191 - tests/screens-layout-25d.test.mjs
+  ---
+  duration_ms: 212.846739
+  type: 'test'
+  ...
+# Subtest: tests/screens-live.test.mjs
+ok 192 - tests/screens-live.test.mjs
+  ---
+  duration_ms: 125.604747
+  type: 'test'
+  ...
+# Subtest: tests/screens-measurements.test.mjs
+ok 193 - tests/screens-measurements.test.mjs
+  ---
+  duration_ms: 185.18679
+  type: 'test'
+  ...
+# Subtest: tests/screens-model.test.mjs
+ok 194 - tests/screens-model.test.mjs
+  ---
+  duration_ms: 416.843167
+  type: 'test'
+  ...
+# Subtest: tests/screens-monitoring-editor.test.mjs
+ok 195 - tests/screens-monitoring-editor.test.mjs
+  ---
+  duration_ms: 203.558027
+  type: 'test'
+  ...
+# Subtest: tests/screens-monitoring-model.test.mjs
+ok 196 - tests/screens-monitoring-model.test.mjs
+  ---
+  duration_ms: 218.525396
+  type: 'test'
+  ...
+# Subtest: tests/screens-monitoring-render.test.mjs
+ok 197 - tests/screens-monitoring-render.test.mjs
+  ---
+  duration_ms: 984.952988
+  type: 'test'
+  ...
+# Subtest: tests/screens-navigation.test.mjs
+ok 198 - tests/screens-navigation.test.mjs
+  ---
+  duration_ms: 580.352929
+  type: 'test'
+  ...
+# Subtest: tests/screens-numeric-render.test.mjs
+ok 199 - tests/screens-numeric-render.test.mjs
+  ---
+  duration_ms: 316.205829
+  type: 'test'
+  ...
+# Subtest: tests/screens-presentation.test.mjs
+ok 200 - tests/screens-presentation.test.mjs
+  ---
+  duration_ms: 77.269792
+  type: 'test'
+  ...
+# Subtest: tests/screens-scene-viewport.test.mjs
+ok 201 - tests/screens-scene-viewport.test.mjs
+  ---
+  duration_ms: 1211.365821
+  type: 'test'
+  ...
+# Subtest: tests/screens-station-device-colors.test.mjs
+ok 202 - tests/screens-station-device-colors.test.mjs
+  ---
+  duration_ms: 1065.032389
+  type: 'test'
+  ...
+# Subtest: tests/screens-station-integration-render.test.mjs
+ok 203 - tests/screens-station-integration-render.test.mjs
+  ---
+  duration_ms: 558.283738
+  type: 'test'
+  ...
+# Subtest: tests/screens-station-render.test.mjs
+ok 204 - tests/screens-station-render.test.mjs
+  ---
+  duration_ms: 425.019789
+  type: 'test'
+  ...
+# Subtest: tests/screens-station-state.test.mjs
+ok 205 - tests/screens-station-state.test.mjs
+  ---
+  duration_ms: 187.770753
+  type: 'test'
+  ...
+# Subtest: tests/screens-status-binding-panel.test.mjs
+ok 206 - tests/screens-status-binding-panel.test.mjs
+  ---
+  duration_ms: 338.071033
+  type: 'test'
+  ...
+# Subtest: tests/screens-symbol-capabilities.test.mjs
+ok 207 - tests/screens-symbol-capabilities.test.mjs
+  ---
+  duration_ms: 380.622993
+  type: 'test'
+  ...
+# Subtest: tests/screens-symbols.test.mjs
+ok 208 - tests/screens-symbols.test.mjs
+  ---
+  duration_ms: 718.46165
+  type: 'test'
+  ...
+# Subtest: tests/screens-template-installer.test.mjs
+ok 209 - tests/screens-template-installer.test.mjs
+  ---
+  duration_ms: 492.067096
+  type: 'test'
+  ...
+# Subtest: tests/screens-templates.test.mjs
+ok 210 - tests/screens-templates.test.mjs
+  ---
+  duration_ms: 851.332025
+  type: 'test'
+  ...
+# Subtest: tests/screens-widgets.test.mjs
+ok 211 - tests/screens-widgets.test.mjs
+  ---
+  duration_ms: 521.742459
+  type: 'test'
+  ...
+# Subtest: tests/semantic-review.test.mjs
+ok 212 - tests/semantic-review.test.mjs
+  ---
+  duration_ms: 1643.014788
+  type: 'test'
+  ...
+# Subtest: tests/setup-business-render.test.mjs
+ok 213 - tests/setup-business-render.test.mjs
+  ---
+  duration_ms: 1758.350182
+  type: 'test'
+  ...
+# Subtest: tests/setup-input-limits.test.mjs
+ok 214 - tests/setup-input-limits.test.mjs
+  ---
+  duration_ms: 96.69662
+  type: 'test'
+  ...
+# Subtest: tests/simulation-data-notice.test.mjs
+ok 215 - tests/simulation-data-notice.test.mjs
+  ---
+  duration_ms: 1577.760569
+  type: 'test'
+  ...
+# Subtest: tests/specialized-monitoring-catalog.test.mjs
+ok 216 - tests/specialized-monitoring-catalog.test.mjs
+  ---
+  duration_ms: 163.066979
+  type: 'test'
+  ...
+# Subtest: tests/specialized-time-evidence.test.mjs
+ok 217 - tests/specialized-time-evidence.test.mjs
+  ---
+  duration_ms: 197.727372
+  type: 'test'
+  ...
+# Subtest: tests/staging-client.test.mjs
+ok 218 - tests/staging-client.test.mjs
+  ---
+  duration_ms: 200.779577
+  type: 'test'
+  ...
+# Subtest: tests/state-defaults-apply.test.mjs
+ok 219 - tests/state-defaults-apply.test.mjs
+  ---
+  duration_ms: 1132.920819
+  type: 'test'
+  ...
+# Subtest: tests/state-defaults-page.test.mjs
+ok 220 - tests/state-defaults-page.test.mjs
+  ---
+  duration_ms: 518.218953
+  type: 'test'
+  ...
+# Subtest: tests/station-components.test.mjs
+ok 221 - tests/station-components.test.mjs
+  ---
+  duration_ms: 712.615855
+  type: 'test'
+  ...
+# Subtest: tests/system-info.test.mjs
+ok 222 - tests/system-info.test.mjs
+  ---
+  duration_ms: 139.358868
+  type: 'test'
+  ...
+# Subtest: tests/template-policy-distribution.test.mjs
+ok 223 - tests/template-policy-distribution.test.mjs
+  ---
+  duration_ms: 930.118509
+  type: 'test'
+  ...
+# Subtest: tests/template-policy-reuse.test.mjs
+ok 224 - tests/template-policy-reuse.test.mjs
+  ---
+  duration_ms: 482.165715
+  type: 'test'
+  ...
+# Subtest: tests/template-policy-workflow.test.mjs
+ok 225 - tests/template-policy-workflow.test.mjs
+  ---
+  duration_ms: 428.85287
+  type: 'test'
+  ...
+1..225
+# tests 225
+# suites 0
+# pass 223
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 29750.841979

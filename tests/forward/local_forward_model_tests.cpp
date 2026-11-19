@@ -394,6 +394,16 @@ private slots:
         process.kill(); QVERIFY(process.waitForFinished(5000));
         result = client.status(); QVERIFY(!result.ok); QVERIFY(result.unknown);
     }
+    void interruptedDraftNeverRedispatches() {
+        using Coordinator=powercommscada::integration::forward_::LocalForwardCoordinator;
+        QTemporaryDir dir; QString error; PowerCommForwarder::LocalForwardConfigStore store(dir.path());
+        QVERIFY(store.open(&error)); const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(store.saveDraft(id,config(),0).ok()); QVERIFY(store.claimDraft(id).ok());
+        Coordinator coordinator(store,dir.filePath("absent.sock"));
+        const auto result=coordinator.publishDraft(id);
+        QCOMPARE(result.status,Coordinator::Status::Unknown); QCOMPARE(result.code,QString("PUBLICATION_UNKNOWN"));
+        QCOMPARE(store.read().snapshot.generation,0);
+    }
     void coordinatorCommitsAndReconcilesSeparateRuntime() {
         using Coordinator = powercommscada::integration::forward_::LocalForwardCoordinator;
         QTemporaryDir dir, data; QVERIFY(dir.isValid()); QVERIFY(data.isValid());
@@ -410,8 +420,14 @@ private slots:
         channel["port"] = source.serverPort(); channels[0] = channel; input["channels"] = channels;
         auto destinations = input["destinations"].toArray(); auto destination = destinations[0].toObject();
         destination["port"] = targetPort; destinations[0] = destination; input["destinations"] = destinations;
-        result = coordinator.saveAndApply(input,0); QVERIFY2(result.status == Coordinator::Status::Ok,qPrintable(result.code));
+        const auto draftId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(store.saveDraft(draftId,input,0).ok());
+        QCOMPARE(coordinator.inspect().saved.generation,0);
+        result = coordinator.publishDraft(draftId); QVERIFY2(result.status == Coordinator::Status::Ok,qPrintable(result.code));
         QVERIFY(result.configurationSaved); QCOMPARE(result.saved.generation,1);
+        QCOMPARE(store.readDraft(draftId).draft.publishedGeneration,1);
+        const auto repeated=coordinator.publishDraft(draftId);
+        QCOMPARE(repeated.saved.generation,1); QCOMPARE(repeated.status,Coordinator::Status::Ok);
         result = coordinator.saveAndApply(input,1); QCOMPARE(result.status,Coordinator::Status::Ok);
         QCOMPARE(result.code,QString("UNCHANGED")); QCOMPARE(store.read().snapshot.generation,1);
         channel["name"] = "changed"; channels[0] = channel; input["channels"] = channels;

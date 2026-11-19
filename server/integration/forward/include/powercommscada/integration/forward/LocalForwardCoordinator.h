@@ -25,6 +25,7 @@ public:
     struct PointReadResult { Result status; QJsonArray points; QString streamEpoch; quint64 nextSequence=0, droppedEvents=0; };
     LocalForwardCoordinator(PowerCommForwarder::LocalForwardConfigStore &store, QString socketPath);
     Result saveAndApply(const QJsonObject &configuration, qint64 expectedGeneration);
+    Result publishDraft(const QString &draftId);
     Result inspect();
     // For the exclusive configuration writer's in-memory snapshot. Callers
     // must update it after every configuration operation.
@@ -35,6 +36,7 @@ public:
     PointReadResult readSoe(const Snapshot &saved,const QString &epoch,quint64 afterSequence);
     PointReadResult readChannels(const Snapshot &saved,const QStringList &channelIds);
 private:
+    Result applyDraft(const QJsonObject &, qint64, const QString &draftId);
     LocalRuntimeClient::Result runtimeStatus();
     LocalRuntimeClient::Result stopUntilStopped(LocalRuntimeClient::Result current);
     Result activateSaved(const Snapshot &, const LocalRuntimeClient::Result &current);

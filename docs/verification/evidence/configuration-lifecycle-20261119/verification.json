@@ -1,0 +1,66 @@
+{
+  "date": "2026-11-19",
+  "baselineCommit": "1489d013",
+  "frameworkCommit": "9a44409ab13d45c60aa390f683dbd8a115f5ca4d",
+  "scope": "first implementation: persisted local drafts and publication, frontend host unification incomplete",
+  "isolatedBuild": "passed",
+  "native": {
+    "passed": 50,
+    "failed": 0,
+    "skipped": 0
+  },
+  "http": "passed",
+  "browser": "passed",
+  "web": {
+    "passedFiles": 223,
+    "failedFiles": [
+      "app-shell-render.test.mjs",
+      "iec104-ranges.test.mjs"
+    ],
+    "baselineFailuresReproduced": true,
+    "productionModules": 637,
+    "verifiedResources": 40
+  },
+  "existingDeploymentsModified": false,
+  "files": {
+    "AGENTS.md": "ece0d2339a683e582e82f5ae86b979afb6e4bd3476f244658450fc9707174739",
+    "contracts/forward/local/v1/README.md": "7c2aaef170f5b2d5a3e3660143e3da273be500a02c1aae64607f12aa4ba2b4d1",
+    "contracts/configuration/v1/README.md": "f5db9f1970d7c9bb57f18e80ac23ed3c053c8afb7212b94fa086b574a76e92c8",
+    "docs/architecture/ADR-0010-统一配置生命周期与本机适配.md": "7b9dde1f82e79751267f236132aded4d416c3d828bf877cc92e5aaadfe815d02",
+    "docs/interfaces/统一配置生命周期.md": "e6508f42f721590195b4fd9f8c6099512ad3237d6956e040ceef7b4e18fac343",
+    "server/app/include/powercommscada/app/LocalForwardHttpApi.h": "9b23ba0f2eb212a605891683f69d1fb9b0d2ef53ed37e476252c3fcd57154937",
+    "server/app/include/powercommscada/app/LocalForwardWorker.h": "6ccd9f966ee88ef838e194f60af6ebfff2299854e5b5762fd1b7ecd9c232cfe8",
+    "server/app/src/composition/LocalForwardMain.cpp": "5c471e136904162658b0d6e99790f637d2b97026d67066d99ac308712a9a2f35",
+    "server/app/src/composition/LocalForwardWorker.cpp": "615c54f7de2fa426f78665adf84cce69a0d1105e83d76b46a54ef958ff0e9567",
+    "server/app/src/http/LocalForwardHttpApi.cpp": "4dd11b5b61074e764dfb48f6af3e52a2425844762b4bf8baabef471101290caa",
+    "server/forward/infrastructure/repositories/LocalForwardConfigStore.cpp": "0d8fbfcc3a0bc7138fe5b9bfa619b42e097947a035df3f08baefc5d3aa679ac0",
+    "server/forward/infrastructure/repositories/LocalForwardConfigStore.h": "3489ff87ab3dc8d12a53fc5824a906d97d6fa2b6624e62ca046a3f18ce38f7d3",
+    "server/integration/forward/include/powercommscada/integration/forward/LocalForwardCoordinator.h": "e021fcf5e9ffd635395a0dac29228129eab9fd84de628aae6ac3e474a6cca28f",
+    "server/integration/forward/src/LocalForwardCoordinator.cpp": "4865c06614812f364c51d00a340bd31471fc939f2940c0d64513a5a18c80d7fb",
+    "tests/CMakeLists.txt": "892619e9655b370cce3beb7d22594ceb7e4cf5a1c1b709f5ee01af1aedc4e49c",
+    "tests/forward/local_forward_config_tests.cpp": "984303d5551322d6651c957f344895420d1f8110685b4ba7164497c1aa9644ed",
+    "tests/forward/local_forward_http_integration.py": "58ae2e468dfee15791e7eeeb0869f5b230e606a731c9252684a8acdbdd0edbde",
+    "tests/forward/local_forward_model_tests.cpp": "78edbef3c20395800df69c30fe5569a3ee1a4f87ade578b5a8adeccc4e2d3084",
+    "tests/forward/local_original_web_browser.cjs": "f6a04337448b8bb2759a0ba81f435aadc6d5de3bfc4f7011d60cda5df02be739",
+    "web/features/forwarding/local-forward-client.mjs": "8583de99e2fb8bef0430837f1d8b471ad18e97c3947d32d134b1d6c129285b49",
+    "web/features/points/local-client.mjs": "42273a4255c551bc380c8419d350f23888c4f40e22da2f3d15d9fbb267a47ae4",
+    "web/features/project/local-forward-client.mjs": "f240ee48320870ff611cd4590df3732a67d9a9cfe104c3468c04b9eb225b8d41",
+    "web/features/project/local-forward-setup-client.mjs": "bcef72a49bed2705b3509a90dae135307ca642de9528d4fa5d73280e3313901a",
+    "web/features/project/configuration-lifecycle.mjs": "f811bd9306ffb7478610ac00170030e1109759bf64b1699504c318f383fe2449",
+    "web/tests/configuration-lifecycle.test.mjs": "df9ec1bbaefbd003fdd4cd5e477c3184046b34a451e66bd840048c3f7d996df2",
+    "web/tests/local-forward-setup-client.test.mjs": "bc62a9b52bf6bfc5cf0ff157e91b959cc8f3d94e4b669b273cd195e4012ce85b",
+    "web/tests/local-forwarding-client.test.mjs": "ec948ad40b19906475118ba677d2c34674e54f2d36aba62a0754608a7fc15013",
+    "web/tests/local-points-client.test.mjs": "c5854ea475eaf9de7c93d3d76a63ee133236c80579877d18d865989abed1a2e8",
+    "web/workspaces/engineering/ForwardBackupPanel.jsx": "cba51bbf438e01e45276292048343a9d9dc939d853c4922ddf9da19c555384bb",
+    "contracts/README.md": "30e2b6101d018c192ffc2d3357041d194457693de7788b08427207ee7535e665",
+    "docs/verification/统一配置生命周期首批实现-2026-11-19.md": "6648c568dc541e4667f854ff50655c109b91cfe42f38fe3f8c87a1fe358330b9"
+  },
+  "logs": [
+    "native.txt",
+    "http.txt",
+    "browser.txt",
+    "web-tests.txt",
+    "baseline-shell-failure.txt",
+    "baseline-iec104-failure.txt"
+  ]
+}

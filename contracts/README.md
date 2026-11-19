@@ -1,5 +1,7 @@
 # contracts
 
+2026-11-19 [配置生命周期 v1](configuration/v1/README.md)：统一草稿、发布与实际运行核验语义；首批接入本机 SQLite 持久草稿和网页一键发布。完整工程适配与页面分支收敛仍在后续范围。
+
 2026-11-03 [集控接线图契约](screens/v1/collector-monitoring.md)：Scene v1 可选 collector、16张原子保存/原号查询、已发布画面256+32点订阅及序号变化帧；旧通用32点接口保持。
 
 2026-10-26 原始观测要求 `recoveryObservationTransportV2`，两端同时升级；1024条/1MiB帧、4帧窗口、中心组提交和累计持久ACK见[契约](forward/transport-v2/recovery-observations.md)。记录schema1/2与数据库格式保留。
