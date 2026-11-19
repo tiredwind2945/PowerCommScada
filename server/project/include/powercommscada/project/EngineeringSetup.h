@@ -96,7 +96,10 @@ std::optional<SinglePointStateSemantics> engineeringStateDefault(const QString &
 QJsonValue engineeringStateDefaultCandidate(const LogicalPoint &, const QJsonObject &setup);
 // LocalPointImport supplies validated points, source order and diagnostics to
 // the local adapter; its generated baseline is not a publication artifact.
-enum class EngineeringPlanDetail { Full, Generation, Automatic, LocalPointImport };
+// PointFileCheck returns only diagnostics and samples for an isolated forward
+// input. It never produces a plan digest or a publishable projection. Inputs
+// with an existing model/baseline fall back to normal Automatic planning.
+enum class EngineeringPlanDetail { Full, Generation, Automatic, LocalPointImport, PointFileCheck };
 EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &, const QStringList &defaultNodeIds = {},
                                      EngineeringPlanDetail detail = EngineeringPlanDetail::Full);
 int engineeringSourceLimit(QStringView scheme);

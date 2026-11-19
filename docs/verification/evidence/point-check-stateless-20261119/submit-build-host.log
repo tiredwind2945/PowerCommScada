@@ -1,0 +1,1552 @@
+[0/2] Re-checking globbed directories...
+[1/967] Building CXX object framework/core/CMakeFiles/powercomm_modbus.dir/powercomm_modbus_autogen/mocs_compilation.cpp.o
+[2/967] Building CXX object framework/core/CMakeFiles/powercomm_modbus.dir/src/modbus/modbusrtu.cpp.o
+[3/967] Building CXX object framework/core/CMakeFiles/powercomm_modbus.dir/src/modbus/modbustcp.cpp.o
+[4/967] Generating web/dependencies.stamp
+
+added 71 packages in 1s
+[5/967] Automatic MOC for target powercomm_udp
+[6/967] Automatic MOC for target powercomm_scl_data
+[7/967] Automatic MOC for target powercomm_iec61850_client
+[8/967] Building CXX object framework/core/CMakeFiles/powercomm_modbus.dir/src/modbus/modbustcpclient.cpp.o
+[9/967] Building CXX object framework/core/CMakeFiles/powercomm_udp.dir/powercomm_udp_autogen/mocs_compilation.cpp.o
+[10/967] Building CXX object framework/core/CMakeFiles/powercomm_scl_data.dir/powercomm_scl_data_autogen/mocs_compilation.cpp.o
+[11/967] Building CXX object framework/core/CMakeFiles/powercomm_modbus.dir/src/modbus/modbustcpserver.cpp.o
+[12/967] Linking CXX static library framework/core/libpowercomm_modbus.a
+[13/967] Building CXX object framework/core/CMakeFiles/powercomm_scl_data.dir/src/data/parser/communicationparser.cpp.o
+[14/967] Building CXX object framework/core/CMakeFiles/powercomm_udp.dir/src/udp/udpsocket.cpp.o
+[15/967] Linking CXX static library framework/core/libpowercomm_udp.a
+[16/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_client.dir/powercomm_iec61850_client_autogen/mocs_compilation.cpp.o
+[17/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_client.dir/src/iec61850/iec61850client.cpp.o
+/home/epacs/Code/powercommframework/core/src/iec61850/iec61850client.cpp: In static member function ‘static QByteArray PowerComm::Iec61850::Iec61850Client::buildControlData(const ControlCommand&, bool, bool*)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/iec61850client.cpp:237:31: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  237 |         if (command.value.type() != QVariant::Bool)
+      |             ~~~~~~~~~~~~~~~~~~^~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtNetwork/qtcpsocket.h:11,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtNetwork/QTcpSocket:1,
+                 from /home/epacs/Code/powercommframework/core/include/powercomm/iec61850/iec61850client.h:4,
+                 from /home/epacs/Code/powercommframework/core/src/iec61850/iec61850client.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/iec61850client.cpp: In static member function ‘static QVariant PowerComm::Iec61850::Iec61850Client::decodeReportData(quint8, const QByteArray&, bool*)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/iec61850client.cpp:507:58: warning: ‘QDateTime QDate::startOfDay(Qt::TimeSpec, int) const’ is deprecated: Pass QTimeZone instead [-Wdeprecated-declarations]
+  507 |         const QDateTime base(QDate(1984, 1, 1).startOfDay(Qt::UTC));
+      |                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /home/epacs/Code/powercommframework/core/include/powercomm/iec61850/iec61850client.h:10:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:94:15: note: declared here
+   94 |     QDateTime startOfDay(Qt::TimeSpec spec, int offsetSeconds = 0) const;
+      |               ^~~~~~~~~~
+[18/967] Linking CXX static library framework/core/libpowercomm_iec61850_client.a
+[19/967] Generating web/build.stamp, web/scada/index.html, web/scada/web-build.json, web/powercomm_web.qrc
+
+> powercomm-web@0.1.0 build
+> node scripts/build-hosts.mjs --outDir /tmp/point-check-submit-build/web
+
+vite v6.4.2 building for production...
+transforming...
+
+/assets/home/gear.svg referenced in /assets/home/gear.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-regular.svg referenced in /assets/home/central-nav-clipboard-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-duotone.svg referenced in /assets/home/central-nav-clipboard-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-regular.svg referenced in /assets/home/central-nav-squares-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-duotone.svg referenced in /assets/home/central-nav-squares-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-regular.svg referenced in /assets/home/central-nav-database-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-duotone.svg referenced in /assets/home/central-nav-database-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-regular.svg referenced in /assets/home/central-nav-file-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-duotone.svg referenced in /assets/home/central-nav-file-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-regular.svg referenced in /assets/home/central-nav-bell-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-duotone.svg referenced in /assets/home/central-nav-bell-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-regular.svg referenced in /assets/home/central-nav-stack-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-duotone.svg referenced in /assets/home/central-nav-stack-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-regular.svg referenced in /assets/home/central-nav-arrows-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-duotone.svg referenced in /assets/home/central-nav-arrows-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-regular.svg referenced in /assets/home/central-nav-drives-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-duotone.svg referenced in /assets/home/central-nav-drives-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-regular.svg referenced in /assets/home/central-nav-sliders-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-duotone.svg referenced in /assets/home/central-nav-sliders-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-regular.svg referenced in /assets/home/central-nav-shield-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-duotone.svg referenced in /assets/home/central-nav-shield-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-regular.svg referenced in /assets/home/central-nav-users-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-duotone.svg referenced in /assets/home/central-nav-users-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+✓ 5089 modules transformed.
+rendering chunks...
+computing gzip size...
+../../point-check-submit-build/web/scada/index.html                                   0.40 kB │ gzip:   0.28 kB
+../../point-check-submit-build/web/scada/.vite/manifest.json                          0.87 kB │ gzip:   0.30 kB
+../../point-check-submit-build/web/scada/assets/cad-layout-worker.js                 19.89 kB
+../../point-check-submit-build/web/scada/module-graph.json                           31.84 kB │ gzip:   4.84 kB
+../../point-check-submit-build/web/scada/assets/brand-BVyVvIiY.png                  463.39 kB
+../../point-check-submit-build/web/scada/assets/station-overview-v2-BtPk8m7R.png  2,370.65 kB
+../../point-check-submit-build/web/scada/assets/native-surface-BJ4_l52K.css         286.89 kB │ gzip:  42.79 kB
+../../point-check-submit-build/web/scada/assets/index-Bpwhe1j9.css                  629.35 kB │ gzip: 103.12 kB
+../../point-check-submit-build/web/scada/assets/index-DAJDg4vI.js                 2,884.15 kB │ gzip: 864.95 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 5.05s
+scada: 636 production modules, 40 verified resources
+Unified Web resources: /tmp/point-check-submit-build/web
+[20/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcontenttypes.cpp.o
+[21/967] Building CXX object framework/core/CMakeFiles/powercomm_scl_data.dir/src/data/parser/scdparser.cpp.o
+[22/967] Linking CXX static library framework/core/libpowercomm_scl_data.a
+[23/967] Generating web/qrc_powercomm_web.cpp
+[24/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdrawinganchor.cpp.o
+[25/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxrichstring.cpp.o
+[26/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxabstractooxmlfile.cpp.o
+[27/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxworkbook.cpp.o
+[28/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcellreference.cpp.o
+[29/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdrawing.cpp.o
+[30/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdatavalidation.cpp.o
+[31/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxsharedstrings.cpp.o
+[32/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxabstractsheet.cpp.o
+[33/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdatetype.cpp.o
+[34/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxchart.cpp.o
+[35/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxformat.cpp.o
+[36/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxsimpleooxmlfile.cpp.o
+[37/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxworksheet.cpp.o
+[38/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxzipreader.cpp.o
+[39/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcell.cpp.o
+[40/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxchartsheet.cpp.o
+[41/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdocpropsapp.cpp.o
+[42/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxmediafile.cpp.o
+[43/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxzipwriter.cpp.o
+[44/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcellformula.cpp.o
+[45/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcolor.cpp.o
+[46/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxstyles.cpp.o
+[47/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxnumformatparser.cpp.o
+[48/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdocpropscore.cpp.o
+[49/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxtheme.cpp.o
+[50/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxcelllocation.cpp.o
+[51/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxrelationships.cpp.o
+[52/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxconditionalformatting.cpp.o
+[53/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/ethernet/linux/ethernet_linux.c.o
+[54/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/thread/linux/thread_linux.c.o
+[55/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/filesystem/linux/file_provider_linux.c.o
+[56/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/time/unix/time.c.o
+[57/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/serial/linux/serial_port_linux.c.o
+[58/967] Building C object framework/core/3rdparty/libiec61850/hal/CMakeFiles/hal.dir/memory/lib_memory.c.o
+[59/967] Linking CXX static library framework/core/3rdparty/libiec61850/hal/libhal.a
+[60/967] Automatic MOC for target iec61850
+[61/967] Building CXX object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850_autogen/mocs_compilation.cpp.o
+[62/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/string_map.c.o
+[63/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/map.c.o
+[64/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/linked_list.c.o
+[65/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/byte_buffer.c.o
+[66/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/string_utilities.c.o
+[67/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/buffer_chain.c.o
+[68/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxutility.cpp.o
+[69/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/mem_alloc_linked_list.c.o
+[70/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/conversions.c.o
+[71/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/common/simple_allocator.c.o
+[72/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_server/iso_connection.c.o
+[73/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_server/iso_server.c.o
+[74/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_acse/acse.c.o
+[75/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/common/mms_type_spec.c.o
+[76/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/common/mms_common_msg.c.o
+[77/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/common/mms_value.c.o
+[78/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_initiate.c.o
+[79/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_identify.c.o
+[80/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_write.c.o
+[81/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_status.c.o
+[82/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_named_variable_list.c.o
+[83/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_files.c.o
+[84/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_get_namelist.c.o
+[85/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_connection.c.o
+[86/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_get_var_access.c.o
+[87/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_common.c.o
+[88/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxdocument.cpp.o
+[89/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_read.c.o
+[90/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/client/mms_client_journals.c.o
+[91/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_read_service.c.o
+[92/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_association_service.c.o
+[93/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_file_service.c.o
+[94/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_identify_service.c.o
+[95/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_status_service.c.o
+[96/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_value_cache.c.o
+[97/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_named_variable_list_service.c.o
+[98/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_get_namelist_service.c.o
+[99/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_access_result.c.o
+[100/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_named_variable_list.c.o
+[101/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_server.c.o
+[102/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_server_common.c.o
+[103/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_device.c.o
+[104/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_domain.c.o
+[105/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_information_report.c.o
+[106/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_journal.c.o
+[107/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_journal_service.c.o
+[108/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_server_connection.c.o
+[109/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_write_service.c.o
+[110/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/server/mms_get_var_access_service.c.o
+[111/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_cotp/cotp.c.o
+[112/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/asn1/ber_decode.c.o
+[113/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_presentation/iso_presentation.c.o
+[114/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/asn1/asn1_ber_primitive_value.c.o
+[115/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/asn1/ber_encoder.c.o
+[116/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/asn1/ber_integer.c.o
+[117/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_client/iso_client_connection.c.o
+[118/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_common/iso_connection_parameters.c.o
+[119/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_session/iso_session.c.o
+[120/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/client_control.c.o
+[121/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/client_report_control.c.o
+[122/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/client_goose_control.c.o
+[123/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/client_sv_control.c.o
+[124/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/client_report.c.o
+[125/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/common/iec61850_common.c.o
+[126/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/impl/ied_server_config.c.o
+[127/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/impl/ied_server.c.o
+[128/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/client/ied_connection.c.o
+[129/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/impl/client_connection.c.o
+[130/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/model/model.c.o
+[131/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/model/dynamic_model.c.o
+[132/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/model/cdc.c.o
+[133/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/model/config_file_parser.c.o
+[134/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/control.c.o
+[135/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/mms_goose.c.o
+[136/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/mms_sv.c.o
+[137/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/mms_mapping.c.o
+[138/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/reporting.c.o
+[139/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/logging/log_storage.c.o
+[140/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DataAccessError.c.o
+[141/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/iec61850/server/mms_mapping/logging.c.o
+[142/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DeleteNamedVariableListRequest.c.o
+[143/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetNamedVariableListAttributesResponse.c.o
+[144/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/MmsPdu.c.o
+[145/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constr_SET_OF.c.o
+[146/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ber_tlv_tag.c.o
+[147/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/BIT_STRING.c.o
+[148/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/asn_SET_OF.c.o
+[149/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ReadResponse.c.o
+[150/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constr_SEQUENCE_OF.c.o
+[151/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DeleteNamedVariableListResponse.c.o
+[152/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InformationReport.c.o
+[153/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConfirmedServiceRequest.c.o
+[154/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetVariableAccessAttributesRequest.c.o
+[155/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/asn_SEQUENCE_OF.c.o
+[156/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/VariableAccessSpecification.c.o
+[157/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ObjectName.c.o
+[158/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/xer_support.c.o
+[159/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/NativeEnumerated.c.o
+[160/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/per_encoder.c.o
+[161/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetNameListResponse.c.o
+[162/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/MMSString.c.o
+[163/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InitiateErrorPdu.c.o
+[164/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constr_SEQUENCE.c.o
+[165/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConfirmedErrorPDU.c.o
+[166/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/IndexRangeSeq.c.o
+[167/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/UnconfirmedService.c.o
+[168/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ServiceError.c.o
+[169/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/UTF8String.c.o
+[170/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/TimeOfDay.c.o
+[171/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetNameListRequest.c.o
+[172/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Data.c.o
+[173/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/asn_codecs_prim.c.o
+[174/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ScatteredAccessDescription.c.o
+[175/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ReadRequest.c.o
+[176/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/per_decoder.c.o
+[177/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Identifier.c.o
+[178/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ServiceSupportOptions.c.o
+[179/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Integer8.c.o
+[180/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConfirmedServiceResponse.c.o
+[181/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ParameterSupportOptions.c.o
+[182/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Integer16.c.o
+[183/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ber_tlv_length.c.o
+[184/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DefineNamedVariableListRequest.c.o
+[185/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/FloatingPoint.c.o
+[186/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/xer_encoder.c.o
+[187/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/OCTET_STRING.c.o
+[188/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Unsigned8.c.o
+[189/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/BOOLEAN.c.o
+[190/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/UnconfirmedPDU.c.o
+[191/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/INTEGER.c.o
+[192/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DataSequence.c.o
+[193/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constraints.c.o
+[194/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/der_encoder.c.o
+[195/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/VisibleString.c.o
+[196/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InitiateResponsePdu.c.o
+[197/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/StructComponent.c.o
+[198/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Address.c.o
+[199/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Unsigned16.c.o
+[200/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ber_decoder.c.o
+[201/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/WriteResponse.c.o
+[202/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/per_support.c.o
+[203/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InitRequestDetail.c.o
+[204/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InitiateRequestPdu.c.o
+[205/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/DefineNamedVariableListResponse.c.o
+[206/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/NULL.c.o
+[207/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ListOfVariableSeq.c.o
+[208/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/UtcTime.c.o
+[209/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/AccessResult.c.o
+[210/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConcludeResponsePDU.c.o
+[211/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Integer32.c.o
+[212/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/VariableSpecification.c.o
+[213/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetNamedVariableListAttributesRequest.c.o
+[214/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/AlternateAccess.c.o
+[215/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/Unsigned32.c.o
+[216/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ObjectClass.c.o
+[217/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/InitResponseDetail.c.o
+[218/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constr_CHOICE.c.o
+[219/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConfirmedResponsePdu.c.o
+[220/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GetVariableAccessAttributesResponse.c.o
+[221/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/NativeInteger.c.o
+[222/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/AlternateAccessSelection.c.o
+[223/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/xer_decoder.c.o
+[224/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConfirmedRequestPdu.c.o
+[225/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/ConcludeRequestPDU.c.o
+[226/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/WriteRequest.c.o
+[227/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/RejectPDU.c.o
+[228/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/TypeSpecification.c.o
+[229/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/constr_TYPE.c.o
+[230/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/mms/iso_mms/asn1c/GeneralizedTime.c.o
+[231/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/goose/goose_subscriber.c.o
+[232/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/goose/goose_receiver.c.o
+[233/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/goose/goose_publisher.c.o
+[234/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/sampled_values/sv_subscriber.c.o
+[235/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/sampled_values/sv_publisher.c.o
+[236/967] Automatic MOC for target powercomm_app_model
+[237/967] Building C object framework/core/3rdparty/libiec61850/src/CMakeFiles/iec61850.dir/sntp/sntp_client.c.o
+[238/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/powercomm_app_model_autogen/mocs_compilation.cpp.o
+[239/967] Automatic MOC for target powercommscada_module_api
+[240/967] Building CXX object framework/core/3rdparty/qxlsx/CMakeFiles/QXlsx.dir/source/xlsxreadsax.cpp.o
+[241/967] Linking CXX static library framework/core/3rdparty/libiec61850/src/libiec61850.a
+[242/967] Automatic MOC for target powercomm_iec61850_server
+[243/967] Linking CXX static library framework/core/3rdparty/qxlsx/libQXlsxQt6.a
+[244/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/model/error.cpp.o
+[245/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/model/projectmodel.cpp.o
+[246/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/dataupdaterequest.cpp.o
+[247/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/powercomm_iec61850_server_autogen/mocs_compilation.cpp.o
+[248/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/servertrafficbuffer.cpp.o
+[249/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/iec61850server.cpp.o
+[250/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/privport.cpp.o
+[251/967] Automatic MOC for target powercomm_data
+[252/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/libiec61850logstorage.cpp.o
+[253/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/powercomm_data_autogen/mocs_compilation.cpp.o
+[254/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/cimeparser.cpp.o
+[255/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/libiec61850backend.cpp.o
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp: In function ‘QVariant {anonymous}::mmsValueToVariant(const MmsValue*, DataAttributeType)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:112:46: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  112 |         return QDateTime::fromMSecsSinceEpoch(
+      |                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+  113 |             static_cast<qint64>(MmsValue_getUtcTimeInMs(value)), Qt::UTC);
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /home/epacs/Code/powercommframework/core/src/iec61850/iec61850serverbackend.h:3,
+                 from /home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.h:3,
+                 from /home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:7:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:115:46: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  115 |         return QDateTime::fromMSecsSinceEpoch(
+      |                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+  116 |             static_cast<qint64>(MmsValue_getBinaryTimeAsUtcMs(value)), Qt::UTC);
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp: In function ‘bool {anonymous}::setScalarMmsValue(MmsValue*, DataAttribute*, QVariant, const EnumValueIndex*)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:219:50: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  219 |     if (type == IEC61850_ENUMERATED && value.type() == QVariant::String
+      |                                        ~~~~~~~~~~^~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qlocale.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcalendar.h:10,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:8:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:233:23: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  233 |         if (value.type() == QVariant::Bool) {
+      |             ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:235:30: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  235 |         } else if (value.type() == QVariant::String) {
+      |                    ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:338:39: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  338 |         const uint number = value.type() == QVariant::Bool
+      |                             ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:400:55: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  400 |             timestamp = QDateTime::fromMSecsSinceEpoch(milliseconds, Qt::UTC);
+      |                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:417:55: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  417 |             timestamp = QDateTime::fromMSecsSinceEpoch(milliseconds, Qt::UTC);
+      |                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:431:23: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  431 |         if (value.type() != QVariant::ByteArray)
+      |             ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp: In function ‘bool {anonymous}::prepareCompositeUpdate(DataAttribute*, MmsValue*, const QVariant&, const EnumValueIndex*, std::vector<PreparedAttributeUpdate>*)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:478:19: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+  478 |     if (value.type() != QVariant::List)
+      |         ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp: In member function ‘virtual bool LibIec61850Backend::updateData(const QString&, const QString&, const QString&, const QVariant&, quint16, const PowerComm::Iec61850::UtcTime&, bool)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850backend.cpp:2033:26: warning: ‘QVariant::Type QVariant::type() const’ is deprecated: Use typeId() or metaType(). [-Wdeprecated-declarations]
+ 2033 |             && value.type() == QVariant::String) {
+      |                ~~~~~~~~~~^~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qvariant.h:433:10: note: declared here
+  433 |     Type type() const
+      |          ^~~~
+[256/967] Building CXX object framework/core/CMakeFiles/powercomm_iec61850_server.dir/src/iec61850/libiec61850modelbuilder.cpp.o
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850modelbuilder.cpp: In function ‘bool {anonymous}::loadDocument(const QString&, QDomDocument*, PowerComm::Error*)’:
+/home/epacs/Code/powercommframework/core/src/iec61850/libiec61850modelbuilder.cpp:98:30: warning: ‘bool QDomDocument::setContent(QIODevice*, bool, QString*, int*, int*)’ is deprecated: Use the overload taking ParseOptions instead. [-Wdeprecated-declarations]
+   98 |     if (!document->setContent(&file, true, &message, &line, &column)) {
+      |          ~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtXml/QDomDocument:1,
+                 from /home/epacs/Code/powercommframework/core/src/iec61850/libiec61850modelbuilder.cpp:5:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtXml/qdom.h:400:10: note: declared here
+  400 |     bool setContent(QIODevice *dev, bool namespaceProcessing, QString *errorMsg = nullptr, int *errorLine = nullptr, int *errorColumn = nullptr);
+      |          ^~~~~~~~~~
+[257/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/parserutils.cpp.o
+[258/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/graphicparser.cpp.o
+[259/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/ccdparser.cpp.o
+[260/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/pointtableparser.cpp.o
+[261/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/captureparser.cpp.o
+[262/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/comtradeparser.cpp.o
+[263/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/rcdexpression.cpp.o
+/home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp: In function ‘PowerComm::Data::RcdExpression PowerComm::Data::inspectRcdExpression(const QString&)’:
+/home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp:23:62: warning: ‘QRegularExpression::AnchoredMatchOption’ is deprecated: Use AnchorAtOffsetMatchOption instead [-Wdeprecated-declarations]
+   23 |                                          QRegularExpression::AnchoredMatchOption);
+      |                                                              ^~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp:2:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:82:9: note: declared here
+   82 |         AnchoredMatchOption Q_DECL_ENUMERATOR_DEPRECATED_X(
+      |         ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp:23:62: warning: ‘QRegularExpression::AnchoredMatchOption’ is deprecated: Use AnchorAtOffsetMatchOption instead [-Wdeprecated-declarations]
+   23 |                                          QRegularExpression::AnchoredMatchOption);
+      |                                                              ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:82:9: note: declared here
+   82 |         AnchoredMatchOption Q_DECL_ENUMERATOR_DEPRECATED_X(
+      |         ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp:25:61: warning: ‘QRegularExpression::AnchoredMatchOption’ is deprecated: Use AnchorAtOffsetMatchOption instead [-Wdeprecated-declarations]
+   25 |                                         QRegularExpression::AnchoredMatchOption);
+      |                                                             ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:82:9: note: declared here
+   82 |         AnchoredMatchOption Q_DECL_ENUMERATOR_DEPRECATED_X(
+      |         ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/core/src/data/parser/rcdexpression.cpp:25:61: warning: ‘QRegularExpression::AnchoredMatchOption’ is deprecated: Use AnchorAtOffsetMatchOption instead [-Wdeprecated-declarations]
+   25 |                                         QRegularExpression::AnchoredMatchOption);
+      |                                                             ^~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:82:9: note: declared here
+   82 |         AnchoredMatchOption Q_DECL_ENUMERATOR_DEPRECATED_X(
+      |         ^~~~~~~~~~~~~~~~~~~
+[264/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/historyeventparser.cpp.o
+[265/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/common/textencoding.cpp.o
+[266/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/rcdparser.cpp.o
+[267/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/validation/cimevalidator.cpp.o
+[268/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/validation/rcdvalidator.cpp.o
+[269/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/validation/mappingvalidator.cpp.o
+/home/epacs/Code/powercommframework/core/src/data/validation/mappingvalidator.cpp: In member function ‘void PowerComm::Validation::MappingValidator::checkUnconfiguredPoints(PowerComm::Validation::ValidateResult&)’:
+/home/epacs/Code/powercommframework/core/src/data/validation/mappingvalidator.cpp:207:36: warning: ‘constexpr typename std::add_const<_Tp>::type& qAsConst(T&) [with T = QSet<QString>; typename std::add_const<_Tp>::type = const QSet<QString>]’ is deprecated: Use std::as_const() instead. [-Wdeprecated-declarations]
+  207 |     for (const auto &ref : qAsConst(rcdRefs)) {
+      |                            ~~~~~~~~^~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qforeach.h:11,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qglobal.h:55,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qchar.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qstring.h:15,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QString:1,
+                 from /home/epacs/Code/powercommframework/core/include/powercomm/data/validation/validationresult.h:3,
+                 from /home/epacs/Code/powercommframework/core/include/powercomm/data/validation/mappingvalidator.h:3,
+                 from /home/epacs/Code/powercommframework/core/src/data/validation/mappingvalidator.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qttypetraits.h:40:45: note: declared here
+   40 | constexpr typename std::add_const<T>::type &qAsConst(T &t) noexcept { return t; }
+      |                                             ^~~~~~~~
+[270/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/validation/scdvalidator.cpp.o
+[271/967] Automatic MOC for target lib60870
+[272/967] Building CXX object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/lib60870_autogen/mocs_compilation.cpp.o
+[273/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/file-service/file_server.c.o
+[274/967] Linking CXX static library framework/core/libpowercomm_iec61850_server.a
+[275/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/apl/cpXXtime2a.c.o
+[276/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_bcr.c.o
+[277/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_asdu.c.o
+[278/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_master_connection.c.o
+[279/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_master.c.o
+[280/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_queue.c.o
+[281/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_slave.c.o
+[282/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs101/cs101_information_objects.c.o
+[283/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs104/cs104_connection.c.o
+[284/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs104/cs104_frame.c.o
+[285/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/link_layer/buffer_frame.c.o
+[286/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/validation/validatormanager.cpp.o
+[287/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/link_layer/link_layer.c.o
+[288/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/link_layer/serial_transceiver_ft_1_2.c.o
+[289/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/cs104/cs104_slave.c.o
+[290/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/frame.c.o
+[291/967] Building C object framework/core/3rdparty/lib60870/src/CMakeFiles/lib60870.dir/iec60870/lib60870_common.c.o
+[292/967] Linking CXX static library framework/core/3rdparty/lib60870/src/liblib60870.a
+[293/967] Automatic MOC for target powercomm_iec104_transport
+[294/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/model/types.cpp.o
+[295/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104_transport.dir/powercomm_iec104_transport_autogen/mocs_compilation.cpp.o
+[296/967] Building CXX object framework/core/CMakeFiles/powercomm_data.dir/src/data/parser/xlsxparser.cpp.o
+[297/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104_transport.dir/src/iec104/iec104worker.cpp.o
+[298/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104_transport.dir/src/iec104/iec104codec.cpp.o
+[299/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104_transport.dir/src/iec104/iec104monitor.cpp.o
+[300/967] Linking CXX static library framework/core/libpowercomm_data.a
+[301/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104_transport.dir/src/iec104/iec104exchangetracker.cpp.o
+[302/967] Linking CXX static library framework/core/libpowercomm_iec104_transport.a
+[303/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/model/projectmodeljsoncodec.cpp.o
+/home/epacs/Code/powercommframework/app/src/model/projectmodeljsoncodec.cpp: In function ‘PowerComm::App::AppResult<PowerComm::App::ForwardRule> PowerComm::App::{anonymous}::forwardRuleFromJson(const QJsonObject&)’:
+/home/epacs/Code/powercommframework/app/src/model/projectmodeljsoncodec.cpp:84:58: warning: missing initializer for member ‘PowerComm::App::ForwardRule::filter’ [-Wmissing-field-initializers]
+   84 |                      object.value("enabled").toBool(true)};
+      |                                                          ^
+/home/epacs/Code/powercommframework/app/src/model/projectmodeljsoncodec.cpp:84:58: warning: missing initializer for member ‘PowerComm::App::ForwardRule::sendPolicy’ [-Wmissing-field-initializers]
+[304/967] Building CXX object server/CMakeFiles/powercommscada_module_api.dir/powercommscada_module_api_autogen/mocs_compilation.cpp.o
+[305/967] Automatic MOC for target powercomm_iec104
+[306/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/semantic/runtime.cpp.o
+[307/967] Building CXX object server/CMakeFiles/powercommscada_module_api.dir/app/src/ModuleDescriptor.cpp.o
+[308/967] Building CXX object framework/app/CMakeFiles/powercomm_app_model.dir/src/semantic/matcher.cpp.o
+[309/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/src/iec104/iec104client.cpp.o
+[310/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/powercomm_iec104_autogen/mocs_compilation.cpp.o
+[311/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/src/iec104/iec104server.cpp.o
+[312/967] Linking CXX static library framework/app/libpowercomm_app_model.a
+[313/967] Linking CXX static library server/libpowercommscada_module_api.a
+[314/967] Automatic MOC for target powercomm_pointtable
+[315/967] Building CXX object server/shared/pointtable/CMakeFiles/powercomm_pointtable.dir/powercomm_pointtable_autogen/mocs_compilation.cpp.o
+[316/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/src/iec104/iec104serverworker.cpp.o
+[317/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/src/iec104/iec104apdustream.cpp.o
+[318/967] Building CXX object framework/core/CMakeFiles/powercomm_iec104.dir/src/iec104/iec104serverservices.cpp.o
+[319/967] Linking CXX static library framework/core/libpowercomm_iec104.a
+[320/967] Building CXX object server/shared/pointtable/CMakeFiles/powercomm_pointtable.dir/src/PointTableImport.cpp.o
+[321/967] Automatic MOC for target powercomm_forwardwire
+[322/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/powercomm_forwardwire_autogen/mocs_compilation.cpp.o
+[323/967] Automatic MOC for target powercomm_app
+[324/967] Building CXX object server/shared/pointtable/CMakeFiles/powercomm_pointtable.dir/src/XlsPointTable.cpp.o
+[325/967] Building CXX object server/shared/pointtable/CMakeFiles/powercomm_pointtable.dir/src/XlsxPointTable.cpp.o
+[326/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/RuntimePartitionPlan.cpp.o
+[327/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/coreprotocolendpoints.cpp.o
+[328/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/mapping/mappingengine.cpp.o
+[329/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/powercomm_app_autogen/mocs_compilation.cpp.o
+[330/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/udpendpoints.cpp.o
+[331/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/modbusendpoints.cpp.o
+[332/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/udpbatchpayloadcodec.cpp.o
+[333/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/iec104endpoints.cpp.o
+[334/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/iec61850endpoints.cpp.o
+[335/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/protocol/udppayloadcodec.cpp.o
+[336/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/runtime/bindingresolver.cpp.o
+[337/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/runtime/pointruntimestore.cpp.o
+[338/967] Linking CXX static library server/shared/pointtable/libpowercomm_pointtable.a
+[339/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/RuntimeBundle.cpp.o
+[340/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/runtime/channelmanager.cpp.o
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In lambda function:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:571:78: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+  571 |                                      found->generation, RequestStage::Delayed};
+      |                                                                              ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:571:78: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:571:78: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:571:78: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:571:78: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In lambda function:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:637:74: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+  637 |                                  found->generation, RequestStage::Delayed};
+      |                                                                          ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:637:74: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:637:74: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:637:74: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:637:74: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In member function ‘PowerComm::App::AppResult<PowerComm::App::RequestId> PowerComm::App::ChannelManager::submit(const PowerComm::App::ChannelId&, PowerComm::App::RequestKind, PowerComm::App::RequestPayload, ControlAuthorizer, PublishAuthorizer)’:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:965:52: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+  965 |                              RequestStage::Accepted};
+      |                                                    ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:965:52: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:965:52: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:965:52: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:965:52: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In member function ‘void PowerComm::App::ChannelManager::pumpPublishBatch(ChannelRuntime&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1153:109: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+ 1153 |         RequestProgress progress{request.id,runtime.definition.id,generation,RequestStage::ProtocolSubmitted};
+      |                                                                                                             ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1153:109: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1153:109: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1153:109: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1153:109: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In member function ‘void PowerComm::App::ChannelManager::pump(ChannelRuntime&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1232:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+ 1232 |                                  tracked.generation, RequestStage::ProtocolSubmitted};
+      |                                                                                     ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1232:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1232:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1232:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1232:85: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp: In member function ‘void PowerComm::App::ChannelManager::finish(ChannelRuntime&, const TrackedRequest&, PowerComm::App::RequestDisposition, PowerComm::App::EffectCertainty, PowerComm::App::CompletionEvidence, const PowerComm::App::AppError&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1314:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::bindingId’ [-Wmissing-field-initializers]
+ 1314 |                              tracked.generation, terminalStage};
+      |                                                               ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1314:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1314:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1314:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1314:63: warning: missing initializer for member ‘PowerComm::App::RequestProgress::control’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1317:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::bindingId’ [-Wmissing-field-initializers]
+ 1317 |                            evidence, error};
+      |                                           ^
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1317:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::propagation’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1317:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::forwardRuleId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1317:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::mappingId’ [-Wmissing-field-initializers]
+/home/epacs/Code/powercommframework/app/src/runtime/channelmanager.cpp:1317:43: warning: missing initializer for member ‘PowerComm::App::RequestOutcome::control’ [-Wmissing-field-initializers]
+[341/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/RuntimeBundleTransfer.cpp.o
+[342/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/RuntimeBundleBudget.cpp.o
+[343/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/validation/projectvalidator.cpp.o
+/home/epacs/Code/powercommframework/app/src/validation/projectvalidator.cpp: In member function ‘PowerComm::App::AppResult<PowerComm::App::ProjectModel> PowerComm::App::ProjectModelMigrator::migrateToCurrent(const PowerComm::App::ProjectModel&) const’:
+/home/epacs/Code/powercommframework/app/src/validation/projectvalidator.cpp:1220:37: warning: missing initializer for member ‘PowerComm::App::ForwardRule::filter’ [-Wmissing-field-initializers]
+ 1220 |         migrated.forwardRules.append({
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~
+ 1221 |             {QStringLiteral("legacy-forward-") + source + QLatin1Char('-')
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 1222 |                  + binding.channelId.value},
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 1223 |             {source}, binding.channelId,
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 1224 |             {QStringLiteral("legacy-group-") + source}, true});
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommframework/app/src/validation/projectvalidator.cpp:1220:37: warning: missing initializer for member ‘PowerComm::App::ForwardRule::sendPolicy’ [-Wmissing-field-initializers]
+[344/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/PartitionDataFrame.cpp.o
+[345/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/LocalRuntimeFrame.cpp.o
+[346/967] Automatic MOC for target powercommforwarder_local_config
+[347/967] Automatic MOC for target powercommforwarder
+[348/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_local_config.dir/powercommforwarder_local_config_autogen/mocs_compilation.cpp.o
+[349/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/LocalRuntimeModelTransfer.cpp.o
+[350/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_forwardwire.dir/src/LocalMemoryLog.cpp.o
+[351/967] Linking CXX static library server/shared/forwardwire/libpowercomm_forwardwire.a
+[352/967] Building CXX object framework/app/CMakeFiles/powercomm_app.dir/src/runtime/projectruntime.cpp.o
+/home/epacs/Code/powercommframework/app/src/runtime/projectruntime.cpp: In member function ‘std::optional<PowerComm::App::PublishRequest> PowerComm::App::ProjectRuntime::synchronizationRequest(const PowerComm::App::PointBinding&)’:
+/home/epacs/Code/powercommframework/app/src/runtime/projectruntime.cpp:1299:68: warning: missing initializer for member ‘PowerComm::App::PublishRequest::mappingId’ [-Wmissing-field-initializers]
+ 1299 |                 value->quality, value->sourceTimestamp, {}, rule.id};
+      |                                                                    ^
+[353/967] Automatic MOC for target powercomm_local_transport
+[354/967] Linking CXX static library framework/app/libpowercomm_app.a
+[355/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_local_config.dir/application/LocalForwardConfigActivation.cpp.o
+[356/967] Automatic MOC for target powercomm_forwardmodel
+[357/967] Building CXX object server/shared/forwardmodel/CMakeFiles/powercomm_forwardmodel.dir/powercomm_forwardmodel_autogen/mocs_compilation.cpp.o
+[358/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_local_transport.dir/powercomm_local_transport_autogen/mocs_compilation.cpp.o
+[359/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_local_config.dir/infrastructure/repositories/LocalForwardConfigStore.cpp.o
+[360/967] Automatic MOC for target powercommforwarder_scada_protocol
+[361/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada_protocol.dir/powercommforwarder_scada_protocol_autogen/mocs_compilation.cpp.o
+[362/967] Building CXX object server/shared/forwardwire/CMakeFiles/powercomm_local_transport.dir/src/LocalRuntimeConnection.cpp.o
+[363/967] Linking CXX static library server/shared/forwardwire/libpowercomm_local_transport.a
+[364/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_local_config.dir/application/LocalForwardConfigBackup.cpp.o
+[365/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada_protocol.dir/integration/scada/controlsimulationguard.cpp.o
+[366/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada_protocol.dir/integration/scada/forwardhandshake.cpp.o
+[367/967] Linking CXX static library server/forward/libpowercommforwarder_local_config.a
+[368/967] Automatic MOC for target powercommforwarder_configuration
+[369/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration.dir/powercommforwarder_configuration_autogen/mocs_compilation.cpp.o
+[370/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada_protocol.dir/integration/scada/configpublication.cpp.o
+[371/967] Building CXX object server/shared/forwardmodel/CMakeFiles/powercomm_forwardmodel.dir/src/RuntimeBundleModel.cpp.o
+[372/967] Linking CXX static library server/shared/forwardmodel/libpowercomm_forwardmodel.a
+[373/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada_protocol.dir/integration/scada/managedconfigsnapshot.cpp.o
+[374/967] Linking CXX static library server/forward/libpowercommforwarder_scada_protocol.a
+[375/967] Automatic MOC for target powercommforwarder_storage
+[376/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/powercommforwarder_storage_autogen/mocs_compilation.cpp.o
+[377/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration.dir/application/pointimportjobs.cpp.o
+[378/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration.dir/application/iec104configuration.cpp.o
+[379/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/repositories/controlsimulationrepository.cpp.o
+[380/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration.dir/application/iec61850resources.cpp.o
+[381/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/configauthority.cpp.o
+[382/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/repositories/protocolcontrolrepository.cpp.o
+[383/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/durableprotocolqueue.cpp.o
+[384/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/durableeventqueue.cpp.o
+[385/967] Linking CXX static library server/forward/libpowercommforwarder_configuration.a
+[386/967] Automatic MOC for target powercommscada_transport
+[387/967] Automatic MOC for target powercommscada_transport_qttlsframe
+[388/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/durableforwardqueue.cpp.o
+[389/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/storagepolicy.cpp.o
+[390/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_storage.dir/infrastructure/durableobservationqueue.cpp.o
+[391/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport.dir/powercommscada_transport_autogen/mocs_compilation.cpp.o
+[392/967] Linking CXX static library server/forward/libpowercommforwarder_storage.a
+[393/967] Automatic MOC for target powercommforwarder_configuration_repository
+[394/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration_repository.dir/powercommforwarder_configuration_repository_autogen/mocs_compilation.cpp.o
+[395/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport.dir/src/HttpTypes.cpp.o
+[396/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport_qttlsframe.dir/powercommscada_transport_qttlsframe_autogen/mocs_compilation.cpp.o
+[397/967] Automatic MOC for target powercommforwarder_runtime
+[398/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport_qttlsframe.dir/src/QtTlsFrameServer.cpp.o
+[399/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration_repository.dir/infrastructure/repositories/LocalConfigurationRepository.cpp.o
+[400/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_configuration_repository.dir/infrastructure/repositories/private/SqliteStoragePolicy.cpp.o
+[401/967] Linking CXX static library server/forward/libpowercommforwarder_configuration_repository.a
+[402/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/ev8000udpcodec.cpp.o
+[403/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/powercommforwarder_runtime_autogen/mocs_compilation.cpp.o
+[404/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/ev8000pointendpoint.cpp.o
+[405/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/ev8000udpsender.cpp.o
+[406/967] Linking CXX static library server/transport/libpowercommscada_transport.a
+[407/967] Linking CXX static library server/transport/libpowercommscada_transport_qttlsframe.a
+[408/967] Automatic MOC for target powercommscada_transport_qthttp
+[409/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/systemdwatchdog.cpp.o
+[410/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport_qthttp.dir/powercommscada_transport_qthttp_autogen/mocs_compilation.cpp.o
+[411/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport_qthttp.dir/src/QtHttpTransport.cpp.o
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp: In member function ‘QFuture<powercommscada::transport::HttpResponse> powercommscada::transport::QtHttpTransport::dispatch(const powercommscada::transport::HttpRequest&)’:
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:183:45: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  183 |             return QtFuture::makeReadyFuture(httpError(
+      |                    ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~
+  184 |                 500, QStringLiteral("INTERNAL_ERROR"),
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  185 |                 QStringLiteral("服务内部错误"), request));
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture.h:14,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QFuture:1,
+                 from /tmp/point-check-submit-source/server/transport/include/powercommscada/transport/IHttpTransport.h:5,
+                 from /tmp/point-check-submit-source/server/transport/include/powercommscada/transport/QtHttpTransport.h:3,
+                 from /tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:195:45: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  195 |             return QtFuture::makeReadyFuture(route.handler(request));
+      |                    ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:198:45: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  198 |             return QtFuture::makeReadyFuture(httpError(
+      |                    ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~
+  199 |                 500, QStringLiteral("INTERNAL_ERROR"),
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  200 |                 QStringLiteral("服务内部错误"), request));
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:203:45: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  203 |             return QtFuture::makeReadyFuture(httpError(
+      |                    ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~
+  204 |                 500, QStringLiteral("INTERNAL_ERROR"),
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  205 |                 QStringLiteral("服务内部错误"), request));
+      |                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:210:41: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  210 |         return QtFuture::makeReadyFuture(httpError(
+      |                ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~
+  211 |             405, QStringLiteral("METHOD_NOT_ALLOWED"),
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  212 |             QStringLiteral("该资源不支持此请求方法"), request));
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/transport/src/QtHttpTransport.cpp:215:37: warning: ‘QFuture<typename std::decay<_Tp>::type> QtFuture::makeReadyFuture(T&&) [with T = powercommscada::transport::HttpResponse; <template-parameter-1-2> = void; typename std::decay<_Tp>::type = powercommscada::transport::HttpResponse]’ is deprecated: Use makeReadyValueFuture() instead. [-Wdeprecated-declarations]
+  215 |     return QtFuture::makeReadyFuture(httpError(
+      |            ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~
+  216 |         404, QStringLiteral("NOT_FOUND"),
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  217 |         QStringLiteral("请求的资源不存在"), request));
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qfuture_impl.h:1010:33: note: declared here
+ 1010 | static QFuture<std::decay_t<T>> makeReadyFuture(T &&value)
+      |                                 ^~~~~~~~~~~~~~~
+[412/967] Automatic MOC for target powercommscada_persistence
+[413/967] Building CXX object server/persistence/CMakeFiles/powercommscada_persistence.dir/powercommscada_persistence_autogen/mocs_compilation.cpp.o
+[414/967] Building CXX object server/transport/CMakeFiles/powercommscada_transport_qthttp.dir/src/QtWebSocketPeer.cpp.o
+[415/967] Linking CXX static library server/transport/libpowercommscada_transport_qthttp.a
+[416/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/forwardreplay.cpp.o
+[417/967] Building CXX object server/persistence/CMakeFiles/powercommscada_persistence.dir/src/Module.cpp.o
+[418/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_1.dir/.qt/rcc/qrc_powercommscada_forwarding_migrations_init.cpp.o
+[419/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_2.dir/.qt/rcc/qrc_powercommscada_mysql_migrations_init.cpp.o
+[420/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_3.dir/.qt/rcc/qrc_powercommscada_event_migrations_init.cpp.o
+[421/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_4.dir/.qt/rcc/qrc_powercommscada_event_consumer_migrations_init.cpp.o
+[422/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_5.dir/.qt/rcc/qrc_powercommscada_screen_migrations_init.cpp.o
+[423/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_6.dir/.qt/rcc/qrc_powercommscada_alarm_migrations_init.cpp.o
+[424/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_7.dir/.qt/rcc/qrc_powercommscada_equipment_migrations_init.cpp.o
+[425/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_8.dir/.qt/rcc/qrc_powercommscada_identity_administration_migrations_init.cpp.o
+[426/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_9.dir/.qt/rcc/qrc_powercommscada_identity_audit_hardening_migrations_init.cpp.o
+[427/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_10.dir/.qt/rcc/qrc_powercommscada_control_migrations_init.cpp.o
+[428/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_11.dir/.qt/rcc/qrc_powercommscada_package_job_migrations_init.cpp.o
+[429/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_12.dir/.qt/rcc/qrc_powercommscada_recovery_isolation_migrations_init.cpp.o
+[430/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_13.dir/.qt/rcc/qrc_powercommscada_engineering_migrations_init.cpp.o
+[431/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_14.dir/.qt/rcc/qrc_powercommscada_equipment_scope_migrations_init.cpp.o
+[432/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_15.dir/.qt/rcc/qrc_powercommscada_auxiliary_increment_migrations_init.cpp.o
+[433/967] Automatic MOC for target powercommscada_integration_powercore
+[434/967] Building CXX object server/integration/powercore/CMakeFiles/powercommscada_integration_powercore.dir/powercommscada_integration_powercore_autogen/mocs_compilation.cpp.o
+[435/967] Building CXX object server/persistence/CMakeFiles/powercommscada_persistence.dir/src/MigrationPlan.cpp.o
+/tmp/point-check-submit-source/server/persistence/src/MigrationPlan.cpp: In function ‘void powercommscada::persistence::{anonymous}::addField(QCryptographicHash&, QByteArrayView)’:
+/tmp/point-check-submit-source/server/persistence/src/MigrationPlan.cpp:13:17: warning: ‘void QCryptographicHash::addData(const char*, qsizetype)’ is deprecated: Use the QByteArrayView overload instead [-Wdeprecated-declarations]
+   13 |     hash.addData(":", 1);
+      |     ~~~~~~~~~~~~^~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QCryptographicHash:1,
+                 from /tmp/point-check-submit-source/server/persistence/src/MigrationPlan.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcryptographichash.h:76:10: note: declared here
+   76 |     void addData(const char *data, qsizetype length);
+      |          ^~~~~~~
+/tmp/point-check-submit-source/server/persistence/src/MigrationPlan.cpp:15:17: warning: ‘void QCryptographicHash::addData(const char*, qsizetype)’ is deprecated: Use the QByteArrayView overload instead [-Wdeprecated-declarations]
+   15 |     hash.addData("\n", 1);
+      |     ~~~~~~~~~~~~^~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcryptographichash.h:76:10: note: declared here
+   76 |     void addData(const char *data, qsizetype length);
+      |          ^~~~~~~
+[436/967] Automatic MOC for target powercommscada_integration_cad
+[437/967] Building CXX object server/persistence/CMakeFiles/powercommscada_persistence.dir/src/ThreadBoundResource.cpp.o
+[438/967] Building CXX object server/integration/cad/CMakeFiles/powercommscada_integration_cad.dir/powercommscada_integration_cad_autogen/mocs_compilation.cpp.o
+[439/967] Linking CXX static library server/persistence/libpowercommscada_persistence.a
+[440/967] Automatic MOC for target powercommscada_identity
+[441/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/powercommscada_identity_autogen/mocs_compilation.cpp.o
+[442/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_runtime.dir/runtime/forwardruntimehost.cpp.o
+[443/967] Linking CXX static library server/forward/libpowercommforwarder_runtime.a
+[444/967] Building CXX object server/integration/powercore/CMakeFiles/powercommscada_integration_powercore.dir/src/Module.cpp.o
+[445/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/Module.cpp.o
+[446/967] Automatic MOC for target powercommforwarder_scada
+[447/967] Building CXX object server/integration/cad/CMakeFiles/powercommscada_integration_cad.dir/OdaDwgConverter.cpp.o
+[448/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/ForwardNodeTrust.cpp.o
+[449/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/Authorization.cpp.o
+[450/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/partitionedpointsender.cpp.o
+[451/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/partitionedpointjournal.cpp.o
+[452/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/runtimebundlestore.cpp.o
+[453/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/powercommforwarder_scada_autogen/mocs_compilation.cpp.o
+[454/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedeventsender.cpp.o
+[455/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointobservationprojector.cpp.o
+[456/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/soeeventcollector.cpp.o
+[457/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/protocolcontrolexecutor.cpp.o
+[458/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/soeeventbatchencoder.cpp.o
+[459/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointsnapshotencoder.cpp.o
+[460/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/pointstreamjournal.cpp.o
+[461/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedpointsource.cpp.o
+[462/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedprotocolcontrol.cpp.o
+[463/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedconfigservice.cpp.o
+[464/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/protocoleventcollector.cpp.o
+[465/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedprotocolsender.cpp.o
+[466/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedobservationsender.cpp.o
+[467/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/AuthorizationModels.cpp.o
+/tmp/point-check-submit-source/server/identity/src/AuthorizationModels.cpp: In function ‘bool powercommscada::identity::{anonymous}::stableId(QStringView, qsizetype)’:
+/tmp/point-check-submit-source/server/identity/src/AuthorizationModels.cpp:24:28: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   24 |            && pattern.match(value).hasMatch();
+      |               ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/identity/src/AuthorizationModels.cpp:5:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[468/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedchannelstates.cpp.o
+[469/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/AuthenticationService.cpp.o
+[470/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/ScopeGraph.cpp.o
+/tmp/point-check-submit-source/server/identity/src/ScopeGraph.cpp: In function ‘bool powercommscada::identity::{anonymous}::id(QStringView)’:
+/tmp/point-check-submit-source/server/identity/src/ScopeGraph.cpp:16:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   16 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:13,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonarray.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonArray:1,
+                 from /tmp/point-check-submit-source/server/identity/src/ScopeGraph.cpp:2:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[471/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_scada.dir/integration/scada/managedscadatlsclient.cpp.o
+[472/967] Linking CXX static library server/forward/libpowercommforwarder_scada.a
+[473/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/IdentityAccount.cpp.o
+[474/967] Automatic MOC for target powercommforwarder_application
+[475/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/audit/AuditWriter.cpp.o
+[476/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/AuthenticationWorker.cpp.o
+[477/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/audit/AuditClassification.cpp.o
+[478/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/runtimemetrics.cpp.o
+[479/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/storageautomaintenance.cpp.o
+[480/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/powercommforwarder_application_autogen/mocs_compilation.cpp.o
+[481/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/audit/ArchivedAuditEvidence.cpp.o
+[482/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/audit/AuditRetention.cpp.o
+[483/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/audit/AuditArchiveQuery.cpp.o
+[484/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/LoginAttemptLimiter.cpp.o
+/tmp/point-check-submit-source/server/identity/src/LoginAttemptLimiter.cpp: In static member function ‘static bool powercommscada::identity::LoginAttemptLimiter::sourceKeyIsValid(QStringView)’:
+/tmp/point-check-submit-source/server/identity/src/LoginAttemptLimiter.cpp:136:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+  136 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/identity/src/LoginAttemptLimiter.cpp:4:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[485/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_application.dir/application/managementservice.cpp.o
+[486/967] Linking CXX static library server/forward/libpowercommforwarder_application.a
+[487/967] Automatic MOC for target powercommforwarder_transport
+[488/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/PasswordHasher.cpp.o
+/tmp/point-check-submit-source/server/identity/src/PasswordHasher.cpp: In function ‘bool powercommscada::identity::{anonymous}::isValidPepperRef(QStringView)’:
+/tmp/point-check-submit-source/server/identity/src/PasswordHasher.cpp:25:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   25 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/identity/src/PasswordHasher.cpp:7:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[489/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/IdentityAdministration.cpp.o
+/tmp/point-check-submit-source/server/identity/src/IdentityAdministration.cpp: In function ‘bool powercommscada::identity::{anonymous}::stableId(QStringView, int)’:
+/tmp/point-check-submit-source/server/identity/src/IdentityAdministration.cpp:17:72: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   17 |     return !value.isEmpty() && value.size() <= maximum && pattern.match(value).hasMatch();
+      |                                                           ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:13,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonobject.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonObject:1,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/audit/AuditEvent.h:5,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/audit/ArchivedAuditEvidence.h:2,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/IdentityAdministration.h:9,
+                 from /tmp/point-check-submit-source/server/identity/src/IdentityAdministration.cpp:2:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[490/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/PasswordPolicy.cpp.o
+[491/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/api/localpointjournal.cpp.o
+[492/967] Building CXX object server/forward/CMakeFiles/powercommforwarder.dir/powercommforwarder_autogen/mocs_compilation.cpp.o
+[493/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/powercommforwarder_transport_autogen/mocs_compilation.cpp.o
+[494/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/PasswordChangeService.cpp.o
+[495/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/api/localruntimeservice.cpp.o
+[496/967] Building CXX object server/forward/CMakeFiles/powercommforwarder_transport.dir/api/managementserver.cpp.o
+[497/967] Linking CXX static library server/forward/libpowercommforwarder_transport.a
+[498/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/PasswordVerificationExecutor.cpp.o
+[499/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/Session.cpp.o
+/tmp/point-check-submit-source/server/identity/src/Session.cpp: In static member function ‘static QDateTime powercommscada::identity::SessionTokenService::noTimeoutMarker()’:
+/tmp/point-check-submit-source/server/identity/src/Session.cpp:56:63: warning: ‘QDateTime::QDateTime(QDate, QTime, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead [-Wdeprecated-declarations]
+   56 |     return QDateTime(QDate(9999, 12, 31), QTime(0, 0), Qt::UTC);
+      |                                                               ^
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/IdentityAccount.h:5,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/Session.h:3,
+                 from /tmp/point-check-submit-source/server/identity/src/Session.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:362:5: note: declared here
+  362 |     QDateTime(QDate date, QTime time, Qt::TimeSpec spec, int offsetSeconds = 0);
+      |     ^~~~~~~~~
+[500/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/SessionService.cpp.o
+[501/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/PermissionCatalog.cpp.o
+[502/967] Building CXX object server/forward/CMakeFiles/powercommforwarder.dir/app/main.cpp.o
+[503/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/WorkspaceAccess.cpp.o
+[504/967] Linking CXX static library server/integration/powercore/libpowercommscada_integration_powercore.a
+[505/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/UserLookupService.cpp.o
+/tmp/point-check-submit-source/server/identity/src/UserLookupService.cpp: In function ‘bool powercommscada::identity::{anonymous}::stableId(QStringView)’:
+/tmp/point-check-submit-source/server/identity/src/UserLookupService.cpp:14:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   14 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/identity/src/UserLookupService.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[506/967] Building CXX object server/identity/CMakeFiles/powercommscada_identity.dir/src/ProjectDirectoryService.cpp.o
+/tmp/point-check-submit-source/server/identity/src/ProjectDirectoryService.cpp: In function ‘bool powercommscada::identity::{anonymous}::stableId(QStringView)’:
+/tmp/point-check-submit-source/server/identity/src/ProjectDirectoryService.cpp:12:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   12 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/identity/src/ProjectDirectoryService.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[507/967] Linking CXX static library server/identity/libpowercommscada_identity.a
+[508/967] Automatic MOC for target powercommscada_local_forward_identity
+[509/967] Building CXX object server/identity/CMakeFiles/powercommscada_local_forward_identity.dir/powercommscada_local_forward_identity_autogen/mocs_compilation.cpp.o
+[510/967] Linking CXX executable server/forward/powercomm-forwarderd
+[511/967] Automatic MOC for target powercommscada_equipment
+[512/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/powercommscada_equipment_autogen/mocs_compilation.cpp.o
+[513/967] Building CXX object server/integration/cad/CMakeFiles/powercommscada_integration_cad.dir/PdfReader.cpp.o
+[514/967] Building CXX object server/integration/cad/CMakeFiles/powercommscada_integration_cad.dir/PdfUploadStore.cpp.o
+[515/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/src/Module.cpp.o
+[516/967] Building CXX object server/identity/CMakeFiles/powercommscada_local_forward_identity.dir/src/LocalForwardIdentityBackend.cpp.o
+[517/967] Linking CXX static library server/identity/libpowercommscada_local_forward_identity.a
+[518/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/src/CardTemplate.cpp.o
+[519/967] Linking CXX static library server/integration/cad/libpowercommscada_integration_cad.a
+[520/967] Automatic MOC for target powercommscada_realtime
+[521/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/powercommscada_realtime_autogen/mocs_compilation.cpp.o
+[522/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/src/AuxiliaryMonitoring.cpp.o
+[523/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/Module.cpp.o
+[524/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/src/EquipmentDirectory.cpp.o
+[525/967] Building CXX object server/equipment/CMakeFiles/powercommscada_equipment.dir/src/EquipmentScope.cpp.o
+[526/967] Linking CXX static library server/equipment/libpowercommscada_equipment.a
+[527/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PointCheckpoint.cpp.o
+[528/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PointPartitionCheckpointCodec.cpp.o
+[529/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PointPartitionStore.cpp.o
+[530/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PartitionedPointStore.cpp.o
+[531/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PartitionWriterPool.cpp.o
+[532/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PartitionCheckpointRecord.cpp.o
+[533/967] Automatic MOC for target powercommscada_event
+[534/967] Building CXX object server/event/CMakeFiles/powercommscada_event.dir/powercommscada_event_autogen/mocs_compilation.cpp.o
+[535/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/GlobalPartitionWriterPool.cpp.o
+[536/967] Automatic MOC for target powercommscada_report
+[537/967] Building CXX object server/report/CMakeFiles/powercommscada_report.dir/powercommscada_report_autogen/mocs_compilation.cpp.o
+[538/967] Building CXX object server/event/CMakeFiles/powercommscada_event.dir/src/Module.cpp.o
+[539/967] Linking CXX static library server/event/libpowercommscada_event.a
+[540/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PartitionCheckpointQueue.cpp.o
+[541/967] Building CXX object server/realtime/CMakeFiles/powercommscada_realtime.dir/src/PointStateJson.cpp.o
+[542/967] Linking CXX static library server/realtime/libpowercommscada_realtime.a
+[543/967] Automatic MOC for target powercommscada_history
+[544/967] Building CXX object server/report/CMakeFiles/powercommscada_report.dir/src/Module.cpp.o
+[545/967] Building CXX object server/report/CMakeFiles/powercommscada_report.dir/src/Report.cpp.o
+/tmp/point-check-submit-source/server/report/src/Report.cpp: In function ‘qint64 powercommscada::report::midnight(QDate)’:
+/tmp/point-check-submit-source/server/report/src/Report.cpp:28:63: warning: ‘QDateTime::QDateTime(QDate, QTime, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead [-Wdeprecated-declarations]
+   28 | qint64 midnight(QDate d){return QDateTime(d,QTime(0,0),Qt::UTC).toSecsSinceEpoch()-8*3600;}
+      |                                                               ^
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /tmp/point-check-submit-source/server/report/include/powercommscada/report/Report.h:2,
+                 from /tmp/point-check-submit-source/server/report/src/Report.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:362:5: note: declared here
+  362 |     QDateTime(QDate date, QTime time, Qt::TimeSpec spec, int offsetSeconds = 0);
+      |     ^~~~~~~~~
+/tmp/point-check-submit-source/server/report/src/Report.cpp: In function ‘QString powercommscada::report::localTime(qint64, quint32)’:
+/tmp/point-check-submit-source/server/report/src/Report.cpp:29:82: warning: ‘static QDateTime QDateTime::fromSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+   29 | QString localTime(qint64 s,quint32 nanos){auto text=QDateTime::fromSecsSinceEpoch(s+8*3600,Qt::UTC).toString("yyyy-MM-dd HH:mm:ss");return nanos?text+QString(".%1").arg(nanos,9,10,QChar('0')):text;}
+      |                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:491:22: note: declared here
+  491 |     static QDateTime fromSecsSinceEpoch(qint64 secs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~
+[546/967] Building CXX object server/report/CMakeFiles/powercommscada_report.dir/src/Workbook.cpp.o
+[547/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/Module.cpp.o
+[548/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/powercommscada_history_autogen/mocs_compilation.cpp.o
+[549/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/RetentionTask.cpp.o
+[550/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistoryRecordSelector.cpp.o
+[551/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistorySample.cpp.o
+[552/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistoryTrendReducer.cpp.o
+[553/967] Linking CXX static library server/report/libpowercommscada_report.a
+[554/967] Automatic MOC for target powercommscada_control
+[555/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/powercommscada_control_autogen/mocs_compilation.cpp.o
+[556/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistoryRetention.cpp.o
+[557/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistoryBatchProcessor.cpp.o
+[558/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/src/Module.cpp.o
+[559/967] Building CXX object server/history/CMakeFiles/powercommscada_history.dir/src/HistoryBatchQueue.cpp.o
+[560/967] Linking CXX static library server/history/libpowercommscada_history.a
+[561/967] Automatic MOC for target powercommscada_integration_forward
+[562/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/src/ProtocolControlAuthorization.cpp.o
+[563/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/src/Control.cpp.o
+[564/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/Module.cpp.o
+[565/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/src/ControlService.cpp.o
+[566/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/powercommscada_integration_forward_autogen/mocs_compilation.cpp.o
+[567/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ConfigState.cpp.o
+[568/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ForwardWireFields.cpp.o
+[569/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointUpdateBatch.cpp.o
+[570/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointBatchSequenceGate.cpp.o
+/tmp/point-check-submit-source/server/integration/forward/src/PointBatchSequenceGate.cpp: In function ‘bool powercommscada::integration::forward_::{anonymous}::stableId(QStringView)’:
+/tmp/point-check-submit-source/server/integration/forward/src/PointBatchSequenceGate.cpp:14:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   14 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/integration/forward/src/PointBatchSequenceGate.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[571/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointSnapshotTransfer.cpp.o
+[572/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointSnapshotStaging.cpp.o
+[573/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointSnapshotInstaller.cpp.o
+[574/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointBatchApplier.cpp.o
+[575/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointStreamReceiver.cpp.o
+[576/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointSnapshotCursor.cpp.o
+[577/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PartitionFrameReceiver.cpp.o
+[578/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PartitionFrameWorkerGroup.cpp.o
+[579/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/SharedPartitionFrameWorkerGroup.cpp.o
+[580/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ForwardHello.cpp.o
+[581/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ForwardSessionGuard.cpp.o
+[582/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ConfigPublication.cpp.o
+[583/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/RuntimeBundleBuilder.cpp.o
+[584/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/RuntimeModelBuilder.cpp.o
+[585/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/RuntimeModelValidator.cpp.o
+[586/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/PointResume.cpp.o
+[587/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ForwardTlsSession.cpp.o
+[588/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/ChannelStateReceiver.cpp.o
+[589/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/EventHistorySampleCodec.cpp.o
+[590/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/DataAck.cpp.o
+[591/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/EventBatch.cpp.o
+[592/967] Automatic MOC for target powercommscada_screens
+[593/967] Building CXX object server/screens/CMakeFiles/powercommscada_screens.dir/powercommscada_screens_autogen/mocs_compilation.cpp.o
+[594/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/EventBatchSequenceGate.cpp.o
+[595/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_integration_forward.dir/src/AlarmRecoveryAnchor.cpp.o
+[596/967] Building CXX object server/screens/CMakeFiles/powercommscada_screens.dir/src/Module.cpp.o
+[597/967] Linking CXX static library server/integration/forward/libpowercommscada_integration_forward.a
+[598/967] Automatic MOC for target powercommscada_alarm
+[599/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/powercommscada_alarm_autogen/mocs_compilation.cpp.o
+[600/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/Module.cpp.o
+[601/967] Building CXX object server/control/CMakeFiles/powercommscada_control.dir/src/ControlRecoveryService.cpp.o
+[602/967] Building CXX object server/screens/CMakeFiles/powercommscada_screens.dir/src/CadBackground.cpp.o
+[603/967] Building CXX object server/screens/CMakeFiles/powercommscada_screens.dir/src/ScreenScene.cpp.o
+[604/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmInhibition.cpp.o
+[605/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmConnectionEvidence.cpp.o
+[606/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmCompositeEvidence.cpp.o
+[607/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRule.cpp.o
+[608/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRuleRecord.cpp.o
+[609/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmStateMachine.cpp.o
+[610/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRuntimeRecord.cpp.o
+[611/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRuntimeProcessor.cpp.o
+[612/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmEventRecovery.cpp.o
+[613/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRecoveryAnchorRecord.cpp.o
+[614/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmAnchorReplay.cpp.o
+[615/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmRecoveryCheckpointRecord.cpp.o
+[616/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmTransitionQuery.cpp.o
+[617/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/CalculatedAlarmEvidence.cpp.o
+[618/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/AlarmCheckpointReplay.cpp.o
+[619/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/ObservationMonoEvidence.cpp.o
+[620/967] Linking CXX static library server/control/libpowercommscada_control.a
+[621/967] Automatic MOC for target powercommscada_rules
+[622/967] Building CXX object server/rules/CMakeFiles/powercommscada_rules.dir/powercommscada_rules_autogen/mocs_compilation.cpp.o
+[623/967] Building CXX object server/rules/CMakeFiles/powercommscada_rules.dir/src/Module.cpp.o
+[624/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/ObservationRecovery.cpp.o
+[625/967] Building CXX object server/rules/CMakeFiles/powercommscada_rules.dir/src/AutomaticScenes.cpp.o
+[626/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/ObservationMonoCheckpoint.cpp.o
+[627/967] Automatic MOC for target powercommscada_diagnostics
+[628/967] Building CXX object server/diagnostics/CMakeFiles/powercommscada_diagnostics.dir/powercommscada_diagnostics_autogen/mocs_compilation.cpp.o
+[629/967] Building CXX object server/alarm/CMakeFiles/powercommscada_alarm.dir/src/ObservationMonoMachine.cpp.o
+[630/967] Building CXX object server/diagnostics/CMakeFiles/powercommscada_diagnostics.dir/src/Module.cpp.o
+[631/967] Linking CXX static library server/alarm/libpowercommscada_alarm.a
+[632/967] Building CXX object server/screens/CMakeFiles/powercommscada_screens.dir/src/CollectorScene.cpp.o
+[633/967] Linking CXX static library server/screens/libpowercommscada_screens.a
+[634/967] Automatic MOC for target powercommforwarder_xlsxpointtable_tests
+[635/967] Building CXX object server/rules/CMakeFiles/powercommscada_rules.dir/src/Calculation.cpp.o
+[636/967] Building CXX object tests/forward/CMakeFiles/powercommforwarder_xlsxpointtable_tests.dir/powercommforwarder_xlsxpointtable_tests_autogen/mocs_compilation.cpp.o
+[637/967] Linking CXX static library server/rules/libpowercommscada_rules.a
+[638/967] Automatic MOC for target powercommscada_project
+[639/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/powercommscada_project_autogen/mocs_compilation.cpp.o
+[640/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/Module.cpp.o
+[641/967] Building CXX object server/diagnostics/CMakeFiles/powercommscada_diagnostics.dir/src/PointDiagnostics.cpp.o
+[642/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardBackupInventory.cpp.o
+[643/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationCapture.cpp.o
+[644/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationZip.cpp.o
+[645/967] Building CXX object tests/forward/CMakeFiles/powercommforwarder_xlsxpointtable_tests.dir/xlsxpointtable_tests.cpp.o
+[646/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationImport.cpp.o
+[647/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/HistorySelection.cpp.o
+[648/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/RecoveryEpochFence.cpp.o
+[649/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/PointNameRecognition.cpp.o
+[650/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringGenerationOperation.cpp.o
+[651/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringGenerationRecoveryProof.cpp.o
+[652/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringSetup.cpp.o
+[653/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringSourceOrder.cpp.o
+[654/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringGenerated.cpp.o
+[655/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringStructureDigest.cpp.o
+[656/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPointBaseline.cpp.o
+[657/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringStaging.cpp.o
+[658/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPlanner.cpp.o
+[659/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPreparation.cpp.o
+[660/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringReview.cpp.o
+[661/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringVerification.cpp.o
+[662/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringAutomaticPointTable.cpp.o
+[663/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringInspection.cpp.o
+[664/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPointFields.cpp.o
+[665/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringInspectionSemantics.cpp.o
+[666/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryTargetSnapshot.cpp.o
+[667/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EngineeringSetupPackageCodec.cpp.o
+[668/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EngineeringGenerationArchive.cpp.o
+[669/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryCatalog.cpp.o
+[670/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryPlanningService.cpp.o
+[671/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryPlan.cpp.o
+[672/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageJob.cpp.o
+[673/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageJobPackageCodec.cpp.o
+[674/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageOperationAuthorization.cpp.o
+[675/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProductionPackagePayloadValidator.cpp.o
+[676/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageImportStaging.cpp.o
+[677/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageImportPreparationService.cpp.o
+[678/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EventInputStreamPackageCodec.cpp.o
+[679/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProductionPackageParticipants.cpp.o
+[680/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EncryptedPackageCapture.cpp.o
+[681/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ControlPackageCodec.cpp.o
+[682/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/ForwardingRanges.cpp.o
+[683/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoverySourceCatalog.cpp.o
+[684/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/ForwardingConfiguration.cpp.o
+[685/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardingConfigurationPackageCodec.cpp.o
+[686/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardingOperationPackageCodec.cpp.o
+[687/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EquipmentOperationPackageCodec.cpp.o
+[688/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EquipmentDirectoryPackageCodec.cpp.o
+[689/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageParticipantRegistry.cpp.o
+[690/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/AuthorizationPackageCodec.cpp.o
+[691/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/IdentityPackageCodec.cpp.o
+[692/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageImportWorkflow.cpp.o
+[693/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/IdentityAdministrationPackageCodec.cpp.o
+[694/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/Project.cpp.o
+[695/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/ProjectRevision.cpp.o
+[696/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/publication/ForwardPublicationWorkflow.cpp.o
+[697/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PackageManifest.cpp.o
+[698/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/NodeRuntimeArtifact.cpp.o
+[699/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/DraftRuntimeModelService.cpp.o
+[700/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/NodeRuntimeArtifactPackageCodec.cpp.o
+[701/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/publication/PublicationTask.cpp.o
+[702/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/DraftArtifactWorker.cpp.o
+[703/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/publication/PublicationPreparationGate.cpp.o
+[704/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PublicationTaskPackageCodec.cpp.o
+[705/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/publication/PublicationPreparationWorker.cpp.o
+[706/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PointCheckpointPackageCodec.cpp.o
+[707/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/HistorySamplePackageCodec.cpp.o
+[708/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EventInputPackageCodec.cpp.o
+[709/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EventHistorySamplePackageCodec.cpp.o
+[710/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EventConsumerCheckpointPackageCodec.cpp.o
+[711/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/Channel.cpp.o
+[712/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/LogicalPoint.cpp.o
+[713/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ChannelPackageCodec.cpp.o
+[714/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ScreenScenePackageCodec.cpp.o
+[715/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/AlarmRulePackageCodec.cpp.o
+[716/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/AlarmRuntimePackageCodec.cpp.o
+[717/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/AlarmRecoveryPackageCodec.cpp.o
+[718/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/AlarmRecoveryAnchorPackageCodec.cpp.o
+[719/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/AlarmRecoveryCheckpointPackageCodec.cpp.o
+[720/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProjectRevisionPackageCodec.cpp.o
+[721/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/LogicalPointPackageCodec.cpp.o
+[722/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProjectPackageCodec.cpp.o
+[723/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/ReferenceRewriteMap.cpp.o
+[724/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/CalculationConfiguration.cpp.o
+[725/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/PublicationBatchPackageCodec.cpp.o
+[726/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/publication/PublicationBatch.cpp.o
+[727/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/RetentionTaskPackageCodec.cpp.o
+[728/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/CalculationConfigurationPackageCodec.cpp.o
+[729/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/CalculationOperationPackageCodec.cpp.o
+[730/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/RetentionCatalogProof.cpp.o
+[731/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/HistoryRetentionPackageCodec.cpp.o
+[732/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ObservationMonoPackageCodec.cpp.o
+[733/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/RecoveryObservationPackageCodec.cpp.o
+[734/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryIsolation.cpp.o
+[735/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryIsolationReceipt.cpp.o
+[736/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryIsolationService.cpp.o
+[737/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EquipmentScopePackageCodec.cpp.o
+[738/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/RuntimeBundlePackageCodec.cpp.o
+[739/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/catalog/RcdInspection.cpp.o
+[740/967] Linking CXX static library server/diagnostics/libpowercommscada_diagnostics.a
+[741/967] Linking CXX executable tests/forward/powercommforwarder_xlsxpointtable_tests
+[742/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ReportPackageCodec.cpp.o
+[743/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryStoredSourceService.cpp.o
+[744/967] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardNodePackageCodec.cpp.o
+[745/967] Linking CXX static library server/project/libpowercommscada_project.a
+[746/967] Automatic MOC for target powercommscada_forward_local_model
+[747/967] Automatic MOC for target powercommscada_persistence_mysql
+[748/967] Automatic MOC for target powercommscada_auxiliary_engineering
+[749/967] Running rcc for resource powercommscada_forwarding_migrations
+[750/967] Running rcc for resource powercommscada_mysql_migrations
+[751/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/powercommscada_forward_local_model_autogen/mocs_compilation.cpp.o
+[752/967] Running rcc for resource powercommscada_event_migrations
+[753/967] Running rcc for resource powercommscada_event_consumer_migrations
+[754/967] Running rcc for resource powercommscada_screen_migrations
+[755/967] Running rcc for resource powercommscada_equipment_migrations
+[756/967] Running rcc for resource powercommscada_alarm_migrations
+[757/967] Running rcc for resource powercommscada_identity_administration_migrations
+[758/967] Running rcc for resource powercommscada_control_migrations
+[759/967] Running rcc for resource powercommscada_identity_audit_hardening_migrations
+[760/967] Running rcc for resource powercommscada_package_job_migrations
+[761/967] Running rcc for resource powercommscada_engineering_migrations
+[762/967] Running rcc for resource powercommscada_recovery_isolation_migrations
+[763/967] Running rcc for resource powercommscada_equipment_scope_migrations
+[764/967] Running rcc for resource powercommscada_auxiliary_increment_migrations
+[765/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/powercommscada_persistence_mysql_autogen/mocs_compilation.cpp.o
+[766/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardCoordinator.cpp.o
+[767/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalRuntimeClient.cpp.o
+[768/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardRuntimeModel.cpp.o
+[769/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryTransaction.cpp.o
+[770/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryAuthorization.cpp.o
+[771/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryMaintenance.cpp.o
+[772/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryLockedSource.cpp.o
+[773/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryProjectInstallation.cpp.o
+[774/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryAlarmInstallation.cpp.o
+[775/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryConfigurationInstallation.cpp.o
+[776/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlInstallation.cpp.o
+[777/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/EngineeringGenerationLedger.cpp.o
+[778/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlHistoryInstallation.cpp.o
+[779/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageRecoveryIsolationRepository.cpp.o
+[780/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotIsolation.cpp.o
+[781/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageRecoveryTargetRepository.cpp.o
+[782/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageJobRepository.cpp.o
+[783/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotJobs.cpp.o
+[784/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEngineeringSetupRepository.cpp.o
+[785/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageSnapshotRepository.cpp.o
+[786/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotIdentity.cpp.o
+[787/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotEngineering.cpp.o
+[788/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotData.cpp.o
+[789/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlConnectionProbe.cpp.o
+[790/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDriverRegistration.cpp.o
+[791/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRuntime.cpp.o
+[792/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotValidation.cpp.o
+[793/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDefaultAdministratorBootstrap.cpp.o
+[794/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDialect.cpp.o
+[795/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlIdentityMaintenance.cpp.o
+[796/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlMigrationRunner.cpp.o
+[797/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlIdentityRepository.cpp.o
+[798/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlMigrations.cpp.o
+[799/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlAuditAppend.cpp.o
+[800/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAuthorizationRepository.cpp.o
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::stableId(QStringView)’:
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp:70:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   70 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:13,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonobject.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonObject:1,
+                 from /tmp/point-check-submit-source/server/equipment/include/powercommscada/equipment/EquipmentDirectory.h:7,
+                 from /tmp/point-check-submit-source/server/equipment/include/powercommscada/equipment/EquipmentScope.h:2,
+                 from /tmp/point-check-submit-source/server/equipment/include/powercommscada/equipment/IEquipmentScopeRepository.h:2,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h:2,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/../infrastructure/MySqlScopeBindingValidation.h:2,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp:2:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[801/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlProjectRepository.cpp.o
+[802/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAuditRepository.cpp.o
+[803/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlIdentityAdministrationRepository.cpp.o
+[804/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlNodeRuntimeArtifactRepository.cpp.o
+[805/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlProjectRevisionRepository.cpp.o
+[806/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPublicationTaskRepository.cpp.o
+[807/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlLogicalPointRepository.cpp.o
+[808/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRuntimeCatalogRepository.cpp.o
+[809/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlChannelRepository.cpp.o
+[810/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlScreenSceneRepository.cpp.o
+[811/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlForwardingRepository.cpp.o
+[812/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRuleRepository.cpp.o
+[813/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEquipmentRepository.cpp.o
+[814/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlSessionRepository.cpp.o
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::stableId(QStringView)’:
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:61:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   61 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:6:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::validReason(QStringView)’:
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:68:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   68 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[815/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRuntimeRepository.cpp.o
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp: In member function ‘powercommscada::persistence::DbResult<void> powercommscada::persistence::mysql::MySqlAlarmRuntimeRepository::writeState(const powercommscada::alarm::AlarmRuntimeRecord&, quint64, const std::optional<powercommscada::alarm::AlarmTransition>&, const std::function<bool()>&, bool*)’:
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:743:55: warning: ‘static QDateTime QDateTime::fromSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  743 |             {"validFrom",QDateTime::fromSecsSinceEpoch(operation.time.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+      |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:11,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonobject.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonObject:1,
+                 from /tmp/point-check-submit-source/server/alarm/include/powercommscada/alarm/AlarmConnectionEvidence.h:4,
+                 from /tmp/point-check-submit-source/server/alarm/include/powercommscada/alarm/AlarmStateMachine.h:5,
+                 from /tmp/point-check-submit-source/server/alarm/include/powercommscada/alarm/AlarmRuntimeRecord.h:3,
+                 from /tmp/point-check-submit-source/server/alarm/include/powercommscada/alarm/AlarmTransitionQuery.h:3,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/../infrastructure/AlarmHistoryPrivate.h:2,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:491:22: note: declared here
+  491 |     static QDateTime fromSecsSinceEpoch(qint64 secs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:744:56: warning: ‘static QDateTime QDateTime::fromSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  744 |             {"validUntil",QDateTime::fromSecsSinceEpoch(operation.until.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+      |                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:491:22: note: declared here
+  491 |     static QDateTime fromSecsSinceEpoch(qint64 secs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~
+[816/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRecoveryRepository.cpp.o
+[817/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPointCheckpointRepository.cpp.o
+[818/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRecoveryAnchorRepository.cpp.o
+[819/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventInboxRepository.cpp.o
+[820/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventConsumerRepository.cpp.o
+[821/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_forwarding_migrations.cpp.o
+[822/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_mysql_migrations.cpp.o
+[823/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_event_migrations.cpp.o
+[824/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_event_consumer_migrations.cpp.o
+[825/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_screen_migrations.cpp.o
+[826/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_alarm_migrations.cpp.o
+[827/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_equipment_migrations.cpp.o
+[828/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_identity_administration_migrations.cpp.o
+[829/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_identity_audit_hardening_migrations.cpp.o
+[830/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_control_migrations.cpp.o
+[831/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_package_job_migrations.cpp.o
+[832/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_recovery_isolation_migrations.cpp.o
+[833/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_engineering_migrations.cpp.o
+[834/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventHistorySampleRepository.cpp.o
+[835/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlHistorySampleRepository.cpp.o
+[836/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotPublicationBatches.cpp.o
+[837/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlControlRepository.cpp.o
+[838/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRetentionTasks.cpp.o
+[839/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_equipment_scope_migrations.cpp.o
+[840/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPublicationBatchRepository.cpp.o
+[841/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotEquipmentScope.cpp.o
+[842/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRetentionTaskRepository.cpp.o
+[843/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEquipmentScopeRepository.cpp.o
+[844/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotCalculations.cpp.o
+[845/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlCalculationRepository.cpp.o
+[846/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRecoveryObservations.cpp.o
+[847/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRecoveryObservationRepository.cpp.o
+[848/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlObservationMonoRepository.cpp.o
+[849/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_auxiliary_increment_migrations.cpp.o
+[850/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotObservationMono.cpp.o
+[851/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotHistoryRetention.cpp.o
+[852/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlHistoryRetentionRepository.cpp.o
+[853/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRuntimeBundles.cpp.o
+[854/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotReports.cpp.o
+[855/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotForwardNodes.cpp.o
+[856/967] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/powercommscada_auxiliary_engineering_autogen/mocs_compilation.cpp.o
+[857/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlForwardNodeTrustRepository.cpp.o
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp: In member function ‘virtual powercommscada::persistence::DbResult<std::optional<powercommscada::identity::ForwardNodeCredential> > powercommscada::persistence::mysql::MySqlForwardNodeTrustRepository::find(QStringView)’:
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:72:73: warning: ‘void QDateTime::setTimeSpec(Qt::TimeSpec)’ is deprecated: Use setTimeZone() instead [-Wdeprecated-declarations]
+   72 |     v.createdAtUtc = q.value(6).toDateTime(); v.createdAtUtc.setTimeSpec(Qt::UTC);
+      |                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/ForwardNodeTrust.h:6,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h:2,
+                 from /tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:407:10: note: declared here
+  407 |     void setTimeSpec(Qt::TimeSpec spec);
+      |          ^~~~~~~~~~~
+/tmp/point-check-submit-source/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:73:73: warning: ‘void QDateTime::setTimeSpec(Qt::TimeSpec)’ is deprecated: Use setTimeZone() instead [-Wdeprecated-declarations]
+   73 |     v.updatedAtUtc = q.value(7).toDateTime(); v.updatedAtUtc.setTimeSpec(Qt::UTC);
+      |                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:407:10: note: declared here
+  407 |     void setTimeSpec(Qt::TimeSpec spec);
+      |          ^~~~~~~~~~~
+[858/967] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlReportRepository.cpp.o
+[859/967] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardPointImport.cpp.o
+[860/967] Linking CXX static library server/integration/forward/libpowercommscada_forward_local_model.a
+[861/967] Linking CXX static library server/persistence/adapters/mysql/libpowercommscada_persistence_mysql.a
+[862/967] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryRuntimePlanner.cpp.o
+[863/967] Automatic MOC for target powercommscada_local_forward_worker
+[864/967] Building CXX object server/app/CMakeFiles/powercommscada_local_forward_worker.dir/powercommscada_local_forward_worker_autogen/mocs_compilation.cpp.o
+[865/967] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryStructurePlanner.cpp.o
+[866/967] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryLayoutPlanner.cpp.o
+[867/967] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliarySchematicPlanner.cpp.o
+[868/967] Linking CXX static library server/business/auxiliary/libpowercommscada_auxiliary_engineering.a
+[869/967] Automatic MOC for target powercommscada_unit_engineering_setup
+[870/967] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_setup.dir/powercommscada_unit_engineering_setup_autogen/mocs_compilation.cpp.o
+[871/967] Building CXX object server/app/CMakeFiles/powercommscada_local_forward_worker.dir/src/composition/LocalForwardWorker.cpp.o
+[872/967] Linking CXX static library server/app/libpowercommscada_local_forward_worker.a
+[873/967] Automatic MOC for target powercommforwarder_local_model_tests
+[874/967] Building CXX object tests/forward/CMakeFiles/powercommforwarder_local_model_tests.dir/powercommforwarder_local_model_tests_autogen/mocs_compilation.cpp.o
+[875/967] Automatic MOC for target powercommscada_app
+[876/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/BusinessRuntimeProfile.cpp.o
+[877/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/SystemInfoService.cpp.o
+[878/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/powercommscada_app_autogen/mocs_compilation.cpp.o
+[879/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/SystemInfoProbe.cpp.o
+[880/967] Building CXX object tests/forward/CMakeFiles/powercommforwarder_local_model_tests.dir/local_forward_model_tests.cpp.o
+[881/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/SystemInfoHttpApi.cpp.o
+[882/967] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_setup.dir/test_engineering_setup.cpp.o
+[883/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuditArchiveHttpApi.cpp.o
+[884/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/PublicationBatchHttpApi.cpp.o
+[885/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DeploymentBusinessGrant.cpp.o
+[886/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AppConfig.cpp.o
+[887/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationBatchService.cpp.o
+[888/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/EventHistoryConsumer.cpp.o
+[889/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AuthenticationComposition.cpp.o
+[890/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/HistoryEventComposition.cpp.o
+[891/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/EventInputComposition.cpp.o
+[892/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardEventInputService.cpp.o
+[893/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/PartitionHistoryComposition.cpp.o
+[894/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/DraftArtifactComposition.cpp.o
+[895/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenWebSocketApi.cpp.o
+[896/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenHttpApi.cpp.o
+[897/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ControlFeedbackPipeline.cpp.o
+[898/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AutomaticScenePipeline.cpp.o
+[899/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ProjectHttpApi.cpp.o
+[900/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ControlForwardBridge.cpp.o
+[901/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ProtocolControlDispatch.cpp.o
+[902/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ControlHttpApi.cpp.o
+[903/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentHttpApi.cpp.o
+[904/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ForwardingHttpApi.cpp.o
+[905/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/CalculationHttpApi.cpp.o
+[906/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EngineeringHttpApi.cpp.o
+[907/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculationRuntime.cpp.o
+[908/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardConnectionJournal.cpp.o
+[909/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ProtocolEventAudit.cpp.o
+/tmp/point-check-submit-source/server/app/src/runtime/ProtocolEventAudit.cpp: In function ‘bool powercommscada::app::prepareProtocolEventAudit(const QJsonObject&, powercommscada::identity::audit::PreparedAuditEvent*, QString*)’:
+/tmp/point-check-submit-source/server/app/src/runtime/ProtocolEventAudit.cpp:18:51: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+   18 |     e.occurredAtUtc=QDateTime::fromMSecsSinceEpoch(seconds*1000+time["nanos"].toInt()/1000000,Qt::UTC);
+      |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /tmp/point-check-submit-source/server/identity/include/powercommscada/identity/audit/AuditEvent.h:4,
+                 from /tmp/point-check-submit-source/server/app/include/powercommscada/app/AuditSpool.h:2,
+                 from /tmp/point-check-submit-source/server/app/include/powercommscada/app/AuditJournal.h:4,
+                 from /tmp/point-check-submit-source/server/app/include/powercommscada/app/ProtocolEventAudit.h:2,
+                 from /tmp/point-check-submit-source/server/app/src/runtime/ProtocolEventAudit.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+[910/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AuditJournal.cpp.o
+[911/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardNetworkJournal.cpp.o
+[912/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AuditSpool.cpp.o
+[913/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/HttpPerformanceMonitor.cpp.o
+[914/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AlarmHttpApi.cpp.o
+[915/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/SessionHttpSecurity.cpp.o
+[916/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/IdentityAdministrationHttpApi.cpp.o
+[917/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AlarmEventComposition.cpp.o
+[918/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuthenticationHttpMapping.cpp.o
+[919/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AlarmPipeline.cpp.o
+[920/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuthenticationHttpApi.cpp.o
+[921/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationDispatch.cpp.o
+[922/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationResultRecorder.cpp.o
+[923/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationCoordinator.cpp.o
+[924/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/PublicationComposition.cpp.o
+[925/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationDispatchService.cpp.o
+[926/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardIngress.cpp.o
+[927/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationReconciliation.cpp.o
+[928/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointHttpApi.cpp.o
+[929/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointSetWebSocketApi.cpp.o
+[930/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointSetHttpApi.cpp.o
+[931/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RuntimeCatalogHttpApi.cpp.o
+[932/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/PointDiagnosticsHttpApi.cpp.o
+[933/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/HistoryReadComposition.cpp.o
+[934/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/RecoveryObservationComposition.cpp.o
+[935/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PointCheckpointService.cpp.o
+[936/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointWebSocketApi.cpp.o
+[937/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/HistoryQueryHttpApi.cpp.o
+[938/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardNodeTrustRuntime.cpp.o
+[939/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ScopeRuntime.cpp.o
+[940/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/HealthService.cpp.o
+[941/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/ModuleRegistry.cpp.o
+[942/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/SecretProvider.cpp.o
+/tmp/point-check-submit-source/server/app/src/composition/SecretProvider.cpp: In static member function ‘static bool powercommscada::app::EnvironmentSecretProvider::isValidReference(QStringView)’:
+/tmp/point-check-submit-source/server/app/src/composition/SecretProvider.cpp:74:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   74 |     return pattern.match(secretRef).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /tmp/point-check-submit-source/server/app/src/composition/SecretProvider.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[943/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentScopeHttpApi.cpp.o
+[944/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/TrustedRequestSource.cpp.o
+[945/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/WebShellHttpApi.cpp.o
+[946/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/LocalForwardRealtimeApi.cpp.o
+[947/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/LocalForwardHttpApi.cpp.o
+[948/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/LocalForwardMain.cpp.o
+[949/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/CalculatedPointWebSocketApi.cpp.o
+[950/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculationHistoryWriter.cpp.o
+[951/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/__/__/web/qrc_powercomm_web.cpp.o
+[952/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/Application.cpp.o
+[953/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DerivedOutputCoordinator.cpp.o
+[954/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DeploymentBusinessStore.cpp.o
+[955/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/RcdInspectionWorker.cpp.o
+[956/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ObservationRecoveryHttpApi.cpp.o
+[957/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculatedAlarmPipeline.cpp.o
+[958/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/CalculationComposition.cpp.o
+[959/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/BusinessSelectionHttpApi.cpp.o
+[960/967] Linking CXX executable tests/unit/powercommscada_unit_engineering_setup
+[961/967] Linking CXX executable tests/forward/powercommforwarder_local_model_tests
+[962/967] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ReportHttpApi.cpp.o
+[963/967] Linking CXX static library server/app/libpowercommscada_app.a
+[964/967] Automatic MOC for target powercommscada_unit_engineering_http_api
+[965/967] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_http_api.dir/powercommscada_unit_engineering_http_api_autogen/mocs_compilation.cpp.o
+[966/967] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_http_api.dir/test_engineering_http_api.cpp.o
+[967/967] Linking CXX executable tests/unit/powercommscada_unit_engineering_http_api

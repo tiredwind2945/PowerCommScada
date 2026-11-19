@@ -1,0 +1,49 @@
+********* Start testing of LocalForwardModelTests *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : LocalForwardModelTests::initTestCase()
+FAIL!  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() 'probe.listen(QHostAddress::LocalHost,0)' returned FALSE. ()
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(62)]
+PASS   : LocalForwardModelTests::allowedClientsPersistAndReachRuntimeModel()
+SKIP   : LocalForwardModelTests::activationAcceptsResponseAfterNormalStatusTimeout() local socket unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(109)]
+PASS   : LocalForwardModelTests::boundedPointJournalReportsOverflowAndEpochReset()
+PASS   : LocalForwardModelTests::parsesPointTablesWithoutPersistingOrSilentlyAcceptingInvalidRows()
+PASS   : LocalForwardModelTests::automaticallyParsesOriginalPointTableWithoutPersistingFiles()
+PASS   : LocalForwardModelTests::sourceOrderIsPreservedAndValidated()
+PASS   : LocalForwardModelTests::buildsModelAcceptedByRuntime()
+PASS   : LocalForwardModelTests::reconnectIntervalDefaultsToTwentySecondsAndHonorsExplicitValue()
+PASS   : LocalForwardModelTests::rejectsUnsupportedAndMismatchedTypes()
+PASS   : LocalForwardModelTests::supportsModbusAndUdpTargetsWithoutDiscardingFields()
+QINFO  : LocalForwardModelTests::buildsFiftyThousandPointModel() 50000-point runtime model: bytes=12828418 build=3619ms
+PASS   : LocalForwardModelTests::buildsFiftyThousandPointModel()
+QINFO  : LocalForwardModelTests::buildsFiftyThousandMappedPoints() 50000 points and mappings: bytes=48629423 build=10844ms
+PASS   : LocalForwardModelTests::buildsFiftyThousandMappedPoints()
+SKIP   : LocalForwardModelTests::localRuntimeAcceptsOnlyValidatedPreparedModel() local socket unavailable: cannot listen on local runtime endpoint
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(289)]
+SKIP   : LocalForwardModelTests::forwardProcessRestartsWithNoPersistedRuntimeState() local process socket unavailable:
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(341)]
+SKIP   : LocalForwardModelTests::platformClientCommunicatesWithSeparateRuntimeProcess() local process socket unavailable:
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(377)]
+PASS   : LocalForwardModelTests::interruptedDraftNeverRedispatches()
+SKIP   : LocalForwardModelTests::coordinatorCommitsAndReconcilesSeparateRuntime() loopback unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(411)]
+SKIP   : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() loopback unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(456)]
+SKIP   : LocalForwardModelTests::occupiedPortReportsSavedButNotRunning() loopback unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(516)]
+SKIP   : LocalForwardModelTests::workerOwnsSqliteAndRestoresBackup()
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(543)]
+PASS   : LocalForwardModelTests::workerCatalogPagesUsePinnedConfiguration()
+PASS   : LocalForwardModelTests::numberedChannelCatalogPreservesSheetOrderAndCursorStillUsesIds()
+QINFO  : LocalForwardModelTests::largeCatalogDoesNotReadFullConfiguration() 168744 points: directory=77 ms, 2-mapping selection=62 ms, catalog=93 ms, maintenance=187 ms, full read=3028 ms
+PASS   : LocalForwardModelTests::largeCatalogDoesNotReadFullConfiguration()
+PASS   : LocalForwardModelTests::workerRejectsSharedDirectoryWithoutChangingItsPermissions()
+SKIP   : LocalForwardModelTests::platformRestartKeepsMatchingForwardRuntime() loopback unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(677)]
+SKIP   : LocalForwardModelTests::localSoeBufferCapturesProtocolEventAndIsVolatile() loopback unavailable
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(699)]
+SKIP   : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() loopback listener unavailable in this environment
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(731)]
+PASS   : LocalForwardModelTests::cleanupTestCase()
+Totals: 18 passed, 1 failed, 11 skipped, 0 blacklisted, 31886ms
+********* Finished testing of LocalForwardModelTests *********

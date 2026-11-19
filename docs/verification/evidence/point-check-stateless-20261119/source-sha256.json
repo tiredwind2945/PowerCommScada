@@ -1,0 +1,6 @@
+{
+  "server/project/include/powercommscada/project/EngineeringSetup.h": "a53851c86b0b8803326a6fe5ac390da9ca2a5f1734549a07505b8d49255bbc08",
+  "server/project/src/engineering/EngineeringPlanner.cpp": "62873d778a08e99a6f8761778984c7aa0265c06ee1e3a6a06dacc0e90d44db90",
+  "server/app/src/http/EngineeringHttpApi.cpp": "707f810479e3a4b8de714a8e848ee5141267f422d50bf2896e35815b73cfc933",
+  "tests/unit/test_engineering_setup.cpp": "6273e7b8ee46ccbbdaceaa27d5a442ddfc6a00300eb610c5f00aa8404e57d5fb"
+}

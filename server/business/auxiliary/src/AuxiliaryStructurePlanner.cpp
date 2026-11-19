@@ -51,8 +51,9 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
   pending("BINDINGS_REQUIRED",source.value("name").toString()+QStringLiteral("：协议地址、源类型、单位/缩放及实际点绑定待核对；RTU序号未用作IOA"));
   for(const auto &fileValue:source.value("files").toArray()){
    const auto file=fileValue.toObject();const auto fileId=file.value("fileId").toString();const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());QStringList sheets{file.value("sheetName").toString()};QJsonArray sheetNames;
+   powercomm::pointtable::XlsxPointTable::Session xlsx(raw);
    if(file.value("format")=="xlsx"||file.value("format")=="xls"){
-    const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);if(!inspected.valid){issue(inspected.code,inspected.message,fileId);continue;}sheetNames=inspected.sheets;if(sheets.first().isEmpty()){
+    const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):xlsx.inspect();if(!inspected.valid){issue(inspected.code,inspected.message,fileId);continue;}sheetNames=inspected.sheets;if(sheets.first().isEmpty()){
      if(file.value("autoRecognize").toBool()){sheets=engineeringAutomaticSheets(sheetNames,{});}
      if(sheets.isEmpty()&&sheetNames.size()==1)sheets.append(sheetNames.first().toObject().value("name").toString());
      else if(sheets.size()==1&&sheets.first().isEmpty()&&sheetNames.size()==1)sheets[0]=sheetNames.first().toObject().value("name").toString();
@@ -63,7 +64,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
    for(const auto &sheet:sheets){
     int headerRow=file.value("headerRow").toInt();const bool automatic=file.value("autoRecognize").toBool();
     if(automatic&&file.value("sheetName").toString().isEmpty()&&(file.value("format")=="xlsx"||file.value("format")=="xls")&&engineeringAutomaticSheetType(sheet)){
-     headerRow=engineeringAutomaticHeaderRow(raw,file.value("format").toString(),sheet);
+     headerRow=engineeringAutomaticHeaderRow(raw,file.value("format").toString(),sheet,&xlsx);
      if(!headerRow){issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),fileId);continue;}
     }
     QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1,ordinalColumn=-1;bool seenHeader=false;int count=0;
@@ -113,7 +114,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
      pointSlots.append(QJsonObject{{"slotId",slotId},{"name",name.left(128)},{"allowedPointTypes",semantics(sheet,recognition)},{"unit",unit},{"required",true}});device["slots"]=pointSlots;groups[equipmentId]=device;modules.insert(module);++inputSlotCount;
      row["equipmentId"]=equipmentId;row["slotId"]=slotId;row["module"]=module;row["groupingRule"]=structure["ruleId"];records.append(row);return true;
     };
-    const auto error=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,headerRow,consume):file.value("format")=="xlsx"?powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume):file.value("format")=="txt"?Import::readTextRecords(raw,headerRow,consume):Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume);
+    const auto error=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,headerRow,consume):file.value("format")=="xlsx"?xlsx.readRecords(sheet,headerRow,consume):file.value("format")=="txt"?Import::readTextRecords(raw,headerRow,consume):Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume);
     if(!error.code.isEmpty())issue(error.code,error.message,fileId,error.row);
     if(!seenHeader&&error.code.isEmpty())issue("HEADER_MISSING",QStringLiteral("未找到指定表头行"),fileId);
     QJsonArray headerEvidence;for(int i=0;i<headers.size();++i)headerEvidence.append(QJsonObject{{"index",i},{"name",headers[i]}});

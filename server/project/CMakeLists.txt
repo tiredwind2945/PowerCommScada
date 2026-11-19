@@ -46,7 +46,7 @@ target_sources(powercommscada_project PRIVATE
     src/engineering/EngineeringInspectionSemantics.cpp
     src/package/EngineeringSetupPackageCodec.cpp
     src/package/EngineeringGenerationArchive.cpp)
-target_link_libraries(powercommscada_project PRIVATE powercomm_pointtable Qt6::Network PowerComm::AppModel)
+target_link_libraries(powercommscada_project PUBLIC powercomm_pointtable PRIVATE Qt6::Network PowerComm::AppModel)
 
 target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/IPackageRecoveryTargetRepository.h

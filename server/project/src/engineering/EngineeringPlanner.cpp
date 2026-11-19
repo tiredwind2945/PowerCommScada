@@ -143,6 +143,22 @@ QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QSt
         {"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#33465f"},
         {"fill","none"},{"strokeWidth",0},{"text",text}};
 }
+void enrichFileSamples(QJsonArray &files,const QJsonArray &rows,const QMap<QString,LogicalPoint> &existingPoints) {
+    // Each file has only a few preview samples. Index the rows once rather
+    // than rescanning the full 100k-point result for every sample.
+    QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;
+    for(const auto &v:rows){const auto row=v.toObject();rowPoints.insert(qMakePair(qMakePair(row["channelId"].toString(),row["fileId"].toString()),qMakePair(row["sourceSheet"].toString(),row["row"].toInt())),row["pointId"].toString());}
+    for(int fileIndex=0;fileIndex<files.size();++fileIndex) {
+        auto file=files[fileIndex].toObject();auto samples=file.value("sampleRows").toArray();
+        for(int sampleIndex=0;sampleIndex<samples.size();++sampleIndex){auto sample=samples[sampleIndex].toObject();
+            const auto key=qMakePair(qMakePair(file["channelId"].toString(),file["fileId"].toString()),qMakePair(file["sheetName"].toString(),sample["row"].toInt()));
+            const auto pointId=rowPoints.constFind(key);
+            if(pointId!=rowPoints.cend()){const auto point=existingPoints.value(*pointId);for(const auto &binding:point.iec104Inputs)
+                if(binding.enabled&&binding.channelId==file.value("channelId")){sample.insert("resultIoa",int(binding.ioa));break;}}
+            samples[sampleIndex]=sample;}
+        file.insert("sampleRows",samples);files[fileIndex]=file;
+    }
+}
 struct Planner {
     const EngineeringSnapshot &snapshot;
     QStringList nodes;
@@ -172,6 +188,7 @@ struct Planner {
     // so that any mismatch still triggers the same review as the full scan.
     QHash<QString,QPair<QJsonValue,bool>> automaticSourceHashes;
     QSet<quint32> monitorIndexes;
+    QHash<QPair<QString,QString>,int> fileCheckSamples;
     int rowCount=0,issueCount=0,unassignedCount=0;
     bool inputReadIncomplete=false,sourceIdentityIncomplete=false;
 
@@ -261,17 +278,19 @@ struct Planner {
                 issue("AUTO_IDENTITY_SOURCE_CHANGED",QStringLiteral("点表中的点数、顺序、类型或地址有变化，当前无法安全确认原点对应关系；已保留原有配置，请核对点表和现场资料。"),"mapping",it.value().first,fileId);}
         }
     }
-    void readFile(const QJsonObject &source,const QJsonObject &file,QMap<int,quint64> *typedSequences=nullptr,int *sharedFileRows=nullptr,int *sharedScanRows=nullptr,const QJsonArray *knownSheets=nullptr) {
+    void readFile(const QJsonObject &source,const QJsonObject &file,QMap<int,quint64> *typedSequences=nullptr,int *sharedFileRows=nullptr,int *sharedScanRows=nullptr,const QJsonArray *knownSheets=nullptr,powercomm::pointtable::XlsxPointTable::Session *xlsx=nullptr) {
         int localFileRows=0,localScanRows=0;int &fileRows=sharedFileRows?*sharedFileRows:localFileRows;int &scanRows=sharedScanRows?*sharedScanRows:localScanRows;
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
         identitySourceChanged(source,file);
         const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
+        powercomm::pointtable::XlsxPointTable::Session ownedXlsx(raw);
+        if(!xlsx)xlsx=&ownedXlsx;
         QStringList headers;QJsonObject mapping=file.value("mapping").toObject();QJsonArray sheetNames,samples;
         QString sheet=file.value("sheetName").toString();const int headerRow=file.value("headerRow").toInt();
         if(file.value("format")=="xlsx"||file.value("format")=="xls") {
             if(knownSheets)sheetNames=*knownSheets;
             else {
-                const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);
+                const auto inspected=file.value("format")=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):xlsx->inspect();
                 if(!inspected.valid){inputReadIncomplete=true;issue(inspected.code,inspected.message,"mapping",channelId,fileId);return;}
                 sheetNames=inspected.sheets;
             }
@@ -341,7 +360,7 @@ struct Planner {
             return true;
         };
         Import::ReadError error;
-        if(file.value("format")=="xlsx")error=powercomm::pointtable::XlsxPointTable::readRecords(raw,sheet,headerRow,consume,{},file.value("autoRecognize").toBool());
+        if(file.value("format")=="xlsx")error=xlsx->readRecords(sheet,headerRow,consume,file.value("autoRecognize").toBool());
         else if(file.value("format")=="xls")error=powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,headerRow,consume,{},11000);
         else if(file.value("format")=="txt")error=Import::readTextRecords(raw,headerRow,consume,{},11000);
         else error=Import::readRecords(raw,file.value("format")=="tsv"?QChar('\t'):QChar(','),consume,{},11000);
@@ -356,21 +375,22 @@ struct Planner {
         QMap<int,quint64> typedSequences;int fileRows=0,scanRows=0;
         if(format!="xlsx"&&format!="xls"){readFile(source,file,&typedSequences,&fileRows,&scanRows);return;}
         const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
-        const auto inspected=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):powercomm::pointtable::XlsxPointTable::inspect(raw);
+        powercomm::pointtable::XlsxPointTable::Session session(raw);auto *xlsx=&session;
+        const auto inspected=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw):xlsx->inspect();
         if(!inspected.valid){inputReadIncomplete=true;issue(inspected.code,inspected.message,"mapping",source.value("channelId").toString(),file.value("fileId").toString());return;}
         const auto explicitSheet=file.value("sheetName").toString();
         const auto selected=engineeringAutomaticSheets(inspected.sheets,explicitSheet);
-        if(selected.isEmpty()){readFile(source,file,&typedSequences,&fileRows,&scanRows,&inspected.sheets);return;}
+        if(selected.isEmpty()){readFile(source,file,&typedSequences,&fileRows,&scanRows,&inspected.sheets,xlsx);return;}
         for(const auto &sheet:selected){
             auto part=file;part["sheetName"]=sheet;
             if(explicitSheet.isEmpty()){
-                const int header=engineeringAutomaticHeaderRow(raw,format,sheet);
+                const int header=engineeringAutomaticHeaderRow(raw,format,sheet,xlsx);
                 if(!header){inputReadIncomplete=true;issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),"mapping",source.value("channelId").toString(),file.value("fileId").toString());continue;}part["headerRow"]=header;
             }
             if(!part.contains("ioaStart"))part["ioaStart"]=1;
-            // Reuse the validated sheet directory within this file only. The
-            // selected-sheet reader still validates every actual input row.
-            part["autoDefaultTypeId"]=engineeringAutomaticSheetType(sheet);readFile(source,part,&typedSequences,&fileRows,&scanRows,&inspected.sheets);
+            // Reuse the validated archive and sheet directory within this file.
+            // Each selected sheet still validates every actual input row.
+            part["autoDefaultTypeId"]=engineeringAutomaticSheetType(sheet);readFile(source,part,&typedSequences,&fileRows,&scanRows,&inspected.sheets,xlsx);
             if(fileRows>MaximumEngineeringFileRows||scanRows>11000||rowCount>engineeringQuickRowLimit(data["scheme"].toString()))break;
         }
         for(const auto &v:inspected.sheets){const auto originalName=v.toObject().value("name").toString();const auto name=originalName.trimmed();
@@ -570,7 +590,10 @@ struct Planner {
         if(devices.contains(deviceId)&&(devices.value(deviceId).value("name")!=displayName||devices.value(deviceId).value("category")!=categoryId))
             bad("EQUIPMENT_CONFLICT",QStringLiteral("相同设备编码对应不同名称或类别"),"equipmentCode");
         if(!unassigned) {
-        if(!devices.contains(deviceId))devices.insert(deviceId,{{"equipmentId",deviceId},{"stationId",stationId},{"areaId",QString{}},
+        if(detail==EngineeringPlanDetail::PointFileCheck) {
+            // Only these fields participate in the common device-conflict check.
+            if(!devices.contains(deviceId))devices.insert(deviceId,{{"name",displayName},{"category",categoryId}});
+        } else if(!devices.contains(deviceId))devices.insert(deviceId,{{"equipmentId",deviceId},{"stationId",stationId},{"areaId",QString{}},
             {"name",displayName},{"category",categoryId},{"code",channelId+":"+equipmentCode},
             {"description",QStringLiteral("来源：%1；设备编码：%2").arg(source.value("name").toString(),equipmentCode)},{"configurationStatus","ready"},
             {"attributeDefinitions",QJsonArray{}},{"attributeValues",QJsonArray{}},{"slots",QJsonArray{}},{"pointBindings",QJsonArray{}}});
@@ -586,18 +609,29 @@ struct Planner {
         bindings.append(QJsonObject{{"bindingId",equipmentBindingId},{"slotId",slotId},{"pointId",pointId}});
         device.insert("slots",slotValues);device.insert("pointBindings",bindings);devices.insert(deviceId,device);
         }
-        pointCategories.insert(pointId,categoryId);pointEquipment.insert(pointId,displayName);
+        if(detail!=EngineeringPlanDetail::PointFileCheck) {
+            pointCategories.insert(pointId,categoryId);pointEquipment.insert(pointId,displayName);
+        }
         } else ++unassignedCount;
+        if(detail!=EngineeringPlanDetail::PointFileCheck) {
         auto origin=QJsonObject{{"channelId",channelId},{"sourcePointKey",sourceKey},{"fileId",fileId},{"row",row},
             {"equipmentId",deviceId},{"equipmentCode",equipmentCode},{"stationId",stationId},{"stationCode",stationCode},{"ioaSequenceUsed",sequenceGuard}};
         if(automaticIdentity){origin["sourceSheet"]=file.value("sheetName");origin["autoSourceSha256"]=file.value("sha256");}
         if(unassigned){origin["unassigned"]=true;origin["equipmentId"]=QString{};origin["equipmentCode"]=QString{};}
         origins.insert(pointId,origin);
+        }
         // Identity review uses only these two fields for each accepted row.
         // Generation must still collect them for every file, including files
         // encountered before another entry marks the same file ID as changed.
         if(detail==EngineeringPlanDetail::Generation) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId}});
+        } else if(detail==EngineeringPlanDetail::PointFileCheck) {
+            // readFile exposes at most five samples per sheet. Every row still
+            // reached all validation above; only unused preview evidence is cut.
+            auto &count=fileCheckSamples[qMakePair(fileId,file["sheetName"].toString())];
+            if(count<5) {
+                ++count;rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId},{"channelId",channelId},{"sourceSheet",file["sheetName"]},{"row",row}});
+            }
         } else if(detail==EngineeringPlanDetail::Automatic || detail==EngineeringPlanDetail::LocalPointImport) {
             rows.append(QJsonObject{{"pointId",pointId},{"fileId",fileId},{"channelId",channelId},{"sourceSheet",file.value("sheetName")},{"row",row}});
         } else {
@@ -623,6 +657,17 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         ||snapshot.setup.revisionId!=snapshot.revision.revisionId||snapshot.revision.rowVersion==std::numeric_limits<quint64>::max()||snapshot.revision.status!=ProjectRevisionStatus::Draft
         ||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId) {
         p.issue("SETUP_INVALID",validation.isEmpty()?QStringLiteral("输入与当前草稿基线不一致"):validation);return {{ {"ready",false},{"issues",p.issues}}, {}, {}, false};
+    }
+    if(detail==EngineeringPlanDetail::PointFileCheck) {
+        const auto sources=p.data["sources"].toArray();
+        const bool isolated=p.data["scheme"]=="forward" && sources.size()==1
+            && sources.first().toObject()["files"].toArray().size()==1
+            && p.data["generated"].toObject().isEmpty() && p.data["resolutions"].toObject().isEmpty()
+            && p.data["drawings"].toArray().isEmpty() && !p.data.contains("auxiliaryDraft")
+            && snapshot.channels.isEmpty() && snapshot.points.isEmpty() && snapshot.screens.isEmpty()
+            && snapshot.directory.directoryJson.isEmpty();
+        if(!isolated)detail=EngineeringPlanDetail::Automatic;
+        p.detail=detail;
     }
     p.old=p.data.value("generated").toObject();p.resolutions=p.data.value("resolutions").toObject();
     if(p.old.contains("pointStorage")){p.issue("EXTERNAL_BASELINE_REQUIRES_STAGING",QStringLiteral("逐点来源基线须使用候选审阅流程"));return {{{"ready",false},{"issues",p.issues}}, {}, {}, false};}
@@ -665,12 +710,12 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         if(merged.isEmpty()){existingChannels.remove(i.key());continue;}auto c=i.value();c.nodeId=merged.value("nodeId").toString();c.protocolId=merged.value("protocolId").toString();c.enabled=merged.value("enabled").toBool();
         Iec104ClientSettings settings;if(!decodeIec104ClientSettings(QJsonDocument(merged.value("iec104Client").toObject()).toJson(QJsonDocument::Compact),&settings))p.issue("CHANNEL_MERGE_INVALID",QStringLiteral("人工通道参数与来源不兼容"),"conflicts",i.key());
         else c.iec104Client=settings;existingChannels.insert(i.key(),c);}
-    // The local import adapter plans an isolated new source with no previous
+    // Local import and stateless file checks plan isolated sources with no previous
     // points. There are no manual edits or previous baselines to merge in this
     // case, and the adapter consumes only the validated points and source
     // order. Keep the common validation below, but avoid a JSON round trip and
     // a generated baseline that this adapter never uses for every point.
-    const bool standaloneLocalImport=detail==EngineeringPlanDetail::LocalPointImport
+    const bool standaloneLocalImport=(detail==EngineeringPlanDetail::LocalPointImport || detail==EngineeringPlanDetail::PointFileCheck)
         &&existingPoints.isEmpty()&&oldPoints.isEmpty();
     if(standaloneLocalImport)existingPoints=p.points;
     else for(auto i=p.points.begin();i!=p.points.end();++i){const auto proposed=pointJson(i.value());const auto current=existingPoints.contains(i.key())?pointJson(existingPoints.value(i.key())):QJsonObject{};
@@ -765,6 +810,15 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     if(existingChannels.size()>256||scenes.size()>screens::MaximumRevisionScreens)p.issue("MODEL_BUDGET",QStringLiteral("通道或画面数量超出预算"));
     qsizetype sceneBytes=0;for(const auto &s:scenes)sceneBytes+=s.sceneJson.size();
     if(sceneBytes>screens::MaximumScreenListBytes)p.issue("SCREEN_BYTES_BUDGET",QStringLiteral("全部画面内容合计超过 16 MiB，请简化 CAD 图层、裁剪范围或拆分内容"),"screens");
+    if(detail==EngineeringPlanDetail::PointFileCheck) {
+        // Parsing, per-point validation and all cross-point checks above remain
+        // common. A stateless file check has no merge baseline or output model.
+        plan.ready=p.issueCount==0;
+        if(plan.ready)enrichFileSamples(p.files,p.rows,existingPoints);
+        plan.report={{"ready",plan.ready},{"issueCount",p.issueCount},{"issues",p.issues},
+            {"warnings",p.warnings},{"files",p.files},{"generationEligible",false}};
+        return plan;
+    }
     plan.projection.channels=existingChannels.values();plan.projection.points=existingPoints.values();plan.projection.directory=directory;plan.projection.screens=scenes.values();
     plan.projection.generated={{"templateVersion",EngineeringTemplateVersion},{"channels",p.baselineChannels},{"points",p.baselinePoints},
         {"equipment",p.baselineEquipment},{"screens",p.baselineScreens},{"origins",p.origins},{"screenKeys",p.screenKeys},
@@ -792,20 +846,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
             p.rows[rowIndex]=row;}
     }
     if(plan.ready&&detail!=EngineeringPlanDetail::Generation&&detail!=EngineeringPlanDetail::LocalPointImport) {
-        // Each file has only a few preview samples. Index the rows once rather
-        // than rescanning the full 100k-point result for every sample.
-        QHash<QPair<QPair<QString,QString>,QPair<QString,int>>,QString> rowPoints;
-        for(const auto &v:p.rows){const auto row=v.toObject();rowPoints.insert(qMakePair(qMakePair(row["channelId"].toString(),row["fileId"].toString()),qMakePair(row["sourceSheet"].toString(),row["row"].toInt())),row["pointId"].toString());}
-        for(int fileIndex=0;fileIndex<p.files.size();++fileIndex) {
-            auto file=p.files[fileIndex].toObject();auto samples=file.value("sampleRows").toArray();
-            for(int sampleIndex=0;sampleIndex<samples.size();++sampleIndex){auto sample=samples[sampleIndex].toObject();
-                const auto key=qMakePair(qMakePair(file["channelId"].toString(),file["fileId"].toString()),qMakePair(file["sheetName"].toString(),sample["row"].toInt()));
-                const auto pointId=rowPoints.constFind(key);
-                if(pointId!=rowPoints.cend()){const auto point=existingPoints.value(*pointId);for(const auto &binding:point.iec104Inputs)
-                    if(binding.enabled&&binding.channelId==file.value("channelId")){sample.insert("resultIoa",int(binding.ioa));break;}}
-                samples[sampleIndex]=sample;}
-            file.insert("sampleRows",samples);p.files[fileIndex]=file;
-        }
+        enrichFileSamples(p.files,p.rows,existingPoints);
     }
     QJsonArray reviewChannels;for(const auto &c:plan.projection.channels){auto value=channelJson(c);value.insert("channelId",c.channelId);reviewChannels.append(value);}
     plan.report={{"schemaVersion","1"},{"projectId",snapshot.project.projectId},{"revisionId",snapshot.revision.revisionId},

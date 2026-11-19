@@ -1,0 +1,411 @@
+[0/2] Re-checking globbed directories...
+[1/2] Re-running CMake...
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+CMake Warning at /home/epacs/Qt/6.10.0/gcc_64/lib/cmake/Qt6/QtPublicDependencyHelpers.cmake:335 (message):
+  This project is using headers of the GuiPrivate module and will therefore
+  be tied to this specific Qt module build version.  Running this project
+  against other versions of the Qt modules may crash at any arbitrary point.
+  This is not a bug, but a result of using Qt internals.  You have been
+  warned!
+
+  You can disable this warning by setting QT_NO_PRIVATE_MODULE_WARNING to ON.
+Call Stack (most recent call first):
+  /home/epacs/Qt/6.10.0/gcc_64/lib/cmake/Qt6GuiPrivate/Qt6GuiPrivateConfig.cmake:48 (_qt_internal_show_private_module_warning)
+  /home/epacs/Qt/6.10.0/gcc_64/lib/cmake/Qt6/Qt6Config.cmake:233 (find_package)
+  /home/epacs/Code/powercommframework/core/3rdparty/QXlsx/CMakeLists.txt:20 (find_package)
+
+
+-- Building IEC 61850 Server with libiec61850 backend
+-- PowerComm unified product: SCADA Server + Forward (independent install components)
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (0.7s)
+-- Generating done (0.6s)
+-- Build files have been written to: /home/epacs/Code/powercommscada/.build/linux
+[0/2] Re-checking globbed directories...
+[1/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_1.dir/.qt/rcc/qrc_powercommscada_forwarding_migrations_init.cpp.o
+[2/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_2.dir/.qt/rcc/qrc_powercommscada_mysql_migrations_init.cpp.o
+[3/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_3.dir/.qt/rcc/qrc_powercommscada_event_migrations_init.cpp.o
+[4/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_4.dir/.qt/rcc/qrc_powercommscada_event_consumer_migrations_init.cpp.o
+[5/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_6.dir/.qt/rcc/qrc_powercommscada_alarm_migrations_init.cpp.o
+[6/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_5.dir/.qt/rcc/qrc_powercommscada_screen_migrations_init.cpp.o
+[7/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_9.dir/.qt/rcc/qrc_powercommscada_identity_audit_hardening_migrations_init.cpp.o
+[8/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_7.dir/.qt/rcc/qrc_powercommscada_equipment_migrations_init.cpp.o
+[9/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_8.dir/.qt/rcc/qrc_powercommscada_identity_administration_migrations_init.cpp.o
+[10/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_10.dir/.qt/rcc/qrc_powercommscada_control_migrations_init.cpp.o
+[11/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_11.dir/.qt/rcc/qrc_powercommscada_package_job_migrations_init.cpp.o
+[12/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_12.dir/.qt/rcc/qrc_powercommscada_recovery_isolation_migrations_init.cpp.o
+[13/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_13.dir/.qt/rcc/qrc_powercommscada_engineering_migrations_init.cpp.o
+[14/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_14.dir/.qt/rcc/qrc_powercommscada_equipment_scope_migrations_init.cpp.o
+[15/221] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql_resources_15.dir/.qt/rcc/qrc_powercommscada_auxiliary_increment_migrations_init.cpp.o
+[16/221] Automatic MOC for target powercommscada_project
+[17/220] Generating web/build.stamp, web/scada/index.html, web/scada/web-build.json, web/powercomm_web.qrc
+
+> powercomm-web@0.1.0 build
+> node scripts/build-hosts.mjs --outDir /home/epacs/Code/powercommscada/.build/linux/web
+
+vite v6.4.2 building for production...
+transforming...
+
+/assets/home/gear.svg referenced in /assets/home/gear.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-regular.svg referenced in /assets/home/central-nav-clipboard-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-duotone.svg referenced in /assets/home/central-nav-clipboard-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-regular.svg referenced in /assets/home/central-nav-squares-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-duotone.svg referenced in /assets/home/central-nav-squares-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-regular.svg referenced in /assets/home/central-nav-database-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-duotone.svg referenced in /assets/home/central-nav-database-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-regular.svg referenced in /assets/home/central-nav-file-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-duotone.svg referenced in /assets/home/central-nav-file-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-regular.svg referenced in /assets/home/central-nav-bell-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-duotone.svg referenced in /assets/home/central-nav-bell-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-regular.svg referenced in /assets/home/central-nav-stack-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-duotone.svg referenced in /assets/home/central-nav-stack-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-regular.svg referenced in /assets/home/central-nav-arrows-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-duotone.svg referenced in /assets/home/central-nav-arrows-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-regular.svg referenced in /assets/home/central-nav-drives-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-duotone.svg referenced in /assets/home/central-nav-drives-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-regular.svg referenced in /assets/home/central-nav-sliders-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-duotone.svg referenced in /assets/home/central-nav-sliders-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-regular.svg referenced in /assets/home/central-nav-shield-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-duotone.svg referenced in /assets/home/central-nav-shield-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-regular.svg referenced in /assets/home/central-nav-users-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-duotone.svg referenced in /assets/home/central-nav-users-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+✓ 5090 modules transformed.
+rendering chunks...
+computing gzip size...
+../.build/linux/web/scada/index.html                                   0.40 kB │ gzip:   0.27 kB
+../.build/linux/web/scada/.vite/manifest.json                          0.88 kB │ gzip:   0.30 kB
+../.build/linux/web/scada/assets/cad-layout-worker.js                 19.89 kB
+../.build/linux/web/scada/module-graph.json                           31.90 kB │ gzip:   4.85 kB
+../.build/linux/web/scada/assets/brand-BVyVvIiY.png                  463.39 kB
+../.build/linux/web/scada/assets/station-overview-v2-BtPk8m7R.png  2,370.65 kB
+../.build/linux/web/scada/assets/native-surface-BJ4_l52K.css         286.89 kB │ gzip:  42.79 kB
+../.build/linux/web/scada/assets/index-Bpwhe1j9.css                  629.35 kB │ gzip: 103.12 kB
+../.build/linux/web/scada/assets/index-DwlBiQpo.js                 2,887.71 kB │ gzip: 866.15 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 5.18s
+scada: 637 production modules, 40 verified resources
+Unified Web resources: /home/epacs/Code/powercommscada/.build/linux/web
+[18/220] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPlanner.cpp.o
+[19/220] Generating web/qrc_powercomm_web.cpp
+[20/220] Linking CXX static library server/project/libpowercommscada_project.a
+[21/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/powercommscada_persistence_mysql_autogen/mocs_compilation.cpp.o
+[22/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryMaintenance.cpp.o
+[23/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryAuthorization.cpp.o
+[24/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryTransaction.cpp.o
+[25/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryLockedSource.cpp.o
+[26/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryAlarmInstallation.cpp.o
+[27/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryProjectInstallation.cpp.o
+[28/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryConfigurationInstallation.cpp.o
+[29/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlInstallation.cpp.o
+[30/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/EngineeringGenerationLedger.cpp.o
+[31/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageRecoveryIsolationRepository.cpp.o
+[32/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlHistoryInstallation.cpp.o
+[33/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotIsolation.cpp.o
+[34/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageRecoveryTargetRepository.cpp.o
+[35/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageJobRepository.cpp.o
+[36/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotJobs.cpp.o
+[37/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEngineeringSetupRepository.cpp.o
+[38/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/MySqlPackageSnapshotRepository.cpp.o
+[39/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotIdentity.cpp.o
+[40/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotEngineering.cpp.o
+[41/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotData.cpp.o
+[42/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlConnectionProbe.cpp.o
+[43/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDriverRegistration.cpp.o
+[44/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRuntime.cpp.o
+[45/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDefaultAdministratorBootstrap.cpp.o
+[46/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlDialect.cpp.o
+[47/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotValidation.cpp.o
+[48/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlIdentityMaintenance.cpp.o
+[49/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlMigrationRunner.cpp.o
+[50/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlMigrations.cpp.o
+[51/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAuthorizationRepository.cpp.o
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::stableId(QStringView)’:
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp:70:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   70 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:13,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonobject.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonObject:1,
+                 from /home/epacs/Code/powercommscada/server/equipment/include/powercommscada/equipment/EquipmentDirectory.h:7,
+                 from /home/epacs/Code/powercommscada/server/equipment/include/powercommscada/equipment/EquipmentScope.h:2,
+                 from /home/epacs/Code/powercommscada/server/equipment/include/powercommscada/equipment/IEquipmentScopeRepository.h:2,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlEquipmentScopeRepository.h:2,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/../infrastructure/MySqlScopeBindingValidation.h:2,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAuthorizationRepository.cpp:2:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[52/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/infrastructure/MySqlAuditAppend.cpp.o
+[53/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlIdentityRepository.cpp.o
+[54/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAuditRepository.cpp.o
+[55/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlProjectRepository.cpp.o
+[56/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlIdentityAdministrationRepository.cpp.o
+[57/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlNodeRuntimeArtifactRepository.cpp.o
+[58/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlProjectRevisionRepository.cpp.o
+[59/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPublicationTaskRepository.cpp.o
+[60/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlLogicalPointRepository.cpp.o
+[61/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlChannelRepository.cpp.o
+[62/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRuntimeCatalogRepository.cpp.o
+[63/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlScreenSceneRepository.cpp.o
+[64/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlForwardingRepository.cpp.o
+[65/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEquipmentRepository.cpp.o
+[66/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRuleRepository.cpp.o
+[67/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRuntimeRepository.cpp.o
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp: In member function ‘powercommscada::persistence::DbResult<void> powercommscada::persistence::mysql::MySqlAlarmRuntimeRepository::writeState(const powercommscada::alarm::AlarmRuntimeRecord&, quint64, const std::optional<powercommscada::alarm::AlarmTransition>&, const std::function<bool()>&, bool*)’:
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:743:55: warning: ‘static QDateTime QDateTime::fromSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  743 |             {"validFrom",QDateTime::fromSecsSinceEpoch(operation.time.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+      |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qcborvalue.h:11,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonvalue.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qjsonobject.h:8,
+                 from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QJsonObject:1,
+                 from /home/epacs/Code/powercommscada/server/alarm/include/powercommscada/alarm/AlarmConnectionEvidence.h:4,
+                 from /home/epacs/Code/powercommscada/server/alarm/include/powercommscada/alarm/AlarmStateMachine.h:5,
+                 from /home/epacs/Code/powercommscada/server/alarm/include/powercommscada/alarm/AlarmRuntimeRecord.h:3,
+                 from /home/epacs/Code/powercommscada/server/alarm/include/powercommscada/alarm/AlarmTransitionQuery.h:3,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/../infrastructure/AlarmHistoryPrivate.h:2,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:491:22: note: declared here
+  491 |     static QDateTime fromSecsSinceEpoch(qint64 secs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlAlarmRuntimeRepository.cpp:744:56: warning: ‘static QDateTime QDateTime::fromSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+  744 |             {"validUntil",QDateTime::fromSecsSinceEpoch(operation.until.seconds,Qt::UTC).toString(Qt::ISODateWithMs)},
+      |                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:491:22: note: declared here
+  491 |     static QDateTime fromSecsSinceEpoch(qint64 secs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~
+[68/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlSessionRepository.cpp.o
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::stableId(QStringView)’:
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:61:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   61 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:6:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp: In function ‘bool powercommscada::persistence::mysql::{anonymous}::validReason(QStringView)’:
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlSessionRepository.cpp:68:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   68 |     return pattern.match(value).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[69/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRecoveryRepository.cpp.o
+[70/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPointCheckpointRepository.cpp.o
+[71/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlAlarmRecoveryAnchorRepository.cpp.o
+[72/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventInboxRepository.cpp.o
+[73/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventConsumerRepository.cpp.o
+[74/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_forwarding_migrations.cpp.o
+[75/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_mysql_migrations.cpp.o
+[76/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_event_migrations.cpp.o
+[77/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_event_consumer_migrations.cpp.o
+[78/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_screen_migrations.cpp.o
+[79/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_alarm_migrations.cpp.o
+[80/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_equipment_migrations.cpp.o
+[81/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_identity_administration_migrations.cpp.o
+[82/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_identity_audit_hardening_migrations.cpp.o
+[83/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_control_migrations.cpp.o
+[84/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_package_job_migrations.cpp.o
+[85/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_recovery_isolation_migrations.cpp.o
+[86/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_engineering_migrations.cpp.o
+[87/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEventHistorySampleRepository.cpp.o
+[88/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlHistorySampleRepository.cpp.o
+[89/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotPublicationBatches.cpp.o
+[90/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlControlRepository.cpp.o
+[91/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRetentionTasks.cpp.o
+[92/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_equipment_scope_migrations.cpp.o
+[93/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotEquipmentScope.cpp.o
+[94/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlPublicationBatchRepository.cpp.o
+[95/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRetentionTaskRepository.cpp.o
+[96/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEquipmentScopeRepository.cpp.o
+[97/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotCalculations.cpp.o
+[98/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlCalculationRepository.cpp.o
+[99/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRecoveryObservations.cpp.o
+[100/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlObservationMonoRepository.cpp.o
+[101/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRecoveryObservationRepository.cpp.o
+[102/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/.qt/rcc/qrc_powercommscada_auxiliary_increment_migrations.cpp.o
+[103/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotObservationMono.cpp.o
+[104/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotHistoryRetention.cpp.o
+[105/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlHistoryRetentionRepository.cpp.o
+[106/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotRuntimeBundles.cpp.o
+[107/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotReports.cpp.o
+[108/220] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/powercommscada_forward_local_model_autogen/mocs_compilation.cpp.o
+[109/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotForwardNodes.cpp.o
+[110/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlForwardNodeTrustRepository.cpp.o
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp: In member function ‘virtual powercommscada::persistence::DbResult<std::optional<powercommscada::identity::ForwardNodeCredential> > powercommscada::persistence::mysql::MySqlForwardNodeTrustRepository::find(QStringView)’:
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:72:73: warning: ‘void QDateTime::setTimeSpec(Qt::TimeSpec)’ is deprecated: Use setTimeZone() instead [-Wdeprecated-declarations]
+   72 |     v.createdAtUtc = q.value(6).toDateTime(); v.createdAtUtc.setTimeSpec(Qt::UTC);
+      |                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /home/epacs/Code/powercommscada/server/identity/include/powercommscada/identity/ForwardNodeTrust.h:6,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h:2,
+                 from /home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:407:10: note: declared here
+  407 |     void setTimeSpec(Qt::TimeSpec spec);
+      |          ^~~~~~~~~~~
+/home/epacs/Code/powercommscada/server/persistence/adapters/mysql/src/repositories/MySqlForwardNodeTrustRepository.cpp:73:73: warning: ‘void QDateTime::setTimeSpec(Qt::TimeSpec)’ is deprecated: Use setTimeZone() instead [-Wdeprecated-declarations]
+   73 |     v.updatedAtUtc = q.value(7).toDateTime(); v.updatedAtUtc.setTimeSpec(Qt::UTC);
+      |                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:407:10: note: declared here
+  407 |     void setTimeSpec(Qt::TimeSpec spec);
+      |          ^~~~~~~~~~~
+[111/220] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlReportRepository.cpp.o
+[112/220] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalRuntimeClient.cpp.o
+[113/220] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardCoordinator.cpp.o
+[114/220] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/powercommscada_auxiliary_engineering_autogen/mocs_compilation.cpp.o
+[115/220] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardRuntimeModel.cpp.o
+[116/220] Linking CXX static library server/persistence/adapters/mysql/libpowercommscada_persistence_mysql.a
+[117/220] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardPointImport.cpp.o
+[118/220] Linking CXX static library server/integration/forward/libpowercommscada_forward_local_model.a
+[119/220] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryRuntimePlanner.cpp.o
+[120/220] Building CXX object server/app/CMakeFiles/powercommscada_local_forward_worker.dir/powercommscada_local_forward_worker_autogen/mocs_compilation.cpp.o
+[121/220] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryStructurePlanner.cpp.o
+[122/220] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryLayoutPlanner.cpp.o
+[123/220] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliarySchematicPlanner.cpp.o
+[124/220] Linking CXX static library server/business/auxiliary/libpowercommscada_auxiliary_engineering.a
+[125/220] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_setup.dir/powercommscada_unit_engineering_setup_autogen/mocs_compilation.cpp.o
+[126/220] Building CXX object server/app/CMakeFiles/powercommscada_local_forward_worker.dir/src/composition/LocalForwardWorker.cpp.o
+[127/220] Linking CXX static library server/app/libpowercommscada_local_forward_worker.a
+[128/220] Building CXX object tests/forward/CMakeFiles/powercommforwarder_local_model_tests.dir/powercommforwarder_local_model_tests_autogen/mocs_compilation.cpp.o
+[129/220] Automatic MOC for target powercommscada_app
+[130/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/BusinessRuntimeProfile.cpp.o
+[131/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/SystemInfoService.cpp.o
+[132/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/powercommscada_app_autogen/mocs_compilation.cpp.o
+[133/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/SystemInfoProbe.cpp.o
+[134/220] Building CXX object tests/forward/CMakeFiles/powercommforwarder_local_model_tests.dir/local_forward_model_tests.cpp.o
+[135/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/SystemInfoHttpApi.cpp.o
+[136/220] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_setup.dir/test_engineering_setup.cpp.o
+[137/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuditArchiveHttpApi.cpp.o
+[138/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AppConfig.cpp.o
+[139/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/PublicationBatchHttpApi.cpp.o
+[140/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DeploymentBusinessGrant.cpp.o
+[141/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationBatchService.cpp.o
+[142/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AuthenticationComposition.cpp.o
+[143/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/EventHistoryConsumer.cpp.o
+[144/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/HistoryEventComposition.cpp.o
+[145/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/EventInputComposition.cpp.o
+[146/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardEventInputService.cpp.o
+[147/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/PartitionHistoryComposition.cpp.o
+[148/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/DraftArtifactComposition.cpp.o
+[149/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenWebSocketApi.cpp.o
+[150/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenHttpApi.cpp.o
+[151/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ControlFeedbackPipeline.cpp.o
+[152/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AutomaticScenePipeline.cpp.o
+[153/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ProjectHttpApi.cpp.o
+[154/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ControlHttpApi.cpp.o
+[155/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ControlForwardBridge.cpp.o
+[156/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ProtocolControlDispatch.cpp.o
+[157/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentHttpApi.cpp.o
+[158/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ForwardingHttpApi.cpp.o
+[159/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/CalculationHttpApi.cpp.o
+[160/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EngineeringHttpApi.cpp.o
+[161/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculationRuntime.cpp.o
+[162/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardConnectionJournal.cpp.o
+[163/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ProtocolEventAudit.cpp.o
+/home/epacs/Code/powercommscada/server/app/src/runtime/ProtocolEventAudit.cpp: In function ‘bool powercommscada::app::prepareProtocolEventAudit(const QJsonObject&, powercommscada::identity::audit::PreparedAuditEvent*, QString*)’:
+/home/epacs/Code/powercommscada/server/app/src/runtime/ProtocolEventAudit.cpp:18:51: warning: ‘static QDateTime QDateTime::fromMSecsSinceEpoch(qint64, Qt::TimeSpec, int)’ is deprecated: Pass QTimeZone instead of time-spec, offset [-Wdeprecated-declarations]
+   18 |     e.occurredAtUtc=QDateTime::fromMSecsSinceEpoch(seconds*1000+time["nanos"].toInt()/1000000,Qt::UTC);
+      |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QDateTime:1,
+                 from /home/epacs/Code/powercommscada/server/identity/include/powercommscada/identity/audit/AuditEvent.h:4,
+                 from /home/epacs/Code/powercommscada/server/app/include/powercommscada/app/AuditSpool.h:2,
+                 from /home/epacs/Code/powercommscada/server/app/include/powercommscada/app/AuditJournal.h:4,
+                 from /home/epacs/Code/powercommscada/server/app/include/powercommscada/app/ProtocolEventAudit.h:2,
+                 from /home/epacs/Code/powercommscada/server/app/src/runtime/ProtocolEventAudit.cpp:1:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qdatetime.h:489:22: note: declared here
+  489 |     static QDateTime fromMSecsSinceEpoch(qint64 msecs, Qt::TimeSpec spec, int offsetFromUtc = 0);
+      |                      ^~~~~~~~~~~~~~~~~~~
+[164/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardNetworkJournal.cpp.o
+[165/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AuditJournal.cpp.o
+[166/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AuditSpool.cpp.o
+[167/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/HttpPerformanceMonitor.cpp.o
+[168/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AlarmHttpApi.cpp.o
+[169/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/SessionHttpSecurity.cpp.o
+[170/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/IdentityAdministrationHttpApi.cpp.o
+[171/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AlarmEventComposition.cpp.o
+[172/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuthenticationHttpMapping.cpp.o
+[173/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/AuthenticationHttpApi.cpp.o
+[174/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/AlarmPipeline.cpp.o
+[175/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationDispatch.cpp.o
+[176/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationResultRecorder.cpp.o
+[177/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationCoordinator.cpp.o
+[178/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/PublicationComposition.cpp.o
+[179/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardIngress.cpp.o
+[180/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationDispatchService.cpp.o
+[181/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationReconciliation.cpp.o
+[182/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointHttpApi.cpp.o
+[183/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointSetWebSocketApi.cpp.o
+[184/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointSetHttpApi.cpp.o
+[185/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RuntimeCatalogHttpApi.cpp.o
+[186/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/PointDiagnosticsHttpApi.cpp.o
+[187/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/HistoryReadComposition.cpp.o
+[188/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/RecoveryObservationComposition.cpp.o
+[189/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PointCheckpointService.cpp.o
+[190/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointWebSocketApi.cpp.o
+[191/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/HistoryQueryHttpApi.cpp.o
+[192/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardNodeTrustRuntime.cpp.o
+[193/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ScopeRuntime.cpp.o
+[194/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/HealthService.cpp.o
+[195/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/ModuleRegistry.cpp.o
+[196/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/SecretProvider.cpp.o
+/home/epacs/Code/powercommscada/server/app/src/composition/SecretProvider.cpp: In static member function ‘static bool powercommscada::app::EnvironmentSecretProvider::isValidReference(QStringView)’:
+/home/epacs/Code/powercommscada/server/app/src/composition/SecretProvider.cpp:74:25: warning: ‘QRegularExpressionMatch QRegularExpression::match(QStringView, qsizetype, MatchType, MatchOptions) const’ is deprecated: Use matchView instead. [-Wdeprecated-declarations]
+   74 |     return pattern.match(secretRef).hasMatch();
+      |            ~~~~~~~~~~~~~^~~~~~~~~~~
+In file included from /home/epacs/Qt/6.10.0/gcc_64/include/QtCore/QRegularExpression:1,
+                 from /home/epacs/Code/powercommscada/server/app/src/composition/SecretProvider.cpp:3:
+/home/epacs/Qt/6.10.0/gcc_64/include/QtCore/qregularexpression.h:97:29: note: declared here
+   97 |     QRegularExpressionMatch match(QStringView subjectView,
+      |                             ^~~~~
+[197/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentScopeHttpApi.cpp.o
+[198/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/TrustedRequestSource.cpp.o
+[199/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/WebShellHttpApi.cpp.o
+[200/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/LocalForwardRealtimeApi.cpp.o
+[201/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/LocalForwardHttpApi.cpp.o
+[202/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/LocalForwardMain.cpp.o
+[203/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/CalculatedPointWebSocketApi.cpp.o
+[204/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculationHistoryWriter.cpp.o
+[205/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/__/__/web/qrc_powercomm_web.cpp.o
+[206/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/Application.cpp.o
+[207/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DerivedOutputCoordinator.cpp.o
+[208/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DeploymentBusinessStore.cpp.o
+[209/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/RcdInspectionWorker.cpp.o
+[210/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculatedAlarmPipeline.cpp.o
+[211/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ObservationRecoveryHttpApi.cpp.o
+[212/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/CalculationComposition.cpp.o
+[213/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/BusinessSelectionHttpApi.cpp.o
+[214/220] Linking CXX executable tests/unit/powercommscada_unit_engineering_setup
+[215/220] Linking CXX executable tests/forward/powercommforwarder_local_model_tests
+[216/220] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ReportHttpApi.cpp.o
+[217/220] Linking CXX static library server/app/libpowercommscada_app.a
+[218/220] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_http_api.dir/powercommscada_unit_engineering_http_api_autogen/mocs_compilation.cpp.o
+[219/220] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_http_api.dir/test_engineering_http_api.cpp.o
+[220/220] Linking CXX executable tests/unit/powercommscada_unit_engineering_http_api

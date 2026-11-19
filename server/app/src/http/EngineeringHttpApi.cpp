@@ -393,7 +393,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 snapshot.setup={projectId,snapshot.revision.revisionId,1,QJsonDocument(input).toJson(QJsonDocument::Compact)};
                 QString validation;if(!validateEngineeringSetupRecord(snapshot.setup,&validation))
                     return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
-                const auto plan=auxiliary?business::auxiliary::planAuxiliaryStructure(snapshot,{}, {"point-file-check"}):planEngineeringSetup(snapshot,{"point-file-check"});
+                // Stateless file checks consume diagnostics and samples, not a generated model.
+                const auto plan=auxiliary?business::auxiliary::planAuxiliaryStructure(snapshot,{}, {"point-file-check"}):planEngineeringSetup(snapshot,{"point-file-check"},EngineeringPlanDetail::PointFileCheck);
                 QJsonArray issues;for(const auto &entry:plan.report["issues"].toArray()){
                     if(issues.size()==20)break;auto issue=entry.toObject();issue["message"]=issue["message"].toString().left(512);issues.append(issue);
                 }

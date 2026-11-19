@@ -1,0 +1,84 @@
+[0/2] Re-checking globbed directories...
+[1/86] Automatic MOC for target powercommscada_project
+[2/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardBackupInventory.cpp.o
+[3/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationZip.cpp.o
+[4/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationImport.cpp.o
+[5/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ForwardConfigurationCapture.cpp.o
+[6/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringGenerationOperation.cpp.o
+[7/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringSetup.cpp.o
+[8/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringGenerated.cpp.o
+[9/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringStructureDigest.cpp.o
+[10/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPointBaseline.cpp.o
+[11/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringStaging.cpp.o
+[12/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPreparation.cpp.o
+[13/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringReview.cpp.o
+[14/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringPlanner.cpp.o
+[15/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringVerification.cpp.o
+[16/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringInspection.cpp.o
+[17/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/engineering/EngineeringInspectionSemantics.cpp.o
+[18/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EngineeringSetupPackageCodec.cpp.o
+[19/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/EngineeringGenerationArchive.cpp.o
+[20/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProductionPackageParticipants.cpp.o
+[21/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/package/ProductionPackagePayloadValidator.cpp.o
+[22/85] Building CXX object server/project/CMakeFiles/powercommscada_project.dir/src/recovery/PackageRecoveryStoredSourceService.cpp.o
+[23/85] Linking CXX static library server/project/libpowercommscada_project.a
+[24/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryLockedSource.cpp.o
+[25/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryAlarmInstallation.cpp.o
+[26/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryConfigurationInstallation.cpp.o
+[27/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryProjectInstallation.cpp.o
+[28/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlInstallation.cpp.o
+[29/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageRecoveryControlHistoryInstallation.cpp.o
+[30/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotEngineering.cpp.o
+[31/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/package/PackageSnapshotValidation.cpp.o
+[32/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlEngineeringSetupRepository.cpp.o
+[33/85] Building CXX object server/integration/forward/CMakeFiles/powercommscada_forward_local_model.dir/src/LocalForwardPointImport.cpp.o
+[34/85] Linking CXX static library server/integration/forward/libpowercommscada_forward_local_model.a
+[35/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlLogicalPointRepository.cpp.o
+[36/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlProjectRevisionRepository.cpp.o
+[37/85] Building CXX object server/persistence/adapters/mysql/CMakeFiles/powercommscada_persistence_mysql.dir/src/repositories/MySqlRuntimeCatalogRepository.cpp.o
+[38/85] Linking CXX static library server/persistence/adapters/mysql/libpowercommscada_persistence_mysql.a
+[39/85] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryRuntimePlanner.cpp.o
+[40/85] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryStructurePlanner.cpp.o
+[41/85] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliaryLayoutPlanner.cpp.o
+[42/85] Building CXX object server/business/auxiliary/CMakeFiles/powercommscada_auxiliary_engineering.dir/src/AuxiliarySchematicPlanner.cpp.o
+[43/85] Linking CXX static library server/business/auxiliary/libpowercommscada_auxiliary_engineering.a
+[44/85] Automatic MOC for target powercommscada_app
+[45/85] Automatic MOC for target powercommscada_unit_engineering_setup
+[46/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/HistoryEventComposition.cpp.o
+[47/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/PartitionHistoryComposition.cpp.o
+[48/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/powercommscada_app_autogen/mocs_compilation.cpp.o
+[49/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/EventInputComposition.cpp.o
+[50/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationBatchService.cpp.o
+[51/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/DraftArtifactComposition.cpp.o
+[52/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenWebSocketApi.cpp.o
+[53/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ControlForwardBridge.cpp.o
+[54/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ScreenHttpApi.cpp.o
+[55/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentHttpApi.cpp.o
+[56/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/AlarmEventComposition.cpp.o
+[57/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EngineeringHttpApi.cpp.o
+[58/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardPublicationCoordinator.cpp.o
+[59/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/ForwardIngress.cpp.o
+[60/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationDispatchService.cpp.o
+[61/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/PublicationReconciliation.cpp.o
+[62/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointSetWebSocketApi.cpp.o
+[63/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/RecoveryObservationComposition.cpp.o
+[64/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/RealtimePointWebSocketApi.cpp.o
+[65/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/PointDiagnosticsHttpApi.cpp.o
+[66/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/EquipmentScopeHttpApi.cpp.o
+[67/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculationHistoryWriter.cpp.o
+[68/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/__/__/web/qrc_powercomm_web.cpp.o
+[69/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DerivedOutputCoordinator.cpp.o
+[70/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ObservationRecoveryHttpApi.cpp.o
+[71/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/CalculatedAlarmPipeline.cpp.o
+[72/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/DeploymentBusinessStore.cpp.o
+[73/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/runtime/RcdInspectionWorker.cpp.o
+[74/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/CalculationComposition.cpp.o
+[75/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/BusinessSelectionHttpApi.cpp.o
+[76/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/http/ReportHttpApi.cpp.o
+[77/84] Building CXX object server/app/CMakeFiles/powercommscada_app.dir/src/composition/Application.cpp.o
+[78/84] Linking CXX static library server/app/libpowercommscada_app.a
+[79/84] Automatic MOC for target powercommscada_unit_engineering_http_api
+[80/83] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_setup.dir/test_engineering_setup.cpp.o
+[81/83] Linking CXX executable tests/unit/powercommscada_unit_engineering_setup
+[82/83] Building CXX object tests/unit/CMakeFiles/powercommscada_unit_engineering_http_api.dir/test_engineering_http_api.cpp.o
+[83/83] Linking CXX executable tests/unit/powercommscada_unit_engineering_http_api

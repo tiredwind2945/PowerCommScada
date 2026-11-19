@@ -1,0 +1,134 @@
+********* Start testing of LocalForwardModelTests *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : LocalForwardModelTests::initTestCase()
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.594Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.599Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.615Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.620Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.620Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:22.620Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.645Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.650Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.695Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.701Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.701Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:22.701Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.746Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.751Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.796Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.801Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.801Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:22.802Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.847Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.852Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.897Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.903Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.903Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:22.903Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:22.948Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:22.953Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:22.998Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:23.004Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:23.004Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:23.004Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.049Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.054Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.099Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.105Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.105Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: RX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.105Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:33245 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36147 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41151 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:41669 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:46123 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm.packet.104: TX endpoint=127.0.0.1:39247 session=1 capturedAt=2026-11-19T10:30:23.201Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer() powercomm.comm: IEC104 client shutdown completed
+PASS   : LocalForwardModelTests::fiveIndependent104OutputsAndDeniedPeer()
+PASS   : LocalForwardModelTests::allowedClientsPersistAndReachRuntimeModel()
+PASS   : LocalForwardModelTests::activationAcceptsResponseAfterNormalStatusTimeout()
+PASS   : LocalForwardModelTests::boundedPointJournalReportsOverflowAndEpochReset()
+PASS   : LocalForwardModelTests::parsesPointTablesWithoutPersistingOrSilentlyAcceptingInvalidRows()
+PASS   : LocalForwardModelTests::automaticallyParsesOriginalPointTableWithoutPersistingFiles()
+PASS   : LocalForwardModelTests::sourceOrderIsPreservedAndValidated()
+PASS   : LocalForwardModelTests::buildsModelAcceptedByRuntime()
+PASS   : LocalForwardModelTests::reconnectIntervalDefaultsToTwentySecondsAndHonorsExplicitValue()
+PASS   : LocalForwardModelTests::rejectsUnsupportedAndMismatchedTypes()
+PASS   : LocalForwardModelTests::supportsModbusAndUdpTargetsWithoutDiscardingFields()
+QINFO  : LocalForwardModelTests::buildsFiftyThousandPointModel() 50000-point runtime model: bytes=12828418 build=3316ms
+PASS   : LocalForwardModelTests::buildsFiftyThousandPointModel()
+QINFO  : LocalForwardModelTests::buildsFiftyThousandMappedPoints() 50000 points and mappings: bytes=48629423 build=9539ms
+PASS   : LocalForwardModelTests::buildsFiftyThousandMappedPoints()
+QINFO  : LocalForwardModelTests::localRuntimeAcceptsOnlyValidatedPreparedModel() powercomm.comm.packet.104: TX endpoint=127.0.0.1:45343 session=1 capturedAt=2026-11-19T10:30:47.867Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::localRuntimeAcceptsOnlyValidatedPreparedModel() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::localRuntimeAcceptsOnlyValidatedPreparedModel() powercomm.comm: IEC104 client shutdown completed
+PASS   : LocalForwardModelTests::localRuntimeAcceptsOnlyValidatedPreparedModel()
+PASS   : LocalForwardModelTests::forwardProcessRestartsWithNoPersistedRuntimeState()
+PASS   : LocalForwardModelTests::platformClientCommunicatesWithSeparateRuntimeProcess()
+PASS   : LocalForwardModelTests::interruptedDraftNeverRedispatches()
+PASS   : LocalForwardModelTests::coordinatorCommitsAndReconcilesSeparateRuntime()
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.573Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.578Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.588Z bytes=16 68 0E 00 00 00 00 01 01 03 00 01 00 0A 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.623Z bytes=16 68 0E 00 00 02 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.628Z bytes=16 68 0E 02 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.628Z bytes=16 68 0E 04 00 02 00 01 01 14 00 01 00 0A 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.628Z bytes=16 68 0E 06 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.628Z bytes=16 68 0E 08 00 02 00 01 01 03 00 01 00 0A 00 00 01
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.683Z bytes=16 68 0E 0A 00 02 00 01 01 03 00 01 00 0A 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.688Z bytes=16 68 0E 0C 00 02 00 01 01 03 00 01 00 0A 00 00 01
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=1 capturedAt=2026-11-19T10:30:48.728Z bytes=6 68 04 01 00 0E 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.853Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.858Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.883Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.894Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.894Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 0A 00 00 01
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: RX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.894Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm.packet.104: TX endpoint=127.0.0.1:34235 session=3 capturedAt=2026-11-19T10:30:48.934Z bytes=6 68 04 01 00 06 00
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice() powercomm.comm: IEC104 client shutdown completed
+PASS   : LocalForwardModelTests::coordinatorRestartsForwardAndReacquiresFromDevice()
+PASS   : LocalForwardModelTests::occupiedPortReportsSavedButNotRunning()
+PASS   : LocalForwardModelTests::workerOwnsSqliteAndRestoresBackup()
+PASS   : LocalForwardModelTests::workerCatalogPagesUsePinnedConfiguration()
+PASS   : LocalForwardModelTests::numberedChannelCatalogPreservesSheetOrderAndCursorStillUsesIds()
+QINFO  : LocalForwardModelTests::largeCatalogDoesNotReadFullConfiguration() 168744 points: directory=77 ms, 2-mapping selection=64 ms, catalog=94 ms, maintenance=189 ms, full read=3446 ms
+PASS   : LocalForwardModelTests::largeCatalogDoesNotReadFullConfiguration()
+PASS   : LocalForwardModelTests::workerRejectsSharedDirectoryWithoutChangingItsPermissions()
+PASS   : LocalForwardModelTests::platformRestartKeepsMatchingForwardRuntime()
+PASS   : LocalForwardModelTests::localSoeBufferCapturesProtocolEventAndIsVolatile()
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.179Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.184Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.199Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.204Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.204Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 01 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.204Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.230Z bytes=6 68 04 07 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.235Z bytes=6 68 04 0B 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.280Z bytes=16 68 0E 00 00 00 00 64 01 06 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.286Z bytes=16 68 0E 00 00 02 00 64 01 07 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.286Z bytes=16 68 0E 02 00 02 00 01 01 14 00 01 00 0A 00 00 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.286Z bytes=16 68 0E 04 00 02 00 64 01 0A 00 01 00 00 00 00 14
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.334Z bytes=16 68 0E 06 00 02 00 01 01 03 00 01 00 01 00 00 01
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: RX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.346Z bytes=16 68 0E 06 00 02 00 01 01 03 00 01 00 0A 00 00 01
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:36507 session=1 capturedAt=2026-11-19T10:31:11.382Z bytes=6 68 04 01 00 08 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm.packet.104: TX endpoint=127.0.0.1:37707 session=1 capturedAt=2026-11-19T10:31:11.382Z bytes=6 68 04 01 00 08 00
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm: IEC104 client shutdown completed
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm: IEC104 client shutdown requested
+QINFO  : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues() powercomm.comm: IEC104 client shutdown completed
+PASS   : LocalForwardModelTests::simulatedDeviceAndReceiverExchangeValues()
+PASS   : LocalForwardModelTests::cleanupTestCase()
+Totals: 30 passed, 0 failed, 0 skipped, 0 blacklisted, 48872ms
+********* Finished testing of LocalForwardModelTests *********

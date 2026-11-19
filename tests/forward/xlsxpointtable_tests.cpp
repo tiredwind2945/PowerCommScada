@@ -118,6 +118,54 @@ void addRelation(QList<Part> *source, const QByteArray &relationship)
 class XlsxPointTableTests : public QObject {
     Q_OBJECT
 private slots:
+    void sharedSessionOwnsInputAndRechecksSelectionCancellationAndTail()
+    {
+        QByteArray rows=header();
+        for(int row=4;row<=10;++row)rows+=dataRow(row,"p"+QByteArray::number(row),row);
+        rows+="<row r=\"11\"><c r=\"A11\"><f>1+1</f><v>2</v></c></row>";
+        auto bytes=zip(parts(rows));
+        bool cancelled=false;int archives=0;
+        PointTableImport::Callbacks callbacks;
+        callbacks.cancelled=[&]{return cancelled;};
+        callbacks.phase=[&](const QString &phase){if(phase=="archive")++archives;};
+        XlsxPointTable::Session session(bytes,callbacks);
+        bytes.fill('x'); // Later caller edits must not replace this session's input.
+        QVERIFY(session.inspect().valid);
+        const auto preview=session.inspect("Points",3);QVERIFY(preview.valid);QCOMPARE(preview.sampleRows.size(),5);
+        QVERIFY(!session.inspect("Missing",3).valid);
+        QJsonArray errors;int seen=0;
+        const auto read=[&]{return session.readRecords("Points",3,[&](const PointTableImport::Record &record){
+            ++seen;for(const auto &error:record.errors)errors.append(error);return true;
+        });};
+        QVERIFY(read().code.isEmpty());QCOMPARE(seen,9);
+        QCOMPARE(errors.size(),1);QCOMPARE(errors.first().toObject()["code"],"XLSX_FORMULA_UNSUPPORTED");
+        QCOMPARE(archives,1);
+        cancelled=true;QVERIFY(session.inspect().cancelled);QVERIFY(read().cancelled);
+        cancelled=false;QVERIFY(session.inspect("Points",3).valid);QCOMPARE(archives,1);
+        XlsxPointTable::Session changed(bytes);QVERIFY(!changed.inspect().valid);
+    }
+    void sharedSessionMatchesIndependentReadsAcrossSheetsAndHeaders()
+    {
+        auto source=parts();
+        source[2].data.replace("</sheets>","<sheet name=\"Second\" sheetId=\"2\" r:id=\"second\"/></sheets>");
+        source[3].data.replace("</Relationships>","<Relationship Id=\"second\" Type=\""+Office+"/worksheet\" Target=\"../tables/second.xml\"/></Relationships>");
+        source[0].data.replace("</Types>","<Override PartName=\"/tables/second.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+        auto second=source[4];second.name="tables/second.xml";second.data.replace("p1","other");source.append(second);
+        const auto bytes=zip(source);XlsxPointTable::Session session(bytes);
+        for(const auto &sheet:{QString("Points"),QString("Second")}) {
+            for(int headerRow=1;headerRow<=5;++headerRow) {
+                const auto full=XlsxPointTable::inspect(bytes,sheet,headerRow),shared=session.inspect(sheet,headerRow);
+                QCOMPARE(shared.valid,full.valid);QCOMPARE(shared.code,full.code);QCOMPARE(shared.message,full.message);
+                QCOMPARE(shared.headers,full.headers);QCOMPARE(shared.sampleRows,full.sampleRows);
+            }
+            QJsonArray standalone,reused;
+            auto consume=[](QJsonArray &result){return [&result](const PointTableImport::Record &row){
+                result.append(QJsonObject{{"row",row.row},{"cells",QJsonArray::fromStringList(row.cells)},{"errors",row.errors}});return true;
+            };};
+            QVERIFY(XlsxPointTable::readRecords(bytes,sheet,3,consume(standalone)).code.isEmpty());
+            QVERIFY(session.readRecords(sheet,3,consume(reused)).code.isEmpty());QCOMPARE(reused,standalone);
+        }
+    }
     void discoverySelectionAndRealSparseCoordinates()
     {
         const auto file = zip(parts(header() + dataRow(5, "003", 10) + "<row r=\"6\"><c r=\"G6\"/></row>" + dataRow(9, "p2", 11, "13"), QStringLiteral("点表 α").toUtf8()));

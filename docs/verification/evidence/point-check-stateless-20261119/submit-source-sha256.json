@@ -1,0 +1,17 @@
+{
+  "base": "50eceacbe5ba27a6a806e8a7df41d15f089aea37",
+  "framework": "9a44409ab13d45c60aa390f683dbd8a115f5ca4d",
+  "files": {
+    "server/app/src/http/EngineeringHttpApi.cpp": "707f810479e3a4b8de714a8e848ee5141267f422d50bf2896e35815b73cfc933",
+    "server/business/auxiliary/src/AuxiliaryStructurePlanner.cpp": "487e9551d2c933bf69a43f8119044c99110261698778ea31a5ae45e4a0df93fd",
+    "server/project/CMakeLists.txt": "ffd823af6ddbeb675dbe978088c61253e607fb95dddf2627c1d0006467396811",
+    "server/project/include/powercommscada/project/EngineeringAutomaticPointTable.h": "1917972e404a6eb62737db9d822c6c119b70cebd341662c1a6d9e574189cbc49",
+    "server/project/include/powercommscada/project/EngineeringSetup.h": "a53851c86b0b8803326a6fe5ac390da9ca2a5f1734549a07505b8d49255bbc08",
+    "server/project/src/engineering/EngineeringAutomaticPointTable.cpp": "0f6363bbcc3c59370e9a7f522c0b77c27c63ce0ee1b3c105df2204581d89bc43",
+    "server/shared/pointtable/include/powercomm/pointtable/XlsxPointTable.h": "a5a366c3d9d510f031603c856f0220eb21c3bb75fcef6ea2f5340fa32990a052",
+    "server/shared/pointtable/src/XlsxPointTable.cpp": "fd6d9f486aa5412142ece4d394865f1d048b7344dc82602b41eeedb2a6c23985",
+    "tests/forward/xlsxpointtable_tests.cpp": "34ea73ebc82a8fb130e5dbe80ca06c3c092e52c1ca89c8fc4db539030626b4c4",
+    "server/project/src/engineering/EngineeringPlanner.cpp": "e3fdb26a69fda7546b7b2eb570a447d123fd90221192a8752d0eba10f30d57b0",
+    "tests/unit/test_engineering_setup.cpp": "7e6afe0c664debc2b3b8f9f76e82e5efdbba789944ee29590f709ee0f2cbd6e0"
+  }
+}

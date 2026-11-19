@@ -1,0 +1,30 @@
+Run 1
+********* Start testing of EngineeringHttpApiTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringHttpApiTest::initTestCase()
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10000 elapsedMs=2364 responseSha="46f1ba62aa8a48f39aa6c8540ca46279474cc7941b104fb4d0fcc3085c5e550e"
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10001 elapsedMs=2114 responseSha="cd5646540e00d2ee69ac4fe0dcb7412df5784c4f02a40bdc1d783818e1c24c18"
+PASS   : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets()
+PASS   : EngineeringHttpApiTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 4484ms
+********* Finished testing of EngineeringHttpApiTest *********
+Run 2
+********* Start testing of EngineeringHttpApiTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringHttpApiTest::initTestCase()
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10000 elapsedMs=2261 responseSha="46f1ba62aa8a48f39aa6c8540ca46279474cc7941b104fb4d0fcc3085c5e550e"
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10001 elapsedMs=2108 responseSha="cd5646540e00d2ee69ac4fe0dcb7412df5784c4f02a40bdc1d783818e1c24c18"
+PASS   : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets()
+PASS   : EngineeringHttpApiTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 4376ms
+********* Finished testing of EngineeringHttpApiTest *********
+Run 3
+********* Start testing of EngineeringHttpApiTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringHttpApiTest::initTestCase()
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10000 elapsedMs=2256 responseSha="46f1ba62aa8a48f39aa6c8540ca46279474cc7941b104fb4d0fcc3085c5e550e"
+QINFO  : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets() pointFileRows=10001 elapsedMs=2079 responseSha="cd5646540e00d2ee69ac4fe0dcb7412df5784c4f02a40bdc1d783818e1c24c18"
+PASS   : EngineeringHttpApiTest::centralPointFileCheckLimitsTotalRowsAcrossAutomaticSheets()
+PASS   : EngineeringHttpApiTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 4341ms
+********* Finished testing of EngineeringHttpApiTest *********

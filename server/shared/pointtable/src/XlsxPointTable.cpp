@@ -810,23 +810,62 @@ Import::Result failed(const Error &error)
 }
 }
 
+struct XlsxPointTable::Session::Impl {
+    QByteArray bytes;
+    Import::Callbacks callbacks;
+    struct Opened {
+        Archive archive;
+        Workbook workbook;
+        QStringList strings;
+        Styles styles;
+        bool valuesLoaded = false;
+        Opened(const QByteArray &bytes, const Import::Callbacks &callbacks)
+            : archive(bytes, callbacks), workbook(archive, callbacks) {
+            archive.open();
+            workbook.open();
+        }
+        void loadValues() {
+            if (valuesLoaded) return;
+            strings = workbook.strings();
+            styles = workbook.dateStyles();
+            valuesLoaded = true;
+        }
+    };
+    std::unique_ptr<Opened> opened;
+    void open() {
+        cancellation(callbacks.cancelled);
+        if (!opened) opened = std::make_unique<Opened>(bytes, callbacks);
+    }
+};
+XlsxPointTable::Session::Session(QByteArray bytes, Import::Callbacks callbacks)
+    : d(std::make_unique<Impl>()) {
+    d->bytes = std::move(bytes);
+    d->callbacks = std::move(callbacks);
+}
+XlsxPointTable::Session::~Session() = default;
+
 XlsxPointTable::Inspection XlsxPointTable::inspect(const QByteArray &bytes, const QString &sheetName, int headerRow, const Import::Cancel &cancelled, bool deviceChannelTemplate)
+{
+    Session session(bytes, {{}, cancelled, {}});
+    return session.inspect(sheetName, headerRow, deviceChannelTemplate);
+}
+
+XlsxPointTable::Inspection XlsxPointTable::Session::inspect(const QString &sheetName, int headerRow, bool deviceChannelTemplate)
 {
     Inspection result;
     result.headerRow = headerRow;
     try {
         selectionValid(sheetName, headerRow, true);
-        const Import::Callbacks callbacks{{}, cancelled, {}};
-        Archive archive(bytes, callbacks); archive.open();
-        Workbook workbook(archive, callbacks); workbook.open();
+        d->open();
+        auto &opened = *d->opened;
+        auto &workbook = opened.workbook;
         result.sheets = workbook.sheets();
         if (!sheetName.isEmpty()) {
             const auto sheet = workbook.select(sheetName);
             result.selectedSheet = sheetName;
-            const auto strings = workbook.strings();
-            const auto dateStyles = workbook.dateStyles();
+            opened.loadValues();
             bool header = true;
-            worksheet(archive, sheet, headerRow, strings, dateStyles, callbacks, [&](const Import::Record &record) {
+            worksheet(opened.archive, sheet, headerRow, opened.strings, opened.styles, d->callbacks, [&](const Import::Record &record) {
                 if (!record.errors.isEmpty()) {
                     const auto error = record.errors.first().toObject();
                     reject(error.value("code").toString(), error.value("message").toString(), record.row, error.value("column").toInt(-1));
@@ -871,12 +910,21 @@ PointTableImport::ReadError XlsxPointTable::readRecords(const QByteArray &bytes,
     const std::function<bool(const PointTableImport::Record &)> &consume,
     const PointTableImport::Callbacks &callbacks, bool deviceChannelTemplate)
 {
+    Session session(bytes, callbacks);
+    return session.readRecords(sheetName, headerRow, consume, deviceChannelTemplate);
+}
+
+PointTableImport::ReadError XlsxPointTable::Session::readRecords(const QString &sheetName, int headerRow,
+    const std::function<bool(const PointTableImport::Record &)> &consume, bool deviceChannelTemplate)
+{
     try {
         selectionValid(sheetName, headerRow, false);
-        Archive archive(bytes, callbacks); archive.open();
-        Workbook workbook(archive, callbacks); workbook.open();
-        return worksheet(archive, workbook.select(sheetName), headerRow,
-            workbook.strings(), workbook.dateStyles(), callbacks, consume, deviceChannelTemplate);
+        d->open();
+        auto &opened = *d->opened;
+        const auto sheet = opened.workbook.select(sheetName);
+        opened.loadValues();
+        return worksheet(opened.archive, sheet, headerRow, opened.strings, opened.styles,
+            d->callbacks, consume, deviceChannelTemplate);
     } catch (const Failure &failure) { return failure.error; }
 }
 } // namespace powercomm::pointtable

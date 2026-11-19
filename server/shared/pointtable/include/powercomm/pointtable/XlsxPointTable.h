@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercomm/pointtable/PointTableImport.h"
+#include <memory>
 
 namespace powercomm::pointtable {
 
@@ -21,6 +22,21 @@ public:
         int headerRow = 1;
         QJsonArray headers;
         QJsonArray sampleRows;
+    };
+    // One immutable input, one bounded archive validation. Keep this session
+    // local to a single import; it owns its bytes and never caches across requests.
+    class Session final {
+    public:
+        explicit Session(QByteArray bytes, PointTableImport::Callbacks callbacks = {});
+        ~Session();
+        Inspection inspect(const QString &sheetName = {}, int headerRow = 1,
+                           bool deviceChannelTemplate = false);
+        PointTableImport::ReadError readRecords(const QString &sheetName, int headerRow,
+            const std::function<bool(const PointTableImport::Record &)> &consume,
+            bool deviceChannelTemplate = false);
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> d;
     };
     static Inspection inspect(const QByteArray &bytes, const QString &sheetName = {}, int headerRow = 1,
                               const PointTableImport::Cancel &cancelled = {}, bool deviceChannelTemplate = false);

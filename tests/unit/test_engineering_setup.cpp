@@ -81,6 +81,15 @@ private slots:
             replaceFiles(s,QJsonArray{file});
             auto setup=QJsonDocument::fromJson(s.setup.setupJson).object();setup["scheme"]="forward";s.setup.setupJson=encoded(setup);
             const auto full=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Full);
+            const auto automatic=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);
+            QCOMPARE(automatic.ready,full.ready);
+            for(const auto &key:{"issueCount","issues","warnings","files"})QCOMPARE(automatic.report[key],full.report[key]);
+            const auto checked=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::PointFileCheck);
+            QCOMPARE(checked.ready,full.ready);
+            for(const auto &key:{"issueCount","issues","warnings","files"})QCOMPARE(checked.report[key],full.report[key]);
+            QVERIFY(checked.sha256.isEmpty());QVERIFY(checked.projection.points.isEmpty());
+            QVERIFY(checked.projection.channels.isEmpty());QVERIFY(checked.projection.generated.isEmpty());
+            QCOMPARE(checked.report["generationEligible"],false);
             const auto compact=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::LocalPointImport);
             QCOMPARE(compact.ready,full.ready);QCOMPARE(compact.sha256,full.sha256);
             QCOMPARE(compact.report["issues"],full.report["issues"]);
@@ -116,6 +125,12 @@ private slots:
             auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
             input["scheme"]="forward";s.setup.setupJson=encoded(input);replaceFiles(s,{table});
             const auto full=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Full);
+            const auto checked=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::PointFileCheck);
+            QCOMPARE(checked.ready,full.ready);
+            for(const auto &key:{"issueCount","issues","warnings","files"})QCOMPARE(checked.report[key],full.report[key]);
+            QVERIFY(checked.sha256.isEmpty());QVERIFY(checked.projection.points.isEmpty());
+            QVERIFY(checked.projection.channels.isEmpty());QVERIFY(checked.projection.generated.isEmpty());
+            QCOMPARE(checked.report["generationEligible"],false);
             const auto compact=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::LocalPointImport);
             QCOMPARE(compact.ready,full.ready);QCOMPARE(compact.report["issues"],full.report["issues"]);
             QCOMPARE(compact.report["warnings"],full.report["warnings"]);QCOMPARE(compact.sha256,full.sha256);
@@ -125,6 +140,42 @@ private slots:
             for(int i=0;i<rows.size();++i)for(const auto &key:{"pointId","fileId","channelId","sourceSheet","row"})
                 QCOMPARE(rows[i].toObject().value(key),fullRows[i].toObject().value(key));
             for(int i=0;i<full.projection.points.size();++i)QVERIFY(full.projection.points[i]==compact.projection.points[i]);
+        }
+    }
+    void pointFileCheckKeepsConflictsAfterPreviewRows() {
+        for(const auto &tail:{QByteArray("p7,Seventh,single_point,7,1,,same,Changed,general\n"),
+                              QByteArray("p1,Duplicate,single_point,7,1,,same,Device,general\n"),
+                              QByteArray("p7,DuplicateAddress,single_point,1,1,,same,Device,general\n")}) {
+            QByteArray csv="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\n";
+            for(int i=1;i<=6;++i)csv+=QString("p%1,Point%1,single_point,%1,1,,same,Device,general\n").arg(i).toUtf8();
+            auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";
+            s.setup.setupJson=encoded(input);replaceFiles(s,{upload(csv+tail)});
+            const auto full=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Full);
+            const auto checked=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::PointFileCheck);
+            QVERIFY(!full.ready);QVERIFY(!checked.ready);
+            for(const auto &key:{"issueCount","issues","warnings","files"})QCOMPARE(checked.report[key],full.report[key]);
+        }
+    }
+    void pointFileCheckFallsBackForExistingOrNonisolatedInputs() {
+        for(int variant=0;variant<6;++variant) {
+            auto s=variant==0?generated():snapshot();
+            auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";
+            if(variant==1)input["scheme"]="auxiliary";
+            if(variant==2)input["resolutions"]=QJsonObject{{"point.test.removed","retain"}};
+            if(variant==3) {
+                auto sources=input["sources"].toArray();auto second=sources.first().toObject();
+                second["channelId"]="second";second["files"]=QJsonArray{upload(goodCsv,"second-file")};sources.append(second);input["sources"]=sources;
+            }
+            if(variant==4) {
+                auto sources=input["sources"].toArray();auto source=sources.first().toObject();
+                auto files=source["files"].toArray();files.append(upload(goodCsv,"second-file"));source["files"]=files;sources[0]=source;input["sources"]=sources;
+            }
+            if(variant==5)s.directory.directoryJson="invalid existing directory";
+            s.setup.setupJson=encoded(input);
+            const auto normal=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Automatic);
+            const auto checked=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::PointFileCheck);
+            QCOMPARE(checked.ready,normal.ready);QCOMPARE(checked.report,normal.report);QCOMPARE(checked.sha256,normal.sha256);
+            QCOMPARE(checked.projection.generated,normal.projection.generated);
         }
     }
     void sourceOrderPreservesFileRowsAndAppendsUnidentified() {
