@@ -34,10 +34,17 @@ int runLocalForwardMain(QCoreApplication &application) {
     bool portOk=false; const auto number=parser.value(port).toUInt(&portOk);
     const QHostAddress address(parser.value(listen)); const QUrl url(parser.value(origin));
     const auto directory=parser.value(data);
+    const QHostAddress originAddress(url.host());
+    const bool privateHttpOrigin = qEnvironmentVariable("POWERCOMMSCADA_INSECURE_LAN_HTTP") == QStringLiteral("1")
+        && url.scheme() == "http" && originAddress.protocol() == QAbstractSocket::IPv4Protocol
+        && (originAddress.isLoopback()
+            || originAddress.isInSubnet(QHostAddress("10.0.0.0"), 8)
+            || originAddress.isInSubnet(QHostAddress("172.16.0.0"), 12)
+            || originAddress.isInSubnet(QHostAddress("192.168.0.0"), 16));
     if (!parser.isSet(profile) || !parser.isSet(data) || !QDir::isAbsolutePath(directory)
         || QDir::cleanPath(directory)!=directory || !portOk || number==0 || number>65535
         || address.isNull() || !address.isLoopback() || !parser.isSet(origin)
-        || !url.isValid() || url.scheme()!="https" || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || !url.isValid() || (url.scheme()!="https" && !privateHttpOrigin) || url.host().isEmpty() || !url.userInfo().isEmpty()
         || !url.path().isEmpty() || url.hasQuery() || url.hasFragment()
         || url.toString(QUrl::FullyEncoded)!=parser.value(origin)) {
         qCritical("invalid forward-local startup arguments"); return 2;

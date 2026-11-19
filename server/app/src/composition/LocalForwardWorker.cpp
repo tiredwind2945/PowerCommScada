@@ -109,6 +109,7 @@ public:
         const auto exact=query.value("pointId").toString(), search=query.value("q").toString();
         const auto kind=query.value("kind").toString(), after=query.value("after").toString(), pointType=query.value("pointType").toString();
         const auto pageNumber=query.value("pageNumber").toString();
+        const bool sourceOrder=query.value("order").toString()=="source";
         const bool numbered=!pageNumber.isEmpty(), lastRequested=pageNumber=="last", nameOrId=query.value("searchFields").toString()=="nameId";
         const int limit=query.value("limit").toInt();
         const int requested=lastRequested?1:pageNumber.toInt();
@@ -122,6 +123,22 @@ public:
         QJsonArray rows,lastPage,cursors{QString()}; int count=0; QString last,previous,lastPagePrevious; bool more=false;
         const auto allPoints=config.value("points").toArray();
         QList<QJsonObject> channelPoints;
+        if (sourceOrder) {
+            for(const auto &value:allPoints) {
+                const auto point=value.toObject();
+                if(channel.isEmpty() || point.value("channelId").toString()==channel) channelPoints.append(point);
+            }
+            std::sort(channelPoints.begin(),channelPoints.end(),[](const auto &a,const auto &b){
+                const auto ac=a.value("channelId").toString(),bc=b.value("channelId").toString();
+                if(ac!=bc)return ac<bc;
+                const bool av=a.contains("sourceOrder")&&a.contains("sourceSheetOrder")&&a.contains("sourceSheet");
+                const bool bv=b.contains("sourceOrder")&&b.contains("sourceSheetOrder")&&b.contains("sourceSheet");
+                if(av!=bv)return av;
+                if(av){const int as=a.value("sourceSheetOrder").toInt(),bs=b.value("sourceSheetOrder").toInt();
+                    if(as!=bs)return as<bs;const int ao=a.value("sourceOrder").toInt(),bo=b.value("sourceOrder").toInt();if(ao!=bo)return ao<bo;}
+                return a.value("id").toString()<b.value("id").toString();
+            });
+        }
         bool orderedChannel=numbered&&!channel.isEmpty();
         if (orderedChannel) {
             for (const auto &value:allPoints) {
@@ -135,8 +152,9 @@ public:
             });
         }
         QJsonArray orderedPoints;
-        if(orderedChannel)for(const auto &point:channelPoints)orderedPoints.append(point);
-        const auto &catalogPoints=orderedChannel?orderedPoints:allPoints;
+        if(orderedChannel || sourceOrder)for(const auto &point:channelPoints)orderedPoints.append(point);
+        const auto &catalogPoints=(orderedChannel || sourceOrder)?orderedPoints:allPoints;
+        bool afterFound=after.isEmpty();
         for (const auto &v:catalogPoints) {
             const auto p=v.toObject(); const auto id=p.value("id").toString(), type=p.value("type").toString();
             if ((!channel.isEmpty() && p.value("channelId").toString()!=channel) || (!destination.isEmpty() && !mapped.contains(id))
@@ -155,10 +173,12 @@ public:
                 ++count;last=id;continue;
             }
             ++count; last=id;
-            if (id<=after) continue;
+            if (sourceOrder) {if(!afterFound){if(id==after)afterFound=true;continue;}}
+            else if (id<=after) continue;
             if (rows.size()>=limit) {more=true;continue;}
             auto row=p; row.insert("channelEnabled",enabled.value(p.value("channelId").toString(),true)); rows.append(row);
         }
+        if(sourceOrder&&!afterFound)return {Coordinator::Status::Conflict,{}, {},"CATALOG_CURSOR_INVALID",QStringLiteral("点表分页位置无效，请刷新。"),false,{}};
         Reply reply{Coordinator::Status::Ok,m_snapshot,{},"OK",{},false,{}};
         reply.snapshot.configuration={};
         if (numbered) {

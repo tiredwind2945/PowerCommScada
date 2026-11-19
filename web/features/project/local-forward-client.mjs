@@ -14,7 +14,7 @@ export class LocalForwardError extends Error {
     super(message);this.name='LocalForwardError';this.status=status;this.code=code;this.saved=saved;this.unknown=unknown;this.runtimeState=runtimeState;this.generation=generation;this.sha256=sha256;
   }
 }
-export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,isCurrent=()=>true}={}) {
+export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,isCurrent=()=>true,onRecovery=()=>{},recoveryDelays=[1000,2000,5000,10000,10000,15000,15000,15000,15000,15000]}={}) {
   async function request(endpoint,{method='GET',json,body,contentType,headers={},signal}={}) {
     if (!isCurrent()) throw new LocalForwardError('会话或页面已经切换。',{code:'CONTEXT_CHANGED'});
     const outgoing={Accept:'application/json',...headers};
@@ -76,21 +76,39 @@ export function createLocalForwardClient({csrfToken,fetchImpl=globalThis.fetch,i
       return receipt;
     }
   }
+  async function reconcileUnacknowledged(candidate,expectedGeneration) {
+    onRecovery();
+    for(let attempt=0;attempt<=recoveryDelays.length;attempt++) {
+      if(!isCurrent()) throw new LocalForwardError('会话或页面已经切换。',{code:'CONTEXT_CHANGED'});
+      if(attempt) await new Promise(resolve=>setTimeout(resolve,recoveryDelays[attempt-1]));
+      try {
+        const current=await deadlineRequest(signal=>read(signal),60000);
+        const expected=BigInt(expectedGeneration), actual=BigInt(current.generation);
+        if ((actual===expected || actual===expected+1n)
+            && JSON.stringify(canonical(current.configuration))===JSON.stringify(canonical(candidate)))
+          return settleRuntime({...current,code:'RECOVERED',configurationSaved:true,runtimeState:'starting'});
+        return null;
+      } catch(error) {
+        if(!isCurrent() || error.status===401 || error.status===403) throw error;
+        // A failed read cannot determine the outcome of the already-dispatched write.
+        // Retry reads only; exhausted or invalid evidence remains unknown.
+      }
+    }
+    return null;
+  }
   async function apply(candidate,expectedGeneration) {
     if(!configuration(candidate)||!generation(expectedGeneration))throw new LocalForwardError('配置或代次无效。',{code:'INVALID_INPUT'});
     let receipt;
-    try{receipt=await deadlineRequest(signal=>request('apply',{method:'POST',json:{schemaVersion:1,expectedGeneration,configuration:candidate},signal}),300000);}
+    try{receipt=await deadlineRequest(signal=>request('apply',{method:'POST',json:{schemaVersion:1,expectedGeneration,configuration:candidate},signal}),900000);}
     catch(error){
       if(error.name==='AbortError')throw error;
       const recovered=await reconcileSavedActivation(error,expectedGeneration);
       if(recovered)return recovered;
-      const unknown=error.code==='NETWORK'||(error.code==='INVALID_RESPONSE'&&error.status>=200&&error.status<300);
+      const unknown=error.code==='NETWORK'||(error.code==='INVALID_RESPONSE'&&error.status>=200&&error.status<300)
+        || ([502,503,504].includes(error.status)&&!error.saved&&['HTTP_ERROR','INVALID_RESPONSE'].includes(error.code));
       if(!unknown)throw error;
-      try {
-        const current=await deadlineRequest(signal=>read(signal),20000);
-        if(JSON.stringify(canonical(current.configuration))===JSON.stringify(canonical(candidate)))
-          return {...current,code:'RECOVERED',configurationSaved:true};
-      } catch {}
+      const current=await reconcileUnacknowledged(candidate,expectedGeneration);
+      if(current)return current;
       throw new LocalForwardError('保存结果未知，请读取当前配置和运行状态后再操作。',{code:'SAVE_UNKNOWN',unknown:true});
     }
     return settleRuntime(receipt);

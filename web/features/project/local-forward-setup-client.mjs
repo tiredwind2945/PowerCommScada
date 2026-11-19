@@ -4,8 +4,8 @@ import {emptySetup} from './setup-client.mjs';
 
 // Bridges the existing acquisition editor to the local configuration contract.
 // All source files, parser evidence and edits remain in this page's memory.
-export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=>true}={}) {
-  const local=createLocalForwardClient({csrfToken,fetchImpl,isCurrent});
+export function createLocalForwardSetupClient({csrfToken,fetchImpl,isCurrent=()=>true,onRecovery=()=>{}}={}) {
+  const local=createLocalForwardClient({csrfToken,fetchImpl,isCurrent,onRecovery});
   const staged=new Map();let snapshot=null;
   const signature=file=>JSON.stringify([file.sha256,file.format,file.sheetName||'',file.headerRow||1,file.autoRecognize!==false,file.mapping||{},file.defaults||{},file.ioaStart??1,file.dataEndRow??null]);
   async function read() {

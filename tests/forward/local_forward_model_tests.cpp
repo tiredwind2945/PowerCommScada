@@ -611,7 +611,10 @@ private slots:
         QJsonObject query{{"generation","1"},{"sha256",QString::fromLatin1(digest)},{"limit",2},{"channelId","c1"},{"pageNumber","1"}};
         const auto first=worker.readCatalog(query).result();QCOMPARE(first.status,Status::Ok);QCOMPARE(first.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p2"));QCOMPARE(first.catalog["points"].toArray()[1].toObject()["id"],QJsonValue("p1"));
         query["pageNumber"]="2";const auto second=worker.readCatalog(query).result();QCOMPARE(second.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p0"));
-        query.remove("pageNumber");query["after"]="p0";const auto cursor=worker.readCatalog(query).result();QCOMPARE(cursor.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p1"));worker.stop();
+        query.remove("pageNumber");query["after"]="p0";const auto cursor=worker.readCatalog(query).result();QCOMPARE(cursor.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p1"));
+        query["order"]="source";query["after"]="";const auto ordered=worker.readCatalog(query).result();QCOMPARE(ordered.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p2"));QCOMPARE(ordered.catalog["nextAfterPointId"],QJsonValue("p1"));
+        query["after"]="p1";const auto next=worker.readCatalog(query).result();QCOMPARE(next.catalog["points"].toArray()[0].toObject()["id"],QJsonValue("p0"));
+        query["after"]="unknown";QCOMPARE(worker.readCatalog(query).result().status,Status::Conflict);worker.stop();
     }
     void largeCatalogDoesNotReadFullConfiguration() {
         using Worker=powercommscada::app::LocalForwardWorker;

@@ -1,0 +1,12 @@
+{"case": "xlsx-4", "run": 0, "seconds": 0.0059, "status": 200, "sha256": "967f678df651c10bf80d508f332a365c0a90816f7a1ec194d60032d42d681aff", "code": "OK", "points": 4}
+{"case": "xlsx-4", "run": 1, "seconds": 0.0036, "status": 200, "sha256": "967f678df651c10bf80d508f332a365c0a90816f7a1ec194d60032d42d681aff", "code": "OK", "points": 4}
+{"case": "xlsx-4", "run": 2, "seconds": 0.003, "status": 200, "sha256": "967f678df651c10bf80d508f332a365c0a90816f7a1ec194d60032d42d681aff", "code": "OK", "points": 4}
+{"case": "xlsx-10000", "run": 0, "seconds": 1.2452, "status": 200, "sha256": "f9b5481d0f09ec4a903f89aad87c234afea534a48710f2b67ddaabeb48354810", "code": "OK", "points": 10000}
+{"case": "xlsx-10000", "run": 1, "seconds": 1.1688, "status": 200, "sha256": "f9b5481d0f09ec4a903f89aad87c234afea534a48710f2b67ddaabeb48354810", "code": "OK", "points": 10000}
+{"case": "xlsx-10000", "run": 2, "seconds": 1.1547, "status": 200, "sha256": "f9b5481d0f09ec4a903f89aad87c234afea534a48710f2b67ddaabeb48354810", "code": "OK", "points": 10000}
+{"case": "xlsx-10001", "run": 0, "seconds": 0.9291, "status": 422, "sha256": "d012a4dbdebdeab832f75509b4226a0af7f31d8c5a71ddb312971df2469b68e1", "code": "ROW_LIMIT_EXCEEDED", "points": 0}
+{"case": "xlsx-10001", "run": 1, "seconds": 0.9268, "status": 422, "sha256": "d012a4dbdebdeab832f75509b4226a0af7f31d8c5a71ddb312971df2469b68e1", "code": "ROW_LIMIT_EXCEEDED", "points": 0}
+{"case": "xlsx-10001", "run": 2, "seconds": 0.9659, "status": 422, "sha256": "d012a4dbdebdeab832f75509b4226a0af7f31d8c5a71ddb312971df2469b68e1", "code": "ROW_LIMIT_EXCEEDED", "points": 0}
+{"case": "csv-10000", "run": 0, "seconds": 0.9542, "status": 200, "sha256": "de65057d505a7c9f01ac3259a9a3c0645e9b2617d0b1dd17b8b13b3cb56476c3", "code": "OK", "points": 10000}
+{"case": "csv-10000", "run": 1, "seconds": 0.9529, "status": 200, "sha256": "de65057d505a7c9f01ac3259a9a3c0645e9b2617d0b1dd17b8b13b3cb56476c3", "code": "OK", "points": 10000}
+{"case": "csv-10000", "run": 2, "seconds": 0.9564, "status": 200, "sha256": "de65057d505a7c9f01ac3259a9a3c0645e9b2617d0b1dd17b8b13b3cb56476c3", "code": "OK", "points": 10000}

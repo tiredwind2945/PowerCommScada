@@ -1,3 +1,4 @@
+import {sha256Hex} from '../../shared/crypto/browser-crypto.mjs';
 import {createLocalForwardClient} from '../project/local-forward-client.mjs';
 import {channelKeyFor} from './model.mjs';
 import {localReadingState} from './local-live.mjs';
@@ -7,8 +8,8 @@ const stopped=signal=>{if(signal?.aborted)throw new DOMException('已取消读�
 const mismatch=()=>Object.assign(Error('当前配置已变化，请刷新点表。'),{status:409});
 export async function localDestinationChannelId(id) {
   const bytes=new TextEncoder().encode(JSON.stringify(['channel','local-project',id,'']));
-  const hash=await globalThis.crypto.subtle.digest('SHA-256',bytes);
-  return `fw-channel-${Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('').slice(0,40)}`;
+  const hash=await sha256Hex(bytes);
+  return `fw-channel-${hash.slice(0,40)}`;
 }
 export function createLocalDataClient({fetchImpl}={}) {
   const local=createLocalForwardClient({fetchImpl});let directoryPending,catalogCache;
@@ -20,19 +21,19 @@ export function createLocalDataClient({fetchImpl}={}) {
     const channel=fields.channelKey?snapshot.configuration.channels.find(c=>channelKeyFor({nodeId,channelId:c.id})===fields.channelKey):null;
     if(fields.channelKey&&!channel)throw mismatch();
     const filter={generation:snapshot.generation,sha256:snapshot.sha256,channelId:channel?.id||'',destinationId:fields.destinationId||'',pointId:fields.exactPointId||'',q:fields.q||'',kind:fields.pointKind||''};
-    const key=JSON.stringify(filter), params={...filter,after:fields.afterPointId||'',limit:String(fields.limit||100)};
+    const key=JSON.stringify(filter), params={...filter,after:fields.afterPointId||'',limit:String(fields.limit||100),order:'source'};
     const result=await local.catalog(params,signal);stopped(signal);
     if(result.generation!==snapshot.generation||result.sha256!==snapshot.sha256)throw mismatch();
     const data=result.catalog;
     if(!data||!Array.isArray(data.points)||data.points.length>Number(params.limit)||!Number.isSafeInteger(data.count)||data.count<0||!Array.isArray(data.cursors)||!(data.nextAfterPointId===null||typeof data.nextAfterPointId==='string'))throw Error('点表响应无效。');
     const ids=data.points.map(p=>p.id);
-    if(ids.some((id,i)=>typeof id!=='string'||!id||id<=params.after||(i>0&&id<=ids[i-1]))||data.nextAfterPointId!==null&&data.nextAfterPointId!==ids.at(-1))throw Error('点表响应范围无效。');
-    if(data.cursors.length && (data.cursors.length!==Math.max(1,Math.ceil(data.count/100))||data.cursors[0]!==''||data.cursors.some((id,i)=>typeof id!=='string'||i>0&&(!id||id<=data.cursors[i-1]))))throw Error('点表分页响应无效。');
+    if(ids.some(id=>typeof id!=='string'||!id||id===params.after)||new Set(ids).size!==ids.length||data.nextAfterPointId!==null&&data.nextAfterPointId!==ids.at(-1))throw Error('点表响应范围无效。');
+    if(data.cursors.length && (data.cursors.length!==Math.max(1,Math.ceil(data.count/100))||data.cursors[0]!==''||data.cursors.some((id,i)=>typeof id!=='string'||i>0&&!id)||new Set(data.cursors).size!==data.cursors.length))throw Error('点表分页响应无效。');
     catalogCache={key,count:data.count,cursors:data.cursors,fingerprint:snapshot.sha256};
     return {snapshot,data,index:{key,count:data.count,cursors:data.cursors,fingerprint:snapshot.sha256}};
   }
   function pointPage(snapshot,data,indexOnly){
-    const points=data.points.map(p=>indexOnly?{pointId:p.id}:{pointId:p.id,name:p.name,unit:p.unit||'',valueKind:p.type,metadataRevisionId:revision(snapshot),metadataUnavailable:false,sourceStatus:(p.enabled??true)&&p.channelEnabled?'active':'disabled',historyRecording:'disabled',canReadRealtime:true,canReadHistory:false,sources:[{nodeId,channelId:p.channelId,bindingId:p.id,enabled:(p.enabled??true)&&p.channelEnabled}],historySources:[]});
+    const points=data.points.map(p=>indexOnly?{pointId:p.id}:{pointId:p.id,name:p.name,unit:p.unit||'',valueKind:p.type,sourceOrdinal:Number.isSafeInteger(p.sourceOrder)&&p.sourceOrder>0?p.sourceOrder:null,metadataRevisionId:revision(snapshot),metadataUnavailable:false,sourceStatus:(p.enabled??true)&&p.channelEnabled?'active':'disabled',historyRecording:'disabled',canReadRealtime:true,canReadHistory:false,sources:[{nodeId,channelId:p.channelId,bindingId:p.id,enabled:(p.enabled??true)&&p.channelEnabled}],historySources:[]});
     return {schemaVersion:1,purpose:'realtime',projectId,activeRevisionId:revision(snapshot),indexFingerprint:snapshot.sha256,points,nextAfterPointId:data.nextAfterPointId};
   }
   return {

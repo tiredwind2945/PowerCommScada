@@ -152,7 +152,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             &&std::all_of(hash.begin(),hash.end(),[](QChar c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
         if(!valid){S::wipe(session.value);return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("转发点参数无效")));}
     } else if (action==Action::Catalog) {
-        const QSet<QString> allowed{"generation","sha256","channelId","destinationId","pointId","q","kind","pointType","after","limit","pageNumber","searchFields"};
+        const QSet<QString> allowed{"generation","sha256","channelId","destinationId","pointId","q","kind","pointType","after","limit","pageNumber","searchFields","order"};
         QSet<QString> seen; bool valid=true;
         for (const auto &item:QUrlQuery(request.query).queryItems(QUrl::FullyDecoded)) {
             if (!allowed.contains(item.first) || seen.contains(item.first) || item.second.size()>1024) {valid=false;break;}
@@ -167,6 +167,7 @@ QFuture<HttpResponse> LocalForwardHttpApi::handle(const transport::HttpRequest &
             && limitOk && limit>=1 && limit<=400 && (kind.isEmpty() || kind=="signal" || kind=="measurement" || kind=="other")
             && (pointType.isEmpty() || pointType=="single_point" || pointType=="double_point" || pointType=="analog")
             && (searchFields.isEmpty() || searchFields=="nameId")
+            && (input.value("order").toString().isEmpty() || (input.value("order").toString()=="source" && page.isEmpty()))
             && (page.isEmpty() || (input.value("after").toString().isEmpty() && (page=="last" || (pageOk && pageValue>0 && pageValue<=1000000 && page==QString::number(pageValue)))));
         if (!valid) {S::wipe(session.value);return S::ready(bad(context,400,"REQUEST_INVALID",QStringLiteral("点表参数无效")));}
         input.insert("limit",limit);

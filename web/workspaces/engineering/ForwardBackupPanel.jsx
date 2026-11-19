@@ -1,3 +1,4 @@
+import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
 import React, {useEffect,useRef,useState} from 'react';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {clearPendingWrite,readPendingWrite,rememberPendingWrite,unknownWriteStatus,withPendingWriteLock} from '../../features/project/pending-write.mjs';
@@ -134,7 +135,7 @@ function LegacyForwardBackupPanel({projectId,revisionId,publishedRevisionId,acto
   async function submit(){await task(()=>withPendingWriteLock(lock,async()=>{
     if(readPendingWrite(key))throw Error('已有待核查的导入，请先查询原操作。');
     if(!preview||!zip||preview.sourceNodes.some(n=>!preview.targetNodes.includes(nodeMap[n])))throw Error('请为每个来源节点选择目标节点。');
-    const record={operationId:'import-'+crypto.randomUUID(),revisionId};rememberPendingWrite(key,record);setPending(record);
+    const record={operationId:'import-'+randomUuid(),revisionId};rememberPendingWrite(key,record);setPending(record);
     try{const result=checkReceipt(await request('/api/v1/engineering/forward-backup/import?'+query,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,revisionId,operationId:record.operationId,expectedProjectRowVersion:preview.projectRowVersion,expectedRevisionRowVersion:preview.revisionRowVersion,expectedSetupRowVersion:preview.setupRowVersion,zipBase64:zip,zipSha256:preview.zipSha256,nodeMap})}),record.operationId);
       await applyResult(record,result);
     }catch(error){const rejectedBeforeDispatch=['AUTH_ORIGIN_REJECTED','AUTH_CSRF_REJECTED'].includes(error.code);

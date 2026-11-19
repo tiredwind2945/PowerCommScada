@@ -665,7 +665,15 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         if(merged.isEmpty()){existingChannels.remove(i.key());continue;}auto c=i.value();c.nodeId=merged.value("nodeId").toString();c.protocolId=merged.value("protocolId").toString();c.enabled=merged.value("enabled").toBool();
         Iec104ClientSettings settings;if(!decodeIec104ClientSettings(QJsonDocument(merged.value("iec104Client").toObject()).toJson(QJsonDocument::Compact),&settings))p.issue("CHANNEL_MERGE_INVALID",QStringLiteral("人工通道参数与来源不兼容"),"conflicts",i.key());
         else c.iec104Client=settings;existingChannels.insert(i.key(),c);}
-    for(auto i=p.points.begin();i!=p.points.end();++i){const auto proposed=pointJson(i.value());const auto current=existingPoints.contains(i.key())?pointJson(existingPoints.value(i.key())):QJsonObject{};
+    // The local import adapter plans an isolated new source with no previous
+    // points. There are no manual edits or previous baselines to merge in this
+    // case, and the adapter consumes only the validated points and source
+    // order. Keep the common validation below, but avoid a JSON round trip and
+    // a generated baseline that this adapter never uses for every point.
+    const bool standaloneLocalImport=detail==EngineeringPlanDetail::LocalPointImport
+        &&existingPoints.isEmpty()&&oldPoints.isEmpty();
+    if(standaloneLocalImport)existingPoints=p.points;
+    else for(auto i=p.points.begin();i!=p.points.end();++i){const auto proposed=pointJson(i.value());const auto current=existingPoints.contains(i.key())?pointJson(existingPoints.value(i.key())):QJsonObject{};
         const auto merged=p.merge("point",i.key(),oldPoints.value(i.key()).toObject(),current,proposed);auto baseline=proposed;const auto oldBaseline=oldPoints.value(i.key()).toObject();if(!oldBaseline.isEmpty()&&current.value("unit")!=oldBaseline.value("unit"))baseline.insert("unit",oldBaseline.value("unit"));p.baselinePoints.insert(i.key(),baseline);
         if(merged.isEmpty()){existingPoints.remove(i.key());continue;}auto point=i.value();point.name=merged.value("name").toString();point.unit=merged.value("unit").toString();
         if(!parseLogicalPointType(merged.value("type").toString(),&point.type)
@@ -682,7 +690,9 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         if(endpoints.contains(endpoint))p.issue("CONNECTION_DUPLICATE",QStringLiteral("多个通道重复采集同一装置地址、端口与公共地址；请合并为同一通道的多份点表，或更正装置参数"),"sources",c.channelId);
         endpoints.insert(endpoint);}
     QSet<QString> addresses;
-    for(const auto &point:existingPoints){if(!validateLogicalPoint(point,&validation))p.issue("POINT_INVALID",validation,"conflicts");
+    // Standalone local points are the unchanged objects already validated by
+    // readRow; all cross-point and channel checks below still run for them.
+    for(const auto &point:existingPoints){if(!standaloneLocalImport&&!validateLogicalPoint(point,&validation))p.issue("POINT_INVALID",validation,"conflicts");
         int activeInputs=0;
         for(const auto &input:point.iec104Inputs)if(input.enabled){const auto c=existingChannels.value(input.channelId);
             ++activeInputs;

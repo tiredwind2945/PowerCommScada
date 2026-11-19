@@ -4,6 +4,7 @@ import {createLocalDataClient,localDestinationChannelId} from '../features/data/
 import {createHash} from 'node:crypto';
 import {subscribeLocalPage} from '../features/data/local-live.mjs';
 import {referenceKey,channelKeyFor,readingStatus} from '../features/data/model.mjs';
+import {sortPointDirectory} from '../features/data/sort.mjs';
 const config={schemaVersion:1,channels:[{id:'c1',name:'装置',enabled:true}],points:[{id:'p1',channelId:'c1',name:'开关',type:'single_point',address:1,typeId:1}],destinations:[],mappings:[]};
 const sha256='a'.repeat(64);
 function fixture(configuration) {
@@ -14,7 +15,9 @@ function fixture(configuration) {
   else if(url.includes('/catalog?')){
    const q=new URL(url,'http://local').searchParams;
    const points=[...configuration.points].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(p=>(!q.get('channelId')||p.channelId===q.get('channelId'))&&(!q.get('destinationId')||configuration.mappings.some(m=>m.destinationId===q.get('destinationId')&&m.pointId===p.id&&m.enabled!==false))&&(!q.get('pointId')||p.id===q.get('pointId'))&&(!q.get('q')||p.name.toLowerCase().includes(q.get('q').toLowerCase()))&&(!q.get('kind')||q.get('kind')==='signal'&&['single_point','double_point'].includes(p.type)||q.get('kind')==='measurement'&&p.type==='analog'||q.get('kind')==='other'&&!['single_point','double_point','analog'].includes(p.type)));
-   const page=points.filter(p=>p.id>q.get('after')).slice(0,Number(q.get('limit'))).map(p=>({...p,channelEnabled:configuration.channels.find(c=>c.id===p.channelId)?.enabled!==false}));
+   if(q.get('order')==='source')points.sort((a,b)=>a.channelId.localeCompare(b.channelId)||(a.sourceOrder===undefined)-(b.sourceOrder===undefined)||(a.sourceSheetOrder||0)-(b.sourceSheetOrder||0)||(a.sourceOrder||0)-(b.sourceOrder||0)||a.id.localeCompare(b.id));
+   const start=q.get('after')?points.findIndex(p=>p.id===q.get('after'))+1:0;
+   const page=points.slice(start,start+Number(q.get('limit'))).map(p=>({...p,channelEnabled:configuration.channels.find(c=>c.id===p.channelId)?.enabled!==false}));
    result.catalog={points:page,count:points.length,cursors:['',...points.filter((_,i)=>i%100===99&&i+1<points.length).map(p=>p.id)],nextAfterPointId:page.length&&points.at(-1).id!==page.at(-1).id?page.at(-1).id:null};
   } else throw Error('unexpected request '+url);
   return new Response(JSON.stringify(result),{headers:{'Content-Type':'application/json'}});
@@ -25,6 +28,15 @@ test('local directory reads bounded catalog and rejects stale generation',async(
  const channels=await client.channels({expectedActiveRevisionId:'local-g3'});assert.equal(channels.channels[0].channelKey,channelKeyFor({nodeId:'local-node',channelId:'c1'}));
  const page=await client.points({expectedActiveRevisionId:'local-g3',limit:100});assert.equal(page.points[0].name,'开关');assert.equal(page.points[0].canReadHistory,false);
  await assert.rejects(client.points({expectedActiveRevisionId:'local-g2'}),error=>error.status===409);assert.equal(urls.length,2);assert.match(urls[1],/\/catalog\?/);
+});
+test('source order and original ordinals survive paging and type filters',async()=>{
+ const points=Array.from({length:205},(_,i)=>({id:`p${String(204-i).padStart(3,'0')}`,channelId:'c1',name:`point ${i+1}`,type:'single_point',sourceSheet:'遥信',sourceSheetOrder:1,sourceOrder:i+1}));
+ points.push({id:'p-missing',channelId:'c1',name:'old',type:'single_point'});
+ const {client}=fixture({...config,points});const fields={channelKey:channelKeyFor({nodeId:'local-node',channelId:'c1'}),pointKind:'signal',expectedActiveRevisionId:'local-g3'};
+ const first=await client.points({...fields,limit:100}),next=await client.points({...fields,limit:100,afterPointId:first.nextAfterPointId}),last=await client.points({...fields,limit:100,afterPointId:next.nextAfterPointId});
+ assert.deepEqual(first.points.slice(0,3).map(p=>p.sourceOrdinal),[1,2,3]);assert.equal(next.points[0].sourceOrdinal,101);assert.equal(last.points.at(-1).sourceOrdinal,null);
+ assert.equal(new Set([...first.points,...next.points,...last.points].map(p=>p.pointId)).size,206);
+ const rows=sortPointDirectory(last.points);assert.deepEqual(rows.map(p=>p.displayOrdinal),[201,202,203,204,205,'—']);
 });
 test('bounded pages preserve filters, cursors and reuse one index response',async()=>{
  const points=Array.from({length:1050},(_,i)=>({id:`p${String(1049-i).padStart(4,'0')}`,channelId:i%2?'c1':'c2',name:i%3?'Switch':'Voltage',type:i%3?'single_point':'analog'}));

@@ -1,3 +1,4 @@
+import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {PublicationProgress} from '../../features/project/PublicationProgress.jsx';
 import {runtimeFocus} from '../../features/forwarding/runtime-focus.mjs';
@@ -142,7 +143,7 @@ export function ProjectSetup({context}) {
   const callbacks=useRef(context),current=useRef(true),serial=useRef(0),revision=useRef(''),snapshot=useRef(null),inputRef=useRef(null),busyRef=useRef(false);
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
-  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch}):createSetupClient({projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.localForward]);
+  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.localForward]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
   useEffect(()=>{setPointPage(false);setPointEditing(false);setPointChannel('');setStatePage(false);setStatePageDirty(false);setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);},[context.revisionId,context.project?.projectId,context.epoch]);
   useEffect(()=>{if(!dirty&&!importProgress&&!receiverPending&&!statePageDirty&&!stateSaveUnknown&&!stateApplyPending&&!stateExternalPending&&!pointEditing&&!auxiliaryPending&&!batchImport)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,importProgress,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,batchImport]);
@@ -282,7 +283,7 @@ export function ProjectSetup({context}) {
     let info=snapshot.current;let id=revision.current||context.revisionId;
     const project=context.project;
     if(!id||(!info?.setup&&project.status==='pending_activation'&&!project.activeRevisionId)){
-      id=id||'draft-'+crypto.randomUUID();
+      id=id||'draft-'+randomUuid();
       const result=await client.initialize({revisionId:id,expectedProjectRowVersion:info?.projectRowVersion||project.rowVersion,name:name.trim()||project.name,scheme});
       revision.current=id;info=await client.read(id);setLoaded(info);
     }else if(!info){info=await client.read(id);setLoaded(info);}
@@ -296,7 +297,7 @@ export function ProjectSetup({context}) {
   async function createImportDraft(){
     if(!client||busyRef.current||dirty||context.revisionId||context.project?.activeRevisionId)return;
     busyRef.current=true;setBusy(true);setMessage('');
-    try{const id='draft-'+crypto.randomUUID();const result=await client.initialize({revisionId:id,expectedProjectRowVersion:context.project.rowVersion,name:name.trim()||context.project.name,scheme:'forward'});
+    try{const id='draft-'+randomUuid();const result=await client.initialize({revisionId:id,expectedProjectRowVersion:context.project.rowVersion,name:name.trim()||context.project.name,scheme:'forward'});
       if(!current.current)return;revision.current=id;const info=await client.read(id);if(!current.current)return;setLoaded(info);setInput(editable(info.setup));setScheme('forward');
       setBackupAutoOpen(true);callbacks.current.onCommitted?.({revisionId:id,projectName:info.projectName,revisionRowVersion:result.revisionRowVersion,generated:false});setFailure(false);setMessage('空白草稿已创建，可以导入配置。');
     }catch(error){errorMessage(error);}finally{busyRef.current=false;if(current.current)setBusy(false);}
@@ -322,17 +323,21 @@ export function ProjectSetup({context}) {
       const releaseOperation=beginLocalForwardOperation();
       let enterRealtime=false;
       busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存并生效…');
+      let confirmedReceipt=null;
       try {
         const receipt=await client.saveAndApply(structuredClone(inputRef.current));
+        confirmedReceipt=receipt;
         const info=await client.read();if(!current.current)return;
-        setLoaded(info);setInput(editable(info.setup));setDirty(false);setFailure(false);
-        setMessage(['running','degraded'].includes(receipt.runtimeState)?'配置已保存并生效。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，运行状态待核验。');
+        setLoaded(info);setInput(editable(info.setup));setDirty(false);setFailure(receipt.runtimeState==='degraded');
+        setMessage(receipt.runtimeState==='running'?'配置已保存并生效。':receipt.runtimeState==='degraded'?'配置已保存并生效，运行状态降级，请查看通道状态。':receipt.runtimeState==='starting'?'配置已保存，正在启动。':'配置已保存，运行状态待核验。');
         void refreshLocalRuntime();
         callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:true});
         enterRealtime=['running','degraded'].includes(receipt.runtimeState)
           && receipt.generation===info.revisionRowVersion;
       } catch(error){
-        if(error.saved){
+        if(confirmedReceipt && error.status!==401 && error.status!==403){
+          if(current.current){setFailure(true);setUncertain(true);setMessage('配置已保存，但当前配置读取暂不可用，请读取当前配置和运行状态后再操作。');}
+        }else if(error.saved){
           try{const info=await client.read();if(current.current){setLoaded(info);setInput(editable(info.setup));setDirty(false);}}catch{}
           if(current.current){setFailure(true);setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}
         }else if(error.unknown){if(current.current){setFailure(true);setUncertain(true);setMessage(error.message);}}
@@ -496,7 +501,7 @@ export function ProjectSetup({context}) {
       await withPendingWriteLock(`state-defaults:${context.project.projectId}:${revision.current}`,async()=>{
         if(readPendingWrite(stateSaveKey())||readPendingWrite(`state-defaults-unknown:${context.actorUserId||''}:${context.project.projectId}:${revision.current}`))throw Error('已有待核查写入，请先核查原操作。');
         const setup={...structuredClone(inputRef.current),stateDefaults};
-        const pending={operationId:'op-'+crypto.randomUUID()};
+        const pending={operationId:'op-'+randomUuid()};
         rememberStateSave(pending);
         try {receipt=await client.save({revisionId:revision.current,expectedRevisionRowVersion:loaded.revisionRowVersion,expectedSetupRowVersion:loaded.setupRowVersion,setup,operationId:pending.operationId});}
         catch(error) {

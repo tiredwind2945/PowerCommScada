@@ -1,3 +1,4 @@
+import {randomUuid,sha256Hex} from '../../shared/crypto/browser-crypto.mjs';
 import {recoverPublicationRead} from './publication-read.mjs';
 import {stateDefaultsPageView,stateCategories} from './state-defaults-model.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
@@ -24,7 +25,7 @@ function validIdentityReviews(reviews,issues) {
     });
   });
 }
-export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, onRecovery = () => {}, makeId = () => 'op-' + crypto.randomUUID()}) {
+export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = () => true, onRecovery = () => {}, makeId = () => 'op-' + randomUuid()}) {
   if (!id(projectId)) throw Error('工程标识无效。');
   const request = createScadaRequester(fetchImpl,{timeoutMs:240000});
   // Import checks have no persistent receipt to recover. Keep their bounded
@@ -59,7 +60,7 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
     },
     operation: operationId=>get('operation',{operationId}),
     uploadPdf: async ({fileId,sha256,bytes})=>{
-      const uploadId='upload-'+crypto.randomUUID();
+      const uploadId='upload-'+randomUuid();
       for(let offset=0;offset<bytes.length;offset+=1024*1024){
         const chunk=bytes.subarray(offset,Math.min(bytes.length,offset+1024*1024));let binary='';for(let i=0;i<chunk.length;i+=16384)binary+=String.fromCharCode(...chunk.subarray(i,i+16384));
         const options={method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,uploadId,fileId,sha256,totalBytes:bytes.length,offset,contentBase64:btoa(binary)})};
@@ -103,14 +104,14 @@ export function validateSetupFiles(data){
   if(total>limits.rawBytes)throw Error(`全部非 PDF 原始文件合计不得超过 ${limits.rawBytes/1024/1024} MiB。`);
 }
 export function emptySetup(projectId,scheme='auxiliary'){return {schemaVersion:1,projectId,scheme,sources:[],drawings:[],resolutions:{}};}
-export function newSource(){return {channelId:'channel-'+crypto.randomUUID(),name:'采集通道',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'',port:0,commonAddress:0,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[]};}
-export async function readSetupFile(file, drawing=false,{cadReaderFactory=createCadWorkerClient,convertDwg,uploadPdf,fileId='file-'+crypto.randomUUID()}={}) {
+export function newSource(){return {channelId:'channel-'+randomUuid(),name:'采集通道',vendor:'',protocolId:'iec104',nodeId:'',remoteAddress:'',port:0,commonAddress:0,stationTimeZone:'UTC',equipmentCode:'',equipmentName:'',category:'general',stationCode:'site',stationName:'',files:[]};}
+export async function readSetupFile(file, drawing=false,{cadReaderFactory=createCadWorkerClient,convertDwg,uploadPdf,fileId='file-'+randomUuid()}={}) {
   const format=file.name.split('.').pop().toLowerCase(),limit=drawing&&format==='pdf'?128*1024*1024:2*1024*1024;
   if(file.size===0||file.size>limit)throw Error(drawing&&format==='pdf'?'PDF 原件须为 1 字节至 128 MiB。':'每个文件须为 1 字节至 2 MiB。');if(!(drawing?['dxf','dwg','pdf']:['csv','tsv','xls','xlsx','txt']).includes(format))throw Error(drawing?'图纸原文件支持 PDF / ASCII DXF / DWG。':'点表支持 UTF-8 CSV / TSV、XLS / XLSX，或逗号 / 制表符分隔的 UTF-8 TXT。');
   if(drawing&&format!=='pdf'){if(format==='dwg'&&!convertDwg)throw Error('服务器尚未启用 DWG 转换，请先导出 ASCII DXF。');const converted=format==='dwg'?await convertDwg(file):file;const reader=cadReaderFactory();try{await reader.load(converted);}finally{reader.close();}}
   const bytes=new Uint8Array(await file.arrayBuffer());
   if(format==='pdf'){const decode=new TextDecoder('latin1');if(!decode.decode(bytes.subarray(0,8)).startsWith('%PDF-')||!decode.decode(bytes.subarray(Math.max(0,bytes.length-4096))).includes('%%EOF'))throw Error('PDF 文件头尾无效，文件可能损坏。');}
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  const hash=await sha256Hex(bytes);
   if(format==='pdf'&&uploadPdf)return {fileId,name:file.name,format,sha256:hash,sheetName:'',headerRow:1,mapping:{},defaults:{},...await uploadPdf({fileId,sha256:hash,bytes})};
   let binary='';for(let n=0;n<bytes.length;n+=16384)binary+=String.fromCharCode(...bytes.subarray(n,n+16384));
   return {fileId,name:file.name,format,contentBase64:btoa(binary),sha256:hash,sheetName:'',headerRow:1,mapping:{},defaults:{}};

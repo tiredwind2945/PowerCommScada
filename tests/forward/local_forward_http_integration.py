@@ -150,6 +150,10 @@ def main():
             status, _, body=request(port,'GET',catalog_url,headers=auth)
             catalog=json.loads(body)['catalog']
             assert status==200 and catalog['count']==1 and catalog['cursors']==[''] and catalog['points'][0]['id']=='p1' and not catalog['points'][0]['channelEnabled'],(status,body)
+            status, _, body=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'order':'source'}),headers=auth)
+            assert status==200 and json.loads(body)['catalog']['points'][0]['id']=='p1',(status,body)
+            status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'order':'invalid'}),headers=auth)
+            assert status==400
             status, _, body=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'kind':'','pointType':'analog'}),headers=auth)
             assert status==200 and json.loads(body)['catalog']['count']==0,(status,body)
             status, _, _=request(port,'GET',endpoint+'catalog?'+urlencode({**catalog_query,'pointType':'invalid'}),headers=auth);assert status==400

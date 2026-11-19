@@ -1,3 +1,4 @@
+import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
 import React, {useEffect, useRef, useState} from 'react';
 import {Dialog} from '../../shared/ui/engineering-ui.jsx';
 import {IpAddressInput} from '../../shared/ui/IpAddressInput.jsx';
@@ -7,7 +8,7 @@ import {updateBatchIp} from './batch-ip.mjs';
 import './batch-point-import.css';
 
 const fileAccept='.csv,.tsv,.xls,.xlsx,.txt';
-const makeRow=file=>({id:crypto.randomUUID(),channelId:'channel-'+crypto.randomUUID(),file,ip:'',status:'waiting',message:'',upload:null,result:null});
+const makeRow=file=>({id:randomUuid(),channelId:'channel-'+randomUuid(),file,ip:'',status:'waiting',message:'',upload:null,result:null});
 
 export function BatchPointImport({setup, client, isCurrent, onSessionExpired, onClose, onApply}) {
   const [rows,setRows]=useState([]);
