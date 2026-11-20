@@ -23,6 +23,18 @@ bool sameRequest(const ControlRequest &request,const ControlActor &actor,const C
         &&request.sourceGeneration==command.target.sourceGeneration&&request.deadlineUtc==command.deadlineUtc
         &&actor.actorId==command.actor.actorId&&actor.system==command.actor.system;
 }
+bool feedbackTypeValid(const ControlCommand &command,const realtime::TypedValue &value){
+    if(!command.target.operation)return std::holds_alternative<bool>(value);
+    return command.target.feedback&&command.target.feedback->predicate
+        &&controlObservationSupportsPredicate(*command.target.feedback->predicate,value);
+}
+bool feedbackValueMatches(const ControlCommand &command,const realtime::TypedValue &value){
+    if(!feedbackTypeValid(command,value))return false;
+    const auto &feedback=*command.target.feedback;
+    if(!command.target.operation)return std::get<bool>(value)==feedback.expectedValue;
+    return controlPredicateMatches(*feedback.predicate,value,
+        feedback.parameterRelative?QStringView(command.parameter.value):QStringView{});
+}
 ControlOutcome eligibilityOutcome(const QString &reason) {
     if(reason=="CONTROL_EXPIRED")return ControlOutcome::Expired;
     if(reason=="CONTROL_FORBIDDEN"||reason=="CONTROL_APPROVER_FORBIDDEN")return ControlOutcome::Forbidden;
@@ -103,22 +115,32 @@ QString ControlService::permissiveBlockReason(const ControlTarget &target,QStrin
         for(const auto &p:target.permissives){
             ControlCommand scoped;scoped.projectId=projectId.toString();scoped.target=target;
             scoped.target.pointId=p.pointId;scoped.target.targetBindingId=p.bindingId;scoped.target.sourceGeneration=p.sourceGeneration;scoped.target.permissives.clear();
+            if(target.operation){scoped.target.nodeId=p.nodeId;scoped.target.operation->maximumAgeMillis=p.maximumAgeMillis;}
             if(!allowed(actor,u"point.read",scoped,nowUtc))return "CONTROL_FORBIDDEN";
             const auto state=m_runtime(projectId,scoped.target);
-            if(!state||!state->current||!state->goodQuality||!state->nodeOnline||state->sessionEpoch!=base->sessionEpoch||state->streamId!=base->streamId
+            if(!state||!state->current||!state->goodQuality||!state->nodeOnline||!state->sessionEpoch
+                ||(scoped.target.nodeId==target.nodeId&&(state->sessionEpoch!=base->sessionEpoch||state->streamId!=base->streamId))
                 ||state->configRevision!=target.configRevision||state->sourceGeneration!=p.sourceGeneration||!state->observation)
                 return "CONTROL_PERMISSIVE_UNAVAILABLE";
             const auto &point=*state->observation;
             const auto checked=effectiveNow(nowUtc);const auto received=point.receivedTime;
-            if(!checked.isValid()||received.seconds<checked.toSecsSinceEpoch()-30||received.seconds>checked.toSecsSinceEpoch()
-                ||received.nanos>=1000000000||received.seconds*1000+received.nanos/1000000>checked.toMSecsSinceEpoch()
-                ||checked.toMSecsSinceEpoch()-(received.seconds*1000+received.nanos/1000000)>30000
+            if(!checked.isValid()||received.seconds>checked.toSecsSinceEpoch()
+                ||received.nanos>=1000000000||(received.seconds==checked.toSecsSinceEpoch()&&received.nanos/1000000>checked.toMSecsSinceEpoch()%1000)
                 ||point.pointId!=p.pointId||point.bindingId!=p.bindingId||QString::number(point.sourceGeneration)!=p.sourceGeneration
                 ||point.quality.validity!=realtime::Validity::Good||point.quality.freshness!=realtime::Freshness::Fresh||point.quality.test||point.quality.substituted)
                 return "CONTROL_PERMISSIVE_UNAVAILABLE";
-            const auto value=std::get_if<bool>(&point.value);
-            if(!value)return "CONTROL_PERMISSIVE_UNAVAILABLE";
-            if(*value!=p.expectedValue){
+            const auto maxAge=target.operation?p.maximumAgeMillis:30000;
+            if(maxAge>0&&(received.seconds<checked.toSecsSinceEpoch()-(maxAge/1000+1)
+                ||checked.toMSecsSinceEpoch()-(received.seconds*1000+received.nanos/1000000)>maxAge))return "CONTROL_PERMISSIVE_UNAVAILABLE";
+            bool satisfied=false;
+            if(target.operation){
+                if(!p.predicate||!controlObservationSupportsPredicate(*p.predicate,point.value))return "CONTROL_PERMISSIVE_UNAVAILABLE";
+                satisfied=controlPredicateMatches(*p.predicate,point.value);
+            }else{
+                const auto value=std::get_if<bool>(&point.value);if(!value)return "CONTROL_PERMISSIVE_UNAVAILABLE";
+                satisfied=*value==p.expectedValue;
+            }
+            if(!satisfied){
                 if(p.role=="remote")return "CONTROL_REMOTE_REQUIRED";
                 if(p.role=="maintenance")return "CONTROL_MAINTENANCE_BLOCKED";
                 if(p.role=="fault")return "CONTROL_FAULT_BLOCKED";
@@ -132,6 +154,9 @@ QString ControlService::permissiveBlockReason(const ControlTarget &target,QStrin
 QString ControlService::eligibility(const ControlCommand &command,const QDateTime &nowUtc,
     bool requireApproval,ControlRuntimeState *runtime) {
     if(!m_enabled)return "CONTROL_DISABLED";
+    // The v2 execution/feedback capability is enabled only after the complete
+    // typed Forward path has been assembled and negotiated. Never down-convert.
+    if(command.target.operation)return "CONTROL_DEVICE_OPERATIONS_UNAVAILABLE";
     if(command.archived)return "CONTROL_ARCHIVED";
     const auto checked=effectiveNow(nowUtc);
     if(!checked.isValid()||checked>=command.deadlineUtc)return "CONTROL_EXPIRED";
@@ -155,17 +180,17 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
             return "CONTROL_APPROVAL_REQUIRED";
         if(!allowed(command.approver,u"control.approve",command,checked))return "CONTROL_APPROVER_FORBIDDEN";
     }
-    auto latest=m_repository.findPublishedTargets(command.projectId);
-    if(!latest)return "CONTROL_STORAGE_UNAVAILABLE";
-    if(!latest.value()||!validateControlTargetSet(*latest.value())||latest.value()->projectId!=command.projectId
-        ||latest.value()->revisionId!=command.target.configRevision)
-        return "CONTROL_REVISION_CHANGED";
-    bool matching=false;
-    for(const auto &target:latest.value()->targets)
-        if(target.targetId==command.target.targetId&&controlTargetToJson(target)==controlTargetToJson(command.target)) { matching=true;break; }
-    if(!matching)return "CONTROL_TARGET_CHANGED";
+    auto latestTarget=m_repository.findPublishedTarget(command.projectId,command.target.targetId);
+    if(!latestTarget)return "CONTROL_STORAGE_UNAVAILABLE";
+    if(!latestTarget.value()||!validateControlTarget(*latestTarget.value())
+        ||latestTarget.value()->configRevision!=command.target.configRevision)return "CONTROL_REVISION_CHANGED";
+    if(controlTargetToJson(*latestTarget.value())!=controlTargetToJson(command.target))return "CONTROL_TARGET_CHANGED";
     if(command.actor.system&&!command.idempotencyKey.startsWith("s."))return "CONTROL_SYSTEM_SCENE_REQUIRED";
     if(command.idempotencyKey.startsWith("s.")){
+        auto latest=m_repository.findPublishedTargets(command.projectId);
+        if(!latest)return "CONTROL_STORAGE_UNAVAILABLE";
+        if(!latest.value()||!validateControlTargetSet(*latest.value())||latest.value()->schemaVersion!=1
+            ||latest.value()->revisionId!=command.target.configRevision)return "CONTROL_SCENE_CHANGED";
         const auto parts=command.idempotencyKey.split('.');
         if(parts.size()!=4||controlSceneCommandId(parts[1],parts[2],parts[3].toInt())!=command.idempotencyKey
             ||command.commandId!=command.idempotencyKey)return "CONTROL_SCENE_INVALID";
@@ -207,7 +232,7 @@ QString ControlService::eligibility(const ControlCommand &command,const QDateTim
         const auto input=m_runtime(command.projectId,source.target);
         if(!input||!input->current||!input->goodQuality||!input->nodeOnline||!input->observation||input->streamId.isEmpty()
             ||input->sessionEpoch!=state->sessionEpoch||input->configRevision!=command.target.configRevision||input->sourceGeneration!=f.sourceGeneration
-            ||!std::holds_alternative<bool>(input->observation->value))return "CONTROL_FEEDBACK_UNAVAILABLE";
+            ||!feedbackTypeValid(command,input->observation->value))return "CONTROL_FEEDBACK_UNAVAILABLE";
         if(command.feedbackEvidence&&input->streamId!=command.feedbackEvidence->streamId)return "CONTROL_FEEDBACK_SOURCE_CHANGED";
     }
     const auto blocked=permissiveBlockReason(command.target,command.projectId,command.actor,checked);
@@ -280,13 +305,10 @@ ControlResult ControlService::request(const ControlRequest &request,const Contro
     }
     if(request.deadlineUtc<=nowUtc||request.deadlineUtc>nowUtc.addSecs(MaximumControlDeadlineSeconds))
         return failure(ControlOutcome::InvalidRequest,"CONTROL_DEADLINE_INVALID");
-    auto targets=m_repository.findPublishedTargets(request.projectId);
-    if(!targets)return databaseFailure(targets.error());
-    if(!targets.value()||!validateControlTargetSet(*targets.value())||targets.value()->projectId!=request.projectId)
-        return failure(ControlOutcome::NotFound,"CONTROL_TARGET_NOT_FOUND");
-    ControlCommand command; bool found=false;
-    for(const auto &target:targets.value()->targets)if(target.targetId==request.targetId) {command.target=target;found=true;break;}
-    if(!found)return failure(ControlOutcome::NotFound,"CONTROL_TARGET_NOT_FOUND");
+    auto target=m_repository.findPublishedTarget(request.projectId,request.targetId);
+    if(!target)return databaseFailure(target.error());
+    if(!target.value()||!validateControlTarget(*target.value()))return failure(ControlOutcome::NotFound,"CONTROL_TARGET_NOT_FOUND");
+    ControlCommand command;command.target=*target.value();
     if(command.target.configRevision!=request.configRevision||command.target.sourceGeneration!=request.sourceGeneration)
         return failure(ControlOutcome::Conflict,"CONTROL_TARGET_VERSION_CONFLICT");
     command.projectId=request.projectId;command.commandId=request.commandId;command.idempotencyKey=request.idempotencyKey;
@@ -309,7 +331,7 @@ ControlResult ControlService::requestSceneStep(QStringView projectId,QStringView
     const auto id=controlSceneCommandId(sceneId,runId,stepIndex);
     if(id.isEmpty()||!isControlIdentifier(projectId)||!isControlIdentifier(revisionId))return failure(ControlOutcome::InvalidRequest,"CONTROL_SCENE_INVALID");
     auto result=m_repository.findPublishedTargets(projectId);if(!result)return databaseFailure(result.error());
-    if(!result.value()||!validateControlTargetSet(*result.value())||result.value()->projectId!=projectId||result.value()->revisionId!=revisionId)return failure(ControlOutcome::Conflict,"CONTROL_REVISION_CHANGED");
+    if(!result.value()||!validateControlTargetSet(*result.value())||result.value()->schemaVersion!=1||result.value()->projectId!=projectId||result.value()->revisionId!=revisionId)return failure(ControlOutcome::Conflict,"CONTROL_REVISION_CHANGED");
     const auto &set=*result.value();const ControlScene *scene=nullptr;
     for(const auto &entry:set.scenes)if(entry.sceneId==sceneId)scene=&entry;
     if(!scene||!scene->enabled||stepIndex>=scene->steps.size())return failure(ControlOutcome::UnsafeState,"CONTROL_SCENE_DISABLED");
@@ -403,27 +425,56 @@ ControlResult ControlService::receipt(QStringView projectId,QStringView commandI
     return transition(command,result,std::move(reasonCode),nowUtc);
 }
 
+ControlResult ControlService::observeDependencyLoss(QStringView projectId,QStringView commandId,
+    const realtime::PointPartitionIdentity &identity,quint64 sessionEpoch,
+    const QSet<QString> &points,const QDateTime &nowUtc) {
+    auto current=load(projectId,commandId);if(!current.succeeded())return current;
+    auto command=*current.command;
+    if(command.archived||command.status!=ControlStatus::Sent||identity.projectId!=projectId
+        ||identity.nodeId!=command.target.nodeId||identity.configRevision!=command.target.configRevision
+        ||sessionEpoch!=command.executionGeneration
+        ||(command.feedbackEvidence&&identity.streamId!=command.feedbackEvidence->streamId))return current;
+    bool affected=points.contains(command.target.pointId)
+        ||(command.target.feedback&&points.contains(command.target.feedback->pointId));
+    for(const auto &permit:command.target.permissives)affected|=points.contains(permit.pointId);
+    if(!affected)return current;
+    command.auditActorId="control-service";
+    return transition(command,ControlStatus::ResultUnknown,"CONTROL_REQUIRED_INPUT_LOST",nowUtc);
+}
+
 ControlResult ControlService::observeFeedback(QStringView projectId,QStringView commandId,
     const realtime::PointPartitionBatch *batch,const QDateTime &nowUtc,bool inputLost){
     auto current=load(projectId,commandId);if(!current.succeeded())return current;
     auto command=*current.command;
-    if(command.archived||command.status!=ControlStatus::Sent||!command.target.feedback||!command.feedbackEvidence||!command.feedbackEvidence->protocolCompletedAtUtc.isValid())return current;
+    if(command.archived||command.status!=ControlStatus::Sent||!command.target.feedback||!command.feedbackEvidence)return current;
     command.auditActorId="control-service";const auto &f=*command.target.feedback;auto &e=*command.feedbackEvidence;
     const auto unknown=[&](QString reason){return transition(command,ControlStatus::ResultUnknown,std::move(reason),nowUtc);};
     const auto checked=effectiveNow(nowUtc);
     if(inputLost)return unknown("CONTROL_FEEDBACK_INPUT_LOST");
     if(!checked.isValid()||checked>=e.deadlineUtc)return unknown("CONTROL_FEEDBACK_TIMEOUT");
+    const auto requiredCurrent=[&](const ControlTarget &required){
+        const auto observed=m_runtime?m_runtime(projectId,required):std::nullopt;
+        return observed&&observed->current&&observed->goodQuality&&observed->nodeOnline
+            &&observed->sessionEpoch==command.executionGeneration&&observed->configRevision==command.target.configRevision
+            &&observed->sourceGeneration==required.sourceGeneration&&observed->streamId==e.streamId;
+    };
+    if(!requiredCurrent(command.target))return unknown("CONTROL_REQUIRED_INPUT_LOST");
+    for(const auto &permit:command.target.permissives){
+        auto required=command.target;required.permissives.clear();required.feedback.reset();
+        required.pointId=permit.pointId;required.targetBindingId=permit.bindingId;required.sourceGeneration=permit.sourceGeneration;
+        if(!requiredCurrent(required))return unknown("CONTROL_REQUIRED_INPUT_LOST");
+    }
     auto source=command.target;source.feedback.reset();source.permissives.clear();source.pointId=f.pointId;source.targetBindingId=f.bindingId;source.sourceGeneration=f.sourceGeneration;
     const auto state=m_runtime?m_runtime(projectId,source):std::nullopt;
     if(state&&!state->feedbackMonitoring)return unknown("CONTROL_FEEDBACK_UNAVAILABLE");
     if(!state||!state->current||!state->goodQuality||!state->nodeOnline||state->sessionEpoch!=command.executionGeneration
-        ||state->configRevision!=command.target.configRevision||state->sourceGeneration!=f.sourceGeneration||state->streamId!=e.streamId||!state->observation||!std::holds_alternative<bool>(state->observation->value))return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
-    if(!batch)return current;
+        ||state->configRevision!=command.target.configRevision||state->sourceGeneration!=f.sourceGeneration||state->streamId!=e.streamId||!state->observation||!feedbackTypeValid(command,state->observation->value))return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
+    if(!batch||!e.protocolCompletedAtUtc.isValid())return current;
     if(batch->identity.projectId!=projectId||batch->identity.nodeId!=source.nodeId)return current;
     if(batch->identity.configRevision!=command.target.configRevision||batch->identity.streamId!=e.streamId||batch->sessionEpoch!=command.executionGeneration)return unknown("CONTROL_FEEDBACK_SOURCE_CHANGED");
     for(const auto &update:batch->updates){const auto &p=update.point;if(p.pointId!=f.pointId)continue;
         if(p.bindingId!=f.bindingId||QString::number(p.sourceGeneration)!=f.sourceGeneration||p.quality.validity!=realtime::Validity::Good
-            ||p.quality.freshness!=realtime::Freshness::Fresh||p.quality.test||p.quality.substituted||!std::holds_alternative<bool>(p.value))return unknown("CONTROL_FEEDBACK_INPUT_UNSAFE");
+            ||p.quality.freshness!=realtime::Freshness::Fresh||p.quality.test||p.quality.substituted||!feedbackTypeValid(command,p.value))return unknown("CONTROL_FEEDBACK_INPUT_UNSAFE");
         const auto received=p.receivedTime;
         if(received.nanos>=1000000000||received.seconds<e.armedAtUtc.toSecsSinceEpoch()||received.seconds>checked.toSecsSinceEpoch())continue;
         const auto ms=received.seconds*1000+received.nanos/1000000;
@@ -431,12 +482,13 @@ ControlResult ControlService::observeFeedback(QStringView projectId,QStringView 
             ||received.seconds<e.baselineReceived.seconds||(received.seconds==e.baselineReceived.seconds&&received.nanos<=e.baselineReceived.nanos))continue;
         if(p.sourceTime&&p.sourceTime->trusted&&(p.sourceTime->instant.seconds>checked.toSecsSinceEpoch()||p.sourceTime->instant.seconds<e.armedAtUtc.toSecsSinceEpoch()
             ||p.sourceTime->instant.seconds==e.armedAtUtc.toSecsSinceEpoch()&&p.sourceTime->instant.nanos/1000000<=e.armedAtUtc.toMSecsSinceEpoch()%1000))continue;
-        if(std::get<bool>(p.value)!=f.expectedValue)continue;
+        if(!feedbackValueMatches(command,p.value))continue;
         QJsonObject quality{{"validity","good"},{"freshness","fresh"},{"test",false},{"substituted",false}};
         if(p.quality.raw)quality["raw"]=QJsonObject{{"protocol",p.quality.raw->protocol},{"bits",QString::number(p.quality.raw->bits)}};
         QJsonValue sourceTime=QJsonValue::Null;
         if(p.sourceTime)sourceTime=QJsonObject{{"seconds",QString::number(p.sourceTime->instant.seconds)},{"nanos",int(p.sourceTime->instant.nanos)},{"precision",int(p.sourceTime->precision)},{"trusted",p.sourceTime->trusted}};
-        e.sample=QJsonObject{{"sequence",QString::number(update.sequence)},{"value",std::get<bool>(p.value)},{"receivedSeconds",QString::number(received.seconds)},{"receivedNanos",int(received.nanos)},{"sourceTime",sourceTime},{"quality",quality}};
+        const QJsonValue recorded=command.target.operation?QJsonValue(controlObservationValueToJson(p.value)):QJsonValue(std::get<bool>(p.value));
+        e.sample=QJsonObject{{"sequence",QString::number(update.sequence)},{"value",recorded},{"receivedSeconds",QString::number(received.seconds)},{"receivedNanos",int(received.nanos)},{"sourceTime",sourceTime},{"quality",quality}};
         return transition(command,ControlStatus::ProtocolCompleted,
             command.target.executionMode=="protocol"?QStringLiteral("CONTROL_PROTOCOL_FEEDBACK_MATCHED"):QStringLiteral("CONTROL_SIMULATION_FEEDBACK_MATCHED"),nowUtc);
     }

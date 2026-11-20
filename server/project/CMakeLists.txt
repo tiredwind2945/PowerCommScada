@@ -1,5 +1,8 @@
 powercommscada_add_module(powercommscada_project project)
 target_sources(powercommscada_project PRIVATE
+    include/powercommscada/project/PlainInstanceRecords.h
+    src/package/PlainInstanceRecords.cpp)
+target_sources(powercommscada_project PRIVATE
     include/powercommscada/project/ForwardBackupInventory.h
     src/package/ForwardBackupInventory.cpp
     include/powercommscada/project/ForwardConfigurationCapture.h
@@ -210,3 +213,6 @@ target_sources(powercommscada_project PRIVATE src/package/RuntimeBundlePackageCo
 target_sources(powercommscada_project PRIVATE src/package/ReportPackageCodec.cpp)
 target_sources(powercommscada_project PRIVATE src/package/ForwardNodePackageCodec.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercommscada_report)
+
+target_sources(powercommscada_project PRIVATE src/package/StatisticsPackageCodec.cpp)
+target_link_libraries(powercommscada_project PRIVATE powercommscada_statistics)

@@ -1,4 +1,5 @@
 #include "powercommscada/app/HistoryInputRouting.h"
+#include "powercommscada/realtime/PointEvidencePlan.h"
 #include "powercommscada/app/ForwardIngress.h"
 #include "powercommscada/app/PointCheckpointService.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
@@ -418,6 +419,20 @@ bool ForwardIngress::setAlarmAnchorPersister(AlarmAnchorPersister persist)
     m_alarmAnchorPersister = std::move(persist);
     return true;
 }
+std::optional<QHash<QString,history::HistoryRecordPolicy>> ForwardIngress::evidenceHistoryPolicies(const realtime::PointPartitionIdentity &identity)const{
+    if(QThread::currentThread()!=thread())return {};
+    for(const auto &peer:m_trustedPeers)if(peer.registration.nodeId==identity.nodeId){
+        if(peer.trustedConfigRevisions.value(identity.projectId)!=identity.configRevision||!peer.publishedHistoryPolicies.contains(identity.projectId))return {};
+        return peer.publishedHistoryPolicies.value(identity.projectId);
+    }
+    return {};
+}
+bool ForwardIngress::setPointEvidenceConsumer(PointEvidenceConsumer consumer)
+{
+    if(QThread::currentThread()!=thread()||m_server.serverPort()!=0)return false;
+    m_pointEvidenceConsumer=std::move(consumer);
+    return true;
+}
 bool ForwardIngress::setRecoveryObservationPersister(RecoveryObservationPersister persist){
     if(!persist)return setValidatedRecoveryObservationPersister({});
     return setValidatedRecoveryObservationPersister([persist=std::move(persist)](const PowerComm::ForwardWire::Recovery::ValidatedBatch &batch){
@@ -758,6 +773,7 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
         }
         integration::forward_::TrustedForwardPeer peer;
         peer.supportedOptionalCapabilities = m_supportedOptionalCapabilities;
+        if(!m_pointEvidenceConsumer)peer.supportedOptionalCapabilities.remove(QStringLiteral("pointDependencyIsolationV1"));
         if(m_protocolEventPersister)peer.supportedOptionalCapabilities.insert("protocolEventsV1");else peer.supportedOptionalCapabilities.remove("protocolEventsV1");
         peer.supportedOptionalCapabilities.insert(QStringLiteral("publicationQuiesceV1"));
         peer.supportedOptionalCapabilities.insert(QStringLiteral("largeSingleModelV1"));
@@ -840,6 +856,15 @@ bool ForwardIngress::start(const AppConfig::ForwardIngressSettings &settings,
                     bool trusted = restored.identity.projectId == projectId
                         && restored.identity.nodeId == registration.nodeId
                         && restored.identity.configRevision == revision.value();
+                    if (restored.coverage) {
+                        QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;
+                        catalog.reserve(bindings->size());
+                        for (auto it = bindings->cbegin(); it != bindings->cend(); ++it)
+                            catalog.append({it.key(), it->bindingId, it->channelId, it->sourceProtocol, it->valueKind, it->typeId});
+                        trusted = trusted && restored.coverage->entries.size() == bindings->size()
+                            && restored.coverage->catalogDigest == PowerComm::ForwardWire::pointCoverageCatalogDigest(
+                                projectId, revision.value(), registration.nodeId, std::move(catalog));
+                    }
                     for (auto it = restored.points.cbegin();
                          trusted && it != restored.points.cend(); ++it) {
                         const auto binding = bindings->constFind(it.key());
@@ -982,6 +1007,14 @@ ForwardIngress::PartitionStats ForwardIngress::partitionStats() const
         }
     }
     return total;
+}
+
+realtime::PointPartitionView ForwardIngress::displayPointView(QStringView nodeId, QStringView projectId) const
+{
+    if (QThread::currentThread() != thread()) return {};
+    const auto session = m_activeNodes.value(nodeId.toString());
+    if (session && session->pointDisplayOnly(projectId)) return session->pointView(projectId);
+    return pointView(nodeId, projectId);
 }
 
 realtime::PointPartitionView ForwardIngress::pointView(QStringView nodeId, QStringView projectId) const
@@ -1241,6 +1274,13 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
             }
             return peer;
         }, epoch, this);
+    if(m_pointEvidenceConsumer)
+        session->setPointEvidenceConsumer([this,session](const auto &batch,const auto &before)->realtime::EvidenceAdmissionResult{
+            const auto *welcome=session->welcome();
+            if(!welcome||welcome->nodeId!=batch.identity.nodeId
+                ||activeSession(batch.identity.nodeId)!=session||!m_pointEvidenceConsumer)return false;
+            return m_pointEvidenceConsumer(batch,before);
+        });
     if(m_isolatedPartitionWorkers)
         session->setIsolatedPartitionReceiver([this](const integration::forward_::PartitionFrameSessionSnapshot &guard,QByteArray frame) {
             if(!m_isolatedPartitionWorkers)return false;
@@ -1311,7 +1351,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
         connect(session, &integration::forward_::ForwardTlsSession::pointSnapshotInstalled,
             this, [this, session, nodeId](const QString &projectId) {
                 if (m_activeNodes.value(nodeId) == session) {
-                    emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
+                    if (!session->pointDisplayOnly(projectId)) emit alarmBoundaryAccepted(session->pointSnapshot(projectId));
                     emit pointPartitionChanged(nodeId, projectId);
                 }
             });
@@ -1371,7 +1411,7 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 this, [this, session, nodeId](const QString &projectId) {
             if (m_activeNodes.value(nodeId) == session) {
                 const auto snapshot = session->pointView(projectId);
-                if (snapshot && snapshot.availability()
+                if (!session->pointDisplayOnly(projectId) && snapshot && snapshot.availability()
                         == realtime::PartitionAvailability::Current
                     && m_checkpointService
                     && !m_checkpointService->submit(snapshot)) {
@@ -1384,11 +1424,22 @@ void ForwardIngress::onPeer(transport::QtTlsFrameConnection *connection)
                 emit pointStateChanged(nodeId, projectId);
             }
         });
+        connect(session,&integration::forward_::ForwardTlsSession::pointEvidenceApplied,this,
+            [this,session,nodeId](const realtime::PointEvidenceBatch &batch,const realtime::PointPartitionView &before){
+                if(m_activeNodes.value(nodeId)!=session)return;
+                const auto plan=realtime::planPointEvidence(batch,before);
+                if(!plan){session->revoke(integration::forward_::ForwardSessionCloseReason::CenterProcessingFailed);return;}
+                emit pointCoverageChanged(nodeId,batch.identity.projectId,plan->affected);
+            });
         connect(session,
                 &integration::forward_::ForwardTlsSession::pointBatchApplied,
                 this, [this, session, nodeId](
                     const realtime::PointPartitionBatch &batch) {
             if (m_activeNodes.value(nodeId) != session) return;
+            if (session->pointDisplayOnly(batch.identity.projectId)) {
+                emit pointDisplayValuesChanged(batch);
+                return;
+            }
             emit pointValuesChanged(batch);
             emit alarmBatchAccepted(batch);
             for (auto peer = m_trustedPeers.cbegin(); peer != m_trustedPeers.cend(); ++peer) {

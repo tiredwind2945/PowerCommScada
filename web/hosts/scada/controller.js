@@ -544,7 +544,7 @@ function renderEngineering() {
   };
   ui?.updateProjectSetup?.({
     business:callbacks.context?.business, localForward:!!callbacks.context?.localForward, patrolUdpSimulation:callbacks.context?.patrolUdpSimulation, actorUserId:state.session?.user?.userId,
-    canOpenForwarding:activeModules.has('forwarding'), canOpenScreens:activeModules.has('screens'),
+    canOpenEquipment:activeModules.has('equipment'), canOpenForwarding:activeModules.has('forwarding'), canOpenScreens:activeModules.has('screens'),
     singlePage:singlePageEngineering(), refreshVersion:data.setupExternalVersion||0,
     publicationPhase:data.flow.phase, publicationDenied:!!data.flow.publishDenied,
     publicationProgress:data.flow.inline ? (data.flow.partitionProgress || (!['idle','restoring'].includes(data.flow.phase) ? {phase:data.flow.phase==='completed'?'confirming':data.flow.phase,message:data.flow.message} : data.flow.inputProgress)) : null,
@@ -628,7 +628,7 @@ function renderEngineering() {
   ui?.updateAcquisition({
     visible:data.view==='acquisition'&&!data.browsingPublished&&currentPath==='/engineering',
     singlePage:singlePageEngineering(),
-    historyVisible:callbacks.context?.business==='central'&&data.view==='acquisition'&&!data.browsingPublished&&currentPath==='/engineering',
+    historyVisible:['central','auxiliary'].includes(callbacks.context?.business)&&data.view==='acquisition'&&!data.browsingPublished&&currentPath==='/engineering',
     inlineLocked:singlePageEngineering()&&Object.entries(data.pendingSources).some(([owner,pending])=>owner!=="acquisition"&&pending),
     onPublish:()=>{if(!data.pendingEdits&&!simpleFlowLocked()){void publishSimpleConfiguration();}},
     channel: {...commonContext, revisionId: data.channelRevisionId,

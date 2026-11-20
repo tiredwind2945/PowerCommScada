@@ -1,0 +1,11 @@
+{
+  "root": "/home/epacs/powercommscada-blank-20261119",
+  "oldRoot": "/home/epacs/powercommscada-blank-batch-20261116",
+  "packageId": "0.1.0-1dbe160cb788-20261119T103419Z",
+  "packageSha256": "129831e3c43e17981e90ea98884626841389bf6650ecd9b781202a89d0d91fd5",
+  "scenario": "unconfigured",
+  "releaseEligible": false,
+  "freshIdentityAndNodeKeys": true,
+  "oldDataCopied": false,
+  "durableAuditBytes": 67108864
+}

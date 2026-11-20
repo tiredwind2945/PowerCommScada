@@ -4,6 +4,7 @@
 #include "powercommscada/project/IProjectRepository.h"
 
 #include <memory>
+#include <functional>
 
 namespace powercommscada::persistence::mysql {
 
@@ -24,6 +25,11 @@ public:
     DbResult<project::Project> rename(QStringView projectId,
                                       quint64 expectedRowVersion,
                                       QStringView newName) override;
+
+    // Run only while the instance has no engineering revisions. The callback
+    // runs synchronously under project/revision locks on this owning thread.
+    // false means already configured; failure means the state is unverifiable.
+    DbResult<bool> withUnconfiguredInstance(const std::function<void()> &action);
 
 private:
     class Impl;

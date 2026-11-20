@@ -92,6 +92,8 @@ struct AppConfig
     /// Optional, operator-provisioned fixed business. Constrains backend and Web
     /// composition as well as engineering setup; never grants permissions.
     QString businessPresentation;
+    // Trusted deployment-only mode: authentication and recovery status only.
+    struct RecoveryReviewSettings { QString generationId, requestId; } recoveryReview;
     struct BusinessSelectionSettings { QString directory, instanceId; } businessSelection;
     // Optional explicit persistent delivery copies; absence retains legacy memory mode.
     struct AuditArchiveReadSettings {QString manifestFile;QByteArray manifestSha256;} auditArchiveRead;

@@ -3,7 +3,7 @@
 #include "powercommscada/project/CalculationOperationPackageCodec.h"
 namespace powercommscada::persistence::mysql::package_snapshot {
 void captureCalculations(Context &c) {
-    c.scan(QStringLiteral("SELECT r.project_id,c.revision_id,c.row_version,c.configuration_json FROM project_calculation_configs c JOIN project_revisions r ON r.revision_id=c.revision_id ORDER BY c.revision_id"),[&](QSqlQuery &q){
+    c.scan(QStringLiteral("SELECT r.project_id,project_calculation_configs_c.revision_id,project_calculation_configs_c.row_version,project_calculation_configs_c.configuration_json FROM project_calculation_configs project_calculation_configs_c JOIN project_revisions r ON r.revision_id=project_calculation_configs_c.revision_id ORDER BY project_calculation_configs_c.revision_id"),[&](QSqlQuery &q){
         project::CalculationConfigurationRecord record{q.value(0).toString(),q.value(1).toString(),number(q.value(2)),q.value(3).toByteArray(),{}};
         record.sha256=QCryptographicHash::hash(record.configurationJson,QCryptographicHash::Sha256);
         c.write(project::CalculationConfigurationPackageCodec::descriptor().participantId,

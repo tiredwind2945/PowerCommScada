@@ -99,7 +99,7 @@ void AlarmRecoveryCheckpointTest::malformedAndForgedStateEvidenceIsRejected() {
     QVERIFY(!alarm::decodeAlarmRecoveryCheckpointRecord(bytes(altered),&out));
     QVERIFY(!alarm::decodeAlarmRecoveryCheckpointRecord(QByteArray(alarm::MaximumAlarmRecoveryCheckpointBytes+1,' '),&out));
     QVERIFY(!alarm::decodeAlarmRecoveryCheckpointRecord(bytes(object),nullptr));
-    QCOMPARE(alarm::MaximumAlarmRecoveryCheckpoints,qsizetype(256));
+    QCOMPARE(alarm::MaximumAlarmRecoveryCheckpoints,alarm::MaximumConfiguredAlarmRules);
 }
 void AlarmRecoveryCheckpointTest::fullBackupPreservesEvidenceAndEngineeringImportDropsIt() {
     const auto descriptor=project::AlarmRecoveryCheckpointPackageCodec::descriptor();QCOMPARE(descriptor.participantId,QStringLiteral("alarm.recoveryCheckpoints"));

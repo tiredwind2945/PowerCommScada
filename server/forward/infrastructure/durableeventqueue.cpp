@@ -508,6 +508,20 @@ void DurableEventQueue::acknowledge(const QString &streamId, quint64 nextSequenc
         fail(QStringLiteral("EVENT_QUEUE_UNAVAILABLE"), QStringLiteral("事件确认任务未受理"));
     }
 }
+bool DurableEventQueue::closeForMaintenance()
+{
+    bool ok=false;
+    QMetaObject::invokeMethod(m_impl->worker,[&]{
+        m_impl->flush();
+        const auto state=status();
+        ok=m_impl->available && !m_pendingWrites.load() && !m_pendingRequests.load()
+            && state["failedOperations"].toInteger()==0;
+        m_impl->available=false;
+        m_impl->db.close();
+    },Qt::BlockingQueuedConnection);
+    return ok;
+}
+
 QJsonObject DurableEventQueue::status() const
 {
     QMutexLocker lock(&m_statusMutex);

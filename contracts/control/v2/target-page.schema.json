@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v2/target-page.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "rowVersion",
+    "revisionRowVersion",
+    "targets",
+    "nextAfter",
+    "capabilities"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "projectId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "target-set.schema.json#/$defs/id"
+    },
+    "rowVersion": {
+      "$ref": "target-set.schema.json#/$defs/version"
+    },
+    "revisionRowVersion": {
+      "$ref": "target-set.schema.json#/$defs/version"
+    },
+    "targets": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "../v1/target-set.schema.json#/$defs/target"
+          },
+          {
+            "$ref": "target-set.schema.json#/$defs/target"
+          }
+        ]
+      }
+    },
+    "nextAfter": {
+      "anyOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "target-set.schema.json#/$defs/id"
+        }
+      ]
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceOperations"
+      ],
+      "properties": {
+        "deviceOperations": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

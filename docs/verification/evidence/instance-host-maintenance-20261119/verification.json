@@ -1,0 +1,408 @@
+{
+  "date": "2026-11-19",
+  "scope": "Linux user-mode MySQL stopped host backup and isolated host file reconstruction",
+  "completePlanDelivered": false,
+  "deployed": false,
+  "existingInstallationChanged": false,
+  "pythonTestsPassed": 72,
+  "ctestGroupsPassed": 12,
+  "ctestIncludesPythonGroups": true,
+  "finalAcceptanceExitCodes": {
+    "threeBusinesses": 0,
+    "fiveThousandTimesTenPoints": 0,
+    "independentInstallationAndRollback": 0
+  },
+  "knownUnresolvedCheck": "Two existing missing CTest registrations: test_switch_state_semantics.py, test_forwarding_source_page.py",
+  "fixtureLimits": [
+    "unbound draft points",
+    "Forward awaiting first activation",
+    "no real device outputs",
+    "no restored instance started",
+    "no browser workflow",
+    "no 10000 populated alarms or 4096 populated calculations",
+    "no long-run proof"
+  ],
+  "logs": {
+    "instance-host-binding-build.log": {
+      "status": "passed",
+      "sha256": "85997f205cc843e330af17a42cc658afbf6120f9c5e35f6a710aa3566e78c258",
+      "bytes": 853
+    },
+    "instance-host-capture-build2.log": {
+      "status": "passed",
+      "sha256": "404f68d4d9cbd627ff5bc87f0a2651f81f9629d9d0b5eb8b653b62d1db796b7f",
+      "bytes": 1553
+    },
+    "instance-host-protocol-test-build.log": {
+      "status": "passed",
+      "sha256": "7a983e138af760303ce519890ce23d1ab829c92349039f0e383980ac6fbb92ec",
+      "bytes": 1863
+    },
+    "instance-host-python-final4.log": {
+      "status": "passed",
+      "sha256": "e7677bbf311300127c49c1c7845f11a4f20abe10563dca69961945af08ff6ea0",
+      "bytes": 323
+    },
+    "instance-host-ctest-bound-final.log": {
+      "status": "passed",
+      "sha256": "0ff3a53784022187155bb8a2db8555351a2fe2ca31f435222378c8904c806a64",
+      "bytes": 2102
+    },
+    "instance-host-protocol-test.log": {
+      "status": "passed",
+      "sha256": "af90f8decfddc714b74ed0883dbc3ff4f73e558ab44bfa543ea58e691948083b",
+      "bytes": 383
+    },
+    "instance-host-runtime-tests-bound.log": {
+      "status": "passed",
+      "sha256": "a72b3e483c8ee9523a70960c6c2c36ecbaff031284200d8830eebd3a48ac9650",
+      "bytes": 114
+    },
+    "instance-host-deploy-tests.log": {
+      "status": "passed",
+      "sha256": "a5b79be0f789f28b7e3d5e7c96eee89973c38f48ddb175f1a4b480daed7b4946",
+      "bytes": 114
+    },
+    "instance-host-package-build-final.log": {
+      "status": "passed",
+      "sha256": "8c4b1532288f3c2237a75b4778a19116380135ed2658033225c3d1a1a8446867",
+      "bytes": 109
+    },
+    "instance-host-package-tests.log": {
+      "status": "passed",
+      "sha256": "42eff49cdce3fd8ce62ba980925e0897206d53ed358e11199639afb3b40a2f8b",
+      "bytes": 115
+    },
+    "instance-host-mysql-bound-final-small.log": {
+      "status": "passed",
+      "sha256": "bbd93eeabae2f4f7c8af64eac5fbf22438ab02ed06833bb4663ef03dcc579f15",
+      "bytes": 2836
+    },
+    "instance-host-mysql-bound-final-50000.log": {
+      "status": "passed",
+      "sha256": "5ff71fe82403b718f8c671d913e37456cde5b57b5aab5d617d738682f07aafcb",
+      "bytes": 1209
+    },
+    "instance-host-install-regression.log": {
+      "status": "passed",
+      "sha256": "5b8c71f07903d55b3fce1efe17dedb7acdef92c0f8ceb31dbbf29739cf0ab3e3",
+      "bytes": 607
+    },
+    "instance-host-build.log": {
+      "status": "failed",
+      "sha256": "020015cee4b0dd1f7a61e0bd6fd9b27120e9b5b52a00205b4ecb10d6201d5e9e",
+      "bytes": 1453
+    },
+    "instance-host-runtime-tests.log": {
+      "status": "failed",
+      "sha256": "68d16e5956bbd72b4af6fe86ccc7a06e36a6835ee8da51e0ee333e2d7c7b2b81",
+      "bytes": 3122
+    },
+    "instance-maintenance-event-test.log": {
+      "status": "failed",
+      "sha256": "66b280ac4c916f4c53fec1e449c9c9d1d9f9d372c595401f9b9b459ae5f409f6",
+      "bytes": 767
+    },
+    "instance-host-mysql-first.log": {
+      "status": "failed",
+      "sha256": "d38f7956b4156bd3c9ca41f2f5cd95cb0fbbb5112af03729646bbf59724e4a3b",
+      "bytes": 972
+    },
+    "instance-host-mysql-second.log": {
+      "status": "failed",
+      "sha256": "bfda0077d8d816f1ed241a492ba1fd7862c5643f9b0e20d6dc03337c2cd29488",
+      "bytes": 1287
+    },
+    "instance-host-mysql-third.log": {
+      "status": "failed",
+      "sha256": "ea8cd77ebbb64903b0409b39ddef56efda1d7beba7954154f1951b29ad83c5f1",
+      "bytes": 2896
+    },
+    "instance-host-mysql-fourth.log": {
+      "status": "failed",
+      "sha256": "30767f21e98cce6a07fdb01ce81a7768688ff21e143794897b3d010d14c067e6",
+      "bytes": 1226
+    },
+    "instance-host-registration-test.log": {
+      "status": "failed",
+      "sha256": "63d94b5672721dcb2c037df702d288ae46ab367cb9bf9b0cfab160e0b75beefb",
+      "bytes": 13312
+    }
+  },
+  "acceptanceReports": [
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "maintenanceLock": {
+          "databaseWritersBlocked": true,
+          "lostPipeReleasesLocks": true
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "maintenanceHost": {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.443,
+          "archiveEntries": 39,
+          "hostReadbackVerified": true,
+          "business": "forward",
+          "changedCredentialRejectedBeforeStop": true,
+          "nativeSha256": {
+            "server": "a9e76125afdd57a22b734c86e37b87783836ecc3ba1fe26671f03045b455df84",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2"
+          }
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "maintenanceHost": {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.377,
+          "archiveEntries": 43,
+          "hostReadbackVerified": true,
+          "business": "auxiliary",
+          "changedCredentialRejectedBeforeStop": true,
+          "nativeSha256": {
+            "server": "a9e76125afdd57a22b734c86e37b87783836ecc3ba1fe26671f03045b455df84",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2"
+          }
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "maintenanceHost": {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.243,
+          "archiveEntries": 43,
+          "hostReadbackVerified": true,
+          "business": "central",
+          "changedCredentialRejectedBeforeStop": true,
+          "nativeSha256": {
+            "server": "a9e76125afdd57a22b734c86e37b87783836ecc3ba1fe26671f03045b455df84",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2"
+          }
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "stage": "business_verified",
+        "business": "forward",
+        "points": 100,
+        "participants": 69,
+        "archiveBytes": 36877,
+        "seconds": 0.906,
+        "independentDatabaseVerified": false
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "stage": "business_verified",
+        "business": "auxiliary",
+        "points": 100,
+        "participants": 69,
+        "archiveBytes": 36881,
+        "seconds": 0.984,
+        "independentDatabaseVerified": false
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "stage": "business_verified",
+        "business": "central",
+        "points": 100,
+        "participants": 69,
+        "archiveBytes": 36876,
+        "seconds": 1.012,
+        "independentDatabaseVerified": false
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-small.log",
+      "result": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "forward",
+            "points": 100,
+            "participants": 69,
+            "archiveBytes": 36877,
+            "seconds": 0.906,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "auxiliary",
+            "points": 100,
+            "participants": 69,
+            "archiveBytes": 36881,
+            "seconds": 0.984,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "central",
+            "points": 100,
+            "participants": 69,
+            "archiveBytes": 36876,
+            "seconds": 1.012,
+            "independentDatabaseVerified": false
+          }
+        ],
+        "captureToolSha256": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2",
+        "lateFailureRollbackTested": false,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": true
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-50000.log",
+      "result": {
+        "maintenanceLock": {
+          "databaseWritersBlocked": true,
+          "lostPipeReleasesLocks": true
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-50000.log",
+      "result": {
+        "maintenanceHost": {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 40.237,
+          "archiveEntries": 39,
+          "hostReadbackVerified": true,
+          "business": "forward",
+          "changedCredentialRejectedBeforeStop": true,
+          "nativeSha256": {
+            "server": "a9e76125afdd57a22b734c86e37b87783836ecc3ba1fe26671f03045b455df84",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2"
+          }
+        }
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-50000.log",
+      "result": {
+        "stage": "business_verified",
+        "business": "forward",
+        "points": 50000,
+        "participants": 69,
+        "archiveBytes": 653454,
+        "seconds": 75.577,
+        "independentDatabaseVerified": false
+      }
+    },
+    {
+      "log": "instance-host-mysql-bound-final-50000.log",
+      "result": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "forward",
+            "points": 50000,
+            "participants": 69,
+            "archiveBytes": 653454,
+            "seconds": 75.577,
+            "independentDatabaseVerified": false
+          }
+        ],
+        "captureToolSha256": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2",
+        "lateFailureRollbackTested": false,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": true
+      }
+    },
+    {
+      "log": "instance-host-install-regression.log",
+      "result": {
+        "stage": "business_verified",
+        "business": "forward",
+        "points": 100,
+        "participants": 69,
+        "archiveBytes": 16099,
+        "seconds": 55.509,
+        "independentDatabaseVerified": true
+      }
+    },
+    {
+      "log": "instance-host-install-regression.log",
+      "result": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "forward",
+            "points": 100,
+            "participants": 69,
+            "archiveBytes": 16099,
+            "seconds": 55.509,
+            "independentDatabaseVerified": true
+          }
+        ],
+        "captureToolSha256": "44920fb9ccf76fe2c415dc3770b926c785b9be644f8fe25af64c6c3e343cd3c2",
+        "lateFailureRollbackTested": true,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": false
+      }
+    }
+  ],
+  "sourceSha256AtEvidenceCapture": {
+    "packaging/product/PowerCommPackaging.cmake": "052bcddf70a5674d1eb13d527af63d2e4b5aa39132838f3d1e44ebb5087c1d0b",
+    "packaging/product/build_linux_package.py": "7d19e639746af64fa47b101fef95f4e4acf627368b68eb85fe8aecbab33bd197",
+    "packaging/product/instance_backup.py": "c8d8f4a2d828552dd6d1eeac8a09803cb7bff329e60ccf90909a2245efac867a",
+    "packaging/product/instance_host.py": "7fd4ca480eb56e91cb54fcdbefe8b258d72eb6d5482dfdce4350f0306fcf78f6",
+    "packaging/product/instance_maintenance.py": "722d49decd3b160a4920949034122fb0524790c8988a403d0e682f975374fc16",
+    "packaging/product/instance_storage.py": "14365d1f3c564e6a0ec35bbda2a0e572d7249fc918a7d2d9c8937f10c01bd898",
+    "packaging/product/runtime.py": "f459c5ba8730a19a312e71d31ed65140c5cc303336531ef43b015a85cdf269c4",
+    "packaging/product/tests/test_instance_backup.py": "32c554143540cd9f68f818570233cb1c3846d7342eeee85398ab054487c332d6",
+    "packaging/product/tests/test_instance_host.py": "9a4ab132358deb8103f6e69fa8c97de6bfaa61c8c86ee40ae720384880644987",
+    "packaging/product/tests/test_instance_maintenance.py": "0264237bfb245f7c98dc28fcf1a1ba2d2d7f0c5a7dabf109a1baa8561b4a17b6",
+    "packaging/product/tests/test_instance_native_worker.py": "858156922809da2f057a81043332672596bb1b998c482ad9e165b854937007f7",
+    "packaging/product/tests/test_instance_sqlite_restore.py": "0863fcc6df244d13e0d903b5d192e0791271c86483b7ec25a014b7ac78549a8c",
+    "packaging/product/tests/test_instance_storage.py": "d9311479c5a3de31b24496c8ff8bac58615615db1f6f9f79dcce60a74dfab691",
+    "packaging/product/tests/test_instance_tasks.py": "16c22647537f539ccee94fd92363ff5ecb7c6c26866417ff37e511fb07182a1e",
+    "server/app/src/main.cpp": "049631bae5b154f5bd474cc2f7832f259cb281128b11dc91079feb199d5d161c",
+    "server/forward/app/main.cpp": "6078f93b2130fe688f1dcf6ae39cabee58598759925cde5bd33b373e21f02f4f",
+    "server/forward/infrastructure/durableeventqueue.cpp": "ce742475251b32dc16a685b7fd588dc4ec873524a725b468000c617dc36e9ece",
+    "server/forward/infrastructure/durableeventqueue.h": "114096cac7e3479f8693894e49b0f42a65dad3b93cb99efc9f306506ac2d9fec",
+    "server/forward/infrastructure/durableobservationqueue.cpp": "d91d4796bcc8a6b751475a6720891124f00c3582d9f8612318177fbf6731a410",
+    "server/forward/infrastructure/durableobservationqueue.h": "abcece545c57e41cb63ffeaf9c8269e6425fd679d3aec4a02f5094c8bd10f88b",
+    "server/forward/infrastructure/durableprotocolqueue.cpp": "f1cb0ce571779197216f8f9a12dedf65eeccdccb5d3d5d9c43527c28f2ad5c9b",
+    "server/forward/infrastructure/durableprotocolqueue.h": "b1df62a05d12c4ac695f08cbdbdd3e442a7902a1d05914cd79fdb6a2c1c70494",
+    "server/persistence/adapters/mysql/src/package/InstanceStoragePrivate.h": "ab0bfc72fafd872336fb67c11218af3a84170972c586d8a07953e0f9627f04df",
+    "server/persistence/adapters/mysql/src/package/MySqlPackageSnapshotRepository.cpp": "2add6480daa8d7210a693571a8bf834f7a92623bd657bdbd4c8b1328db00440d",
+    "server/persistence/adapters/mysql/src/package/PackageSnapshotCalculations.cpp": "f3c6231eb98615fc2a097c824d741cde1ab8d7f2482af3b936fbb8920d1c6f81",
+    "server/persistence/adapters/mysql/src/package/PackageSnapshotEngineering.cpp": "e101c6d6ccb848f89b359868e75579692026220c575386be166e3c0d16b37b7c",
+    "server/persistence/adapters/mysql/src/package/PackageSnapshotPublicationBatches.cpp": "fa7bb3879e977c160cc68d25e9b4110f3de8db6b18ca13afc3d075beab7410fc",
+    "server/shared/maintenance/ProcessMaintenance.h": "74b61bfe7cd5c08be838c737acd3af112d757a9a57f7e6a804a4749c729d7db8",
+    "server/tools/package-capture/main.cpp": "23b497cf49e50759aaddb2f693a4d5a4b841975f4ef19d0977790aeed28876db",
+    "tests/CMakeLists.txt": "77a07a1606818a81e30cce8a91d1055a47971ce1b7adef73523574acaf30292e",
+    "tests/acceptance/instance_maintenance_trial.py": "1eb6b85eb3957a08ec0ab6fa4159b9da3778849f0ff796a0099b4fc41041e4d0",
+    "tests/acceptance/run_instance_backup_mysql.py": "4d7a2c95420fac2e3fec0e3655eeb81c36f2816f1fe4371d301995169f4ee9da",
+    "tests/forward/CMakeLists.txt": "14756782986bbaa0725cc1e6557f636c3c38d4c3cd1d29dcc502d95cf2503a3b",
+    "tests/forward/durable_event_queue_tests.cpp": "d6676354f6f782cfe77cef5a34ed95f2f03e61993e12353b1350a2022a86a988",
+    "tests/forward/durable_observation_queue_tests.cpp": "d13046d090acbceffd3f83a63ae8225f332d6dc550f9c5ed9503dc3920697d42",
+    "tests/forward/maintenance_protocol_queue_tests.cpp": "ef437eabe760e478bb51b53833cd33814c96059b7cc6ca21db45895a5015a96d",
+    "tests/unit/CMakeLists.txt": "d6d8026e8d68adf34032c4c4544f570a9f357a3d21f0b5474c370bb8b62a3838",
+    "tests/unit/test_process_maintenance.cpp": "fede81bab170899ebb0722f24a4aa824bc5770bd616e0593d5006559ce1d8a8f"
+  },
+  "sourceHashCaveat": "Shared dirty checkout; source hashes record final inspected files, native acceptance hashes are those printed by each frozen executable run. Unrelated changes preserved."
+}

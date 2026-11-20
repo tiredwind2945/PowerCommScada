@@ -1,6 +1,9 @@
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
 #include "powercommscada/project/EncryptedPackageCapture.h"
 #include "powercommscada/project/ProductionPackageParticipants.h"
+#include "powercommscada/project/PlainInstanceRecords.h"
+#include "powercommscada/persistence/mysql/MySqlMigrations.h"
+#include "powercommscada/persistence/mysql/MySqlInstanceInstallation.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -10,6 +13,10 @@
 #include <QTextStream>
 #include <QUuid>
 #include <openssl/crypto.h>
+#ifdef Q_OS_LINUX
+#include <poll.h>
+#include <unistd.h>
+#endif
 
 using namespace powercommscada::project;
 using namespace powercommscada::persistence::mysql;
@@ -38,12 +45,18 @@ void report(const PackageManifest &m, quint64 schemaVersion = 0) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Local read-only full-instance snapshot capture / authentication verification. No import or activation."));
+    parser.setApplicationDescription(QStringLiteral("Local instance snapshot capture, verification and independent candidate database installation. No deployment switch or activation."));
     parser.addHelpOption();
-    parser.addPositionalArgument(QStringLiteral("operation"), QStringLiteral("export or verify"));
+    parser.addPositionalArgument(QStringLiteral("operation"), QStringLiteral("export, verify, export-records, verify-records or install-independent"));
     parser.addOptions({
         {"output", "New absolute output path for export", "path"},
         {"input", "Existing capture for verify", "path"},
+        {"storage-output", "New private relational image directory, in the same capture transaction", "path"},
+        {"host-boundary", "Hold target table read locks while the stopped host snapshot is fixed over stdin"},
+        {"connect-options", "Trusted target MySQL connection options", "options"},
+        {"storage-input", "Verified extracted relational image directory for independent installation", "path"},
+        {"installation-receipt", "New durable local receipt; reuse is rejected, inspect the original after interruption", "path"},
+        {"review-password-env", "Optional target-generated password reference for a restricted review account", "name"},
         {"host", "MySQL host", "host", "127.0.0.1"},
         {"port", "MySQL TCP port", "port", "3306"},
         {"database", "MySQL database", "database"},
@@ -56,8 +69,91 @@ int main(int argc, char **argv) {
     });
     parser.process(app);
     const auto positional = parser.positionalArguments();
-    if (positional.size() != 1 || (positional[0] != u"export" && positional[0] != u"verify"))
+    if (positional.size() != 1 || (positional[0] != u"export" && positional[0] != u"verify"
+        && positional[0] != u"export-records" && positional[0] != u"verify-records" && positional[0] != u"install-independent"))
         return failure(u"OPERATION_INVALID");
+    if(positional[0]==u"install-independent") {
+        bool valid=false;const auto port=parser.value("port").toUInt(&valid);const auto env=parser.value("password-env").toUtf8();
+        if(!valid||!port||port>65535||!qEnvironmentVariableIsSet(env.constData()))return failure(u"CAPTURE_DATABASE_CONFIG_INVALID");
+        MySqlProbeConfig config;config.host=parser.value("host");config.port=quint16(port);
+        if(parser.isSet("connect-options"))config.connectOptions=parser.value("connect-options");
+        config.databaseName=parser.value("database");config.username=parser.value("username");
+        QString reviewPassword;
+        if(parser.isSet("review-password-env")) {
+            const auto ref=parser.value("review-password-env").toUtf8();
+            if(!qEnvironmentVariableIsSet(ref.constData()))return failure(u"INSTANCE_REVIEW_PASSWORD_REQUIRED");
+            reviewPassword=QString::fromUtf8(qgetenv(ref.constData()));
+            if(reviewPassword.isEmpty())return failure(u"INSTANCE_REVIEW_PASSWORD_REQUIRED");
+        }
+        const auto result=MySqlInstanceInstallation::install(config,QString::fromUtf8(qgetenv(env.constData())),parser.value("input"),parser.value("storage-input"),parser.value("installation-receipt"),reviewPassword);
+        reviewPassword.fill(QChar{});reviewPassword.clear();
+        if(!result)return failure(result.error().diagnosticCode);
+        auto response=QJsonObject{{"schemaVersion",1},{"status","candidate_verified"},
+            {"database",result.value().databaseName},{"sourceSchemaVersion",int(result.value().schemaVersion)},
+            {"recordCount",QString::number(result.value().recordCount)},{"liveDataInstalled",false},{"activationEligible",false}};
+        if(!result.value().reviewUsername.isEmpty())response.insert("reviewUsername",result.value().reviewUsername);
+        QTextStream(stdout)<<QJsonDocument(response).toJson(QJsonDocument::Compact)<<'\n';
+        return 0;
+    }
+    if(positional[0]==u"export-records"||positional[0]==u"verify-records") {
+        const auto migrations=loadMySqlMigrations();
+        if(!migrations||migrations.value().isEmpty())return failure(u"CAPTURE_MIGRATIONS_INVALID");
+        const auto schema=quint32(migrations.value().last().logicalVersion);
+        QString error;QJsonObject catalog;
+        if(positional[0]==u"verify-records") {
+            if(!verifyPlainInstanceRecords(parser.value("input"),schema,&catalog,&error))return failure(error);
+        } else {
+            bool validPort=false;const auto port=parser.value("port").toUInt(&validPort);
+            const auto env=parser.value("password-env").toUtf8();
+            if(!validPort||port<1||port>65535||!qEnvironmentVariableIsSet(env.constData())
+                ||parser.value("source-deployment").isEmpty()||parser.value("source-identity-domain").isEmpty())
+                return failure(u"CAPTURE_DATABASE_CONFIG_INVALID");
+            MySqlProbeConfig config;config.host=parser.value("host");config.port=quint16(port);
+            if(parser.isSet("connect-options"))config.connectOptions=parser.value("connect-options");
+            config.databaseName=parser.value("database");config.username=parser.value("username");
+            const auto repository=MySqlPackageSnapshotRepository::connect(config,QString::fromUtf8(qgetenv(env.constData())));
+            if(!repository)return failure(repository.error().diagnosticCode);
+            auto writer=PlainInstanceRecordsWriter::open(parser.value("output"),schema,&error);
+            if(!writer)return failure(error);
+            PackageSnapshotOptions options;options.storageDirectory=parser.value("storage-output");
+            if(parser.isSet("host-boundary")) {
+#ifdef Q_OS_LINUX
+                options.fixStoppedHostFiles=[] {
+                    QTextStream(stdout)<<"{\"schemaVersion\":1,\"status\":\"database_locked\"}\n"<<Qt::flush;
+                    QDeadlineTimer deadline(120000);QByteArray input;
+                    while(input.size()<64&&!deadline.hasExpired()) {
+                        pollfd fd{STDIN_FILENO,POLLIN,0};
+                        const auto ready=::poll(&fd,1,int(deadline.remainingTime()));
+                        if(ready<0&&errno==EINTR)continue;
+                        if(ready<=0)return false;
+                        char data[64];const auto count=::read(STDIN_FILENO,data,sizeof(data));
+                        if(count<=0)return false;input.append(data,int(count));
+                        if(input.contains('\n'))return input=="host-fixed\n";
+                    }
+                    return false;
+                };
+#else
+                return failure(u"PACKAGE_HOST_BOUNDARY_UNSUPPORTED");
+#endif
+            }
+            const auto result=repository.value()->captureInstance([&](QStringView id,QByteArrayView bytes,QString *why){return writer->append(id,bytes,why);},options);
+            if(!result)return failure(result.error().diagnosticCode);
+            const auto &s=result.value();QJsonArray tables;
+            for(const auto &t:s.tableCounts)tables.append(QJsonObject{{"name",t.tableName},{"count",QString::number(t.recordCount)},{"payloadIncluded",t.payloadIncluded}});
+            PackageManifest m;m.formatVersion=2;m.scope=PackageScope::Instance;m.packageType=PackageCoverage::FullBackup;
+            m.projects=s.projects;m.identitySnapshot=s.identitySnapshot;m.watermarks=s.watermarks;
+            const auto encoded=QJsonDocument::fromJson(PackageManifestCodec::encode(m)).object();
+            const QJsonObject snapshot{{"captureId",s.captureId},{"boundaryUtc",s.boundaryUtc.toUTC().toString(Qt::ISODateWithMs)},
+                {"sourceDeploymentId",parser.value("source-deployment")},{"sourceIdentityDomainId",parser.value("source-identity-domain")},
+                {"projects",encoded.value("projects")},{"identitySnapshot",encoded.value("identitySnapshot")},{"watermarks",encoded.value("watermarks")},
+                {"tableCounts",tables},{"externalSecretRefs",QJsonArray::fromStringList(s.externalSecretRefs)}};
+            if(!writer->finish(snapshot,&error))return failure(error);
+            catalog={{"sourceSchemaVersion",int(schema)}};
+        }
+        QTextStream(stdout)<<QJsonDocument(QJsonObject{{"schemaVersion",1},{"status","verified"},{"coverage","database_snapshot"},
+            {"sourceSchemaVersion",catalog.value("sourceSchemaVersion")},{"liveDataInstalled",false},{"activationEligible",false}}).toJson(QJsonDocument::Compact)<<'\n';
+        return 0;
+    }
     const auto keyEnvironment = parser.value(QStringLiteral("key-env")).toUtf8();
     auto keyHex = qgetenv(keyEnvironment.constData());
     Key key{QByteArray::fromHex(keyHex)};
@@ -84,6 +180,7 @@ int main(int argc, char **argv) {
     if (!ok || port < 1 || port > 65535 || !qEnvironmentVariableIsSet(passwordEnvironment.constData()))
         return failure(u"CAPTURE_DATABASE_CONFIG_INVALID");
     MySqlProbeConfig config;
+    if(parser.isSet("connect-options"))config.connectOptions=parser.value("connect-options");
     config.host = parser.value(QStringLiteral("host")); config.port = static_cast<quint16>(port);
     config.databaseName = parser.value(QStringLiteral("database")); config.username = parser.value(QStringLiteral("username"));
     const auto repository = MySqlPackageSnapshotRepository::connect(config,

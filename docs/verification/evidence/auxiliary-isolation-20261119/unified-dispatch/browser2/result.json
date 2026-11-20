@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "controlledTransport": true,
+  "realDatabase": false,
+  "posts": 2,
+  "sizes": [
+    {
+      "width": 1366,
+      "configurationApplied": true,
+      "partial": true
+    },
+    {
+      "width": 390,
+      "configurationApplied": true,
+      "partial": true
+    }
+  ],
+  "recoveryReadOnly": true,
+  "automaticRecoveryRefresh": true,
+  "revocationClears": true
+}

@@ -9,7 +9,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 namespace powercommscada::persistence::mysql::event_storage {
-constexpr qsizetype MaximumStateBytes = 8 * 1024 * 1024;
+constexpr qsizetype MaximumStateBytes = 64 * 1024 * 1024;
 inline DbError error(DbErrorCode code = DbErrorCode::Unavailable) {
     return {code, QStringLiteral("事件消费者持久化操作未确认"),
         QStringLiteral("EVENT_CONSUMER_STORAGE_FAILED"), code == DbErrorCode::Unavailable || code == DbErrorCode::Timeout};

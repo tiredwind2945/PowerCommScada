@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from './capacity.mjs';
 import {validCalculatedHistory} from '../data/model.mjs';
 import {validChannelEvidence,channelStateNames} from './channel-evidence.mjs';
 export const connectionRule=rule=>['nodeConnectionLost','channelConnectionLost'].includes(rule?.kind);
@@ -72,7 +73,7 @@ export function validateRuleDependencies(rule,records){
 }
 const monoOrigin=(value,sequence,nanos)=>exactKeys(value,['sequence','monotonicNanos'])&&positiveVersion(value.sequence)&&value.sequence!=='18446744073709551615'&&validVersion(value.monotonicNanos)&&BigInt(value.sequence)<=BigInt(sequence)&&BigInt(value.monotonicNanos)<=BigInt(nanos);
 export function validObservationMonoEvidence(e,identity,sequence){
-  if(!exactKeys(e,['schemaVersion','streamId','captureId','monotonicEpoch','rawSequence','monotonicNanos','recordSha256','recordKind','continuous','validity','condition','lastObservation','continuityOrigin','pending','lastFence','operands','channel','completedOrigin'])||e.schemaVersion!==1||!['streamId','captureId','monotonicEpoch'].every(key=>validId(e[key]))||!positiveVersion(e.rawSequence)||e.rawSequence==='18446744073709551615'||!validVersion(e.monotonicNanos)||!hash(e.recordSha256)||!['observation','clockFence','sourceValidity'].includes(e.recordKind)||typeof e.continuous!=='boolean'||!['valid','invalid','unknown'].includes(e.validity)||!['normal','abnormal','indeterminate'].includes(e.condition)||!Array.isArray(e.operands)||e.operands.length>8)return false;
+  if(!exactKeys(e,['schemaVersion','streamId','captureId','monotonicEpoch','rawSequence','monotonicNanos','recordSha256','recordKind','continuous','validity','condition','lastObservation','continuityOrigin','pending','lastFence','operands','channel','completedOrigin',...(e?.schemaVersion===2?['catalogSha256']:[])])||![1,2].includes(e.schemaVersion)||e.schemaVersion===2&&!hash(e.catalogSha256)||!['streamId','captureId','monotonicEpoch'].every(key=>validId(e[key]))||!positiveVersion(e.rawSequence)||e.rawSequence==='18446744073709551615'||!validVersion(e.monotonicNanos)||!hash(e.recordSha256)||!['observation','clockFence','sourceValidity'].includes(e.recordKind)||typeof e.continuous!=='boolean'||!['valid','invalid','unknown'].includes(e.validity)||!['normal','abnormal','indeterminate'].includes(e.condition)||!Array.isArray(e.operands)||e.operands.length>8)return false;
   if(identity&&(e.streamId!==identity.streamId||e.captureId!==identity.instanceId)||sequence!==undefined&&e.rawSequence!==sequence)return false;
   const origin=v=>monoOrigin(v,e.rawSequence,e.monotonicNanos);
   if(!origin(e.continuityOrigin)||e.lastObservation!==null&&!origin(e.lastObservation)||e.completedOrigin!==null&&!origin(e.completedOrigin)||!exactKeys(e.lastFence,['sequence','monotonicNanos','sha256'])||!hash(e.lastFence.sha256)||!origin({sequence:e.lastFence.sequence,monotonicNanos:e.lastFence.monotonicNanos}))return false;
@@ -83,7 +84,8 @@ export function validObservationMonoEvidence(e,identity,sequence){
 function monoIdentity(identity,rule){return exactKeys(identity,['projectId','nodeId','instanceId','configRevision','streamId'])&&Object.values(identity).every(validId)&&(!rule||identity.projectId===rule.projectId&&identity.nodeId===rule.nodeId&&identity.configRevision===rule.configRevision);}
 export function validObservationMonoState(state,rule){
   if(rule?.timingPolicy!=='observationMonoV1'||validateRule(rule).length||!state||!['synchronized','active','acknowledged','indeterminate'].every(key=>typeof state[key]==='boolean')||!positiveVersion(state.rowVersion)||state.rowVersion==='18446744073709551615'||!monoIdentity(state.identity,rule)||!validObservationMonoEvidence(state.observationEvidence,state.identity,state.lastSequence)||state.pendingSince!==null||!validOccurrenceState({...state,pendingActive:null,pendingSince:null})||Object.hasOwn(state,'connection')||Object.hasOwn(state,'composite')||Object.hasOwn(state,'calculationEvidence'))return false;
-  if(connectionRule(rule)?state.lastPoint!==null:!validPoint(state.lastPoint,rule.pointId)||state.lastPoint.bindingId!==rule.bindingId||state.lastPoint.channelId!==rule.channelId)return false;
+  const missing=state.lastPoint===null&&state.observationEvidence.schemaVersion===2&&state.indeterminate&&state.pendingActive===null&&state.observationEvidence.lastObservation===null&&state.observationEvidence.validity==='unknown'&&state.observationEvidence.condition==='indeterminate';
+  if(connectionRule(rule)?state.lastPoint!==null:!missing&&(!validPoint(state.lastPoint,rule.pointId)||state.lastPoint.bindingId!==rule.bindingId||state.lastPoint.channelId!==rule.channelId))return false;
   const e=state.observationEvidence;if((state.pendingActive===null)!==(e.pending===null)||e.pending&&(state.pendingActive!==e.pending.target||state.pendingActive===state.active))return false;
   if(Object.hasOwn(state,'shelving')&&!validateShelving(state.shelving)||Object.hasOwn(state,'shelvingActive')&&(!state.shelving||typeof state.shelvingActive!=='boolean'))return false;
   if(!state.synchronized||state.indeterminate)return state.indeterminate&&state.pendingActive===null;
@@ -92,7 +94,7 @@ export function validObservationMonoState(state,rule){
 export function validObservationMonoTransition(t,rule){
   if(!exactKeys(t,['transitionId','occurrenceId','projectId','ruleId','ruleVersion','configRevision','pointId','kind','inputId','operatorId','sequence','identity','point','processedTime','observationEvidence'])||!['transitionId','occurrenceId','projectId','ruleId','ruleVersion','configRevision','pointId','inputId'].every(key=>validId(t[key]))||!historyKinds.includes(t.kind)||!validTime(t.processedTime)||!monoIdentity(t.identity,rule)||t.identity.projectId!==t.projectId||t.identity.configRevision!==t.configRevision||!validObservationMonoEvidence(t.observationEvidence,t.identity,t.sequence)||rule&&(rule.timingPolicy!=='observationMonoV1'||t.ruleId!==rule.ruleId||t.ruleVersion!==rule.ruleVersion||t.projectId!==rule.projectId||t.configRevision!==rule.configRevision||t.pointId!==rule.pointId))return false;
   if(rule&&connectionRule(rule)?t.point!==null:t.point!==null&&(!validPoint(t.point,t.pointId)||rule&&(t.point.bindingId!==rule.bindingId||t.point.channelId!==rule.channelId)))return false;
-  if(rule&&!connectionRule(rule)&&t.point===null)return false;
+  if(rule&&!connectionRule(rule)&&t.point===null&&!(t.kind==='acknowledged'&&t.observationEvidence.schemaVersion===2&&t.observationEvidence.validity==='unknown'&&t.observationEvidence.condition==='indeterminate'))return false;
   if(t.kind==='acknowledged')return validId(t.operatorId);
   const e=t.observationEvidence;if(t.operatorId!==''||!e.continuous||e.validity!=='valid'||e.condition!==(t.kind==='activated'?'abnormal':'normal'))return false;
   const delay=rule?(t.kind==='activated'?rule.activationDelayMillis:rule.recoveryDelayMillis):0;
@@ -114,7 +116,7 @@ export function validCalculatedAlarmTransition(t,rule){
  return !rule||ordinaryCondition(rule,t.calculationEvidence,t.kind==='recovered')===(t.kind==='activated');
 }
 export function stateLabel(state) {
-  const status = state.active ? '活动' : state.occurrenceId ? '已恢复' : '正常';
+  const status = state.coverageEvidence ? `${state.active?'活动 · ':''}输入不可判定` : state.active ? '活动' : state.occurrenceId ? '已恢复' : '正常';
   const confirmation = state.occurrenceId ? (state.acknowledged ? '已确认' : '未确认') : '无待确认记录';
   return `${status} · ${confirmation}${state.shelvingActive?(state.shelving?.scope==='rule'?' · 规则检修抑制':' · 已搁置'):''}${!state.synchronized ? ' · 陈旧 / 待同步' : state.indeterminate ? ' · 判定不确定' : ''}`;
 }
@@ -136,7 +138,30 @@ export function validConnectionEvidence(e,rule){
   }
   return e.connected?e.disconnectReason==='':['transport_disconnected','session_timeout','protocol_rejected','center_revoked','configuration_changed','session_replaced','service_stopped','center_processing_failed'].includes(e.disconnectReason);
 }
+export function validCoverageAlarmState(state,rule) {
+  if(!rule||validateRule(rule).length||connectionRule(rule)||rule.sourceKind==='calculated'||!state||!validOccurrenceState(state)
+    ||!positiveVersion(state.rowVersion)||state.rowVersion==='18446744073709551615'||state.synchronized!==false||state.indeterminate!==true
+    ||state.pendingActive!==null||state.pendingSince!==null||!validVersion(state.lastSequence)||state.lastSequence==='18446744073709551615')return false;
+  const evidence=state.coverageEvidence;
+  const identityValid=identity=>exactKeys(identity,['projectId','nodeId','instanceId','configRevision','streamId'])
+    &&Object.values(identity).every(validId)&&identity.projectId===rule.projectId&&identity.nodeId===rule.nodeId&&identity.configRevision===rule.configRevision;
+  if(!exactKeys(evidence,['schemaVersion','identity','sessionEpoch','sequence','snapshotId','catalogSha256','pointIds'])||evidence.schemaVersion!==1
+    ||!identityValid(evidence.identity)||!identityValid(state.identity)||!positiveVersion(evidence.sessionEpoch)
+    ||evidence.sessionEpoch==='18446744073709551615'||!validVersion(evidence.sequence)||evidence.sequence==='18446744073709551615'
+    ||!validId(evidence.snapshotId)||typeof evidence.catalogSha256!=='string'||!/^[0-9a-f]{64}$/.test(evidence.catalogSha256)
+    ||!Array.isArray(evidence.pointIds)||!evidence.pointIds.length||evidence.pointIds.length>128
+    ||evidence.pointIds.some((id,index)=>!validId(id)||(index>0&&id<=evidence.pointIds[index-1])))return false;
+  const dependencies=new Set([rule.pointId,...(rule.inputs||[]).map(ref=>ref.pointId),...(rule.inhibition?[rule.inhibition.pointId]:[])]);
+  if(evidence.pointIds.some(id=>!dependencies.has(id)))return false;
+  const {coverageEvidence,...previous}=state;
+  if(state.lastPoint===null)return !state.active&&!state.acknowledged&&!state.occurrenceId
+    &&!Object.hasOwn(state,'composite')&&!Object.hasOwn(state,'observationEvidence')&&!Object.hasOwn(state,'connection')
+    &&!Object.hasOwn(state,'calculationEvidence')&&(!state.shelving||validateShelving(state.shelving));
+  if(!validPoint(state.lastPoint,rule.pointId)||state.lastPoint.bindingId!==rule.bindingId||state.lastPoint.channelId!==rule.channelId)return false;
+  return validateState(previous,rule);
+}
 export function validateState(state,rule) {
+  if(Object.hasOwn(state||{},'coverageEvidence'))return validCoverageAlarmState(state,rule);
   if(rule?.timingPolicy==='observationMonoV1')return validObservationMonoState(state,rule);
   if(Object.hasOwn(state||{},'observationEvidence'))return false;
   if(state?.sourceKind==='calculated'||rule?.sourceKind==='calculated')return (!rule||rule.sourceKind==='calculated')&&validCalculatedAlarmState(state,rule);
@@ -200,11 +225,12 @@ function validAnchorObservationCursor(anchor){
 export function validateRecoveryAnchor(item,projectId,pointId) {
   if(!exactKeys(item,['ordinal','anchor','point','ruleFingerprints','receivedNextSequence','consumerNextSequence','inputStatus']) || !validVersion(item.ordinal) || item.ordinal==='0' || !validVersion(item.receivedNextSequence) || item.receivedNextSequence==='0' || !validVersion(item.consumerNextSequence) || item.consumerNextSequence==='0' || BigInt(item.consumerNextSequence)>BigInt(item.receivedNextSequence) || !Object.hasOwn(anchorInputNames,item.inputStatus))return false;
   const anchor=item.anchor;
-  const mono=anchor?.schemaVersion===2;
-  if(!exactKeys(anchor,['protocolVersion','schemaVersion','messageType','anchorId','projectId','nodeId','instanceId','configRevision','sessionEpoch','pointStreamId','snapshotId','pointNextSequence','snapshotChunksSha256','eventStreamId','eventReplayFrom','eventNextSequence','captureId','coverage',...(mono?['observationCursor','observationBoundaryId']:[])]) || anchor.protocolVersion!=='1' || ![1,2].includes(anchor.schemaVersion) || anchor.messageType!=='AlarmRecoveryAnchor' || anchor.coverage!=='soeOnly' || anchor.projectId!==projectId || ['anchorId','projectId','nodeId','instanceId','configRevision','pointStreamId','snapshotId','eventStreamId','captureId'].some(key=>!validId(anchor[key])) || ['sessionEpoch','pointNextSequence','eventReplayFrom','eventNextSequence'].some(key=>!validVersion(anchor[key]) || anchor[key]==='0') || anchor.pointNextSequence==='18446744073709551615' || anchor.eventNextSequence==='18446744073709551615' || BigInt(anchor.eventNextSequence)<BigInt(anchor.eventReplayFrom) || BigInt(anchor.eventNextSequence)-BigInt(anchor.eventReplayFrom)>10000n || typeof anchor.snapshotChunksSha256!=='string' || !/^[0-9a-f]{64}$/.test(anchor.snapshotChunksSha256) || mono&&!validAnchorObservationCursor(anchor))return false;
+  const coverage=anchor?.schemaVersion===3;
+  const mono=anchor?.schemaVersion===2||coverage&&Object.hasOwn(anchor,'observationCursor');
+  if(!exactKeys(anchor,['protocolVersion','schemaVersion','messageType','anchorId','projectId','nodeId','instanceId','configRevision','sessionEpoch','pointStreamId','snapshotId','pointNextSequence','snapshotChunksSha256','eventStreamId','eventReplayFrom','eventNextSequence','captureId','coverage',...(mono?['observationCursor','observationBoundaryId']:[]),...(coverage?['catalogSha256']:[])]) || anchor.protocolVersion!=='1' || ![1,2,3].includes(anchor.schemaVersion) || anchor.messageType!=='AlarmRecoveryAnchor' || anchor.coverage!=='soeOnly' || anchor.projectId!==projectId || ['anchorId','projectId','nodeId','instanceId','configRevision','pointStreamId','snapshotId','eventStreamId','captureId'].some(key=>!validId(anchor[key])) || ['sessionEpoch','pointNextSequence','eventReplayFrom','eventNextSequence'].some(key=>!validVersion(anchor[key]) || anchor[key]==='0') || anchor.pointNextSequence==='18446744073709551615' || anchor.eventNextSequence==='18446744073709551615' || BigInt(anchor.eventNextSequence)<BigInt(anchor.eventReplayFrom) || BigInt(anchor.eventNextSequence)-BigInt(anchor.eventReplayFrom)>10000n || typeof anchor.snapshotChunksSha256!=='string' || !/^[0-9a-f]{64}$/.test(anchor.snapshotChunksSha256) || mono&&!validAnchorObservationCursor(anchor) || coverage&&(typeof anchor.catalogSha256!=='string'||!/^[0-9a-f]{64}$/.test(anchor.catalogSha256)))return false;
   const point=item.point;
   if(!exactKeys(point,['pointId','bindingId','channelId','sourceGeneration','value','quality','sourceTime','receivedTime']) || point.pointId!==pointId || ['pointId','bindingId','channelId'].some(key=>!validId(point[key])) || !validVersion(point.sourceGeneration) || point.sourceGeneration==='0' || !validValue(point.value) || !validQuality(point.quality) || !(point.sourceTime===null || validTime(point.sourceTime,true)) || !validTime(point.receivedTime))return false;
-  if(!Array.isArray(item.ruleFingerprints) || item.ruleFingerprints.length>256 || item.ruleFingerprints.some(rule=>!exactKeys(rule,['ruleId','ruleVersion','sha256']) || !validId(rule.ruleId) || !validId(rule.ruleVersion) || typeof rule.sha256!=='string' || !/^[0-9a-f]{64}$/.test(rule.sha256)) || new Set(item.ruleFingerprints.map(rule=>rule.ruleId)).size!==item.ruleFingerprints.length)return false;
+  if(!Array.isArray(item.ruleFingerprints) || item.ruleFingerprints.length>maximumAlarmRules || item.ruleFingerprints.some(rule=>!exactKeys(rule,['ruleId','ruleVersion','sha256']) || !validId(rule.ruleId) || !validId(rule.ruleVersion) || typeof rule.sha256!=='string' || !/^[0-9a-f]{64}$/.test(rule.sha256)) || new Set(item.ruleFingerprints.map(rule=>rule.ruleId)).size!==item.ruleFingerprints.length)return false;
   return item.inputStatus==='covered' ? BigInt(item.receivedNextSequence)>=BigInt(anchor.eventNextSequence) : item.inputStatus==='pending' ? BigInt(item.receivedNextSequence)>=BigInt(anchor.eventReplayFrom) && BigInt(item.receivedNextSequence)<BigInt(anchor.eventNextSequence) : BigInt(item.receivedNextSequence)<BigInt(anchor.eventReplayFrom);
 }
 export const replayConditionNames=Object.freeze({normal:'正常',abnormal:'异常',indeterminate:'不确定',unsupported:'资料不足，无法重算'});
@@ -331,7 +357,7 @@ export function validateAnchorReplayReport(report,projectId,pointId,startOrdinal
   if(report.start.ordinal!==startOrdinal || report.end.ordinal!==endOrdinal || BigInt(startOrdinal)>=BigInt(endOrdinal) || report.start.anchorId===report.end.anchorId || BigInt(report.start.eventNextSequence)>BigInt(report.end.eventNextSequence) || report.start.point.bindingId!==report.end.point.bindingId || report.start.point.channelId!==report.end.point.channelId || BigInt(report.checkedNextSequence)<BigInt(report.start.eventNextSequence) || BigInt(report.checkedNextSequence)>BigInt(report.end.eventNextSequence))return false;
   const pointComparison=report.pointComparison;
   if(!exactKeys(pointComparison,['comparison','candidate']) || !['match','mismatch','indeterminate'].includes(pointComparison.comparison) || !(pointComparison.candidate===null || validPoint(pointComparison.candidate,pointId) && pointComparison.candidate.bindingId===report.start.point.bindingId && pointComparison.candidate.channelId===report.start.point.channelId) || pointComparison.comparison!=='indeterminate' && pointComparison.candidate===null)return false;
-  if(!Array.isArray(report.rules) || report.rules.length>256 || !Array.isArray(report.transitions) || report.transitions.length>4096 || !Array.isArray(report.gaps) || report.gaps.length>4096)return false;
+  if(!Array.isArray(report.rules) || report.rules.length>maximumAlarmRules || !Array.isArray(report.transitions) || report.transitions.length>4096 || !Array.isArray(report.gaps) || report.gaps.length>4096)return false;
   const rules=new Map();
   for(const item of report.rules){
     if(!exactKeys(item,['rule','ruleId','ruleVersion','sha256','baselineCondition','candidateCondition','endCondition','comparison']) || validateRule(item.rule).length || item.rule.projectId!==projectId || item.rule.pointId!==pointId || item.rule.nodeId!==report.nodeId || item.rule.configRevision!==report.configRevision || item.rule.bindingId!==report.start.point.bindingId || item.rule.channelId!==report.start.point.channelId || item.rule.ruleId!==item.ruleId || item.rule.ruleVersion!==item.ruleVersion || !hash(item.sha256) || ['baselineCondition','candidateCondition','endCondition'].some(key=>!Object.hasOwn(replayConditionNames,item[key])) || !Object.hasOwn(replayComparisonNames,item.comparison) || rules.has(item.ruleId))return false;

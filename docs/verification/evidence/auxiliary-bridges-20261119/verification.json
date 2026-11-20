@@ -1,0 +1,62 @@
+{
+  "task": "辅控四项衔接",
+  "deployed": false,
+  "databaseMigrationAdded": false,
+  "build": {
+    "kind": "Debug",
+    "programs": [
+      "powercommscada-server",
+      "powercomm-forwarderd"
+    ],
+    "webModules": 637,
+    "resources": 40
+  },
+  "validation": {
+    "tlsSession": {
+      "passed": 98
+    },
+    "forwardSubset": {
+      "passed": 8
+    },
+    "pointSet": {
+      "passed": 20
+    },
+    "engineeringFinal": {
+      "passed": 5
+    },
+    "mysqlCatalog": {
+      "passed": 6,
+      "skipped": 2
+    },
+    "mysqlReports": {
+      "passed": 9,
+      "skipped": 2
+    },
+    "relatedWebFiles": {
+      "passed": 27
+    },
+    "allWebFiles": {
+      "passed": 224,
+      "failed": 2
+    },
+    "registration": {
+      "failed": 2
+    },
+    "browser": {
+      "scope": "real runtime / mock HTTP",
+      "points": 1100,
+      "widths": [
+        1366,
+        390
+      ],
+      "hiddenCancellation": true,
+      "revocationClears": true
+    }
+  },
+  "limits": [
+    "No production deployment or real project publication",
+    "No field device end-to-end, restart or soak verification",
+    "40000-row CSV boundary is tested; 40000-point browser throughput is not",
+    "Summary is availability-only and not an atomic multi-batch station snapshot"
+  ]
+}

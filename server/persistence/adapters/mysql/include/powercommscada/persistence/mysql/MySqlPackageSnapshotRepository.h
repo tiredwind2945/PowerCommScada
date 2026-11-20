@@ -12,6 +12,12 @@ struct PackageSnapshotOptions {
     quint64 maximumRecords = 100000000;
     quint64 maximumTotalBytes = 10ULL * 1024 * 1024 * 1024;
     int timeoutMilliseconds = 300000;
+    // Optional independent relational image captured within the SAME snapshot.
+    // Trusted local destination only; must be a new private directory.
+    QString storageDirectory;
+    // Deployment-only: called while every registered table is read-locked.
+    // The caller fixes stopped host files before returning true. Never from HTTP.
+    std::function<bool()> fixStoppedHostFiles;
 };
 using PackageSnapshotSink = std::function<bool(QStringView, QByteArrayView, QString *)>;
 struct PackageTableCount {

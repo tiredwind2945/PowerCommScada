@@ -44,7 +44,7 @@ test('all matching histories are a read-only skipped batch and empty source cann
  f.sourcePoint.historyPolicy=null;await assert.rejects(prepare(f,{mode:'history'}));assert.equal(f.state.writes.length,0);
 });
 test('aggregate rule budget refuses the entire batch even if an individual first target fits',async()=>{
- const f=templatePolicyDistributionFixture(),{source,targets}=await prepare(f);source.allRuleCount=255;targets.forEach(t=>t.allRuleCount=255);assert.throws(()=>previewTemplatePolicyDistribution(source,targets,f.choices,alarm,f.context),/整批新增/);assert.equal(f.state.writes.length,0);
+ const f=templatePolicyDistributionFixture(),{source,targets}=await prepare(f);source.allRuleCount=9999;targets.forEach(t=>t.allRuleCount=9999);assert.throws(()=>previewTemplatePolicyDistribution(source,targets,f.choices,alarm,f.context),/整批新增/);assert.equal(f.state.writes.length,0);
 });
 test('preserved history items still validate target semantics rather than hiding incompatible inputs',async()=>{
  const f=templatePolicyDistributionFixture(),{source,targets}=await prepare(f);targets[0].point.historyPolicy=structuredClone(source.point.historyPolicy);targets[0].point.unit='V';assert.throws(()=>previewTemplatePolicyDistribution(source,targets,f.choices,{mode:'history'},f.context));

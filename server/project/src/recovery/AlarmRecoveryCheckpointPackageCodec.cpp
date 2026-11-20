@@ -7,7 +7,7 @@ PackageParticipantDescriptor AlarmRecoveryCheckpointPackageCodec::descriptor() {
 }
 QByteArray AlarmRecoveryCheckpointPackageCodec::encode(const alarm::AlarmRecoveryCheckpointRecord &record) {
     const auto bytes=alarm::encodeAlarmRecoveryCheckpointRecord(record);if(bytes.isEmpty())return {};
-    return QJsonDocument(QJsonObject{{"recordType","alarmRecoveryCheckpoint"},{"schemaVersion",1},
+    return QJsonDocument(QJsonObject{{"recordType","alarmRecoveryCheckpoint"},{"schemaVersion",record.anchor.catalogDigest.isEmpty()?1:2},
         {"record",QJsonDocument::fromJson(bytes).object()}}).toJson(QJsonDocument::Compact);
 }
 bool AlarmRecoveryCheckpointPackageCodec::decode(QByteArrayView bytes,ProjectPackageImportMode mode,
@@ -17,7 +17,7 @@ bool AlarmRecoveryCheckpointPackageCodec::decode(QByteArrayView bytes,ProjectPac
     QJsonParseError parse;const auto document=QJsonDocument::fromJson(bytes.toByteArray(),&parse);const auto object=document.object();
     alarm::AlarmRecoveryCheckpointRecord record;
     if(parse.error!=QJsonParseError::NoError||!document.isObject()||object.size()!=3||object["recordType"]!="alarmRecoveryCheckpoint"
-        ||object["schemaVersion"]!=1||!object["record"].isObject()
+        ||object["schemaVersion"]!=QJsonValue(object["record"].toObject()["schemaVersion"])||!object["record"].isObject()
         ||!alarm::decodeAlarmRecoveryCheckpointRecord(QJsonDocument(object["record"].toObject()).toJson(QJsonDocument::Compact),&record))return fail();
     // The wrapper grants only historical evidence qualification. Preserve the
     // exact pending/ACK bytes; no live restore or current-state installation.

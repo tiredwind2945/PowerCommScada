@@ -31,7 +31,8 @@ bool version(const QJsonObject &object, QStringView messageType)
 {
     return object.value(QStringLiteral("protocolVersion")) == QStringLiteral("1")
         && (object.value(QStringLiteral("schemaVersion")) == QJsonValue(1)
-            || object.value(QStringLiteral("schemaVersion")) == QJsonValue(2))
+            || object.value(QStringLiteral("schemaVersion")) == QJsonValue(2)
+            || object.value(QStringLiteral("schemaVersion")) == QJsonValue(3))
         && object.value(QStringLiteral("messageType")).toString() == messageType;
 }
 
@@ -63,7 +64,12 @@ bool count(const QJsonValue &value, int max, int *out)
 bool boundary(const QJsonObject &object, PointSnapshotBoundary *out)
 {
     out->schemaVersion = object.value(QStringLiteral("schemaVersion")).toInt();
-    const bool compact = out->schemaVersion == 2;
+    const bool compact = out->schemaVersion >= 2;
+    if (out->schemaVersion == 3) {
+        const auto digest = object.value(QStringLiteral("catalogSha256")).toString().toLatin1();
+        if (digest.size() != 64 || QByteArray::fromHex(digest).toHex() != digest) return false;
+        out->catalogDigest = QByteArray::fromHex(digest);
+    }
     if (!identity(object, &out->identity)
         || !id(object.value(QStringLiteral("snapshotId")), &out->snapshotId)
         || !count(object.value(QStringLiteral("pointCount")),
@@ -123,7 +129,9 @@ bool PointSnapshotTransferCodec::decodeBegin(QByteArrayView payload,
     QJsonObject object;
     if (!parse(payload, &object, error)) return false;
     PointSnapshotBoundary result;
-    if (!exactFields(object, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
+    auto fields = object;
+    if (object.value(QStringLiteral("schemaVersion")) == QJsonValue(3)) fields.remove(QStringLiteral("catalogSha256"));
+    if (!exactFields(fields, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
                               QStringLiteral("messageType"), QStringLiteral("projectId"),
                               QStringLiteral("nodeId"), QStringLiteral("instanceId"),
                               QStringLiteral("configRevision"), QStringLiteral("streamId"),
@@ -154,7 +162,7 @@ bool PointSnapshotTransferCodec::decodeChunk(QByteArrayView payload,
         || !version(object, u"PointSnapshotChunk")
         || !identity(object, &result.identity)
         || !id(object.value(QStringLiteral("snapshotId")), &result.snapshotId)
-        || !count(object.value(QStringLiteral("chunkIndex")), (result.schemaVersion == 2 ? MaximumChunks : 256) - 1,
+        || !count(object.value(QStringLiteral("chunkIndex")), (result.schemaVersion >= 2 ? MaximumChunks : 256) - 1,
                   &result.chunkIndex)
         || !object.value(QStringLiteral("points")).isArray())
         return fail(u"快照分块字段无效", error);
@@ -164,7 +172,21 @@ bool PointSnapshotTransferCodec::decodeChunk(QByteArrayView payload,
     result.points.reserve(points.size());
     for (const QJsonValue &item : points) {
         PointSnapshotValue point;
-        if (!item.isObject() || !snapshotPoint(item.toObject(), &point))
+        if (!item.isObject()) return fail(u"快照点值字段无效", error);
+        auto fields = item.toObject();
+        if (result.schemaVersion == 3) {
+            const auto availability = fields.take(QStringLiteral("availability"));
+            if (availability == QStringLiteral("missingFirstValue")) {
+                point.observed = false;
+                if (!exactFields(fields, {QStringLiteral("pointId"), QStringLiteral("bindingId"), QStringLiteral("channelId")})
+                    || !id(fields.value(QStringLiteral("pointId")), &point.pointId)
+                    || !id(fields.value(QStringLiteral("bindingId")), &point.bindingId)
+                    || !id(fields.value(QStringLiteral("channelId")), &point.channelId))
+                    return fail(u"缺首值项不得携带观测字段", error);
+            } else if (availability != QStringLiteral("current")) return fail(u"快照点覆盖状态无效", error);
+        }
+        if (point.observed && (!snapshotPoint(fields, &point)
+            || (result.schemaVersion == 3 && point.sourceGeneration == 0)))
             return fail(u"快照点值字段无效", error);
         result.points.push_back(std::move(point));
     }
@@ -182,7 +204,9 @@ bool PointSnapshotTransferCodec::decodeEnd(QByteArrayView payload,
     if (!parse(payload, &object, error)) return false;
     PointSnapshotEnd result;
     static const QRegularExpression digestPattern(QStringLiteral("^[0-9a-f]{64}$"));
-    if (!exactFields(object, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
+    auto fields = object;
+    if (object.value(QStringLiteral("schemaVersion")) == QJsonValue(3)) fields.remove(QStringLiteral("catalogSha256"));
+    if (!exactFields(fields, {QStringLiteral("protocolVersion"), QStringLiteral("schemaVersion"),
                               QStringLiteral("messageType"), QStringLiteral("projectId"),
                               QStringLiteral("nodeId"), QStringLiteral("instanceId"),
                               QStringLiteral("configRevision"), QStringLiteral("streamId"),
@@ -243,8 +267,11 @@ bool PointSnapshotVerifier::begin(QByteArrayView payload,
                != decoded.identity.configRevision
         || (allowSubset ? decoded.pointCount > trustedPointIds.size()
                         : trustedPointIds.size() != decoded.pointCount)
-        || (allowSubset && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotSubsetV1")))
-        || (decoded.schemaVersion == 2 && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2"))))
+        || (allowSubset && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotSubsetV1"))
+            && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointDisplaySubsetV1")))
+        || (decoded.schemaVersion == 2 && !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointSnapshotCompactV2")))
+        || (decoded.schemaVersion == 3 && (allowSubset
+            || !trustedWelcome.negotiatedCapabilities.contains(QStringLiteral("pointDependencyIsolationV1")))))
         return reject(u"快照与可信会话或预期点集合不符", error);
     for (const QString &pointId : trustedPointIds)
         if (!validId(pointId)) return reject(u"可信点 ID 无效", error);
@@ -281,6 +308,8 @@ bool PointSnapshotVerifier::acceptChunk(QByteArrayView payload,
             || chunkPointIds.contains(point.pointId)
             || m_seenPointIds.contains(point.pointId))
             return reject(u"快照点 ID 不属于可信配置或重复", error);
+        chunkPointIds.insert(point.pointId);
+        if (!point.observed) continue;
         const auto generation = m_bindingGenerations.constFind(point.bindingId);
         if (generation != m_bindingGenerations.cend()
             && *generation != point.sourceGeneration)
@@ -301,7 +330,7 @@ bool PointSnapshotVerifier::acceptChunk(QByteArrayView payload,
         return reject(u"快照剩余块无法满足点数", error);
     for (const PointSnapshotValue &point : decoded.points) {
         m_seenPointIds.insert(point.pointId);
-        m_bindingGenerations.insert(point.bindingId, point.sourceGeneration);
+        if (point.observed) m_bindingGenerations.insert(point.bindingId, point.sourceGeneration);
     }
     const quint64 length = static_cast<quint64>(payload.size());
     char prefix[8];
@@ -327,8 +356,9 @@ bool PointSnapshotVerifier::finish(QByteArrayView payload,
     if (!PointSnapshotTransferCodec::decodeEnd(payload, &end, error))
         return reject(u"快照结束消息无效", error);
     if (end.schemaVersion != m_begin.schemaVersion
-        || cursor.generationsFromSnapshot != (m_begin.schemaVersion == 2)
+        || cursor.generationsFromSnapshot != (m_begin.schemaVersion >= 2)
         || !same(end.identity, m_begin.identity)
+        || end.catalogDigest != m_begin.catalogDigest
         || end.snapshotId != m_begin.snapshotId
         || end.pointCount != m_begin.pointCount
         || end.chunkCount != m_begin.chunkCount

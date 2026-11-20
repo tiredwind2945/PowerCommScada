@@ -113,6 +113,7 @@ class TestForwardSnapshotTransfer : public QObject
 {
     Q_OBJECT
 private slots:
+    void coverageRequiresFullDirectoryAndIndependentCapability();
     void completesOnlyAfterExactChunksAndCursor();
     void rejectsMissingDuplicateAndUnexpectedPoints();
     void rejectsDigestCursorAndContextMismatch();
@@ -457,6 +458,58 @@ void TestForwardSnapshotTransfer::installsOnlyWithCurrentSessionAndPublishedOwne
                                              ownership, &partition, &gate));
     QVERIFY(partition.readSnapshot() == installed);
     QCOMPARE(gate.nextSequence(), quint64{42});
+}
+
+void TestForwardSnapshotTransfer::coverageRequiresFullDirectoryAndIndependentCapability()
+{
+    using namespace powercommscada::realtime;
+    const QHash<QString, TrustedSnapshotBinding> bindings{
+        {"point-1", {"binding-1", "channel-1", "iec104", "doublePoint", 3}},
+        {"point-2", {"binding-2", "channel-1", "iec104", "doublePoint", 3}}};
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;
+    for (auto it = bindings.cbegin(); it != bindings.cend(); ++it)
+        catalog.append({it.key(), it->bindingId, it->channelId, it->sourceProtocol, it->valueKind, it->typeId});
+    const auto catalogDigest = PowerComm::ForwardWire::pointCoverageCatalogDigest(
+        u"project-1", u"revision-1", u"node-1", catalog);
+    auto begin = boundary("BeginPointSnapshot", 2, 1);
+    begin["schemaVersion"] = 3; begin["catalogSha256"] = QString::fromLatin1(catalogDigest.toHex());
+    auto present = point("point-1", "binding-1"); present["availability"] = "current";
+    const QJsonObject missing{{"pointId", "point-2"}, {"bindingId", "binding-2"},
+        {"channelId", "channel-1"}, {"availability", "missingFirstValue"}};
+    auto part = chunk(0, {present, missing}); part["schemaVersion"] = 3;
+    const auto raw = bytes(part);
+    auto finish = end(digest({raw}), 2, 1); finish["schemaVersion"] = 3;
+    finish["catalogSha256"] = begin["catalogSha256"];
+    auto authority = welcome();
+    PointSnapshotStaging staging;
+    QVERIFY(!staging.begin(bytes(begin), authority, bindings));
+    authority.negotiatedCapabilities = {"pointDisplaySubsetV1"};
+    QVERIFY(!staging.begin(bytes(begin), authority, bindings));
+    authority.negotiatedCapabilities.insert("pointDependencyIsolationV1");
+    QVERIFY(!staging.begin(bytes(begin), authority, bindings, nullptr, true));
+    auto wrong = begin; wrong["catalogSha256"] = QString(64, 'a');
+    QVERIFY(!staging.begin(bytes(wrong), authority, bindings));
+    QString error;
+    QVERIFY2(staging.begin(bytes(begin), authority, bindings, &error), qPrintable(error));
+    QVERIFY2(staging.acceptChunk(raw, authority, &error), qPrintable(error));
+    auto compact = cursor(); compact.sourceGenerations.clear(); compact.generationsFromSnapshot = true;
+    QVERIFY2(staging.finish(bytes(finish), compact, authority, &error), qPrintable(error));
+    PointSnapshotImage image;
+    QVERIFY(staging.takeCompleted(authority, &image));
+    QCOMPARE(image.points.size(), 2); QCOMPARE(image.sourceGenerations.size(), 1);
+    QVERIFY(!image.points["point-2"].observed);
+    PointPartitionStore store; PointBatchSequenceGate gate;
+    QVERIFY2(PointSnapshotInstaller::install(image, authority, bindings, &store, &gate, &error), qPrintable(error));
+    QCOMPARE(store.readView().pointCount(), 1); QCOMPARE(store.readView().coveredPointCount(), 2);
+    QVERIFY(store.readView().evidence(u"point-1")->available());
+    QVERIFY(!store.readView().evidence(u"point-2")->observation);
+    auto invented = missing; invented["sourceGeneration"] = "0";
+    part["points"] = QJsonArray{present, invented};
+    PointSnapshotChunk decoded;
+    QVERIFY(!PointSnapshotTransferCodec::decodeChunk(bytes(part), &decoded));
+    part["points"] = QJsonArray{present, present};
+    QVERIFY(staging.begin(bytes(begin), authority, bindings));
+    QVERIFY(!staging.acceptChunk(bytes(part), authority));
 }
 
 QTEST_MAIN(TestForwardSnapshotTransfer)

@@ -113,6 +113,7 @@ signals:
     void businessRuntimeRestartRequested();
 
 private:
+    bool startRecoveryReview(QString *error);
     void stopNetworkJournal();
     bool registerModules(QString *error);
     void registerRoutes();

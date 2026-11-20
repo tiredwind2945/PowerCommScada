@@ -12,7 +12,7 @@ import time
 
 def run(args):
     target = getattr(args, "target", "equipment")
-    if target not in ("equipment", "engineering", "runtime_bundle", "reports", "forward_node_trust", "alarm_pipeline", "event_history"):
+    if target not in ("equipment", "engineering", "runtime_bundle", "reports", "forward_node_trust", "alarm_pipeline", "event_history", "statistics"):
         raise RuntimeError("Unsupported disposable regression target")
     binary = Path(args.build_dir).resolve() / f"tests/integration/powercommscada_integration_mysql_{target}"
     if not binary.is_file():
@@ -81,7 +81,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True)
-    parser.add_argument("--target", choices=("equipment", "engineering", "runtime_bundle", "reports", "forward_node_trust", "alarm_pipeline", "event_history"), default="equipment")
+    parser.add_argument("--target", choices=("equipment", "engineering", "runtime_bundle", "reports", "forward_node_trust", "alarm_pipeline", "event_history", "statistics"), default="equipment")
     parser.add_argument("--test-function", dest="test_functions", action="append", default=[], help="Run selected QtTest functions in this disposable database")
     parser.add_argument("--mysqld", default="mysqld")
     parser.add_argument("--mysql", default="mysql")

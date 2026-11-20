@@ -69,6 +69,10 @@ public:
     using AlarmAnchorPersister = std::function<bool(const integration::forward_::AlarmRecoveryAnchor &,
         const realtime::PointPartitionSnapshot &)>;
     bool setAlarmAnchorPersister(AlarmAnchorPersister persist);
+    using PointEvidenceConsumer = integration::forward_::ForwardTlsSession::PointEvidenceConsumer;
+    // The composition root must install all business FIFO/fence admission in
+    // this callback. Frozen while listening; not an automatic capability grant.
+    bool setPointEvidenceConsumer(PointEvidenceConsumer);
     // Configuration is frozen while listening. Anchor support is additionally
     // derived from the actual persister, never just this advertised set.
     bool setSupportedOptionalCapabilities(QSet<QString> capabilities);
@@ -132,6 +136,7 @@ public:
     quint16 listeningPort() const { return m_server.serverPort(); }
     QPointer<integration::forward_::ForwardTlsSession> activeSession(
         QStringView nodeId) const;
+    realtime::PointPartitionView displayPointView(QStringView nodeId, QStringView projectId) const;
     realtime::PointPartitionView pointView(QStringView nodeId, QStringView projectId) const;
     // Only the committed publication owner may reserve or install a frozen
     // plan. A null store reserves a fail-closed route while loading the plan.
@@ -160,6 +165,8 @@ public:
     // returns a durable Completed task. Existing sessions must re-handshake.
     bool adoptCommittedSingleNode(const project::PublicationTask &task);
     bool adoptCommittedBatch(const project::PublicationBatch &batch);
+    std::optional<QHash<QString,history::HistoryRecordPolicy>> evidenceHistoryPolicies(
+        const realtime::PointPartitionIdentity &) const;
 
 signals:
     void isolatedCommittedPartitionRouteLoaded(const QString &publicationId, bool installed);
@@ -174,6 +181,8 @@ signals:
     // accepted point deltas; event/alarm consumers retain their original FIFO.
     void pointPartitionChanged(const QString &nodeId, const QString &projectId);
     void pointValuesChanged(const realtime::PointPartitionBatch &batch);
+    void pointDisplayValuesChanged(const realtime::PointPartitionBatch &batch);
+    void pointCoverageChanged(const QString &nodeId,const QString &projectId,const QSet<QString> &pointIds);
     // 仅当前节点会话成功应用的原始增量；消费者必须自行异步持久化。
     void pointBatchAccepted(
         const realtime::PointPartitionBatch &batch,
@@ -227,6 +236,7 @@ private:
     ObservationBoundaryPersister m_observationBoundaryPersister;
     qsizetype m_pendingObservationBoundaries=0;
     AlarmAnchorPersister m_alarmAnchorPersister;
+    PointEvidenceConsumer m_pointEvidenceConsumer;
     QSet<QString> m_supportedOptionalCapabilities;
     std::shared_ptr<integration::forward_::SharedPartitionFrameWorkerGroup> m_isolatedPartitionWorkers;
     PartitionAuthorityGuardFactory m_isolatedPartitionAuthority;

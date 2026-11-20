@@ -74,6 +74,8 @@
 #include "powercommscada/app/ForwardingHttpApi.h"
 #include "powercommscada/app/CalculationHttpApi.h"
 #include "powercommscada/app/CalculationRuntime.h"
+#include "powercommscada/app/PointEvidenceDispatch.h"
+#include "powercommscada/app/HistoryInputRouting.h"
 #include "powercommscada/app/CalculationComposition.h"
 #include "powercommscada/event/Module.h"
 #include "powercommscada/history/Module.h"
@@ -85,6 +87,7 @@
 #include "powercommscada/project/Module.h"
 #include "powercommscada/realtime/Module.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 #include "powercommscada/rules/Module.h"
@@ -303,6 +306,8 @@ bool Application::start(QString *error)
             *error = QStringLiteral("应用已启动，重复调用 start()");
         return false;
     }
+
+    if (!m_config.recoveryReview.generationId.isEmpty()) return startRecoveryReview(error);
 
     const auto profile = loadBusinessRuntimeProfile(m_config, error);
     if (!profile) return false;
@@ -553,10 +558,9 @@ bool Application::start(QString *error)
         }
         if (!m_historyBatchQueue) {
             auto state = std::make_shared<HistoryWorkerState>();
-            m_historyBatchQueue = std::make_unique<history::HistoryBatchQueue>(
-                [settings = m_config.identity, secrets = m_secrets, state](
+            const auto persistHistory = [settings = m_config.identity, secrets = m_secrets, state](
                     const realtime::PointPartitionBatch &batch,
-                    const QHash<QString, history::HistoryRecordPolicy> &policies)
+                    const QHash<QString, history::HistoryRecordPolicy> &policies,const realtime::PointEvidencePlan *coverage)
                     -> persistence::DbResult<qsizetype> {
                     using Result = persistence::DbResult<qsizetype>;
                     if (!settings.enabled || !secrets)
@@ -610,10 +614,14 @@ bool Application::start(QString *error)
                     auto &processor = state->processors[key];
                     if (!processor)
                         processor = std::make_shared<history::HistoryBatchProcessor>(nullptr, history::HistoryRecordSelector::MaximumConfiguredTrackedPoints);
-                    auto result = processor->process(batch, policies, worker.history.get());
+                    auto result = coverage?processor->processEvidence(*coverage,policies,worker.history.get()):processor->process(batch, policies, worker.history.get());
                     reset.success = bool(result);
                     return result;
-                });
+                };
+            m_historyBatchQueue=std::make_unique<history::HistoryBatchQueue>(
+                [persistHistory](const auto &batch,const auto &policies){return persistHistory(batch,policies,nullptr);},
+                nullptr,std::chrono::seconds(5),std::chrono::seconds(10),
+                [persistHistory](const auto &plan,const auto &policies){return persistHistory(plan.observations,policies,&plan);});
         }
         m_historyBatchConnection = connect(m_forwardIngress.get(),
             &ForwardIngress::pointBatchAccepted, this,
@@ -772,6 +780,8 @@ bool Application::start(QString *error)
         QSet<QString> supportedOptionalCapabilities{QStringLiteral("channelStateV1"),QStringLiteral("forwardingStateV1"),QStringLiteral("networkDiagnosticsV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("pointSnapshotCompactV2")};
         if (m_businessProfile.business == u"forward")
             supportedOptionalCapabilities.insert(QStringLiteral("pointSnapshotSubsetV1"));
+        if (m_businessProfile.business == u"auxiliary")
+            supportedOptionalCapabilities.insert(QStringLiteral("pointDisplaySubsetV1"));
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
@@ -817,6 +827,19 @@ bool Application::start(QString *error)
         }
         if(m_partitionBudget&&!m_forwardIngress->setPartitionStartupTasks(m_publicationPreparation->startupPartitionTasks())){
             if(error)*error=QStringLiteral("分区启动目录无效");stop();return false;
+        }
+        if(m_businessProfile.fullScada()){
+            if(!m_forwardIngress->setPointEvidenceConsumer([this](const auto &batch,const auto &before)->realtime::EvidenceAdmissionResult{
+                if(!m_alarmPipeline||!m_calculationRuntime||!m_controlFeedback||!m_automaticScenes||!m_historyBatchQueue)return false;
+                const auto policies=m_forwardIngress->evidenceHistoryPolicies(batch.identity);if(!policies)return false;
+                return dispatchPointEvidence(batch,before,{
+                    [this](auto plan,auto commit){return m_alarmPipeline->evidence(plan->evidence,plan->affected,commit);},
+                    [this,before](auto plan,auto commit){return m_calculationRuntime->evidence(plan->evidence,before,commit);},
+                    [this](auto plan,auto commit){return m_controlFeedback->evidence(plan,commit);},
+                    [this](auto plan,auto commit){return m_automaticScenes->evidence(plan,commit);},
+                    [this,policies](auto plan,auto commit){return !hasRealtimeHistoryInput(plan->observations,*policies)||m_historyBatchQueue->submitEvidence(plan,*policies,commit);}
+                });
+            })){if(error)*error=QStringLiteral("点覆盖业务分发必须在监听前装配");stop();return false;}
         }
         if (!m_forwardIngress->start(m_config.forwardIngress,
                                      activeRevisions, error,
@@ -1397,17 +1420,34 @@ void Application::registerRoutes()
             m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit,m_businessProfile.webModules());
         if(m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty()) {
             m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate,m_businessProfile.business,
-                [this](const QString &) {
-                    QMetaObject::invokeMethod(this, [this] {
-                        if (!m_started || m_businessProfile.selected() || m_businessRestartRequested) return;
+                [this](const QString &business) {
+                    QMetaObject::invokeMethod(this, [this,business] {
+                        if (!m_started || m_businessProfile.business==business || m_businessRestartRequested) return;
                         m_businessRestartRequested = true;
                         emit businessRuntimeRestartRequested();
                     }, Qt::QueuedConnection);
+                }, [settings=m_config.identity,secrets=m_secrets](const std::function<void()> &action)->persistence::DbResult<bool>{
+                    QString password;
+                    if(!settings.mysql.allowEmptyPassword){
+                        const auto secret=secrets->resolve(settings.mysql.passwordSecretRef);
+                        if(!secret.succeeded())return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,
+                            QStringLiteral("无法核验工程状态"),QStringLiteral("BUSINESS_PROJECT_SECRET_UNAVAILABLE"),true});
+                        password=QString::fromUtf8(secret.value->bytes());
+                    }
+                    persistence::mysql::MySqlProbeConfig connection;
+                    connection.host=settings.mysql.host;connection.port=settings.mysql.port;
+                    connection.databaseName=settings.mysql.databaseName;connection.username=settings.mysql.username;
+                    connection.connectOptions=settings.mysql.connectOptions;
+                    auto repository=persistence::mysql::MySqlProjectRepository::connect(connection,password);
+                    password.fill(QChar{});password.clear();
+                    if(!repository)return persistence::DbResult<bool>::failure(repository.error());
+                    return repository.value()->withUnconfiguredInstance(action);
                 });
             m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
                 m_businessSelectionHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QStringLiteral("capacity=4; workers=1; inFlight=%1; rejected=%2").arg(m_businessSelectionHttpApi->inFlight()).arg(m_businessSelectionHttpApi->rejectedCount())};});
             m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->initialize(r);});
+            m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business/reselect"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->reselect(r);});
             m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/web/business/operation"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->operation(r);});
         }
         m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy,!m_config.auditArchiveRead.manifestFile.isEmpty());
@@ -1520,7 +1560,7 @@ void Application::registerRoutes()
         m_calculatedAlarms=std::make_unique<CalculatedAlarmPipeline>(m_config.identity,m_secrets);
         connect(m_calculationRuntime.get(),&CalculationRuntime::changed,this,[this](const QString &project,const QString &point){
             const auto view=m_calculationRuntime->point(project,point);if(!view||!m_calculatedAlarms)return;
-            const auto proof=m_calculationRuntime->executionGuard(project,view->revisionId,view->executionId);
+            const auto proof=m_calculationRuntime->executionGuard(project,view->revisionId,view->executionId,point);
             m_calculatedAlarms->observe(calculatedPointJson(*view),[proof,scopes=m_scopeRuntime,project,revision=view->revisionId]{
                 const auto stamp=scopes?scopes->currentStamp(project):std::nullopt;return proof()&&stamp&&stamp->revisionId==revision&&scopes->isOpen(project);
             },view->boundary);
@@ -1606,7 +1646,8 @@ void Application::registerRoutes()
             createMySqlControlHttpBackendFactory(m_config.identity,m_secrets),
             controlRuntime,
             controlDispatch,m_config.controlEnabled,
-            [this](const alarm::AlarmTransition &transition){return m_alarmPipeline?m_alarmPipeline->automationPermit(transition):QString{};},m_config.automaticProtocolControlEnabled);
+            [this](const alarm::AlarmTransition &transition){return m_alarmPipeline?m_alarmPipeline->automationPermit(transition):QString{};},m_config.automaticProtocolControlEnabled,
+            [this](const alarm::AlarmTransition &transition,QStringView permit){return m_alarmPipeline?m_alarmPipeline->automationDependencies(transition,permit):QSet<realtime::PointDependencySource>{};});
         m_health.addCheck("automatic-scenes",[this]{return HealthCheckResult{m_automaticScenes->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
             QStringLiteral("enabled=%1; protocolEnabled=%4; completed=%2; rejected=%3").arg(m_config.controlEnabled).arg(m_automaticScenes->completedCount()).arg(m_automaticScenes->rejectedCount()).arg(m_config.automaticProtocolControlEnabled)};});
         m_controlHttpApi = std::make_unique<ControlHttpApi>(*m_authentication, policy,
@@ -1616,6 +1657,9 @@ void Application::registerRoutes()
                 auto guard=m_scopeRuntime?m_scopeRuntime->guard(m_scopeRuntime->generation(),command.projectId,!fields.isEmpty()):transport::OutboundGuard{};
                 return exchangeControlRecovery(m_forwardIngress.get(),command,fields,std::move(authorize),std::move(guard));});
         m_transport->addAsyncRoute("GET", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->targets(r);});
+        m_transport->addAsyncRoute("GET", "/api/v2/control/targets", [this](const auto &r){return m_controlHttpApi->targetPage(r);});
+        m_transport->addAsyncRoute("POST", "/api/v2/control/targets/patch", [this](const auto &r){return m_controlHttpApi->patchTargets(r);});
+        m_transport->addAsyncRoute("GET", "/api/v2/control/target-operations", [this](const auto &r){return m_controlHttpApi->patchOperation(r);});
         m_transport->addAsyncRoute("PUT", "/api/v1/control/targets", [this](const auto &r){return m_controlHttpApi->saveTargets(r);});
         m_transport->addAsyncRoute("GET", "/api/v1/control/target-operations", [this](const auto &r){return m_controlHttpApi->targetOperation(r);});
         m_transport->addAsyncRoute("GET", "/api/v1/control/published-targets", [this](const auto &r){return m_controlHttpApi->published(r);});
@@ -1896,7 +1940,7 @@ void Application::registerRoutes()
         {
             m_realtimePointSetHttpApi = std::make_unique<RealtimePointSetHttpApi>(
                 *m_authentication, [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress ? m_forwardIngress->pointView(nodeId, projectId)
+                    return m_forwardIngress ? m_forwardIngress->displayPointView(nodeId, projectId)
                         : realtime::PointPartitionView{};
                 });
             m_realtimePointSetHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
@@ -1909,6 +1953,8 @@ void Application::registerRoutes()
                 [this](const transport::HttpRequest &r){return m_screenWebSocketApi->canAccept(r);},
                 [this](const transport::HttpRequest &r,transport::IWebSocketPeer *p){m_screenWebSocketApi->accept(r,p);});
         }
+            m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/summary"),
+                [this](const transport::HttpRequest &request) { return m_realtimePointSetHttpApi->summarize(request); });
             m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
                 *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
             m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),
@@ -1929,7 +1975,7 @@ void Application::registerRoutes()
             m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
                 *m_authentication,
                 [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress->pointView(nodeId, projectId);
+                    return m_forwardIngress->displayPointView(nodeId, projectId);
                 });
             m_realtimePointHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
                 return m_forwardIngress->partitionedPointRoute(node, project);

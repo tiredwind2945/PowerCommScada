@@ -114,7 +114,7 @@ MySqlProbeConfig monoConfig(){MySqlProbeConfig c;c.host="127.0.0.1";c.port=quint
 }
 class MySqlRecoveryObservationTests:public QObject {
     Q_OBJECT
-private slots:void transactionsOverlapTamperAndRoundTrip();void boundariesAndDurableIsolation();void commitUnknownRequiresFreshConnection();void installationCommitUnknownUsesOriginalReceipt();void concurrentAcknowledgementAndCurrentFence();void monoDelayTailAcknowledgementAndNonemptyCapture();void monoRuleFamiliesAndGaps();void monoRetentionAndFreshCaptureFromCompleteCheckpoint();void monoRawCommitUnknownRequiresFreshConnection();void monoInstallationCommitUnknownUsesOriginalReceipt();
+private slots:void coveredMissingSourcesRoundTripAndInstall();void transactionsOverlapTamperAndRoundTrip();void boundariesAndDurableIsolation();void commitUnknownRequiresFreshConnection();void installationCommitUnknownUsesOriginalReceipt();void concurrentAcknowledgementAndCurrentFence();void monoDelayTailAcknowledgementAndNonemptyCapture();void monoRuleFamiliesAndGaps();void monoRetentionAndFreshCaptureFromCompleteCheckpoint();void monoRawCommitUnknownRequiresFreshConnection();void monoInstallationCommitUnknownUsesOriginalReceipt();
     void retentionGuardSerializesTwoRawNodesAndCalculatedHistory();
     void groupTransactionsRollbackAndExactReplay();
     void groupCommitUnknownRequiresFreshConnection();
@@ -385,6 +385,39 @@ void MySqlRecoveryObservationTests::concurrentAcknowledgementAndCurrentFence(){
     // old endpoint for another installation must not overwrite that state.
     alarm::AlarmStateMachine latest(isolationRule());QVERIFY(latest.restoreStale(stored.value()->checkpointBytes));auto fresh=end.snapshot;fresh.identity.instanceId="instance-fresh";fresh.identity.streamId="stream-fresh";fresh.snapshotId="snapshot-fresh";fresh.sessionEpoch=8;fresh.points["point-1"].receivedTime={106,0};QVERIFY(latest.commit(latest.prepareBoundary({fresh.identity,0,"fresh-boundary",alarm::AlarmInputOrigin::Live,fresh.points["point-1"]})));
     alarm::AlarmRuntimeRecord advanced{latest.rule(),latest.state(),latest.checkpoint()};QVERIFY(runtime.value()->replaceState(advanced,stored.value()->state.rowVersion,std::nullopt));QVERIFY(repo.value()->isolate("advanced-operation",start.anchor.anchorId,end.anchor.anchorId,{1000,0}));const auto rejected=repo.value()->install("advanced-operation","advanced-installation",[]{return true;});QVERIFY(!rejected);QCOMPARE(rejected.error().code,DbErrorCode::Conflict);QVERIFY(!repo.value()->installation(u"advanced-installation").value());QCOMPARE(runtime.value()->findState(isolationRule()).value()->state.rowVersion,advanced.state.rowVersion);QCOMPARE(repo.value()->stream(u"ack-stream").value()->consumerInstallationId,QString("ack-installation"));
+}
+void MySqlRecoveryObservationTests::coveredMissingSourcesRoundTripAndInstall(){
+    const auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable migrated recovery-observations MySQL required");
+    MonoSqlFixture f(c,"mono-covered");QVERIFY2(f.configure({f.rule(),f.rule("missing",true)},true),qPrintable(f.error));
+    auto raw=MySqlRecoveryObservationRepository::connect(c,{});auto mono=MySqlObservationMonoRepository::connect(c,{});auto anchors=MySqlAlarmRecoveryAnchorRepository::connect(c,{});QVERIFY(raw&&mono&&anchors);
+    auto missing=f.source(0,0,0,true,"unknown");missing["sourceGeneration"]="0";
+    const auto covered=[&](alarm::AlarmRecoveryAnchorRecord a){
+        QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings;for(const bool second:{false,true})bindings.append({f.pointName(second),f.bindingName(second),f.channelId,"iec104","singlePoint",1});
+        a.anchor.catalogDigest=PowerComm::ForwardWire::pointCoverageCatalogDigest(f.projectId,f.revisionId,f.nodeId,bindings);
+        a.snapshot.coverage=realtime::PointCoverageSnapshot{a.anchor.catalogDigest,{}};
+        for(const auto &b:bindings)a.snapshot.coverage->entries.insert(b.pointId,{b,a.snapshot.points.contains(b.pointId)?realtime::PointAvailability::Current:realtime::PointAvailability::MissingFirstValue,1});return a;
+    };
+    QVERIFY(raw.value()->persist(f.streamId,{f.gap(),f.observation(2,1,100,false),f.fence(3,1,100,0,0,{f.source(2,1,100),missing})}));
+    const auto first=f.capture(*raw.value(),*mono.value(),*anchors.value(),covered(f.anchor(1,4,1,100,{f.point(false,100)})));
+    QVERIFY2(first,first?"":qPrintable(first.error().diagnosticCode));QCOMPARE(first.value().checkpoint.points.size(),1);QCOMPARE(first.value().checkpoint.coverageCatalog.size(),2);
+    QVERIFY(raw.value()->persist(f.streamId,{f.observation(4,2,200,true),f.fence(5,2,700,3,100,{f.source(4,2,200),missing})}));
+    const auto consumed=mono.value()->consume(f.streamId,6,{2500,0});QVERIFY2(consumed,consumed?"":qPrintable(consumed.error().diagnosticCode));QCOMPARE(consumed.value().transitions.size(),1);
+    const auto second=f.capture(*raw.value(),*mono.value(),*anchors.value(),covered(f.anchor(2,6,2,700,{f.point(true,200)})));QVERIFY2(second,second?"":qPrintable(second.error().diagnosticCode));
+    auto reopened=MySqlObservationMonoRepository::connect(c,{});QVERIFY(reopened);const auto loaded=reopened.value()->monoBoundary(first.value().boundaryId);QVERIFY(loaded&&loaded.value());QCOMPARE(loaded.value()->snapshot.availability,realtime::PartitionAvailability::Stale);QCOMPARE(alarm::encodeObservationMonoCheckpoint(loaded.value()->checkpoint),alarm::encodeObservationMonoCheckpoint(first.value().checkpoint));
+    const auto isolated=raw.value()->isolate("covered-operation",first.value().boundaryId,second.value().boundaryId,{3000,0},[]{return true;},"mono-operator");QVERIFY2(isolated,isolated?"":qPrintable(isolated.error().diagnosticCode));QVERIFY2(isolated.value().report.rulesComplete,qPrintable(isolated.value().report.blockers.join(',')));QVERIFY(isolated.value().report.rawInputComplete);QCOMPARE(isolated.value().report.transitions.size(),1);
+    const auto beforeHead=mono.value()->head(f.streamId);QVERIFY(beforeHead&&beforeHead.value());
+    const auto beforeCursor=raw.value()->stream(f.streamId);QVERIFY(beforeCursor&&beforeCursor.value());
+    QSqlQuery fault(f.db);QVERIFY(fault.exec("CREATE TRIGGER reject_covered_install BEFORE INSERT ON recovery_observation_installations FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated covered install rejection'"));
+    const auto rejected=raw.value()->install("covered-operation","covered-installation",[]{return true;},"mono-operator");
+    QVERIFY(fault.exec("DROP TRIGGER reject_covered_install"));QVERIFY(!rejected);
+    const auto absent=raw.value()->installation(u"covered-installation");QVERIFY(absent&&!absent.value());
+    const auto unchanged=mono.value()->head(f.streamId);QVERIFY(unchanged&&unchanged.value());QCOMPARE(alarm::encodeObservationMonoCheckpoint(*unchanged.value()),alarm::encodeObservationMonoCheckpoint(*beforeHead.value()));
+    QCOMPARE(raw.value()->stream(f.streamId).value()->consumerNextSequence,beforeCursor.value()->consumerNextSequence);
+    const auto installed=raw.value()->install("covered-operation","covered-installation",[]{return true;},"mono-operator");QVERIFY2(installed,installed?"":qPrintable(installed.error().diagnosticCode));QCOMPARE(installed.value().consumerNextSequence,quint64(6));
+    int unknown=0;for(const auto &r:installed.value().states){QVERIFY(!r.state.synchronized);QVERIFY(r.state.indeterminate);if(!r.state.lastPoint)++unknown;}QCOMPARE(unknown,1);
+    const auto receipt=raw.value()->installation(u"covered-installation");QVERIFY(receipt&&receipt.value());QCOMPARE(receipt.value()->consumerNextSequence,quint64(6));
+    const auto replay=raw.value()->install("covered-operation","covered-installation",[]{return true;},"mono-operator");QVERIFY(replay);QCOMPARE(replay.value().consumerNextSequence,quint64(6));
+    qInfo("Covered missing input persists without invented sample; healthy delay, exact recovery/install watermark and stale original receipt verified");
 }
 void MySqlRecoveryObservationTests::monoDelayTailAcknowledgementAndNonemptyCapture(){
     const auto c=monoConfig();if(!c.databaseName.startsWith("powercommscada_recovery_observations_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable migrated recovery-observations MySQL required");

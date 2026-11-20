@@ -63,6 +63,45 @@ class AlarmRecoveryAnchorTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void coverageArchiveRequiresItsOwnVersionAndRetainsMissingCatalog() {
+        auto original=record();
+        QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings;
+        for(const auto &p:original.snapshot.points)bindings.append({p.pointId,p.bindingId,p.channelId,"iec104","singlePoint",1});
+        original.snapshot.coverage=realtime::PointCoverageSnapshot{};
+        auto &coverage=*original.snapshot.coverage;
+        coverage.catalogDigest=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-1",u"revision-original",u"node-1",bindings);
+        for(const auto &b:bindings)coverage.entries.insert(b.pointId,{b,b.pointId==u"point-1"?realtime::PointAvailability::Current:realtime::PointAvailability::MissingFirstValue,0});
+        original.snapshot.points.remove("point-2");original.snapshot.sourceGenerations.remove("binding-2");
+        original.anchor.catalogDigest=coverage.catalogDigest;
+        const auto wire=fw::AlarmRecoveryAnchorCodec::json(original.anchor);QCOMPARE(wire["schemaVersion"],QJsonValue(3));
+        fw::AlarmRecoveryAnchor decoded;QVERIFY(fw::AlarmRecoveryAnchorCodec::decode(bytes(wire),&decoded));QCOMPARE(decoded.catalogDigest,coverage.catalogDigest);
+        QVERIFY(fw::AlarmRecoveryAnchorCodec::matchesSnapshot(decoded,original.snapshot,original.anchor.chunksSha256));
+        auto wrong=original.anchor;wrong.catalogDigest.clear();QVERIFY(!fw::AlarmRecoveryAnchorCodec::matchesSnapshot(wrong,original.snapshot,wrong.chunksSha256));
+        const auto encoded=alarm::encodeAlarmRecoveryAnchorRecord(original);QVERIFY(!encoded.isEmpty());
+        auto object=QJsonDocument::fromJson(encoded).object();QCOMPARE(object["schemaVersion"],QJsonValue(3));
+        alarm::AlarmRecoveryAnchorRecord restored;QVERIFY(alarm::decodeAlarmRecoveryAnchorRecord(encoded,&restored));
+        QVERIFY(restored.snapshot.coverage);QCOMPARE(restored.snapshot.coverage->entries.size(),2);QCOMPARE(restored.snapshot.points.size(),1);
+        QVERIFY(!restored.snapshot.points.contains("point-2"));QVERIFY(!restored.snapshot.sourceGenerations.contains("binding-2"));
+        QCOMPARE(restored.snapshot.availability,realtime::PartitionAvailability::Stale);QCOMPARE(restored.rules.size(),2);
+        QCOMPARE(alarm::encodeAlarmRecoveryAnchorRecord(restored),encoded);
+        object["schemaVersion"]=1;QVERIFY(!alarm::decodeAlarmRecoveryAnchorRecord(bytes(object),&restored));
+        object=QJsonDocument::fromJson(encoded).object();auto header=object["anchor"].toObject();header["catalogSha256"]=QString(64,'f');object["anchor"]=header;
+        QVERIFY(!alarm::decodeAlarmRecoveryAnchorRecord(bytes(object),&restored));
+        original.rules[1].bindingId="forged";QVERIFY(!alarm::validateAlarmRecoveryAnchorRecord(original));original.rules[1].bindingId="binding-2";
+        std::optional<alarm::AlarmRecoveryAnchorRecord> packaged;
+        QVERIFY(project::AlarmRecoveryAnchorPackageCodec::decode(project::AlarmRecoveryAnchorPackageCodec::encode(original),project::ProjectPackageImportMode::BackupRestore,&packaged));
+        QVERIFY(packaged&&packaged->snapshot.coverage);QCOMPARE(packaged->snapshot.availability,realtime::PartitionAvailability::Stale);
+        QByteArray pointBytes=alarm::encodeAlarmAnchorPoint(original.anchor,original.snapshot.points["point-1"]);realtime::PointState recoveredPoint;
+        QVERIFY(alarm::decodeAlarmAnchorPoint(original.anchor,pointBytes,&recoveredPoint));QCOMPARE(recoveredPoint.pointId,QString("point-1"));
+    }
+    void capacityRoundTrip() {
+        auto value=record();value.rules.clear();
+        for(int i=0;i<alarm::MaximumConfiguredAlarmRules;++i)value.rules.append(rule(QStringLiteral("rule-%1").arg(i)));
+        const auto bytes=alarm::encodeAlarmRecoveryAnchorRecord(value);QVERIFY(!bytes.isEmpty());
+        alarm::AlarmRecoveryAnchorRecord restored;QVERIFY(alarm::decodeAlarmRecoveryAnchorRecord(bytes,&restored));
+        QCOMPARE(restored.rules.size(),alarm::MaximumConfiguredAlarmRules);
+        value.rules.append(rule("overflow"));QVERIFY(alarm::encodeAlarmRecoveryAnchorRecord(value).isEmpty());
+    }
     void wireRoundTripPreservesSeparateSnapshotAndEventCursors();
     void wireRejectsAmbiguousVersionsIdsDigestsAndUnboundedRanges();
     void matchesOnlyTheCurrentUnadvancedVerifiedSnapshot();

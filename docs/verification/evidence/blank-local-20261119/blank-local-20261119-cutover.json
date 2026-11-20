@@ -1,0 +1,42 @@
+{
+  "stoppedOldProcesses": [
+    3356202,
+    3356204,
+    3356206,
+    3356211,
+    3356212,
+    3841857,
+    3841860,
+    3841861,
+    3841864,
+    3841865
+  ],
+  "deletedRoots": [
+    "/home/epacs/powercommscada-blank-batch-20261116",
+    "/home/epacs/Code/powercommscada/.build/local-forward-reviews/review-20261117-z8ItLO",
+    "/tmp/powercomm-channel-batch-preview"
+  ],
+  "databaseIdentityVerified": true,
+  "schemaVersion": "62",
+  "migrationCount": "62",
+  "packageId": "0.1.0-1dbe160cb788-20261119T103419Z",
+  "status": {
+    "schemaVersion": 1,
+    "scenario": "unconfigured",
+    "role": "combined",
+    "mode": "user",
+    "packageId": "0.1.0-1dbe160cb788-20261119T103419Z",
+    "components": {
+      "Forward": {
+        "processRunning": false,
+        "processReady": false,
+        "businessState": "stopped"
+      },
+      "Scada": {
+        "processRunning": false,
+        "processReady": false,
+        "businessState": "stopped"
+      }
+    }
+  }
+}

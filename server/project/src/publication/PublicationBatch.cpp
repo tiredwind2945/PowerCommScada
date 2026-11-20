@@ -30,6 +30,22 @@ bool validatePartitionReadyProof(const QJsonObject &p,quint64 count) {
     }
     return total==count;
 }
+bool pointDependencyPublication(const PublicationBatchNode &n){
+    return n.task.artifactFormat==u"legacy"&&n.appliedProof["schemaVersion"]==QJsonValue(2)
+        &&n.appliedProof["requiredCapability"]==QJsonValue("pointDependencyIsolationV1");
+}
+bool validateConfigurationReadyProof(const QJsonObject &p){
+    if(p.size()!=12||p["schemaVersion"]!=QJsonValue(2)||p["kind"]!=QJsonValue("configurationApplied")
+        ||p["requiredCapability"]!=QJsonValue("pointDependencyIsolationV1")||p["committed"]!=QJsonValue(true))return false;
+    for(const auto key:{"projectId","nodeId","instanceId","configRevision","publicationId"})if(!p[key].isString()||!id(p[key].toString()))return false;
+    const auto epoch=p["sessionEpoch"].toString().toULongLong();if(!epoch||p["sessionEpoch"]!=QJsonValue(QString::number(epoch)))return false;
+    const auto sha=p["modelSha256"].toString().toLatin1();if(sha.size()!=64||QByteArray::fromHex(sha).toHex()!=sha)return false;
+    return p["observedAt"].toString().endsWith(u'Z')&&QDateTime::fromString(p["observedAt"].toString(),Qt::ISODateWithMs).isValid();
+}
+bool validateConfigurationAppliedProof(const QJsonObject &p){
+    if(p["kind"]!=QJsonValue("appliedReceipt")&&p["kind"]!=QJsonValue("configState"))return false;
+    auto ready=p;ready["kind"]="configurationApplied";return validateConfigurationReadyProof(ready);
+}
 QString publicationBatchTaskId(QStringView batch,QStringView node,bool first){return first?batch.toString():QStringLiteral("batch-node-")+QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(QJsonArray{batch.toString(),node.toString()}).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex().left(48));}
 bool publicationBatchAuthorized(const identity::CurrentSessionResult &current,QStringView projectId,bool activation){
     const auto now=QDateTime::currentDateTimeUtc();if(!current.succeeded()||!current.evaluatedAtUtc.isValid()||current.evaluatedAtUtc>now||current.evaluatedAtUtc.msecsTo(now)>2000)return false;
@@ -40,7 +56,17 @@ bool publicationBatchAuthorized(const identity::CurrentSessionResult &current,QS
 QByteArray publicationBatchRequestDigest(const PublicationBatchCreate &r,QStringView actor){QJsonArray nodes;for(const auto &n:r.nodes)nodes.append(QJsonObject{{"nodeId",n.nodeId},{"artifactRowVersion",QString::number(n.artifactRowVersion)}});return QCryptographicHash::hash(QJsonDocument(QJsonObject{{"projectId",r.projectId},{"revisionId",r.revisionId},{"batchId",r.batchId},{"operationId",r.operationId},{"actor",actor.toString()},{"projectVersion",QString::number(r.expectedProjectRowVersion)},{"revisionVersion",QString::number(r.expectedRevisionRowVersion)},{"nodes",nodes}}).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256);}
 bool validatePublicationBatch(const PublicationBatch &b,QString *error){
     if(!id(b.batchId)||!id(b.projectId)||!id(b.revisionId)||!id(b.operationId)||!id(b.initiatedBy)||(!b.expectedActualRevision.isEmpty()&&!id(b.expectedActualRevision))||b.requestSha256.size()!=32||!b.sourceRowVersion||!b.projectRowVersion||!b.rowVersion||b.nodes.isEmpty()||b.nodes.size()>MaximumPublicationBatchNodes||!b.createdAtUtc.isValid()||!b.updatedAtUtc.isValid()||b.updatedAtUtc<b.createdAtUtc||b.createdAtUtc.timeSpec()!=Qt::UTC||b.updatedAtUtc.timeSpec()!=Qt::UTC||!QStringList{"pending_authorization","applying","blocked","committed_waiting_ready","ready"}.contains(b.status))return failure(error);
-    QString previous;QSet<QString>tasks;for(const auto &n:b.nodes){if(!validatePublicationTask(n.task)||n.task.projectId!=b.projectId||n.task.revisionId!=b.revisionId||n.task.initiatedBy!=b.initiatedBy||n.task.expectedActualRevision!=b.expectedActualRevision||n.task.publicationId!=publicationBatchTaskId(b.batchId,n.task.nodeId,previous.isEmpty())||n.task.sourceRowVersion!=b.sourceRowVersion||n.task.nodeId<=previous||tasks.contains(n.task.publicationId)||!n.rowVersion||n.inputCount>200000||(n.task.artifactFormat==u"bundle_v1"&&(!n.inputCount||n.derived))||(!n.inputCount&&!n.derived))return failure(error);previous=n.task.nodeId;tasks.insert(n.task.publicationId);}return true;
+    QString previous;QSet<QString>tasks;for(const auto &n:b.nodes){if(!validatePublicationTask(n.task)||n.task.projectId!=b.projectId||n.task.revisionId!=b.revisionId||n.task.initiatedBy!=b.initiatedBy||n.task.expectedActualRevision!=b.expectedActualRevision||n.task.publicationId!=publicationBatchTaskId(b.batchId,n.task.nodeId,previous.isEmpty())||n.task.sourceRowVersion!=b.sourceRowVersion||n.task.nodeId<=previous||tasks.contains(n.task.publicationId)||!n.rowVersion||n.inputCount>200000||(n.task.artifactFormat==u"bundle_v1"&&(!n.inputCount||n.derived))||(!n.inputCount&&!n.derived))return failure(error);
+        const bool versioned=n.appliedProof.contains("schemaVersion")||n.appliedProof.contains("requiredCapability");
+        if(versioned&&(!pointDependencyPublication(n)||!validateConfigurationAppliedProof(n.appliedProof)))return failure(error);
+        if((versioned&&!n.readyProof.isEmpty())||n.readyProof.contains("schemaVersion")||n.readyProof.contains("requiredCapability"))
+            if(!versioned||!validateConfigurationReadyProof(n.readyProof))return failure(error);
+        if(versioned)for(const auto &p:{n.appliedProof,n.readyProof}){
+            if(p.isEmpty())continue;
+            if(p["projectId"]!=QJsonValue(b.projectId)||p["nodeId"]!=QJsonValue(n.task.nodeId)||p["configRevision"]!=QJsonValue(b.revisionId)
+                ||p["publicationId"]!=QJsonValue(n.task.publicationId)||p["modelSha256"]!=QJsonValue(QString::fromLatin1(n.task.modelSha256)))return failure(error);
+        }
+        previous=n.task.nodeId;tasks.insert(n.task.publicationId);}return true;
 }
 QJsonObject publicationBatchJson(const PublicationBatch &b){const bool v2=std::any_of(b.nodes.cbegin(),b.nodes.cend(),[](const auto &n){return n.task.artifactFormat==u"bundle_v1";});QJsonArray nodes;for(const auto &n:b.nodes){QJsonObject member{{"nodeId",n.task.nodeId},{"publicationId",n.task.publicationId},{"artifactRowVersion",QString::number(n.task.artifactRowVersion)},{"modelSha256",QString::fromLatin1(n.task.modelSha256)},{"inputCount",QString::number(n.inputCount)},{"derived",n.derived},{"taskStatus",publicationTaskStatusName(n.task.status)},{"taskRowVersion",QString::number(n.task.rowVersion)},{"rowVersion",QString::number(n.rowVersion)},{"appliedProof",n.appliedProof.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(n.appliedProof)},{"readyProof",n.readyProof.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(n.readyProof)}};if(v2)member.insert("artifactFormat",n.task.artifactFormat);nodes.append(member);}return {{"schemaVersion",v2?2:1},{"batchId",b.batchId},{"projectId",b.projectId},{"revisionId",b.revisionId},{"operationId",b.operationId},{"initiatedBy",b.initiatedBy},{"expectedActualRevision",b.expectedActualRevision},{"requestSha256",QString::fromLatin1(b.requestSha256.toHex())},{"sourceRowVersion",QString::number(b.sourceRowVersion)},{"projectRowVersion",QString::number(b.projectRowVersion)},{"rowVersion",QString::number(b.rowVersion)},{"status",b.status},{"createdAt",b.createdAtUtc.toString(Qt::ISODateWithMs)},{"updatedAt",b.updatedAtUtc.toString(Qt::ISODateWithMs)},{"nodes",nodes}};}
 bool decodePublicationBatch(const QJsonObject &o,PublicationBatch *out,QString *error){

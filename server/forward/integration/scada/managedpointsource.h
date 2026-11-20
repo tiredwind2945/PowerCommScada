@@ -5,8 +5,10 @@
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QQueue>
 #include "pointobservationprojector.h"
 #include <powercomm/forwardwire/RuntimePartitionPlan.h>
+#include <powercomm/forwardwire/PointCoverageCatalog.h>
 
 namespace PowerCommForwarder::Scada {
 
@@ -24,6 +26,8 @@ public:
     bool attach(PowerComm::App::ProjectRuntime *runtime,
                 const PowerComm::ForwardWire::RuntimePartitionPlan *publishedPlan = nullptr);
     void detach();
+    bool setDependencyIsolation(bool enabled);
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> coverageCatalog() const;
     bool canStream() const noexcept { return m_supported && m_valid; }
     bool needsResubscribe() const noexcept { return m_supported && !m_valid; }
     // Valid only during synchronous invalidated delivery. A local Framework
@@ -45,8 +49,15 @@ signals:
     void projectedObserved(const PowerCommForwarder::Scada::ProjectedPointObservation &observation);
     void observed(const PowerComm::App::PointStoreEvent &event);
     void invalidated();
+    void channelUnavailable(const QString &channelId);
+    // A proven Framework local invalidation consumes the Store sequence but
+    // is not an original observation. Only the coverage sender uses this.
+    void localInvalidationAdvanced(quint64 storeSequence);
 
 private:
+    void drainChannelEvidence();
+    struct ChannelEvidence { QString channelId; quint64 generation = 0, throughSequence = 0; };
+    QQueue<ChannelEvidence> m_channelEvidence;
     QPointer<PowerComm::App::ProjectRuntime> m_runtime;
     quint64 m_queueFullErrors = 0;
     QPointer<PowerComm::App::PointRuntimeStore> m_store;
@@ -55,11 +66,15 @@ private:
     quint64 m_attachmentGeneration = 0;
     QHash<QString, PowerComm::App::PointBinding> m_bindings;
     QHash<QString, PowerComm::App::PointStoreEvent> m_latest;
+    QHash<QString, QVector<QString>> m_channelPoints;
+    QHash<QString, PowerComm::App::ValueType> m_pointTypes;
     quint64 m_lastStoreSequence = 0;
     bool m_supported = false;
     bool m_valid = false;
     bool m_channelValidityInvalidation = false;
     bool m_partitioned = false;
+    bool m_dependencyIsolation = false;
+    bool m_deliveringStore = false;
 };
 
 } // namespace PowerCommForwarder::Scada

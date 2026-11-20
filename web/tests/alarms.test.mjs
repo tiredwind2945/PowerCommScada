@@ -371,3 +371,10 @@ test('compound retained evidence honors integer precision and recovery hysteresi
  item.rule.combination='all';item.rule.conditions=[{kind:'integerHigh',threshold:10,hysteresis:1},{kind:'integerLow',threshold:30,hysteresis:1}];item.transition.point.value.value='20';
  assert.equal(validateAlarmHistoryPage(page,'project-1',query),true);
 });
+
+test('coverage anchor v3 keeps a separate catalog commitment and rejects relabelled legacy evidence',()=>{
+  const item=anchorRecord();item.anchor.schemaVersion=3;item.anchor.catalogSha256='b'.repeat(64);
+  assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),true);
+  delete item.anchor.catalogSha256;assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),false);
+  item.anchor.catalogSha256='b'.repeat(64);item.anchor.schemaVersion=1;assert.equal(validateRecoveryAnchor(item,'project-1','point-1'),false);
+});

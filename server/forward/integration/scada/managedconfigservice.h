@@ -88,7 +88,7 @@ public:
     // batch. The shared Store sequence also contains unrelated derived output.
     quint64 lastObservedInputStoreSequence() const { return m_lastObservedInputStoreSequence; }
     quint64 captureFailureGeneration() const { return m_captureFailureGeneration; }
-    bool canRecoveryAnchor() const;
+    bool canRecoveryAnchor(bool completeCoverage = false) const;
     void setForwardQueue(std::shared_ptr<DurableForwardQueue> queue) { m_forwardQueue=std::move(queue);m_host.setForwardQueue(m_forwardQueue); }
     QJsonObject eventCaptureStatus() const { return m_eventCollector.status(); }
     QString actualRevision() const { return m_actualRevision; }

@@ -1,0 +1,773 @@
+{
+  "recordedAtUtc": "2026-11-19T14:11:40.844473+00:00",
+  "head": "1dbe160cb788cd66d313614df4ea9b1efe8bc56f",
+  "sharedDirtyWorkspace": true,
+  "completePlan": false,
+  "productionCapabilityAdvertised": false,
+  "scope": "Selected implementation sources and original successful/failed verification logs; not a clean release manifest.",
+  "sources": [
+    {
+      "path": "contracts/alarm/v8/point-coverage.md",
+      "sha256": "2821ec22be1dd15294e9edd6daec05385260ba17b8bfcc68773878b372749c83"
+    },
+    {
+      "path": "contracts/forward/v1/point-dependency-isolation.md",
+      "sha256": "d601496d0a9ebd0c2f8939202ebcb8db218441a258aa0111f795ac02f67ff08f"
+    },
+    {
+      "path": "contracts/forward/v2/alarm-recovery-anchor-ack.schema.json",
+      "sha256": "66b011c8e98a1943a77ae2b10c38fb2919402f1fddd639fde795e195999ef562"
+    },
+    {
+      "path": "contracts/forward/v3/alarm-recovery-anchor.schema.json",
+      "sha256": "3f85c866ef6638b305f2b537409dcc4a11b274df9ba61b2e0c87bf7e9ce9dc79"
+    },
+    {
+      "path": "contracts/http/v2/point-coverage.md",
+      "sha256": "814da99c0183be766b8fee8510a69bd3f564df4733ee9b20224319229fa761b2"
+    },
+    {
+      "path": "contracts/http/v2/realtime-point-response.schema.json",
+      "sha256": "be50c563d2968675e73b038f752452bfb14f511ca10b2e7a1eb0405e44f5a060"
+    },
+    {
+      "path": "contracts/http/v2/realtime-point-set-response.schema.json",
+      "sha256": "b4438d83d396a43234f72efe5e1ad6c484453fc792055728b7ace6d0c222bb46"
+    },
+    {
+      "path": "contracts/package/v2/alarm-recovery-anchor-coverage.schema.json",
+      "sha256": "0f82393ca41a3c75c8b927e993daf1bb5d8ed53c6d1954dfb7bc77733acdeb76"
+    },
+    {
+      "path": "server/alarm/include/powercommscada/alarm/AlarmCoverageEvidence.h",
+      "sha256": "99877a94aee766e8f82d4d6d155c3c490c252c09fc2a82581a84ef61bdd1b8a2"
+    },
+    {
+      "path": "server/alarm/include/powercommscada/alarm/AlarmRuntimeProcessor.h",
+      "sha256": "83c697a54df406b92cd1237cf497ace2d9961531663e27e0de0b48a036541bac"
+    },
+    {
+      "path": "server/alarm/include/powercommscada/alarm/AlarmRuntimeRecord.h",
+      "sha256": "835186f62c4b82aa00887229faa1c5a4ce5ac2bfc93bf473f130f54340f78c65"
+    },
+    {
+      "path": "server/alarm/include/powercommscada/alarm/AlarmStateMachine.h",
+      "sha256": "8aea820fdba7d639d3fb9d806b5295d25e8cf1d1c611a01008b3c4fb06b34150"
+    },
+    {
+      "path": "server/alarm/src/AlarmCoverageEvidence.cpp",
+      "sha256": "a6b9dbc0d7254487db917b4ade90503f596ec9a7288edcc4cfa712b9ec77ff37"
+    },
+    {
+      "path": "server/alarm/src/AlarmRecoveryAnchorRecord.cpp",
+      "sha256": "3576ee88f034d93339d8418bc4b1c9031bfce2cd40d04cd87932f2933bb32708"
+    },
+    {
+      "path": "server/alarm/src/AlarmRuntimeProcessor.cpp",
+      "sha256": "a40d2ef5ef27c021ebbd1563cdc93f940f153e747892499227c6d49e4ad7dddd"
+    },
+    {
+      "path": "server/alarm/src/AlarmRuntimeRecord.cpp",
+      "sha256": "b0feed2e4d16ac362d76bca183d2d10c89aa424bbd12cecd7a94ab70c5969854"
+    },
+    {
+      "path": "server/alarm/src/AlarmStateMachine.cpp",
+      "sha256": "c684635ee4e2632a654a9768e4f13a7a9eebf53ca4d3fa10bb91cf1105ec319c"
+    },
+    {
+      "path": "server/app/include/powercommscada/app/AlarmPipeline.h",
+      "sha256": "a3c925cc480ef1733fe182f4000c784aca0dde1fc17d477b575fa56f2c93415d"
+    },
+    {
+      "path": "server/app/include/powercommscada/app/AutomaticScenePipeline.h",
+      "sha256": "74164ff11cd94e515737103b48bd1320e471738a8a8a9c3a8c02ef171a854205"
+    },
+    {
+      "path": "server/app/include/powercommscada/app/CalculationRuntime.h",
+      "sha256": "15d2ddc1dde992b34d46a323352d444e6de65ab6ef07ef0efd65e2cddb1ab2df"
+    },
+    {
+      "path": "server/app/include/powercommscada/app/ControlFeedbackPipeline.h",
+      "sha256": "5fce993d0dd3eff3be91fa236869ec8323527fe5dedd70b8d389a8352eb06bcc"
+    },
+    {
+      "path": "server/app/src/http/PointReadingJson_p.h",
+      "sha256": "5ecca8ee75075fa0723f305184d8b562fdc9656dd50205f33110582e17a189bb"
+    },
+    {
+      "path": "server/app/src/http/RealtimePointHttpApi.cpp",
+      "sha256": "1a6de3c51cf81271c2d8d2f47f0884eb1fb6809e3c335e62b3f5187be458c4c3"
+    },
+    {
+      "path": "server/app/src/http/RealtimePointSetHttpApi.cpp",
+      "sha256": "69cda957abda11d1831b4a23b9752ca002910d465a523c61ee433023d97c8a10"
+    },
+    {
+      "path": "server/app/src/runtime/AlarmPipeline.cpp",
+      "sha256": "983025da12709d416688e41d4dd3ab2f73d1ae6997978b268af65ecd337b9810"
+    },
+    {
+      "path": "server/app/src/runtime/AutomaticScenePipeline.cpp",
+      "sha256": "90863cbca8b6dec01fcb2c204e627a631ceff6b2ed1fa49acdc2a76f64feef13"
+    },
+    {
+      "path": "server/app/src/runtime/CalculatedAlarmPipeline.cpp",
+      "sha256": "cca5d49d2707a9841cdc13c1790b8477e5ccbf9005195106cee928a225c3087d"
+    },
+    {
+      "path": "server/app/src/runtime/CalculationRuntime.cpp",
+      "sha256": "e89c26f4074148c3f08ba5fe34bee6b76d88ca4e901ec84a375a3a5033ffb1c1"
+    },
+    {
+      "path": "server/app/src/runtime/ControlFeedbackPipeline.cpp",
+      "sha256": "db1b1b366d5696f560f32a28c74588dc3ccdc368ccda17997924c21e4b640b83"
+    },
+    {
+      "path": "server/app/src/runtime/ControlForwardBridge.cpp",
+      "sha256": "aa0a4b3d368e929697fe9f9a6d35d452b14630c432c69e8e13fed95b4a7cce5a"
+    },
+    {
+      "path": "server/app/src/runtime/DerivedOutputCoordinator.cpp",
+      "sha256": "e87f9a204fe8ab6e8f7ed462b571d8d40b8c408b914b9865fb49806a4d54ecd7"
+    },
+    {
+      "path": "server/app/src/runtime/ForwardIngress.cpp",
+      "sha256": "c431f93f6c60731e2482066ca054b0a046536b670533b7c76bcbc5ce105c56e7"
+    },
+    {
+      "path": "server/control/include/powercommscada/control/ControlService.h",
+      "sha256": "7dfcfa9c7b3bb8e0ca877e79129c47a6e138c1aa6385595e77dc45e12546f9ce"
+    },
+    {
+      "path": "server/control/src/ControlService.cpp",
+      "sha256": "c111dd17a818904dd64c28216a9742875ca7eedc2e0e18b89faf643457eaf919"
+    },
+    {
+      "path": "server/forward/integration/scada/pointsnapshotencoder.cpp",
+      "sha256": "c26c1142eb32318679fb3f07f4725949764e8c2d99837ba0335736b8d5b9c04f"
+    },
+    {
+      "path": "server/forward/integration/scada/pointsnapshotencoder.h",
+      "sha256": "cf6da1ee9582676c438341058cde9a8920cbd929b371e18b44ead9cc4530e624"
+    },
+    {
+      "path": "server/forward/integration/scada/pointstreamjournal.cpp",
+      "sha256": "340ccda2a0034beda987c760c764f49e798965b68fc1c68925c0bdc3c3fa1610"
+    },
+    {
+      "path": "server/forward/integration/scada/pointstreamjournal.h",
+      "sha256": "821c3be9dd6ca4fd63e31888357475a1bec9eed20df44f44ce29564bbadc9d87"
+    },
+    {
+      "path": "server/integration/forward/include/powercommscada/integration/forward/AlarmRecoveryAnchor.h",
+      "sha256": "ff6a72b8a4c4e90fc637dee3217fad2d0ea5f29239c699cad973a67bd2e602c9"
+    },
+    {
+      "path": "server/integration/forward/include/powercommscada/integration/forward/ForwardTlsSession.h",
+      "sha256": "138db22f798829f24148bbe14b00399675ccd98c85dafd8ff303f2b3cf22087e"
+    },
+    {
+      "path": "server/integration/forward/include/powercommscada/integration/forward/PointEvidenceBatch.h",
+      "sha256": "7d35852b3a1833c87ec89036b98378cb759520d9f82f6fa983c0095fce2f767a"
+    },
+    {
+      "path": "server/integration/forward/include/powercommscada/integration/forward/PointSnapshotTransfer.h",
+      "sha256": "4ac5dee3c6a81bc665cb2e6bfc0d8d20e295c330774497ac89e5a9f02c022e42"
+    },
+    {
+      "path": "server/integration/forward/include/powercommscada/integration/forward/PointStreamReceiver.h",
+      "sha256": "dfbd5d35b2acfd863b92d3c3ad0e939af8ab02b10433496329172859f3ed42a3"
+    },
+    {
+      "path": "server/integration/forward/src/AlarmRecoveryAnchor.cpp",
+      "sha256": "c0b97fb57565569da46832fd0e3c34976045983f3e7d54eb5e37612ce28cad3e"
+    },
+    {
+      "path": "server/integration/forward/src/ForwardSessionGuard.cpp",
+      "sha256": "41f753647703f560d52711363eff6430973abb47b1fe236ec29613dbfc973fa1"
+    },
+    {
+      "path": "server/integration/forward/src/ForwardTlsSession.cpp",
+      "sha256": "57437f2b84a72dc5a69ad9cad509c104aeb87cd29bb0b55680f21ba87186b40a"
+    },
+    {
+      "path": "server/integration/forward/src/PointEvidenceBatch.cpp",
+      "sha256": "ee723e235e0ba6e29cc005c0ff27cc48d9f1ca87b01f0162f1b636fbd5b532c5"
+    },
+    {
+      "path": "server/integration/forward/src/PointSnapshotInstaller.cpp",
+      "sha256": "ea4374bbd066c1334ab421059a529644b8681bc7a13ae55ac768bbf425818afc"
+    },
+    {
+      "path": "server/integration/forward/src/PointSnapshotTransfer.cpp",
+      "sha256": "8481cba5fb0b482a2c75ec29f78b0efceb08dd953131ef4e8189f924497d6f08"
+    },
+    {
+      "path": "server/integration/forward/src/PointStreamReceiver.cpp",
+      "sha256": "a938540f97caca4fe5f465bd4c6227940e7f3be1ffa795b074f57a05fda5b39a"
+    },
+    {
+      "path": "server/persistence/adapters/mysql/src/repositories/MySqlAlarmRecoveryAnchorRepository.cpp",
+      "sha256": "8231c02d306c23ba98fd247d478d40264913c1e7c77930e4db5c75bf6216bb34"
+    },
+    {
+      "path": "server/persistence/adapters/mysql/src/repositories/MySqlControlRepository.cpp",
+      "sha256": "bf574885f7112bbc81f65b70b1b02cbe1230b1fcd906fa18906813f96867497b"
+    },
+    {
+      "path": "server/project/src/recovery/PackageRecoverySourceCatalog.cpp",
+      "sha256": "709f239b02b6ab579ee03489cd0b2df004d215083f97aa33085558ce8c8e0f62"
+    },
+    {
+      "path": "server/realtime/include/powercommscada/realtime/PointDependencyIndex.h",
+      "sha256": "c124f2725f2b025a443d6bc946a3807bbaff99822e5c93dc691cfaa0ef9fdd4a"
+    },
+    {
+      "path": "server/realtime/include/powercommscada/realtime/PointPartitionStore.h",
+      "sha256": "28ab08017c2ae5b7a58823edacb1d8568addb9bfce756bb19b1a5b29152debfc"
+    },
+    {
+      "path": "server/realtime/src/PointCheckpoint.cpp",
+      "sha256": "940664578de8a8a2a2b96c703e31989ca02b9e499e56f9b37aa90669cbb2c18b"
+    },
+    {
+      "path": "server/realtime/src/PointDependencyIndex.cpp",
+      "sha256": "010faac8bfef137fb4552abd93a01129ddda0e48ddcc4f967e662595425a5e22"
+    },
+    {
+      "path": "server/realtime/src/PointPartitionStore.cpp",
+      "sha256": "7a4b519eddac0d50e8cfb6814accffc802578cd6c08ef72a826202943f081a1c"
+    },
+    {
+      "path": "server/rules/include/powercommscada/rules/AutomaticScenes.h",
+      "sha256": "c15cd6f8f3c57b7bcfa54500d8b76ada04aff61e6f1eeebabfaddd6a8b22e618"
+    },
+    {
+      "path": "server/rules/include/powercommscada/rules/Calculation.h",
+      "sha256": "078cc49f87755ec1504b65495bcb45d432eb7b0236b94f8ec1884db046dfeae4"
+    },
+    {
+      "path": "server/rules/src/AutomaticScenes.cpp",
+      "sha256": "f7653e660975d0ca4507dc4bc209372edb6e5872b3e17eab2e43506f56b3a5f2"
+    },
+    {
+      "path": "server/rules/src/Calculation.cpp",
+      "sha256": "d57c457d06f35a29ddb56ad8bf4b936820086fed631b952dc0dd2a7fa9bbba9a"
+    },
+    {
+      "path": "server/shared/forwardwire/include/powercomm/forwardwire/PointCoverageCatalog.h",
+      "sha256": "2e5d985582a738be2008585fe1c3ed5c35b31d23b7d9c4b550aebc2fc8856d4d"
+    },
+    {
+      "path": "server/shared/forwardwire/src/PointCoverageCatalog.cpp",
+      "sha256": "c431f3404377d4f3e581a344ca94e61b1034e44f27644de68cdbc203113e5b83"
+    },
+    {
+      "path": "tests/contracts/test_point_dependency_coverage.py",
+      "sha256": "ac583ebda16bc7c764760255b003ade0d18456895bac71fc55e4ba0d6598ec64"
+    },
+    {
+      "path": "tests/e2e/run_point_coverage_browser.cjs",
+      "sha256": "c3fa651c773fff4ba5b2a6c16f600a284ca92ff0b6a0fd2f1c9870452df2ccd3"
+    },
+    {
+      "path": "tests/integration/test_mysql_alarm_anchor.cpp",
+      "sha256": "1037a38361674bcedf2bdb36e9f5fe91cb37083e9f9da64f2bf0c79b3c4600c0"
+    },
+    {
+      "path": "tests/integration/test_mysql_alarm_runtime.cpp",
+      "sha256": "db5695879484a9e43121fdd9f78f45042ddac8fba5e4d107dcf87241d69ebe8f"
+    },
+    {
+      "path": "tests/integration/test_mysql_control.cpp",
+      "sha256": "122c30b855c92c8a3656c9518ac5734d87e8e25b627821349c990d0e7f992f2a"
+    },
+    {
+      "path": "tests/unit/test_alarm_recovery_anchor.cpp",
+      "sha256": "b42283d0cc075f3fb1f406351ab74f1eea56c92a4e49b1e38a3d1eb8a2f98f4d"
+    },
+    {
+      "path": "tests/unit/test_alarm_runtime_processor.cpp",
+      "sha256": "90ea3347f85305f5ac2c7fdc49a5c39b35a43b62559669077209ec08fa10a8fe"
+    },
+    {
+      "path": "tests/unit/test_automatic_scenes.cpp",
+      "sha256": "52dd1285c063b53126a733085ca614f0ba409a96fee4f43698594e1c731c808f"
+    },
+    {
+      "path": "tests/unit/test_calculation_runtime.cpp",
+      "sha256": "e7b4ad68ce01122e6b45cd4f0d93132d0d725d61c8562c2e17a7ddd5d4d270d6"
+    },
+    {
+      "path": "tests/unit/test_control.cpp",
+      "sha256": "d31368265be63f43e1260682d7eea765ef88a00dc240f6d37cbd31e702bfeb23"
+    },
+    {
+      "path": "tests/unit/test_forward_point_stream_receiver.cpp",
+      "sha256": "981132a5c42d07565967813ee6bfe3c383dee5702dc85c1c44382aa52814e25e"
+    },
+    {
+      "path": "tests/unit/test_forward_snapshot_transfer.cpp",
+      "sha256": "f13cebc8af29ecd7b88394a2f8700233c4979d700f1ec2333cb8c190e0fc816f"
+    },
+    {
+      "path": "tests/unit/test_forward_tls_session.cpp",
+      "sha256": "0a865f14b3ac3b9ad02cacd9d1adf470a1f4003e0979927de1a5911c81ad05a1"
+    },
+    {
+      "path": "tests/unit/test_package_recovery_source_catalog.cpp",
+      "sha256": "17f3369321439d5b3534584f40c01ecd2e86b5c22aa2f9b4624d667d11c0bf78"
+    },
+    {
+      "path": "tests/unit/test_point_coverage.cpp",
+      "sha256": "36483d974d4262955a1c03241deb3893a09bb4f550b654b19ebcd3a815086ff3"
+    },
+    {
+      "path": "tests/unit/test_point_dependency_index.cpp",
+      "sha256": "ebee9dc5bc45ffd57fb59dd0c5edb3848583805350b11333a6dd9dffa8a60745"
+    },
+    {
+      "path": "tests/unit/test_realtime_point_set_api.cpp",
+      "sha256": "e25f29505e026ac0e880c8901bb299405dc0998caf89274e7a64fa2e875e0e04"
+    },
+    {
+      "path": "web/features/alarms/coverage.mjs",
+      "sha256": "1f1bbb4e1adad40aa4a31ab1aee4a05687d0f69c031d37d2109055688ac8983b"
+    },
+    {
+      "path": "web/features/data/coverage.mjs",
+      "sha256": "1ccc4346eebe15ac8e31658819c9e857cef9675142cbf77198f2c8b8b5124c8c"
+    },
+    {
+      "path": "web/tests/alarm-point-coverage.test.mjs",
+      "sha256": "6c4998922590a207083c942a14097c6faaa4546610f61140fc78d1b4aa15125e"
+    }
+  ],
+  "logs": [
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-coverage-build.log",
+      "bytes": 11461,
+      "sha256": "e5ce843f18a3e8e5b26670922030826e3d7735b35dd3b5db8015eeb72891dd90"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-coverage-focused-2.log",
+      "bytes": 548,
+      "sha256": "546877fd308157c2545fc391b4cf569bb1849a5a991a75c6eb9ecd0b46d888a1"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-coverage-focused.log",
+      "bytes": 689,
+      "sha256": "1e144c03839509eea85c02d29ae6bdd0d11c536e367714033f4339b4bfbab641"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-coverage-tests.log",
+      "bytes": 3650,
+      "sha256": "38ad5c775e914d8f8058ccf5db84c22d585d0259e3d32ff7da17cfe27c39ef47"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-mysql-final.log",
+      "bytes": 3206,
+      "sha256": "2489e594ab3f69d9cbb35470e5d7028d5076526fd3609f1322bd319c6a8214f3"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-range-focused.log",
+      "bytes": 689,
+      "sha256": "f0c6fcf1ea2a086db9bbbec90a881b6fefe398e53c0f55e1a5d27d2d3de3c875"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-web-regression.log",
+      "bytes": 537,
+      "sha256": "67f5216e0f8b0e94172d66b3f5425f1b35e9509f184f3898c016ca120bab0ca7"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-alarm-web.log",
+      "bytes": 268,
+      "sha256": "c3cb469be83bf9d8c732925967471e2b6b80cc6959bd9bbb87c63ad1eb065c6b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-anchor-build.log",
+      "bytes": 14336,
+      "sha256": "969b90a6575e96e9f7f93172bfdda2f2f4f982189f6de97afd0e674d9172d88d"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-anchor-catalog.log",
+      "bytes": 2854,
+      "sha256": "308804f3542223c81f50c0d6310a94735943e2eddc092024be568a82b8bf03b6"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-anchor-mysql.log",
+      "bytes": 899,
+      "sha256": "7c746f37c6ffc780cb86351c41f3d72712b8febeddf705af9e1824ad6eaaf454"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-anchor-tests.log",
+      "bytes": 409,
+      "sha256": "c1c416ee476750964a250a2ad607cde0614ee843547c4a563fb0425aaad593ee"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-anchor-web.log",
+      "bytes": 390,
+      "sha256": "6c155c3b15a024d6bd213b08dfbbe6dbf102fe5b09da1373bc45dbe844b2c064"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-binding-build.log",
+      "bytes": 1216,
+      "sha256": "32b34d78dab3a686c08f28c15e386e500466163b7a8e509ddab382223799a70d"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-browser-2.log",
+      "bytes": 293,
+      "sha256": "437aea0a55335da9b9bfd0c3ee524a66e1bd5d48ca9201e3cdbc4806be748b9c"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-browser-3.log",
+      "bytes": 427,
+      "sha256": "c93c088bfa767f4f1144f1f1a6a24a0095f9582c934095900b8b95c25c1f228c"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-browser-4.log",
+      "bytes": 117,
+      "sha256": "61a97d07dcc3e9ca4d62bd81d6d56416ab552c46d6e5cdecef7e55a96a9df1b0"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-browser-5.log",
+      "bytes": 117,
+      "sha256": "61a97d07dcc3e9ca4d62bd81d6d56416ab552c46d6e5cdecef7e55a96a9df1b0"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-browser.log",
+      "bytes": 365,
+      "sha256": "b8770402fe4bad03448652c3f57f223c37a92d0d1c506cb27115735c8ddf0845"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-build.log",
+      "bytes": 4372,
+      "sha256": "ef707eecaeb0d54f3fe5ee3c49a4d9485699ee8ed34da4343a5c056005f047e8"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-build2.log",
+      "bytes": 168054,
+      "sha256": "f41236701243de7b4d918d44bbeb64017c10cf047446fec71302ad478f2fbc17"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-build3.log",
+      "bytes": 11955,
+      "sha256": "3446d3033be7d0fc1ed1bfa9544eea7bb98f1a10aa63276012a4c89d7f5eefe7"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-calculated-alarm.log",
+      "bytes": 417,
+      "sha256": "d08b235309c0b7131743530c9e86fa7961aa3ae3b89f741ac44fe8b126e504be"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-catalog-final-2.log",
+      "bytes": 2854,
+      "sha256": "663bfa3cc6b26ee260f2d642105190997e2c78f1d2ec02e0c501eb82dc81dcbe"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-catalog-final-build.log",
+      "bytes": 363,
+      "sha256": "70246d16755f64e3886344d20611770a8bdccdac8af2af218cf9dc8881518789"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-catalog-final.log",
+      "bytes": 140,
+      "sha256": "c185deec3fbf84f2d26088dc3e4b23fd48ea372cf86a1541bd8b2991552d3177"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-configure.log",
+      "bytes": 3432,
+      "sha256": "32f4534cbfc487dae6ceb14c69257a65e4da1c125e9a1e9de3343b920a7e8b2b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-build-2.log",
+      "bytes": 8980,
+      "sha256": "451bd4fe03f9c6bfb654bd188178cd22c2267b330ab97514736d34c6be47e1ba"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-build.log",
+      "bytes": 133,
+      "sha256": "bd812be055815101ea3b4d56ffdbd0290818429eabe637c28cc07389e3ab8074"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql-2.log",
+      "bytes": 1731,
+      "sha256": "d2ce2e4042934316ce7e238ca1978c0f8ea3e23793dc6a1f21a3c85d848c25d7"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql-3.log",
+      "bytes": 6572,
+      "sha256": "c4fd7139fc5787671307e2f7b00bc5239b83931dee65e56cd23334bd3653c172"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql-build-2.log",
+      "bytes": 4396,
+      "sha256": "d3c504b15f90016020cddd48ee4bcf62c6394ca3965d58fe85900a3a9607e5ef"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql-build-3.log",
+      "bytes": 326,
+      "sha256": "5ce0e8d7461f576967f98a7fa5e57e70f279cc959bed1276097f29dc91b7289b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql-build.log",
+      "bytes": 570,
+      "sha256": "6c43d3f9ece85e3c4ffdf7b08c835dc8c3547e1dc8e083b5f677a975f87aa43b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-mysql.log",
+      "bytes": 935,
+      "sha256": "ad210db94bd89125843ebc74aba500a2769b18fa3780416923072bc1e2467754"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-control-tests.log",
+      "bytes": 519,
+      "sha256": "fccd8ec96b33f12c7ca1cc0a943601f4918ae3fd9a7f0d9049d9f45c42fd64c3"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-coverage-build-2.log",
+      "bytes": 19689,
+      "sha256": "fc73f73e5feca320946a9bc69fe357e2f948ab012339656795fc9b75aeefe610"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-coverage-build-3.log",
+      "bytes": 5317,
+      "sha256": "a6f71e5b692dadf128f6fddf1c641476525dca9f8ab282f6471f6b32996d54cf"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-coverage-build.log",
+      "bytes": 30532,
+      "sha256": "c989c8b982666c6ec2b10cfd5a5abf26cf240e7ea4e94721536f315f4d47f08e"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-coverage-mysql.log",
+      "bytes": 3206,
+      "sha256": "f9bf3fbfec8b21b305dfe901a7594eadf28f8c0026b61638e0b4428dd2153893"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-coverage-tests.log",
+      "bytes": 860,
+      "sha256": "a1c6ce8ea8d697c1bd88ec13337e8650fcf6488898f0f32529071adc0a1bc754"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-current-native.log",
+      "bytes": 1374,
+      "sha256": "f5569974d1291c9b6a8b76b676232e89775b22ed52a9464c4f914d3493e0f8e9"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-current-tls.log",
+      "bytes": 405,
+      "sha256": "3d59f31fc8db2d8bcf755a782d6fe0602bb5032c847b24185b4a5b2031d8e430"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-current-web.log",
+      "bytes": 1781,
+      "sha256": "67814b9ea026bc5f67a6e5ba4463631e67eb5c187fd04a242e114d209d5e6e2b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-delivery-build.log",
+      "bytes": 2140,
+      "sha256": "625d0b36f20de5263585e739afd3a3dd9f931f280766d029b1a03c21a6eb1f22"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-delivery-final-2.log",
+      "bytes": 103,
+      "sha256": "5c0c07b415e50b4bdf12c3b39db4037460d46f11fadcc0b65cf4089aa28a31fa"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-delivery-final.log",
+      "bytes": 93,
+      "sha256": "3d45215a8ece3c6961f645b1cf8af472f0c1422f7954869f2df2ba19dc0f6c65"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-diff-check.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-evidence-tls-2.log",
+      "bytes": 2144,
+      "sha256": "4dde13e4124609c88df3f9a1156306e73b4f18c84a1f7b9f01777e5a9fbf583e"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-evidence-tls-build-2.log",
+      "bytes": 3947,
+      "sha256": "4dfe625a55677416b4ebfdf99191bca1b8e7365f63bd69cc9e6b9cf439e28c4f"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-evidence-tls-build-3.log",
+      "bytes": 315,
+      "sha256": "b879d0bc3b6684a3912fa58358deeae8bdc0b96683474702227a9decdbb0d49e"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-evidence-tls-build.log",
+      "bytes": 1500,
+      "sha256": "2707fd198376aeb081ce4fa9d0b9d562167cf2f45b5e49cd91cb5d95de025008"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-evidence-tls.log",
+      "bytes": 3474,
+      "sha256": "8d5620db94463f2e5d66bdaf48ad846e1001b67189ea382ab153cc754612f409"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-fifo-build.log",
+      "bytes": 30522,
+      "sha256": "48b22e650a55efe9120ac7d463fb16f8f28857c688cea52333c4e0421dd8d6db"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-fifo-tests.log",
+      "bytes": 810,
+      "sha256": "c46e78fdcfadb23616b4644540247af5e83de2dee656e351b5e9d15ce79d5c83"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-build.log",
+      "bytes": 7710,
+      "sha256": "358b5365fdf2f6f80142eb6ae488f13bc3d38afdce6e33181560610c125f15de"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-fixtures-build.log",
+      "bytes": 474,
+      "sha256": "106470a823f2c88ff41ad41fe255570a5dd60b9c315ea49746936f4ddfe84558"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-mysql.log",
+      "bytes": 2685,
+      "sha256": "400af77124dd4566f7e0e144127746b04a5da54000b24834a918f0043a5ff276"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-native.log",
+      "bytes": 1453,
+      "sha256": "4d7e877dceecf6523c21e79f0770464072c29bd7d13826be6d781348b1aa1dc2"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-references.log",
+      "bytes": 2854,
+      "sha256": "dcf14293da162b54be2bed86e8a069d0dc6f934da4aa4dab370e7497ae872697"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-tests.log",
+      "bytes": 10781,
+      "sha256": "6695a01ba070af51dbc2d897610a411d7b142df4c25375deabd5644a516327e8"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-final-web.log",
+      "bytes": 536,
+      "sha256": "fe6f426fdd34768df1f87da67e5ebe44b314df7a3c9e5647eae7dd9b12a19d4a"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-forward-coverage-tests.log",
+      "bytes": 768,
+      "sha256": "c83a358c2f6d5229b4740a9e5e790996b60817179608df671ec0ba093c6a3929"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-forward-final.log",
+      "bytes": 768,
+      "sha256": "325f9378c3f293784205d7425c3b097bd5f6af6b8161634030d50b65765ec5f2"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-http-network.log",
+      "bytes": 2875,
+      "sha256": "e9cd5730c5caef2cd55c2188d7375a0a2542bfcca2beb4dd1b88a3ebd1b55b38"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-integrated-build.log",
+      "bytes": 1116,
+      "sha256": "73881b8a494a4d772b01aea4886438390bb83bb160d981aa058a4ba665aeec18"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-integration-build.log",
+      "bytes": 820,
+      "sha256": "824307bfe93dfa2215564283936f40bba039a82a95d752e36c67c08fc2369f4c"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-mysql-build.log",
+      "bytes": 2970,
+      "sha256": "41e1dc8a9960a18e054c7d01a42bf2064ac93a401944ae32ce24b28541c4019c"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-mysql.log",
+      "bytes": 2685,
+      "sha256": "d86c30365481d0bc1b43200ecb62ccb2a33ee5dc9d990b6c42476c013f126b32"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-products.log",
+      "bytes": 11422,
+      "sha256": "0377567281bf049faca36db7f7e2db20e67244fcfef3874123523ede78414b04"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-range-build.log",
+      "bytes": 2214,
+      "sha256": "2b885539e643a9de187222e915d4b47d82a855ae54cc49ed1c88d508b6f715d3"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-range-tests.log",
+      "bytes": 4341,
+      "sha256": "71dac0e14af896e9640c7c312fda6ba127244302651f367e924d7a614276d8e1"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-read-build-2.log",
+      "bytes": 37805,
+      "sha256": "dbedfd7dd8fddb530248d52a4e2307965f23de3e307e742c0fb4e2f2469c7744"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-read-build.log",
+      "bytes": 1525,
+      "sha256": "da6164da39c5853df6b57ccf2b24b11879e4e717e64530d60fd971cca84bfb91"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-read-tests.log",
+      "bytes": 952,
+      "sha256": "d40314451332c99aaa3aef7497b62dc3463d07c9f28b86b24f091e51b6f93adf"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-read-web-regression.log",
+      "bytes": 1238,
+      "sha256": "c1ce46d3af18c8a016a02a80d3ebb564b50e589bc970a560e0d85d20ca83ab85"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-read-web.log",
+      "bytes": 511,
+      "sha256": "87c06944577765c3763a0c857cbea7bf02791048e39cb1368aee563632d0543d"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-reading-web-final.log",
+      "bytes": 927,
+      "sha256": "5aa652e85af8671ac6aa735d15936eda22c7ab6f645fc822bd70c9e968972b02"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-schema-ctest.log",
+      "bytes": 423,
+      "sha256": "7e838c4f241ec50ff72c0b4be4eba6e0ed0c2fb23c0ddd00c83d784fef32c2d1"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-schema.log",
+      "bytes": 105,
+      "sha256": "039e9903180cbdc239d39f88d3b86737834b312b3b9c57e32c791293e1af5908"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-source-build.log",
+      "bytes": 10240,
+      "sha256": "6c283bed4058bf243ce81b0da4bf0c06669b863f109e8744c48babb9ce3557a1"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-tests1.log",
+      "bytes": 835,
+      "sha256": "b973f67567e857f0c2562450703a18d965e9efa688c795fc6ecb994a6bfe6023"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-tests2.log",
+      "bytes": 983,
+      "sha256": "939750e01a2e0cddab9f107f26a271d4683bfdc3dbd3856bbf2efb999ec3432b"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-tls-full-final.log",
+      "bytes": 405,
+      "sha256": "9172df7141b2b09be52e89801cc703dd05cbe856a629a51b7b6f11c702080494"
+    },
+    {
+      "path": "docs/verification/evidence/auxiliary-isolation-20261119/coverage-consumers/auxiliary-isolation-transfer-final.log",
+      "bytes": 727,
+      "sha256": "240e189590313126f508099e0b868929a29e5f220bbc7e95fd77a99f7af4c48b"
+    }
+  ]
+}

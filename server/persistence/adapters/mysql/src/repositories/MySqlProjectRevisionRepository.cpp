@@ -1,3 +1,4 @@
+#include "../infrastructure/ControlConfigurationStorage.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
 #include "../infrastructure/EquipmentPersistencePrivate.h"
@@ -481,7 +482,7 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
         }
         if (controlTargets.next()) {
             control::ControlTargetSet set;
-            if (!control::decodeControlTargetSet(controlTargets.value(0).toByteArray(),&set)
+            if (!decodeStoredControlTargets(m_impl->database,controlTargets.value(0).toByteArray(),&set)
                 || set.projectId != draft.projectId || set.revisionId != draft.basedOnRevisionId) {
                 m_impl->database.rollback();
                 return DbResult<project::ProjectRevision>::failure(simpleError(DbErrorCode::InvalidData,
@@ -490,10 +491,10 @@ DbResult<project::ProjectRevision> MySqlProjectRevisionRepository::createDraft(
             controlTargets.finish(); set.revisionId = draft.revisionId;
             set.rowVersion = 1; set.revisionRowVersion = 1;
             for (auto &target : set.targets) target.configRevision = draft.revisionId;
-            const auto bytes = control::encodeControlTargetSet(set);
+            const auto bytes = controlConfigurationHeader(set);
             controlTargets.prepare(QStringLiteral("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,1,?)"));
             controlTargets.addBindValue(draft.revisionId); controlTargets.addBindValue(bytes);
-            if (bytes.isEmpty() || !controlTargets.exec()) {
+            if (bytes.isEmpty() || !controlTargets.exec() || !writeControlConfigurationItems(m_impl->database,set)) {
                 const auto failure = sqlError(QStringLiteral("无法继承基线控制目标"),controlTargets.lastError(),
                     QStringLiteral("MYSQL_REVISION_CONTROL_COPY_FAILED"));
                 m_impl->database.rollback(); return DbResult<project::ProjectRevision>::failure(failure);
@@ -752,7 +753,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         setting.addBindValue(revisionId.toString());
         if (!setting.exec()) return fail(sqlError(QStringLiteral("无法读取工程用途"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
         const auto scheme=setting.next() ? setting.value(0).toString() : QString{};
-        const bool central=scheme==u"central";
+        const bool central=(scheme==u"central"||scheme==u"auxiliary");
         if (scheme==u"forward") modelPointLimit=project::MaximumForwardEngineeringRows;
         if (setting.lastError().isValid()) return fail(sqlError(QStringLiteral("读取工程用途时连接中断"),setting.lastError(),QStringLiteral("HISTORY_SELECTION_SETUP_FAILED")));
         setting.finish();
@@ -926,7 +927,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         for(const auto &point:source.points)points.insert(point.pointId,&point);
         for(const auto &channel:source.channels)channels.insert(channel.channelId,&channel);
         QSqlQuery alarms(m_impl->database);
-        alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT 257"));
+        alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));
         alarms.addBindValue(revisionId.toString());
         if (!alarms.exec()) return fail(sqlError(QStringLiteral("无法核对分区告警策略"),
             alarms.lastError(), QStringLiteral("REALTIME_BUNDLE_ALARM_READ_FAILED")));

@@ -216,7 +216,8 @@ QFuture<transport::HttpResponse> CalculationHttpApi::preview(const transport::Ht
         for(const auto &binding:session.success->authorization.bindings){
             if(!identity::AuthorizationEvaluator{}.allows(session.success->user.userId,{binding},u"workspace.engineering.enter",project,session.evaluatedAtUtc)
                 ||!identity::AuthorizationEvaluator{}.allows(session.success->user.userId,{binding},u"rule.edit",project,session.evaluatedAtUtc))continue;
-            bool all=true;for(const auto &definition:configuration.definitions)for(const auto &point:rules::Calculations::dependencyClosure(configuration,definition.pointId))
+            const auto plan=rules::Calculations::prepare(configuration);if(!plan)continue;
+            bool all=true;for(const auto &definition:configuration.definitions)for(const auto &point:plan->dependencyClosure(definition.pointId))
                 all=all&&m_scopeAccess.allows(session.success->user.userId,{binding},u"point.read",configuration.projectId,point,session.evaluatedAtUtc);
             if(all){granted=true;break;}
         }

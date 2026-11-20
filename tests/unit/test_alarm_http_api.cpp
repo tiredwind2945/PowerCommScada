@@ -156,6 +156,14 @@ QJsonObject json(const transport::HttpResponse&r){return QJsonDocument::fromJson
 class AlarmHttpApiTest:public QObject {
 Q_OBJECT
 private slots:
+void readsCompleteCapacityAndRejectsOverflow(){
+ Harness h;
+ for(int i=0;i<alarm::MaximumRevisionAlarmRules;++i)h.state->rules.append({rule("revision-draft","point-1",QStringLiteral("capacity-%1").arg(i)),true,1});
+ const auto response=wait(h.api.draft(h.request()));QCOMPARE(response.status,200);
+ QCOMPARE(json(response)["rules"].toArray().size(),alarm::MaximumRevisionAlarmRules);
+ h.state->rules.append({rule("revision-draft","point-1","overflow"),true,1});
+ QCOMPARE(wait(h.api.draft(h.request())).status,503);
+}
 void ancestorAlarmReadKeepsWritesAndExportsExact(){
  Harness h;h.retained();
  auto inherited=scope_read_test::descendant(binding("alarm.read",identity::ScopeType::Area,"area-parent"));

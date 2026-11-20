@@ -171,13 +171,13 @@ DbResult<QList<alarm::AlarmRuleRecord>> MySqlAlarmRuleRepository::list(QStringVi
     if (!id(projectId) || !id(revisionId))
         return fail(error(DbErrorCode::InvalidData, QStringLiteral("告警规则列表标识无效"), QStringLiteral("ALARM_RULE_LIST_INVALID")));
     QSqlQuery query(m_impl->database);
-    query.prepare(selectRule + QStringLiteral("WHERE r.project_id=? AND a.revision_id=? ORDER BY a.rule_id LIMIT 257"));
+    query.prepare(selectRule + QStringLiteral("WHERE r.project_id=? AND a.revision_id=? ORDER BY a.rule_id LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));
     query.addBindValue(projectId.toString()); query.addBindValue(revisionId.toString());
     if (!query.exec()) return fail(sqlError(QStringLiteral("无法读取告警规则列表"), query.lastError(), QStringLiteral("MYSQL_ALARM_RULE_LIST_FAILED")));
     QList<RuleRow> rows;
     while (query.next()) {
         if (rows.size() >= alarm::MaximumRevisionAlarmRules)
-            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订超过 256 条告警规则上限"), QStringLiteral("ALARM_RULE_LIST_LIMIT")));
+            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订超过 10000 条告警规则上限"), QStringLiteral("ALARM_RULE_LIST_LIMIT")));
         auto row = readRow(query);
         const auto payload = row[10].toByteArray();
         if (payload.isEmpty() || payload.size() > alarm::MaximumAlarmRuleBytes)
@@ -262,7 +262,7 @@ DbResult<alarm::AlarmRuleSaveResult> MySqlAlarmRuleRepository::saveDraft(
         QSqlQuery count(m_impl->database); count.prepare(QStringLiteral("SELECT COUNT(*) FROM project_alarm_rules WHERE revision_id=?")); count.addBindValue(rule.configRevision);
         if (!count.exec() || !count.next()) return fail(sqlError(QStringLiteral("无法检查告警规则容量"), count.lastError(), QStringLiteral("MYSQL_ALARM_RULE_COUNT_FAILED")));
         if (count.value(0).toULongLong() >= quint64(alarm::MaximumRevisionAlarmRules))
-            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订最多 256 条告警规则"), QStringLiteral("ALARM_RULE_COUNT_LIMIT")));
+            return fail(error(DbErrorCode::CapacityExceeded, QStringLiteral("工程修订最多 10000 条告警规则"), QStringLiteral("ALARM_RULE_COUNT_LIMIT")));
     }
     auto directory = list(rule.projectId, rule.configRevision);
     if (!directory) return fail(directory.error());

@@ -1,6 +1,7 @@
 #include "powercommscada/integration/forward/PointSnapshotStaging.h"
 
 #include "ForwardWireFields_p.h"
+#include "powercomm/forwardwire/PointCoverageCatalog.h"
 
 #include <QJsonValue>
 #include <QSet>
@@ -74,6 +75,16 @@ bool PointSnapshotStaging::begin(
     // verifier 已确认可解码；单独读取边界以固定暂存映像标识。
     if (!PointSnapshotTransferCodec::decodeBegin(payload, &boundary, error))
         return reject(u"快照边界无法读取", error);
+    if (boundary.schemaVersion == 3) {
+        QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;
+        catalog.reserve(trustedBindings.size());
+        for (auto it = trustedBindings.cbegin(); it != trustedBindings.cend(); ++it)
+            catalog.append({it.key(), it->bindingId, it->channelId, it->sourceProtocol, it->valueKind, it->typeId});
+        if (boundary.catalogDigest != PowerComm::ForwardWire::pointCoverageCatalogDigest(
+                boundary.identity.projectId, boundary.identity.configRevision, boundary.identity.nodeId, std::move(catalog)))
+            return reject(u"覆盖目录摘要不符合已发布配置", error);
+        m_image.catalogDigest = boundary.catalogDigest;
+    }
     m_trustedBindings = trustedBindings;
     m_image.identity = std::move(boundary.identity);
     m_image.snapshotId = std::move(boundary.snapshotId);
@@ -104,7 +115,7 @@ bool PointSnapshotStaging::acceptChunk(QByteArrayView payload,
         if (trusted == m_trustedBindings.cend()
             || trusted->bindingId != point.bindingId
             || trusted->channelId != point.channelId
-            || !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,point.value,point.quality,trusted->typeId,point.sourceTime)
+            || (point.observed && !wire::sourceValue(trusted->sourceProtocol,trusted->valueKind,point.value,point.quality,trusted->typeId,point.sourceTime))
             || (trusted->sourceProtocol=="iec61850" && !currentWelcome.negotiatedCapabilities.contains("iec61850DataV1")))
             return reject(u"快照点位绑定或通道不符合已发布配置", error);
     }

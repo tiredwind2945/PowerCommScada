@@ -79,12 +79,37 @@ bool AlarmPipeline::submit(Work work)
     if(work.channel && std::any_of(m_pending.cbegin(),m_pending.cend(),[&](const Work &queued){return queued.channel&&queued.projectId==work.projectId&&queued.nodeId==work.nodeId&&queued.revisionId==work.revisionId;}))return true;
     if(work.connection&&!m_connectionGenerations.contains(source)&&m_connectionGenerations.size()>=ForwardNodeConnectionMonitor::MaximumNodes){++m_rejected;return false;}
     work.generation=work.connection ? ++m_connectionGenerations[source] : m_generations.value(source);
-    if (work.liveInput || work.boundary || work.stale) ++m_inputPending[source];
+    if(work.scopedEvidence){for(const auto &point:work.points)++m_pointInputPending[source][point];}
+    else if (work.liveInput || work.boundary || work.stale) ++m_inputPending[source];
     m_bytes += work.bytes; m_updates += work.updates; ++m_jobs;
     m_pending.push_back(std::move(work));
     if (!m_running) { m_running = true; m_pool.start([this] { drain(); }); }
     m_workAvailable.wakeOne();
     return true;
+}
+bool AlarmPipeline::inputPendingLocked(QStringView source,const QSet<QString> &points) const {
+    if(m_inputPending.contains(source.toString()))return true;
+    const auto pending=m_pointInputPending.constFind(source.toString());
+    if(pending==m_pointInputPending.cend())return false;
+    for(const auto &point:points)if(pending->contains(point))return true;
+    return false;
+}
+bool AlarmPipeline::evidence(realtime::PointEvidenceBatch batch,QSet<QString> affectedPoints,std::shared_ptr<realtime::EvidenceCommit> commit) {
+    if(!batch.sessionEpoch||batch.changes.isEmpty()||batch.changes.size()>1024||affectedPoints.isEmpty())return false;
+    Work work;work.projectId=batch.identity.projectId;work.nodeId=batch.identity.nodeId;
+    work.revisionId=batch.identity.configRevision;work.liveInput=true;work.scopedEvidence=true;
+    work.commit=std::move(commit);
+    work.points=std::move(affectedPoints);work.updates=batch.changes.size();work.bytes=512;
+    for(const auto &point:work.points)work.bytes+=128+point.size()*2;
+    for(const auto &change:batch.changes)work.bytes+=change.observation?pointBudget(*change.observation):256;
+    work.execute=[batch=std::move(batch)](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        const auto result=processor.processEvidence(batch,rules,{now/1000,quint32(now%1000)*1000000});
+        return result?DbResult<void>::success():DbResult<void>::failure(result.error());
+    };
+    const auto project=work.projectId,node=work.nodeId;
+    if(submit(std::move(work)))return true;
+    invalidate(project,node);return false;
 }
 bool AlarmPipeline::boundary(std::shared_ptr<const realtime::PointPartitionSnapshot> snapshot)
 {
@@ -92,6 +117,8 @@ bool AlarmPipeline::boundary(std::shared_ptr<const realtime::PointPartitionSnaps
         || !snapshot->sessionEpoch || !snapshot->nextSequence || snapshot->sequenceExhausted) return false;
     qsizetype bytes = 512;
     for (const auto &point : snapshot->points) bytes += pointBudget(point);
+    if(snapshot->coverage)for(const auto &entry:snapshot->coverage->entries)
+        bytes+=256+2*(entry.binding.pointId.size()+entry.binding.bindingId.size()+entry.binding.channelId.size());
     Work work; work.projectId = snapshot->identity.projectId; work.nodeId = snapshot->identity.nodeId;
     work.revisionId = snapshot->identity.configRevision; work.bytes = bytes; work.boundary = true;
     work.execute = [snapshot](alarm::AlarmRuntimeProcessor &processor, const QVector<alarm::AlarmRule> &rules) {
@@ -264,7 +291,8 @@ QFuture<DbResult<AlarmBoundaryCapture>> AlarmPipeline::captureBoundary(
     Work work; work.projectId = snapshot->identity.projectId;
     work.nodeId = snapshot->identity.nodeId; work.revisionId = snapshot->identity.configRevision;
     // Complete capture, including checkpoint encodings, has a declared budget.
-    work.bytes = 256 * 128 * 1024;
+    constexpr qsizetype captureRecordBudget = 32 * 1024 * 1024;
+    work.bytes = captureRecordBudget;
     for (const auto &point : snapshot->points) work.bytes += pointBudget(point);
     work.cancel = cancel;work.mono=true;
     work.execute = [this, snapshot, anchor=std::move(anchor), promise](alarm::AlarmRuntimeProcessor &processor,
@@ -292,6 +320,17 @@ QFuture<DbResult<AlarmBoundaryCapture>> AlarmPipeline::captureBoundary(
             const auto reason = records ? unavailable() : records.error();
             promise->addResult(Result::failure(reason)); promise->finish();
             return DbResult<void>::failure(reason);
+        }
+        qsizetype recordBytes = 0;
+        for (const auto &record : records.value()) {
+            const auto encoded = alarm::encodeAlarmRuntimeRecord(record);
+            if (encoded.isEmpty() || encoded.size() > captureRecordBudget - recordBytes) {
+                const auto reason = persistence::DbError{persistence::DbErrorCode::CapacityExceeded,
+                    QStringLiteral("告警边界记录超过字节预算"), QStringLiteral("ALARM_CAPTURE_BYTES_EXCEEDED"), false};
+                promise->addResult(Result::failure(reason)); promise->finish();
+                return DbResult<void>::failure(reason);
+            }
+            recordBytes += encoded.size();
         }
         const auto now = QDateTime::currentDateTimeUtc();
         promise->addResult(Result::success({records.takeValue(),
@@ -423,7 +462,7 @@ void AlarmPipeline::drain()
         quint64 generation = 0, sequence = 0;
         bool queued = false;
     };
-    // Non-persistent and bounded by the 256 runtime machines. Only live input
+    // Non-persistent and bounded by MaximumAlarmRuntimeRules runtime machines. Only live input
     // arms watches; snapshots/restarts never manufacture delayed occurrences.
     std::map<QString, DelayWatch> delays, connectionDelays;
     auto lastConnectionPoll=std::chrono::steady_clock::time_point{};
@@ -504,9 +543,9 @@ void AlarmPipeline::drain()
                     timer.revisionId=rule.configRevision;timer.bytes=512;timer.generation=it->second.generation;
                     const auto version=state.rowVersion;const auto generation=timer.generation;
                     timer.execute=[this,rule,source,version,generation,elapsed](alarm::AlarmRuntimeProcessor &processor,const QVector<alarm::AlarmRule> &rules){
-                        const auto current=[this,source,generation]{QMutexLocker lock(&m_mutex);
-                            return !m_stopping && std::none_of(m_pending.cbegin(),m_pending.cend(),[&](const Work &pending){
-                                    return sourceKey(pending.projectId,pending.nodeId)==source && (pending.liveInput || pending.boundary || pending.stale);})
+                        QSet<QString> points{rule.pointId};for(const auto &ref:alarm::alarmRuleReferences(rule))points.insert(ref.pointId);
+                        const auto current=[this,source,generation,points]{QMutexLocker lock(&m_mutex);
+                            return !m_stopping && !inputPendingLocked(source,points)
                                 && m_availableSources.contains(source) && !m_faulted.contains(source)
                                 && m_generations.value(source)==generation;};
                         if(!current())return DbResult<void>::success();
@@ -534,7 +573,8 @@ void AlarmPipeline::drain()
         try {
             bool faulted = false;
             { QMutexLocker lock(&m_mutex); faulted = m_faulted.contains(sourceKey(work.projectId, work.nodeId)); }
-            if ((faulted && !work.mono && !work.connection && !work.channel && !work.boundary && !work.stale && !work.acknowledgement)
+            if ((work.commit&&!work.commit->wait())
+                || (faulted && !work.mono && !work.connection && !work.channel && !work.boundary && !work.stale && !work.acknowledgement)
                 || (stoppingSince != std::chrono::steady_clock::time_point{}
                     && std::chrono::steady_clock::now() - stoppingSince > std::chrono::seconds(10))) {
                 if (work.cancel) work.cancel(); cancelled = true;
@@ -581,7 +621,7 @@ void AlarmPipeline::drain()
                     // inhibition source. Keep the FIFO acknowledgement and
                     // input-pending fence, but avoid recomputing every machine
                     // and action gate for these observations.
-                    const bool unrelatedLive = work.liveInput && std::none_of(rules.cbegin(), rules.cend(),
+                    const bool unrelatedLive = work.liveInput && !work.scopedEvidence && std::none_of(rules.cbegin(), rules.cend(),
                         [&](const alarm::AlarmRule &rule) {
                             if (work.points.contains(rule.pointId)) return true;
                             const auto references = alarm::alarmRuleReferences(rule);
@@ -629,6 +669,11 @@ void AlarmPipeline::drain()
                                 const auto &machine = *entry.second;
                                 if (machine.rule().projectId != work.projectId || machine.rule().nodeId != work.nodeId) continue;
                                 if(work.partitioned && !work.points.contains(machine.rule().pointId))continue;
+                                if(work.scopedEvidence){
+                                    bool affected=work.points.contains(machine.rule().pointId);
+                                    for(const auto &ref:alarm::alarmRuleReferences(machine.rule()))affected|=work.points.contains(ref.pointId);
+                                    if(!affected)continue;
+                                }
                                 if(alarm::observationMono(machine.rule())){const auto &state=machine.state();const auto fingerprint=QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule()));const auto proof=m_monoSources.constFind(source);if(proof!=m_monoSources.cend()&&proof->generation==m_generations.value(source)&&state.identity.streamId==proof->streamId&&state.identity.instanceId==proof->captureId&&state.synchronized&&!state.indeterminate&&m_availableSources.contains(source)&&!m_faulted.contains(source))m_current.insert(fingerprint,source);else m_current.remove(fingerprint);delays.erase(entry.first);continue;}
                                 if(machine.rule().kind==alarm::AlarmConditionKind::ChannelConnectionLost){
                                     const auto fingerprint=QString::fromLatin1(alarm::alarmRuleFingerprint(machine.rule()));
@@ -676,6 +721,14 @@ void AlarmPipeline::drain()
                                 const auto &rule = machine.rule();
                                 AutomationGate gate{QString::fromLatin1(alarm::alarmRuleFingerprint(rule)), machine.state().shelving,
                                     alarm::AlarmInhibitionStatus::Allowed, {}, bool(rule.inhibition)};
+                                gate.points.insert(rule.pointId);
+                                for(const auto &ref:alarm::alarmRuleReferences(rule))gate.points.insert(ref.pointId);
+                                const auto coverage=m_state.coveragePlans.value(rule.projectId+QChar(0x1f)+rule.nodeId);
+                                if(coverage && coverage->rules.contains(rule.ruleId)
+                                    && alarm::alarmRuleFingerprint(coverage->rules.value(rule.ruleId))==alarm::alarmRuleFingerprint(rule)) {
+                                    gate.points.clear();
+                                    for(const auto &source:coverage->index.sources(rule.ruleId))gate.points.insert(source.pointId);
+                                }
                                 if (rule.inhibition) {
                                     const auto id = rule.projectId+QChar(0x1f)+rule.configRevision+QChar(0x1f)+rule.inhibition->ruleId;
                                     const auto sourceMachine = m_state.machines.find(id);
@@ -705,7 +758,14 @@ void AlarmPipeline::drain()
             if (cancelled) ++m_cancelled;
             if (notificationOverflow) ++m_rejected;
             m_bytes -= work.bytes; m_updates -= work.updates; --m_jobs;
-            if (work.liveInput || work.boundary || work.stale) {
+            if(work.scopedEvidence){
+                const auto source=sourceKey(work.projectId,work.nodeId);
+                auto found=m_pointInputPending.find(source);
+                if(found!=m_pointInputPending.end()){
+                    for(const auto &point:work.points){auto count=found->find(point);if(count!=found->end()&&--count.value()==0)found->erase(count);}
+                    if(found->isEmpty())m_pointInputPending.erase(found);
+                }
+            } else if (work.liveInput || work.boundary || work.stale) {
                 const auto source = sourceKey(work.projectId, work.nodeId);
                 if (--m_inputPending[source] == 0) m_inputPending.remove(source);
             }
@@ -727,14 +787,30 @@ void AlarmPipeline::drain()
 }
 QString AlarmPipeline::automationPermit(const alarm::AlarmTransition &transition) const
 {
-    if(transition.calculationEvidence)return {};
     QMutexLocker lock(&m_mutex);
+    return automationPermitLocked(transition);
+}
+QSet<realtime::PointDependencySource> AlarmPipeline::automationDependencies(const alarm::AlarmTransition &transition,QStringView permit) const
+{
+    QMutexLocker lock(&m_mutex);
+    if(permit.isEmpty() || automationPermitLocked(transition)!=permit)return {};
+    const auto gate=m_automationGates.constFind(transition.projectId+"/"+transition.configRevision+"/"+transition.ruleId);
+    if(gate==m_automationGates.cend() || gate->points.isEmpty() || gate->points.size()>128)return {};
+    if(transition.identity.projectId!=transition.projectId || transition.identity.configRevision!=transition.configRevision
+        || m_current.value(gate->fingerprint)!=sourceKey(transition.projectId,transition.identity.nodeId))return {};
+    QSet<realtime::PointDependencySource> result;
+    for(const auto &point:gate->points)result.insert({transition.identity.nodeId,point});
+    return result;
+}
+QString AlarmPipeline::automationPermitLocked(const alarm::AlarmTransition &transition) const
+{
+    if(transition.calculationEvidence)return {};
     const auto key=transition.projectId+"/"+transition.configRevision+"/"+transition.ruleId;
     const auto gate=m_automationGates.constFind(key);
     if(transition.composite || transition.connection)return {};
     if(m_stopping || m_gatePending.contains(key) || gate==m_automationGates.cend() || !m_current.contains(gate->fingerprint))return {};
     if (gate->inhibition != alarm::AlarmInhibitionStatus::Allowed
-        || (gate->configured && m_inputPending.contains(m_current.value(gate->fingerprint)))) return {};
+        || inputPendingLocked(m_current.value(gate->fingerprint),gate->points)) return {};
     const auto now=QDateTime::currentDateTimeUtc();
     if(gate->shelving && gate->shelving->ruleScope && alarm::alarmShelvingActive(*gate->shelving,transition.occurrenceId,{now.toSecsSinceEpoch(),quint32(now.time().msec())*1000000U}))return {};
     return gate->fingerprint+"/"+(gate->shelving?gate->shelving->operationId:QStringLiteral("none"))+"/"+gate->conditionEvidence;
@@ -744,7 +820,7 @@ alarm::AlarmInhibitionStatus AlarmPipeline::inhibitionStatus(const alarm::AlarmR
     QMutexLocker lock(&m_mutex);
     const auto gate = m_automationGates.constFind(rule.projectId+"/"+rule.configRevision+"/"+rule.ruleId);
     if (m_stopping || gate == m_automationGates.cend() || gate->fingerprint != QString::fromLatin1(alarm::alarmRuleFingerprint(rule))
-        || !m_current.contains(gate->fingerprint) || m_inputPending.contains(m_current.value(gate->fingerprint)))
+        || !m_current.contains(gate->fingerprint) || inputPendingLocked(m_current.value(gate->fingerprint),gate->points))
         return alarm::AlarmInhibitionStatus::Unknown;
     return gate->inhibition;
 }

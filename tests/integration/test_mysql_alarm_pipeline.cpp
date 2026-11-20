@@ -529,9 +529,15 @@ void MySqlAlarmPipelineTest::reusesWorkerConnectionsAndRechecksPublishedRevision
         QVERIFY(conditional.live(sample(false,false)));QTRY_COMPARE(conditional.pendingJobs(),0);
         QVERIFY(conditional.live(sample(false,true)));QTRY_COMPARE(conditional.pendingJobs(),0);QTRY_COMPARE(notified.load(),1);QVERIFY(!permits[0].isEmpty());
         const auto oldPermit=permits[0];const auto event=dispatched[0];
+        const QSet<realtime::PointDependencySource> expectedDependencies{{"node-1",target.pointId},{"node-1",condition.pointId}};
+        QCOMPARE(conditional.automationDependencies(event,oldPermit),expectedDependencies);
+        QVERIFY(conditional.automationDependencies(event,u"wrong-permit").isEmpty());
         QVERIFY(conditional.live(sample(true,true)));QTRY_COMPARE(conditional.pendingJobs(),0);QVERIFY(conditional.automationPermit(event).isEmpty());
+        QVERIFY(conditional.automationDependencies(event,oldPermit).isEmpty());
         QVERIFY(conditional.live(sample(true,false)));QTRY_COMPARE(conditional.pendingJobs(),0);
         QVERIFY(!conditional.automationPermit(event).isEmpty());QVERIFY(conditional.automationPermit(event)!=oldPermit);QCOMPARE(notified.load(),1);
+        QVERIFY(conditional.automationDependencies(event,oldPermit).isEmpty());
+        QCOMPARE(conditional.automationDependencies(event,conditional.automationPermit(event)),expectedDependencies);
         QVERIFY(conditional.live(sample(true,false,true)));QTRY_COMPARE(conditional.pendingJobs(),0);
         QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Unknown);QVERIFY(conditional.automationPermit(event).isEmpty());
         QVERIFY(conditional.stale("pipeline-project","node-1"));QCOMPARE(conditional.inhibitionStatus(target),alarm::AlarmInhibitionStatus::Unknown);

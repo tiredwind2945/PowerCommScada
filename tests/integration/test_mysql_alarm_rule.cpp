@@ -133,6 +133,15 @@ void MySqlAlarmRuleTest::listDecodeCacheStillReadsExactSqlRowsAndRejectsChangedE
         auto empty=repository->list(u"other-project",revision.revisionId); QVERIFY(empty); QVERIFY(empty.value().isEmpty());
         empty=repository->list(p.projectId,u"other-revision"); QVERIFY(empty); QVERIFY(empty.value().isEmpty());
         listed=repository->list(p.projectId,revision.revisionId); QVERIFY(listed); QCOMPARE(listed.value().size(),1);
+        QVERIFY(fixture.transaction());
+        query.prepare("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) SELECT revision_id,?,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json FROM project_alarm_rules WHERE revision_id='alarm-cache-revision' AND rule_id='0-first'");
+        for(int i=1;i<alarm::MaximumRevisionAlarmRules;++i){query.bindValue(0,QStringLiteral("capacity-%1").arg(i,5,10,QChar('0')));QVERIFY(query.exec());query.finish();}
+        QVERIFY(fixture.commit());
+        listed=repository->list(p.projectId,revision.revisionId);QVERIFY(listed);QCOMPARE(listed.value().size(),alarm::MaximumRevisionAlarmRules);
+        QCOMPARE(listed.value().last().rule.ruleId,QString("capacity-09999"));
+        query.bindValue(0,"capacity-overflow");QVERIFY(query.exec());query.finish();
+        auto overflow=repository->list(p.projectId,revision.revisionId);QVERIFY(!overflow);QCOMPARE(overflow.error().code,DbErrorCode::CapacityExceeded);
+        QVERIFY(query.exec("DELETE FROM project_alarm_rules WHERE revision_id='alarm-cache-revision' AND rule_id LIKE 'capacity-%'"));query.finish();
         // Calculated sources require SQL NULL; an empty string must miss the
         // cache and fail even though both convert to an empty QString.
         rule.ruleId="0-first"; rule.nodeId.clear(); rule.bindingId.clear(); rule.channelId.clear(); rule.severity="warning";
@@ -259,10 +268,23 @@ void MySqlAlarmRuleTest::draftCasSourceReferencesImmutablePublicationInheritance
     record.enabled = true; record.rule.nodeId = relocated.nodeId;
     saved = repository->saveDraft(record, 3, 5); QVERIFY(saved);
     quint64 revisionVersion = 6;
-    for (int index = 1; index < alarm::MaximumRevisionAlarmRules; ++index) {
-        auto added = record; added.rule.ruleId = QStringLiteral("rule-%1").arg(index);
-        saved = repository->saveDraft(added, 0, revisionVersion); QVERIFY(saved); revisionVersion = saved.value().revisionRowVersion;
+    // Seed the large fixture in one transaction; exercise the actual save at
+    // the final allowed rule and at the rejected overflow boundary.
+    {
+        auto fixture = QSqlDatabase::addDatabase("QMYSQL", fixtureName);
+        fixture.setHostName(config.host); fixture.setPort(config.port); fixture.setDatabaseName(database);
+        fixture.setUserName("root"); QVERIFY(fixture.open()); QVERIFY(fixture.transaction());
+        QSqlQuery query(fixture);
+        query.prepare("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) SELECT revision_id,?,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json FROM project_alarm_rules WHERE revision_id=? AND rule_id='status-1'");
+        for (int index = 1; index < alarm::MaximumRevisionAlarmRules - 1; ++index) {
+            query.bindValue(0,QStringLiteral("rule-%1").arg(index));query.bindValue(1,next.revisionId);
+            QVERIFY(query.exec());query.finish();
+        }
+        QVERIFY(fixture.commit()); fixture.close();
     }
+    QSqlDatabase::removeDatabase(fixtureName);
+    auto last = record; last.rule.ruleId = "last-allowed";
+    saved = repository->saveDraft(last, 0, revisionVersion); QVERIFY(saved); revisionVersion = saved.value().revisionRowVersion;
     auto overflow = record; overflow.rule.ruleId = "over-limit";
     const auto rejected = repository->saveDraft(overflow, 0, revisionVersion); QVERIFY(!rejected);
     QCOMPARE(rejected.error().code, DbErrorCode::CapacityExceeded);

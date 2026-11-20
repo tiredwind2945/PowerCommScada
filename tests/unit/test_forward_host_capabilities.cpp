@@ -315,6 +315,8 @@ private slots:
     void tlsSessionUsesExplicitHostCapabilities();
     void ingressOnlyNegotiatesAnchorsWithAnInstalledPersister_data();
     void ingressOnlyNegotiatesAnchorsWithAnInstalledPersister();
+    void ingressCoverageConsumerOwnsPrecommitAdmission_data();
+    void ingressCoverageConsumerOwnsPrecommitAdmission();
     void ingressRejectsUnnegotiatedAnchorBeforeCallingPersister();
     void ingressPreservesLocalCloseReasons();
     void ingressReplacementKeepsNewConnectionEvidence();
@@ -1000,6 +1002,65 @@ void TestForwardHostCapabilities::ingressOnlyNegotiatesAnchorsWithAnInstalledPer
     ingress.stop();
 }
 
+void TestForwardHostCapabilities::ingressCoverageConsumerOwnsPrecommitAdmission_data()
+{
+    QTest::addColumn<int>("mode");QTest::newRow("no-consumer-no-capability")<<0;
+    QTest::newRow("accepted")<<1;QTest::newRow("rejected")<<2;QTest::newRow("throws")<<3;
+}
+void TestForwardHostCapabilities::ingressCoverageConsumerOwnsPrecommitAdmission()
+{
+    QFETCH(int,mode);app::ForwardIngress ingress;int calls=0;bool preceding=false;
+    QVERIFY(ingress.setSupportedOptionalCapabilities({"pointDependencyIsolationV1"}));
+    if(mode)QVERIFY(ingress.setPointEvidenceConsumer([&](const auto &batch,const auto &before){
+        ++calls;const auto visible=ingress.pointView(u"node-1",u"project-a");
+        preceding=before.nextSequence()==5&&visible.nextSequence()==5&&visible.pointCount()==0
+            &&batch.changes.size()==1&&batch.changes[0].kind==realtime::PointEvidenceKind::Baseline;
+        if(mode==3)throw std::runtime_error("injected consumer failure");
+        return mode==1;
+    }));
+    QString error;
+    QVERIFY2(ingress.start(settings(m_directory.path()),{{"project-a","revision-3"}},&error,
+        [](QStringView,QStringView,QStringView,QString *)->std::optional<QHash<QString,fw::TrustedSnapshotBinding>>{
+            return QHash<QString,fw::TrustedSnapshotBinding>{{"point-1",{"binding-1","channel-1","iec104","doublePoint",3}}};
+        }),qPrintable(error));
+    QVERIFY(!ingress.setPointEvidenceConsumer({}));
+    QSslSocket client;client.setSslConfiguration(configuration(m_directory.path(),"client",{cert(m_directory.path(),"localhost")}));
+    client.connectToHostEncrypted("127.0.0.1",ingress.listeningPort(),"localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(),5000);
+    auto greeting=QJsonDocument::fromJson(hello(false,true)).object();auto caps=greeting["capabilities"].toArray();
+    caps.append("pointDependencyIsolationV1");greeting["capabilities"]=caps;client.write(frame(bytes(greeting)));
+    QByteArray received;QVERIFY(!takeFrame(&client,&received).isEmpty());
+    QTRY_VERIFY(ingress.activeSession(u"node-1"));
+    QCOMPARE(ingress.activeSession(u"node-1")->welcome()->negotiatedCapabilities.contains("pointDependencyIsolationV1"),mode!=0);
+    if(!mode){QCOMPARE(calls,0);ingress.stop();return;}
+    auto frames=snapshotFrames(true).payloads;
+    auto chunk=QJsonDocument::fromJson(frames[1]).object();const auto observation=chunk["points"].toArray()[0].toObject();
+    chunk["schemaVersion"]=3;chunk["points"]=QJsonArray{QJsonObject{{"pointId","point-1"},{"bindingId","binding-1"},
+        {"channelId","channel-1"},{"availability","missingFirstValue"}}};frames[1]=bytes(chunk);
+    QByteArray length(8,'\0');qToBigEndian<quint64>(quint64(frames[1].size()),length.data());
+    QCryptographicHash hash(QCryptographicHash::Sha256);hash.addData(length);hash.addData(frames[1]);
+    const auto catalog=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-a",u"revision-3",u"node-1",
+        {{"point-1","binding-1","channel-1","iec104","doublePoint",3}});
+    for(const auto index:{0,3}){auto boundary=QJsonDocument::fromJson(frames[index]).object();
+        boundary["schemaVersion"]=3;boundary["catalogSha256"]=QString::fromLatin1(catalog.toHex());
+        if(index==3)boundary["chunksSha256"]=QString::fromLatin1(hash.result().toHex());frames[index]=bytes(boundary);}
+    for(const auto &payload:frames)client.write(frame(payload));
+    QCOMPARE(QJsonDocument::fromJson(takeFrame(&client,&received)).object()["nextSequence"],QJsonValue("5"));
+    auto batch=QJsonObject{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","PointDependencyEvidenceBatch"},
+        {"projectId","project-a"},{"nodeId","node-1"},{"instanceId","instance-1"},{"configRevision","revision-3"},
+        {"streamId","point-stream-1"},{"catalogSha256",QString::fromLatin1(catalog.toHex())},
+        {"changes",QJsonArray{QJsonObject{{"sequence","5"},{"kind","baseline"},{"scopeId","point-1"},{"observation",observation}}}}};
+    client.write(frame(bytes(batch)));
+    if(mode==1){
+        QCOMPARE(QJsonDocument::fromJson(takeFrame(&client,&received)).object()["nextSequence"],QJsonValue("6"));
+        QVERIFY(ingress.pointView(u"node-1",u"project-a").evidence(u"point-1")->available());
+    }else{
+        QTRY_COMPARE_WITH_TIMEOUT(client.state(),QAbstractSocket::UnconnectedState,5000);
+        received+=client.readAll();QVERIFY(!received.contains("DataAck"));
+    }
+    QCOMPARE(calls,1);QVERIFY(preceding);ingress.stop();QVERIFY(ingress.setPointEvidenceConsumer({}));
+}
+
 void TestForwardHostCapabilities::ingressRejectsUnnegotiatedAnchorBeforeCallingPersister()
 {
     std::atomic_int writes{0};
@@ -1183,13 +1244,16 @@ void TestForwardHostCapabilities::ingressRejectsCrossThreadSupportChanges()
     app::ForwardIngress ingress;
     bool optionalAccepted = true;
     bool persisterAccepted = true;
+    bool evidenceAccepted = true;
     std::thread other([&] {
         optionalAccepted = ingress.setSupportedOptionalCapabilities({"controlSimulationV1"});
         persisterAccepted = ingress.setAlarmAnchorPersister([](const auto &, const auto &) { return true; });
+        evidenceAccepted = ingress.setPointEvidenceConsumer([](const auto &, const auto &) { return true; });
     });
     other.join();
     QVERIFY(!optionalAccepted);
     QVERIFY(!persisterAccepted);
+    QVERIFY(!evidenceAccepted);
     QVERIFY(ingress.setSupportedOptionalCapabilities({}));
     QVERIFY(ingress.setAlarmAnchorPersister({}));
 }

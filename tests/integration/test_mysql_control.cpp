@@ -17,6 +17,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
+#include <QElapsedTimer>
 #include <future>
 #include <powercomm/controlwire/ProtocolRecovery.h>
 
@@ -40,6 +41,7 @@ private slots:
     void protocolWireLoop();
     void resourceClaimsKeepUnknownAndSerializePhysicalAliases();
     void executionEvidenceAndReleaseRecordsStayAtomic();
+    void deviceOperationCapacityStorageAndPages();
     void cleanupTestCase();
 private:
     ControlCommand command(QString id,QString key,QString actor="operator-1");
@@ -56,7 +58,7 @@ void MySqlControlTest::initTestCase() {
         QSKIP("A new disposable real MySQL control database is required");
     m_config.databaseName=database;m_config.username="root";
     m_config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));
-    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QCOMPARE(migrations.value().last().logicalVersion,quint64(37));
+    const auto migrations=loadMySqlMigrations();QVERIFY(migrations);QVERIFY(migrations.value().last().logicalVersion>=quint64(64));QVERIFY(std::any_of(migrations.value().cbegin(),migrations.value().cend(),[](const auto &m){return m.logicalVersion==64;}));
     MySqlMigrationOptions options;options.connection=m_config;options.actor="control-test";options.backupConfirmed=true;
     auto applied=MySqlMigrationRunner::apply(options,{},migrations.value());
     QVERIFY2(applied,applied?"":qPrintable(applied.error().diagnosticCode));
@@ -227,7 +229,7 @@ void MySqlControlTest::internalSystemAuthorization(){
  QVERIFY(q.exec("INSERT INTO iam_system_subjects VALUES ('rules','control-project','自动联动',1,1,1,'','','scada.rules','internal_rules',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
  QVERIFY(q.exec("INSERT INTO iam_roles VALUES ('auto-role','自动控制',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
  QVERIFY(q.exec("INSERT INTO iam_role_permissions VALUES ('auto-role','control.request',UTC_TIMESTAMP(6)),('auto-role','point.read',UTC_TIMESTAMP(6))"));
- QVERIFY(q.exec("INSERT INTO iam_subject_role_scope_bindings VALUES ('auto-grant','system','rules','auto-role','control-project','point','point-1',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+ QVERIFY(q.exec("INSERT INTO iam_subject_role_scope_bindings (binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at) VALUES ('auto-grant','system','rules','auto-role','control-project','point','point-1',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
  auto roles=MySqlAuthorizationRepository::connect(m_config,{});QVERIFY(roles);
  auto loaded=roles.value()->loadForInternalSystem(u"rules",u"control-project");QVERIFY2(loaded,loaded?"":qPrintable(loaded.error().diagnosticCode));QCOMPARE(loaded.value().bindings.size(),1);
  identity::ResourceContext resource;resource.projectId="control-project";resource.scopeIds.insert(identity::ScopeType::Point,"point-1");
@@ -262,6 +264,8 @@ void MySqlControlTest::feedbackLifecycleAndAuditAtomicity(){
  ControlActor actor{"operator-1","11111111-1111-4111-8111-111111111111",1};
  ControlRequest request{m_targets.projectId,"feedback-command","feedback-key",set.targets[0].targetId,{},"control-next","1",start.addSecs(30)};
  auto created=service.request(request,actor,clock);QVERIFY2(created.succeeded(),qPrintable(created.reasonCode));auto dispatched=service.dispatch(request.projectId,request.commandId,created.command->rowVersion,clock);QVERIFY(dispatched.succeeded());QCOMPARE(dispatched.command->status,ControlStatus::Sent);
+ // Input loss monitoring starts at send, before the protocol completion receipt.
+ auto beforeReceipt=m_repository->pendingFeedback();QVERIFY(beforeReceipt);QCOMPARE(beforeReceipt.value().size(),1);QVERIFY(!beforeReceipt.value().first().feedbackEvidence->protocolCompletedAtUtc.isValid());
  auto receipt=service.receipt(request.projectId,request.commandId,9,ControlStatus::ProtocolCompleted,"CONTROL_SIMULATION_COMPLETED",clock);QVERIFY(receipt.succeeded());QCOMPARE(receipt.command->reasonCode,QStringLiteral("CONTROL_FEEDBACK_PENDING"));
  auto waiting=m_repository->pendingFeedback();QVERIFY(waiting);QCOMPARE(waiting.value().size(),1);
  auto tampered=*receipt.command;tampered.feedbackEvidence->streamId="different";tampered.status=ControlStatus::ResultUnknown;++tampered.rowVersion;
@@ -336,7 +340,7 @@ void MySqlControlTest::protocolWireLoop(){
     }
     for(int i=1;i<=2;++i){const auto user=QString("operator-%1").arg(i);
         q.prepare("INSERT INTO iam_project_users VALUES ('control-project',?)");q.addBindValue(user);QVERIFY(q.exec());
-        q.prepare("INSERT INTO iam_subject_role_scope_bindings VALUES (?,'human_user',?,'wire-role','control-project','project','control-project',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
+        q.prepare("INSERT INTO iam_subject_role_scope_bindings (binding_id,subject_type,subject_id,role_id,project_id,scope_type,scope_id,valid_from,valid_until,enabled,row_version,created_at,updated_at) VALUES (?,'human_user',?,'wire-role','control-project','project','control-project',NULL,NULL,1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))");
         q.addBindValue(QString("wire-binding-%1").arg(i));q.addBindValue(user);QVERIFY(q.exec());
         q.prepare("INSERT INTO iam_sessions VALUES (?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR),NULL,NULL,1)");
         q.addBindValue(i==1?"11111111-1111-4111-8111-111111111111":"22222222-2222-4222-8222-222222222222");q.addBindValue(user);q.addBindValue(QByteArray(32,char('a'+i)));QVERIFY(q.exec());
@@ -459,6 +463,8 @@ void MySqlControlTest::executionEvidenceAndReleaseRecordsStayAtomic() {
     auto next=command("release-next","release-next-key");next.projectId=set.projectId;next.target=set.targets[1];next.status=ControlStatus::Ready;next.requestSha256=controlCommandDigest(next);QVERIFY(m_repository->createCommand(next,MaximumPendingControlCommands,[]{return true;}));next.status=ControlStatus::Dispatching;next.rowVersion=2;next.executionGeneration=92;QVERIFY(m_repository->transitionCommand(next,1,[]{return true;}));
     auto after=m_repository->recoveryRecords(original.projectId,original.commandId);QVERIFY(after);for(const auto&r:after.value())if(r.kind=="execution")QCOMPARE(r.payload["request"],QJsonValue(request));
 }
+
+#include "device_control_storage_cases.inc"
 
 void MySqlControlTest::cleanupTestCase() {
     m_repository.reset();m_fixture.close();m_fixture=QSqlDatabase();QSqlDatabase::removeDatabase("control-test-fixture");

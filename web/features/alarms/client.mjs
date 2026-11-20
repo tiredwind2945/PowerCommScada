@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from './capacity.mjs';
 import {validNodeConnection} from './node-connection.mjs';
 import {validChannelState,markChannelStateReceived} from './channel-state.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
@@ -24,7 +25,7 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
   return {
     async draft(signal) {
       const body=check(await request(`/api/v1/alarms/draft?${query({revisionId:context.revisionId})}`,{signal}),true);
-      if (!Array.isArray(body.rules) || body.rules.length>256 || body.rules.some(item=>!record(item,context.revisionId)) || new Set(body.rules.map(item=>item.rule.ruleId)).size!==body.rules.length) throw new ScadaApiError(502,'告警草稿列表未通过校验。');
+      if (!Array.isArray(body.rules) || body.rules.length>maximumAlarmRules || body.rules.some(item=>!record(item,context.revisionId)) || new Set(body.rules.map(item=>item.rule.ruleId)).size!==body.rules.length) throw new ScadaApiError(502,'告警草稿列表未通过校验。');
       if(body.rules.some(item=>validateRuleDependencies(item.rule,body.rules).length))throw new ScadaApiError(502,'告警组合或抑制来源的节点、修订或计时策略不匹配。');
       return body;
     },
@@ -37,7 +38,7 @@ export function createAlarmClient(context, fetcher=globalThis.fetch) {
     async states(signal) {
       const started=performance.now();
       const body=check(await request(`/api/v1/alarms/states?${query({})}`,{signal}));
-      if (!Array.isArray(body.states) || body.states.length>256 || body.states.some(item=>validateRule(item.rule).length || item.rule.projectId!==context.projectId || item.rule.configRevision!==body.configRevision || !validateState(item.state,item.rule) || !validInhibitionRecord(item) || item.rule.sourceKind==='calculated'&&(Object.hasOwn(item,'nodeConnection')||Object.hasOwn(item,'channelState')) || Object.hasOwn(item,'nodeConnection')&&!validNodeConnection(item.nodeConnection) || Object.hasOwn(item,'channelState')&&!validChannelState(item.channelState,item.rule))) throw new ScadaApiError(502,'告警状态未通过校验。');
+      if (!Array.isArray(body.states) || body.states.length>maximumAlarmRules || body.states.some(item=>validateRule(item.rule).length || item.rule.projectId!==context.projectId || item.rule.configRevision!==body.configRevision || !validateState(item.state,item.rule) || !validInhibitionRecord(item) || item.rule.sourceKind==='calculated'&&(Object.hasOwn(item,'nodeConnection')||Object.hasOwn(item,'channelState')) || Object.hasOwn(item,'nodeConnection')&&!validNodeConnection(item.nodeConnection) || Object.hasOwn(item,'channelState')&&!validChannelState(item.channelState,item.rule))) throw new ScadaApiError(502,'告警状态未通过校验。');
       for(const item of body.states)if(item.channelState)markChannelStateReceived(item.channelState,started);
       return body;
     },

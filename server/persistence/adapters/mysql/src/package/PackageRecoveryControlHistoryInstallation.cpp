@@ -59,8 +59,7 @@ QByteArray readOperation(QSqlDatabase &db,const ControlTargetOperationRecord &so
     if(q.next()){
         ControlTargetOperationRecord value;value.projectId=q.value(0).toString();value.operationId=q.value(1).toString();
         value.actorId=q.value(3).toString();value.requestSha256=q.value(4).toByteArray();value.createdAtUtc=utc(q.value(6));
-        need(control::decodeControlTargetSet(q.value(5).toByteArray(),&value.result)&&value.result.projectId==value.projectId
-            &&value.result.revisionId==q.value(2).toString(),"RECOVERY_CONTROL_OPERATION_ROW_INVALID");
+        need(value.decodeResult(q.value(5).toByteArray())&&value.revisionId()==q.value(2).toString(),"RECOVERY_CONTROL_OPERATION_ROW_INVALID");
         result=ControlTargetOperationPackageCodec::encode(value);
         need(!result.isEmpty()&&!q.next(),"RECOVERY_CONTROL_OPERATION_ROW_INVALID");
     }
@@ -105,7 +104,7 @@ DbResult<ControlHistoryInstallation> prepareControlHistoryInstallation(QSqlDatab
             need(ControlTargetOperationPackageCodec::decode(r.authenticatedEnvelope,ProjectPackageImportMode::BackupRestore,&decoded)
                 &&decoded&&!ControlTargetOperationPackageCodec::encode(r.value).isEmpty()
                 &&ControlTargetOperationPackageCodec::encode(*decoded)==ControlTargetOperationPackageCodec::encode(r.value)
-                &&projects.contains(r.value.projectId)&&revisions.value(r.value.result.revisionId)==r.value.projectId,"RECOVERY_CONTROL_OPERATION_SOURCE_INVALID");
+                &&projects.contains(r.value.projectId)&&revisions.value(r.value.revisionId())==r.value.projectId,"RECOVERY_CONTROL_OPERATION_SOURCE_INVALID");
             const auto id=key({r.value.projectId,r.value.operationId});
             need(!operationIds.contains(id),"RECOVERY_CONTROL_OPERATION_SOURCE_DUPLICATE");operationIds.insert(id);
         }
@@ -162,7 +161,7 @@ DbResult<void> writeControlHistoryInstallation(QSqlDatabase &db,const ControlHis
     try{
         for(const auto &v:prepared.operations){
             gate();auto q=query(db,"INSERT INTO project_control_operations(project_id,operation_id,revision_id,actor_id,request_sha256,result_json,created_at) VALUES(?,?,?,?,?,?,?)",
-                {v.projectId,v.operationId,v.result.revisionId,v.actorId,v.requestSha256,QString::fromUtf8(control::encodeControlTargetSet(v.result)),v.createdAtUtc},"RECOVERY_CONTROL_OPERATION_WRITE_FAILED");
+                {v.projectId,v.operationId,v.revisionId(),v.actorId,v.requestSha256,QString::fromUtf8(QJsonDocument(v.resultJson()).toJson(QJsonDocument::Compact)),v.createdAtUtc},"RECOVERY_CONTROL_OPERATION_WRITE_FAILED");
             need(q.numRowsAffected()==1,"RECOVERY_CONTROL_OPERATION_WRITE_COUNT");q.finish();gate();
             need(readOperation(db,v)==ControlTargetOperationPackageCodec::encode(v),"RECOVERY_CONTROL_OPERATION_READBACK_MISMATCH");
             ++report.insertedControlOperations;++report.verifiedRows;progress();

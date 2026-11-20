@@ -159,11 +159,16 @@ DbResult<PublicationBatch> MySqlPublicationBatchRepository::command(const Public
     else if(r.action==u"block"){if(b.status!=u"committed_waiting_ready"&&b.status!=u"ready")b.status="blocked";else b.status="committed_waiting_ready";if(!execute(q,"UPDATE project_scope_security_heads SET pending_publication_id=? WHERE project_id=?",{b.batchId,b.projectId}))return fail(storage<void>(q.lastError()).error());}
     else if(r.action==u"applied"){
         if(!member||!matchingProof(r.proof,*member,b)||!QStringList{"appliedReceipt","configState"}.contains(r.proof["kind"].toString())||r.proof["committed"]!=QJsonValue(true)||!(member->task.status==PublicationTaskStatus::NodeAppliedPendingCommit||member->task.status==PublicationTaskStatus::ActualUnknown))return reject("PUBLICATION_BATCH_APPLIED_PROOF_INVALID");
+        if((r.proof.contains("schemaVersion")||r.proof.contains("requiredCapability"))
+            &&(member->task.artifactFormat!=u"legacy"||!validateConfigurationAppliedProof(r.proof)))return reject("PUBLICATION_BATCH_APPLIED_PROOF_INVALID");
+        if(pointDependencyPublication(*member)&&!validateConfigurationAppliedProof(r.proof))return reject("PUBLICATION_BATCH_CAPABILITY_DOWNGRADE");
         if(member->task.status==PublicationTaskStatus::ActualUnknown){if(!execute(q,"UPDATE project_publication_tasks SET task_status='node_applied_pending_commit',row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE publication_id=? AND task_status='actual_unknown' AND row_version=?",{member->task.publicationId,QVariant::fromValue(member->task.rowVersion)})||q.numRowsAffected()!=1)return reject("PUBLICATION_BATCH_MEMBER_CAS_CONFLICT");}
         if(!execute(q,"UPDATE project_publication_batch_nodes SET applied_proof=?,row_version=row_version+1 WHERE batch_id=? AND node_id=?",{QJsonDocument(r.proof).toJson(QJsonDocument::Compact),b.batchId,r.nodeId}))return fail(storage<void>(q.lastError()).error());
     }else if(r.action==u"readyProof"){
         if(!member||!matchingProof(r.proof,*member,b)||member->task.status!=PublicationTaskStatus::Completed)return reject("PUBLICATION_BATCH_READY_PROOF_INVALID");
-        if(member->task.artifactFormat==u"bundle_v1") {
+        if(pointDependencyPublication(*member)){
+            if(!validateConfigurationReadyProof(r.proof))return reject("PUBLICATION_BATCH_CONFIGURATION_PROOF_REQUIRED");
+        }else if(member->task.artifactFormat==u"bundle_v1") {
             if(!validatePartitionReadyProof(r.proof,member->inputCount))return reject("PUBLICATION_BATCH_READY_PROOF_INVALID");
             if(!execute(q,"SELECT b.plan_sha256,CASE WHEN OCTET_LENGTH(b.manifest_bytes)<=1048576 THEN b.manifest_bytes END FROM project_runtime_bundles b JOIN project_publication_bundle_bindings t ON t.plan_sha256=b.plan_sha256 AND t.manifest_sha256=b.manifest_sha256 WHERE b.revision_id=? AND b.node_id=? AND t.publication_id=?",{b.revisionId,member->task.nodeId,member->task.publicationId})||!q.next()||q.value(0).toByteArray()!=r.proof["planSha256"].toString().toLatin1())return reject("PUBLICATION_BATCH_READY_PLAN_CHANGED");
             const auto bytes=q.value(1).toByteArray();const auto plan=PowerComm::ForwardWire::decodeRuntimeBundleManifest(bytes);q.finish();

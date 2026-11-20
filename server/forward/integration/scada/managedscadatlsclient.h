@@ -186,6 +186,9 @@ private:
     QMetaObject::Connection m_activationConnection;
     QMetaObject::Connection m_pointObservedConnection;
     QMetaObject::Connection m_pointInvalidatedConnection;
+    QMetaObject::Connection m_channelUnavailableConnection, m_localInvalidationConnection;
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> m_coverageCatalog;
+    QByteArray m_coverageDigest;
     QMetaObject::Connection m_recoveryCursorConnection;
     QMetaObject::Connection m_observationCursorConnection;
     QMetaObject::Connection m_captureInvalidatedConnection;

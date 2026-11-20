@@ -530,14 +530,14 @@ struct Planner {
         }
         else {
             p.stateSemantics=stateCandidate;
-            if (data.value("scheme").toString() != u"central") {
+            if (data.value("scheme").toString()==u"forward") {
                 history::HistoryRecordPolicy policy;
-                if (type == LogicalPointType::Analog || type == LogicalPointType::Counter) {
-                    policy.onValueChange = false;
-                    policy.periodicMillis = 60000;
+                if (type==LogicalPointType::Analog || type==LogicalPointType::Counter) {
+                    policy.onValueChange=false;policy.periodicMillis=60000;
                 }
-                p.historyPolicy = policy;
+                p.historyPolicy=policy;
             }
+
         }
         auto bindingId=stable(u"b-",{c.projectId,channelId,sourceKey});
         for(const auto &v:old.value("points").toObject().value(pointId).toObject().value("inputs").toArray())
@@ -799,10 +799,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     if(p.unassignedCount)p.warnings.append(QJsonObject{{"code","POINTS_UNASSIGNED"},
         {"message",QStringLiteral("%1 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。").arg(p.unassignedCount)}});
     if(existingPoints.size()>engineeringQuickRowLimit(p.data["scheme"].toString()))p.issue("POINT_BUDGET",QStringLiteral("当前草稿点数超出自动组态预算"));
-    if(p.data.value("scheme").toString()==u"auxiliary"&&p.points.size()>history::MaximumHistoryPoints)
-        p.warnings.append(QJsonObject{{"code","HISTORY_POINT_LIMIT"},
-            {"message",QStringLiteral("当前工程共 %1 点，超过 %2 点的架构上限；本版本不记录历史数据，采集、转发和实时显示不受影响。").arg(p.points.size()).arg(history::MaximumHistoryPoints)}});
-    if(p.data.value("scheme").toString()==u"central") {
+    if(p.data.value("scheme").toString()==u"central"||p.data.value("scheme").toString()==u"auxiliary") {
         qsizetype selected=0;for(const auto &point:existingPoints)if(point.historyPolicy)++selected;
         if(selected>history::MaximumHistoryPoints)p.warnings.append(QJsonObject{{"code","HISTORY_POINT_LIMIT"},
             {"message",QStringLiteral("当前草稿有 %1 个留史点，超过 %2 个上限；请减少选择后发布。").arg(selected).arg(history::MaximumHistoryPoints)}});

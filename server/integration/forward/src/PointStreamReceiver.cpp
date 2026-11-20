@@ -1,4 +1,6 @@
 #include "powercommscada/integration/forward/PointStreamReceiver.h"
+#include "powercommscada/integration/forward/PointEvidenceBatch.h"
+#include "ForwardWireFields_p.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -28,9 +30,11 @@ PointStreamReceiver::PointStreamReceiver(
 
 PointStreamReceiver::Outcome PointStreamReceiver::receive(
     QByteArrayView payload, const ForwardSessionGuard &session, QString *error,
-    realtime::PointPartitionBatch *applied)
+    realtime::PointPartitionBatch *applied, realtime::PointEvidenceBatch *evidence,
+    const realtime::PointPartitionStore::EvidenceAdmission &admission)
 {
     if (applied) *applied = {};
+    if (evidence) *evidence = {};
     const ForwardWelcome *welcome = session.welcome();
     if (!welcome || payload.isEmpty()
         || payload.size() > PointUpdateBatchCodec::MaximumPayloadBytes
@@ -50,10 +54,13 @@ PointStreamReceiver::Outcome PointStreamReceiver::receive(
             || !session.allowsPointStream(begin.identity))
             return fail(u"快照来源实际修订与可信会话不符", error);
         const auto &caps = welcome->negotiatedCapabilities;
-        const bool subset = caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
+        const bool subset = begin.schemaVersion != 3 && (caps.contains(QStringLiteral("pointDisplaySubsetV1")) || (caps.contains(QStringLiteral("pointSnapshotSubsetV1"))
             && !caps.contains(QStringLiteral("alarmRecoveryAnchorV1"))
             && !caps.contains(QStringLiteral("recoveryObservationsV1"))
-            && !caps.contains(QStringLiteral("recoveryObservationsV2"));
+            && !caps.contains(QStringLiteral("recoveryObservationsV2"))));
+        m_displayPartition.reset();
+        if (begin.schemaVersion != 3 && caps.contains(QStringLiteral("pointDisplaySubsetV1")) && begin.pointCount < m_bindings.size())
+            m_displayPartition = std::make_shared<realtime::PointPartitionStore>();
         if (!m_staging.begin(payload, *welcome, m_bindings, error, subset))
             return Outcome::Rejected;
         return Outcome::AwaitingSnapshot;
@@ -85,16 +92,46 @@ PointStreamReceiver::Outcome PointStreamReceiver::receive(
         m_hasCursor = false;
         if (!m_staging.takeCompleted(*welcome, &image)
             || !PointSnapshotInstaller::install(std::move(image), *welcome,
-                                                m_bindings, m_partition.get(),
+                                                m_bindings, (m_displayPartition ? m_displayPartition : m_partition).get(),
                                                 &m_gate, error)) {
             m_partition->markStale();
             return Outcome::Rejected;
         }
         return Outcome::SnapshotInstalled;
     }
+    if (type == QStringLiteral("PointDependencyEvidenceBatch")) {
+        // A consumer must explicitly accept typed lifecycle evidence. Never
+        // turn status or recovery baselines into legacy observation batches.
+        if (!evidence || !welcome->negotiatedCapabilities.contains(QStringLiteral("pointDependencyIsolationV1"))
+            || m_displayPartition) return fail(u"未协商点依赖证据或未接入消费者", error);
+        realtime::PointEvidenceBatch decoded;
+        if (!PointEvidenceBatchCodec::decode(payload, &decoded, error)) {
+            m_partition->markStale(); return Outcome::ResyncRequired;
+        }
+        const auto &id = decoded.identity;
+        if (!session.allowsPointStream({id.projectId, id.nodeId, id.instanceId, id.configRevision, id.streamId}))
+            return fail(u"点覆盖证据不属于当前授权流", error);
+        decoded.sessionEpoch = welcome->sessionEpoch;
+        for (const auto &change : decoded.changes) {
+            if (!change.observation) continue;
+            const auto &point = *change.observation;
+            const auto trusted = m_bindings.constFind(point.pointId);
+            if (trusted == m_bindings.cend() || point.bindingId != trusted->bindingId || point.channelId != trusted->channelId
+                || !wire::sourceValue(trusted->sourceProtocol, trusted->valueKind, point.value, point.quality, trusted->typeId, point.sourceTime)
+                || (trusted->sourceProtocol == "iec61850" && !welcome->negotiatedCapabilities.contains("iec61850DataV1"))) {
+                m_partition->markStale(); return fail(u"点覆盖观测不符合发布配置", error);
+            }
+        }
+        if (!(admission ? m_partition->admitEvidence(decoded, admission, error)
+                       : m_partition->applyEvidence(decoded, error))) {
+            m_partition->markStale(); return Outcome::ResyncRequired;
+        }
+        *evidence = std::move(decoded);
+        return Outcome::EvidenceApplied;
+    }
     if (type == QStringLiteral("PointUpdateBatch")) {
         const auto outcome = PointBatchApplier::apply(payload, session, m_bindings,
-                                                      m_partition.get(), &m_gate,
+                                                      (m_displayPartition ? m_displayPartition : m_partition).get(), &m_gate,
                                                       error, applied);
         switch (outcome) {
         case PointBatchApplyOutcome::Applied: return Outcome::BatchApplied;
@@ -114,11 +151,12 @@ void PointStreamReceiver::disconnect()
     m_hasCursor = false;
     m_gate.clear();
     m_partition->markStale();
+    if (m_displayPartition) m_displayPartition->markStale();
 }
 
 realtime::PointPartitionView PointStreamReceiver::readView() const
 {
-    return m_partition->readView();
+    return (m_displayPartition ? m_displayPartition : m_partition)->readView();
 }
 
 std::shared_ptr<const realtime::PointPartitionSnapshot>

@@ -1,5 +1,6 @@
 #pragma once
 #include "powercommscada/identity/audit/AuditContext.h"
+#include "powercommscada/equipment/RuntimeStatisticsConfig.h"
 
 #include <QByteArray>
 #include <QByteArrayView>
@@ -129,6 +130,7 @@ struct Equipment
     std::optional<AuxiliaryMonitoring> auxiliaryMonitoring;
     std::optional<CardTemplateInstance> cardTemplate;
     std::optional<QJsonObject> projectTemplate;
+    std::optional<RuntimeStatisticsConfig> runtimeStatistics;
 };
 
 struct EquipmentDirectory

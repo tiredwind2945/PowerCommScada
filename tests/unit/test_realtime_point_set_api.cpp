@@ -183,8 +183,10 @@ private slots:
     void invalidationAbortsQueueAndDiscardsLateCallback();
     void subscriptionFinalGuardAbortsWithoutSending();
     void rejectsMalformedAndOversizedReferencesBeforeAuthentication();
+    void summarizesGroupsWithoutValuesAndRechecksScope();
     void authorizesEntireSetBeforeReadingAndUsesOneSessionRead();
     void preservesStaleTypedValuesAndMissingPointsAcrossNodes();
+    void coverageReadsOnlyAuthorizedPointsWithoutInventingSamples();
     void partitionedReadsKeepHealthyPointsAndEnforceAuthorization();
     void partitionedSessionRequiresAuthenticatedVersionAndCapability();
     void rejectsOldAuthorizationAndOversizedResponses();
@@ -422,6 +424,38 @@ void TestRealtimePointSetApi::rejectsMalformedAndOversizedReferencesBeforeAuthen
     QVERIFY(worker.stop());
 }
 
+void TestRealtimePointSetApi::summarizesGroupsWithoutValuesAndRechecksScope()
+{
+    const auto identity=state();identity->authorization.bindings={grant("point-1"),grant("point-2")};
+    identity::BoundedAuthenticationWorker worker([identity](QString *){return std::make_unique<Backend>(identity);});
+    QVERIFY(worker.start());auto image=snapshot();image->points["point-1"].quality.validity=realtime::Validity::Good;
+    image->points["point-1"].quality.freshness=realtime::Freshness::Fresh;
+    int reads=0;app::RealtimePointSetHttpApi api(worker,[&](QStringView,QStringView){++reads;return image;});
+    QJsonArray refs{QJsonObject{{"nodeId","node-1"},{"pointId","point-1"}},QJsonObject{{"nodeId","node-1"},{"pointId","point-2"}}};
+    auto query=request(identity,refs);
+    const QJsonArray groups{QJsonObject{{"key","device-1"},{"points",refs}}};
+    query.query="projectId=project-1&revisionId=revision-1&groups="+QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(groups).toJson(QJsonDocument::Compact))));
+    auto response=await(api.summarize(query));QCOMPARE(response.status,200);
+    auto body=QJsonDocument::fromJson(response.body).object();QVERIFY(!body.contains("points"));
+    auto group=body["groups"].toArray().first().toObject();QCOMPARE(group["current"].toInt(),1);QCOMPARE(group["unknown"].toInt(),1);QCOMPARE(reads,1);
+    image->points["point-1"].quality.test=true;
+    response=await(api.summarize(query));QCOMPARE(response.status,200);QCOMPARE(QJsonDocument::fromJson(response.body).object()["groups"].toArray().first().toObject()["unknown"].toInt(),2);
+    image->identity.configRevision="revision-2";QCOMPARE(await(api.summarize(query)).status,409);
+    {QMutexLocker lock(&identity->mutex);identity->authorization.bindings={grant("point-1")};}
+    const int before=reads;QCOMPARE(await(api.summarize(query)).status,403);QCOMPARE(reads,before);
+    const auto validQuery=query.query;
+    query.query+="&projectId=project-1";QCOMPARE(await(api.summarize(query)).status,400);
+    query.query=validQuery+"%zz";QCOMPARE(await(api.summarize(query)).status,400);
+    query.query="projectId=project-1&revisionId=revision-1&groups="+QString::fromLatin1(QUrl::toPercentEncoding(
+        "[{\"key\":\"a\",\"key\":\"b\",\"points\":[{\"nodeId\":\"node-1\",\"pointId\":\"point-1\"}]}"));
+    QCOMPARE(await(api.summarize(query)).status,400);
+    QJsonArray oversized;for(int i=0;i<129;++i)oversized.append(QJsonObject{{"nodeId","node-1"},{"pointId",QString("p-%1").arg(i)}});
+    query.query="projectId=project-1&revisionId=revision-1&groups="+QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(
+        QJsonDocument(QJsonArray{QJsonObject{{"key","a"},{"points",oversized}}}).toJson(QJsonDocument::Compact))));
+    QCOMPARE(await(api.summarize(query)).status,400);QCOMPARE(reads,before);
+    worker.stop();
+}
+
 void TestRealtimePointSetApi::authorizesEntireSetBeforeReadingAndUsesOneSessionRead()
 {
     const auto identity = state();
@@ -461,6 +495,33 @@ void TestRealtimePointSetApi::authorizesEntireSetBeforeReadingAndUsesOneSessionR
     QCOMPARE(await(api.latestPoints(query)).status, 403);
     QCOMPARE(snapshots, 1);
     QVERIFY(worker.stop());
+}
+
+void TestRealtimePointSetApi::coverageReadsOnlyAuthorizedPointsWithoutInventingSamples()
+{
+    auto identity=state();
+    identity->authorization.bindings={grant(QStringLiteral("point-1")),grant(QStringLiteral("missing"))};
+    identity::BoundedAuthenticationWorker worker([identity](QString *){return std::make_unique<Backend>(identity);});
+    QVERIFY(worker.start());auto image=snapshot();image->snapshotId="snapshot-1";
+    image->sourceGenerations.insert("binding-1",image->points["point-1"].sourceGeneration);
+    const QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings{{"point-1","binding-1","channel-1","iec104","uint64",15},{"missing","binding-2","channel-1","iec104","uint64",15}};
+    image->coverage=realtime::PointCoverageSnapshot{PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-1",u"revision-1",u"node-1",bindings),{}};
+    for(const auto &binding:bindings)image->coverage->entries.insert(binding.pointId,{binding,binding.pointId=="missing"?realtime::PointAvailability::MissingFirstValue:realtime::PointAvailability::Current,1});
+    realtime::PointPartitionStore store;QVERIFY(store.installSnapshot(*image));
+    app::RealtimePointSetHttpApi api(worker,[&](QStringView,QStringView){return store.readView();});
+    const auto query=request(identity,{QJsonObject{{"nodeId","node-1"},{"pointId","point-1"}},QJsonObject{{"nodeId","node-1"},{"pointId","missing"}}});
+    auto response=await(api.latestPoints(query));QCOMPARE(response.status,200);
+    auto body=QJsonDocument::fromJson(response.body).object();QCOMPARE(body["schemaVersion"],QJsonValue(2));
+    auto points=body["points"].toArray();QCOMPARE(points[0].toObject()["availability"],QJsonValue("current"));
+    QCOMPARE(points[0].toObject()["state"].toObject()["point"].toObject()["quality"].toObject()["validity"],QJsonValue("bad"));
+    QVERIFY(points[1].toObject()["state"].isNull());QCOMPARE(points[1].toObject()["coverage"].toObject()["pointAvailability"],QJsonValue("missingFirstValue"));
+    QVERIFY(store.applyEvidence({image->identity,7,image->coverage->catalogDigest,{{image->nextSequence,realtime::PointEvidenceKind::ChannelUnavailable,"channel-1",realtime::PointAvailability::ChannelDisconnected,{}}}}));
+    response=await(api.latestPoints(query));QCOMPARE(response.status,200);points=QJsonDocument::fromJson(response.body).object()["points"].toArray();
+    QCOMPARE(points[0].toObject()["availability"],QJsonValue("stale"));QVERIFY(points[1].toObject()["state"].isNull());
+    QCOMPARE(points[0].toObject()["state"].toObject()["point"].toObject()["sourceGeneration"],QString::number(image->points["point-1"].sourceGeneration));
+    QCOMPARE(store.metrics().materializations,quint64(0));
+    {QMutexLocker lock(&identity->mutex);identity->authorization.bindings.clear();}
+    QCOMPARE(await(api.latestPoints(query)).status,403);QVERIFY(worker.stop());
 }
 
 void TestRealtimePointSetApi::preservesStaleTypedValuesAndMissingPointsAcrossNodes()
@@ -732,11 +793,17 @@ void TestRealtimePointSetApi::subscriptionRefreshesOnlyChangedPointSetsAndWholeP
     QTRY_COMPARE(secondPeer.sent.size(), 2);
     QCOMPARE(firstPeer.sent.size(), 1);
     QCOMPARE(identity->reads.load(), initialReads + 1);
+    // The display-only stream invalidates the same matching socket without
+    // using the business-consumer signal.
+    ++data->nextSequence;
+    emit ingress.pointDisplayValuesChanged(changed);
+    QTRY_COMPARE(secondPeer.sent.size(), 3);QCOMPARE(firstPeer.sent.size(),1);
+    QCOMPARE(identity->reads.load(),initialReads+2);
     data->availability = realtime::PartitionAvailability::Stale;
     emit ingress.pointPartitionChanged(QStringLiteral("node-1"), QStringLiteral("project-1"));
     QTRY_COMPARE(firstPeer.sent.size(), 2);
-    QTRY_COMPARE(secondPeer.sent.size(), 3);
-    QCOMPARE(identity->reads.load(), initialReads + 3);
+    QTRY_COMPARE(secondPeer.sent.size(), 4);
+    QCOMPARE(identity->reads.load(), initialReads + 4);
     const auto states = QJsonDocument::fromJson(firstPeer.sent.last()).object().value("states").toObject();
     QCOMPARE(states.value("points").toArray().first().toObject().value("availability").toString(), QStringLiteral("stale"));
     QVERIFY(worker.stop());

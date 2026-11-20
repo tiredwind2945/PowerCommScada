@@ -72,6 +72,12 @@ def run(args):
         result["phase"] = "raw_transactions"
         with (output / "transactions.log").open("w") as log:
             subprocess.run([str(executable), "transactionsOverlapTamperAndRoundTrip"], env=env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=90)
+        if args.coverage_only:
+            result["phase"] = "covered_missing_input"
+            with (output / "covered_missing_input.log").open("w") as log:
+                subprocess.run([str(executable), "coveredMissingSourcesRoundTripAndInstall"], env=env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=120)
+            result.update(phase="complete", complete=True, scope="raw_transactions_and_covered_missing_input_only")
+            return
         result["phase"] = "isolation_installation_and_nonempty_snapshot"
         with (output / "isolation.log").open("w") as log:
             subprocess.run([str(executable), "boundariesAndDurableIsolation"], env=env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=90)
@@ -191,6 +197,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coverage-only", action="store_true", help="Run raw transaction regression and covered missing-input capture/install only")
     parser.add_argument("--build-dir", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--mysqld", default="mysqld")

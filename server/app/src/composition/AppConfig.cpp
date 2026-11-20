@@ -664,6 +664,19 @@ AppConfigLoadResult loadAppConfig(const QString &path)
     if (result.config.controlEnabled && (!result.config.identity.enabled || !result.config.forwardIngress.enabled))
         result.errors.append(QStringLiteral("启用控制需要身份服务和受管 Forward 入口"));
 
+    if (root.contains("recoveryReview")) {
+        const auto value=root.value("recoveryReview");const auto review=value.toObject();
+        const QRegularExpression id(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\\z"));
+        if(!value.isObject()||review.size()!=2||!review.value("generationId").isString()
+            ||!review.value("requestId").isString()||!id.match(review.value("generationId").toString()).hasMatch()
+            ||!id.match(review.value("requestId").toString()).hasMatch()
+            ||!result.config.identity.enabled||result.config.identity.bootstrapDefaultAdministrator
+            ||result.config.forwardIngress.enabled||result.config.controlEnabled
+            ||result.config.businessPresentation.isEmpty())
+            result.errors.append(QStringLiteral("待启用模式须指定代次与原任务、已选业务和无引导身份服务，禁止采集入口或控制"));
+        else result.config.recoveryReview={review.value("generationId").toString(),review.value("requestId").toString()};
+    }
+
     if (!result.errors.isEmpty())
         result.config = AppConfig{};  // 失败不返回部分生效的配置
 

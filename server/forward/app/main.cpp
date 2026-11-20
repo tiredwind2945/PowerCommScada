@@ -9,6 +9,7 @@
 #include <QLockFile>
 #include <QEventLoop>
 #include "../infrastructure/durableeventqueue.h"
+#include "../../shared/maintenance/ProcessMaintenance.h"
 #include <powercomm/forwardwire/LocalMemoryLog.h>
 #include "../infrastructure/durableobservationqueue.h"
 #include "../infrastructure/configauthority.h"
@@ -31,6 +32,8 @@
 
 namespace {
 volatile std::sig_atomic_t stopRequested = 0;
+volatile std::sig_atomic_t maintenanceRequested = 0;
+void requestMaintenance(int) { maintenanceRequested = 1; }
 
 void requestStop(int)
 {
@@ -404,6 +407,12 @@ int main(int argc, char *argv[])
 
     std::signal(SIGINT, requestStop);
     std::signal(SIGTERM, requestStop);
+    powercomm::maintenance::ProcessMaintenance maintenance(QStringLiteral("Forward"));
+    if (!maintenance.initialize()) return 4;
+    bool maintenanceAccepted = false;
+#ifdef Q_OS_LINUX
+    if (maintenance.enabled()) std::signal(SIGUSR1, requestMaintenance);
+#endif
     int result = 0;
     PowerCommForwarder::SystemdWatchdog managedWatchdog(
         [&](std::function<void()> complete) {
@@ -439,6 +448,18 @@ int main(int argc, char *argv[])
     });
     stopPoll.setInterval(100);
     QObject::connect(&stopPoll, &QTimer::timeout, &app, [&] {
+        if (maintenanceRequested) {
+            maintenanceRequested = 0;
+            if (maintenance.acceptRequest()) {
+                maintenanceAccepted = true;
+                stopRequested = 1;
+                reconnectTimer.stop();
+                managedWatchdog.stopping();
+                // Block new prepare/activate/control input before draining runtime.
+                if (managedService && managedService->isApplying()) result = 4;
+                scadaClient.reset();
+            }
+        }
         if (!stopRequested) return;
         if (qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_TRACE_ACTIVATION_STOP") == 1)
             qInfo().noquote() << "FORWARD_PROCESS_STOP_REQUESTED";
@@ -487,7 +508,7 @@ int main(int argc, char *argv[])
             hello.capabilities = {QStringLiteral("configFirstApply"), QStringLiteral("configReplace"), QStringLiteral("configStateQuery"), QStringLiteral("capabilityNegotiationV1"),
                 QStringLiteral("iec61850ResourcesV1"), QStringLiteral("iec61850DataV1"), QStringLiteral("recoveryObservationTransportV2")};
             if(managedService->derivedInputsAvailable())hello.capabilities.insert(QStringLiteral("derivedPointInputV1"));
-            hello.capabilities.unite({QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
+            hello.capabilities.unite({QStringLiteral("largeSingleModelV1"),QStringLiteral("pointSnapshotSubsetV1"),QStringLiteral("pointDisplaySubsetV1"),QStringLiteral("publicationQuiesceV1"),QStringLiteral("ev8000PointOutputV1"),QStringLiteral("configEmptyStateV1"),QStringLiteral("runtimeBundleV1"),QStringLiteral("partitionedPointStreamV1"),QStringLiteral("pointSnapshotCompactV2")});
             hello.maxBatchBytes = PowerCommForwarder::Scada::PointSnapshotEncoder::MaximumMessageBytes;
             if (!hello.appliedConfigRevision.isEmpty()) {
                 hello.capabilities.insert(QStringLiteral("eventBatch"));
@@ -524,6 +545,7 @@ int main(int argc, char *argv[])
             if(parser.isSet("control-protocol-release")&&hello.capabilities.contains("controlProtocolJournalQueryV1"))hello.capabilities.insert("controlProtocolReleaseV1");
             // Preserve the v1 hello bound and all existing control capabilities.
             if(protocolQueue&&protocolQueue->status()["ready"].toBool())hello.capabilities.insert("protocolEventsV1");
+            if(hello.capabilities.size()>32)hello.capabilities.remove("pointDisplaySubsetV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("largeSingleModelV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("networkDiagnosticsV1");
             if(hello.capabilities.size()>32)hello.capabilities.remove("protocolEventsV1");
@@ -584,5 +606,28 @@ int main(int argc, char *argv[])
         }
     }
     app.exec();
+    if (maintenanceAccepted) {
+        reconnectTimer.stop();
+        stopPoll.stop();
+        managedWatchdog.stopping();
+        bool drained = result == 0 && (runtime->state() == PowerComm::App::ProjectRuntimeState::Stopped
+                                      || runtime->state() == PowerComm::App::ProjectRuntimeState::Empty);
+        scadaClient.reset();
+        managedService.reset();
+        host.reset();
+        // Producers are gone; every queue closes on its owning writer thread.
+        // Missing optional queues cannot silently establish full-host coverage.
+        if (managed && (!eventQueue || !protocolQueue || !observationQueue || !forwardQueue)) drained = false;
+        if (eventQueue) drained = eventQueue->closeForMaintenance() && drained;
+        if (protocolQueue) drained = protocolQueue->closeForMaintenance() && drained;
+        if (observationQueue) drained = observationQueue->closeForMaintenance() && drained;
+        if (forwardQueue) {
+            const auto saved = forwardQueue->status();
+            drained = saved["ready"].toBool() && saved["rejectedThisProcess"].toString().toULongLong()==0 && drained;
+        }
+        eventQueue.reset(); protocolQueue.reset(); observationQueue.reset(); forwardQueue.reset();
+        eventWriterLock.reset();
+        if (!maintenance.complete(drained) || !drained) result = 4;
+    }
     return result;
 }

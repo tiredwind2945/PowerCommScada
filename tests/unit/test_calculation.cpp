@@ -29,6 +29,64 @@ QHash<QString,CalculationObservation> observations() {
 class CalculationTest : public QObject {
     Q_OBJECT
 private slots:
+    void incrementalEvaluationKeepsUnrelatedResultsAndExpiresTransitiveLimits() {
+        auto config=configuration();
+        auto separate=config.definitions[0];separate.pointId="separate";
+        separate.inputs.removeFirst();separate.expression=ref("temperature-b");
+        config.definitions.append(separate);
+        auto outer=separate;outer.pointId="outer";
+        outer.inputs={{"mean","",CalculationValueType::Float64,"C",200}};
+        outer.expression=ref("mean");config.definitions.append(outer);
+        auto downstream=outer;downstream.pointId="downstream";
+        downstream.inputs={{"outer","",CalculationValueType::Float64,"C",1000}};
+        downstream.expression=ref("outer");config.definitions.append(downstream);
+        const auto plan=Calculations::prepare(config);QVERIFY(plan);
+        auto samples=observations();
+        auto results=Calculations::evaluate(*plan,samples,200,{1,0});
+        QVERIFY(results["downstream"].succeeded());
+        QSet<QString> evaluated;
+        // No source or deadline changed: even calculatedAt stays untouched.
+        results=Calculations::evaluateIncremental(*plan,samples,250,{2,0},results,{},&evaluated);
+        QVERIFY(evaluated.isEmpty());
+        for(const auto &result:results)QCOMPARE(result.calculatedAt.seconds,qint64(1));
+        samples["temperature-a"].value=30.5;
+        results=Calculations::evaluateIncremental(*plan,samples,260,{3,0},results,{{"node-a","temperature-a"}},&evaluated);
+        QCOMPARE(evaluated,QSet<QString>({"mean","outer","downstream"}));
+        QCOMPARE(results["separate"].calculatedAt.seconds,qint64(1));
+        QCOMPARE(results["mean"].calculatedAt.seconds,qint64(3));
+        QCOMPARE(std::get<double>(*results["downstream"].value),29.0);
+        // A tighter age bound on an intermediate calculation propagates to
+        // its consumers even when their own direct age bound is more lenient.
+        results=Calculations::evaluateIncremental(*plan,samples,301,{4,0},results,{},&evaluated);
+        QCOMPARE(evaluated,QSet<QString>({"outer","downstream"}));
+        QVERIFY(results["mean"].succeeded());QVERIFY(results["separate"].succeeded());
+        QCOMPARE(results["mean"].calculatedAt.seconds,qint64(3));
+        QCOMPARE(results["outer"].errorCode,QString("CALCULATION_INPUT_EXPIRED"));
+        QCOMPARE(results["downstream"].errorCode,QString("CALCULATION_DEPENDENCY_INVALID"));
+        QCOMPARE(results["downstream"].calculatedAt.seconds,qint64(4));
+        samples["temperature-a"].observedMonotonicMillis=350;
+        samples["temperature-b"].observedMonotonicMillis=350;
+        results=Calculations::evaluateIncremental(*plan,samples,350,{5,0},results,
+            {{"node-a","temperature-a"},{"node-b","temperature-b"}});
+        for(const auto &result:results)QVERIFY(result.succeeded());
+    }
+    void capacityPreparedGraphAndImmutableGeneration() {
+        auto config=configuration();const auto prototype=config.definitions.first();config.definitions.clear();
+        for(int i=0;i<Calculations::MaximumDefinitions;++i){auto d=prototype;d.pointId=QStringLiteral("result-%1").arg(i);config.definitions.append(d);}
+        QString error;const auto plan=Calculations::prepare(config,&error);QVERIFY2(plan,qPrintable(error));
+        const auto encoded=Calculations::encode(config);QVERIFY(!encoded.isEmpty());
+        CalculationConfiguration decoded;QVERIFY(Calculations::decode(encoded,&decoded));
+        const auto values=Calculations::evaluate(*plan,observations(),200,{100,5});
+        QCOMPARE(values.size(),Calculations::MaximumDefinitions);
+        for(const auto &d:config.definitions){QVERIFY(values[d.pointId].succeeded());QCOMPARE(std::get<double>(*values[d.pointId].value),27.0);}
+        config.definitions[0].expression=ref("temperature-a");
+        QCOMPARE(std::get<double>(*Calculations::evaluate(*plan,observations(),200,{100,5})["result-0"].value),27.0);
+        config=decoded;auto extra=prototype;extra.pointId="overflow";config.definitions.append(extra);
+        QVERIFY(!Calculations::prepare(config));QVERIFY(Calculations::encode(config).isEmpty());
+        const auto expired=Calculations::evaluate(*plan,observations(),1200,{101,0});
+        QCOMPARE(expired.size(),Calculations::MaximumDefinitions);
+        for(const auto &r:expired)QCOMPARE(r.errorCode,QString("CALCULATION_INPUT_EXPIRED"));
+    }
     void twoNodesAndRoundTrip() {
         auto config=configuration();QString error;QVERIFY2(Calculations::validate(config,&error),qPrintable(error));
         CalculationConfiguration decoded;QVERIFY(Calculations::decode(Calculations::encode(config),&decoded));

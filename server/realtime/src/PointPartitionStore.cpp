@@ -3,6 +3,7 @@
 #include <QReadLocker>
 #include <QRegularExpression>
 #include <QWriteLocker>
+#include <QSet>
 
 #include <cmath>
 #include <limits>
@@ -24,7 +25,7 @@ bool fail(QStringView reason, QString *error)
 bool stableId(QStringView value)
 {
     static const QRegularExpression pattern(
-        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+        QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\z"));
     return pattern.matchView(value).hasMatch();
 }
 
@@ -88,6 +89,11 @@ bool validPoint(const PointState &point)
     return !point.quality.raw || stableId(point.quality.raw->protocol);
 }
 
+bool validPointAvailability(PointAvailability value)
+{
+    return value >= PointAvailability::Current && value <= PointAvailability::AwaitingBaseline;
+}
+
 bool validSnapshot(const PointPartitionSnapshot &candidate)
 {
     if (!validIdentity(candidate.identity) || !stableId(candidate.snapshotId)
@@ -98,6 +104,35 @@ bool validSnapshot(const PointPartitionSnapshot &candidate)
         || (candidate.availability != PartitionAvailability::Current
             && candidate.availability != PartitionAvailability::Stale))
         return false;
+    if (candidate.coverage) {
+        const auto &coverage = *candidate.coverage;
+        if (coverage.entries.size() > PointPartitionStore::MaximumPoints
+            || coverage.catalogDigest.size() != 32) return false;
+        QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings;
+        bindings.reserve(coverage.entries.size());
+        QSet<QString> observedBindings;
+        for (auto it = coverage.entries.cbegin(); it != coverage.entries.cend(); ++it) {
+            const auto &entry = it.value();
+            const auto point = candidate.points.constFind(it.key());
+            if (entry.binding.pointId != it.key() || !validPointAvailability(entry.availability)
+                || entry.baselineSequence > candidate.nextSequence) return false;
+            if (point != candidate.points.cend()) {
+                if (entry.availability == PointAvailability::MissingFirstValue
+                    || point->sourceGeneration == 0 || point->bindingId != entry.binding.bindingId
+                    || point->channelId != entry.binding.channelId) return false;
+                observedBindings.insert(point->bindingId);
+            } else if (entry.availability == PointAvailability::Current) return false;
+            bindings.append(entry.binding);
+        }
+        for (auto it = candidate.points.cbegin(); it != candidate.points.cend(); ++it)
+            if (!coverage.entries.contains(it.key())) return false;
+        if (observedBindings.size() != candidate.sourceGenerations.size()) return false;
+        for (const auto &binding : observedBindings)
+            if (!candidate.sourceGenerations.contains(binding)) return false;
+        if (PowerComm::ForwardWire::pointCoverageCatalogDigest(candidate.identity.projectId,
+                candidate.identity.configRevision, candidate.identity.nodeId, std::move(bindings))
+            != coverage.catalogDigest) return false;
+    }
     for (auto it = candidate.sourceGenerations.cbegin();
          it != candidate.sourceGenerations.cend(); ++it)
         if (!stableId(it.key())) return false;
@@ -105,8 +140,10 @@ bool validSnapshot(const PointPartitionSnapshot &candidate)
         const PointState &point = it.value();
         if (it.key() != point.pointId || !validPoint(point)
             || !candidate.sourceGenerations.contains(point.bindingId)
-            || candidate.sourceGenerations.value(point.bindingId)
-                   != point.sourceGeneration)
+            || (candidate.sourceGenerations.value(point.bindingId) != point.sourceGeneration
+                && (!candidate.coverage || candidate.coverage->entries.value(it.key()).availability
+                        == PointAvailability::Current
+                    || candidate.sourceGenerations.value(point.bindingId) < point.sourceGeneration)))
             return false;
     }
     return true;
@@ -118,11 +155,13 @@ namespace detail {
 struct PointPartitionBudget {
     std::atomic<quint64> roots{0}, pages{0}, copied{0}, lastCopied{0}, rejected{0}, materialized{0};
 };
-struct PointDirectoryEntry { QString pointId, bindingId, channelId; };
+using PointDirectoryEntry = PowerComm::ForwardWire::PointCoverageBinding;
 struct PointDirectory {
     QVector<PointDirectoryEntry> entries;
     QHash<QString, qsizetype> pointSlots;
     QHash<QString, QVector<qsizetype>> bindingSlots;
+    QHash<QString, QVector<qsizetype>> channelSlots;
+    QByteArray catalogDigest;
 };
 struct PointDynamicState {
     quint64 sourceGeneration = 0;
@@ -130,6 +169,9 @@ struct PointDynamicState {
     Quality quality;
     std::optional<SourceInstant> sourceTime;
     UtcInstant receivedTime;
+    bool hasObservation = false;
+    PointAvailability availability = PointAvailability::Current;
+    quint64 baselineSequence = 0;
 };
 struct PointPage {
     std::shared_ptr<PointPartitionBudget> budget;
@@ -144,6 +186,7 @@ struct PointPartitionState {
     QString snapshotId;
     quint64 sessionEpoch = 0, nextSequence = 0;
     bool sequenceExhausted = false;
+    qsizetype observedCount = 0;
     PartitionAvailability availability = PartitionAvailability::Current;
     std::shared_ptr<const PointDirectory> directory;
     QHash<QString, quint64> sourceGenerations;
@@ -152,7 +195,7 @@ struct PointPartitionState {
     PointPartitionState(const PointPartitionState &other)
         : budget(other.budget), identity(other.identity), snapshotId(other.snapshotId),
           sessionEpoch(other.sessionEpoch), nextSequence(other.nextSequence),
-          sequenceExhausted(other.sequenceExhausted), availability(other.availability),
+          sequenceExhausted(other.sequenceExhausted), observedCount(other.observedCount), availability(other.availability),
           directory(other.directory), sourceGenerations(other.sourceGenerations), pages(other.pages) { ++budget->roots; }
     ~PointPartitionState() { --budget->roots; }
 };
@@ -184,20 +227,34 @@ std::shared_ptr<detail::PointPartitionState> fromSnapshot(
     state->sequenceExhausted = snapshot.sequenceExhausted; state->availability = snapshot.availability;
     state->sourceGenerations = std::move(snapshot.sourceGenerations);
     auto directory = std::make_shared<detail::PointDirectory>();
-    auto ids = snapshot.points.keys(); std::sort(ids.begin(), ids.end());
+    auto ids = snapshot.coverage ? snapshot.coverage->entries.keys() : snapshot.points.keys();
+    std::sort(ids.begin(), ids.end());
+    if (snapshot.coverage) directory->catalogDigest = snapshot.coverage->catalogDigest;
+    state->observedCount = snapshot.points.size();
     directory->entries.reserve(ids.size()); directory->pointSlots.reserve(ids.size());
     std::shared_ptr<detail::PointPage> page;
     for (const auto &id : ids) {
-        const auto &point = snapshot.points.constFind(id).value();
+        const auto found = snapshot.points.constFind(id);
         const auto slot = directory->entries.size();
+        const auto binding = snapshot.coverage ? snapshot.coverage->entries.value(id).binding
+            : PowerComm::ForwardWire::PointCoverageBinding{id, found->bindingId, found->channelId, {}, {}, 0};
         directory->pointSlots.insert(id, slot);
-        directory->bindingSlots[point.bindingId].append(slot);
-        directory->entries.append({point.pointId, point.bindingId, point.channelId});
+        directory->bindingSlots[binding.bindingId].append(slot);
+        directory->channelSlots[binding.channelId].append(slot);
+        directory->entries.append(binding);
         if (slot % PointPartitionStore::SlotsPerPage == 0) {
             page = std::make_shared<detail::PointPage>(budget); state->pages.push_back(page);
         }
-        page->values[size_t(slot % PointPartitionStore::SlotsPerPage)] = {
-            point.sourceGeneration, point.value, point.quality, point.sourceTime, point.receivedTime};
+        auto &value = page->values[size_t(slot % PointPartitionStore::SlotsPerPage)];
+        if (found != snapshot.points.cend()) {
+            const auto &point = *found;
+            value = {point.sourceGeneration, point.value, point.quality, point.sourceTime, point.receivedTime, true};
+        }
+        if (snapshot.coverage) {
+            const auto &entry = snapshot.coverage->entries.constFind(id).value();
+            value.availability = entry.availability;
+            value.baselineSequence = entry.baselineSequence;
+        }
     }
     state->directory = std::move(directory);
     return state;
@@ -224,22 +281,92 @@ quint64 PointPartitionView::nextSequence() const { return m_state ? m_state->nex
 bool PointPartitionView::sequenceExhausted() const { return m_state ? m_state->sequenceExhausted : m_compatibilitySnapshot && m_compatibilitySnapshot->sequenceExhausted; }
 PartitionAvailability PointPartitionView::availability() const { return m_forcedStale ? PartitionAvailability::Stale : m_state ? m_state->availability : m_compatibilitySnapshot ? m_compatibilitySnapshot->availability : PartitionAvailability::Stale; }
 PointPartitionView PointPartitionView::asStale() const { auto view = *this; view.m_forcedStale = true; return view; }
-qsizetype PointPartitionView::pointCount() const { return m_state ? m_state->directory->entries.size() : m_compatibilitySnapshot ? m_compatibilitySnapshot->points.size() : 0; }
+qsizetype PointPartitionView::pointCount() const { return m_state ? m_state->observedCount : m_compatibilitySnapshot ? m_compatibilitySnapshot->points.size() : 0; }
 const QHash<QString, quint64> &PointPartitionView::sourceGenerations() const {
     static const QHash<QString, quint64> empty;
     return m_state ? m_state->sourceGenerations : m_compatibilitySnapshot ? m_compatibilitySnapshot->sourceGenerations : empty;
 }
-std::optional<PointState> PointPartitionView::point(QStringView pointId) const {
+qsizetype PointPartitionView::coveredPointCount() const {
+    return m_state ? m_state->directory->entries.size() : m_compatibilitySnapshot
+        ? (m_compatibilitySnapshot->coverage ? m_compatibilitySnapshot->coverage->entries.size()
+                                           : m_compatibilitySnapshot->points.size()) : 0;
+}
+QByteArray PointPartitionView::catalogDigest() const {
+    return m_state ? m_state->directory->catalogDigest
+        : m_compatibilitySnapshot && m_compatibilitySnapshot->coverage
+            ? m_compatibilitySnapshot->coverage->catalogDigest : QByteArray{};
+}
+qsizetype PointPartitionView::usablePointCount() const {
+    if(!*this||availability()!=PartitionAvailability::Current||!sessionEpoch()||sequenceExhausted())return 0;
+    qsizetype count=0;
+    if(m_state){for(qsizetype i=0;i<coveredPointCount();++i){
+        const auto &value=m_state->pages[size_t(i/PointPartitionStore::SlotsPerPage)]->values[size_t(i%PointPartitionStore::SlotsPerPage)];
+        if(value.hasObservation&&value.availability==PointAvailability::Current&&value.quality.validity==Validity::Good&&value.quality.freshness==Freshness::Fresh)++count;
+    }}else for(auto it=m_compatibilitySnapshot->points.cbegin();it!=m_compatibilitySnapshot->points.cend();++it){
+        const auto e=evidence(it.key());if(e&&e->available()&&it->quality.validity==Validity::Good&&it->quality.freshness==Freshness::Fresh)++count;
+    }
+    return count;
+}
+std::optional<PointEvidence> PointPartitionView::evidence(QStringView pointId) const {
+    PointEvidence result;
+    result.streamTrusted = availability() == PartitionAvailability::Current && sessionEpoch() != 0
+        && !sequenceExhausted();
     if (m_state) {
         const auto slot = m_state->directory->pointSlots.constFind(pointId.toString());
         if (slot == m_state->directory->pointSlots.cend()) return {};
-        return pointAt(*m_state, *slot);
+        const auto &value = m_state->pages[size_t(*slot / PointPartitionStore::SlotsPerPage)]
+            ->values[size_t(*slot % PointPartitionStore::SlotsPerPage)];
+        result.availability = value.availability;
+        result.baselineSequence = value.baselineSequence;
+        if(!m_state->directory->catalogDigest.isEmpty())result.binding=m_state->directory->entries[*slot];
+        if (value.hasObservation) result.observation = pointAt(*m_state, *slot);
+        return result;
     }
     if (m_compatibilitySnapshot) {
-        const auto found = m_compatibilitySnapshot->points.constFind(pointId.toString());
-        if (found != m_compatibilitySnapshot->points.cend()) return *found;
+        const auto &snapshot = *m_compatibilitySnapshot;
+        const auto found = snapshot.points.constFind(pointId.toString());
+        if (snapshot.coverage) {
+            const auto entry = snapshot.coverage->entries.constFind(pointId.toString());
+            if (entry == snapshot.coverage->entries.cend()) return {};
+            result.availability = entry->availability;
+            result.baselineSequence = entry->baselineSequence;
+            result.binding=entry->binding;
+        } else if (found == snapshot.points.cend()) return {};
+        else result.availability = PointAvailability::Current;
+        if (found != snapshot.points.cend()) result.observation = *found;
+        return result;
     }
     return {};
+}
+std::optional<PointState> PointPartitionView::point(QStringView pointId) const {
+    auto found = evidence(pointId);
+    // Legacy readers retain the original stale-snapshot API. In coverage mode
+    // an unavailable point requires an explicit evidence read for stale display.
+    if (!found || (!catalogDigest().isEmpty() && found->availability != PointAvailability::Current)) return {};
+    return std::move(found->observation);
+}
+QVector<QString> PointPartitionView::affectedPoints(const PointEvidenceChange &change) const {
+    const bool channel = change.kind == PointEvidenceKind::ChannelUnavailable;
+    const bool binding = change.kind == PointEvidenceKind::Baseline && change.observation
+        && change.observation->sourceGeneration > sourceGenerations().value(change.observation->bindingId);
+    if (!channel && !binding) return evidence(change.scopeId) ? QVector<QString>{change.scopeId} : QVector<QString>{};
+    QVector<QString> result;
+    if (m_state) {
+        const auto &index = channel ? m_state->directory->channelSlots : m_state->directory->bindingSlots;
+        const auto scopeSlots = index.constFind(channel ? change.scopeId : change.observation->bindingId);
+        if (scopeSlots != index.cend()) {
+            result.reserve(scopeSlots->size());
+            for (const auto slot : *scopeSlots) result.append(m_state->directory->entries[slot].pointId);
+        }
+    } else if (m_compatibilitySnapshot && m_compatibilitySnapshot->coverage) {
+        // Cold injected snapshots have no directory index. Production views
+        // always use the indexed branch above, without materializing all points.
+        for (const auto &entry : m_compatibilitySnapshot->coverage->entries)
+            if (channel ? entry.binding.channelId == change.scopeId
+                        : entry.binding.bindingId == change.observation->bindingId)
+                result.append(entry.binding.pointId);
+    }
+    return result;
 }
 bool PointPartitionView::readPoints(const QVector<QString> &ids, QVector<PointState> *points) const {
     if (!points || !*this || ids.size() > PointPartitionStore::MaximumPoints) return false;
@@ -260,7 +387,15 @@ std::shared_ptr<const PointPartitionSnapshot> PointPartitionView::materializeSna
     result->nextSequence = nextSequence(); result->sequenceExhausted = sequenceExhausted();
     result->availability = availability(); result->sourceGenerations = sourceGenerations();
     result->points.reserve(pointCount());
-    for (qsizetype slot = 0; slot < pointCount(); ++slot) { auto p = pointAt(*m_state, slot); const auto id = p.pointId; result->points.insert(id, std::move(p)); }
+    if (!catalogDigest().isEmpty()) result->coverage = PointCoverageSnapshot{catalogDigest(), {}};
+    for (qsizetype slot = 0; slot < coveredPointCount(); ++slot) {
+        const auto &entry = m_state->directory->entries[slot];
+        const auto &value = m_state->pages[size_t(slot / PointPartitionStore::SlotsPerPage)]
+            ->values[size_t(slot % PointPartitionStore::SlotsPerPage)];
+        if (value.hasObservation) result->points.insert(entry.pointId, pointAt(*m_state, slot));
+        if (result->coverage) result->coverage->entries.insert(entry.pointId,
+            {entry, value.availability, value.baselineSequence});
+    }
     ++m_state->budget->materialized;
     return result;
 }
@@ -307,7 +442,7 @@ bool PointPartitionStore::install(PointPartitionSnapshot candidate, bool partiti
             return fail(u"同一点值流旧会话未失效、序号已耗尽或快照边界回退", error);
         }
     }
-    if (!hasCapacity(m_budget, (candidate.points.size() + SlotsPerPage - 1) / SlotsPerPage))
+    if (!hasCapacity(m_budget, ((candidate.coverage ? candidate.coverage->entries.size() : candidate.points.size()) + SlotsPerPage - 1) / SlotsPerPage))
         return fail(u"实时分区旧视图驻留已达到容量", error);
     m_state = fromSnapshot(std::move(candidate), m_budget); m_materialized.reset();
     if (error) error->clear(); return true;
@@ -319,7 +454,7 @@ bool PointPartitionStore::restoreStale(PointPartitionSnapshot candidate, QString
     candidate.availability = PartitionAvailability::Stale; candidate.sessionEpoch = 0;
     QWriteLocker lock(&m_lock);
     if (m_state) return fail(u"恢复快照只能装入空分区", error);
-    if (!hasCapacity(m_budget, (candidate.points.size() + SlotsPerPage - 1) / SlotsPerPage))
+    if (!hasCapacity(m_budget, ((candidate.coverage ? candidate.coverage->entries.size() : candidate.points.size()) + SlotsPerPage - 1) / SlotsPerPage))
         return fail(u"实时分区旧视图驻留已达到容量", error);
     m_state = fromSnapshot(std::move(candidate), m_budget); m_materialized.reset();
     if (error) error->clear(); return true;
@@ -335,6 +470,8 @@ bool PointPartitionStore::applyUpdates(PointPartitionBatch batch, QString *error
         || m_state->sequenceExhausted || !sameStream(m_state->identity, batch.identity)
         || m_state->sessionEpoch != batch.sessionEpoch)
         return fail(u"实时分区未就绪或会话/流不匹配", error);
+    if (!m_state->directory->catalogDigest.isEmpty())
+        return fail(u"覆盖分区只接受独立有序证据", error);
     if (!hasCapacity(m_budget)) return fail(u"实时分区旧视图驻留已达到容量", error);
     auto candidate = std::make_shared<detail::PointPartitionState>(*m_state);
     // Mutable pages belong exclusively to this uncommitted candidate.
@@ -376,7 +513,7 @@ bool PointPartitionStore::applyUpdates(PointPartitionBatch batch, QString *error
             }
         }
         auto value = writable(*slot); if (!value) return fail(u"实时分区旧页驻留已达到容量", error);
-        *value = {input.sourceGeneration, input.value, input.quality, input.sourceTime, input.receivedTime};
+        *value = {input.sourceGeneration, input.value, input.quality, input.sourceTime, input.receivedTime, true};
         if (expected == std::numeric_limits<quint64>::max()) exhausted = true; else ++expected;
     }
     candidate->nextSequence = expected; candidate->sequenceExhausted = exhausted;
@@ -384,6 +521,125 @@ bool PointPartitionStore::applyUpdates(PointPartitionBatch batch, QString *error
     if (error) error->clear(); return true;
 }
 
+bool PointPartitionStore::applyEvidence(PointEvidenceBatch batch, QString *error)
+{
+    if (!validIdentity(batch.identity) || batch.sessionEpoch == 0
+        || batch.catalogDigest.size() != 32 || batch.changes.isEmpty() || batch.changes.size() > 1024)
+        return fail(u"点覆盖证据身份或容量无效", error);
+    QWriteLocker lock(&m_lock);
+    if (!m_state || m_state->availability != PartitionAvailability::Current
+        || m_state->sequenceExhausted || !sameStream(m_state->identity, batch.identity)
+        || m_state->sessionEpoch != batch.sessionEpoch
+        || m_state->directory->catalogDigest != batch.catalogDigest)
+        return fail(u"点覆盖证据会话、目录或流不匹配", error);
+    if (!hasCapacity(m_budget)) return fail(u"实时分区旧视图驻留已达到容量", error);
+    auto candidate = std::make_shared<detail::PointPartitionState>(*m_state);
+    std::vector<std::shared_ptr<detail::PointPage>> changed(candidate->pages.size());
+    quint64 copied = 0;
+    const auto read = [&](qsizetype slot) -> const detail::PointDynamicState & {
+        return candidate->pages[size_t(slot / SlotsPerPage)]->values[size_t(slot % SlotsPerPage)];
+    };
+    const auto writable = [&](qsizetype slot) -> detail::PointDynamicState * {
+        const auto page = size_t(slot / SlotsPerPage);
+        if (!changed[page]) {
+            if (m_budget->pages.load() >= MaximumResidentPages) { ++m_budget->rejected; return nullptr; }
+            changed[page] = std::make_shared<detail::PointPage>(*candidate->pages[page]);
+            candidate->pages[page] = changed[page]; ++copied;
+        }
+        return &changed[page]->values[size_t(slot % SlotsPerPage)];
+    };
+    for (const auto &change : batch.changes) {
+        if (candidate->sequenceExhausted || change.sequence != candidate->nextSequence
+            || !stableId(change.scopeId)) return fail(u"点覆盖证据序号或范围无效", error);
+        if (change.kind == PointEvidenceKind::PointUnavailable
+            || change.kind == PointEvidenceKind::ChannelUnavailable) {
+            if (change.observation || !validPointAvailability(change.reason)
+                || change.reason == PointAvailability::Current
+                || change.reason == PointAvailability::MissingFirstValue
+                || (change.kind == PointEvidenceKind::ChannelUnavailable
+                    && change.reason != PointAvailability::ChannelDisconnected))
+                return fail(u"范围失效不能携带观测或伪造缺首值", error);
+            QVector<qsizetype> affected;
+            if (change.kind == PointEvidenceKind::ChannelUnavailable) {
+                const auto channel = candidate->directory->channelSlots.constFind(change.scopeId);
+                if (channel == candidate->directory->channelSlots.cend())
+                    return fail(u"覆盖证据通道不在发布目录", error);
+                affected = *channel;
+            } else {
+                const auto point = candidate->directory->pointSlots.constFind(change.scopeId);
+                if (point == candidate->directory->pointSlots.cend())
+                    return fail(u"覆盖证据点不在发布目录", error);
+                affected.append(*point);
+            }
+            for (const auto slot : affected) {
+                auto value = writable(slot);
+                if (!value) return fail(u"实时分区旧页驻留已达到容量", error);
+                value->availability = change.reason;
+            }
+        } else if (change.kind == PointEvidenceKind::Observation || change.kind == PointEvidenceKind::Baseline) {
+            if (!change.observation || change.reason != PointAvailability::Current
+                || !validPoint(*change.observation) || change.observation->pointId != change.scopeId
+                || change.observation->sourceGeneration == 0)
+                return fail(u"覆盖观测无效", error);
+            const auto &input = *change.observation;
+            const auto slot = candidate->directory->pointSlots.constFind(change.scopeId);
+            if (slot == candidate->directory->pointSlots.cend())
+                return fail(u"覆盖观测点不在发布目录", error);
+            const auto &binding = candidate->directory->entries[*slot];
+            if (binding.bindingId != input.bindingId || binding.channelId != input.channelId)
+                return fail(u"覆盖观测绑定不匹配", error);
+            const auto generation = candidate->sourceGenerations.value(input.bindingId, 0);
+            if (input.sourceGeneration < generation) return fail(u"覆盖观测来源代次回退", error);
+            const bool baseline = change.kind == PointEvidenceKind::Baseline;
+            const auto previous = read(*slot);
+            if (!baseline && (!previous.hasObservation || previous.availability != PointAvailability::Current
+                || input.sourceGeneration != generation)) return fail(u"点恢复或代次变化需要独立基线", error);
+            if (input.sourceGeneration > generation) {
+                candidate->sourceGenerations.insert(input.bindingId, input.sourceGeneration);
+                for (const auto sibling : candidate->directory->bindingSlots.value(input.bindingId)) {
+                    if (sibling == *slot) continue;
+                    auto value = writable(sibling);
+                    if (!value) return fail(u"实时分区旧页驻留已达到容量", error);
+                    value->availability = PointAvailability::AwaitingBaseline;
+                }
+            }
+            auto value = writable(*slot);
+            if (!value) return fail(u"实时分区旧页驻留已达到容量", error);
+            if (!previous.hasObservation) ++candidate->observedCount;
+            *value = {input.sourceGeneration, input.value, input.quality, input.sourceTime, input.receivedTime,
+                true, PointAvailability::Current, baseline ? change.sequence : previous.baselineSequence};
+        } else return fail(u"覆盖证据类型无效", error);
+        if (candidate->nextSequence == std::numeric_limits<quint64>::max()) candidate->sequenceExhausted = true;
+        else ++candidate->nextSequence;
+    }
+    m_state = std::move(candidate); m_materialized.reset(); m_budget->lastCopied = copied;
+    if (error) error->clear();
+    return true;
+}
+
+std::shared_ptr<PointPartitionStore> PointPartitionStore::fork() const {
+    QReadLocker lock(&m_lock);
+    auto result=std::make_shared<PointPartitionStore>();
+    result->m_budget=m_budget;result->m_state=m_state;
+    return result;
+}
+bool PointPartitionStore::admitEvidence(const PointEvidenceBatch &batch,const EvidenceAdmission &admission,QString *error) {
+    if(!admission)return fail(u"点覆盖证据缺少消费门禁",error);
+    auto candidate=fork();
+    const auto expected=candidate->m_state;
+    const auto before=candidate->readView();
+    if(!candidate->applyEvidence(batch,error))return false;
+    EvidenceAdmissionResult accepted;
+    try { accepted=admission(batch,before); } catch (...) { accepted=false; }
+    if(!accepted){if(accepted.commit)accepted.commit->settle(false);return fail(u"点覆盖证据消费者拒绝",error);}
+    bool committed=false;
+    { QWriteLocker lock(&m_lock);
+      if(m_state==expected&&m_budget==candidate->m_budget){m_state=std::move(candidate->m_state);m_materialized.reset();committed=true;} }
+    if(accepted.commit)accepted.commit->settle(committed);
+    if(!committed)return fail(u"点覆盖证据消费期间原视图已失效",error);
+    if(error)error->clear();
+    return true;
+}
 PointPartitionView PointPartitionStore::readView() const { QReadLocker lock(&m_lock); return PointPartitionView(m_state); }
 std::shared_ptr<const PointPartitionSnapshot> PointPartitionStore::readSnapshot() const {
     QWriteLocker lock(&m_lock);

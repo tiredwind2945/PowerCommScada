@@ -1,3 +1,4 @@
+export const auxiliaryMappingLimits = Object.freeze({rows:40000,bytes:8*1024*1024});
 // Addresses are supplied explicitly. Manufacturer row numbers never become IOAs.
 export function runtimeRows(records,directory,previous=[],makeId=prefix=>prefix+'-'+crypto.randomUUID()){
  const slots=new Map(directory.equipment.flatMap(e=>e.slots.map(s=>[s.slotId,{equipment:e,slot:s}]))),old=new Map(previous.map(m=>[m.slotId,m]));
@@ -39,12 +40,12 @@ const header=['测点编码','测点名称','信息体地址','ASDU类型','单�
 const quote=value=>'"'+String(value??'').replaceAll('"','""')+'"';
 export function runtimeCsv(rows){return '\uFEFF'+[header,...rows.map(r=>[r.mapping.slotId,r.name,r.mapping.ioa,r.mapping.typeId,r.mapping.unit])].map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n';}
 function parseCsv(text){
- if(typeof text!=='string'||new TextEncoder().encode(text).length>2*1024*1024)throw Error('地址映射文件须为 UTF-8 CSV，且不超过 2 MiB。');
+ if(typeof text!=='string'||new TextEncoder().encode(text).length>auxiliaryMappingLimits.bytes)throw Error('地址映射文件须为 UTF-8 CSV，且不超过 8 MiB。');
  const lines=[],row=[];let cell='',quoted=false,closed=false;text=text.replace(/^\uFEFF/,'');
  for(let i=0;i<=text.length;i++){
   const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++;}else{quoted=false;closed=true;}}else if(c===undefined)throw Error('CSV 引号未闭合。');else cell+=c;continue;}
   if(c==='"'&&!cell&&!closed){quoted=true;continue;}
-  if(c===','||c==='\n'||c==='\r'||c===undefined){row.push(cell);cell='';closed=false;if(row.length>5)throw Error('CSV 必须保留模板中的 5 列。');if(c!==','){if(row.some(Boolean))lines.push([...row]);row.length=0;if(c==='\r'&&text[i+1]==='\n')i++;if(lines.length>2001)throw Error('地址映射最多 2000 行。');}continue;}
+  if(c===','||c==='\n'||c==='\r'||c===undefined){row.push(cell);cell='';closed=false;if(row.length>5)throw Error('CSV 必须保留模板中的 5 列。');if(c!==','){if(row.some(Boolean))lines.push([...row]);row.length=0;if(c==='\r'&&text[i+1]==='\n')i++;if(lines.length>auxiliaryMappingLimits.rows+1)throw Error('地址映射最多 40000 行。');}continue;}
   if(closed)throw Error('CSV 引号后存在多余字符。');cell+=c;if(cell.length>1024)throw Error('CSV 单元格过长。');
  }return lines;
 }

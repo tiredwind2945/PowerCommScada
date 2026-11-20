@@ -1,3 +1,4 @@
+import {validCoverageReading} from '../data/coverage.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validId,validVersion,exactKeys,validateTargetSet,validateCommand,validParameter,validActions,validControlEnvelope,sceneCommandId} from './model.mjs';
 import {validateInvestigation,validateReleaseOperation,validateReleaseRequest,validateReleaseApproval} from './release-model.mjs';
@@ -79,7 +80,7 @@ export function createControlClient(context,fetcher=globalThis.fetch){
     },
     async latest(target,signal){
       const body=await request(`/api/v1/realtime/points/latest?${query({nodeId:target.nodeId,pointId:target.pointId})}`,{signal});
-      if(body?.schemaVersion!==1 || body.projectId!==context.projectId || body.nodeId!==target.nodeId || !validId(body.configRevision) || !['current','stale'].includes(body.availability) || !validPoint(body.point,target.pointId))fail('实时展示返回的目标、值或质量不匹配。');
+      if(!(body?.schemaVersion===1||validCoverageReading(body,target.pointId)) || body.projectId!==context.projectId || body.nodeId!==target.nodeId || !validId(body.configRevision) || !['current','stale','unavailable'].includes(body.availability) || !(body.point===null&&body.schemaVersion===2)&&!validPoint(body.point,target.pointId))fail('实时展示返回的目标、值或质量不匹配。');
       return body;
     }
   };

@@ -2,6 +2,7 @@
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/alarm/ObservationMonoEvidence.h"
 #include <powercomm/forwardwire/RecoveryObservation.h>
+#include <algorithm>
 namespace powercommscada::alarm {
 namespace R=PowerComm::ForwardWire::Recovery;
 namespace {
@@ -19,16 +20,20 @@ Evaluation evaluate(const AlarmRule &rule,const AlarmRuntimeRecord *previous,con
     const auto seq=s.lastSequence,mono=number(record,"monotonicNanos");const auto nowOrigin=origin(seq,mono);QJsonObject e;
     if(previous&&previous->state.observationEvidence)e=*previous->state.observationEvidence;
     if(boundary||e.isEmpty()||!previous->state.synchronized||previous->state.indeterminate)e["continuityOrigin"]=nowOrigin;
-    e["schemaVersion"]=1;e["streamId"]=c.streamId;e["captureId"]=c.context["captureId"];e["monotonicEpoch"]=c.context["monotonicEpoch"];e["rawSequence"]=QString::number(seq);e["monotonicNanos"]=QString::number(mono);e["recordSha256"]=QString::fromLatin1(R::digest(record));e["recordKind"]=record["kind"];e["continuous"]=true;e["completedOrigin"]=QJsonValue::Null;e["operands"]=QJsonArray{};e["channel"]=QJsonValue::Null;
+    e["schemaVersion"]=c.coverageCatalog.isEmpty()?1:2;if(!c.coverageCatalog.isEmpty())e["catalogSha256"]=QString::fromLatin1(c.catalogDigest.toHex());e["streamId"]=c.streamId;e["captureId"]=c.context["captureId"];e["monotonicEpoch"]=c.context["monotonicEpoch"];e["rawSequence"]=QString::number(seq);e["monotonicNanos"]=QString::number(mono);e["recordSha256"]=QString::fromLatin1(R::digest(record));e["recordKind"]=record["kind"];e["continuous"]=true;e["completedOrigin"]=QJsonValue::Null;e["operands"]=QJsonArray{};e["channel"]=QJsonValue::Null;
     e["lastFence"]=QJsonObject{{"sequence",c.lastFence["sequence"]},{"monotonicNanos",c.lastFence["monotonicNanos"]},{"sha256",QString::fromLatin1(R::digest(c.lastFence))}};
     AlarmCondition condition=AlarmCondition::Indeterminate;bool sourceValid=false;QJsonObject timerOrigin;
     if(rule.kind==AlarmConditionKind::NodeConnectionLost){s.lastPoint.reset();e["lastObservation"]=QJsonValue::Null;}
     else if(rule.kind==AlarmConditionKind::ChannelConnectionLost){s.lastPoint.reset();e["lastObservation"]=QJsonValue::Null;const auto proof=channel(c,rule.channelId);e["channel"]=proof.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(proof);const auto state=proof["state"].toString();
         if(c.lastFence["fence"].toObject()["nodeState"]==QJsonValue("running")){if(state==u"running"){condition=AlarmCondition::Normal;sourceValid=true;}else if(state==u"disconnected"||state==u"error"||state==u"stopped"){condition=AlarmCondition::Abnormal;sourceValid=true;}}
+    }else if(!c.coverageCatalog.isEmpty()&&!c.points.contains(rule.pointId)&&rule.kind!=AlarmConditionKind::CrossPoint){
+        s.lastPoint.reset();e["lastObservation"]=QJsonValue::Null;
     }else{
-        realtime::PointState point;if(!observationMonoPoint(c.points.value(rule.pointId),c.context,c.streamId,&point))return out;s.lastPoint=point;
+        realtime::PointState point;const bool observed=observationMonoPoint(c.points.value(rule.pointId),c.context,c.streamId,&point);
+        if(!observed&&(c.coverageCatalog.isEmpty()||rule.kind!=AlarmConditionKind::CrossPoint))return out;
+        if(observed)s.lastPoint=point;else s.lastPoint.reset();
         const auto o=c.origins.value(rule.pointId);e["lastObservation"]=o.sequence?QJsonValue(origin(o.sequence,o.monotonicNanos)):QJsonValue(QJsonValue::Null);
-        if(rule.kind==AlarmConditionKind::CrossPoint){QJsonArray proofs;bool all=true,any=false;sourceValid=true;
+        if(rule.kind==AlarmConditionKind::CrossPoint){QJsonArray proofs;bool all=true,any=false;sourceValid=observed;
             for(const auto &ref:rule.inputs){const auto found=operands.constFind(ref.ruleId);if(found==operands.cend()||found->rule.pointId!=ref.pointId||found->rule.bindingId!=ref.bindingId||found->rule.channelId!=ref.channelId||!observationMono(found->rule))return out;
                 proofs.append(QJsonObject{{"ruleId",ref.ruleId},{"ruleFingerprint",QString::fromLatin1(alarmRuleFingerprint(found->rule))},{"checkpointBase64",QString::fromLatin1(observationMonoConditionCheckpoint(*found).toBase64())}});
                 if(!found->state.synchronized||found->state.indeterminate)sourceValid=false;all=all&&found->state.active;any=any||found->state.active;}
@@ -47,8 +52,10 @@ Evaluation evaluate(const AlarmRule &rule,const AlarmRuntimeRecord *previous,con
         const auto newChannel=e["channel"].toObject();
         const bool changedSource=previous->state.lastPoint&&s.lastPoint&&previous->state.lastPoint->sourceGeneration!=s.lastPoint->sourceGeneration;
         const bool changedChannel=!oldChannel.isEmpty()&&!newChannel.isEmpty()&&oldChannel["generation"]!=newChannel["generation"];
-        if(changedSource||changedChannel){s.pendingActive.reset();e["pending"]=QJsonValue::Null;e["continuityOrigin"]=nowOrigin;if(rule.kind==AlarmConditionKind::HeartbeatTimeout&&sourceValid){timerOrigin=nowOrigin;condition=AlarmCondition::Normal;}}
+        if(changedSource||changedChannel){if(!c.coverageCatalog.isEmpty()&&sourceValid)boundary=true;s.pendingActive.reset();e["pending"]=QJsonValue::Null;e["continuityOrigin"]=nowOrigin;if(rule.kind==AlarmConditionKind::HeartbeatTimeout&&sourceValid){timerOrigin=nowOrigin;condition=AlarmCondition::Normal;}}
     }
+    if(!c.coverageCatalog.isEmpty()&&previous&&previous->state.observationEvidence
+        &&previous->state.observationEvidence->value("validity")!=QJsonValue("valid")&&sourceValid)boundary=true;
     if(condition==AlarmCondition::Invalid)return out;
     e["validity"]=sourceValid?"valid":"unknown";e["condition"]=condition==AlarmCondition::Normal?"normal":condition==AlarmCondition::Abnormal?"abnormal":"indeterminate";
     s.pendingSince.reset();
@@ -74,11 +81,24 @@ Evaluation evaluate(const AlarmRule &rule,const AlarmRuntimeRecord *previous,con
 }
 AlarmRuntimeRecord ObservationMonoMachine::materialize(const AlarmRule &rule,AlarmState state){AlarmStateMachine machine(rule);machine.m_state=std::move(state);return {rule,machine.state(),machine.checkpoint()};}
 persistence::DbResult<ObservationMonoCheckpoint> ObservationMonoMachine::seed(const QVector<AlarmRule> &rules,const QJsonObject &fence,const realtime::PointPartitionSnapshot &snapshot,const QJsonArray &originals,const QVector<AlarmRuntimeRecord> &current,QString baselineBoundaryId){
-    using Out=persistence::DbResult<ObservationMonoCheckpoint>;if(!PowerComm::ForwardWire::identifier(baselineBoundaryId)||!R::record(fence)||fence["schemaVersion"]!=QJsonValue(2)||(fence["kind"]!=QJsonValue("clockFence")&&fence["kind"]!=QJsonValue("sourceValidity"))||rules.isEmpty()||rules.size()>256||snapshot.availability!=realtime::PartitionAvailability::Current)return fail<ObservationMonoCheckpoint>("MONO_BASELINE_INVALID");
+    using Out=persistence::DbResult<ObservationMonoCheckpoint>;if(!PowerComm::ForwardWire::identifier(baselineBoundaryId)||!R::record(fence)||fence["schemaVersion"]!=QJsonValue(2)||(fence["kind"]!=QJsonValue("clockFence")&&fence["kind"]!=QJsonValue("sourceValidity"))||rules.isEmpty()||rules.size()>MaximumConfiguredAlarmRules||snapshot.availability!=realtime::PartitionAvailability::Current)return fail<ObservationMonoCheckpoint>("MONO_BASELINE_INVALID");
     ObservationMonoCheckpoint c;c.baselineBoundaryId=std::move(baselineBoundaryId);c.streamId=fence["streamId"].toString();c.context=fence["context"].toObject();c.nextSequence=number(fence,"sequence")+1;c.rowVersion=1;c.lastStoreSequence=number(fence,"storeSequence");c.lastMonotonicNanos=number(fence,"monotonicNanos");c.lastFence=fence;
     if(snapshot.identity.projectId!=c.context["projectId"].toString()||snapshot.identity.nodeId!=c.context["nodeId"].toString()||snapshot.identity.configRevision!=c.context["configRevision"].toString())return fail<ObservationMonoCheckpoint>("MONO_BASELINE_CONTEXT");
+    if(snapshot.coverage){
+        realtime::PointPartitionStore validated;if(!validated.installSnapshot(snapshot))return fail<ObservationMonoCheckpoint>("MONO_COVERAGE_SNAPSHOT_INVALID");
+        if(snapshot.coverage->entries.isEmpty()||snapshot.coverage->entries.size()>128)return fail<ObservationMonoCheckpoint>("MONO_COVERAGE_CAPACITY");
+        for(const auto &entry:snapshot.coverage->entries)c.coverageCatalog.append(entry.binding);
+        c.catalogDigest=snapshot.coverage->catalogDigest;
+        if(PowerComm::ForwardWire::pointCoverageCatalogDigest(snapshot.identity.projectId,snapshot.identity.configRevision,snapshot.identity.nodeId,c.coverageCatalog)!=c.catalogDigest)return fail<ObservationMonoCheckpoint>("MONO_COVERAGE_CATALOG_INVALID");
+    }
     QMap<quint64,QJsonObject> rows;for(const auto &v:originals){const auto r=v.toObject();if(!R::record(r)||r["schemaVersion"]!=QJsonValue(2)||r["kind"]!=QJsonValue("observation")||r["context"]!=QJsonValue(c.context)||r["streamId"]!=QJsonValue(c.streamId)||number(r,"sequence")>=c.nextSequence||rows.contains(number(r,"sequence")))return fail<ObservationMonoCheckpoint>("MONO_BASELINE_SOURCE_INVALID");rows.insert(number(r,"sequence"),r);}
-    for(const auto &v:fence["fence"].toObject()["sources"].toArray()){const auto source=v.toObject();const auto pointId=source["pointId"].toString();const auto p=snapshot.points.constFind(pointId);if(p==snapshot.points.cend())return fail<ObservationMonoCheckpoint>("MONO_BASELINE_POINT_MISSING");auto wire=observationMonoPointWire(*p);ObservationMonoPointOrigin o;
+    for(const auto &v:fence["fence"].toObject()["sources"].toArray()){const auto source=v.toObject();const auto pointId=source["pointId"].toString();const auto p=snapshot.points.constFind(pointId);if(p==snapshot.points.cend()){
+            const auto binding=std::find_if(c.coverageCatalog.cbegin(),c.coverageCatalog.cend(),[&](const auto &b){return b.pointId==pointId;});
+            if(binding==c.coverageCatalog.cend()||source["bindingId"]!=QJsonValue(binding->bindingId)||source["channelId"]!=QJsonValue(binding->channelId)
+                ||number(source,"sourceGeneration")||number(source,"lastRawSequence")||number(source,"lastStoreSequence")||number(source,"lastMonotonicNanos")
+                ||source["validity"]==QJsonValue("valid")||source["validity"]==QJsonValue("baseline"))return fail<ObservationMonoCheckpoint>("MONO_BASELINE_POINT_MISSING");
+            continue;
+        }auto wire=observationMonoPointWire(*p);ObservationMonoPointOrigin o;
         const auto seq=number(source,"lastRawSequence");if(seq){const auto r=rows.value(seq);if(r.isEmpty()||r["point"].toObject()["pointId"]!=QJsonValue(pointId)||number(r,"storeSequence")!=number(source,"lastStoreSequence")||number(r,"monotonicNanos")!=number(source,"lastMonotonicNanos"))return fail<ObservationMonoCheckpoint>("MONO_BASELINE_ORIGIN_MISSING");auto normalized=r["point"].toObject();normalized["sequence"]="1";if(normalized!=wire)return fail<ObservationMonoCheckpoint>("MONO_BASELINE_POINT_CHANGED");wire=r["point"].toObject();o={seq,number(r,"storeSequence"),number(r,"monotonicNanos")};}
         c.points.insert(pointId,wire);c.origins.insert(pointId,o);
     }
@@ -110,10 +130,20 @@ persistence::DbResult<ObservationMonoStep> ObservationMonoMachine::advance(const
     using Out=persistence::DbResult<ObservationMonoStep>;if(!validateObservationMonoCheckpoint(before)||!R::record(record)||record["schemaVersion"]!=QJsonValue(2)||record["kind"]==QJsonValue("gap")||record["streamId"]!=QJsonValue(before.streamId)||record["context"]!=QJsonValue(before.context)||number(record,"sequence")!=before.nextSequence||processed.nanos>=1000000000)return fail<ObservationMonoStep>("MONO_INPUT_GAP_OR_CONTEXT");
     const auto mono=number(record,"monotonicNanos"),store=number(record,"storeSequence");if(mono<before.lastMonotonicNanos||mono-number(before.lastFence,"monotonicNanos")>1000000000ULL||store<before.lastStoreSequence||(record["kind"]==QJsonValue("observation")&&store==before.lastStoreSequence))return fail<ObservationMonoStep>("MONO_CLOCK_OR_STORE_DISCONTINUITY");
     ObservationMonoStep out;auto &c=out.checkpoint;c=before;c.nextSequence++;c.rowVersion++;c.lastStoreSequence=store;c.lastMonotonicNanos=mono;if(!c.nextSequence||!c.rowVersion)return fail<ObservationMonoStep>("MONO_SEQUENCE_EXHAUSTED");
-    if(record["kind"]==QJsonValue("observation")){const auto p=record["point"].toObject();const auto id=p["pointId"].toString();if(!c.points.contains(id)||c.points[id]["bindingId"]!=p["bindingId"]||c.points[id]["channelId"]!=p["channelId"])return fail<ObservationMonoStep>("MONO_SOURCE_CATALOG_CHANGED");c.points[id]=p;c.origins[id]={number(record,"sequence"),store,mono};}
+    if(record["kind"]==QJsonValue("observation")){const auto p=record["point"].toObject();const auto id=p["pointId"].toString();const auto binding=std::find_if(c.coverageCatalog.cbegin(),c.coverageCatalog.cend(),[&](const auto &b){return b.pointId==id;});
+        if(c.coverageCatalog.isEmpty()?(!c.points.contains(id)||c.points[id]["bindingId"]!=p["bindingId"]||c.points[id]["channelId"]!=p["channelId"]):
+            (binding==c.coverageCatalog.cend()||p["bindingId"]!=QJsonValue(binding->bindingId)||p["channelId"]!=QJsonValue(binding->channelId)))return fail<ObservationMonoStep>("MONO_SOURCE_CATALOG_CHANGED");
+        if(!c.coverageCatalog.isEmpty()&&(number(p,"sourceGeneration")<number(c.points.value(id),"sourceGeneration")||number(p,"sourceGeneration")<number(source(c,id),"sourceGeneration")))return fail<ObservationMonoStep>("MONO_SOURCE_GENERATION_OLD");
+        c.points[id]=p;c.origins[id]={number(record,"sequence"),store,mono};}
     else{const auto f=record["fence"].toObject();if(number(f,"previousSequence")!=number(before.lastFence,"sequence")||number(f,"previousMonotonicNanos")!=number(before.lastFence,"monotonicNanos"))return fail<ObservationMonoStep>("MONO_FENCE_CHAIN_INVALID");
-        QSet<QString> seen;for(const auto &v:f["sources"].toArray()){const auto s=v.toObject();const auto id=s["pointId"].toString();if(!c.points.contains(id)||seen.contains(id))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_COVERAGE");seen.insert(id);const auto p=c.points[id];const auto o=c.origins[id];if(s["bindingId"]!=p["bindingId"]||s["channelId"]!=p["channelId"]||(number(s,"lastRawSequence")&&(number(s,"lastRawSequence")!=o.sequence||number(s,"lastStoreSequence")!=o.storeSequence||number(s,"lastMonotonicNanos")!=o.monotonicNanos||s["sourceGeneration"]!=p["sourceGeneration"])))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_POSITION_CHANGED");}
-        if(seen.size()!=c.points.size())return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_COVERAGE");c.lastFence=record;}
+        QSet<QString> seen;for(const auto &v:f["sources"].toArray()){const auto s=v.toObject();const auto id=s["pointId"].toString();if(seen.contains(id))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_COVERAGE");seen.insert(id);
+            if(!c.points.contains(id)){
+                const auto binding=std::find_if(c.coverageCatalog.cbegin(),c.coverageCatalog.cend(),[&](const auto &b){return b.pointId==id;});
+                if(binding==c.coverageCatalog.cend()||s["bindingId"]!=QJsonValue(binding->bindingId)||s["channelId"]!=QJsonValue(binding->channelId)||number(s,"sourceGeneration")||number(s,"lastRawSequence")||number(s,"lastStoreSequence")||number(s,"lastMonotonicNanos"))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_COVERAGE");
+                continue;
+            }
+            const auto p=c.points[id];const auto o=c.origins[id];if(s["bindingId"]!=p["bindingId"]||s["channelId"]!=p["channelId"]||(number(s,"lastRawSequence")&&(number(s,"lastRawSequence")!=o.sequence||number(s,"lastStoreSequence")!=o.storeSequence||number(s,"lastMonotonicNanos")!=o.monotonicNanos||s["sourceGeneration"]!=p["sourceGeneration"])))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_POSITION_CHANGED");}
+        if(seen.size()!=(c.coverageCatalog.isEmpty()?c.points.size():c.coverageCatalog.size()))return fail<ObservationMonoStep>("MONO_FENCE_SOURCE_COVERAGE");c.lastFence=record;}
     QMap<QString,AlarmRuntimeRecord> states,old;for(const auto &r:before.states)old.insert(r.rule.ruleId,r);
     for(const bool combined:{false,true})for(const auto &r:before.states){if((r.rule.kind==AlarmConditionKind::CrossPoint)!=combined)continue;auto e=evaluate(r.rule,&r,c,states,record,processed,false);if(!e.valid)return fail<ObservationMonoStep>("MONO_RULE_STEP_INVALID");auto next=materialize(r.rule,std::move(e.state));if(!validateAlarmRuntimeRecord(next))return fail<ObservationMonoStep>("MONO_STATE_CODEC_INVALID");if(e.transition)out.transitions.append({0,r.rule,*e.transition});states.insert(r.rule.ruleId,std::move(next));}
     c.states.clear();for(const auto &r:states)c.states.append(r);if(!validateObservationMonoCheckpoint(c))return fail<ObservationMonoStep>("MONO_CHECKPOINT_INVALID");return Out::success(std::move(out));

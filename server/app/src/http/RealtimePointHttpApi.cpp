@@ -1,3 +1,4 @@
+#include "PointReadingJson_p.h"
 #include "powercommscada/app/RealtimePointHttpApi.h"
 
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -197,21 +198,10 @@ QFuture<transport::HttpResponse> RealtimePointHttpApi::latestPoint(
             }
             if (!snapshot || snapshot.identity().nodeId != query.nodeId
                 || snapshot.identity().projectId != query.projectId
-                || !point)
+                || (!point&&!snapshot.evidence(query.pointId)))
                 return guarded(error(context, 404, QStringLiteral("POINT_NOT_FOUND"),
                              QStringLiteral("点值不存在")));
-            QJsonObject body{{QStringLiteral("schemaVersion"), 1},
-                {QStringLiteral("projectId"), snapshot.identity().projectId},
-                {QStringLiteral("nodeId"), snapshot.identity().nodeId},
-                {QStringLiteral("instanceId"), snapshot.identity().instanceId},
-                {QStringLiteral("configRevision"), snapshot.identity().configRevision},
-                {QStringLiteral("streamId"), snapshot.identity().streamId},
-                {QStringLiteral("sessionEpoch"), QString::number(snapshot.sessionEpoch())},
-                {QStringLiteral("nextSequence"), QString::number(snapshot.nextSequence())},
-                {QStringLiteral("availability"), snapshot.availability()
-                    == realtime::PartitionAvailability::Current
-                    ? QStringLiteral("current") : QStringLiteral("stale")},
-                {QStringLiteral("point"), pointStateJson(*point)}};
+            QJsonObject body=pointReadingJson(snapshot,query.pointId);
             if (cursor) body.insert(QStringLiteral("partition"), QJsonObject{
                 {QStringLiteral("partitionId"), cursor->partitionId},
                 {QStringLiteral("planSha256"), QString::fromLatin1(cursor->planSha256)},

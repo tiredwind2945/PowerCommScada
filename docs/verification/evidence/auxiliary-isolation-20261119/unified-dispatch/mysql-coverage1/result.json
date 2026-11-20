@@ -1,0 +1,8 @@
+{
+  "mysqlVersion": "/usr/sbin/mysqld  Ver 8.0.46-0ubuntu0.24.04.5 for Linux on x86_64 ((Ubuntu))",
+  "binarySha256": "2c82b4ac3f040a8070982da6870ae63d2a4e32f0a793d6bd0e6dc782343cc06b",
+  "realDatabase": true,
+  "complete": false,
+  "phase": "covered_missing_input",
+  "cleanupCompleted": true
+}

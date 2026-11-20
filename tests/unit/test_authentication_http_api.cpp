@@ -771,10 +771,42 @@ void TestAuthenticationHttpApi::businessSelectionIsAuthorizedDurableAndOneTime()
     QCOMPARE(waitFor(api.initialize(post)).status,200); // Idempotent original request only.
     bad=post;bad.body.replace("forward","auxiliary");QCOMPARE(waitFor(api.initialize(bad)).status,409);
     bad=post;bad.body.replace("op-1","op-2");QCOMPARE(waitFor(api.initialize(bad)).status,409);
-    app::BusinessSelectionHttpApi restarted(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,"forward");
+    bool configured=false,guardUnavailable=false;
+    app::BusinessSelectionHttpApi restarted(worker,{{"https://scada.example.com"}},dir.path(),"instance-1",gate,"forward",{},
+        [&](const std::function<void()> &action)->persistence::DbResult<bool>{
+            if(guardUnavailable)return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,"unavailable","TEST",true});
+            if(configured)return persistence::DbResult<bool>::success(false);
+            action();return persistence::DbResult<bool>::success(true);
+        });
     QCOMPARE(restarted.fixedBusiness(),QString("forward"));
     const auto restored=QJsonDocument::fromJson(waitFor(restarted.read(get)).body).object();QCOMPARE(restored.value("business"),"forward");QCOMPARE(restored.value("writable"),false);QCOMPARE(restored.value("runtimeReady"),true);
     auto lookup=post;lookup.method="GET";lookup.path+="/operation";lookup.query="operationId=op-1";lookup.body.clear();QCOMPARE(waitFor(api.operation(lookup)).status,200);
+    auto change=post;change.path+="/reselect";
+    change.body=R"({"schemaVersion":"1","business":"auxiliary","expectedVersion":"1","operationId":"op-2"})";
+    auto invalid=change;invalid.headers.remove("cookie");QCOMPARE(waitFor(restarted.reselect(invalid)).status,401);
+    invalid=change;invalid.headers.remove("x-csrf-token");QCOMPARE(waitFor(restarted.reselect(invalid)).status,403);
+    invalid=change;invalid.headers["origin"]="https://attacker.example";QCOMPARE(waitFor(restarted.reselect(invalid)).status,403);
+    for(const auto &version:QList<QByteArray>{"0","01","-1","18446744073709551615","18446744073709551616"}){
+        invalid=change;invalid.body.replace("\"expectedVersion\":\"1\"","\"expectedVersion\":\""+version+"\"");
+        QCOMPARE(waitFor(restarted.reselect(invalid)).status,400);
+    }
+    configured=true;const auto denied=waitFor(restarted.reselect(change));QCOMPARE(denied.status,409);QVERIFY(denied.body.contains("WEB_BUSINESS_CONFIGURED"));
+    QCOMPARE(restarted.fixedBusiness(),QString("forward"));
+    configured=false;guardUnavailable=true;QCOMPARE(waitFor(restarted.reselect(change)).status,503);
+    guardUnavailable=false;
+    grant["enabled"]=false;QVERIFY(file("grants.json",grants()));QCOMPARE(waitFor(restarted.reselect(change)).status,403);
+    grant["enabled"]=true;QVERIFY(file("grants.json",grants()));
+    const auto changed=waitFor(restarted.reselect(change));QCOMPARE(changed.status,200);
+    const auto receipt=QJsonDocument::fromJson(changed.body).object();
+    QCOMPARE(receipt.value("business"),"auxiliary");QCOMPARE(receipt.value("version"),"2");
+    QCOMPARE(receipt.value("operationBusiness"),"auxiliary");QCOMPARE(receipt.value("operationVersion"),"2");
+    QCOMPARE(receipt.value("runtimeReady"),false);
+    QCOMPARE(waitFor(restarted.reselect(change)).status,200); // Original retry does not create a second operation.
+    invalid=change;invalid.body.replace("op-2","op-3");QCOMPARE(waitFor(restarted.reselect(invalid)).status,409);
+    invalid.body.replace("\"expectedVersion\":\"1\"","\"expectedVersion\":\"2\"");
+    const auto switching=waitFor(restarted.reselect(invalid));QCOMPARE(switching.status,409);QVERIFY(switching.body.contains("WEB_BUSINESS_SWITCHING"));
+    const auto oldReceipt=QJsonDocument::fromJson(waitFor(restarted.operation(lookup)).body).object();
+    QCOMPARE(oldReceipt.value("business"),"auxiliary");QCOMPARE(oldReceipt.value("operationBusiness"),"forward");QCOMPARE(oldReceipt.value("operationVersion"),"1");
     grant["enabled"]=false;QVERIFY(file("grants.json",grants()));QCOMPARE(waitFor(api.operation(lookup)).status,403);QCOMPARE(waitFor(api.initialize(post)).status,403);
     QVERIFY(file("state.json","{"));QCOMPARE(waitFor(api.read(get)).status,503);QCOMPARE(api.fixedBusiness(),QString("unavailable"));
     api.stop();restarted.stop();QVERIFY(worker.stop());

@@ -7,6 +7,10 @@
 
 namespace powercommscada::alarm {
 
+// Count budget shared by configuration, live state and archived recovery.
+// Independent byte, input and transition budgets still apply.
+inline constexpr qsizetype MaximumConfiguredAlarmRules = 10000;
+
 enum class AlarmConditionKind {
     BooleanEquals, DoublePointEquals, AnalogHigh, AnalogLow, QualityAbnormal, IntegerHigh, IntegerLow, HeartbeatTimeout, Compound, NodeConnectionLost, CrossPoint, ChannelConnectionLost,
 };

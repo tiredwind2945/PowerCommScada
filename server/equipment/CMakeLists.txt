@@ -14,7 +14,8 @@ configure_file(src/CardTemplateCatalog.h.in "${CMAKE_CURRENT_BINARY_DIR}/CardTem
 target_sources(powercommscada_equipment PRIVATE
     include/powercommscada/equipment/EquipmentDirectory.h
     include/powercommscada/equipment/IEquipmentRepository.h
-    src/EquipmentDirectory.cpp src/AuxiliaryMonitoring.cpp src/CardTemplate.cpp)
+    src/EquipmentDirectory.cpp src/AuxiliaryMonitoring.cpp src/CardTemplate.cpp
+    src/RuntimeStatisticsConfig.cpp include/powercommscada/equipment/RuntimeStatisticsConfig.h)
 target_link_libraries(powercommscada_equipment PUBLIC powercommscada_persistence powercommscada_identity)
 target_sources(powercommscada_equipment PRIVATE src/EquipmentScope.cpp
     include/powercommscada/equipment/EquipmentScope.h include/powercommscada/equipment/IEquipmentScopeRepository.h)

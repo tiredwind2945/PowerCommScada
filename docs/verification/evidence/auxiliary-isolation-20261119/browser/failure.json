@@ -1,0 +1,17 @@
+{
+  "errors": [],
+  "text": "运行状态暂不可用：尚无已发布配置。\n\n全部\n遥信\n遥测\n其他\n统计\n⌄\n历史对比\n刷新\n序号\n↑\n\t点位名称\n↕\n\t类型\t当前值\t质量\t接收时间\n↕\n\t采集状态\t操作\n1\t健康温度\t遥测\t25.5\t良好\t18:00:00.000\t当前有效\t详情查看历史\n2\t待上线温度\t遥测\t18.5\t良好\t18:00:00.000\t通道已断线 / 旧值陈旧\t详情查看历史\n3\t坏品质温度\t遥测\t18.5\t无效\t18:00:00.000\t通道已断线 / 旧值陈旧\t详情查看历史\n正在统计总页数…\n首页\n第 1 页\n末页\n跳至\n页\n跳转",
+  "facts": {
+    "calls": [
+      "/api/v1/forwarding/published",
+      "/api/v1/forwarding/runtime",
+      "/api/v1/runtime/catalog/projects",
+      "/api/v1/runtime/catalog/points",
+      "/api/v1/runtime/catalog/channels",
+      "/api/v1/realtime/points/set"
+    ],
+    "connections": 1,
+    "phase": 2,
+    "denied": false
+  }
+}

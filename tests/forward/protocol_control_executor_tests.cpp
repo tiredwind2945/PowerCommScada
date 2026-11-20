@@ -23,7 +23,9 @@ class ProtocolControlExecutorTest:public QObject {
         ProjectRuntime runtime;
         bool start(){
             QTcpServer probe;if(!probe.listen(QHostAddress::LocalHost,0))return false;const auto port=probe.serverPort();probe.close();
-            server.setPointValue(200,1,false,0);server.setTypedCommandMapping(100,45,200,1,true);server.start("127.0.0.1",port);
+            server.setPointValue(200,1,false,0);server.setTypedCommandMapping(100,45,200,1,true);
+            PowerComm::Iec104::DataUpdate temperature;temperature.ioa=201;temperature.typeId=13;temperature.value=0;temperature.spontaneous=false;
+            if(!server.requestPointUpdate(temperature))return false;server.setTypedCommandMapping(101,50,201,13,true);server.start("127.0.0.1",port);
             ProjectModel p;ChannelDefinition c;c.id={"channel-1"};c.name="control";c.role=ChannelRole::Client;c.protocol=ProtocolKind::Iec104;
             Iec104ClientConfig config;config.remoteAddress="127.0.0.1";config.port=port;config.automaticGeneralInterrogation=false;c.config=config;p.channels={c};
             return runtime.load(p,{})&&runtime.start();
@@ -38,6 +40,22 @@ class ProtocolControlExecutorTest:public QObject {
     };
     ProtocolExecutionGrant grant(const ProtocolExecutionRequest &r,Phase phase,const QByteArray &digest){return {digest,phase,r.sessionEpoch,QDateTime::currentDateTimeUtc().addMSecs(1200)};}
 private slots:
+    void typedCommandBindsEncodedValueAtBothPhases(){
+        Fixture f;QVERIFY(f.start());QTRY_COMPARE(f.runtime.channelManager()->state({"channel-1"}),ChannelState::Running);
+        QSignalSpy wire(&f.server,&PowerComm::Iec104::Iec104Server::commandReceived);int phases=0;
+        ProtocolControlExecutor executor(&f.runtime,f.path(),[&](const auto &r,auto phase,const auto &digest){++phases;return value(grant(r,phase,digest));},[](const auto &,const auto &){return true;},true);
+        QSignalSpy ready(&executor,&ProtocolControlExecutor::ready),done(&executor,&ProtocolControlExecutor::finished);
+        QVERIFY(executor.start());QTRY_COMPARE(ready.size(),1);
+        auto r=f.request();r.close=false;r.ioa=101;r.schemaVersion=2;r.typeId=50;r.encodedValue=QByteArray::fromHex("0000b441");
+        r.intent.command={{"schemaVersion",2},{"target",QJsonObject{{"protocolControl",QJsonObject{{"typeId",50}}}}},
+            {"wireValue",QJsonObject{{"typeId",50},{"engineeringValue","22.5"},{"protocolValue","22.5"},{"encodedHex","0000b441"}}}};
+        auto wrong=r;wrong.encodedValue=QByteArray::fromHex("00000000");QVERIFY(!executor.submit(wrong));
+        QVERIFY(executor.submit(r));QTRY_COMPARE(done.size(),1);QCOMPARE(done[0][1].toString(),QString("protocol_completed"));
+        QCOMPARE(phases,2);QTRY_COMPARE(wire.size(),2);
+        for(int i=0;i<2;++i){QCOMPARE(wire[i][0].toUInt(),uint(50));const auto frame=wire[i][3].toByteArray();
+            QCOMPARE(frame.mid(15,4),r.encodedValue);QCOMPARE(quint8(frame.back()),quint8(i?0:0x80));}
+        QVERIFY(executor.submit(r));QTRY_COMPARE(done.size(),2);QCOMPARE(phases,2);QCOMPARE(wire.size(),2);executor.stop();
+    }
     void durableTwoPhaseWireAndDuplicate(){
         Fixture f;QVERIFY(f.start());QTRY_COMPARE(f.runtime.channelManager()->state({"channel-1"}),ChannelState::Running);
         QSignalSpy wire(&f.server,&PowerComm::Iec104::Iec104Server::commandReceived);

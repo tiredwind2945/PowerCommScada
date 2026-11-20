@@ -68,6 +68,8 @@ bool PointStreamJournal::begin(
     m_bindings = std::move(bindings);
     m_latest.clear();
     m_snapshotPoints.clear();
+    m_catalogDigest.clear(); m_unavailablePoints.clear(); m_channelPoints.clear();
+    for (const auto &binding : m_bindings) m_channelPoints[binding.channelId.value].append(binding.pointId.value);
     m_generations.clear();
     m_pending.clear();
     m_pendingCharges.clear(); m_pendingBytes = 0;
@@ -161,6 +163,8 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
     if (m_state == State::SnapshotReady && !m_snapshotPoints.contains(pointId))
         return resync(QStringLiteral("SNAPSHOT_POINT_SET_EXPANDED"), error);
     const auto currentGeneration = m_generations.constFind(binding->id.value);
+    const bool baseline = !m_catalogDigest.isEmpty() && (m_unavailablePoints.contains(pointId)
+        || currentGeneration == m_generations.cend() || *currentGeneration != event.propagation.originGeneration);
     if (currentGeneration != m_generations.cend()
         && event.propagation.originGeneration < *currentGeneration)
         return resync(QStringLiteral("SOURCE_GENERATION_REGRESSION"), error);
@@ -180,6 +184,13 @@ bool PointStreamJournal::observeImpl(const PowerComm::App::PointStoreEvent &even
     } else if (!PointObservationProjector::projectUpdate(
                    event, *binding, m_nextStreamSequence, &update, &projectionError)) {
         return resync(projectionError, error);
+    }
+    if (!m_catalogDigest.isEmpty()) {
+        update.remove(QStringLiteral("sequence"));
+        update = {{QStringLiteral("sequence"), QString::number(m_nextStreamSequence)},
+            {QStringLiteral("kind"), baseline ? QStringLiteral("baseline") : QStringLiteral("observation")},
+            {QStringLiteral("scopeId"), pointId}, {QStringLiteral("observation"), update}};
+        m_unavailablePoints.remove(pointId);
     }
     m_generations.insert(binding->id.value,
                          event.propagation.originGeneration);
@@ -202,11 +213,13 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
                                         EncodedPointSnapshot *snapshot,
                                         QString *error, bool compactCursor,
                                         QHash<QString, quint64> *frozenGenerations,
-                                        bool allowSubset)
+                                        bool allowSubset,
+                                        const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog)
 {
     if (m_state != State::Collecting || !snapshot)
         return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
-    if (!allowSubset && m_latest.size() != m_bindings.size())
+    if (allowSubset && coverageCatalog) return fail(error, QStringLiteral("COVERAGE_SUBSET_NOT_ALLOWED"));
+    if (!allowSubset && !coverageCatalog && m_latest.size() != m_bindings.size())
         return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
     QVector<PowerComm::App::PointStoreEvent> observations;
     observations.reserve(m_latest.size());
@@ -221,8 +234,14 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
     }
     if (!PointSnapshotEncoder::encode(m_identity, snapshotBindings, observations,
                                       m_nextStreamSequence, maxBatchBytes,
-                                      snapshot, error, compactCursor))
+                                      snapshot, error, compactCursor, coverageCatalog))
         return false;
+    if (coverageCatalog) {
+        m_catalogDigest = PowerComm::ForwardWire::pointCoverageCatalogDigest(m_identity.projectId,
+            m_identity.configRevision, m_identity.nodeId, *coverageCatalog);
+        for (auto it = m_bindings.cbegin(); it != m_bindings.cend(); ++it)
+            if (!m_latest.contains(it.key())) m_unavailablePoints.insert(it.key());
+    }
     m_snapshotPoints.clear();
     for (auto it = snapshotBindings.cbegin(); it != snapshotBindings.cend(); ++it)
         m_snapshotPoints.insert(it.key());
@@ -232,11 +251,49 @@ bool PointStreamJournal::freezeSnapshot(int maxBatchBytes,
     return true;
 }
 
+bool PointStreamJournal::advanceLocalInvalidation(quint64 storeSequence, QString *error)
+{
+    if (m_state != State::Collecting && m_state != State::SnapshotReady)
+        return fail(error, QStringLiteral("STREAM_NOT_COLLECTING"));
+    if (storeSequence != m_nextStoreSequence || storeSequence == std::numeric_limits<quint64>::max())
+        return resync(QStringLiteral("STORE_SEQUENCE_GAP"), error);
+    m_nextStoreSequence = storeSequence + 1;
+    if (error) error->clear();
+    return true;
+}
+
+bool PointStreamJournal::invalidateScope(QStringView scopeId, bool channel, QString *error)
+{
+    if (m_state != State::Collecting && (m_state != State::SnapshotReady || m_catalogDigest.isEmpty()))
+        return fail(error, QStringLiteral("COVERAGE_STREAM_NOT_READY"));
+    QStringList affected;
+    if (channel) affected = m_channelPoints.value(scopeId.toString());
+    else if (m_bindings.contains(scopeId.toString())) affected.append(scopeId.toString());
+    if (affected.isEmpty()) return resync(QStringLiteral("COVERAGE_SCOPE_UNKNOWN"), error);
+    if (m_state == State::Collecting) {
+        for (const auto &id : affected) { m_latest.remove(id); m_unavailablePoints.insert(id); }
+        if (error) error->clear();
+        return true;
+    }
+    if (m_pending.size() >= m_pendingCapacity || m_nextStreamSequence == std::numeric_limits<quint64>::max())
+        return resync(QStringLiteral("STREAM_QUEUE_OVERFLOW"), error);
+    const QJsonObject change{{"sequence", QString::number(m_nextStreamSequence)},
+        {"kind", channel ? "channelUnavailable" : "pointUnavailable"}, {"scopeId", scopeId.toString()},
+        {"reason", channel ? "channelDisconnected" : "sourceUnavailable"}};
+    const auto charge = m_pendingByteCapacity ? QJsonDocument(change).toJson(QJsonDocument::Compact).size() : 0;
+    if (m_pendingByteCapacity && charge > m_pendingByteCapacity - m_pendingBytes)
+        return resync(QStringLiteral("STREAM_BYTE_OVERFLOW"), error);
+    for (const auto &id : affected) m_unavailablePoints.insert(id);
+    m_pendingBytes += charge; m_pendingCharges.enqueue(charge); m_pending.enqueue(change); ++m_nextStreamSequence;
+    if (error) error->clear();
+    return true;
+}
+
 QByteArray PointStreamJournal::encodePrefix(int count) const
 {
     QJsonArray updates;
     for (int i = 0; i < count; ++i) updates.append(m_pending.at(i));
-    const QJsonObject batch{
+    QJsonObject batch{
         {QStringLiteral("protocolVersion"), QStringLiteral("1")},
         {QStringLiteral("schemaVersion"), 1},
         {QStringLiteral("messageType"), QStringLiteral("PointUpdateBatch")},
@@ -246,6 +303,11 @@ QByteArray PointStreamJournal::encodePrefix(int count) const
         {QStringLiteral("configRevision"), m_identity.configRevision},
         {QStringLiteral("streamId"), m_identity.streamId},
         {QStringLiteral("updates"), updates}};
+    if (!m_catalogDigest.isEmpty()) {
+        batch["messageType"] = QStringLiteral("PointDependencyEvidenceBatch");
+        batch["catalogSha256"] = QString::fromLatin1(m_catalogDigest.toHex());
+        batch.remove("updates"); batch["changes"] = updates;
+    }
     return QJsonDocument(batch).toJson(QJsonDocument::Compact);
 }
 

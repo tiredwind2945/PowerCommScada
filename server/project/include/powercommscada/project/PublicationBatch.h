@@ -37,6 +37,9 @@ struct PublicationBatchCommand {
 // Structural evidence only; the repository must also bind this vector to the
 // stored plan and the runtime must revalidate the live session at use time.
 bool validatePartitionReadyProof(const QJsonObject &, quint64 inputCount);
+bool pointDependencyPublication(const PublicationBatchNode &);
+bool validateConfigurationReadyProof(const QJsonObject &);
+bool validateConfigurationAppliedProof(const QJsonObject &);
 QString publicationBatchTaskId(QStringView batchId,QStringView nodeId,bool first);
 bool validatePublicationBatch(const PublicationBatch &,QString *error=nullptr);
 QJsonObject publicationBatchJson(const PublicationBatch &);

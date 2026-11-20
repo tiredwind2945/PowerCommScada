@@ -1,3 +1,5 @@
+#include "../infrastructure/DeviceControlReferences.h"
+#include "../infrastructure/ControlConfigurationStorage.h"
 #include "PackageRecoveryControlInstallationPrivate.h"
 #include "powercommscada/project/ControlPackageCodec.h"
 #include <QJsonArray>
@@ -30,7 +32,7 @@ Readback read(QSqlDatabase &db,const control::ControlTargetSet &source){
         {source.revisionId},"RECOVERY_CONTROL_READ_FAILED");Readback result;
     if(q.next()){
         control::ControlTargetSet value;
-        need(control::decodeControlTargetSet(q.value(1).toByteArray(),&value)&&value.projectId==source.projectId
+        need(decodeStoredControlTargets(db,q.value(1).toByteArray(),&value)&&value.projectId==source.projectId
             &&value.projectId==q.value(2).toString()&&value.revisionId==source.revisionId&&value.rowVersion==q.value(0).toULongLong(),"RECOVERY_CONTROL_ROW_INVALID");
         // Existing save receipts may cache an older parent version in JSON.
         // The repository/capture contract derives this field from the parent.
@@ -94,20 +96,29 @@ DbResult<ControlInstallation> prepareControlInstallation(QSqlDatabase &db,const 
                 need(found,"RECOVERY_CONTROL_EQUIPMENT_POINT_MISMATCH");
             };
             for(const auto &target:set.targets){
-                gate();const auto origin=source(target.pointId,target.targetBindingId,target.nodeId,target.enabled);
-                equipmentPoint(target.equipmentId,target.pointId);
+                gate();Source origin{};
+                if(target.operation&&!target.enabled&&target.pointId.isEmpty()){
+                    need(target.targetBindingId.isEmpty(),"RECOVERY_CONTROL_SOURCE_INVALID");
+                    const auto directory=directories.constFind(identity(set.projectId,set.revisionId));bool found=false;
+                    if(directory!=directories.cend())for(const auto &item:directory->equipment)if(item.equipmentId==target.equipmentId)found=true;
+                    need(found,"RECOVERY_CONTROL_EQUIPMENT_MISSING");
+                }else{origin=source(target.pointId,target.targetBindingId,target.nodeId,target.enabled);equipmentPoint(target.equipmentId,target.pointId);}
                 for(const auto &p:target.permissives){
-                    const auto input=source(p.pointId,p.bindingId,target.nodeId,target.enabled);
-                    need(input.point->type==LogicalPointType::SinglePoint,"RECOVERY_CONTROL_PERMISSIVE_TYPE_INVALID");equipmentPoint(target.equipmentId,p.pointId);
+                    const auto input=source(p.pointId,p.bindingId,target.operation?p.nodeId:target.nodeId,target.enabled);
+                    need(p.predicate?controlPredicateAcceptsPointType(*p.predicate,logicalPointTypeName(input.point->type)):input.point->type==LogicalPointType::SinglePoint,"RECOVERY_CONTROL_PERMISSIVE_TYPE_INVALID");if(!target.operation)equipmentPoint(target.equipmentId,p.pointId);
                 }
                 if(target.feedback){const auto &f=*target.feedback;const auto input=source(f.pointId,f.bindingId,target.nodeId,target.enabled);
-                    need(input.point->type==LogicalPointType::SinglePoint,"RECOVERY_CONTROL_FEEDBACK_TYPE_INVALID");equipmentPoint(target.equipmentId,f.pointId);}
-                if(target.executionMode==u"protocol"){
+                    need(f.predicate?controlPredicateAcceptsPointType(*f.predicate,logicalPointTypeName(input.point->type)):input.point->type==LogicalPointType::SinglePoint,"RECOVERY_CONTROL_FEEDBACK_TYPE_INVALID");equipmentPoint(target.equipmentId,f.pointId);}
+                if(target.executionMode==u"protocol"&&!(target.operation&&!target.enabled&&!target.protocolControl)){
                     need(target.protocolControl.has_value(),"RECOVERY_CONTROL_PROTOCOL_INVALID");const auto &p=*target.protocolControl;
-                    need(p.channelId==origin.binding->channelId&&origin.channel->iec104Client.has_value()
+                    if(target.operation){const auto command=channels.value(identity(set.projectId,set.revisionId,p.channelId),nullptr);
+                        need(command&&command->protocolId==u"iec104"&&command->role!=ChannelRole::Forward&&command->iec104Client.has_value()
+                            &&(!target.enabled||(command->enabled&&command->nodeId==target.nodeId))
+                            &&p.commonAddress==command->iec104Client->commonAddress,"RECOVERY_CONTROL_PROTOCOL_INVALID");
+                    }else need(p.channelId==origin.binding->channelId&&origin.channel->iec104Client.has_value()
                         &&p.commonAddress==origin.channel->iec104Client->commonAddress,"RECOVERY_CONTROL_PROTOCOL_INVALID");
                 }
-                if(target.action==control::ControlAction::Setpoint){
+                if(target.action==control::ControlAction::Setpoint&&!target.operation){
                     const auto type=target.parameterType;const int asdu=origin.binding->typeId;
                     const bool integer=asdu==11||asdu==12||asdu==35;
                     const bool real=asdu==9||asdu==10||asdu==13||asdu==14||asdu==21||asdu==34||asdu==36;
@@ -152,8 +163,8 @@ DbResult<void> writeControlInstallation(QSqlDatabase &db,const ControlInstallati
     try{
         for(const auto &row:prepared.rows)if(row.insert){
             gate();const auto &v=row.value;auto q=query(db,"INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,?,?)",
-                {v.revisionId,QVariant::fromValue(v.rowVersion),QString::fromUtf8(control::encodeControlTargetSet(v))},"RECOVERY_CONTROL_WRITE_FAILED");
-            need(q.numRowsAffected()==1,"RECOVERY_CONTROL_WRITE_COUNT");q.finish();gate();
+                {v.revisionId,QVariant::fromValue(v.rowVersion),controlConfigurationHeader(v)},"RECOVERY_CONTROL_WRITE_FAILED");
+            need(q.numRowsAffected()==1,"RECOVERY_CONTROL_WRITE_COUNT");q.finish();need(writeControlConfigurationItems(db,v),"RECOVERY_CONTROL_ITEMS_WRITE_FAILED");gate();
             const auto actual=read(db,v);need(actual.exists&&actual.version==v.rowVersion&&actual.envelope==row.envelope,"RECOVERY_CONTROL_READBACK_MISMATCH");
             ++report.insertedControlTargets;++report.verifiedRows;progress();gate();
         }

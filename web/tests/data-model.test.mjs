@@ -82,3 +82,12 @@ test('history wall-clock inputs always mean Beijing time regardless of browser t
   assert.equal(range.from.seconds, String(Date.parse('2026-11-01T00:00:00Z')/1000));
   assert.equal(range.through.seconds, String(Date.parse('2026-11-01T01:00:00Z')/1000));
 });
+
+test('coverage status explains missing input without inventing quality or a normal state',()=>{
+  const coverage={pointAvailability:'missingFirstValue',streamTrusted:true};
+  assert.equal(readingStatus(metadata,{confirmed:true,state:null,coverage}),'缺少首值');
+  const old={availability:'stale',point:{quality}};
+  assert.equal(readingStatus(metadata,{confirmed:true,state:old,coverage:{...coverage,pointAvailability:'channelDisconnected'}}),'通道已断线 / 旧值陈旧');
+  assert.equal(readingStatus(metadata,{confirmed:true,state:old,coverage:{...coverage,streamTrusted:false}}),'流已失效 / 待同步');
+  assert.equal(readingStatus(metadata,{confirmed:true,state:{availability:'current',point:{quality:{...quality,validity:'bad'}}},coverage:{...coverage,pointAvailability:'current'}}),'质量无效');
+});

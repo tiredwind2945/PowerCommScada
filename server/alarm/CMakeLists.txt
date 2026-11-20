@@ -2,6 +2,7 @@ powercommscada_add_module(powercommscada_alarm alarm)
 
 target_sources(powercommscada_alarm PRIVATE
     src/AlarmCompositeEvidence.cpp
+    src/AlarmCoverageEvidence.cpp
     src/AlarmInhibition.cpp
     src/AlarmConnectionEvidence.cpp
     include/powercommscada/alarm/AlarmRule.h

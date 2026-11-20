@@ -10,10 +10,11 @@ inline QString instanceIdentityLockName(const QString &serverDatabaseIdentity){
 // Adapter-owned metadata only; never accept table identifiers from a package.
 inline const QStringList &instanceStorageTables() {
     static const QStringList tables{
+        "equipment_statistics_runs", "equipment_statistics_batches", "equipment_statistics_intervals", "equipment_statistics_edges", "equipment_statistics_totals",
         "forward_node_credentials", "forward_node_project_grants", "report_tasks", "report_chunks", "report_audit", "project_engineering_staged_rows", "project_engineering_staging_tasks", "project_engineering_inspections", "project_engineering_point_baselines", "project_engineering_setups", "project_engineering_operations", "projects", "project_revisions", "logical_points", "project_channels", "project_node_runtime_artifacts", "project_publication_tasks", "package_jobs", "recovery_generations", "recovery_chunks",
         "project_point_assignment_sets", "project_point_assignments", "project_scope_security_heads", "project_scope_graphs", "project_scope_security_points", "project_scope_plans", "project_scope_operations",
         "project_screen_operations", "project_screen_scenes", "project_alarm_rules", "project_equipment_directories", "project_equipment_operations",
-        "project_forwarding_configs", "project_forwarding_operations", "project_control_targets", "project_control_operations", "control_commands", "control_recovery_records", "control_resource_guards",
+        "project_forwarding_configs", "project_forwarding_operations", "project_control_targets", "project_control_items", "project_control_operations", "control_commands", "control_recovery_records", "control_resource_guards",
         "iam_users", "iam_password_credentials", "iam_roles", "iam_role_permissions", "iam_role_delegable_permissions",
         "iam_subject_role_scope_bindings", "iam_system_subjects", "iam_project_users", "iam_project_roles", "iam_administration_audit",
         "project_publication_bundle_bindings", "project_runtime_bundle_blocks", "project_runtime_bundles", "realtime_partition_checkpoints", "realtime_point_checkpoints", "history_samples", "calculated_history_samples", "event_input_streams", "event_inputs", "event_consumer_checkpoints", "history_event_samples",
@@ -34,6 +35,12 @@ inline QString instanceMigrationLockName(const QString &databaseName) {
 }
 inline const QVector<QPair<QString,QString>> &instanceStorageQueryAliases() {
     static const QVector<QPair<QString,QString>> aliases{
+        {"project_calculation_configs","project_calculation_configs_c"},
+        {"project_publication_bundle_bindings","project_publication_bundle_bindings_b"},
+        {"project_publication_tasks","project_publication_tasks_t"},
+        {"project_publication_batches","project_publication_batches_b"},
+        {"project_publication_batch_nodes","project_publication_batch_nodes_n"},
+
         {"alarm_recovery_anchors","alarm_recovery_anchors_a"},
         {"alarm_recovery_checkpoints","alarm_recovery_checkpoints_c"},
         {"alarm_recovery_records","alarm_recovery_records_a"},

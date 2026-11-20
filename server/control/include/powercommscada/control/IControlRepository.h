@@ -2,11 +2,19 @@
 
 #include "powercommscada/control/Control.h"
 #include "powercommscada/control/ControlRecovery.h"
+#include "powercommscada/control/ControlConfiguration.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include <functional>
 #include <optional>
 
 namespace powercommscada::control {
+
+struct ControlTargetPage {
+    QString projectId, revisionId;
+    quint64 rowVersion = 0, revisionRowVersion = 0;
+    QVector<ControlTarget> targets;
+    QString nextAfter;
+};
 
 class IControlRepository {
 public:
@@ -15,6 +23,38 @@ public:
         QStringView projectId, QStringView revisionId) = 0;
     virtual persistence::DbResult<std::optional<ControlTargetSet>> findPublishedTargets(
         QStringView projectId) = 0;
+    // Current published identity is checked by the repository on every call.
+    // SQL adapters override this to read one normalized row, not 10,000 targets.
+    virtual persistence::DbResult<std::optional<ControlTarget>> findPublishedTarget(
+        QStringView projectId, QStringView targetId)
+    {
+        using Result = persistence::DbResult<std::optional<ControlTarget>>;
+        auto set = findPublishedTargets(projectId);
+        if (!set) return Result::failure(set.error());
+        if (set.value()) for (const auto &target : set.value()->targets)
+            if (target.targetId == targetId) return Result::success(target);
+        return Result::success(std::nullopt);
+    }
+    virtual persistence::DbResult<ControlTargetPage> targetPage(
+        QStringView, QStringView, QStringView, QStringView, quint64, int,
+        std::function<bool(const ControlTarget &)>)
+    {
+        return persistence::DbResult<ControlTargetPage>::failure({
+            persistence::DbErrorCode::Unavailable, QStringLiteral("控制目标分页不可用"),
+            QStringLiteral("CONTROL_TARGET_PAGE_UNAVAILABLE"), false});
+    }
+    virtual persistence::DbResult<ControlConfigurationReceipt> patchDraft(
+        const ControlConfigurationPatch &,QStringView,std::function<bool()>,
+        std::function<bool(const ControlTarget &)>)
+    {
+        return persistence::DbResult<ControlConfigurationReceipt>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("控制局部修改不可用"),QStringLiteral("CONTROL_PATCH_UNAVAILABLE"),false});
+    }
+    virtual persistence::DbResult<std::optional<ControlConfigurationReceipt>> findPatchOperation(QStringView,QStringView,QStringView)
+    {
+        return persistence::DbResult<std::optional<ControlConfigurationReceipt>>::failure({persistence::DbErrorCode::Unavailable,
+            QStringLiteral("控制局部修改回执不可用"),QStringLiteral("CONTROL_PATCH_LOOKUP_UNAVAILABLE"),false});
+    }
     virtual persistence::DbResult<std::optional<ControlTargetSet>> findTargetOperation(
         QStringView, QStringView, QStringView)
     {
@@ -34,6 +74,8 @@ public:
         QStringView projectId, QStringView actorId, QStringView key) = 0;
     virtual persistence::DbResult<QVector<ControlCommand>> listCommands(
         QStringView projectId, int limit = 50) = 0;
+    // All sent commands awaiting a terminal receipt, including the interval
+    // before protocol completion, so ordered dependency loss cannot be missed.
     virtual persistence::DbResult<QVector<ControlCommand>> pendingFeedback(QStringView projectId = {})
     { return persistence::DbResult<QVector<ControlCommand>>::success({}); }
     virtual persistence::DbResult<bool> commandInterlockReleased(QStringView,QStringView)

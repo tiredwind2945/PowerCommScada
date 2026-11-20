@@ -1,0 +1,22 @@
+{
+  "scope": "calculation dependency isolation foundation only; full auxiliary plan incomplete",
+  "buildDirectory": ".build/auxiliary-isolation-20261119",
+  "referenceCommit": "1dbe160cb788cd66d313614df4ea9b1efe8bc56f",
+  "workspace": "dirty; preexisting concurrent changes retained; full file digests do not identify task ownership",
+  "sourceSha256": {
+    "server/realtime/include/powercommscada/realtime/PointDependencyIndex.h": "c124f2725f2b025a443d6bc946a3807bbaff99822e5c93dc691cfaa0ef9fdd4a",
+    "server/realtime/src/PointDependencyIndex.cpp": "010faac8bfef137fb4552abd93a01129ddda0e48ddcc4f967e662595425a5e22",
+    "server/realtime/CMakeLists.txt": "7ea238a0cdd4748957f861b5cca84c3ad16b6dc03a825aeb8de9b006f26cc2d6",
+    "server/rules/include/powercommscada/rules/Calculation.h": "078cc49f87755ec1504b65495bcb45d432eb7b0236b94f8ec1884db046dfeae4",
+    "server/rules/src/Calculation.cpp": "d57c457d06f35a29ddb56ad8bf4b936820086fed631b952dc0dd2a7fa9bbba9a",
+    "server/app/include/powercommscada/app/CalculationRuntime.h": "15d2ddc1dde992b34d46a323352d444e6de65ab6ef07ef0efd65e2cddb1ab2df",
+    "server/app/src/runtime/CalculationRuntime.cpp": "d2d9aa67f4a7a2343e71d03deeb67ddba07b84d37c3b4b7e6839c11c71299f6e",
+    "server/app/src/runtime/DerivedOutputCoordinator.cpp": "e87f9a204fe8ab6e8f7ed462b571d8d40b8c408b914b9865fb49806a4d54ecd7",
+    "server/app/src/composition/Application.cpp": "aa34b15c2b2d93219bf850983498c0983a400bad88cf1ec10cf90b9ebd06a52e",
+    "tests/unit/test_point_dependency_index.cpp": "ebee9dc5bc45ffd57fb59dd0c5edb3848583805350b11333a6dd9dffa8a60745",
+    "tests/unit/test_calculation.cpp": "37493c92d2c120e4de0fcc2d001789f2e500ce741ada2e9993cafbd25173607a",
+    "tests/unit/test_calculation_runtime.cpp": "e7b4ad68ce01122e6b45cd4f0d93132d0d725d61c8562c2e17a7ddd5d4d270d6",
+    "tests/unit/test_calculated_alarm_pipeline.cpp": "f611589935693e81b3970ea38346acdfde49fb8bd30b595df2449be3bf797b28",
+    "tests/unit/CMakeLists.txt": "5c19438315905b97b5d01d7dadd7b970a3c686a1c0a438c280e5ab60b424637c"
+  }
+}

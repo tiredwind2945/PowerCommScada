@@ -1,5 +1,6 @@
 #include "protocolcontrolexecutor.h"
 #include <powercomm/controlwire/ProtocolAuthorization.h>
+#include <powercomm/controlwire/ProtocolCommand.h>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QHostAddress>
@@ -8,6 +9,9 @@
 namespace PowerCommForwarder::Scada {
 using namespace Infrastructure;
 using namespace PowerComm::App;
+#ifndef POWERCOMM_APP_TYPED_CONTROL_V2
+#error "Typed control requires POWERCOMM_APP_TYPED_CONTROL_V2"
+#endif
 namespace {
 QString stateName(ProtocolControlState state){
     switch(state){case ProtocolControlState::SelectIntent:return "select_intent";case ProtocolControlState::Selected:return "selected";
@@ -68,6 +72,14 @@ bool ProtocolControlExecutor::submit(ProtocolExecutionRequest request){
         ||!request.sessionEpoch||!request.channelGeneration||request.ioa>0xffffff||request.intent.command.isEmpty()
         ||!request.intent.deadline.isValid()||request.intent.deadline<=QDateTime::currentDateTimeUtc()
         ||request.intent.deadline>QDateTime::currentDateTimeUtc().addSecs(300)){++m_rejected;return false;}
+    if(request.schemaVersion==2){
+        const auto wire=request.intent.command["wireValue"].toObject();
+        const auto protocol=request.intent.command["target"].toObject()["protocolControl"].toObject();
+        if(request.intent.command["schemaVersion"]!=QJsonValue(2)||request.close
+            ||!PowerComm::ControlWire::validTypedWireValue(wire,protocol)||wire["typeId"].toInt()!=request.typeId
+            ||QByteArray::fromHex(wire["encodedHex"].toString().toLatin1())!=request.encodedValue){++m_rejected;return false;}
+    }else if(request.schemaVersion!=1||request.typeId!=45||!request.encodedValue.isEmpty()
+        ||request.intent.command["schemaVersion"]==QJsonValue(2)){++m_rejected;return false;}
     const ChannelDefinition *channel=nullptr;
     for(const auto &c:m_runtime->project().channels)if(c.id.value==request.channelId)channel=&c;
     if(!channel||channel->protocol!=ProtocolKind::Iec104||channel->role!=ChannelRole::Client){++m_rejected;return false;}
@@ -145,6 +157,7 @@ void ProtocolControlExecutor::send(Phase phase,ProtocolExecutionGrant grant){
     if(!current()||grant.digest!=m_digest||grant.phase!=phase||grant.sessionEpoch!=m_request.sessionEpoch||!grant.until.isValid()
         ||grant.until<=now||grant.until>now.addSecs(2)||grant.until>m_request.intent.deadline){fail("CONTROL_AUTHORIZATION_REJECTED");return;}
     Iec104ControlRequest command;command.commandId=m_request.intent.commandId;command.ioa=m_request.ioa;command.close=m_request.close;
+    command.schemaVersion=m_request.schemaVersion;command.typeId=m_request.typeId;command.encodedValue=m_request.encodedValue;
     command.phase=phase;command.expectedGeneration=m_request.channelGeneration;command.deadlineUtc=m_request.intent.deadline;
     if(phase==Phase::Execute)command.selectionRequestId={m_record->selectionRequestId};
     QPointer<ProtocolControlExecutor> self(this);const auto serial=m_serial;
@@ -157,7 +170,8 @@ void ProtocolControlExecutor::send(Phase phase,ProtocolExecutionGrant grant){
 void ProtocolControlExecutor::outcome(const RequestOutcome &result){
     if(!m_active||m_finishing||m_storageBusy||!m_requestId.value||result.id!=m_requestId)return;
     if(!result.control||result.channelId.value!=m_request.channelId||result.generation!=m_request.channelGeneration
-        ||result.control->schemaVersion!=1||result.control->commandId!=m_request.intent.commandId||result.control->phase!=m_phase
+        ||result.control->schemaVersion!=m_request.schemaVersion||result.control->typeId!=m_request.typeId
+        ||result.control->encodedValue!=m_request.encodedValue||result.control->commandId!=m_request.intent.commandId||result.control->phase!=m_phase
         ||result.control->ioa!=m_request.ioa||result.control->close!=m_request.close||result.control->deadlineUtc!=m_request.intent.deadline
         ||result.control->expectedGeneration!=m_request.channelGeneration
         ||(m_phase==Phase::Select&&(result.control->selectionRequestId.value||result.effect!=EffectCertainty::NotApplied))

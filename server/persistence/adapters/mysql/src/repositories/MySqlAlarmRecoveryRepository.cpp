@@ -48,7 +48,7 @@ DbResult<std::optional<QVector<alarm::AlarmRule>>> loadRules(QSqlDatabase &db,
     if (!published) return R::success(std::nullopt);
     QSqlQuery q(db);
     q.prepare(QStringLiteral("SELECT rule_id,conditions_json,node_id,rule_version,point_id,binding_id,channel_id "
-        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT 257 FOR SHARE"));
+        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT %1 FOR SHARE").arg(alarm::MaximumConfiguredAlarmRules + 1));
     q.addBindValue(revisionId.toString()); q.addBindValue(node.toString());
     if (!q.exec()) return R::failure(sqlError(q.lastError()));
     QVector<alarm::AlarmRule> rules;

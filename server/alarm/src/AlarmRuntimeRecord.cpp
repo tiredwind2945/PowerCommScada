@@ -138,6 +138,7 @@ QJsonObject stateJson(const AlarmState &state, bool publicPoint)
     if(state.composite)object["composite"]=publicPoint?publicAlarmCompositeEvidence(*state.composite):encodeAlarmCompositeEvidence(*state.composite);
     if(state.connection)object["connection"]=encodeAlarmConnectionEvidence(*state.connection);
     if(state.observationEvidence)object["observationEvidence"]=observationEvidenceJson(*state.observationEvidence,publicPoint);
+    if(state.coverageEvidence)object["coverageEvidence"]=*state.coverageEvidence;
     return object;
 }
 QString kind(AlarmTransitionKind value)
@@ -242,22 +243,22 @@ bool validateAlarmTransition(const AlarmRule &rule, const AlarmTransition &value
 QByteArray encodeAlarmRuntimeRecord(const AlarmRuntimeRecord &record)
 {
     if (!validateAlarmRuntimeRecord(record)) return {};
-    return QJsonDocument(QJsonObject{{"schemaVersion", observationMono(record.rule)?5:record.rule.calculation?4:record.rule.kind==AlarmConditionKind::CrossPoint ? 3 : connectionAlarm(record.rule) ? 2 : 1}, {"rule", QJsonDocument::fromJson(encodeAlarmRule(record.rule)).object()},
+    return QJsonDocument(QJsonObject{{"schemaVersion", record.state.coverageEvidence?6:observationMono(record.rule)?(record.state.observationEvidence&&record.state.observationEvidence->value("schemaVersion")==QJsonValue(2)?7:5):record.rule.calculation?4:record.rule.kind==AlarmConditionKind::CrossPoint ? 3 : connectionAlarm(record.rule) ? 2 : 1}, {"rule", QJsonDocument::fromJson(encodeAlarmRule(record.rule)).object()},
         {"checkpointBase64", QString::fromLatin1(record.checkpointBytes.toBase64())}}).toJson(QJsonDocument::Compact);
 }
 bool decodeAlarmRuntimeRecord(QByteArrayView bytes, AlarmRuntimeRecord *out)
 {
     QJsonObject object;
     if (!out || !document(bytes, 96 * 1024, &object) || !keys(object, {"schemaVersion", "rule", "checkpointBase64"})
-        || (object["schemaVersion"] != 1 && object["schemaVersion"] != 2 && object["schemaVersion"] != 3 && object["schemaVersion"] != 4 && object["schemaVersion"] != 5) || !object["rule"].isObject() || !object["checkpointBase64"].isString()) return false;
+        || (object["schemaVersion"] != 1 && object["schemaVersion"] != 2 && object["schemaVersion"] != 3 && object["schemaVersion"] != 4 && object["schemaVersion"] != 5 && object["schemaVersion"] != 6 && object["schemaVersion"] != 7) || !object["rule"].isObject() || !object["checkpointBase64"].isString()) return false;
     AlarmRuntimeRecord record;
     if (!decodeAlarmRule(QJsonDocument(object["rule"].toObject()).toJson(QJsonDocument::Compact), &record.rule)) return false;
-    if(object["schemaVersion"]!=QJsonValue(observationMono(record.rule)?5:record.rule.calculation?4:record.rule.kind==AlarmConditionKind::CrossPoint?3:connectionAlarm(record.rule)?2:1))return false;
     const auto encoded = object["checkpointBase64"].toString().toLatin1();
     record.checkpointBytes = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
     if (record.checkpointBytes.toBase64() != encoded
         || !AlarmStateMachine::decodeCheckpoint(record.rule, record.checkpointBytes, &record.state)
         || !validateAlarmRuntimeRecord(record)) return false;
+    if(object["schemaVersion"]!=QJsonValue(record.state.coverageEvidence?6:observationMono(record.rule)?(record.state.observationEvidence&&record.state.observationEvidence->value("schemaVersion")==QJsonValue(2)?7:5):record.rule.calculation?4:record.rule.kind==AlarmConditionKind::CrossPoint?3:connectionAlarm(record.rule)?2:1))return false;
     *out = std::move(record); return true;
 }
 QByteArray encodeAlarmTransitionRecord(const AlarmTransitionRecord &record)
@@ -305,7 +306,7 @@ bool decodeAlarmTransitionRecord(QByteArrayView bytes, AlarmTransitionRecord *ou
         if(!validateAlarmTransition(record.rule,value))return false;
         *out=std::move(record);return true;
     }
-    if(observationMono(record.rule)&&connectionAlarm(record.rule)){if(!entry["point"].isNull()||!validateAlarmTransition(record.rule,value))return false;*out=std::move(record);return true;}
+    if(observationMono(record.rule)&&(connectionAlarm(record.rule)||(value.kind==AlarmTransitionKind::Acknowledged&&value.observationEvidence->value("schemaVersion")==QJsonValue(2)&&entry["point"].isNull()))){if(!entry["point"].isNull()||!validateAlarmTransition(record.rule,value))return false;*out=std::move(record);return true;}
     if(record.rule.kind==AlarmConditionKind::CrossPoint&&!observationMono(record.rule)){AlarmCompositeEvidence e;if(!decodeAlarmCompositeEvidence(entry["composite"],&e))return false;value.composite=std::move(e);}
     if(!entry["point"].isString())return false;
     const auto encoded = entry["point"].toString().toLatin1();

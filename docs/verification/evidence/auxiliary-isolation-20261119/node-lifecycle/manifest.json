@@ -1,0 +1,69 @@
+{
+  "recordedAt": "2026-11-19T14:35:51.215082+00:00",
+  "productionCapabilityAdvertised": false,
+  "sourceSha256": {
+    "server/forward/integration/scada/managedpointsource.h": "5c66b569d34cc8046c0b49acdeeeefa3c85f86bdb4722da32df21d05021e73fb",
+    "server/forward/integration/scada/managedpointsource.cpp": "d2deac89af86be174d1c6a925eb736e1e23ce72e88d27cf78d7f4f554ae14361",
+    "server/forward/integration/scada/pointstreamjournal.h": "6c345d69d402b5d4dcc3664f05467b9c52e75273edb83433b42598cfc9a0cf2c",
+    "server/forward/integration/scada/pointstreamjournal.cpp": "fa14e06a12bc306579ea5a3285e6ea7c32d7eb4d9cbf6c049d03481c682714c1",
+    "server/forward/integration/scada/managedconfigservice.h": "597d06db858528f17d495566350f9b70270ace7ac1165fbf20444eb7429bc346",
+    "server/forward/integration/scada/managedconfigservice.cpp": "5d8cbd24422c2546bd6d1c63b0a886d81a64b004cee530e112149b62def1dec3",
+    "server/forward/integration/scada/managedscadatlsclient.h": "c0e5b679d570d0fcca285e78076bfaad9cbfc1d97546248b5318831c3b80e35d",
+    "server/forward/integration/scada/managedscadatlsclient.cpp": "cb30e4b55b9cf39190c93091feef2379e52eec458790298673036b9c3abe9346",
+    "server/app/include/powercommscada/app/AutomaticScenePipeline.h": "25ca02cfb578db836ef26aa9916cca517c4a919ebd86c7236e87d59f8b4955eb",
+    "server/app/include/powercommscada/app/AlarmPipeline.h": "5f4851e301437725acd7b00f904e3af83adec244e865441bf98a839d983cf870",
+    "server/app/src/runtime/AutomaticScenePipeline.cpp": "c7a2ae1d8fb3f54574dc3ab27c5ba014edb570c0007e79256c0807f3636f6ab8",
+    "server/app/src/runtime/AlarmPipeline.cpp": "ef58fa78ccf24272ba157dfcaa0451f937b5d481f7461b41484fcbd5a6f4d567",
+    "server/app/src/composition/Application.cpp": "dbf9fbf6868c6a99e659a61b3207bfd423227bc297123ad4caaf41876e7bd6f0",
+    "tests/forward/runtime_tests.cpp": "0c7b187c25af8fbf10b9bc34514e1c99f768d3f166e56bad77d277edd57a5801",
+    "tests/unit/test_automatic_scenes.cpp": "84dfbea2d787c4c2a16138563fc3dd92ef7baf1b0c9355929a7cf9c4ac412cf6",
+    "tests/integration/test_mysql_alarm_pipeline.cpp": "3818fb1916f24542a2819d0f0135cd3aa5202ce8ceefefed834c7cb6228dfa61",
+    "contracts/forward/v1/point-dependency-isolation.md": "4aa217823f035951b8217a13f16f0f63a24bbcdb9f8cf6a0d5fb04fa4a9e087c",
+    "contracts/alarm/v8/point-coverage.md": "0bd1c9a69af1967b270301f7d31c6bac24cdcff49e7a9959df23411667d47344",
+    "docs/interfaces/辅控按点故障隔离.md": "be477e91b62419f04af04a36e56fc61fe6e9bf66694911055afa0801c8a018ae",
+    "docs/verification/辅控故障隔离节点生命周期与告警联动-2026-11-19.md": "a8233b532eb7e07bf9d467a1e8c61f00e162c7c69bc593c425df236e6ade1e26"
+  },
+  "logs": [
+    "auxiliary-isolation-node-build-1.log",
+    "auxiliary-isolation-node-build-2.log",
+    "auxiliary-isolation-node-build-3.log",
+    "auxiliary-isolation-node-build-4.log",
+    "auxiliary-isolation-node-build-5.log",
+    "auxiliary-isolation-node-build-6.log",
+    "auxiliary-isolation-node-build-7.log",
+    "auxiliary-isolation-node-build-8.log",
+    "auxiliary-isolation-node-runtime-final.log",
+    "auxiliary-isolation-node-runtime-full.log",
+    "auxiliary-isolation-node-scenes-build-1.log",
+    "auxiliary-isolation-node-scenes-build-2.log",
+    "auxiliary-isolation-node-tls-1.log",
+    "auxiliary-isolation-node-tls-2.log",
+    "auxiliary-isolation-node-tls-3.log",
+    "auxiliary-isolation-node-tls-4.log",
+    "auxiliary-isolation-node-tls-5.log",
+    "auxiliary-isolation-scene-dependencies-mysql.log",
+    "auxiliary-isolation-scenes-final.log",
+    "auxiliary-isolation-node-diff-check.log"
+  ],
+  "binaries": {
+    ".build/auxiliary-isolation-20261119/server/app/powercommscada-server": "929ff2296aad63f1e97b303a3000895fafc5d0e7d4ffb99f7c786c74ef7445f9",
+    ".build/auxiliary-isolation-20261119/server/forward/powercomm-forwarderd": "262d64b0cbd935e1644aac777ac9ba1771507511fb30b5a22266cdb0132d7cda"
+  },
+  "verification": {
+    "forwardRuntimeCTest": {
+      "passed": true,
+      "seconds": 107.44
+    },
+    "automaticScenes": {
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0
+    },
+    "mysqlAlarmPipeline": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0
+    },
+    "fullPlanCompleted": false
+  }
+}

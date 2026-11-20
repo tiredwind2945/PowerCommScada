@@ -32,9 +32,23 @@ QString alarmRecoveryCheckpointId(const integration::forward_::AlarmRecoveryAnch
 }
 bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &record) {
     const auto &runtime=record.runtime;const auto &state=runtime.state;const auto &anchor=record.anchor;
+    if(state.coverageEvidence){
+        return record.anchorOrdinal&&record.capturedTime.nanos<1000000000&&AnchorCodec::validate(anchor)&&validateAlarmRuntimeRecord(runtime)
+            &&anchor.catalogDigest.size()==32&&state.coverageEvidence->value("catalogSha256")==QJsonValue(QString::fromLatin1(anchor.catalogDigest.toHex()))
+            &&state.coverageEvidence->value("sessionEpoch")==QJsonValue(QString::number(anchor.sessionEpoch))
+            &&state.coverageEvidence->value("snapshotId")==QJsonValue(anchor.snapshotId)
+            &&sameIdentity(state.identity,anchor.identity)&&state.lastSequence==anchor.pointNextSequence-1
+            &&record.checkpointId==alarmRecoveryCheckpointId(anchor,runtime);
+    }
     if(observationMono(runtime.rule)){
-        if(!record.anchorOrdinal||record.capturedTime.nanos>=1000000000||!AnchorCodec::validate(anchor)||!anchor.observationCursor||!validateAlarmRuntimeRecord(runtime)||!state.synchronized||!state.rowVersion||!state.lastPoint)return false;
-        const auto c=*anchor.observationCursor,ctx=c["context"].toObject();return state.identity.projectId==anchor.identity.projectId&&state.identity.nodeId==anchor.identity.nodeId&&state.identity.configRevision==anchor.identity.configRevision&&state.identity.instanceId==ctx["captureId"].toString()&&state.identity.streamId==c["streamId"].toString()&&state.lastSequence+1==c["nextSequence"].toString().toULongLong()&&runtime.rule.projectId==anchor.identity.projectId&&runtime.rule.nodeId==anchor.identity.nodeId&&runtime.rule.configRevision==anchor.identity.configRevision&&state.lastPoint->pointId==runtime.rule.pointId&&state.lastPoint->bindingId==runtime.rule.bindingId&&state.lastPoint->channelId==runtime.rule.channelId&&!encodeAlarmAnchorPoint(anchor,*state.lastPoint).isEmpty()&&record.checkpointId==alarmRecoveryCheckpointId(anchor,runtime);
+        if(!record.anchorOrdinal||record.capturedTime.nanos>=1000000000||!AnchorCodec::validate(anchor)||!anchor.observationCursor||!validateAlarmRuntimeRecord(runtime)||!state.synchronized||!state.rowVersion)return false;
+        if(!anchor.catalogDigest.isEmpty()&&(!state.observationEvidence||state.observationEvidence->value("schemaVersion")!=QJsonValue(2)
+            ||state.observationEvidence->value("catalogSha256")!=QJsonValue(QString::fromLatin1(anchor.catalogDigest.toHex()))))return false;
+        if(anchor.catalogDigest.isEmpty()&&state.observationEvidence&&state.observationEvidence->value("schemaVersion")==QJsonValue(2))return false;
+        const bool missing=!state.lastPoint&&state.observationEvidence&&state.observationEvidence->value("schemaVersion")==QJsonValue(2)&&anchor.catalogDigest.size()==32
+            &&state.observationEvidence->value("catalogSha256")==QJsonValue(QString::fromLatin1(anchor.catalogDigest.toHex()))&&state.indeterminate;
+        if(!state.lastPoint&&!missing)return false;
+        const auto c=*anchor.observationCursor,ctx=c["context"].toObject();return state.identity.projectId==anchor.identity.projectId&&state.identity.nodeId==anchor.identity.nodeId&&state.identity.configRevision==anchor.identity.configRevision&&state.identity.instanceId==ctx["captureId"].toString()&&state.identity.streamId==c["streamId"].toString()&&state.lastSequence+1==c["nextSequence"].toString().toULongLong()&&runtime.rule.projectId==anchor.identity.projectId&&runtime.rule.nodeId==anchor.identity.nodeId&&runtime.rule.configRevision==anchor.identity.configRevision&&(missing||(state.lastPoint->pointId==runtime.rule.pointId&&state.lastPoint->bindingId==runtime.rule.bindingId&&state.lastPoint->channelId==runtime.rule.channelId&&!encodeAlarmAnchorPoint(anchor,*state.lastPoint).isEmpty()))&&record.checkpointId==alarmRecoveryCheckpointId(anchor,runtime);
     }
     return record.anchorOrdinal>0&&record.capturedTime.nanos<1000000000&&AnchorCodec::validate(anchor)
         &&validateAlarmRuntimeRecord(runtime)&&state.synchronized&&state.rowVersion>0&&state.lastPoint
@@ -45,8 +59,19 @@ bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &
         &&!encodeAlarmAnchorPoint(anchor,*state.lastPoint).isEmpty()
         &&record.checkpointId==alarmRecoveryCheckpointId(anchor,runtime);
 }
+bool alarmRecoveryCheckpointMatchesSnapshot(const AlarmRecoveryCheckpointRecord &record,const realtime::PointPartitionSnapshot &snapshot){
+    if(!validateAlarmRecoveryCheckpointRecord(record))return false;
+    const auto &rule=record.runtime.rule;const auto &state=record.runtime.state;
+    if(rule.projectId!=snapshot.identity.projectId||rule.nodeId!=snapshot.identity.nodeId||rule.configRevision!=snapshot.identity.configRevision)return false;
+    if(snapshot.coverage){
+        const auto entry=snapshot.coverage->entries.constFind(rule.pointId);
+        if(entry==snapshot.coverage->entries.cend()||entry->binding.bindingId!=rule.bindingId||entry->binding.channelId!=rule.channelId||snapshot.coverage->catalogDigest!=record.anchor.catalogDigest)return false;
+        if(!snapshot.points.contains(rule.pointId))return entry->availability!=realtime::PointAvailability::Current&&(state.coverageEvidence.has_value()||(!state.lastPoint&&state.indeterminate&&state.observationEvidence&&state.observationEvidence->value("schemaVersion")==QJsonValue(2)));
+    }
+    return snapshot.points.contains(rule.pointId)&&state.lastPoint&&encodeAlarmAnchorPoint(record.anchor,*state.lastPoint)==encodeAlarmAnchorPoint(record.anchor,snapshot.points.value(rule.pointId));
+}
 bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &record,const AlarmRecoveryAnchorView &view) {
-    if(!validateAlarmRecoveryCheckpointRecord(record)||!validateAlarmRecoveryAnchorView(view)
+    if(!record.runtime.state.lastPoint||!validateAlarmRecoveryCheckpointRecord(record)||!validateAlarmRecoveryAnchorView(view)
         ||record.anchorOrdinal!=view.ordinal||AnchorCodec::json(record.anchor)!=AnchorCodec::json(view.anchor)
         ||encodeAlarmAnchorPoint(record.anchor,*record.runtime.state.lastPoint)!=encodeAlarmAnchorPoint(view.anchor,view.point))return false;
     for(const auto &rule:view.pointRules)
@@ -56,7 +81,7 @@ bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &
 QByteArray encodeAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &record) {
     if(!validateAlarmRecoveryCheckpointRecord(record))return {};
     const auto runtime=encodeAlarmRuntimeRecord(record.runtime);if(runtime.isEmpty())return {};
-    const auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",1},{"checkpointId",record.checkpointId},
+    const auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",record.anchor.catalogDigest.isEmpty()?1:2},{"checkpointId",record.checkpointId},
         {"anchorOrdinal",QString::number(record.anchorOrdinal)},{"anchor",AnchorCodec::json(record.anchor)},
         {"capturedTime",QJsonObject{{"seconds",QString::number(record.capturedTime.seconds)},{"nanos",int(record.capturedTime.nanos)}}},
         {"provenance","postBoundary"},{"runtime",QJsonDocument::fromJson(runtime).object()}}).toJson(QJsonDocument::Compact);
@@ -65,13 +90,13 @@ QByteArray encodeAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointReco
 bool decodeAlarmRecoveryCheckpointRecord(QByteArrayView bytes,AlarmRecoveryCheckpointRecord *out) {
     if(!out||bytes.isEmpty()||bytes.size()>MaximumAlarmRecoveryCheckpointBytes)return false;
     QJsonParseError parse;const auto document=QJsonDocument::fromJson(bytes.toByteArray(),&parse);const auto object=document.object();AlarmRecoveryCheckpointRecord record;
-    if(parse.error!=QJsonParseError::NoError||!document.isObject()||object.size()!=7||object["schemaVersion"]!=1
+    if(parse.error!=QJsonParseError::NoError||!document.isObject()||object.size()!=7||(object["schemaVersion"]!=1&&object["schemaVersion"]!=2)
         ||object["provenance"]!="postBoundary"||!object["checkpointId"].isString()
         ||!integer(object["anchorOrdinal"],&record.anchorOrdinal)||!time(object["capturedTime"],&record.capturedTime)
         ||!object["anchor"].isObject()||!object["runtime"].isObject()
         ||!AnchorCodec::decode(QJsonDocument(object["anchor"].toObject()).toJson(QJsonDocument::Compact),&record.anchor)
         ||!decodeAlarmRuntimeRecord(QJsonDocument(object["runtime"].toObject()).toJson(QJsonDocument::Compact),&record.runtime))return false;
-    record.checkpointId=object["checkpointId"].toString();if(!validateAlarmRecoveryCheckpointRecord(record))return false;
+    record.checkpointId=object["checkpointId"].toString();if(object["schemaVersion"]!=QJsonValue(record.anchor.catalogDigest.isEmpty()?1:2)||!validateAlarmRecoveryCheckpointRecord(record))return false;
     *out=std::move(record);return true;
 }
 } // namespace powercommscada::alarm

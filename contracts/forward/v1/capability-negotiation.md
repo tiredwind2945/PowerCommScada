@@ -1,5 +1,7 @@
 # 可选能力按实际宿主协商
 
+设备操作续作预留 `controlTypedDeviceV2`，只用于人工单命令，必须同时协商 `controlContextV1`、`controlProtocolV1`、`controlProtocolFeedbackV1`，不能由旧能力推断或降级。本轮它尚未登记为可协商能力，也未在中心或 Forward 广告；正式装配、权限、反馈及联合验收前不得开放。详见[单设备执行增量](../../control/v2/single-device-execution.md)。
+
 2026-11-14：登记可选 `networkDiagnosticsV1`，依赖已协商的 `channelStateV1` 与 `forwardingStateV1`，用于闭合网络统计字段。中心和节点均核验依赖，单独宣告不启用；PrepareConfig 不能以仅宣告但未协商的此能力通过。Hello 仍至多 32 项；同时启用全部既有控制扩展导致超限时优先省略新的网络诊断能力，保留原控制能力。该能力不代表完整协议事件或可靠源端补传，见[网络日志契约](../../audit/v1/network-observations.md)。
 
 `publicationQuiesceV1` 支持旧采集首值未齐时的单节点受控换版。
@@ -47,5 +49,7 @@ Forward 不发送 anchor，原始 SOE 持久交接仍继续。模拟控制须显
 # 已观测点快照
 
 可选能力 `pointSnapshotSubsetV1` 仅供采集转发的旧式整节点点流，见 [子集快照契约](point-snapshot-subset.md)。不与告警恢复或原始观测消费能力组合；分区快照仍须完整。
+
+2026-11-19：辅控可协商独立的 [pointDisplaySubsetV1](point-display-subset.md)。已观测子集仅用于实时显示，不替代完整业务快照，不产生恢复锚点或完整检查点。全部首值齐备后沿原完整恢复流程；Hello 容量不足时先省略此新增能力，旧节点保持原门禁。
 
 2026-11-16：新增可选 `largeSingleModelV1`。仅在中心与节点协商成功时允许单体模型超过旧 Framework 的 16 MiB 解码上限；新模型上限 256 MiB、Prepare 帧上限 384 MiB。未协商时中心拒绝发送超旧限模型，节点保留 64 MiB 帧上限。Hello 仍最多 32 项，超限时先省略此新增能力。该能力不表示节点资源充足、发布已成功或备份可恢复。

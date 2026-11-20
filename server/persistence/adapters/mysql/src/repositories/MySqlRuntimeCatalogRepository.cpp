@@ -52,7 +52,7 @@ struct DestinationCache { QMutex mutex; QString key; QSet<QString> points; };
 DestinationCache destinationCache;
 // Only a pure projection of exact setup bytes is cached. In particular, neither
 // the active revision, point-count gate nor authorization is cached here.
-struct HistorySettings { bool enabled=false, unsupported=false, central=false; };
+struct HistorySettings { bool enabled=false, unsupported=false, central=false, selectedHistory=false; };
 struct HistorySettingsCache {
     QMutex mutex;
     QHash<QByteArray,HistorySettings> entries;
@@ -368,7 +368,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
     // Hash the current bytes without parsing the large original point tables in
     // MySQL on every request. A cold projection is decoded once in this RR view.
     bool historyEnabled=false;
-    bool historyUnsupported=false, centralHistory=false;
+    bool historyUnsupported=false, centralHistory=false, selectedHistory=false;
     if (!result.project.activeRevisionId.isEmpty()) {
         QByteArray digest;
         qlonglong bytes = 0;
@@ -401,7 +401,7 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                     || error.error!=QJsonParseError::NoError || !document.isObject())
                     return Result::failure(failure(DbErrorCode::InvalidData,"HISTORY_SWITCH_INVALID"));
                 const auto object=document.object();const auto scheme=object.value("scheme").toString();
-                HistorySettings value;value.central=scheme==u"central";value.unsupported=scheme==u"forward";
+                HistorySettings value;value.central=scheme==u"central";value.selectedHistory=value.central||scheme==u"auxiliary";value.unsupported=scheme==u"forward";
                 value.enabled=!value.unsupported&&(scheme==u"auxiliary"||value.central);
                 const auto flag=object.value("historyRecordingEnabled");
                 if(!value.unsupported && !flag.isUndefined()) {
@@ -410,13 +410,13 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
                 }
                 historySettingsCache.insert(digest,value);settings=value;
             }
-            historyEnabled=settings->enabled;historyUnsupported=settings->unsupported;centralHistory=settings->central;
+            historyEnabled=settings->enabled;historyUnsupported=settings->unsupported;centralHistory=settings->central;selectedHistory=settings->selectedHistory;
         }
         if (paged) m_impl->pagedSetups.insert(result.project.activeRevisionId, {haveSetting,digest,bytes});
         if (historyEnabled) {
-            // Match the capture gate: central counts only selected policies.
+            // Both SCADA businesses count selected policies; auxiliary source semantics stay intact.
             QSqlQuery size(m_impl->db);
-            size.prepare(centralHistory ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
+            size.prepare(selectedHistory ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
                                         : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
             size.addBindValue(result.project.activeRevisionId);
             size.addBindValue(history::MaximumHistoryPoints);
@@ -611,8 +611,9 @@ DbResult<project::RuntimeCatalogSnapshot> MySqlRuntimeCatalogRepository::readSna
         if(!calculations.exec())return Result::failure(sqlFailure(calculations.lastError()));
         qsizetype bytes=0;while(calculations.next()){if(!budget()||(bytes+=calculations.value(1).toByteArray().size())>MaximumCalculationBytes)return Result::failure(budgetError());
             project::CalculationConfiguration config;const auto revision=calculations.value(0).toString();if(!project::decodeCalculationConfiguration(calculations.value(1).toByteArray(),&config)||config.projectId!=projectId||config.revisionId!=revision)return Result::failure(failure(DbErrorCode::InvalidData,QStringLiteral("RUNTIME_CALCULATION_CONFIG_INVALID")));
+            const auto plan=rules::Calculations::prepare(config);if(!plan)return Result::failure(budgetError());
             for(const auto &definition:config.definitions){if(pointIds&&!selectedPoints.contains(definition.pointId))continue;auto &item=points[definition.pointId];item.point.pointId=definition.pointId;
-                const auto dependencies=rules::Calculations::dependencyClosure(config,definition.pointId);if(history){for(const auto &id:dependencies)if(!item.point.calculationDependencies.contains(id))item.point.calculationDependencies.append(id);}else item.point.calculationDependencies=dependencies;
+                const auto dependencies=plan->dependencyClosure(definition.pointId);if(history){for(const auto &id:dependencies)if(!item.point.calculationDependencies.contains(id))item.point.calculationDependencies.append(id);}else item.point.calculationDependencies=dependencies;
                 if(currentRevision(revision)){item.current=true;item.point.calculated=true;item.point.sources.clear();item.point.historySources.insert("realtime");item.point.metadataRevisionId=revision;item.point.metadataUnavailable=false;if(item.point.name.isEmpty())item.point.name=definition.pointId;item.point.unit=definition.unit;item.point.stateSemantics.reset();item.point.valueKind=definition.valueType==rules::CalculationValueType::Boolean?QStringLiteral("single_point"):definition.valueType==rules::CalculationValueType::Int64?QStringLiteral("int64"):QStringLiteral("analog");}
                 if(points.size()>MaximumDistinctPoints||!budget())return Result::failure(budgetError());
             }

@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "scope": "actual DataBrowser with simulated HTTP/WS; not full process end-to-end",
+  "facts": {
+    "calls": [
+      "/api/v1/forwarding/published",
+      "/api/v1/forwarding/runtime",
+      "/api/v1/runtime/catalog/projects",
+      "/api/v1/runtime/catalog/points",
+      "/api/v1/runtime/catalog/channels",
+      "/api/v1/realtime/points/set",
+      "/api/v1/forwarding/published",
+      "/api/v1/forwarding/runtime"
+    ],
+    "connections": 1,
+    "phase": 2,
+    "denied": true
+  }
+}

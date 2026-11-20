@@ -28,6 +28,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, default=Path('.build/linux'))
     parser.add_argument('--evidence', type=Path)
+    parser.add_argument('--reselect-only', action='store_true')
     args = parser.parse_args()
     build = args.build_dir.resolve()
     root = Path(tempfile.mkdtemp(prefix='pc-business-runtime-'))
@@ -52,7 +53,7 @@ def main():
             # This database was created empty above and contains no user data.
             subprocess.run([build/'server/tools/migrate-mysql/powercommscada-migrate-mysql', '--port', str(db_port), '--backup-confirmed'], env=env, stdout=log, stderr=log, check=True, timeout=120)
         schema = subprocess.check_output(client+['powercommscada'], input='SELECT MAX(logical_version) FROM powercommscada_schema_migrations;', text=True).strip()
-        assert schema=='58', ('Rebuild powercommscada-migrate-mysql before this trial',schema)
+        assert schema=='63', ('Rebuild powercommscada-migrate-mysql before this trial',schema)
         evidence['schemaVersion']=int(schema)
         for name in ('localhost', 'client'):
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', root/f'{name}.key', '-out', root/f'{name}.crt', '-subj', f'/CN={name}', '-addext', 'subjectAltName=DNS:localhost'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
@@ -114,7 +115,7 @@ def main():
         disabled=['/api/v1/alarms/states','/api/v1/alarms/anchors','/api/v1/alarms/observation-recovery/boundaries','/api/v1/calculations/published','/api/v1/screens/published','/api/v1/equipment/published','/api/v2/equipment/catalog','/api/v1/reports','/api/v1/control/targets']
         excluded={'raw-observation-transport','alarm-anchor-ingress','alarm-pipeline','alarm-event-recovery','calculations','calculation-history','calculated-alarms','derived-outputs','screen-tasks','equipment-tasks','control-tasks','control-feedback','automatic-scenes'}
         forbidden={'alarmRecoveryAnchorV1','recoveryObservationsV1','recoveryObservationsV2','recoveryObservationBoundariesV1','derivedPointInputV1'}
-        for business in ('forward','auxiliary','central','unconfigured'):
+        for business in (('unconfigured',) if args.reselect_only else ('forward','auxiliary','central','unconfigured')):
             config={**base}
             if business=='unconfigured': config['businessSelection']={'directory':str(selection),'instanceId':'business-runtime-trial'}
             else: config['businessPresentation']=business
@@ -163,6 +164,48 @@ def main():
                 status,original=http('/api/v1/web/business/operation?operationId='+operation,opener);assert status==200 and original['runtimeReady']
                 assert len(json.loads((selection/'state.json').read_text())['operations'])==1
                 case['firstSelection']={'runtimeReady':True,'originalSessionPreserved':True,'sameProcess':True,'operations':1}
+                changes=[]
+                for version,target in enumerate(('auxiliary','central','forward'),start=1):
+                    op='business-reselect-'+str(version)
+                    status,changed=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':target,'expectedVersion':str(version),'operationId':op},login['csrfToken'])
+                    assert status==200 and changed['runtimeReady'] is False,(status,changed)
+                    for _ in range(120):
+                        try:
+                            status,setting=http('/api/v1/web/business',opener)
+                            if status==200 and setting.get('runtimeReady'): break
+                        except OSError: pass
+                        time.sleep(.25)
+                    else: raise RuntimeError('Reselected business did not activate')
+                    assert setting['business']==target and setting['version']==str(version+1),setting
+                    assert server.pid==initial_pid and server.poll() is None
+                    status,context=http('/api/v1/web/context',opener);assert status==200,(status,context)
+                    assert ('alarms' in context['modules'])==(target!='forward'),context
+                    report=wait_ready();assert report['business']==target,report
+                    status,receipt=http('/api/v1/web/business/operation?operationId='+op,opener)
+                    assert status==200 and receipt['operationVersion']==str(version+1) and receipt['operationBusiness']==target
+                    changes.append({'business':target,'version':str(version+1),'runtimeReady':True,'sameProcess':True,'originalSessionPreserved':True})
+                case['reselections']=changes
+                before=(selection/'state.json').read_bytes()
+                # A concurrent project writer must prevent the check/commit
+                # window; the production guard times out instead of changing.
+                lock_client=subprocess.Popen(client+['powercommscada','--unbuffered'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                lock_client.stdin.write("START TRANSACTION; SELECT project_id FROM projects ORDER BY project_id FOR UPDATE; SELECT 'locked'; SELECT SLEEP(5); ROLLBACK;\n")
+                lock_client.stdin.close()
+                for line in lock_client.stdout:
+                    if line.strip()=='locked':break
+                status,locked=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':'auxiliary','expectedVersion':'4','operationId':'while-project-locked'},login['csrfToken'])
+                assert status==503,(status,locked)
+                lock_client.wait(timeout=10);assert lock_client.returncode==0
+                assert (selection/'state.json').read_bytes()==before
+                status,projects=http('/api/v1/projects?limit=2',opener);assert status==200
+                project=projects['projects'][0]
+                status,draft=http('/api/v1/draft-revisions',opener,{'schemaVersion':'1','projectId':project['projectId'],'revisionId':'business-guard-draft','expectedActiveRevisionId':None,'expectedProjectRowVersion':project['rowVersion'],'changeNote':'Disposable business guard trial'},login['csrfToken'])
+                assert status in (200,201),(status,draft)
+                status,refused=http('/api/v1/web/business/reselect',opener,{'schemaVersion':'1','business':'auxiliary','expectedVersion':'4','operationId':'configured-refused'},login['csrfToken'])
+                assert status==409 and refused['code']=='WEB_BUSINESS_CONFIGURED',(status,refused)
+                assert (selection/'state.json').read_bytes()==before
+                status,session=http('/api/v1/auth/me',opener);assert status==200
+                case['configuredRefused']=True;case['concurrentProjectLockRefused']=True;case['selectionBytesPreservedOnRefusal']=True
             evidence['cases'].append(case)
             server.terminate();server.wait(timeout=30);server=None
         evidence['passed']=True

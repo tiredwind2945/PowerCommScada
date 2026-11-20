@@ -1,0 +1,39 @@
+{
+  "status": "closed_out_at_user_request",
+  "fullPlanComplete": false,
+  "productionCapabilityAdvertised": false,
+  "deployed": false,
+  "finalTls": {
+    "passed": 106,
+    "failed": 0,
+    "skipped": 0,
+    "ctestSeconds": 90.55
+  },
+  "relatedCtestGroupsPreviouslyPassed": 16,
+  "webTestFilesPassed": 8,
+  "webProductionModules": 643,
+  "verifiedWebResources": 40,
+  "mysql": {
+    "publicationCalculationPassed": 11,
+    "rawTransactionsPassed": 3,
+    "coveredMissingInputPassed": 3,
+    "alarmPipelineRerunPassed": 4
+  },
+  "browser": {
+    "component": "PublicationBatchEditor",
+    "controlledApi": true,
+    "realDatabase": false,
+    "widths": [
+      1366,
+      390
+    ]
+  },
+  "failureLogsRetained": true,
+  "deferred": [
+    "Producer and raw recovery stream integration",
+    "Committed revision ingestion vs execution scope gates",
+    "Authorized missing-input and affected-business paging",
+    "Production process/browser end-to-end acceptance",
+    "30-minute mixed fault load and capacity boundary revalidation"
+  ]
+}

@@ -76,6 +76,7 @@ struct AlarmState
     std::optional<AlarmCompositeEvidence> composite;
     std::optional<QJsonObject> calculationEvidence;
     std::optional<QJsonObject> observationEvidence;
+    std::optional<QJsonObject> coverageEvidence;
 };
 
 struct PreparedAlarmChange
@@ -134,6 +135,7 @@ public:
     PreparedAlarmChange prepareAcknowledgement(const AlarmAcknowledgement &) const;
     PreparedAlarmChange prepareShelving(const AlarmShelving &) const;
     PreparedAlarmChange prepareStale() const;
+    PreparedAlarmChange prepareUnavailable(const QJsonObject &coverageEvidence) const;
     bool commit(const PreparedAlarmChange &prepared);
 
     // Restore only into an unused machine with the identical published rule.

@@ -8,8 +8,8 @@
 namespace powercommscada::alarm {
 inline constexpr qsizetype MaximumAlarmAnchorSnapshotBytes = 8 * 1024 * 1024;
 inline constexpr qsizetype MaximumAlarmAnchorDecodedSnapshotBytes = realtime::PointPartitionCheckpointCodec::MaximumBytes;
-inline constexpr qsizetype MaximumAlarmAnchorRecordBytes = 14 * 1024 * 1024;
-inline constexpr qsizetype MaximumAlarmAnchorRules = 256;
+inline constexpr qsizetype MaximumAlarmAnchorRecordBytes = 64 * 1024 * 1024;
+inline constexpr qsizetype MaximumAlarmAnchorRules = MaximumConfiguredAlarmRules;
 struct AlarmRecoveryAnchorRecord {
     quint64 ordinal = 0;
     integration::forward_::AlarmRecoveryAnchor anchor;

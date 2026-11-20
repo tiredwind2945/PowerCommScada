@@ -1,0 +1,197 @@
+{
+  "createdAt": "2026-11-19T15:07:50.623157+00:00",
+  "scope": "ordered-calculation-and-precommit-admission; production capability disabled",
+  "buildDirectory": "/home/epacs/Code/powercommscada/.build/auxiliary-isolation-20261119",
+  "sources": {
+    "AGENTS.md": "83a6ded70d1dc62029132f1ec50e243e342d683f4cd0a19a78dad90f9570025b",
+    "contracts/calculation/v1/README.md": "36d335f16a5cb6fdaef121a1cdbeb562213200f9ce10fb770281b21265ce8e4b",
+    "contracts/forward/v1/point-dependency-isolation.md": "a09f4e14efdb39f7c683375fdd382fabe344c9bf4b5b95a45fc6dd2a415422d7",
+    "server/realtime/include/powercommscada/realtime/PointPartitionStore.h": "9b16fedded098c476c6770b31ef18d8803047850be1b7685f70dfce1406a2669",
+    "server/realtime/src/PointPartitionStore.cpp": "c27a611eed3757126dd1eb8fe66f1459eb5a39ace4a6cd80376e83201d6e6c6c",
+    "server/app/include/powercommscada/app/CalculationRuntime.h": "0fd266d0b83c8461dcf30bc18f4661ed3445617b20a215e3507e4ba41c788a6d",
+    "server/app/src/runtime/CalculationRuntime.cpp": "e8786835990431a55469914f6e75011222c30808d52d5d9869787e51ee241613",
+    "server/integration/forward/include/powercommscada/integration/forward/PointStreamReceiver.h": "7022ad2157a77b99cd5affeeeba7c957fac2dda3b62f41ea4bb5de0e4f1d65f0",
+    "server/integration/forward/src/PointStreamReceiver.cpp": "b2f1960a80b1fa24cebd28452d6f532ed44f55abf39276c494e4f4219c70ed50",
+    "server/integration/forward/include/powercommscada/integration/forward/ForwardTlsSession.h": "80db2556084ed13ced37fab3db9c2cda6cdb98a4f01199a776ee0acbd0a89018",
+    "server/integration/forward/src/ForwardTlsSession.cpp": "d046296a58c6d1c06f11eef268bdf6debc7d47ae131568ba5e856aeeabf295b4",
+    "server/app/include/powercommscada/app/ForwardIngress.h": "140c9d7fdd4163baaeda50da4a11b74217ae3452084e4619921e62179424d232",
+    "server/app/src/runtime/ForwardIngress.cpp": "e12811b5b95418b3508dc189054c2ebc67b945af4db3410e854fda2a91cc4c6e",
+    "tests/unit/test_calculation_runtime.cpp": "b34e7ff0adbefa87ae4b8fd33995cee1b0925a4c274a7f5bc73feb2d0c2416ac",
+    "tests/unit/test_point_coverage.cpp": "4dc6f3ba2db2d221e36101f16fcdbb3e261e2528f3b854df4df7da655142a095",
+    "tests/unit/test_forward_tls_session.cpp": "4d39a2a7e49b79accbf21bf755f02c06efa10a11874975c86f70710bfbf4e33f",
+    "tests/unit/test_forward_host_capabilities.cpp": "bb3bd1afdf33663ba5ff33af70daf791ba6a6ca49ed7e503cae57bc8cafc69fd",
+    "docs/interfaces/辅控按点故障隔离.md": "bf0f9a9f6d552c1b9cd6c39a54d9cc72fe7910f59473a16801d9b42e6c40a63c",
+    "docs/verification/辅控故障隔离有序计算与提交门禁-2026-11-19.md": "3c75eef9e5633ad61bf53f2270d360aee2beaeccf952ada1ff7f616fa940ce8a"
+  },
+  "binaries": {
+    "server/app/powercommscada-server": "4f3f43faced765e842579313e2c698d6f1f7ea0ebf1b3beff96a541e166ff434",
+    "server/forward/powercomm-forwarderd": "b9a8f620f64727815d00ce363fbeda864dbc2cdb39ac249793226577d37e5302",
+    "tests/unit/powercommscada_unit_calculation_runtime": "96b4391890aeb42de6c6e39ba23a592fd8951a2f8957b332db532519364fa8ee",
+    "tests/unit/powercommscada_unit_point_coverage": "c4d63d5f95c35f84d127dcb361a39879da39990744170565e75f2086f981e1e8",
+    "tests/unit/powercommscada_unit_forward_tls_session": "9c714a3f290ff7a274ee5a56e1a6b08148a9de051b6ce43a7104e59aa01a2ecc",
+    "tests/unit/powercommscada_unit_forward_host_capabilities": "11cd57e8ee9fc41c4722a40699bf989fe2cfffefd32f76b68d0e6153fb96ba98"
+  },
+  "logs": {
+    "auxiliary-isolation-calculation-evidence-build-1.log": {
+      "sha256": "ba72340f45b820142e2f1c3a5d9e47e51dbd26f04c76007fb1a403ccc47a4117",
+      "bytes": 4215
+    },
+    "auxiliary-isolation-calculation-evidence-build-2.log": {
+      "sha256": "a3e62d6a5714661eddb96ba70e40d87ab6ab67b787cbdfdf10343b81dd05f4ed",
+      "bytes": 29279
+    },
+    "auxiliary-isolation-calculation-evidence-build-3.log": {
+      "sha256": "dbaca39a06f3e05af3ef069884073bcce3e8d62a6a5db9b2a3983f3d70d1570d",
+      "bytes": 42563
+    },
+    "auxiliary-isolation-calculation-evidence-build-4.log": {
+      "sha256": "7b1c341f8f62e3b9470a0c5e10184db150033d269ab220439051c868d53f7b02",
+      "bytes": 16534
+    },
+    "auxiliary-isolation-calculation-evidence-build-5.log": {
+      "sha256": "c1f685fe5affe4c8702d34fc77b40c1d1c9b887bf99e9a2e60cee42004a77e23",
+      "bytes": 2329
+    },
+    "auxiliary-isolation-calculation-evidence-build-6.log": {
+      "sha256": "8ff3d845d3fd97aef5cae0cab28e67b1253a3398ee73e159ae314418c3d717f1",
+      "bytes": 3055
+    },
+    "auxiliary-isolation-calculation-evidence-build-7.log": {
+      "sha256": "17eee151dd60741ca4d32ed76b74242412540acfc34387e9a6461189a7654950",
+      "bytes": 13836
+    },
+    "auxiliary-isolation-calculation-evidence-contracts.log": {
+      "sha256": "d24762a962687845ee7880c945c84829223c6ff3fe4f3a2063f4bfd3d9c17af8",
+      "bytes": 105
+    },
+    "auxiliary-isolation-calculation-evidence-coverage-1.log": {
+      "sha256": "9990f1b4a7a954f9a06e15e36dfbcad9b7fb6a82ce5981d6efb8a83ad0e36964",
+      "bytes": 1163
+    },
+    "auxiliary-isolation-calculation-evidence-diff-final.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "auxiliary-isolation-calculation-evidence-diff.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "auxiliary-isolation-calculation-evidence-host-1.log": {
+      "sha256": "62d061ee310355c2a52fcd8b26083f3a4a3300b7e7d4f7c8fa5d6af5e475053d",
+      "bytes": 3092
+    },
+    "auxiliary-isolation-calculation-evidence-host-final.log": {
+      "sha256": "795ec80dc729294823193cbf7583831a73aa6c07819c0d4f48d2f5456ecbcf3e",
+      "bytes": 3092
+    },
+    "auxiliary-isolation-calculation-evidence-isolated-configure.log": {
+      "sha256": "304a5c4e194c9db38c3d86ce3fb7851e32def00cb791cad0841b610c3bc743dd",
+      "bytes": 1264
+    },
+    "auxiliary-isolation-calculation-evidence-isolated-deps.log": {
+      "sha256": "d257108234163be5f8af2aadb991d07060800d9cbd64dc651ef957d543036a4f",
+      "bytes": 25
+    },
+    "auxiliary-isolation-calculation-evidence-related-build.log": {
+      "sha256": "106b06bd8030b1740ee872528f324b296a1546b2fb661294dc1398b6169c739c",
+      "bytes": 3523
+    },
+    "auxiliary-isolation-calculation-evidence-related-final.log": {
+      "sha256": "925e1a9d05b87d54b36ddae8306c845ace7b41ba0327d16b73962e1c8bc72428",
+      "bytes": 1121
+    },
+    "auxiliary-isolation-calculation-evidence-test-1.log": {
+      "sha256": "c48cd58731e1570c78bfe03d0f1d0adc7352575d4538e4dad928956946b4289b",
+      "bytes": 1796
+    },
+    "auxiliary-isolation-calculation-evidence-test-final.log": {
+      "sha256": "31effa8382aae7a4248a11bacbc34c753aaba1fac0f1e7ffed893ae859b757a7",
+      "bytes": 2282
+    },
+    "auxiliary-isolation-calculation-evidence-tls-1.log": {
+      "sha256": "34ca20ef6f84654c54c901ac6b4ca7cb8a2b19460a40a82a9d809672acfae5f4",
+      "bytes": 405
+    },
+    "auxiliary-isolation-calculation-evidence-tls-final.log": {
+      "sha256": "244668dfd610c4dcdb4705a6290c2da15a5ade23aedb24c3b70ce05f3af027ac",
+      "bytes": 2474
+    },
+    "auxiliary-isolation-calculation-evidence-units-2.log": {
+      "sha256": "c176254cc05de1fb8007a8876a43bc999ef8e4da8b7dd11e7d9e0ff8d27f51c4",
+      "bytes": 2959
+    }
+  },
+  "isolatedWeb": {
+    "sourceManifestSha256": "e79e6f9cf4a6d7350a6d68bf84bf9474a5d41a48f314fc448aa1d49efabb511a",
+    "contracts": {
+      "contracts/equipment/v1/README.md": "85cb2627936ee3ffddb8395ba6b0fa1cadffd86ce5ade05f2a0f6594758feca6",
+      "contracts/equipment/v1/auxiliary-cards.md": "6b332d21eac1f13f461781ecfcd6dda29552ca42306d024fc7b55256d9657a5f",
+      "contracts/equipment/v1/auxiliary-monitoring-import.example.json": "acd0b108ff20538e51715f2bcc8d0e6cbf882c4d03bf9b060ed9d388fceccaf7",
+      "contracts/equipment/v1/auxiliary-monitoring-import.md": "d65ecdaa25e68a41b906c7990c92b6115bb5314d90d1e6c86dd73a2a422922aa",
+      "contracts/equipment/v1/auxiliary-monitoring-import.schema.json": "201f8338eee15380959df1733a2d96edaab6cf76a07d64504e756b8edbc6c4f9",
+      "contracts/equipment/v1/auxiliary-monitoring-profiles.json": "e426db078fbd7134e13be641e8ba8e3f8d20ef3fa00827fede6dc3874cfe1179",
+      "contracts/equipment/v1/auxiliary-monitoring.md": "040cc171d7da4d6b264be7d2bb3e24d3f7c6b3d1532e72cc8b60b11be3fde267",
+      "contracts/equipment/v1/card-template-catalog.json": "7b0c5501351c0e8dc22f5880721638a514f2608d05a2f021c49e7056b511f866",
+      "contracts/equipment/v1/card-template-lifecycle.md": "b014479287458dfbf1cb012cc20202b189d1f8a3842b21c974926b35a8a52cee",
+      "contracts/equipment/v1/equipment-api.schema.json": "9122a2d770f736a35050f830afdf23afc17e465cb05d408600daa17f8728064a",
+      "contracts/equipment/v1/equipment-directory.schema.json": "a420fdee60aeb929af65f1443db9bf8dc3e9bb49473dd5e9df88cf8fa2ec34d6",
+      "contracts/equipment/v1/equipment-package.schema.json": "71dd9a515c04317cd0ea718883cf7988010d7516a1ac33d1d989875dc1155f25",
+      "contracts/equipment/v1/openapi.json": "e61e1149dfc80de975e68e50b227bd23b8c998b06ba6840109907a41201f9c6d",
+      "contracts/equipment/v1/realtime-group-summary.md": "efe401a8e7a341889200c613bdfeb90319e94bf8e8460c65db3290433ce768e2",
+      "contracts/equipment/v1/template-policy-distribution.md": "62724880e22ee13c220976f09ec08f5d9e562324d6a33e998db0e8436157ae19",
+      "contracts/equipment/v1/template-policy-reuse.md": "ea57747e37587b955ca9da4430f6e648e7d101c768a997778aea5bf3b0a651bd",
+      "contracts/equipment/v1/template-policy-workflow.md": "d62259fa06f4f9e21950d1855b8914d8b7cbc8fbc675dd5a9c57c940e4b16916",
+      "contracts/equipment/v2/README.md": "ad4df980cb6d603e3a78ae6424070a42a101bd9c5d102dc4fffe5c72da775ad6",
+      "contracts/equipment/v2/equipment-scope.schema.json": "49af7ca7cc8c8e310a17cf13ba9e0d11d4ffdf0540220c2999f24e03f0f7590b",
+      "contracts/equipment/v2/openapi.json": "6bbc546e1c5ac6340f1ef43d8e3f942d4c4c2c9d02cf469287b5a4201f3413de",
+      "contracts/equipment/v2/point-assignment-segment.schema.json": "c9d193cac63ea50d5a2bb2a3e64d2f91e31139dc96fa662a715e1b67fc254e07",
+      "contracts/equipment/v3/project-templates.md": "a560786ed69f501054fee4a1da8745b386c4059891d3cbd6d119890fb98a0751",
+      "contracts/point-recognition/v1/README.md": "0db7e1d71fa6b297e708731698b43b168b06bc8e40de4b5acb5ce6876393dad5",
+      "contracts/point-recognition/v1/rules.json": "d2a0840cebfd464f1ce56714ad45bbdd724760540256d1f400ad79241e17b5c2"
+    },
+    "packageLockSha256": "3199341f98bcb39e50c05766e0840b3932dad3004ad3da202fe8224a0812994b",
+    "modules": 643,
+    "resources": 40
+  },
+  "results": {
+    "calculationRuntimeQt": {
+      "passed": 22,
+      "failed": 0,
+      "skipped": 0
+    },
+    "coverageQt": {
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0
+    },
+    "hostQt": {
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0
+    },
+    "tlsCoverageQt": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0
+    },
+    "fullTlsCTestSeconds": 94.21,
+    "relatedCtestPassed": 6,
+    "relatedCtestSeconds": 16.59,
+    "contractTestsPassed": 7
+  },
+  "failuresPreserved": [
+    "build-1 Qt slots macro",
+    "build-3 concurrent RecoveryReview build graph",
+    "units-2 revoked fixture checked before FIFO drain",
+    "related-build missing shared Vite",
+    "build-6 sandbox esbuild EPERM"
+  ],
+  "notValidated": [
+    "Application complete consumer dispatch/commit coordination",
+    "complete persisted recovery pipeline",
+    "configuration/data publication split",
+    "formal multiprocess browser E2E",
+    "30-minute alternating load",
+    "production deployment"
+  ]
+}

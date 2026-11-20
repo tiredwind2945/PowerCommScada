@@ -4,6 +4,8 @@
 namespace powercommscada::app { int rcdInspectorMain(); }
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/LocalForwardMain.h"
+#include "../../shared/maintenance/ProcessMaintenance.h"
+#include <QDeadlineTimer>
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -28,6 +30,8 @@ namespace {
 /// 停止信号只置位标志：信号处理器里只能做异步信号安全的事情。
 /// 真正的优雅停止由主线程的定时器轮询后执行（REQ-REL-01）。
 std::atomic_bool g_shutdownRequested{false};
+volatile std::sig_atomic_t g_maintenanceRequested = 0;
+extern "C" void handleMaintenanceSignal(int) { g_maintenanceRequested = 1; }
 
 /// 200ms 的轮询间隔对运维操作足够及时，又不引入可感知开销。
 constexpr int kShutdownPollIntervalMs = 200;
@@ -110,7 +114,10 @@ int main(int argc, char *argv[])
     }
 
     std::unique_ptr<powercommscada::app::Application> application;
+    powercomm::maintenance::ProcessMaintenance maintenance(QStringLiteral("Scada"));
+    if (!maintenance.initialize()) return 4;
     bool reloadingBusiness = false;
+    bool maintenanceInProgress = false;
     std::function<bool()> startApplication;
     startApplication = [&] {
         application = std::make_unique<powercommscada::app::Application>(loadResult.config);
@@ -121,6 +128,7 @@ int main(int argc, char *argv[])
                 // Let the committed selection response leave the old transport.
                 // The Web waits for runtimeReady before requesting business data.
                 QTimer::singleShot(250, &app, [&] {
+                    if (maintenanceInProgress || g_maintenanceRequested || g_shutdownRequested.load()) return;
                     application->stop();
                     application.reset();
                     if (!startApplication()) { app.exit(3); return; }
@@ -136,10 +144,24 @@ int main(int argc, char *argv[])
 
     std::signal(SIGINT, handleShutdownSignal);
     std::signal(SIGTERM, handleShutdownSignal);
+#ifdef Q_OS_LINUX
+    if (maintenance.enabled()) std::signal(SIGUSR1, handleMaintenanceSignal);
+#endif
 
     QTimer shutdownPoll;
     shutdownPoll.setInterval(kShutdownPollIntervalMs);
-    QObject::connect(&shutdownPoll, &QTimer::timeout, &app, [&application, &app]() {
+    QObject::connect(&shutdownPoll, &QTimer::timeout, &app, [&application, &app, &maintenance, &shutdownPoll, &maintenanceInProgress]() {
+        if (g_maintenanceRequested) {
+            g_maintenanceRequested = 0;
+            if (!maintenance.acceptRequest()) return;
+            maintenanceInProgress = true;
+            shutdownPoll.stop();
+            QString error;
+            const bool drained = bool(application->stopForRecovery(QDeadlineTimer(120000), &error));
+            const bool persisted = maintenance.complete(drained);
+            app.exit(drained && persisted ? 0 : 4);
+            return;
+        }
         if (!g_shutdownRequested.exchange(false))
             return;
 

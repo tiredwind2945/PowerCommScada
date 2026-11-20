@@ -44,8 +44,7 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
     if (ingress) {
         connect(ingress, &ForwardIngress::pointPartitionChanged,
                 this, &RealtimePointSetWebSocketApi::pointChanged);
-        connect(ingress, &ForwardIngress::pointValuesChanged, this,
-            [this](const realtime::PointPartitionBatch &batch) {
+        const auto dirtyPoints = [this](const realtime::PointPartitionBatch &batch) {
                 const auto clients = m_clients.values();
                 for (const auto &client : clients) {
                     if (client->dirty || client->projectId != batch.identity.projectId) continue;
@@ -54,7 +53,16 @@ RealtimePointSetWebSocketApi::RealtimePointSetWebSocketApi(
                     for (const auto &update : batch.updates)
                         if (points->contains(update.point.pointId)) { client->dirty = true; break; }
                 }
-            });
+            };
+        connect(ingress, &ForwardIngress::pointValuesChanged, this, dirtyPoints);
+        connect(ingress, &ForwardIngress::pointDisplayValuesChanged, this, dirtyPoints);
+        connect(ingress,&ForwardIngress::pointCoverageChanged,this,[this](const QString &node,const QString &project,const QSet<QString> &changed){
+            for(const auto &client:m_clients){
+                if(client->dirty||client->projectId!=project)continue;
+                const auto points=client->pointIds.constFind(node);if(points==client->pointIds.cend())continue;
+                for(const auto &point:*points)if(changed.contains(point)){client->dirty=true;break;}
+            }
+        });
     }
     m_recheck.setObjectName(QStringLiteral("realtimePointSetRecheck"));
     m_recheck.setInterval(10000);

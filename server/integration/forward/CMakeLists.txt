@@ -28,6 +28,7 @@ target_sources(powercommscada_integration_forward PRIVATE
     src/ForwardWireFields_p.h
     src/ForwardWireFields.cpp
     src/PointUpdateBatch.cpp
+    src/PointEvidenceBatch.cpp
     src/PointBatchSequenceGate.cpp
     src/PointSnapshotTransfer.cpp
     src/PointSnapshotStaging.cpp

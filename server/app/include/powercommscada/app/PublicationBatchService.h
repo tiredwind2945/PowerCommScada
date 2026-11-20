@@ -31,6 +31,7 @@ public:
     QFuture<BatchResult> start(project::PublicationBatchCommand,QString,bool dispatch);
     QFuture<BatchResult> retryKnownOld(project::PublicationBatchCommand,QString);
     bool runtimeReady(const project::PublicationBatch &) const;
+    QJsonObject dataSummary(const project::PublicationBatch &) const;
     void stop();
 private:
     struct Drive {project::PublicationBatch batch;QString token;bool dispatch=false,busy=false,adopted=false;QString waitingNode;quint64 generation=0;};

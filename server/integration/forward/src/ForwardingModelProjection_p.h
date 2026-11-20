@@ -54,7 +54,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
     if(!source.calculationJson.isEmpty()){
         if(source.calculationJson.size()>2*1024*1024)return QStringLiteral("MODEL_CALCULATION_INVALID");
         const auto c=QJsonDocument::fromJson(source.calculationJson).object();
-        if(c["schemaVersion"]!=QJsonValue(1)||c["projectId"]!=QJsonValue(source.projectId)||!c["definitions"].isArray()||c["definitions"].toArray().size()>256)return QStringLiteral("MODEL_CALCULATION_INVALID");
+        if(c["schemaVersion"]!=QJsonValue(1)||c["projectId"]!=QJsonValue(source.projectId)||!c["definitions"].isArray()||c["definitions"].toArray().size()>4096)return QStringLiteral("MODEL_CALCULATION_INVALID");
         for(const auto &v:c["definitions"].toArray()){
             const auto d=v.toObject();const auto id=d["pointId"].toString();
             if(id.isEmpty()||calculationDefinitions.contains(id))return QStringLiteral("MODEL_CALCULATION_INVALID");

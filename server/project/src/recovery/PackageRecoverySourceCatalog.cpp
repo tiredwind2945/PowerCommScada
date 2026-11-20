@@ -1,3 +1,4 @@
+#include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
 #include "powercommscada/identity/ScopeGraph.h"
 #include "powercommscada/project/PartitionCheckpointPackageCodec.h"
@@ -269,6 +270,36 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
     const auto o=QJsonDocument::fromJson(bytes.toByteArray()).object();
     const auto p=text(o,"projectId"),r=text(o,"revisionId");
     const auto payload=participant.toString();
+    if(participant.startsWith(u"statistics.")) {
+        std::optional<QJsonObject> decoded;
+        if(!StatisticsPackageCodec::decode(participant.mid(11),bytes,ProjectPackageImportMode::BackupRestore,&decoded)||!decoded)return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
+        const auto row=decoded->value("record").toObject();const auto cp=text(row,"project_id"),runId=text(row,"run_id"),cr=text(row,"revision_id");
+        const auto from=archive(payload,cp,cr);
+        check("RESTORED_STATISTICS_REQUIRES_FRESH_COVERAGE");
+        if(!historical(from,cp,cr,{},{},{},error))return false;
+        if(participant==u"statistics.runs") {
+            if(!fact({"statistics.run.exists",cp,runId},QByteArray("1"),error)
+                ||!fact({"statistics.run.plan",cp,runId},text(row,"plan_sha256").toLatin1(),error))return false;
+            const auto plan=row["plan_bytes"].toObject();
+            for(const auto &value:plan["sources"].toArray()) {
+                const auto source=value.toObject();
+                if(!pointProvenance(from,cp,cr,text(source,"pointId"),text(source,"bindingId"),text(source,"channelId"),text(source,"nodeId"),error))return false;
+            }
+            for(const auto &value:plan["devices"].toArray()) {
+                const auto device=value.toObject();
+                if(!ref(from,scoped(QStringLiteral("equipment"),cp,cr,text(device,"equipmentId")),Ref::HistoricalProvenance,error)
+                    ||!fact({"statistics.run.device",cp,runId,text(device,"equipmentId")},QByteArray("1"),error))return false;
+            }
+        } else if(participant==u"statistics.batches") {
+            const auto input=row["input_bytes"].toObject();
+            if(!relation({"statistics.run.plan",cp,runId},text(input,"planSha256").toLatin1(),"RECOVERY_STATISTICS_PLAN_MISMATCH",error)
+                ||!node(from,text(row,"node_id"),error))return false;
+        } else if(participant==u"statistics.intervals"||participant==u"statistics.edges") {
+            if(!relation({"statistics.run.exists",cp,runId},QByteArray("1"),"RECOVERY_STATISTICS_RUN_MISSING",error)
+                ||!relation({"statistics.run.device",cp,runId,text(row,"equipment_id")},QByteArray("1"),"RECOVERY_STATISTICS_DEVICE_MISSING",error))return false;
+        }
+        return true;
+    }
     for(const auto kind:{u"batch",u"node",u"operation"})if(participant==PublicationBatchPackageCodec::descriptor(kind).participantId){
         std::optional<QJsonObject> decoded;if(!PublicationBatchPackageCodec::decode(kind,bytes,ProjectPackageImportMode::BackupRestore,&decoded)||!decoded)return fail(error,"RECOVERY_TYPED_RECORD_INVALID");
         const auto row=*decoded;const auto cp=text(row,"projectId"),batch=text(row,"batchId"),cr=text(row,"revisionId");
@@ -596,7 +627,7 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             if(target.contains("feedback")){const auto f=target["feedback"].toObject();if(!pointRefs(sub,cp,cr,text(f,"pointId"),text(f,"bindingId"),{},text(target,"nodeId"),error,enabled))return false;}
             for(const auto &condition:target["permissives"].toArray()){
                 const auto input=condition.toObject();
-                if(!pointRefs(sub,cp,cr,text(input,"pointId"),text(input,"bindingId"),{},text(target,"nodeId"),error,enabled))return false;
+                if(!pointRefs(sub,cp,cr,text(input,"pointId"),text(input,"bindingId"),{},target.contains("operation")?text(input,"nodeId"):text(target,"nodeId"),error,enabled))return false;
             }
         }
         for(const auto &value:record["scenes"].toArray()){
@@ -748,6 +779,7 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto k=scoped(QStringLiteral("partition_checkpoint"),c.projectId,c.configRevision,c.nodeId+":"+r.partitionId);
         if(!entity(k,participant,o,Class::RuntimeBoundary,error,nullptr))return false;
         for(const auto &point:snapshot.points)if(!pointRefs(k,c.projectId,c.configRevision,point.pointId,point.bindingId,point.channelId,c.nodeId,error))return false;
+        if (snapshot.coverage) return fail(error, "RECOVERY_PARTITION_COVERAGE_NOT_SUPPORTED");
         check("PARTITION_CHECKPOINT_REQUIRES_PUBLISHED_PLAN_AND_NEW_SESSION");
         return true;
     }
@@ -757,6 +789,11 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         const auto k=scoped(QStringLiteral("point_checkpoint"),record->projectId,record->configRevision,record->nodeId);
         if(!entity(k,participant,o,Class::RuntimeBoundary,error,nullptr))return false;
         for(const auto &point:snapshot.points)if(!pointRefs(k,record->projectId,record->configRevision,point.pointId,point.bindingId,point.channelId,record->nodeId,error))return false;
+        if (snapshot.coverage) for (const auto &entry : snapshot.coverage->entries) {
+            const auto &point = entry.binding;
+            if (!pointRefs(k, record->projectId, record->configRevision, point.pointId, point.bindingId,
+                    point.channelId, record->nodeId, error)) return false;
+        }
         return true;
     }
     if(participant==u"alarm.runtimeStates"){
@@ -769,6 +806,11 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         e.hasRowVersion=value->state.rowVersion>0;e.rowVersion=value->state.rowVersion;
         if(!requireRuleFingerprint(rule,alarm::alarmRuleFingerprint(r),error))return false;
         if(runtimeSources.size()>=limits.maximumEntities||!charge(384,error))return fail(error,"RECOVERY_RUNTIME_SOURCE_LIMIT");runtimeSources.insert(tuple({r.projectId,r.configRevision,r.ruleId}),{value->state.identity.streamId,value->state.identity.instanceId});
+        if (value->state.coverageEvidence) {
+            for (const auto &id : (*value->state.coverageEvidence)["pointIds"].toArray())
+                if (!pointRefs(k, r.projectId, r.configRevision, id.toString(), {}, {}, r.nodeId, error)) return false;
+            check("POINT_COVERAGE_RESTORE_STALE_REQUIRES_NEW_SESSION");
+        }
         if(value->state.observationEvidence){auto core=alarm::encodeAlarmStateJson(*value)["state"].toObject();for(const auto field:{"rowVersion","acknowledged","acknowledgedBy","acknowledgementId","acknowledgedTime","shelving"})core.remove(field);if(!fact({"alarm.mono.runtimeCore",r.projectId,r.configRevision,r.ruleId},digest(core),error))return false;if(!charge(256,error))return false;runtimeCores.insert(tuple({r.projectId,r.configRevision,r.ruleId}),digest(core));}
         if(r.calculation){for(const auto &id:r.calculation->dependencies)if(!pointRefs(k,r.projectId,r.configRevision,id,{},{},{},error))return false;check("CALCULATED_ALARM_RESTORE_STALE_NO_RAW_REPLAY");}
         if(value->state.composite)for(const auto &operand:value->state.composite->operands){const auto source=scoped(QStringLiteral("alarm_rule"),operand.rule.projectId,operand.rule.configRevision,operand.rule.ruleId);
@@ -789,7 +831,9 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
             {"configRevision",a.identity.configRevision},{"sessionEpoch",QString::number(a.sessionEpoch)},{"pointStreamId",a.identity.streamId},{"snapshotId",a.snapshotId},{"snapshotChunksSha256",QString::fromLatin1(a.chunksSha256.toHex())},{"captureId",a.captureId}}),error))return false;
         if(!fact({"observation.anchor.record",QString::number(value->ordinal)},QCryptographicHash::hash(alarm::encodeAlarmRecoveryAnchorRecord(*value),QCryptographicHash::Sha256).toHex(),error))return false;
         for(const auto &point:value->snapshot.points)if(!pointRefs(k,a.identity.projectId,a.identity.configRevision,point.pointId,point.bindingId,point.channelId,a.identity.nodeId,error))return false;
+        if(value->snapshot.coverage)for(const auto &entry:value->snapshot.coverage->entries){const auto &binding=entry.binding;if(!pointRefs(k,a.identity.projectId,a.identity.configRevision,binding.pointId,binding.bindingId,binding.channelId,a.identity.nodeId,error))return false;}
         for(const auto &rule:value->rules){const auto rk=scoped(QStringLiteral("alarm_rule"),rule.projectId,rule.configRevision,rule.ruleId);if(!ref(k,rk,Ref::Required,error))return false;if(!requireRuleFingerprint(rk,alarm::alarmRuleFingerprint(rule),error))return false;
+            if(value->snapshot.coverage&&value->snapshot.coverage->entries.value(rule.pointId).availability!=realtime::PointAvailability::Current){check("POINT_COVERAGE_RECOVERY_REQUIRES_SCOPED_INPUT");continue;}
             const auto pointBytes=alarm::encodeAlarmAnchorPoint(a,value->snapshot.points.value(rule.pointId));
             if(!fact({"anchor.rule",QString::number(value->ordinal),rule.ruleId},digest(QJsonArray{
                 QString::fromLatin1(alarm::alarmRuleFingerprint(rule)),
@@ -985,6 +1029,8 @@ bool PackageRecoveryCatalogProjector::Impl::append(QStringView participant,QByte
         if(!ref(from,project(cp),Ref::HistoricalProvenance,error))return false;
         const auto actor=participant==u"control.commands"?text(record["actor"].toObject(),"actorId"):text(record,"actorId");
         if(!actor.isEmpty()&&!ref(from,global(QStringLiteral("historical_actor"),actor),Ref::HistoricalProvenance,error))return false;
+        if(participant==u"control.targetOperations"&&record["result"].toObject()["recordType"]=="controlConfigurationReceipt"
+            &&!ref(from,revision(cp,text(record["result"].toObject(),"revisionId")),Ref::HistoricalProvenance,error))return false;
         const auto targets=participant==u"control.commands"?QJsonArray{record["target"]}:record["result"].toObject()["targets"].toArray();
         for(const auto &value:targets){const auto target=value.toObject();
             if(!historical(from,cp,text(target,"configRevision"),text(target,"pointId"),text(target,"targetBindingId"),{},error)||!node(from,text(target,"nodeId"),error))return false;

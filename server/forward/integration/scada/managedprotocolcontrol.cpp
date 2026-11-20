@@ -74,6 +74,10 @@ void ManagedScadaTlsClient::receiveProtocolControl(const QJsonObject &request){
     const auto e=PowerComm::ControlWire::requestExecution(request);if(!e){close();return;}
     ProtocolExecutionRequest r;r.intent={e->projectId,e->commandId,{},e->deadline,e->command};r.nodeId=e->nodeId;r.configRevision=e->configRevision;
     r.bindingId=e->bindingId;r.sourceGeneration=e->sourceGeneration;r.channelId=e->channelId;r.sessionEpoch=e->sessionEpoch;r.channelGeneration=e->channelGeneration;r.ioa=e->ioa;r.close=e->close;
+    if(e->command["schemaVersion"]==QJsonValue(2)){
+        const auto wire=e->command["wireValue"].toObject();r.schemaVersion=2;r.typeId=quint8(wire["typeId"].toInt());
+        r.encodedValue=QByteArray::fromHex(wire["encodedHex"].toString().toLatin1());
+    }
     m_protocolRequest=request;m_protocolExecution=e;m_protocolAuthorizedPhases=0;
     if(!m_protocolExecutor->submit(std::move(r)))close();
 }

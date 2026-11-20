@@ -52,7 +52,17 @@
         "result": {
           "allOf": [
             {
-              "$ref": "../../control/v1/target-set.schema.json"
+              "oneOf": [
+                {
+                  "$ref": "../../control/v1/target-set.schema.json"
+                },
+                {
+                  "$ref": "../../control/v2/target-set.schema.json"
+                },
+                {
+                  "$ref": "../../control/v2/configuration-receipt.schema.json"
+                }
+              ]
             },
             {
               "type": "object",

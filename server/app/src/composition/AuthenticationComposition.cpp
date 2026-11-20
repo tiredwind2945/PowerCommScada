@@ -167,6 +167,8 @@ public:
             u"identity.login", userId,
             result.succeeded() ? u"success" : u"failed", now,auditContext);
         if (!audit) {
+            qCWarning(lcIdentityBootstrap).noquote()
+                << QStringLiteral("Authentication audit failed: %1").arg(audit.error().diagnosticCode);
             if (result.success) {
                 m_sessionService.logout({result.success->issuedSession.rawToken, now});
                 wipe(result.success->issuedSession.rawToken);

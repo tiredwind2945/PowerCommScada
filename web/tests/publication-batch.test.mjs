@@ -14,3 +14,12 @@ test('source response rejects omitted real inputs and unrelated target metadata'
 test('known-old compensation targets one original member with fresh explicit operation and CAS',async()=>{let sent;const client=createPublicationBatchClient({projectId:'project'},async(url,options)=>{sent={url,body:JSON.parse(options.body)};return json(batch());});await client.retryKnownOld(batch(),'b','retry-original');assert.equal(sent.url,'/api/v1/publication-batches/retry-known-old');assert.deepEqual(sent.body,{schemaVersion:1,projectId:'project',batchId:'batch',nodeId:'b',operationId:'retry-original',expectedBatchRowVersion:'1'});assert.equal(Object.hasOwn(sent.body,'proof'),false);});
 
 test('legacy and partition batches retain up to one hundred thousand inputs',()=>{const value=batch();value.nodes[0].inputCount='100000';assert.equal(validateBatch(value,'project'),true);value.schemaVersion=2;for(const n of value.nodes)n.artifactFormat='bundle_v1';assert.equal(validateBatch(value,'project'),true);value.nodes[0].artifactFormat='legacy';assert.equal(validateBatch(value,'project'),true);value.nodes[0].inputCount='100001';assert.equal(validateBatch(value,'project'),false);});
+
+test('configuration success is independent from partial data and summary counts stay exact',()=>{
+  const value={...batch(),status:'ready',runtimeReady:true,dataSummary:{schemaVersion:1,configurationApplied:true,state:'partial',inputCount:'2',availableCount:'1',unavailableCount:'1'}};
+  assert.equal(validateBatch(value,'project'),true);
+  for(const change of [s=>s.state='complete',s=>s.configurationApplied=false,s=>s.availableCount='2',s=>s.inputCount='3',s=>s.unavailableCount='01',s=>s.unavailableCount='1\n',s=>s.schemaVersion=2]){const x=structuredClone(value);change(x.dataSummary);assert.equal(validateBatch(x,'project'),false);}
+  value.dataSummary={...value.dataSummary,state:'pending',availableCount:'0',unavailableCount:'2'};assert.equal(validateBatch(value,'project'),true);
+  value.runtimeReady=false;assert.equal(validateBatch(value,'project'),true);
+  value.dataSummary={...value.dataSummary,state:'complete',availableCount:'2',unavailableCount:'0'};assert.equal(validateBatch(value,'project'),true);
+});

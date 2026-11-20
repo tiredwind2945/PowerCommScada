@@ -45,6 +45,7 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/TrustedRequestSource.h
     include/powercommscada/app/WebShellHttpApi.h
     src/composition/AppConfig.cpp
+    src/composition/RecoveryReview.cpp
     src/runtime/DeploymentBusinessGrant.cpp
     src/composition/AuthenticationComposition.cpp
     src/runtime/EventHistoryConsumer.cpp

@@ -1,3 +1,4 @@
+export const maximumCalculationDefinitions = 4096;
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 export const validVersion = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < (1n << 64n);
 export const types = ['boolean', 'int64', 'float64'];
@@ -10,7 +11,7 @@ export function makeExpression(op='ref',pointId='') {
 }
 export function validateConfiguration(config) {
   const errors=[];
-  if(!config || config.schemaVersion!==1 || !validId(config.projectId) || !validId(config.revisionId) || !Array.isArray(config.definitions) || config.definitions.length>256)return ['计算配置范围或数量无效。'];
+  if(!config || config.schemaVersion!==1 || !validId(config.projectId) || !validId(config.revisionId) || !Array.isArray(config.definitions) || config.definitions.length>maximumCalculationDefinitions)return ['计算配置范围或数量无效。'];
   const ids=new Set();
   for(const definition of config.definitions){
     if(!validId(definition.pointId) || ids.has(definition.pointId))errors.push('结果点 ID 必须有效且唯一。');

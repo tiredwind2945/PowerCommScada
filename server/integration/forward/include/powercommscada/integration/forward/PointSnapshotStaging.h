@@ -26,6 +26,7 @@ struct PointSnapshotImage
     quint64 nextSequence = 0;
     QHash<QString, PointSnapshotValue> points;
     QHash<QString, quint64> sourceGenerations;
+    QByteArray catalogDigest;
 };
 
 /// 单个已认证会话、单个点值流分区的一次性内存暂存器。

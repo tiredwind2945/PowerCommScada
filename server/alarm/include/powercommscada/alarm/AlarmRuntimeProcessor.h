@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/alarm/IAlarmRuntimeRepository.h"
+#include "powercommscada/realtime/PointDependencyIndex.h"
 
 #include <functional>
 #include <map>
@@ -16,8 +17,18 @@ struct ObservationMonoCommit;
 class AlarmRuntimeProcessor final
 {
 public:
+    struct CoveragePlan {
+        realtime::PointDependencyIndex index;
+        QHash<QString, AlarmRule> rules;
+        QByteArray catalogDigest;
+        QString instanceId, streamId;
+        quint64 sessionEpoch = 0;
+        QHash<QString,QSet<QString>> channelPoints,bindingPoints;
+    };
     struct State {
         std::map<QString, std::unique_ptr<AlarmStateMachine>> machines;
+        QHash<QString, std::shared_ptr<const CoveragePlan>> coveragePlans;
+        QHash<QString, std::shared_ptr<realtime::PointPartitionStore>> coverageInputs;
     };
     using Authorize = std::function<bool()>;
     using LiveObserver = std::function<void(const AlarmTransition &, quint64)>;
@@ -28,6 +39,13 @@ public:
     persistence::DbResult<qsizetype> processBoundary(
         const realtime::PointPartitionSnapshot &snapshot,
         const QVector<AlarmRule> &trustedRules);
+    // One verified lifecycle boundary in FIFO order. Changed sources are
+    // determined by the evidence consumer, never by an HTTP caller. No sample
+    // transitions are emitted; unaffected machines/timers are untouched.
+    persistence::DbResult<qsizetype> processCoverageBoundary(
+        const realtime::PointPartitionView &, const QSet<QString> &changedPointIds);
+    persistence::DbResult<qsizetype> processEvidence(
+        const realtime::PointEvidenceBatch &,const QVector<AlarmRule> &,realtime::UtcInstant);
     // Exact read-only FIFO fence. Never restores or queries latest repository
     // state to manufacture a missing machine at an earlier boundary.
     persistence::DbResult<QVector<AlarmRuntimeRecord>> captureBoundary(

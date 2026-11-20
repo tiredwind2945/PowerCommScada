@@ -1,4 +1,5 @@
 import {projectTemplateErrors} from './project-templates.mjs';
+import {runtimeStatisticsErrors} from './runtime-statistics-model.mjs';
 import {templateDeviceErrors} from './card-template-model.mjs';
 import {validateMonitoringDirectory} from './monitoring-schema.mjs';
 export const areaTypes = Object.freeze({general:'一般区域',voltageLevel:'电压等级',bay:'间隔',building:'楼宇',floor:'楼层',room:'房间'});
@@ -52,7 +53,7 @@ function validateDirectoryUnchecked(directory) {
     while(parent){const ancestor=areaMap.get(parent);if(!ancestor || ancestor.stationId!==item.stationId || visited.has(parent)){errors.push('区域层级存在孤儿、跨站关系或循环。');break;}visited.add(parent);parent=ancestor.parentAreaId;if(++depth>8){errors.push('区域层级最多 8 层。');break;}}
   }
   for(const item of equipment){
-    if(!keys(item,['equipmentId','stationId','areaId','name','category','code','description','configurationStatus','attributeDefinitions','attributeValues','slots','pointBindings'],['auxiliaryMonitoring','cardTemplate','projectTemplate']) || !validId(item.equipmentId) || !stationIds.has(item.stationId) || !optionalId(item.areaId) || item.areaId && areaMap.get(item.areaId)?.stationId!==item.stationId || !basic(item) || !validId(item.category) || !['pending','ready'].includes(item.configurationStatus) || ['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>!Array.isArray(item[key]) || item[key].length>128)){errors.push('设备位置、定义或格式无效。');continue;}
+    if(!keys(item,['equipmentId','stationId','areaId','name','category','code','description','configurationStatus','attributeDefinitions','attributeValues','slots','pointBindings'],['auxiliaryMonitoring','cardTemplate','projectTemplate','runtimeStatistics']) || !validId(item.equipmentId) || !stationIds.has(item.stationId) || !optionalId(item.areaId) || item.areaId && areaMap.get(item.areaId)?.stationId!==item.stationId || !basic(item) || !validId(item.category) || !['pending','ready'].includes(item.configurationStatus) || ['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>!Array.isArray(item[key]) || item[key].length>128)){errors.push('设备位置、定义或格式无效。');continue;}
     if(['attributeDefinitions','attributeValues','slots','pointBindings'].some(key=>item[key].some(value=>!object(value)))){errors.push('设备属性、槽或绑定格式无效。');continue;}
     const definitions=new Map(item.attributeDefinitions.map(definition=>[definition.attributeId,definition])),slots=new Map(item.slots.map(slot=>[slot.slotId,slot]));
     if(!unique(item.attributeDefinitions,'attributeId') || !unique(item.attributeValues,'attributeId') || !unique(item.slots,'slotId') || !unique(item.pointBindings,'bindingId') || !unique(item.pointBindings,'slotId'))errors.push('设备属性、槽位或绑定 ID 重复。');
@@ -67,6 +68,7 @@ function validateDirectoryUnchecked(directory) {
     for(const slot of item.slots)if(!keys(slot,['slotId','name','allowedPointTypes','unit','required']) || !validId(slot.slotId) || !text(slot.name,128,true) || !Array.isArray(slot.allowedPointTypes) || !slot.allowedPointTypes.length || new Set(slot.allowedPointTypes).size!==slot.allowedPointTypes.length || slot.allowedPointTypes.some(type=>!Object.hasOwn(pointTypes,type)) || !text(slot.unit,64) || typeof slot.required!=='boolean')errors.push('设备点位槽定义无效。');
     for(const binding of item.pointBindings)if(!keys(binding,['bindingId','slotId','pointId']) || !validId(binding.bindingId) || !slots.has(binding.slotId) || !validId(binding.pointId))errors.push('点位绑定必须引用现有槽和稳定逻辑点。');
     errors.push(...templateDeviceErrors(item));
+    errors.push(...runtimeStatisticsErrors(item));
     if(item.configurationStatus==='ready' && (item.attributeDefinitions.some(definition=>definition.required && !item.attributeValues.some(value=>value.attributeId===definition.attributeId)) || item.slots.some(slot=>slot.required && !item.pointBindings.some(binding=>binding.slotId===slot.slotId))))errors.push('标为已组态的设备须补齐必填属性与槽绑定。');
   }
   const bindingIds=equipment.flatMap(item=>item.pointBindings?.map(binding=>binding?.bindingId) || []);if(new Set(bindingIds).size!==bindingIds.length)errors.push('工程内设备绑定 ID 重复。');

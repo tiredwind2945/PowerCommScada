@@ -1,4 +1,5 @@
 #include "powercommscada/app/CalculatedAlarmPipeline.h"
+#include "powercommscada/app/CalculationRuntime.h"
 #include "powercommscada/alarm/CalculatedAlarmEvidence.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/AlarmRulePackageCodec.h"
@@ -18,7 +19,7 @@ QJsonObject evidence(quint64 sequence,bool value,QString execution="execution"){
     return {{"schemaVersion",1},{"sourceKind","calculated"},{"projectId","project"},{"configRevision","revision"},{"pointId","calculated"},{"definitionSha256",QString(64,'a')},{"executionId",execution},{"sequence",QString::number(sequence)},{"availability","current"},{"value",QJsonObject{{"kind","singlePoint"},{"value",value}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"calculatedAt",QJsonObject{{"seconds",QString::number(10+sequence)},{"nanos",123}}},{"dependencies",QJsonArray{"input"}},{"evidence",QJsonArray{QJsonObject{{"pointId","input"},{"nodeId","actual-node"},{"streamId","actual-stream"},{"sourceGeneration","1"},{"evidenceKind","snapshotBoundary"},{"nextSequence","1"},{"value",QJsonObject{{"kind","singlePoint"},{"value",false}}},{"quality",quality},{"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","10"},{"nanos",0}}}}}},{"errorCode",""}};
 }
 template<class T> persistence::DbResult<T> okay(T v){return persistence::DbResult<T>::success(std::move(v));}
-struct State {QMutex mutex;std::optional<alarm::AlarmRuntimeRecord> record;QVector<alarm::AlarmTransition> transitions;std::atomic<int> writes{0};std::atomic<bool> failWrite{false},holdWrite{false},wrongThread{false};QSemaphore entered,release;QThread *main=QThread::currentThread();};
+struct State {QMutex mutex;alarm::AlarmRule configuredRule=rule();std::optional<alarm::AlarmRuntimeRecord> record;QVector<alarm::AlarmTransition> transitions;std::atomic<int> writes{0};std::atomic<bool> failWrite{false},holdWrite{false},wrongThread{false};QSemaphore entered,release;QThread *main=QThread::currentThread();};
 class Runtime final:public alarm::IAlarmRuntimeRepository {
 public:
     explicit Runtime(std::shared_ptr<State> state):s(std::move(state)){}
@@ -38,7 +39,7 @@ class Backend final:public app::ICalculatedAlarmBackend {
 public:
     explicit Backend(std::shared_ptr<State> state):s(std::move(state)),repo(s),thread(QThread::currentThread()){if(thread==s->main)s->wrongThread=true;}
     ~Backend()override{if(thread!=QThread::currentThread())s->wrongThread=true;}
-    persistence::DbResult<QVector<alarm::AlarmRule>> rules(QStringView,QStringView)override{return okay(QVector<alarm::AlarmRule>{rule()});}
+    persistence::DbResult<QVector<alarm::AlarmRule>> rules(QStringView,QStringView)override{return okay(QVector<alarm::AlarmRule>{s->configuredRule});}
     alarm::IAlarmRuntimeRepository &runtime()override{return repo;}
 private:std::shared_ptr<State>s;Runtime repo;QThread *thread;
 };
@@ -47,12 +48,56 @@ app::CalculatedAlarmPipeline::BackendFactory factory(std::shared_ptr<State>s){re
 class CalculatedAlarmTest final:public QObject {
     Q_OBJECT
 private slots:
+    void unrelatedSourceLossKeepsCalculatedAlarmCurrent();
     void stateMachineSeparatesBaselineLiveFailureAndAcknowledgement();
     void sourceCodecAndBackupNeverInventAcquisitionIdentity();
     void orderedPipelineCommitsAndGuardFailureClosesCurrent();
     void boundedOverflowRequiresResumeAndDoesNotDropIntoCurrent();
     void executionFenceImmediatelyClosesCurrentAndAcknowledgement();
 };
+void CalculatedAlarmTest::unrelatedSourceLossKeepsCalculatedAlarmCurrent(){
+    const auto makeSnapshot=[](QString node,QString point){
+        auto snapshot=std::make_shared<realtime::PointPartitionSnapshot>();
+        snapshot->identity={"project",node,"instance","revision","stream"};
+        snapshot->sessionEpoch=1;snapshot->nextSequence=1;snapshot->snapshotId="snapshot";
+        realtime::PointState value;value.pointId=point;value.bindingId="binding";value.channelId="channel";
+        value.sourceGeneration=1;value.value=false;value.quality.validity=realtime::Validity::Good;
+        value.quality.freshness=realtime::Freshness::Fresh;value.receivedTime={10,0};
+        snapshot->points.insert(point,value);snapshot->sourceGenerations.insert("binding",1);return snapshot;
+    };
+    auto a=makeSnapshot("node-a","other"),b=makeSnapshot("node-b","input");
+    rules::CalculationDefinition healthy;healthy.pointId="calculated";
+    healthy.valueType=rules::CalculationValueType::Boolean;healthy.maxSkewMillis=10000;
+    healthy.inputs={{"input","node-b",rules::CalculationValueType::Boolean,"",10000}};
+    healthy.expression={{"op","ref"},{"pointId","input"}};
+    auto affected=healthy;affected.pointId="affected";affected.inputs[0].pointId="other";
+    affected.inputs[0].nodeId="node-a";affected.expression["pointId"]="other";
+    const rules::CalculationConfiguration configuration{"project","revision",{healthy,affected}};
+    app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+        [](QStringView,QStringView){return true;},[configuration]{return okay(QVector<rules::CalculationConfiguration>{configuration});});
+    runtime.start();QTRY_VERIFY(runtime.point(u"project",u"calculated").has_value());
+    auto initial=*runtime.point(u"project",u"calculated");
+    auto state=std::make_shared<State>();state->configuredRule.calculation->definitionSha256=initial.result.definitionSha256;
+    app::CalculatedAlarmPipeline pipeline(factory(state));
+    const auto submit=[&](const app::CalculatedPointView &view){
+        return pipeline.observe(app::calculatedPointJson(view),runtime.executionGuard(u"project",u"revision",view.executionId,u"calculated"),view.boundary);
+    };
+    QVERIFY(submit(initial));QTRY_VERIFY(pipeline.current(state->configuredRule));
+    const auto writes=state->writes.load();
+    a->points.clear();QTRY_VERIFY(!runtime.point(u"project",u"affected")->result.succeeded());
+    QVERIFY(pipeline.current(state->configuredRule));QCOMPARE(state->writes.load(),writes);
+    QCOMPARE(runtime.point(u"project",u"calculated")->executionId,initial.executionId);
+    // The healthy output still emits the next genuine activation after the
+    // unrelated loss, instead of treating it as a replacement baseline.
+    b->points["input"].value=true;b->nextSequence=2;
+    runtime.observe({b->identity,1,{{1,b->points["input"]}}});
+    QTRY_VERIFY(std::get<bool>(*runtime.point(u"project",u"calculated")->result.value));
+    const auto live=*runtime.point(u"project",u"calculated");QVERIFY(!live.boundary);QVERIFY(submit(live));
+    QTRY_VERIFY(pipeline.current(state->configuredRule));
+    {QMutexLocker lock(&state->mutex);QCOMPARE(state->transitions.size(),1);QCOMPARE(state->transitions[0].kind,alarm::AlarmTransitionKind::Activated);}
+    runtime.invalidate(u"project");QVERIFY(!pipeline.current(state->configuredRule));
+    pipeline.stop();runtime.stop();
+}
 void CalculatedAlarmTest::stateMachineSeparatesBaselineLiveFailureAndAcknowledgement(){
     auto r=rule();QVERIFY(alarm::validateAlarmRule(r));alarm::AlarmStateMachine machine(r);
     QCOMPARE(machine.prepareCalculated(evidence(1,false),{100,0}).decision,alarm::AlarmDecision::NotSynchronized);

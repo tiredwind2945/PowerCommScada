@@ -38,8 +38,9 @@ bool validOperation(const ControlTargetOperationRecord &record) {
     return control::isControlIdentifier(record.projectId) && control::isControlIdentifier(record.operationId)
         && control::isControlIdentifier(record.actorId) && record.requestSha256.size() == 64
         && QByteArray::fromHex(record.requestSha256).toHex() == record.requestSha256
-        && record.result.projectId == record.projectId && record.result.rowVersion && record.result.revisionRowVersion
-        && control::validateControlTargetSet(record.result) && record.createdAtUtc.isValid() && record.createdAtUtc.timeSpec() == Qt::UTC;
+        && (record.patchResult ? (record.patchResult->projectId==record.projectId&&record.patchResult->operationId==record.operationId
+            &&control::validateControlConfigurationReceipt(*record.patchResult)&&record.result.projectId.isEmpty())
+            : (record.result.projectId==record.projectId&&record.result.rowVersion&&record.result.revisionRowVersion&&control::validateControlTargetSet(record.result))) && record.createdAtUtc.isValid() && record.createdAtUtc.timeSpec() == Qt::UTC;
 }
 bool validRecovery(const control::ControlRecoveryRecord &record){
     if(!control::validateControlRecoveryRecord(record))return false;
@@ -58,6 +59,21 @@ bool validRecovery(const control::ControlRecoveryRecord &record){
         &&control::decodeControlCommand(canonical(request["command"].toObject()),&command);
 }
 } // namespace
+QString ControlTargetOperationRecord::revisionId() const { return patchResult?patchResult->revisionId:result.revisionId; }
+QJsonObject ControlTargetOperationRecord::resultJson() const {
+    return patchResult?control::controlConfigurationReceiptToJson(*patchResult):control::controlTargetSetToJson(result);
+}
+bool ControlTargetOperationRecord::decodeResult(QByteArrayView bytes) {
+    if(bytes.size()>control::MaximumDeviceOperationBytes)return false;
+    const auto object=QJsonDocument::fromJson(bytes.toByteArray()).object();
+    if(object.contains("recordType")){
+        control::ControlConfigurationReceipt receipt;
+        if(!control::decodeControlConfigurationReceipt(object,&receipt)||receipt.projectId!=projectId||receipt.operationId!=operationId)return false;
+        result={};patchResult=std::move(receipt);return true;
+    }
+    control::ControlTargetSet set;if(!control::decodeControlTargetSet(bytes,&set)||set.projectId!=projectId)return false;
+    patchResult.reset();result=std::move(set);return true;
+}
 PackageParticipantDescriptor ControlTargetPackageCodec::descriptor() {
     return {QStringLiteral("control.targets"),QStringLiteral("control"),SchemaVersion,
         {QStringLiteral("project.revisions"),QStringLiteral("project.logicalPoints"),QStringLiteral("project.channels"),QStringLiteral("equipment.directory"),QStringLiteral("identity.systemSubjects"),QStringLiteral("alarm.rules")},
@@ -71,13 +87,13 @@ QByteArray ControlTargetPackageCodec::encode(const control::ControlTargetSet &se
 bool ControlTargetPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
     const ReferenceRewriteMap &rewrites,control::ControlTargetSet *set,QString *error) {
     QJsonObject record; control::ControlTargetSet result;
-    if (!set || !envelope(payload,u"controlTargets",control::MaximumControlTargetSetBytes+1024,&record)
+    if (!set || !envelope(payload,u"controlTargets",control::MaximumDeviceOperationBytes+1024,&record)
         || !control::decodeControlTargetSet(canonical(record),&result) || !result.rowVersion || !result.revisionRowVersion) return fail(error);
     if (mode == ProjectPackageImportMode::Clone) {
         if (!rewrite(rewrites,u"project",&result.projectId) || !rewrite(rewrites,u"projectRevision",&result.revisionId)) return fail(error);
         for (auto &target : result.targets) {
-            if (!rewrite(rewrites,u"controlTarget",&target.targetId) || !rewrite(rewrites,u"logicalPoint",&target.pointId)
-                || !rewrite(rewrites,u"sourceBinding",&target.targetBindingId)
+            if (!rewrite(rewrites,u"controlTarget",&target.targetId) || (!target.pointId.isEmpty()&&!rewrite(rewrites,u"logicalPoint",&target.pointId))
+                || (!target.targetBindingId.isEmpty()&&!rewrite(rewrites,u"sourceBinding",&target.targetBindingId))
                 || (!target.equipmentId.isEmpty() && !rewrite(rewrites,u"equipment",&target.equipmentId))) return fail(error);
             for(auto &condition:target.permissives)
                 if(!rewrite(rewrites,u"logicalPoint",&condition.pointId)||!rewrite(rewrites,u"sourceBinding",&condition.bindingId))return fail(error);
@@ -94,7 +110,8 @@ bool ControlTargetPackageCodec::decode(QByteArrayView payload,ProjectPackageImpo
     }
     if (mode != ProjectPackageImportMode::BackupRestore) {
         result.rowVersion = result.revisionRowVersion = 1;
-        for (auto &target : result.targets) { target.enabled = false; target.nodeId.clear(); }
+        for (auto &target : result.targets) { target.enabled = false; target.nodeId.clear();
+            if(target.operation)for(auto &permit:target.permissives)permit.nodeId.clear(); }
         for (auto &scene : result.scenes) {scene.enabled = false;if(scene.trigger)scene.trigger->nodeId.clear();}
     }
     if (!control::validateControlTargetSet(result)) return fail(error);
@@ -144,18 +161,18 @@ QByteArray ControlTargetOperationPackageCodec::encode(const ControlTargetOperati
     if (!validOperation(operation)) return {};
     return encodeEnvelope(u"controlTargetOperation",{{"projectId",operation.projectId},{"operationId",operation.operationId},
         {"actorId",operation.actorId},{"requestSha256",QString::fromLatin1(operation.requestSha256)},
-        {"createdAt",operation.createdAtUtc.toString(Qt::ISODateWithMs)},{"result",control::controlTargetSetToJson(operation.result)}});
+        {"createdAt",operation.createdAtUtc.toString(Qt::ISODateWithMs)},{"result",operation.resultJson()}});
 }
 bool ControlTargetOperationPackageCodec::decode(QByteArrayView payload,ProjectPackageImportMode mode,
     std::optional<ControlTargetOperationRecord> *operation,QString *error) {
     QJsonObject record; ControlTargetOperationRecord result;
-    if (!operation || !envelope(payload,u"controlTargetOperation",control::MaximumControlTargetSetBytes+2048,&record)
+    if (!operation || !envelope(payload,u"controlTargetOperation",control::MaximumDeviceOperationBytes+2048,&record)
         || !fields(record,{"projectId","operationId","actorId","requestSha256","createdAt","result"})
         || !record["result"].isObject()) return fail(error);
     result.projectId=record["projectId"].toString(); result.operationId=record["operationId"].toString();
     result.actorId=record["actorId"].toString();result.requestSha256=record["requestSha256"].toString().toLatin1();
     result.createdAtUtc=QDateTime::fromString(record["createdAt"].toString(),Qt::ISODateWithMs);
-    if (!control::decodeControlTargetSet(canonical(record["result"].toObject()),&result.result)
+    if (!result.decodeResult(canonical(record["result"].toObject()))
         || !validOperation(result) || result.createdAtUtc.toString(Qt::ISODateWithMs)!=record["createdAt"].toString()) return fail(error);
     if (mode == ProjectPackageImportMode::BackupRestore) *operation=std::move(result); else operation->reset();
     if (error) error->clear(); return true;

@@ -235,7 +235,9 @@ def main(argv=None) -> int:
                       "plugins/sqldrivers/libqsqlmysql.so", "plugins/tls/libqopensslbackend.so"],
         }
         for names in required.values():
-            names.extend("share/powercomm/product/" + name for name in ("deploy.py", "package.py", "runtime.py"))
+            names.extend("share/powercomm/product/" + name for name in (
+                "deploy.py", "package.py", "runtime.py", "instance_backup.py", "instance_storage.py", "instance_tasks.py",
+                "instance_host.py", "instance_maintenance.py", "instance_generation.py", "instance_restore.py"))
         required["Scada"].extend("share/powercomm/product/" + name for name in
                                  ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
                                   "preflight.py", "prepare_mysql.py"))

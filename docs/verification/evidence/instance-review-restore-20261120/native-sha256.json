@@ -1,0 +1,6 @@
+{
+  "server/app/powercommscada-server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+  "server/forward/powercomm-forwarderd": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+  "server/tools/package-capture/powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f",
+  "server/tools/migrate-mysql/powercommscada-migrate-mysql": "eae823299197f390a31c77320230a54c0349fd8e22c4cb905872513c148b3df6"
+}

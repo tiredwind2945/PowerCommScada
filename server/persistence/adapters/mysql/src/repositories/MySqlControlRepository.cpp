@@ -1,3 +1,4 @@
+#include "../infrastructure/ControlConfigurationStorage.h"
 #include <powercomm/controlwire/ProtocolRecovery.h>
 #include "powercommscada/control/ControlRecoveryEvidence.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
@@ -39,10 +40,10 @@ const QString selectTargets = QStringLiteral(
 const QString selectCommands = QStringLiteral(
     "SELECT command_json,row_version,command_status,actor_id,idempotency_key,request_sha256,archived,node_id,target_binding_id "
     "FROM control_commands ");
-DbResult<ControlTargetSet> readTargets(const QSqlQuery &query)
+DbResult<ControlTargetSet> readTargets(QSqlDatabase &database, const QSqlQuery &query)
 {
     ControlTargetSet result;
-    if (!decodeControlTargetSet(query.value(0).toByteArray(), &result)
+    if (!decodeStoredControlTargets(database, query.value(0).toByteArray(), &result)
         || result.rowVersion != query.value(1).toULongLong())
         return DbResult<ControlTargetSet>::failure(failure(DbErrorCode::InvalidData, QStringLiteral("CONTROL_TARGETS_CORRUPT")));
     result.revisionRowVersion = query.value(2).toULongLong();
@@ -163,7 +164,7 @@ DbResult<std::optional<ControlTargetSet>> MySqlControlRepository::findTargets(QS
         empty.revisionRowVersion=query.value(0).toULongLong();
         return Result::success(std::move(empty));
     }
-    auto record = readTargets(query); if (!record) return Result::failure(record.error());
+    auto record = readTargets(m_impl->database, query); if (!record) return Result::failure(record.error());
     if (record.value().projectId != projectId || record.value().revisionId != revisionId)
         return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("CONTROL_TARGET_OWNER_MISMATCH")));
     return Result::success(record.takeValue());
@@ -179,11 +180,14 @@ DbResult<std::optional<ControlTargetSet>> MySqlControlRepository::findPublishedT
     query.addBindValue(projectId.toString());
     if (!query.exec()) return Result::failure(sqlFailure(query.lastError(), QStringLiteral("CONTROL_PUBLISHED_TARGET_READ_FAILED")));
     if (!query.next()) return Result::success(std::nullopt);
-    auto record = readTargets(query); if (!record) return Result::failure(record.error());
+    auto record = readTargets(m_impl->database, query); if (!record) return Result::failure(record.error());
     if (record.value().projectId != projectId)
         return Result::failure(failure(DbErrorCode::InvalidData, QStringLiteral("CONTROL_TARGET_OWNER_MISMATCH")));
     return Result::success(record.takeValue());
 }
+
+#include "ControlConfigurationQueries.inc"
+#include "ControlConfigurationPatch.inc"
 
 DbResult<std::optional<ControlTargetSet>> MySqlControlRepository::findTargetOperation(
     QStringView projectId, QStringView operationId, QStringView actorId)
@@ -260,10 +264,11 @@ DbResult<ControlTargetSet> MySqlControlRepository::saveDraft(const ControlTarget
     write.prepare(hasCurrent
         ? QStringLiteral("UPDATE project_control_targets SET row_version=?,targets_json=? WHERE revision_id=? AND row_version=?")
         : QStringLiteral("INSERT INTO project_control_targets(row_version,targets_json,revision_id) VALUES(?,?,?)"));
-    write.addBindValue(QVariant::fromValue(saved.rowVersion)); write.addBindValue(bytes); write.addBindValue(saved.revisionId);
+    write.addBindValue(QVariant::fromValue(saved.rowVersion)); write.addBindValue(controlConfigurationHeader(saved)); write.addBindValue(saved.revisionId);
     if (hasCurrent) write.addBindValue(QVariant::fromValue(expectedSetVersion));
     if (!write.exec() || write.numRowsAffected() != 1) return fail(sqlFailure(write.lastError(), QStringLiteral("CONTROL_TARGET_WRITE_FAILED")));
     write.finish();
+    if (!writeControlConfigurationItems(m_impl->database, saved)) return fail(failure(DbErrorCode::Unavailable, QStringLiteral("CONTROL_ITEMS_WRITE_FAILED")));
     write.prepare(QStringLiteral("UPDATE project_revisions SET row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) "
         "WHERE revision_id=? AND row_version=?"));
     write.addBindValue(saved.revisionId); write.addBindValue(QVariant::fromValue(expectedRevisionVersion));
@@ -361,14 +366,12 @@ DbResult<ControlCommand> MySqlControlRepository::createCommand(const ControlComm
     const auto now = QDateTime::currentDateTimeUtc();
     if (command.deadlineUtc <= now || command.deadlineUtc > now.addSecs(MaximumControlDeadlineSeconds))
         return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_DEADLINE_EXPIRED")));
-    const auto published = findPublishedTargets(command.projectId); if (!published) return fail(published.error());
-    if (!published.value() || published.value()->revisionId != command.target.configRevision)
+    const auto published = findPublishedTarget(command.projectId,command.target.targetId); if (!published) return fail(published.error());
+    if (!published.value() || !published.value()->enabled || controlTargetToJson(*published.value()) != controlTargetToJson(command.target))
         return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_PUBLISHED_TARGET_CHANGED")));
-    bool exact = false;
-    for (const auto &target : published.value()->targets)
-        if (target.enabled && controlTargetToJson(target) == controlTargetToJson(command.target)) exact = true;
-    if (!exact) return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_PUBLISHED_TARGET_CHANGED")));
-    const auto references = validateControlReferences(m_impl->database, *published.value()); if (!references) return fail(references.error());
+    ControlTargetSet referenced;referenced.projectId=command.projectId;referenced.revisionId=command.target.configRevision;
+    referenced.schemaVersion=command.target.operation?2:1;referenced.targets={*published.value()};
+    const auto references = validateControlReferences(m_impl->database, referenced); if (!references) return fail(references.error());
     QSqlQuery capacity(m_impl->database);
     capacity.prepare(QStringLiteral("SELECT COUNT(*) FROM control_commands WHERE project_id=? AND archived=FALSE "
         "AND (command_status IN ('dispatching','sent') OR (command_status IN ('awaiting_approval','ready') AND deadline_at>?))"));
@@ -423,12 +426,12 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
             || (next.target.approvalRequired && next.approver.actorId.isEmpty()))
             return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_DISPATCH_PRECONDITION_FAILED")));
         const auto claims=claimResources(m_impl->database,next,resources.value());if(!claims)return fail(claims.error());
-        const auto published = findPublishedTargets(next.projectId); if (!published) return fail(published.error());
-        bool exact = false;
-        if (published.value()) for (const auto &target : published.value()->targets)
-            if (target.enabled && controlTargetToJson(target) == controlTargetToJson(next.target)) exact = true;
-        if (!exact) return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_PUBLISHED_TARGET_CHANGED")));
-        const auto references = validateControlReferences(m_impl->database,*published.value()); if (!references) return fail(references.error());
+        const auto published = findPublishedTarget(next.projectId,next.target.targetId); if (!published) return fail(published.error());
+        if (!published.value()||!published.value()->enabled||controlTargetToJson(*published.value())!=controlTargetToJson(next.target))
+            return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_PUBLISHED_TARGET_CHANGED")));
+        ControlTargetSet referenced;referenced.projectId=next.projectId;referenced.revisionId=next.target.configRevision;
+        referenced.schemaVersion=next.target.operation?2:1;referenced.targets={*published.value()};
+        const auto references = validateControlReferences(m_impl->database,referenced); if (!references) return fail(references.error());
     } else if (next.executionGeneration != old.executionGeneration)
         return fail(failure(DbErrorCode::Conflict, QStringLiteral("CONTROL_EXECUTION_GENERATION_IMMUTABLE")));
     if(next.status!=ControlStatus::Dispatching&&next.status!=ControlStatus::Sent&&next.status!=ControlStatus::ResultUnknown){
@@ -457,7 +460,7 @@ DbResult<ControlCommand> MySqlControlRepository::transitionCommand(const Control
 DbResult<QVector<ControlCommand>> MySqlControlRepository::pendingFeedback(QStringView projectId){
     using Result=DbResult<QVector<ControlCommand>>;const auto thread=m_impl->check();if(!thread)return Result::failure(thread.error());
     QSqlQuery query(m_impl->database);
-    query.prepare(selectCommands+QStringLiteral("WHERE archived=FALSE AND command_status='sent' AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(command_json USING utf8mb4),'$.reasonCode'))='CONTROL_FEEDBACK_PENDING' ")
+    query.prepare(selectCommands+QStringLiteral("WHERE archived=FALSE AND command_status='sent' ")
         +(projectId.isEmpty()?QString{}:QStringLiteral("AND project_id=? "))+QStringLiteral("ORDER BY deadline_at,project_id,command_id LIMIT 100"));
     if(!projectId.isEmpty())query.addBindValue(projectId.toString());
     if(!query.exec())return Result::failure(sqlFailure(query.lastError(),QStringLiteral("CONTROL_FEEDBACK_READ_FAILED")));

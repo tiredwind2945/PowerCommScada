@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../features/reports/Reports.jsx', import.meta.url).pathname, new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty'}, logLevel: 'silent',
+const compiled = await build({entryPoints: [new URL('../features/reports/Reports.jsx', import.meta.url).pathname, new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty', '.svg':'text'}, logLevel: 'silent',
   plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let Reports, LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation;
 try {
@@ -83,9 +83,11 @@ test('configuration navigation keeps the editing section available and disables 
 
 test('fixed deployment business is shown read-only on login without offering other business choices', () => {
  const html=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary'}});
+ const editable=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary',reselectable:true,version:'1'}});
+ assert.match(editable,/重新选择/);assert.doesNotMatch(html,/重新选择/);
  assert.match(html,/当前业务/);assert.match(html,/辅控系统/);assert.doesNotMatch(html,/name="business"/);
  const unset=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'unconfigured',business:null}});
- assert.match(unset,/首次登录选择业务后固定/);assert.match(unset,/name="business"/);
+ assert.doesNotMatch(unset,/首次登录选择业务后固定/);assert.match(unset,/name="business"/);
 });
 
 

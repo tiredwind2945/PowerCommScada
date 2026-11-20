@@ -11,15 +11,18 @@ namespace powercommscada::integration::forward_ {
 class PointStreamReceiver final
 {
 public:
-    enum class Outcome { SnapshotInstalled, BatchApplied, Duplicate,
+    enum class Outcome { SnapshotInstalled, BatchApplied, EvidenceApplied, Duplicate,
                          AwaitingSnapshot, ResyncRequired, Rejected };
 
     explicit PointStreamReceiver(QHash<QString, TrustedSnapshotBinding> bindings,
         std::shared_ptr<realtime::PointPartitionStore> partition = {});
     Outcome receive(QByteArrayView payload, const ForwardSessionGuard &session,
                     QString *error = nullptr,
-                    realtime::PointPartitionBatch *applied = nullptr);
+                    realtime::PointPartitionBatch *applied = nullptr,
+                    realtime::PointEvidenceBatch *evidence = nullptr,
+                    const realtime::PointPartitionStore::EvidenceAdmission &admission = {});
     void disconnect();
+    bool displayOnly() const { return bool(m_displayPartition); }
     realtime::PointPartitionView readView() const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> readSnapshot() const;
 
@@ -29,6 +32,7 @@ private:
     PointSnapshotCursor m_cursor;
     bool m_hasCursor = false;
     std::shared_ptr<realtime::PointPartitionStore> m_partition;
+    std::shared_ptr<realtime::PointPartitionStore> m_displayPartition;
     PointBatchSequenceGate m_gate;
 };
 

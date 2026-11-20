@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from '../alarms/capacity.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {templatePolicyRoles,readTemplatePolicySource,templatePolicyScope,templatePolicyClients,canonical} from './template-policy-source.mjs';
 import {newTemplateAlarm,chooseTemplateAlarmKind,previewTemplateAlarm,previewTemplateHistory,templateAlarmKinds,editableTemplateAlarm,assertTemplatePolicyPreview,TemplatePolicyPreviewMillis} from './template-policy-model.mjs';
@@ -105,7 +106,7 @@ export function TemplatePolicyEditor({device,directory,context,revisionRowVersio
    <ul>{snapshot.rules.map(record=><li key={record.rule.ruleId}>{record.rule.ruleId} · {conditionNames[record.rule.kind]} · {record.enabled?'启用':'停用'}<button type="button" disabled={!canEdit||!!form||!!reuseSource||!editableTemplateAlarm(snapshot,record)} onClick={()=>chooseAlarm(record.rule.ruleId)}>编辑此告警策略</button></li>)}</ul>
    <div><b>当前历史策略</b><HistorySummary policy={snapshot.point.historyPolicy}/></div>
    {snapshot.role.suggestion&&<div aria-label="固定模板策略建议"><p>建议来自设备锁定版本，阈值与极性须按实际点确认；不自动覆盖已有策略。</p>{snapshot.role.suggestion.alarm&&<button type="button" disabled={!canEdit||!!form||!!reuseSource} onClick={()=>useSuggestion('alarm')}>载入模板普通告警建议</button>}{snapshot.role.suggestion.history&&<button type="button" disabled={!canEdit||!!form||!!reuseSource} onClick={()=>useSuggestion('history')}>载入模板历史建议</button>}</div>}
-   <button type="button" disabled={!canEdit||!!form||!!reuseSource||snapshot.allRuleCount>=256} onClick={()=>chooseAlarm('')}>新建角色告警</button>
+   <button type="button" disabled={!canEdit||!!form||!!reuseSource||snapshot.allRuleCount>=maximumAlarmRules} onClick={()=>chooseAlarm('')}>新建角色告警</button>
    <button type="button" disabled={!canEdit||!!form||!!reuseSource} onClick={editHistory}>编辑角色历史策略</button>
    <button type="button" disabled={!canEdit||!!form||!!reuseSource||!snapshot.peers?.length} onClick={()=>setDistributing(true)}>批量分发当前角色策略</button>
    {distributing&&<TemplatePolicyDistribution source={snapshot} context={context} editable={editable} onClose={()=>setDistributing(false)} onDenied={failure} onSaved={receipt=>{setDistributing(false);setSnapshot(null);current.current.onSaved?.(receipt);}}/>}

@@ -20,6 +20,9 @@ public:
     bool acknowledge(QJsonArray events,QString requestId={});
     bool backup(QString newPath);
     QJsonObject status()const;
+    // Caller has stopped and detached every producer. FIFO drain, then close.
+    bool closeForMaintenance();
+
 signals:
     void ready(bool);
     void stored();

@@ -1,0 +1,1 @@
+ALTER TABLE alarm_recovery_anchors MODIFY record_bytes LONGBLOB NOT NULL, DROP CHECK chk_alarm_anchor_record_size, ADD CONSTRAINT chk_alarm_anchor_record_size CHECK (OCTET_LENGTH(record_bytes) BETWEEN 1 AND 67108864)

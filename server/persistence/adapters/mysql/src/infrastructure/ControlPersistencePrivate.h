@@ -1,3 +1,5 @@
+#include "ControlConfigurationStorage.h"
+#include "DeviceControlReferences.h"
 #pragma once
 
 #include "powercommscada/control/Control.h"
@@ -30,7 +32,12 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
     if (hasDirectory && (!equipment::decodeEquipmentDirectory(equipmentQuery.value(0).toByteArray(), &directory)
         || directory.projectId != set.projectId)) return invalid(QStringLiteral("CONTROL_EQUIPMENT_INVALID"));
     equipmentQuery.finish();
+    if (set.schemaVersion == 2) {
+        const auto reason = validateDeviceControlReferences(database,set,directory);
+        if (!reason.isEmpty()) return invalid(reason);
+    }
     for (const auto &target : set.targets) {
+        if (target.operation) continue;
         if (!target.enabled) continue;
         if (target.configRevision != set.revisionId) return invalid(QStringLiteral("CONTROL_TARGET_REVISION_MISMATCH"));
         for(const auto &condition:target.permissives){
@@ -127,7 +134,7 @@ inline DbResult<void> validateControlReferences(QSqlDatabase &database,
         QStringLiteral("无法读取控制目标"), QStringLiteral("CONTROL_TARGETS_READ_FAILED"), true});
     if (!query.next()) return DbResult<void>::success();
     control::ControlTargetSet set;
-    if (!control::decodeControlTargetSet(query.value(0).toByteArray(), &set)
+    if (!decodeStoredControlTargets(database, query.value(0).toByteArray(), &set)
         || set.projectId != projectId || set.revisionId != revisionId)
         return DbResult<void>::failure({DbErrorCode::InvalidData,
             QStringLiteral("控制目标修订或工程无效"), QStringLiteral("CONTROL_TARGETS_RECORD_INVALID"), false});

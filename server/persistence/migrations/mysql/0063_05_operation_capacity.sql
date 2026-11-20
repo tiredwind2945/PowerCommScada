@@ -1,0 +1,1 @@
+ALTER TABLE recovery_observation_operations MODIFY operation_json LONGBLOB NOT NULL, DROP CHECK recovery_observation_operations_chk_1, ADD CONSTRAINT recovery_observation_operations_chk_1 CHECK (OCTET_LENGTH(operation_json) BETWEEN 1 AND 134217728)

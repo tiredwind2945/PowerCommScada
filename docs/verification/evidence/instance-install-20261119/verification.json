@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "status": "incomplete",
+  "overallPlanComplete": false,
+  "implemented": [
+    "independent_mysql_candidate_installation",
+    "same_transaction_typed_relational_image",
+    "full_table_and_codec_readback",
+    "durable_installation_receipt",
+    "local_forward_sqlite_v2_candidate",
+    "persistent_task_store",
+    "binary_chunk_upload_store",
+    "packaging_registration"
+  ],
+  "mysqlInventory": {
+    "tables": 95,
+    "installedTables": 91,
+    "productionParticipants": 69
+  },
+  "validation": {
+    "ctestTargets": 6,
+    "ctestPassed": 6,
+    "pythonTests": 43,
+    "packageBuildTests": 10,
+    "packageContractTests": 16,
+    "mysqlFixedBinary": {
+      "status": "passed",
+      "coverage": "database_snapshot",
+      "reports": [
+        {
+          "business": "forward",
+          "points": 50000,
+          "participants": 69,
+          "archiveBytes": 642253,
+          "seconds": 235.493,
+          "independentDatabaseVerified": true
+        }
+      ],
+      "captureToolSha256": "153df4dc2cde8204080120ee509a3b97418c8c9604d6293485762e80852b9323",
+      "lateFailureRollbackTested": true,
+      "liveRestoreTested": false,
+      "hostMaintenanceTested": false
+    },
+    "mysqlThreeBusinessLabels50000": "passed_incremental_binary_not_frozen",
+    "originalAccountHttpLogin": false,
+    "realThreeBusinessRuntimeRestoration": false
+  },
+  "pending": [
+    "host_files_and_portable_credentials_inventory",
+    "other_sqlite_queue_installers",
+    "restored_execution_task_isolation",
+    "independent_maintenance_coordinator_and_authorization",
+    "two_process_drain_proof",
+    "deployment_generation_loading_and_pending_activation_login",
+    "node_identity_and_watermark_reconciliation",
+    "shared_web_ui_and_real_browser_e2e",
+    "10000_alarm_rules_4096_calculations_nonempty_history_restore",
+    "actual_process_crash_injection"
+  ],
+  "sourceSha256": {
+    "contracts/instance-backup/v1/README.md": "fb33dbcd85ebebfe76d986427d5fb82bb3c96ffd410700ae39d79a9b24c56431",
+    "packaging/product/instance_backup.py": "67097ba2a4420709aaf99eda0bbd97c37368a33baaea33a0776d489579490a90",
+    "packaging/product/instance_storage.py": "ba7bdcf0278e1b33f17b91311532d6da4b81183791bacb7c9b6dbd803be8d24c",
+    "packaging/product/instance_tasks.py": "385fe2c6097d07bd060d3de0687a2e0006faef9c8b57d6de77300869a4447213",
+    "packaging/product/PowerCommPackaging.cmake": "15b9673562be3695680ef5c07aea77b05ed2b2d4789736aee493e87537a3b43d",
+    "packaging/product/build_linux_package.py": "af10e728753ffe6de835754075886254d172783829fb4e1921bf6651142343c9",
+    "server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlInstanceInstallation.h": "f77798eb10cf71b0308fd4d913297763deade058ee0b3242e90c68fda458d224",
+    "server/persistence/adapters/mysql/include/powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h": "66c3b0d71ef9b3dbff707f7921d4c25569d47e36f0d4b1d6c278229320515100",
+    "server/persistence/adapters/mysql/src/package/InstanceStorageImagePrivate.h": "646c0f852f3d4bc46c3edc158f03aa7d1124758052ffbae5c9684e60d669ba26",
+    "server/persistence/adapters/mysql/src/package/MySqlInstanceInstallation.cpp": "fe9c5a1704ca2c6c76b731ff1333d54f017c165cb34c5e7c29d1f9ac12e50fbd",
+    "server/persistence/adapters/mysql/src/package/MySqlPackageSnapshotRepository.cpp": "fbaa0d483039310b879a92592364068cf3fdd1de50c0d4c0e722f68d63e5d407",
+    "server/tools/package-capture/main.cpp": "e21ebfe26fafe6b629f53b57596f54c4f6a911eb9980012153a1352010d8aad0",
+    "tests/acceptance/run_instance_backup_mysql.py": "6371dfbd1ae015e902042ecbbed8a71363391eaa1a7be8371677b44e6c6f738f",
+    "packaging/product/tests/test_instance_sqlite_restore.py": "0863fcc6df244d13e0d903b5d192e0791271c86483b7ec25a014b7ac78549a8c",
+    "packaging/product/tests/test_instance_tasks.py": "16c22647537f539ccee94fd92363ff5ecb7c6c26866417ff37e511fb07182a1e",
+    "packaging/product/tests/test_instance_native_worker.py": "858156922809da2f057a81043332672596bb1b998c482ad9e165b854937007f7"
+  }
+}

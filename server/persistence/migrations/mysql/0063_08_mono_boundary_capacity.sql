@@ -1,0 +1,1 @@
+ALTER TABLE observation_mono_boundaries MODIFY checkpoint_bytes LONGBLOB NOT NULL, DROP CHECK observation_mono_boundaries_chk_4, ADD CONSTRAINT observation_mono_boundaries_chk_4 CHECK (OCTET_LENGTH(checkpoint_bytes) BETWEEN 1 AND 67108864)

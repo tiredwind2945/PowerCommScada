@@ -1,3 +1,4 @@
+import {validPointCoverage, validCoverageReading} from './coverage.mjs';
 import {createScadaRequester, ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {validPointStateSemantics, validId, validUnsigned, validTime, validPoint, rangeFields, channelKeyFor, validCalculatedHistory, historyProjection, normalizeHistorySample} from './model.mjs';
 const text = (value, maximum) => typeof value === 'string' && value.length <= maximum;
@@ -13,7 +14,7 @@ function ordered(items, key, after = '') {
 }
 const instant = time => BigInt(time.seconds) * 1000000000n + BigInt(time.nanos);
 export function validatePointSet(body, projectId, references, activeRevisionId, catalogPoints) {
-  if (body?.schemaVersion !== 1 || body.projectId !== projectId || !Array.isArray(body.points) || body.points.length !== references.length) fail('实时点集返回范围不匹配。');
+  if (![1,2].includes(body?.schemaVersion) || body.projectId !== projectId || !Array.isArray(body.points) || body.points.length !== references.length) fail('实时点集返回范围不匹配。');
   const expected = new Map(references.map(ref => [JSON.stringify([ref.nodeId, ref.pointId]), ref]));
   const normalized = [];
   let oldRevision = false;
@@ -21,10 +22,15 @@ export function validatePointSet(body, projectId, references, activeRevisionId, 
     const key = JSON.stringify([item?.nodeId, item?.pointId]);
     if (!expected.delete(key) || !['current', 'stale', 'unavailable'].includes(item.availability) || item.availability === 'unavailable' && item.state !== null || item.availability !== 'unavailable' && !item.state) fail('实时点集内容不匹配。');
     const state = item.state;
-    if (!state) {normalized.push(item);continue;}
     const metadata = catalogPoints?.find(point => point.pointId === item.pointId);
     const source = metadata?.sources.find(source => source.nodeId === item.nodeId && source.enabled);
-    if (state.schemaVersion !== 1 || state.projectId !== projectId || state.nodeId !== item.nodeId || !validId(state.configRevision) || !validId(state.instanceId) || !validId(state.streamId) || !validUnsigned(state.sessionEpoch) || !validUnsigned(state.nextSequence) || state.availability !== item.availability || !validPoint(state.point, item.pointId) || state.configRevision === activeRevisionId && source && (source.channelId !== state.point.channelId || source.bindingId !== state.point.bindingId)) fail('点位运行版本或来源已变化，请重新读取点表。');
+    if(item.coverage!==undefined){
+      if(body.schemaVersion!==2||!validId(item.configRevision)||!validPointCoverage(item.coverage,item.availability,state?.point??null)
+        ||state&&(state.schemaVersion!==2||Object.keys(item.coverage).some(key=>state.coverage?.[key]!==item.coverage[key])||state.configRevision!==item.configRevision)
+        ||item.configRevision===activeRevisionId&&source&&(source.bindingId!==item.coverage.bindingId||source.channelId!==item.coverage.channelId))fail('逐点覆盖证据无效。');
+    }
+    if (!state) {normalized.push(item);continue;}
+    if ((state.schemaVersion !== 1 && !(item.coverage&&validCoverageReading(state,item.pointId))) || state.projectId !== projectId || state.nodeId !== item.nodeId || !validId(state.configRevision) || !validId(state.instanceId) || !validId(state.streamId) || !validUnsigned(state.sessionEpoch) || !validUnsigned(state.nextSequence) || state.availability !== item.availability || !validPoint(state.point, item.pointId) || state.configRevision === activeRevisionId && source && (source.channelId !== state.point.channelId || source.bindingId !== state.point.bindingId)) fail('点位运行版本或来源已变化，请重新读取点表。');
     if (state.configRevision !== activeRevisionId) {
       oldRevision = true;
       normalized.push({...item, availability: 'stale', state: {...state, availability: 'stale'}});

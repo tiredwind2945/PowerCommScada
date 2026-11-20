@@ -14,6 +14,9 @@ struct ProtocolExecutionRequest {
     quint64 sessionEpoch=0, channelGeneration=0;
     quint32 ioa=0;
     bool close=false;
+    int schemaVersion=1;
+    quint8 typeId=45;
+    QByteArray encodedValue;
 };
 struct ProtocolExecutionGrant {
     QByteArray digest;

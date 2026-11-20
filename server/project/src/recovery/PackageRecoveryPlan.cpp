@@ -108,7 +108,7 @@ bool decisionShape(const PackageRecoveryDecision &d) {
     return false;
 }
 bool runtimeParticipant(QStringView id) {
-    return id.startsWith(u"history.") || id.startsWith(u"event.") || id.startsWith(u"realtime.")
+    return id.startsWith(u"statistics.") || id.startsWith(u"history.") || id.startsWith(u"event.") || id.startsWith(u"realtime.")
         || (id.startsWith(u"alarm.") && id != u"alarm.rules");
 }
 bool archiveParticipant(QStringView id) {

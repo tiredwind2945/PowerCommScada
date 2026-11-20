@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "$id": "https://powercomm.local/contracts/control/v2/configuration-receipt.schema.json",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "recordType": {
+      "const": "controlConfigurationReceipt"
+    },
+    "projectId": {
+      "$ref": "../v1/target-set.schema.json#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "../v1/target-set.schema.json#/$defs/id"
+    },
+    "operationId": {
+      "$ref": "../v1/target-set.schema.json#/$defs/id"
+    },
+    "rowVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "revisionRowVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "targetCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "sceneCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "equipmentCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "changedTargetIds": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../v1/target-set.schema.json#/$defs/id"
+      }
+    },
+    "changedSceneIds": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../v1/target-set.schema.json#/$defs/id"
+      }
+    },
+    "configurationSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "recordType",
+    "projectId",
+    "revisionId",
+    "operationId",
+    "rowVersion",
+    "revisionRowVersion",
+    "targetCount",
+    "sceneCount",
+    "equipmentCount",
+    "changedTargetIds",
+    "changedSceneIds",
+    "configurationSha256"
+  ]
+}

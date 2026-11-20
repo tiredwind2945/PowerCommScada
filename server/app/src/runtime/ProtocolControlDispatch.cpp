@@ -27,9 +27,11 @@ QJsonObject dispatchProtocolControl(QObject *host,
     if(!host||QThread::currentThread()==host->thread()||!resolve||!current||!authorize
         ||!control::validateControlCommand(command)||command.archived||command.status!=control::ControlStatus::Dispatching
         ||command.target.executionMode!="protocol"||!command.target.protocolControl
-        ||(command.actor.system&&!command.idempotencyKey.startsWith("s."))||command.target.action==control::ControlAction::Setpoint
-        ||command.target.parameterType!=control::ControlParameterType::None)return notSent;
+        ||(command.actor.system&&!command.idempotencyKey.startsWith("s.")))return notSent;
+    const bool typed=command.target.operation.has_value();
     const bool scene=command.idempotencyKey.startsWith("s.");
+    if(typed?(scene||command.actor.system||!command.target.protocolControl->encoding)
+        :(command.target.action==control::ControlAction::Setpoint||command.target.parameterType!=control::ControlParameterType::None))return notSent;
     if(scene){const auto parts=command.idempotencyKey.split('.');
         if(parts.size()!=4||command.commandId!=command.idempotencyKey
             ||control::controlSceneCommandId(parts[1],parts[2],parts[3].toInt())!=command.commandId
@@ -46,6 +48,7 @@ QJsonObject dispatchProtocolControl(QObject *host,
         if(*cancelled||!session||!session->welcome()||!current()
             ||session->welcome()->sessionEpoch!=command.executionGeneration
             ||!session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
+            ||(typed&&!session->welcome()->negotiatedCapabilities.contains("controlTypedDeviceV2"))
             ||(command.target.feedback&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolFeedbackV1"))
             ||(scene&&!session->welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1"))
             ||(command.actor.system&&!session->welcome()->negotiatedCapabilities.contains("controlAutomaticProtocolV1"))){

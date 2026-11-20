@@ -118,6 +118,10 @@ bool EquipmentDirectoryPackageCodec::decode(QByteArrayView payload, ProjectPacka
         }
         for (auto &instance : directory.equipment) {
             const auto sourceOwner = instance.equipmentId;
+            if (instance.runtimeStatistics) {
+                if (!localRewrite(rewrites, u"equipmentSlot", sourceOwner, &instance.runtimeStatistics->running.slotId, error)
+                    || (instance.runtimeStatistics->fault && !localRewrite(rewrites, u"equipmentSlot", sourceOwner, &instance.runtimeStatistics->fault->slotId, error))) return false;
+            }
             if (!rewrite(rewrites, u"equipment", &instance.equipmentId, error)
                 || !rewrite(rewrites, u"station", &instance.stationId, error)
                 || (!instance.areaId.isEmpty() && !rewrite(rewrites, u"area", &instance.areaId, error))) return false;

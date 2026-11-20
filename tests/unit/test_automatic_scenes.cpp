@@ -50,7 +50,7 @@ public:
         return DbResult<QVector<ControlCommand>>::success(results);
     }
     DbResult<QVector<ControlCommand>> pendingFeedback(QStringView project={})override{
-        QVector<ControlCommand> result;for(const auto &c:commands)if(c.status==ControlStatus::Sent&&c.reasonCode=="CONTROL_FEEDBACK_PENDING"&&(project.isEmpty()||c.projectId==project))result.append(c);return DbResult<QVector<ControlCommand>>::success(result);
+        QVector<ControlCommand> result;for(const auto &c:commands)if(c.status==ControlStatus::Sent&&(project.isEmpty()||c.projectId==project))result.append(c);return DbResult<QVector<ControlCommand>>::success(result);
     }
     DbResult<ControlCommand> createCommand(const ControlCommand &command,int maximumPending,std::function<bool()> authorize)override{
         if(unknownCreate)return failed<ControlCommand>(DbErrorCode::CommitResultUnknown);
@@ -106,7 +106,7 @@ realtime::PointPartitionBatch batch(bool value,quint64 seq){
  realtime::PointState p;p.pointId="point";p.bindingId="binding";p.sourceGeneration=7;p.value=value;p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;
  p.receivedTime={QDateTime::currentSecsSinceEpoch(),0};b.updates={{seq,p}};return b;
 }
-std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s,app::AutomaticScenePipeline::AlarmPermit permit={},bool protocolEnabled=false){
+std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s,app::AutomaticScenePipeline::AlarmPermit permit={},bool protocolEnabled=false,app::AutomaticScenePipeline::AlarmDependencies dependencies={}){
  app::ControlHttpApi::RuntimeProvider runtime=[&s](QStringView,const ControlTarget &target){ControlRuntimeState state{"revision","7",5,true,true,true,true,true};state.streamId="stream";auto point=batch(true,1).updates[0].point;
     point.pointId=target.pointId;point.bindingId=target.targetBindingId;if(target.pointId.startsWith("feedback")){point.receivedTime.seconds-=1;point.value=false;}state.observation=point;
     if(s.protocol){state.supportsProtocol=state.supportsProtocolFeedback=state.supportsProtocolScenes=state.supportsAutomaticProtocol=true;}return std::optional<ControlRuntimeState>{state};};
@@ -118,25 +118,42 @@ std::unique_ptr<app::AutomaticScenePipeline> pipeline(Shared &s,app::AutomaticSc
  };
  return std::make_unique<app::AutomaticScenePipeline>([&]{return std::make_unique<Backend>(s);},
  runtime,
- [&](const ControlCommand&,std::function<bool()> authorize){if(!authorize())return QJsonObject{{"notSent",true}};++s.sends;if(s.afterSend){auto callback=std::move(s.afterSend);s.afterSend={};callback();}if(s.revoke)s.allow=false;return QJsonObject{{"state",s.unknown?"result_unknown":"protocol_completed"},{"reasonCode",s.protocol?"CONTROL_PROTOCOL_COMPLETED":"SIMULATED"}};},true,std::move(permit),protocolEnabled);
+ [&](const ControlCommand&,std::function<bool()> authorize){if(!authorize())return QJsonObject{{"notSent",true}};++s.sends;if(s.afterSend){auto callback=std::move(s.afterSend);s.afterSend={};callback();}if(s.revoke)s.allow=false;return QJsonObject{{"state",s.unknown?"result_unknown":"protocol_completed"},{"reasonCode",s.protocol?"CONTROL_PROTOCOL_COMPLETED":"SIMULATED"}};},true,std::move(permit),protocolEnabled,std::move(dependencies));
 }
 }
 class AutomaticScenesTest:public QObject{Q_OBJECT
 private slots:
+ void typedSceneAdmissionDoesNotReplayRecovery();
  void feedbackWorkerAndTimeout();
  void feedbackOverflow();
  void edgesAndQuality();
+ void scopedBoundaryPreservesOtherScenes();
+ void scopedLossStopsOnlyDependentRun();
  void pipelineSequence();
  void unknownAndRevocation();
  void committedAlarmOnly();
  void maintenancePermitRechecked();
+ void alarmDependencyClosureStopsOnlyAffectedRun();
  void boundedQueueFailsClosed();
  void pointRunContinuity();
  void supersededTriggerNeverStarts();
  void protocolPipelineRequiresExplicitPolicyAndFeedback();
 };
+void AutomaticScenesTest::typedSceneAdmissionDoesNotReplayRecovery(){
+ for(const bool committed:{false,true}){
+    Shared s;auto worker=pipeline(s);worker->resume();
+    auto plan=std::make_shared<realtime::PointEvidencePlan>();plan->evidence.identity=batch(false,1).identity;plan->evidence.sessionEpoch=5;
+    for(int i=0;i<80;++i){const auto b=batch(false,i+1);plan->evidence.changes.append({quint64(i+1),realtime::PointEvidenceKind::Baseline,"point",realtime::PointAvailability::Current,b.updates[0].point});plan->steps.append({b,{"point"},true});}
+    plan->records=160;plan->bytes=80*2048;auto gate=std::make_shared<realtime::EvidenceCommit>();
+    const auto admitted=worker->evidence(plan,gate);QTest::qWait(20);const auto premature=s.sends.load();gate->settle(committed);
+    QVERIFY(admitted);QCOMPARE(premature,0);QCOMPARE(worker->rejectedCount(),quint64(0));
+    QVERIFY(worker->live(batch(true,81)));if(committed)QTRY_COMPARE(s.sends.load(),2);
+    else{QTest::qWait(30);QCOMPARE(s.sends.load(),0);QVERIFY(worker->live(batch(false,82)));QVERIFY(worker->live(batch(true,83)));QTRY_COMPARE(s.sends.load(),2);}
+    worker->stop();QCOMPARE(s.sends.load(),2);QCOMPARE(s.repository.commands.size(),2);
+ }
+}
 void AutomaticScenesTest::feedbackWorkerAndTimeout(){
- for(int mode=0;mode<3;++mode){Shared s;auto &t=s.repository.published.targets[0];t.feedback=ControlFeedback{"feedback","feedback-binding","7",true,mode==2?250:5000};
+ for(int mode=0;mode<5;++mode){Shared s;auto &t=s.repository.published.targets[0];t.feedback=ControlFeedback{"feedback","feedback-binding","7",true,mode==2?250:5000};
     auto runtime=[](QStringView,const ControlTarget &t){ControlRuntimeState state{"revision","7",5,true,true,true,true,true};state.streamId="stream";auto p=batch(false,1).updates[0].point;p.pointId=t.pointId;p.bindingId=t.targetBindingId;p.receivedTime.seconds-=1;state.observation=p;return std::optional<ControlRuntimeState>{state};};
     const auto now=QDateTime::currentDateTimeUtc();ControlService service(s.repository,[](const auto&,auto,const auto&,auto,const auto&){return true;},runtime,[](const auto&){return ControlDispatchOutcome::Sent;},true);
     ControlActor actor{"operator","11111111-1111-4111-8111-111111111111",1};
@@ -147,8 +164,16 @@ void AutomaticScenesTest::feedbackWorkerAndTimeout(){
     app::ControlFeedbackPipeline worker([&]{return std::make_unique<Backend>(s);},runtime,true);worker.resume();
     if(mode==0){QTest::qWait(20);auto b=batch(true,2);auto &p=b.updates[0].point;p.pointId="feedback";p.bindingId="feedback-binding";const auto time=QDateTime::currentMSecsSinceEpoch();p.receivedTime={time/1000,quint32(time%1000*1000000)};QVERIFY(worker.live(b));QVERIFY(complete.tryAcquire(1,2000));}
     else if(mode==1){worker.boundary("project","node");QVERIFY(complete.tryAcquire(1,2000));}
-    else QTest::qWait(750);
-    worker.stop();QCOMPARE(s.repository.commands["feedback-command"].status,mode==0?ControlStatus::ProtocolCompleted:ControlStatus::ResultUnknown);
+    else if(mode==2)QTest::qWait(750);
+    else{
+      auto plan=std::make_shared<realtime::PointEvidencePlan>();auto b=batch(false,2);b.updates.clear();plan->evidence={b.identity,b.sessionEpoch,{},{{2,realtime::PointEvidenceKind::PointUnavailable,"feedback",realtime::PointAvailability::SourceUnavailable,{}}}};
+      plan->steps={{b,{"feedback"},false}};plan->records=1;plan->bytes=2048;
+      auto gate=std::make_shared<realtime::EvidenceCommit>();const auto admitted=worker.evidence(plan,gate);const auto premature=complete.tryAcquire(1,20);gate->settle(mode==3);
+      QVERIFY(admitted);QVERIFY(!premature);
+      if(mode==4){auto feedback=batch(true,3);auto &p=feedback.updates[0].point;p.pointId="feedback";p.bindingId="feedback-binding";const auto time=QDateTime::currentMSecsSinceEpoch();p.receivedTime={time/1000,quint32(time%1000*1000000)};QVERIFY(worker.live(feedback));}
+      QVERIFY(complete.tryAcquire(1,2000));
+    }
+    worker.stop();QCOMPARE(s.repository.commands["feedback-command"].status,(mode==0||mode==4)?ControlStatus::ProtocolCompleted:ControlStatus::ResultUnknown);
  }
 }
 void AutomaticScenesTest::feedbackOverflow(){
@@ -172,6 +197,36 @@ void AutomaticScenesTest::edgesAndQuality(){
  b=batch(false,6);QVERIFY(!engine.edge(set,scene,b,b.updates[0]));b=batch(true,7);b.sessionEpoch++;QVERIFY(!engine.edge(set,scene,b,b.updates[0]));
  scene.trigger->kind="pointHigh";scene.trigger->value="9007199254740992";auto point=b.updates[0].point;point.value=quint64(9007199254740993ULL);
  QCOMPARE(rules::AutomaticScenes::condition(*scene.trigger,point),std::optional<bool>(true));point.value=QString("9007199254740993");QVERIFY(!rules::AutomaticScenes::condition(*scene.trigger,point));
+}
+void AutomaticScenesTest::scopedBoundaryPreservesOtherScenes(){
+ Shared s;auto &set=s.repository.published;set.scenes[0].steps.resize(1);
+ auto second=set.scenes[0];second.sceneId="other";second.steps[0].targetId="fan2";
+ second.trigger->pointId="point2";second.trigger->bindingId="binding2";set.scenes.append(second);
+ const auto index=rules::AutomaticScenes::dependencyIndex(set);QVERIFY(index);
+ QCOMPARE(index->affected({{"node","point2"}}),QSet<QString>{"other"});
+ auto worker=pipeline(s);
+ auto input=[](QString point,QString binding,bool value,quint64 seq){auto b=batch(value,seq);b.updates[0].point.pointId=point;b.updates[0].point.bindingId=binding;return b;};
+ QVERIFY(worker->live(batch(false,1)));QVERIFY(worker->live(input("point2","binding2",false,2)));
+ auto boundary=batch(false,3);boundary.updates.clear();QVERIFY(worker->coverageBoundary(boundary,{"point"}));
+ // A recovered true is only a baseline; the unrelated false->true still fires.
+ QVERIFY(worker->coverageBoundary(batch(true,4),{"point"}));
+ QVERIFY(worker->live(input("point2","binding2",true,5)));
+ QTRY_COMPARE(worker->completedCount(),quint64(1));QCOMPARE(s.sends.load(),1);
+ QVERIFY(worker->live(batch(true,6)));QTest::qWait(50);QCOMPARE(s.sends.load(),1);
+ QVERIFY(worker->live(batch(false,7)));QTest::qWait(50);QVERIFY(worker->live(batch(true,8)));
+ QTRY_COMPARE(worker->completedCount(),quint64(2));worker->stop();QCOMPARE(s.sends.load(),2);
+}
+void AutomaticScenesTest::scopedLossStopsOnlyDependentRun(){
+ for(const auto &point:QStringList{"unrelated","point2","permit","feedback"}){
+    Shared s;auto &target=s.repository.published.targets[1];
+    target.permissives={{"permit","permit","permit-binding","7",true}};
+    target.feedback=ControlFeedback{"feedback","feedback-binding","7",true,5000};s.provideFeedback=true;
+    auto worker=pipeline(s);
+    s.afterSend=[&]{auto boundary=batch(false,3);boundary.updates.clear();QVERIFY(worker->coverageBoundary(boundary,{point}));};
+    QVERIFY(worker->live(batch(false,1)));QVERIFY(worker->live(batch(true,2)));
+    if(point=="unrelated")QTRY_COMPARE(worker->completedCount(),quint64(1));else QTRY_VERIFY(s.rejects.load()>0);
+    worker->stop();QCOMPARE(s.sends.load(),point=="unrelated"?2:1);
+ }
 }
 void AutomaticScenesTest::pipelineSequence(){
  Shared s;auto worker=pipeline(s);QVERIFY(worker->live(batch(false,1)));QTest::qWait(50);QVERIFY(worker->live(batch(true,2)));
@@ -234,6 +289,36 @@ void AutomaticScenesTest::maintenancePermitRechecked(){
     auto worker=pipeline(s,[&](const auto &){return permit;});
     const auto b=batch(true,1);alarm::AlarmTransition transition;transition.kind=alarm::AlarmTransitionKind::Activated;transition.ruleId="alarm";transition.projectId="project";transition.configRevision="revision";transition.identity=b.identity;transition.point=b.updates[0].point;transition.sequence=1;transition.transitionId="transition";
     QVERIFY(worker->alarm(transition,5));QTest::qWait(100);worker->stop();QCOMPARE(s.sends,0);
+ }
+}
+void AutomaticScenesTest::alarmDependencyClosureStopsOnlyAffectedRun(){
+ for(int mode=0;mode<5;++mode){
+    Shared s;auto &trigger=*s.repository.published.scenes[0].trigger;
+    trigger.kind="alarmActivated";trigger.ruleId="alarm";trigger.value.clear();
+    QSet<realtime::PointDependencySource> dependencies{{"node","point"},{"node","suppression-leaf"}};
+    if(mode==2)dependencies.clear();
+    if(mode==3)for(int i=0;i<128;++i)dependencies.insert({"node",QString("operand-%1").arg(i)});
+    auto worker=pipeline(s,[](const auto &){return QStringLiteral("same-permit");},false,
+        [&](const auto &,QStringView permit){return permit==u"same-permit"?dependencies:QSet<realtime::PointDependencySource>{};});
+    s.afterSend=[&]{
+        auto boundary=batch(false,3);boundary.updates.clear();
+        // A temporary loss followed by a baseline must not resume the old
+        // multi-step run even when its textual alarm permit is unchanged.
+        const QString point=(mode==0||mode==4)?"unrelated":"suppression-leaf";
+        QVERIFY(worker->coverageBoundary(boundary,{point}));
+        if(mode==1){auto recovery=batch(true,4);recovery.updates[0].point.pointId=point;
+            QVERIFY(worker->coverageBoundary(recovery,{point}));}
+        if(mode==4)dependencies={{"node","point"},{"node","replacement-leaf"}};
+    };
+    const auto b=batch(true,1);alarm::AlarmTransition transition;
+    transition.kind=alarm::AlarmTransitionKind::Activated;transition.ruleId="alarm";
+    transition.projectId="project";transition.configRevision="revision";transition.identity=b.identity;
+    transition.point=b.updates[0].point;transition.sequence=1;transition.transitionId="closure-transition";
+    QVERIFY(worker->alarm(transition,5));
+    if(mode==0)QTRY_COMPARE(worker->completedCount(),quint64(1));
+    else if(mode==1||mode==4)QTRY_VERIFY(s.rejects.load()>0);
+    else QTest::qWait(50);
+    worker->stop();QCOMPARE(s.sends.load(),mode==0?2:(mode==1||mode==4?1:0));
  }
 }
 QTEST_GUILESS_MAIN(AutomaticScenesTest)

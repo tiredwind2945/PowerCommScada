@@ -8,6 +8,7 @@ target_sources(powercommscada_realtime PRIVATE
     include/powercommscada/realtime/PointCheckpoint.h
     include/powercommscada/realtime/IPointCheckpointRepository.h
     src/PointPartitionStore.cpp
+    src/PointDependencyIndex.cpp
     src/PointPartitionCheckpointCodec.cpp
     src/PointCheckpoint.cpp
     src/PartitionedPointStore.cpp

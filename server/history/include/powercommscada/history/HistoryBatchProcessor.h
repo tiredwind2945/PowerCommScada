@@ -2,6 +2,7 @@
 
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/history/IHistorySampleRepository.h"
+#include "powercommscada/realtime/PointEvidencePlan.h"
 
 namespace powercommscada::history {
 
@@ -21,6 +22,8 @@ public:
         const QHash<QString, HistoryRecordPolicy> &policies,
         IHistorySampleRepository *repository);
     void clear() { m_selector.clear(); }
+    persistence::DbResult<qsizetype> processEvidence(const realtime::PointEvidencePlan &,
+        const QHash<QString, HistoryRecordPolicy> &,IHistorySampleRepository *);
     qsizetype trackedPoints() const { return m_selector.trackedPoints(); }
 
 private:

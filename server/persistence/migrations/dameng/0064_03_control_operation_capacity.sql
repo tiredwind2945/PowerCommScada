@@ -1,0 +1,2 @@
+-- DM migration input; real target database verification remains required.
+-- result_json is already BLOB; no column type change is required.

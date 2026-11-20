@@ -222,7 +222,7 @@ void TestAlarmEventRecovery::checkpointCannotForgeKnownStateOrExpiredPendingTime
 }
 void TestAlarmEventRecovery::boundedInputAndRulesRejectWithoutPartialCandidate() {
     auto tooMany=page();for(quint64 seq=1;seq<=101;++seq)tooMany.events.append(input(seq,false));QVERIFY(!alarm::AlarmEventRecovery::prepare(tooMany,catalog(),{500,0}));
-    QVector<alarm::AlarmRule> rules;for(int i=0;i<257;++i){auto r=rule();r.ruleId=QStringLiteral("rule-%1").arg(i);rules.append(r);}
+    QVector<alarm::AlarmRule> rules;for(int i=0;i<alarm::AlarmEventRecovery::MaximumRules+1;++i){auto r=rule();r.ruleId=QStringLiteral("rule-%1").arg(i);rules.append(r);}
     const auto overflow=alarm::AlarmEventRecovery::prepare(page({input(1,false)}),catalog(rules),{500,0});QVERIFY(!overflow);QCOMPARE(overflow.error().code,persistence::DbErrorCode::CapacityExceeded);
     auto oversized=input(1,false);oversized["sourceEventId"]=QString(1024*1024,'x');QVERIFY(!alarm::AlarmEventRecovery::prepare(page({oversized}),catalog(),{500,0}));
 }

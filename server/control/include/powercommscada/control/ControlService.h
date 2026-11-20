@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/control/IControlRepository.h"
+#include <QSet>
 
 namespace powercommscada::control {
 
@@ -53,6 +54,10 @@ public:
 
     ControlResult observeFeedback(QStringView projectId, QStringView commandId,
         const realtime::PointPartitionBatch *liveBatch, const QDateTime &nowUtc, bool inputLost = false);
+    // Trusted ordered scope evidence only; never an HTTP-supplied point list.
+    ControlResult observeDependencyLoss(QStringView projectId, QStringView commandId,
+        const realtime::PointPartitionIdentity &, quint64 sessionEpoch,
+        const QSet<QString> &points, const QDateTime &nowUtc);
     // Read-only request preflight; approval and dispatch remain separate operations.
     QString requestBlockReason(const ControlTarget &target, QStringView projectId,
         const ControlActor &actor, const QDateTime &nowUtc);

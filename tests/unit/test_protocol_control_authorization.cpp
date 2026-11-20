@@ -23,6 +23,34 @@ QJsonObject check(const ControlCommand&c,QString phase="select"){return challeng
 class ProtocolAuthorizationTest:public QObject {
  Q_OBJECT
 private slots:
+ void typedWireIsBoundAndDoesNotDowngrade(){
+    auto c=command();auto &t=c.target;t.action=ControlAction::Setpoint;t.parameterType=ControlParameterType::Decimal;
+    t.minimum="16";t.maximum="30";t.operation=ControlOperation{"温度","℃","0.5",{},0};
+    t.protocolControl=ControlProtocol{"channel-1",1,500,false,ControlEncoding{50,"parameter","","1","0"}};
+    t.feedback=ControlFeedback{"feedback-1","feedback-binding-1","3",false,5000,ControlPredicate{"range","","0.1","0.1"},true};
+    c.parameter={ControlParameterType::Decimal,"22.5"};ControlFeedbackEvidence e;e.armedAtUtc=start;e.deadlineUtc=start.addSecs(5);
+    e.streamId="point-stream";e.baselineReceived={start.toSecsSinceEpoch(),0};c.feedbackEvidence=e;
+    c.requestSha256=controlCommandDigest(c);QVERIFY(validateControlCommand(c));
+    const auto original=controlCommandToJson(c);
+    const auto makeRequest=[&](const QJsonObject &json){auto routed=execution(c);routed.command=json;
+        return QJsonObject{{"protocolVersion",1},{"messageType","ProtocolControlRequest"},{"projectId",c.projectId},{"commandId",c.commandId},
+            {"nodeId",c.target.nodeId},{"instanceId","instance-1"},{"sessionEpoch","9"},{"channelGeneration","7"},
+            {"executionSha256",QString::fromLatin1(routed.digest().toHex())},{"command",json}};};
+    QVERIFY(requestExecution(makeRequest(original)));QVERIFY(pendingProtocolFeedback(original));
+    for(int mode=0;mode<8;++mode){auto changed=original;auto wire=changed["wireValue"].toObject();
+        switch(mode){case 0:wire["encodedHex"]="00000000";break;case 1:wire["encodedHex"]="0000B441";break;
+        case 2:wire["encodedHex"]="0000807f";break;case 3:wire["typeId"]=49;break;
+        case 4:wire["extra"]=true;break;case 5:wire["engineeringValue"]="23";break;
+        case 6:changed["schemaVersion"]=1;break;case 7:changed.remove("feedbackEvidence");break;}
+        if(mode<6)changed["wireValue"]=wire;QVERIFY(!requestExecution(makeRequest(changed)));
+    }
+    auto changed=original;auto wire=changed["wireValue"].toObject();wire["encodedHex"]="00000000";changed["wireValue"]=wire;
+    QJsonObject identity;for(const auto key:{"schemaVersion","projectId","commandId","idempotencyKey","target","parameter","actor","deadline","wireValue"})identity[key]=changed[key];
+    changed["requestSha256"]=QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+    QVERIFY(!requestExecution(makeRequest(changed))); // Rehashed forged bytes still disagree with the source mapping.
+    ProtocolControlAuthorization center(c,"instance-1",7,[]{return start;});QVERIFY(!center.closed());
+    QVERIFY(center.respond(check(c),[](const auto &){return true;})["authorized"].toBool());
+ }
  void protocolFeedbackBaselineAndDigest(){
     auto c=command();c.target.feedback=ControlFeedback{"feedback-1","feedback-binding-1","3",true,5000};
     ControlFeedbackEvidence evidence;evidence.armedAtUtc=start;evidence.deadlineUtc=start.addSecs(5);

@@ -5,6 +5,8 @@
 #include <powercomm/app/runtime/channelmanager.h>
 
 #include <QSet>
+#include <QThread>
+#include <QScopeGuard>
 
 #include <limits>
 
@@ -13,15 +15,15 @@ namespace PowerCommForwarder::Scada {
 using namespace PowerComm::App;
 
 namespace {
-bool localChannelInvalidation(const PointStoreEvent &event,const PointBinding &binding,ProjectRuntime *runtime)
+bool localChannelInvalidation(const PointStoreEvent &event,const PointBinding &binding,ProjectRuntime *runtime, bool lifecycleProof = false)
 {
     if(!runtime||!event.previous||event.current.eventKind!=PointEventKind::CurrentValue
         ||event.propagation.hopCount||event.propagation.originBindingId!=binding.id
         ||event.propagation.originChannelId!=binding.channelId||!event.propagation.originGeneration)return false;
     const auto state=runtime->channelManager()->statistics(binding.channelId);
-    if(!state||state.value().generation!=event.propagation.originGeneration
+    if(!lifecycleProof && (!state||state.value().generation!=event.propagation.originGeneration
         ||(state.value().state!=ChannelState::Disconnected&&state.value().state!=ChannelState::Error
-            &&state.value().state!=ChannelState::Stopping&&state.value().state!=ChannelState::Stopped))return false;
+            &&state.value().state!=ChannelState::Stopping&&state.value().state!=ChannelState::Stopped)))return false;
     const auto &before=*event.previous;const auto &after=event.current;
     if(before.quality.validity==Validity::Bad&&before.quality.failure&&before.quality.oldData)return false;
     auto quality=before.quality;quality.validity=Validity::Bad;quality.failure=true;quality.oldData=true;
@@ -34,6 +36,64 @@ bool localChannelInvalidation(const PointStoreEvent &event,const PointBinding &b
 ManagedPointSource::~ManagedPointSource()
 {
     detach();
+}
+
+bool ManagedPointSource::setDependencyIsolation(bool enabled)
+{
+    if (QThread::currentThread() != thread() || (enabled && (!canStream() || m_partitioned || !m_runtime || m_runtime->thread() != thread()))) return false;
+    m_dependencyIsolation = enabled;
+    m_channelEvidence.clear();
+    if (enabled && m_runtime) {
+        // Establish initial lifecycle state from the attached owner, not from
+        // diagnostic polling. Subsequent changes arrive on its ordered signal.
+        for (auto it = m_channelPoints.cbegin(); it != m_channelPoints.cend(); ++it) {
+            const auto state = m_runtime->channelManager()->statistics({it.key()});
+            if (!state || state.value().state != ChannelState::Running)
+                for (const auto &point : it.value()) m_latest.remove(point);
+        }
+    }
+    return true;
+}
+
+void ManagedPointSource::drainChannelEvidence()
+{
+    if (m_deliveringStore) return;
+    const auto generation = m_attachmentGeneration;
+    const QPointer<ManagedPointSource> self(this);
+    while (m_valid && m_dependencyIsolation && !m_channelEvidence.isEmpty()
+        && m_channelEvidence.head().throughSequence <= m_lastStoreSequence) {
+        const auto evidence = m_channelEvidence.dequeue();
+        for (const auto &point : m_channelPoints.value(evidence.channelId)) m_latest.remove(point);
+        emit channelUnavailable(evidence.channelId);
+        if (!self || generation != m_attachmentGeneration) return;
+    }
+}
+
+QVector<PowerComm::ForwardWire::PointCoverageBinding> ManagedPointSource::coverageCatalog() const
+{
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> result;
+    result.reserve(m_bindings.size());
+    for (const auto &binding : m_bindings) {
+        QString protocol, kind; quint8 type = 0;
+        if (const auto *address = std::get_if<Iec104Address>(&binding.address)) {
+            protocol = QStringLiteral("iec104"); type = address->typeId;
+            switch (type) {
+            case 1: case 2: case 30: kind = QStringLiteral("singlePoint"); break;
+            case 3: case 4: case 31: kind = QStringLiteral("doublePoint"); break;
+            case 11: case 12: case 35: case 15: case 37: kind = QStringLiteral("int64"); break;
+            case 9: case 10: case 13: case 14: case 34: case 36: kind = QStringLiteral("float64"); break;
+            default: return {};
+            }
+        } else if (std::holds_alternative<Iec61850Address>(binding.address)) {
+            protocol = QStringLiteral("iec61850");
+            const auto valueType = m_pointTypes.constFind(binding.pointId.value);
+            if (valueType == m_pointTypes.cend()) return {};
+            kind = *valueType == ValueType::Boolean ? QStringLiteral("singlePoint")
+                : *valueType == ValueType::Integer ? QStringLiteral("int64") : QStringLiteral("float64");
+        } else return {};
+        result.append({binding.pointId.value, binding.id.value, binding.channelId.value, protocol, kind, type});
+    }
+    return result;
 }
 
 QJsonObject ManagedPointSource::deliveryStatus() const
@@ -66,6 +126,8 @@ QJsonObject ManagedPointSource::deliveryStatus() const
         {"storeSequence", QString::number(m_store ? m_store->sequence() : 0)},
         {"observedStoreSequence", QString::number(m_lastStoreSequence)},
         {"runtimeQueueFullErrors", QString::number(m_queueFullErrors)},
+        {"pendingChannelEvidence", m_channelEvidence.size()},
+        {"channelEvidenceLimit", PointRuntimeStore::MaximumPendingEvents},
         {"expectedInputPoints", m_bindings.size()}, {"latestInputPoints", m_latest.size()},
         {"missingInputPoints", m_bindings.size() - m_latest.size()},
         {"inputPendingEvents", input.pendingEvents}, {"inputPendingBytes", input.pendingBytes},
@@ -90,6 +152,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
     for (const PointDefinition &point : project.points) {
         if (point.id.isEmpty() || pointIds.contains(point.id.value)) return true;
         pointIds.insert(point.id.value);
+        m_pointTypes.insert(point.id.value, point.valueType);
     }
     QHash<QString, ChannelDefinition> channels;
     for (const ChannelDefinition &channel : project.channels)
@@ -118,6 +181,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
         }
         bindingIds.insert(binding.id.value);
         m_bindings.insert(binding.pointId.value, binding);
+        m_channelPoints[binding.channelId.value].append(binding.pointId.value);
     }
     // Every enabled input must be supported; output-only definitions and
     // disabled input intent do not count toward the upstream input set.
@@ -142,10 +206,34 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
     m_storeConnections.append(connect(runtime, &ProjectRuntime::runtimeError, this,
         [this](const AppError &error) {
             if (error.code == AppErrorCode::QueueFull
-                && m_queueFullErrors < std::numeric_limits<quint64>::max()) ++m_queueFullErrors;
+                && m_queueFullErrors < std::numeric_limits<quint64>::max()) {
+                ++m_queueFullErrors;
+                // A shared runtime queue can lose input before it receives a
+                // Store sequence. No later cursor gap can prove that loss or
+                // its scope. Retire the source even if another subscriber has
+                // already closed TLS and disabled its coverage mode.
+                if (m_valid) { m_valid = false; emit invalidated(); }
+            }
         }));
     if(m_attachmentGeneration==std::numeric_limits<quint64>::max()){detach();return false;}
     const auto generation=m_attachmentGeneration;
+    m_storeConnections.append(connect(runtime->channelManager(), &ChannelManager::channelStateChanged,
+        this, [this, generation](const ChannelStateSnapshot &state) {
+            if (!m_valid || !m_dependencyIsolation || generation != m_attachmentGeneration
+                || !m_runtime || !m_channelPoints.contains(state.channelId.value)) return;
+            const auto current = m_runtime->channelManager()->statistics(state.channelId);
+            if (!current || current.value().generation != state.generation
+                || current.value().state != state.state) return;
+            if (state.state == ChannelState::Running) return; // Recovery requires an actual first value.
+            // Lifecycle notifications can precede queued Store callbacks. Bind
+            // the range change to that exact Store prefix, without reordering
+            // already observed inputs or a rapid subsequent recovery.
+            if (m_channelEvidence.size() >= PointRuntimeStore::MaximumPendingEvents) {
+                m_valid = false; emit invalidated(); return;
+            }
+            m_channelEvidence.enqueue({state.channelId.value, state.generation, m_store->sequence()});
+            drainChannelEvidence();
+        }, Qt::DirectConnection));
     const bool ownerDelivery=m_store->thread()==thread();
     const auto baseline=m_store->sequence();
     const auto deliver=
@@ -161,7 +249,44 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
                 emit invalidated();
                 return;
             }
+            m_deliveringStore = true;
+            const auto deliveryFinished = qScopeGuard([this, self, generation] {
+                if (self && generation == m_attachmentGeneration) {
+                    m_deliveringStore = false; drainChannelEvidence();
+                }
+            });
             m_lastStoreSequence = event.sequence;
+            const auto input = m_bindings.constFind(event.current.pointId.value);
+            bool lifecycleProof = false;
+            if (m_dependencyIsolation && input != m_bindings.cend()) {
+                for (const auto &pending : m_channelEvidence) {
+                    if (pending.channelId == input->channelId.value
+                        && pending.generation == event.propagation.originGeneration
+                        && event.sequence <= pending.throughSequence) { lifecycleProof = true; break; }
+                }
+            }
+            if (m_dependencyIsolation && input != m_bindings.cend()
+                && localChannelInvalidation(event, *input, runtime, lifecycleProof)) {
+                m_latest.remove(event.current.pointId.value);
+                emit localInvalidationAdvanced(event.sequence);
+                if (self && generation == m_attachmentGeneration) drainChannelEvidence();
+                return;
+            }
+            if (m_dependencyIsolation && input != m_bindings.cend() && !lifecycleProof
+                && event.propagation.hopCount == 0 && event.propagation.originBindingId == input->id
+                && event.propagation.originChannelId == input->channelId && runtime) {
+                const auto channel = runtime->channelManager()->statistics(input->channelId);
+                if (!channel || event.propagation.originGeneration > channel.value().generation) {
+                    m_valid = false; emit invalidated(); return;
+                }
+                const auto state = channel.value().state;
+                if (event.propagation.originGeneration < channel.value().generation
+                    || state == ChannelState::Disconnected || state == ChannelState::Error
+                    || state == ChannelState::Stopping || state == ChannelState::Stopped) {
+                    // A proven retired generation cannot resurrect a point.
+                    emit localInvalidationAdvanced(event.sequence); return;
+                }
+            }
             if (event.propagation.hopCount == 0
                 && m_bindings.contains(event.current.pointId.value)){
                 emit rawObserved(event);
@@ -203,6 +328,7 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
             emit projectedObserved(observation);
             if(!self||generation!=m_attachmentGeneration||!m_valid)return;
             emit observed(current);
+            if (self && generation == m_attachmentGeneration) drainChannelEvidence();
         };
     if(ownerDelivery){
         // RuntimeHost and this adapter share an owner thread. Consume the
@@ -229,6 +355,8 @@ bool ManagedPointSource::attach(ProjectRuntime *runtime,
 void ManagedPointSource::detach()
 {
     m_partitioned = false;
+    m_dependencyIsolation = false; m_deliveringStore = false;
+    m_channelPoints.clear(); m_pointTypes.clear(); m_channelEvidence.clear();
     m_valid=false;
     if(m_attachmentGeneration<std::numeric_limits<quint64>::max())++m_attachmentGeneration;
     for(const auto &connection:m_storeConnections)disconnect(connection);

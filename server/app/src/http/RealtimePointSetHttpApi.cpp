@@ -1,3 +1,4 @@
+#include "PointReadingJson_p.h"
 #include "powercommscada/app/RealtimePointSetHttpApi.h"
 
 #include "powercommscada/app/RealtimePointHttpApi.h"
@@ -66,18 +67,7 @@ transport::HttpResponse error(const transport::HttpRequest &request,
 QJsonObject stateJson(const realtime::PointPartitionView &snapshot,
                       const realtime::PointState &point)
 {
-    return {{QStringLiteral("schemaVersion"), 1},
-            {QStringLiteral("projectId"), snapshot.identity().projectId},
-            {QStringLiteral("nodeId"), snapshot.identity().nodeId},
-            {QStringLiteral("instanceId"), snapshot.identity().instanceId},
-            {QStringLiteral("configRevision"), snapshot.identity().configRevision},
-            {QStringLiteral("streamId"), snapshot.identity().streamId},
-            {QStringLiteral("sessionEpoch"), QString::number(snapshot.sessionEpoch())},
-            {QStringLiteral("nextSequence"), QString::number(snapshot.nextSequence())},
-            {QStringLiteral("availability"), snapshot.availability()
-                == realtime::PartitionAvailability::Current
-                    ? QStringLiteral("current") : QStringLiteral("stale")},
-            {QStringLiteral("point"), pointStateJson(point)}};
+    return pointReadingJson(snapshot,point.pointId);
 }
 
 } // namespace
@@ -166,6 +156,48 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestPoints(
             QStringLiteral("POINT_SET_QUERY_INVALID"), QStringLiteral("点集查询参数无效")));
     return readPoints(request,*query,false);
 }
+QFuture<transport::HttpResponse> RealtimePointSetHttpApi::summarize(const transport::HttpRequest &request)
+{
+    const auto invalid = [&] { return session_http::ready(error(request,400,"POINT_SUMMARY_INVALID","点组摘要参数无效或超出预算")); };
+    if (request.method!="GET" || !request.body.isEmpty() || request.query.size()>32768) return invalid();
+    QMap<QString,QString> parameters;
+    for(const auto &field:request.query.split('&')) {
+        const auto separator=field.indexOf('=');
+        if(separator<=0 || field.indexOf('=',separator+1)>=0) return invalid();
+        const auto name=field.left(separator);
+        const auto value=decode(field.mid(separator+1));
+        if(!value || parameters.contains(name) || (name!="projectId"&&name!="revisionId"&&name!="groups")) return invalid();
+        parameters.insert(name,*value);
+    }
+    if(parameters.size()!=3) return invalid();
+    RealtimePointSetQuery query;
+    query.projectId=parameters["projectId"];
+    query.expectedRevision=parameters["revisionId"];
+    static const QRegularExpression id("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$");
+    if (!id.match(query.projectId).hasMatch() || !id.match(query.expectedRevision).hasMatch()) return invalid();
+    QJsonParseError failure;
+    const auto raw=parameters["groups"];
+    if(raw.contains('\\'))return invalid();
+    const auto document=QJsonDocument::fromJson(raw.toUtf8(),&failure);
+    if(failure.error!=QJsonParseError::NoError || !document.isArray() || document.array().isEmpty() || document.array().size()>64) return invalid();
+    QSet<QString> references;qsizetype fields=2*document.array().size();
+    for(const auto &value:document.array()) {
+        const auto group=value.toObject();const auto key=group["key"].toString();
+        if(group.size()!=2 || !id.match(key).hasMatch() || query.summaryGroups.contains(key) || !group["points"].isArray() || group["points"].toArray().isEmpty()) return invalid();
+        QSet<QString> local;
+        for(const auto &entry:group["points"].toArray()) {
+            fields+=2;
+            const auto point=entry.toObject();const auto node=point["nodeId"].toString(),pointId=point["pointId"].toString();
+            const auto ref=node+"/"+pointId;
+            if(point.size()!=2 || !id.match(node).hasMatch() || !id.match(pointId).hasMatch() || local.contains(ref)) return invalid();
+            local.insert(ref);query.summaryGroups[key].append({node,pointId});
+            if(!references.contains(ref)){references.insert(ref);query.points.append({node,pointId});}
+            if(references.size()>128) return invalid();
+        }
+    }
+    if(raw.count(QRegularExpression(QStringLiteral("\"[^\"]*\"\\s*:")))!=fields)return invalid();
+    return readPoints(request,query,false);
+}
 QFuture<transport::HttpResponse> RealtimePointSetHttpApi::latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query)
 {
     if(query.points.size()>288)return session_http::ready(error(request,400,"POINT_SET_QUERY_INVALID","画面点集超限"));
@@ -228,6 +260,9 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
         QVector<identity::ScopeGraphStamp> scopeStamps;
         if (!m_scopeAccess.capture(query.projectId, scopeStamps))
             return error(context, 403, QStringLiteral("POINT_ACCESS_DENIED"), QStringLiteral("点位范围尚不可用"));
+        if(!query.summaryGroups.isEmpty()) for(const auto &stamp:scopeStamps)
+            if(stamp.revisionId!=query.expectedRevision)
+                return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
         for (const auto &reference : query.points) {
             if (!m_scopeAccess.allows(session.user.userId, session.authorization.bindings,
                 u"point.read", query.projectId, reference.pointId, now))
@@ -246,17 +281,19 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
             const auto store = *route;
             routedStores.insert(it.key(), store);
             if (!store) { partitioned.insert(it.key(), std::nullopt); continue; }
+            if(!query.summaryGroups.isEmpty() && store->revisionId()!=query.expectedRevision)
+                return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
             if (store->projectId() != query.projectId || store->nodeId() != it.key()
                 || (!fixedRevision.isEmpty() && fixedRevision != store->revisionId()))
                 return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
             fixedRevision = store->revisionId();
-            partitioned.insert(it.key(), store->read(it.value(), screen ? 288 : MaximumPoints, true));
+            partitioned.insert(it.key(), store->read(it.value(), !query.summaryGroups.isEmpty() ? 128 : screen ? 288 : MaximumPoints, true));
         }
         QHash<QString, QHash<QString, realtime::PartitionPointRead>> routedPoints;
         for (auto it = partitioned.cbegin(); it != partitioned.cend(); ++it)
             if (it.value()) for (const auto &point : it.value()->points)
                 routedPoints[it.key()].insert(point.pointId, point);
-        QJsonArray output;
+        QJsonArray output;bool coveredResponse=false;
         for (const auto &reference : query.points) {
             if (!partitioned.contains(reference.nodeId) && !snapshots.contains(reference.nodeId))
                 snapshots.insert(reference.nodeId, m_reader(reference.nodeId, query.projectId));
@@ -288,24 +325,42 @@ QFuture<transport::HttpResponse> RealtimePointSetHttpApi::readPoints(const trans
                 continue;
             }
             const auto snapshot = snapshots.value(reference.nodeId);
+            if(!query.summaryGroups.isEmpty() && snapshot && snapshot.identity().configRevision!=query.expectedRevision)
+                return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
             if (snapshot && !fixedRevision.isEmpty() && snapshot.identity().configRevision != fixedRevision)
                 return error(context, 503, QStringLiteral("REALTIME_ROUTE_CHANGED"), QStringLiteral("运行版本已变化，请重新读取"));
-            const auto point = snapshot.point(reference.pointId);
-            if (snapshot && snapshot.identity().projectId == query.projectId
-                && snapshot.identity().nodeId == reference.nodeId
-                && point.has_value()) {
-                item.insert(QStringLiteral("availability"), snapshot.availability()
-                    == realtime::PartitionAvailability::Current
-                        ? QStringLiteral("current") : QStringLiteral("stale"));
-                item.insert(QStringLiteral("state"),
-                    stateJson(snapshot, *point));
+            if(snapshot&&snapshot.identity().projectId==query.projectId&&snapshot.identity().nodeId==reference.nodeId){
+                const auto reading=pointReadingJson(snapshot,reference.pointId);
+                if(!reading.isEmpty()){
+                    item["availability"]=reading["availability"];
+                    if(!reading["point"].isNull())item["state"]=reading;
+                    if(reading.contains("coverage")){item["coverage"]=reading["coverage"];item["configRevision"]=snapshot.identity().configRevision;coveredResponse=true;}
+                }
             }
             output.push_back(item);
         }
-        auto response = transport::HttpResponse::json({
-            {QStringLiteral("schemaVersion"), 1},
-            {QStringLiteral("projectId"), query.projectId},
-            {QStringLiteral("points"), output}});
+        QJsonObject body{{"schemaVersion",coveredResponse?2:1},{"projectId",query.projectId}};
+        if(query.summaryGroups.isEmpty()) body["points"]=output;
+        else {
+            body["schemaVersion"]=1;
+            QHash<QString,bool> current;
+            for(const auto &value:output) {
+                const auto item=value.toObject(),state=item["state"].toObject();
+                if(!state.isEmpty() && state["configRevision"]!=query.expectedRevision)
+                    return error(context,409,"REALTIME_ROUTE_CHANGED","运行版本已变化，请重新读取");
+                const auto quality=state["point"].toObject()["quality"].toObject();
+                current[item["nodeId"].toString()+"/"+item["pointId"].toString()]=item["availability"]=="current"
+                    && quality["validity"]=="good" && quality["freshness"]=="fresh"
+                    && quality["test"]==false && quality["substituted"]==false;
+            }
+            QJsonArray groups;
+            for(auto it=query.summaryGroups.cbegin();it!=query.summaryGroups.cend();++it) {
+                int valid=0;for(const auto &ref:it.value()) if(current.value(ref.nodeId+"/"+ref.pointId)) ++valid;
+                groups.append(QJsonObject{{"key",it.key()},{"total",int(it.value().size())},{"current",valid},{"unknown",int(it.value().size())-valid}});
+            }
+            body["configRevision"]=query.expectedRevision;body["groups"]=groups;
+        }
+        auto response=transport::HttpResponse::json(body);
         if (response.body.size() > MaximumResponseBytes)
             return error(context, 503, QStringLiteral("REALTIME_RESPONSE_LIMIT"),
                          QStringLiteral("点集响应超出上限，请缩小页大小"));

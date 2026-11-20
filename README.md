@@ -35,6 +35,8 @@ npm --prefix web run verify:build
 
 输出 `.build/delivery-artifacts/powercommscada-linux-dev.tar.gz`。开发包不是正式发布验收；安装、升级和恢复使用同目录下的产品交付工具。开发启动和页面预览归 [tools/dev](tools/dev/README.md)，本机维护归 [tools/ops](tools/ops/README.md)，原生 CLI 源码归 `server/tools`。
 
+三业务备份恢复当前按最小范围冻结：提供限定环境的维护备份、待启用恢复核查和启用前回退，不提供恢复副本的业务启用。见[最小操作说明](docs/interfaces/普通ZIP备份恢复最小操作说明.md)。
+
 ## 目录职责
 
 | 目录 | 内容 |

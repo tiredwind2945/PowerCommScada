@@ -61,7 +61,7 @@ same transaction. Missing or uninitialized consumers are blockers. A retained
 baseline is a proof of the removed prefix; it cannot convert an unknown old
 interval into timed input or revive a previous process epoch.
 
-Limits: 256 rules per node, complete source/dependency coverage, 128 admitted
+Limits: 10000 rules per node, complete source/dependency coverage, 128 admitted
 sources and channels per clock fence, 64 KiB per original record, 100 records /
 1 MiB per batch, and the existing bounded disk/write/FIFO quotas. A limit failure
 is explicit evidence loss, never successful prefix recovery.

@@ -11,8 +11,8 @@ namespace powercommscada::history {
 HistoryBatchQueue::HistoryBatchQueue(
     Process process, QObject *parent,
     std::chrono::milliseconds retryInterval,
-    std::chrono::milliseconds stopDrainBudget)
-    : QObject(parent), m_process(std::move(process))
+    std::chrono::milliseconds stopDrainBudget,CoverageProcess coverage)
+    : QObject(parent), m_process(std::move(process)),m_coverage(std::move(coverage))
     , m_stopDrainBudget(std::max(stopDrainBudget, std::chrono::milliseconds(1)))
 {
     m_pool.setMaxThreadCount(1);
@@ -33,7 +33,7 @@ HistoryBatchQueue::~HistoryBatchQueue()
 }
 
 bool HistoryBatchQueue::submit(realtime::PointPartitionBatch batch,
-                               QHash<QString, HistoryRecordPolicy> policies)
+                               QHash<QString, HistoryRecordPolicy> policies,std::shared_ptr<realtime::EvidenceCommit> commit)
 {
     const qsizetype count = batch.updates.size();
     if (batch.sessionEpoch == 0 || count < 1 || count > 1024
@@ -46,7 +46,7 @@ bool HistoryBatchQueue::submit(realtime::PointPartitionBatch batch,
     // Append every observation in order; never replace intermediate transitions.
     // Small protocol frames share one bounded transaction only within an identical
     // stream/session/revision/policy and a contiguous sequence range.
-    if (!m_pending.empty()
+    if (!m_pending.empty() && !m_pending.back().evidence
         && m_pendingUpdates + m_inFlightUpdates + count <= MaximumPendingUpdates) {
         auto &tail = m_pending.back();
         const auto &a = tail.batch.identity;
@@ -61,7 +61,7 @@ bool HistoryBatchQueue::submit(realtime::PointPartitionBatch batch,
             && a.projectId == b.projectId && a.nodeId == b.nodeId
             && a.instanceId == b.instanceId && a.configRevision == b.configRevision
             && a.streamId == b.streamId && tail.batch.sessionEpoch == batch.sessionEpoch
-            && tail.policies == policies) {
+            && tail.policies == policies && tail.commit == commit) {
             tail.batch.updates += batch.updates;
             ++tail.sourceBatches;
             m_pendingUpdates += count;
@@ -75,7 +75,7 @@ bool HistoryBatchQueue::submit(realtime::PointPartitionBatch batch,
         return false;
     }
     m_pendingUpdates += count;
-    m_pending.push_back(Work{std::move(batch), std::move(policies)});
+    m_pending.push_back(Work{std::move(batch), std::move(policies),1,std::move(commit)});
     if (!m_running && !m_waitingRetry) startWorkerLocked();
     return true;
 }
@@ -84,6 +84,16 @@ void HistoryBatchQueue::startWorkerLocked()
 {
     m_running = true;
     m_pool.start([this] { drain(); });
+}
+
+bool HistoryBatchQueue::submitEvidence(std::shared_ptr<const realtime::PointEvidencePlan> plan,
+    QHash<QString,HistoryRecordPolicy> policies,std::shared_ptr<realtime::EvidenceCommit> commit){
+    if(!plan||!commit||!m_coverage||plan->evidence.changes.isEmpty()||plan->evidence.changes.size()>1024)return false;
+    QMutexLocker lock(&m_mutex);if(m_stopping)return false;
+    const auto count=plan->evidence.changes.size();
+    if(m_pending.size()+(m_inFlightUpdates>0?1:0)>=MaximumPendingBatches||m_pendingUpdates+m_inFlightUpdates+count>MaximumPendingUpdates){++m_rejected;return false;}
+    Work work;work.policies=std::move(policies);work.commit=std::move(commit);work.evidence=std::move(plan);
+    m_pendingUpdates+=count;m_pending.push_back(std::move(work));if(!m_running&&!m_waitingRetry)startWorkerLocked();return true;
 }
 
 void HistoryBatchQueue::drain()
@@ -103,11 +113,15 @@ void HistoryBatchQueue::drain()
             }
             work = std::move(m_pending.front());
             m_pending.pop_front();
-            m_inFlightUpdates = work.batch.updates.size();
+            m_inFlightUpdates = work.count();
             m_pendingUpdates -= m_inFlightUpdates;
+        }
+        if(work.commit&&!work.commit->wait()){
+            QMutexLocker lock(&m_mutex);m_inFlightUpdates=0;m_rejected+=work.sourceBatches;continue;
         }
         const auto result = [&]() -> persistence::DbResult<qsizetype> {
             try {
+                if(work.evidence&&m_coverage)return m_coverage(*work.evidence,work.policies);
                 if (m_process) return m_process(work.batch, work.policies);
                 return persistence::DbResult<qsizetype>::failure({
                     persistence::DbErrorCode::Unavailable,
@@ -140,7 +154,7 @@ void HistoryBatchQueue::drain()
                 m_pending.clear();
                 m_pendingUpdates = 0;
             } else {
-                m_pendingUpdates += work.batch.updates.size();
+                m_pendingUpdates += work.count();
                 m_pending.push_front(std::move(work));
             }
             m_inFlightUpdates = 0;

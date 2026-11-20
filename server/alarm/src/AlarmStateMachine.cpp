@@ -1,4 +1,5 @@
 #include "powercommscada/alarm/AlarmStateMachine.h"
+#include "powercommscada/alarm/AlarmCoverageEvidence.h"
 #include "powercommscada/alarm/CalculatedAlarmEvidence.h"
 #include "powercommscada/alarm/ObservationMonoEvidence.h"
 
@@ -98,6 +99,7 @@ QJsonObject stateJson(const AlarmState &state)
     if(state.connection)object["connection"]=encodeAlarmConnectionEvidence(*state.connection);
     if(state.composite)object["composite"]=encodeAlarmCompositeEvidence(*state.composite);
     if(state.observationEvidence)object["observationEvidence"]=*state.observationEvidence;
+    if(state.coverageEvidence)object["coverageEvidence"]=*state.coverageEvidence;
     return object;
 }
 QJsonObject transitionJson(const AlarmTransition &transition)
@@ -214,8 +216,16 @@ bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
         "indeterminate", "occurrenceId", "acknowledgedBy", "acknowledgementId", "acknowledgedTime",
         "identity", "lastSequence", "lastPoint", "pendingActive", "pendingSince"};
     if(object.contains("shelving"))fields.insert("shelving");
-    if(observationMono(rule))fields.insert("observationEvidence");
-    else {if(connectionAlarm(rule))fields.insert("connection");if(rule.kind==AlarmConditionKind::CrossPoint)fields.insert("composite");}
+    const bool coverage = object.contains("coverageEvidence");
+    if (coverage) {
+        fields.insert("coverageEvidence");
+        if (!object["coverageEvidence"].isObject()
+            || !validateAlarmCoverageEvidence(rule, object["coverageEvidence"].toObject())) return false;
+        out->coverageEvidence = object["coverageEvidence"].toObject();
+    }
+    if(observationMono(rule)) { if (!coverage || object.contains("observationEvidence")) fields.insert("observationEvidence"); }
+    else {if(connectionAlarm(rule))fields.insert("connection");if(rule.kind==AlarmConditionKind::CrossPoint
+        && (!coverage || object.contains("composite")))fields.insert("composite");}
     if (!value.isObject() || !exactKeys(object, fields)) return false;
     if(object.contains("shelving")){AlarmShelving item;if(!decodeAlarmShelving(object["shelving"],&item))return false;out->shelving=item;}
     for (const QString &key : {QStringLiteral("synchronized"), QStringLiteral("active"),
@@ -233,13 +243,14 @@ bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
         || out->identity.projectId != rule.projectId
         || out->identity.nodeId != rule.nodeId
         || out->identity.configRevision != rule.configRevision
-        || (connectionAlarm(rule) ? !object["lastPoint"].isNull() : !object["lastPoint"].isString())) return false;
+        || (connectionAlarm(rule) ? !object["lastPoint"].isNull()
+            : !object["lastPoint"].isString() && !((coverage||(observationMono(rule)&&object["observationEvidence"].toObject()["schemaVersion"]==QJsonValue(2))) && object["lastPoint"].isNull()))) return false;
     if(connectionAlarm(rule)&&!observationMono(rule)){
         AlarmConnectionEvidence connection;
         if(!decodeAlarmConnectionEvidence(object["connection"],&connection) || out->identity.instanceId!=connection.runtimeId
             || !alarmConnectionMatches(rule,connection) || out->identity.streamId!=alarmConnectionStream(connection) || out->lastSequence!=alarmConnectionSequence(connection))return false;
         out->connection=connection;
-    } else if(!connectionAlarm(rule)) {
+    } else if(!connectionAlarm(rule) && !object["lastPoint"].isNull()) {
     const auto encoded = object["lastPoint"].toString().toLatin1();
     const auto bytes = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
     realtime::PointPartitionSnapshot image;
@@ -251,7 +262,7 @@ bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
         || !sameIdentity(image.identity, out->identity)) return false;
     out->lastPoint = image.points.cbegin().value();
     }
-    if(rule.kind==AlarmConditionKind::CrossPoint&&!observationMono(rule)){
+    if(rule.kind==AlarmConditionKind::CrossPoint&&!observationMono(rule)&&object.contains("composite")){
         AlarmCompositeEvidence e;if(!decodeAlarmCompositeEvidence(object["composite"],&e))return false;out->composite=std::move(e);
     }
     out->active = object["active"].toBool(); out->acknowledged = object["acknowledged"].toBool();
@@ -269,6 +280,21 @@ bool readState(const QJsonValue &value, const AlarmRule &rule, AlarmState *out)
                               && out->acknowledgedTime.has_value())) return false;
     if (!out->acknowledged && (!out->acknowledgedBy.isEmpty() || !out->acknowledgementId.isEmpty()
                                || out->acknowledgedTime)) return false;
+    if (coverage) {
+        if (out->synchronized || !out->indeterminate || !object["pendingActive"].isNull()
+            || !object["pendingSince"].isNull()) return false;
+        if (object.contains("observationEvidence")) {
+            if (!object["observationEvidence"].isObject()) return false;
+            out->observationEvidence = object["observationEvidence"].toObject();
+            if (!validateObservationMonoEvidence(rule, *out)) return false;
+        }
+        if (!out->lastPoint) return !out->active && !out->acknowledged && out->occurrenceId.isEmpty()
+            && !out->composite && !out->observationEvidence;
+        if (out->composite) return evaluateAlarmCompositeEvidence(rule, *out->composite, out->identity,
+            out->lastSequence) != AlarmCondition::Invalid;
+        return rule.kind != AlarmConditionKind::CrossPoint
+            && evaluateAlarmCondition(rule, *out->lastPoint, out->active) != AlarmCondition::Invalid;
+    }
     if(observationMono(rule)){
         if(!object["pendingSince"].isNull()||!object["observationEvidence"].isObject())return false;
         if(!object["pendingActive"].isNull()){if(!object["pendingActive"].isBool())return false;out->pendingActive=object["pendingActive"].toBool();}
@@ -399,7 +425,7 @@ PreparedAlarmChange AlarmStateMachine::prepareComposite(const AlarmCompositeEvid
             }
         }
     }
-    auto &state=result.state;state.identity=identity;state.lastSequence=sequence;state.lastPoint=anchor;state.composite=e;
+    auto &state=result.state;state.coverageEvidence.reset();state.identity=identity;state.lastSequence=sequence;state.lastPoint=anchor;state.composite=e;
     state.synchronized=true;state.indeterminate=condition==AlarmCondition::Indeterminate;clearPending(&state);
     if(!state.indeterminate){
         const bool desired=condition==AlarmCondition::Abnormal;
@@ -483,6 +509,7 @@ PreparedAlarmChange AlarmStateMachine::prepareBoundary(const AlarmInput &input) 
         result.decision = AlarmDecision::Conflict; return result;
     }
     auto &state = result.state;
+    state.coverageEvidence.reset();
     state.identity = input.identity; state.lastSequence = input.sequence; state.lastPoint = input.point;
     clearPending(&state);
     const auto condition = evaluateAlarmCondition(m_rule, input.point, state.active);
@@ -691,6 +718,33 @@ PreparedAlarmChange AlarmStateMachine::prepareShelving(const AlarmShelving &oper
     result.state.shelving=operation;return finish(std::move(result));
 }
 
+PreparedAlarmChange AlarmStateMachine::prepareUnavailable(const QJsonObject &evidence) const
+{
+    auto result = candidate();
+    if (result.decision != AlarmDecision::Prepared) return result;
+    if (!validateAlarmCoverageEvidence(m_rule, evidence)) { result.decision = AlarmDecision::Invalid; return result; }
+    if (m_state.coverageEvidence && *m_state.coverageEvidence == evidence) {
+        result.decision = AlarmDecision::DuplicateOrOld; return result;
+    }
+    const auto sequence = evidence["sequence"].toString().toULongLong();
+    if (m_state.coverageEvidence && (*m_state.coverageEvidence)["identity"] == evidence["identity"]
+        && (evidence["sessionEpoch"].toString().toULongLong() < (*m_state.coverageEvidence)["sessionEpoch"].toString().toULongLong()
+            || sequence <= (*m_state.coverageEvidence)["sequence"].toString().toULongLong())) {
+        result.decision = AlarmDecision::Conflict; return result;
+    }
+    if (m_state.lastPoint && identityJson(m_state.identity) == evidence["identity"].toObject()
+        && sequence < m_state.lastSequence) { result.decision = AlarmDecision::Conflict; return result; }
+    if (!m_state.lastPoint) {
+        if (!readIdentity(evidence["identity"], &result.state.identity)
+            || !unsigned64(evidence["sequence"], &result.state.lastSequence)) {
+            result.decision = AlarmDecision::Invalid; return result;
+        }
+    }
+    result.state.coverageEvidence = evidence;
+    result.state.synchronized = false; result.state.indeterminate = true;
+    clearPending(&result.state); staleObservationMonoEvidence(result.state);
+    return finish(std::move(result));
+}
 PreparedAlarmChange AlarmStateMachine::prepareStale() const
 {
     auto result = candidate();
@@ -711,9 +765,9 @@ bool AlarmStateMachine::commit(const PreparedAlarmChange &prepared)
 }
 QByteArray AlarmStateMachine::checkpoint() const
 {
-    if (!validateAlarmRule(m_rule) || (observationMono(m_rule)?!validateObservationMonoEvidence(m_rule,m_state):m_rule.calculation?!m_state.calculationEvidence:(!m_state.connection && (!m_state.lastPoint
+    if (!validateAlarmRule(m_rule) || (m_state.coverageEvidence ? !validateAlarmCoverageEvidence(m_rule, *m_state.coverageEvidence) : observationMono(m_rule)?!validateObservationMonoEvidence(m_rule,m_state):m_rule.calculation?!m_state.calculationEvidence:(!m_state.connection && (!m_state.lastPoint
         || pointBytes(m_state.identity, *m_state.lastPoint, m_state.lastSequence).isEmpty())))) return {};
-    const QJsonObject object{{"schemaVersion", m_state.observationEvidence ? 7 : m_state.calculationEvidence ? 6 : m_state.composite ? 5 : m_state.connection ? 4 : m_state.shelving ? (m_state.shelving->ruleScope ? 3 : 2) : 1},
+    const QJsonObject object{{"schemaVersion", m_state.coverageEvidence ? 8 : m_state.observationEvidence ? (m_state.observationEvidence->value("schemaVersion")==QJsonValue(2)?9:7) : m_state.calculationEvidence ? 6 : m_state.composite ? 5 : m_state.connection ? 4 : m_state.shelving ? (m_state.shelving->ruleScope ? 3 : 2) : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(m_state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -724,8 +778,8 @@ QByteArray AlarmStateMachine::checkpoint(const PreparedAlarmChange &prepared) co
     if ((prepared.decision != AlarmDecision::Prepared && prepared.decision != AlarmDecision::ResyncRequired)
         || prepared.m_owner != this || prepared.expectedRowVersion != m_state.rowVersion
         || prepared.state.rowVersion != m_state.rowVersion + 1
-        || prepared.m_seal != seal(prepared, m_rule) || (!prepared.state.lastPoint && !prepared.state.connection && !prepared.state.observationEvidence)) return {};
-    const QJsonObject object{{"schemaVersion", prepared.state.observationEvidence ? 7 : prepared.state.calculationEvidence ? 6 : prepared.state.composite ? 5 : prepared.state.connection ? 4 : prepared.state.shelving ? (prepared.state.shelving->ruleScope ? 3 : 2) : 1},
+        || prepared.m_seal != seal(prepared, m_rule) || (!prepared.state.lastPoint && !prepared.state.connection && !prepared.state.observationEvidence && !prepared.state.coverageEvidence)) return {};
+    const QJsonObject object{{"schemaVersion", prepared.state.coverageEvidence ? 8 : prepared.state.observationEvidence ? (prepared.state.observationEvidence->value("schemaVersion")==QJsonValue(2)?9:7) : prepared.state.calculationEvidence ? 6 : prepared.state.composite ? 5 : prepared.state.connection ? 4 : prepared.state.shelving ? (prepared.state.shelving->ruleScope ? 3 : 2) : 1},
         {"ruleFingerprint", QString::fromLatin1(alarmRuleFingerprint(m_rule))}, {"state", stateJson(prepared.state)}};
     const auto body = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (body.size() > MaximumCheckpointBytes - 40) return {};
@@ -741,7 +795,7 @@ bool AlarmStateMachine::decodeCheckpoint(const AlarmRule &rule, const QByteArray
     const auto object = document.object();
     if (!document.isObject() || QJsonDocument(object).toJson(QJsonDocument::Compact) != body
         || !exactKeys(object, {"schemaVersion", "ruleFingerprint", "state"})
-        || object["schemaVersion"] != QJsonValue(observationMono(rule)?7:rule.calculation?6:rule.kind==AlarmConditionKind::CrossPoint ? 5 : connectionAlarm(rule) ? 4 : object["state"].toObject().contains("shelving") ? (object["state"].toObject()["shelving"].toObject().contains("scope") ? 3 : 2) : 1)
+        || object["schemaVersion"] != QJsonValue(object["state"].toObject().contains("coverageEvidence")?8:observationMono(rule)?(object["state"].toObject()["observationEvidence"].toObject()["schemaVersion"]==QJsonValue(2)?9:7):rule.calculation?6:rule.kind==AlarmConditionKind::CrossPoint ? 5 : connectionAlarm(rule) ? 4 : object["state"].toObject().contains("shelving") ? (object["state"].toObject()["shelving"].toObject().contains("scope") ? 3 : 2) : 1)
         || object["ruleFingerprint"] != QJsonValue(QString::fromLatin1(alarmRuleFingerprint(rule)))) return false;
     AlarmState state;
     if (!(rule.calculation?readCalculatedAlarmState(rule,object["state"].toObject(),&state):readState(object["state"], rule, &state)) || (state.shelving && state.shelving->ruleScope && state.shelving->occurrenceId!=rule.ruleId)) return false;

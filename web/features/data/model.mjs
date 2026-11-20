@@ -69,6 +69,12 @@ export function readingStatus(point, reading) {
   }
   if (point.sourceStatus !== 'active') return ({disabled: '已停用', unbound: '未绑定', ambiguous: '来源冲突', archived: '历史点'})[point.sourceStatus] || '待同步';
   if (!reading?.confirmed) return reading?.state ? '陈旧 / 待同步' : '待同步';
+  if(reading.coverage){
+    if(point.metadataRevisionId&&reading.configRevision!==point.metadataRevisionId)return '旧版本 / 待同步';
+    if(!reading.coverage.streamTrusted)return '流已失效 / 待同步';
+    const reason=({missingFirstValue:'缺少首值',sourceUnavailable:'来源不可用',channelDisconnected:'通道已断线',awaitingBaseline:'等待恢复基线'})[reading.coverage.pointAvailability];
+    if(reason)return reading.state?`${reason} / 旧值陈旧`:reason;
+  }
   if (!reading.state) return '尚无采集值';
   if (point.metadataRevisionId && reading.state.configRevision !== point.metadataRevisionId) return '旧版本 / 待同步';
   if (reading.state.availability === 'stale' || reading.state.point.quality.freshness === 'stale') return '陈旧';

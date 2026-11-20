@@ -24,7 +24,10 @@
       "description": "FullBackup evidence only. Backup decoding forces archived=true and preserves original state and approval evidence. Ordinary project import and clone discard this record; no restoration of execution eligibility.",
       "allOf": [
         {
-          "$ref": "../../control/v1/command.schema.json"
+          "oneOf": [
+            {"$ref": "../../control/v1/command.schema.json"},
+            {"$ref": "../../control/v2/command.schema.json"}
+          ]
         },
         {
           "type": "object",

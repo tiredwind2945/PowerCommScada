@@ -19,6 +19,18 @@ QJsonObject operation(const PublicationBatch &b){return {{"batchId",b.batchId},{
 class PublicationBatchPackageTest:public QObject{
  Q_OBJECT
 private slots:
+ void configurationProofIsIndependentAndVersioned(){
+  const auto b=batch();auto n=member(b,0);QJsonObject p{{"kind","appliedReceipt"},{"schemaVersion",2},{"requiredCapability","pointDependencyIsolationV1"},{"projectId",b.projectId},{"nodeId",b.nodes[0].task.nodeId},{"configRevision",b.revisionId},{"publicationId",b.nodes[0].task.publicationId},{"modelSha256",QString::fromLatin1(b.nodes[0].task.modelSha256)},{"instanceId","instance"},{"sessionEpoch","1"},{"observedAt",b.createdAtUtc.toString(Qt::ISODateWithMs)},{"committed",true}};
+  QVERIFY(validateConfigurationAppliedProof(p));
+  for(const auto bad:{QJsonValue(1),QJsonValue(3),QJsonValue("2")}){auto corrupt=p;corrupt["schemaVersion"]=bad;n["appliedProof"]=corrupt;QVERIFY(PublicationBatchPackageCodec::encode(u"node",n).isEmpty());}
+  auto wrong=p;wrong.remove("schemaVersion");n["appliedProof"]=wrong;QVERIFY(PublicationBatchPackageCodec::encode(u"node",n).isEmpty());
+  n["appliedProof"]=p;p["kind"]="configurationApplied";n["readyProof"]=p;QVERIFY(validateConfigurationReadyProof(p));
+  const auto bytes=PublicationBatchPackageCodec::encode(u"node",n);QVERIFY(!bytes.isEmpty());QCOMPARE(QJsonDocument::fromJson(bytes).object()["schemaVersion"],QJsonValue(3));std::optional<QJsonObject> decoded;QVERIFY(PublicationBatchPackageCodec::decode(u"node",bytes,ProjectPackageImportMode::BackupRestore,&decoded));QCOMPARE(*decoded,n);
+  p["inputCount"]="1";QVERIFY(!validateConfigurationReadyProof(p));p.remove("inputCount");p["committed"]=false;QVERIFY(!validateConfigurationReadyProof(p));
+  p["committed"]=true;p["requiredCapability"]="pointDisplaySubsetV1";QVERIFY(!validateConfigurationReadyProof(p));
+  p["kind"]="inputSnapshot";p["inputCount"]="1";n["readyProof"]=p;QVERIFY(PublicationBatchPackageCodec::encode(u"node",n).isEmpty());
+ }
+
  void largeLegacyMemberArchiveRoundTrip(){
   auto n=member(batch(),0);n["inputCount"]="200000";const auto bytes=PublicationBatchPackageCodec::encode(u"node",n);QVERIFY(!bytes.isEmpty());
   std::optional<QJsonObject> decoded;QVERIFY(PublicationBatchPackageCodec::decode(u"node",bytes,ProjectPackageImportMode::BackupRestore,&decoded));QCOMPARE(*decoded,n);

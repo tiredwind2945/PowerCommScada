@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "desktop": [
+    1366,
+    900
+  ],
+  "narrow": [
+    390,
+    844
+  ],
+  "choices": 3,
+  "keyboardAndCancel": true,
+  "noHorizontalOverflow": true,
+  "businessUnchanged": true,
+  "adminLoginLogout": true,
+  "sessionRevoked": true,
+  "writes": [
+    "/api/v1/auth/login",
+    "/api/v1/auth/logout"
+  ],
+  "errors": []
+}

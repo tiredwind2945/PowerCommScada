@@ -103,25 +103,32 @@ function LoginBusinessOverview({fixedBusiness}) {
 }
 
 export function LoginForm({busy, message, onSubmit, businessSetting}) {
-  const fixedBusiness = businessSetting?.state === 'fixed' ? businessSetting.business : null;
+  const currentBusiness = businessSetting?.state === 'fixed' ? businessSetting.business : null;
+  const [reselecting, setReselecting] = useState(false);
+  const fixedBusiness = reselecting ? null : currentBusiness;
   const [revealing, setRevealing] = useState(false);
   const [businessChoice, setBusinessChoice] = useState(null);
+  const formRef=useRef(null), reselectRef=useRef(null);
+  useEffect(() => {
+    if(reselecting)formRef.current?.querySelector('input[name="business"]:checked, input[name="business"]')?.focus();
+  }, [reselecting]);
   return <section id="login-view" className="pc-login-layout" aria-labelledby="login-title">
     <div className="pc-login-intro">
       {<div className="pc-login-brand"><EntryMark/><span><strong>PowerComm</strong><small>POWER COMMUNICATIONS</small></span></div>}
       <LoginBusinessOverview fixedBusiness={fixedBusiness || businessChoice}/><div className="pc-entry-bottom"><span>POWERCOMM SCADA</span><span>采集 · 转发 · 监控</span></div>
     </div>
     <div className="pc-login-panel"><div className="pc-login-card"><div className="pc-login-heading"><span className="pc-form-eyebrow">POWERCOMM / 统一业务入口</span><h2 id="login-title">登录平台</h2><p>{fixedBusiness ? `登录${businessNames[fixedBusiness]}。` : '选择业务，使用您的账号登录。'}</p></div>
-      <form id="login-form" onSubmit={event => {event.preventDefault(); const form = event.currentTarget;
+      <form id="login-form" ref={formRef} onSubmit={event => {event.preventDefault(); const form = event.currentTarget;
         const values = new FormData(form); const secret = String(values.get('password') || '');
         const username = String(values.get('username') || '').trim(); form.elements.password.value = '';
-        onSubmit({username, secret, business: fixedBusiness || String(values.get('business') || '')});}}>
-        {<>{fixedBusiness ? <div className="pc-login-fixed-business"><span>当前业务</span><strong>{businessNames[fixedBusiness]}</strong></div> : <><fieldset className="pc-login-business-choice"><legend>选择业务</legend><div className="pc-login-business-options">{loginBusinesses.map(item => <label className="pc-login-business-option" key={item.id}><input type="radio" name="business" value={item.id} aria-label={item.name} required disabled={busy} onChange={() => setBusinessChoice(item.id)}/><span><BusinessIcon kind={item.id}/><strong>{item.name}</strong></span></label>)}</div></fieldset>{businessSetting?.state==='unconfigured' && <p className="pc-login-business-note">首次登录选择业务后固定，后续登录直接进入该业务。</p>}</>}<label htmlFor="username">用户名</label><div className="pc-login-input"><User aria-hidden="true"/><input id="username" name="username" autoComplete="username" defaultValue="admin" placeholder="请输入用户名" maxLength={128} required autoFocus disabled={busy}/></div></>}
+        onSubmit({username, secret, business: fixedBusiness || String(values.get('business') || ''),
+          ...(reselecting ? {reselectVersion:businessSetting.version} : {})});}}>
+        {<>{fixedBusiness ? <div className="pc-login-fixed-business"><span>当前业务</span><strong>{businessNames[fixedBusiness]}</strong>{businessSetting?.reselectable && <button ref={reselectRef} type="button" className="pc-login-reselect" disabled={busy} onClick={()=>{setBusinessChoice(currentBusiness);setReselecting(true);}}>重新选择</button>}</div> : <><fieldset className="pc-login-business-choice"><legend>选择业务</legend><div className="pc-login-business-options">{loginBusinesses.map(item => <label className="pc-login-business-option" key={item.id}><input type="radio" name="business" value={item.id} aria-label={item.name} required disabled={busy} checked={businessChoice===item.id} onChange={() => setBusinessChoice(item.id)}/><span><BusinessIcon kind={item.id}/><strong>{item.name}</strong></span></label>)}</div></fieldset>{reselecting && <div className="pc-login-reselect-note"><button type="button" className="pc-login-reselect" disabled={busy} onClick={()=>{setReselecting(false);setBusinessChoice(null);requestAnimationFrame(()=>reselectRef.current?.focus());}}>取消</button></div>}</>}<label htmlFor="username">用户名</label><div className="pc-login-input"><User aria-hidden="true"/><input id="username" name="username" autoComplete="username" defaultValue="admin" placeholder="请输入用户名" maxLength={128} required autoFocus disabled={busy}/></div></>}
         <label htmlFor="password">密码</label>
         <div className="pc-password-input pc-login-input"><LockKey aria-hidden="true"/><input id="password" name="password" type={revealing ? 'text' : 'password'} autoComplete="current-password" placeholder="请输入密码" maxLength={1024} required disabled={busy}/>
           <button id="toggle-password" type="button" aria-label={revealing ? '隐藏密码' : '显示密码'} onClick={() => setRevealing(value => !value)}>{revealing ? '隐藏' : '显示'}</button></div>
         <p id="login-message" role="alert" aria-live="polite">{message}</p>
-        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? '正在验证…' : '登录平台'}</span><span aria-hidden="true">→</span></button>
+        <button id="login-button" className="pc-primary" type="submit" disabled={busy}><span>{busy ? (reselecting ? '正在验证并切换…' : '正在验证…') : (reselecting ? '确认选择并登录' : '登录平台')}</span><span aria-hidden="true">→</span></button>
       </form>
     </div>{<p className="pc-login-panel-footer">POWERCOMM SCADA <span>·</span> 统一业务平台</p>}</div>
   </section>;
@@ -297,13 +304,22 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     if (accepted) afterNavigate?.();
     return accepted;
   }, [registry, canNavigate]);
-  const login = async ({username, secret, business}) => {
+  const login = async ({username, secret, business, reselectVersion}) => {
     const generation = scope.advance(); setState(current => ({...current, busy: true, message: ''}));
+    let session;
     try {
       let setting = await client.businessSetting();
       if (!scope.current(generation)) return;
       setBusinessSetting(setting);
-      const session = await client.login(username, secret);
+      if(reselectVersion!==undefined && (!setting.reselectable || setting.version!==reselectVersion))
+        throw Error('业务设置已变化，请核对当前业务后重新选择。');
+      session = await client.login(username, secret);
+      if (!scope.current(generation)) return;
+      if(registry.hostKind === 'scada' && reselectVersion!==undefined && business!==setting.business){
+        setting=await client.reselectBusiness(session,business,reselectVersion,crypto.randomUUID());
+        if (!scope.current(generation)) return;
+        setBusinessSetting(setting);
+      }
       if (registry.hostKind === 'scada' && setting.state !== 'fixed') {
         if (!setting.writable) throw Error('此服务尚未启用首次业务设置，请联系部署人员完成初始化。');
         if (!businessForLogin(setting,business)) throw Error('请选择本服务的业务。');
@@ -322,6 +338,10 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
       setState(current => ({...current, session, context, message: '', busy: false}));
       router.current?.navigate(target?.entryPath || '/workspaces', {replace: true, force: true});
     } catch (error) {
+      if(session && scope.current(generation)){
+        try {await client.logout(session);} catch {}
+        try {const current=await client.businessSetting();if(scope.current(generation))setBusinessSetting(current);} catch {}
+      }
       if (scope.current(generation)) setState(current => ({...current, session: null, context: null, busy: false, message: error.message || '无法连接服务。'}));
     }
   };

@@ -20,6 +20,7 @@ alarm::ObservationRecoveryEvidence evidence(const alarm::ObservationMonoCheckpoi
  alarm::ObservationRecoveryEvidence e;auto &a=e.anchor.anchor;a.anchorId="anchor-"+id;a.identity={"project","node","instance","revision","point-stream"};a.sessionEpoch=1;a.snapshotId="snapshot-"+id;a.pointNextSequence=1;a.chunksSha256=QByteArray(32,1);a.eventStreamId="event-stream";a.eventReplayFrom=a.eventNextSequence=1;a.captureId="capture";
  const QJsonObject cursor{{"streamId",c.streamId},{"context",c.context},{"nextSequence",QString::number(c.nextSequence)},{"lastStoreSequence",QString::number(c.lastStoreSequence)},{"storeThroughSequence",QString::number(c.lastStoreSequence)},{"monotonicNanos",QString::number(c.lastMonotonicNanos)}};a.observationCursor=cursor;a.observationBoundaryId=id;
  auto &snapshot=e.anchor.snapshot;snapshot.identity={"project","node","instance","revision","point-stream"};snapshot.availability=realtime::PartitionAvailability::Stale;snapshot.sessionEpoch=1;snapshot.snapshotId=a.snapshotId;snapshot.nextSequence=1;for(auto it=c.points.cbegin();it!=c.points.cend();++it){realtime::PointState p;if(!alarm::observationMonoPoint(it.value(),c.context,c.streamId,&p))qFatal("invalid point");snapshot.points.insert(it.key(),p);snapshot.sourceGenerations.insert(p.bindingId,p.sourceGeneration);}
+ if(!c.coverageCatalog.isEmpty()){a.catalogDigest=c.catalogDigest;snapshot.coverage=realtime::PointCoverageSnapshot{c.catalogDigest,{}};for(const auto &b:c.coverageCatalog)snapshot.coverage->entries.insert(b.pointId,{b,snapshot.points.contains(b.pointId)?realtime::PointAvailability::Current:realtime::PointAvailability::MissingFirstValue,1});}
  e.anchor.ordinal=ordinal;e.mapping.anchorOrdinal=ordinal;e.mapping.boundary={{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBoundary"},{"boundaryId",id},{"anchorId",a.anchorId},{"projectId","project"},{"nodeId","node"},{"instanceId","instance"},{"configRevision","revision"},{"sessionEpoch","1"},{"pointStreamId","point-stream"},{"snapshotId",a.snapshotId},{"snapshotChunksSha256",QString::fromLatin1(a.chunksSha256.toHex())},{"cursor",cursor}};
  for(const auto &r:c.states)if(!alarm::connectionAlarm(r.rule)&&r.rule.kind!=alarm::AlarmConditionKind::CrossPoint){e.anchor.rules.append(r.rule);e.checkpoints.append({ordinal,alarm::alarmRecoveryCheckpointId(a,r),a,{200,0},r});}
  e.monoBoundary=alarm::ObservationMonoBoundary{id,c,integration::forward_::AlarmRecoveryAnchorCodec::json(a),true,snapshot};return e;
@@ -32,9 +33,60 @@ class MonoReadbackRepository final:public alarm::IAlarmRuntimeRepository {public
 };
 const alarm::AlarmRuntimeRecord &state(const alarm::ObservationMonoCheckpoint &c,QStringView id=u"rule"){for(const auto &r:c.states)if(r.rule.ruleId==id)return r;qFatal("missing state");}
 }
+namespace {
+QJsonObject withMissingSource(QJsonObject record,bool observed=false){
+ auto f=record["fence"].toObject();auto sources=f["sources"].toArray();sources.append(QJsonObject{{"pointId","point2"},{"bindingId","binding2"},{"channelId","channel2"},{"sourceGeneration",observed?"5":"0"},{"lastRawSequence",observed?"5":"0"},{"lastStoreSequence",observed?"3":"0"},{"lastMonotonicNanos",observed?"250000000":"0"},{"validity",observed?"valid":"unknown"}});f["sources"]=sources;auto channels=f["channels"].toArray();channels.append(QJsonObject{{"channelId","channel2"},{"generation","5"},{"state","running"}});f["channels"]=channels;record["fence"]=f;return record;
+}
+persistence::DbResult<alarm::ObservationMonoCheckpoint> coveredSeed(bool allMissing=false){
+ realtime::PointPartitionSnapshot s;s.identity={"project","node","instance","revision","point-stream"};s.sessionEpoch=1;s.snapshotId="snapshot";s.nextSequence=1;
+ QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings{{"point","binding","channel","iec104","singlePoint",1},{"point2","binding2","channel2","iec104","singlePoint",1}};
+ s.coverage=realtime::PointCoverageSnapshot{PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project",u"revision",u"node",bindings),{}};
+ for(const auto &b:bindings)s.coverage->entries.insert(b.pointId,{b,!allMissing&&b.pointId=="point"?realtime::PointAvailability::Current:realtime::PointAvailability::MissingFirstValue,1});
+ auto r=rule(),missing=rule();missing.ruleId="missing";missing.pointId="point2";missing.bindingId="binding2";missing.channelId="channel2";missing.activationDelayMillis=missing.recoveryDelayMillis=0;
+ auto f=withMissingSource(fence(3,1,100,0,0));QJsonArray rows;
+ if(!allMissing){s.points.insert("point",point());s.sourceGenerations.insert("binding",5);rows.append(obs(2,1,100,false));}
+ else{auto fields=f["fence"].toObject();auto sources=fields["sources"].toArray();auto first=sources[0].toObject();for(const auto key:{"sourceGeneration","lastRawSequence","lastStoreSequence","lastMonotonicNanos"})first[key]="0";first["validity"]="unknown";sources[0]=first;fields["sources"]=sources;f["fence"]=fields;f["storeSequence"]="0";}
+ return alarm::ObservationMonoMachine::seed({r,missing},f,s,rows,{},"baseline");
+}
+}
 class ObservationMonoTests:public QObject{
 Q_OBJECT
 private slots:
+ void coveredCatalogRejectsWrongObservedBindings(){
+  auto start=coveredSeed();QVERIFY(start);auto c=start.value();auto p=c.points["point"];p["bindingId"]="different";c.points["point"]=p;QVERIFY(!alarm::validateObservationMonoCheckpoint(c));
+  c=start.value();c.coverageCatalog[0].valueKind="text";c.catalogDigest=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project",u"revision",u"node",c.coverageCatalog);QVERIFY(!alarm::validateObservationMonoCheckpoint(c));
+  auto e=evidence(start.value(),"start",1);QVERIFY(alarm::validateObservationRecoveryEvidence(e));
+  e.checkpoints[0].anchor.catalogDigest=QByteArray(32,'x');QVERIFY(!alarm::validateAlarmRecoveryCheckpointRecord(e.checkpoints[0]));
+ }
+ void completeCoverageRecoveryKeepsUnknownSeparateFromGaps(){
+  auto a=coveredSeed(true);QVERIFY(a);auto input=a.value().lastFence;input["sequence"]="4";input["monotonicNanos"]="200000000";auto f=input["fence"].toObject();f["previousSequence"]="3";f["previousMonotonicNanos"]="100000000";input["fence"]=f;
+  auto b=alarm::ObservationMonoMachine::advance(a.value(),input,{200,0});QVERIFY2(b,b?"":qPrintable(b.error().diagnosticCode));
+  auto start=evidence(a.value(),"start",1),end=evidence(b.value().checkpoint,"end",2);QVERIFY(alarm::validateObservationRecoveryEvidence(start));QVERIFY(alarm::validateObservationRecoveryEvidence(end));
+  const auto prepared=alarm::ObservationRecovery::prepare(start,end,{input},{200,0});QVERIFY2(prepared,prepared?"":qPrintable(prepared.error().diagnosticCode));QVERIFY(prepared.value().rawInputComplete);QVERIFY(prepared.value().rulesComplete);QVERIFY(prepared.value().transitions.isEmpty());QVERIFY(prepared.value().blockers.isEmpty());
+  for(const auto &r:prepared.value().states){QVERIFY(r.state.indeterminate);QVERIFY(!r.state.lastPoint);}
+  QVERIFY(!alarm::ObservationRecovery::prepare(start,end,{}, {200,0}));auto gap=input;gap["sequence"]="5";QVERIFY(!alarm::ObservationRecovery::prepare(start,end,{gap},{200,0}));
+  const auto archive=project::ObservationMonoBoundaryPackageCodec::encode(*start.monoBoundary);QVERIFY(!archive.isEmpty());std::optional<alarm::ObservationMonoBoundary> restored;QVERIFY(project::ObservationMonoBoundaryPackageCodec::decode(archive,project::ProjectPackageImportMode::BackupRestore,&restored));QCOMPARE(restored->checkpoint.catalogDigest,a.value().catalogDigest);
+ }
+
+ void missingCoverageRetainsHealthyTimerAndFirstValueIsBaseline(){
+  auto a=coveredSeed();QVERIFY2(a,a?"":qPrintable(a.error().diagnosticCode));QVERIFY(!state(a.value(),u"missing").state.lastPoint);QVERIFY(state(a.value(),u"missing").state.indeterminate);
+  QCOMPARE(QJsonDocument::fromJson(alarm::encodeObservationMonoCheckpoint(a.value())).object()["schemaVersion"],QJsonValue(2));
+  auto b=alarm::ObservationMonoMachine::advance(a.value(),obs(4,2,200,true),{900,0});QVERIFY2(b,b?"":qPrintable(b.error().diagnosticCode));QVERIFY(state(b.value().checkpoint).state.pendingActive);
+  auto first=obs(5,3,250,true);auto p=first["point"].toObject();p["pointId"]="point2";p["bindingId"]="binding2";p["channelId"]="channel2";first["point"]=p;
+  auto c=alarm::ObservationMonoMachine::advance(b.value().checkpoint,first,{900,0});QVERIFY2(c,c?"":qPrintable(c.error().diagnosticCode));QVERIFY(c.value().transitions.isEmpty());QVERIFY(state(c.value().checkpoint,u"missing").state.active);QVERIFY(state(c.value().checkpoint).state.pendingActive);
+  auto d=alarm::ObservationMonoMachine::advance(c.value().checkpoint,withMissingSource(fence(6,3,800,3,100,4,2,200),true),{0,0});QVERIFY2(d,d?"":qPrintable(d.error().diagnosticCode));QCOMPARE(d.value().transitions.size(),1);QCOMPARE(d.value().transitions[0].rule.ruleId,QString("rule"));
+  auto gap=withMissingSource(fence(8,3,900,6,800,4,2,200),true);QVERIFY(!alarm::ObservationMonoMachine::advance(d.value().checkpoint,gap,{0,0}));
+  auto truncated=withMissingSource(fence(7,3,900,6,800,4,2,200),true);auto f=truncated["fence"].toObject();auto sources=f["sources"].toArray();sources.removeLast();f["sources"]=sources;truncated["fence"]=f;QVERIFY(!alarm::ObservationMonoMachine::advance(d.value().checkpoint,truncated,{0,0}));
+ }
+ void allMissingCoverageAndArchiveNeverInventObservations(){
+  auto a=coveredSeed(true);QVERIFY2(a,a?"":qPrintable(a.error().diagnosticCode));QVERIFY(a.value().points.isEmpty());QVERIFY(a.value().origins.isEmpty());
+  const auto bytes=alarm::encodeObservationMonoCheckpoint(a.value());alarm::ObservationMonoCheckpoint decoded;QVERIFY(alarm::decodeObservationMonoCheckpoint(bytes,&decoded));QCOMPARE(alarm::encodeObservationMonoCheckpoint(decoded),bytes);
+  const auto archive=project::ObservationMonoHeadPackageCodec::encode(a.value());QCOMPARE(QJsonDocument::fromJson(archive).object()["schemaVersion"],QJsonValue(2));std::optional<alarm::ObservationMonoCheckpoint> restored;QVERIFY(project::ObservationMonoHeadPackageCodec::decode(archive,project::ProjectPackageImportMode::BackupRestore,&restored));
+  auto stale=alarm::ObservationMonoMachine::staleInstallation(*restored,restored->states);QVERIFY2(stale,stale?"":qPrintable(stale.error().diagnosticCode));for(const auto &r:stale.value().states){QVERIFY(!r.state.synchronized);QVERIFY(r.state.indeterminate);QVERIFY(!r.state.lastPoint);}
+  auto corrupt=QJsonDocument::fromJson(bytes).object();auto catalog=corrupt["coverageCatalog"].toObject();catalog["catalogSha256"]=QString(64,'a');corrupt["coverageCatalog"]=catalog;QVERIFY(!alarm::decodeObservationMonoCheckpoint(QJsonDocument(corrupt).toJson(QJsonDocument::Compact),&decoded));
+  for(const auto &r:a.value().states){const auto record=alarm::encodeAlarmRuntimeRecord(r);QCOMPARE(QJsonDocument::fromJson(record).object()["schemaVersion"],QJsonValue(7));alarm::AlarmRuntimeRecord roundtrip;QVERIFY(alarm::decodeAlarmRuntimeRecord(record,&roundtrip));}
+ }
+
  void ruleCodecAndPolicyIsolation(){auto r=rule();QVERIFY(alarm::validateAlarmRule(r));const auto bytes=alarm::encodeAlarmRule(r);QCOMPARE(QJsonDocument::fromJson(bytes)["schemaVersion"].toInt(),11);alarm::AlarmRule decoded;QString decodeError;QVERIFY2(alarm::decodeAlarmRule(bytes,&decoded,&decodeError),qPrintable(decodeError));QCOMPARE(alarm::alarmRuleFingerprint(r),alarm::alarmRuleFingerprint(decoded));auto legacy=r;legacy.timingPolicy.clear();QVERIFY(alarm::alarmRuleFingerprint(r)!=alarm::alarmRuleFingerprint(legacy));r.inhibition=alarm::AlarmInhibition{"legacy","point","binding","channel"};legacy.ruleId="legacy";QVERIFY(!alarm::validateAlarmRuleDependencies({{r},{legacy}}));}
  void delaysUseExactMonoAndReplayStable(){auto initial=seed();QVERIFY2(initial,initial ? "" : qPrintable(initial.error().diagnosticCode));auto a=alarm::ObservationMonoMachine::advance(initial.value(),obs(4,2,200,true),{900,0});QVERIFY2(a,a ? "" : qPrintable(a.error().diagnosticCode));QVERIFY(a.value().transitions.isEmpty());QVERIFY(state(a.value().checkpoint).state.pendingActive);auto b=alarm::ObservationMonoMachine::advance(a.value().checkpoint,fence(5,2,699,3,100,4,2,200),{-900,0});QVERIFY2(b,b ? "" : qPrintable(b.error().diagnosticCode));QVERIFY(b.value().transitions.isEmpty());auto c=alarm::ObservationMonoMachine::advance(b.value().checkpoint,fence(6,2,700,5,699,4,2,200),{-999,0});QVERIFY2(c,c ? "" : qPrintable(c.error().diagnosticCode));QCOMPARE(c.value().transitions.size(),1);QVERIFY(state(c.value().checkpoint).state.active);QCOMPARE(state(c.value().checkpoint).state.observationEvidence->value("completedOrigin").toObject()["sequence"],QJsonValue("4"));
  auto replay=alarm::ObservationMonoMachine::advance(b.value().checkpoint,fence(6,2,700,5,699,4,2,200),{888,0});QVERIFY(replay);QCOMPARE(replay.value().transitions[0].transition.transitionId,c.value().transitions[0].transition.transitionId);QCOMPARE(alarm::encodeObservationMonoCheckpoint(replay.value().checkpoint),alarm::encodeObservationMonoCheckpoint(c.value().checkpoint));

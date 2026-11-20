@@ -90,8 +90,8 @@ export function HistorySelectionPage({context,onBack,onPendingChange}) {
   }
   return <section className="eg-config-data" aria-label={onBack?'留史点选择':'历史数据'}>
     <div className="eg-pane-heading"><div><h2>{onBack?'留史点选择':'历史数据'}</h2><p>已选择 {selected.size} / 10000 个点 · 保存草稿后发布生效</p></div>{onBack&&<button type="button" className="eg-button" disabled={busy||dirty||!!unknown} onClick={onBack}>返回点表</button>}</div>
-    <p className="pc-point-hint">用户选择的点才会记录历史。画面批量添加是一次操作，之后画面变化不会自动修改选点；关闭留史不会删除已有历史。选中的点同时保存实际收到的设备 SOE，设备未上送时不会补造事件。</p>
-    <p className="pc-point-hint">集控最多选择 10000 个留史点；接入的其他点仍可用于实时采集和显示。</p>
+    <p className="pc-point-hint">用户选择的点才会记录历史。画面批量添加是一次操作，之后画面变化不会自动修改选点；关闭留史不会删除已有历史。{context.business==='central'?'选中的点同时保存实际收到的设备 SOE，设备未上送时不会补造事件。':'新增选择默认记录实时历史；已有点的实时或持久事件来源策略保持，可在点位维护中调整。'}</p>
+    <p className="pc-point-hint">最多选择 10000 个留史点；接入的其他点仍可用于实时采集和显示。</p>
     {unknown&&<div className="eg-inline-alert" role="alert"><p>{unknown.invalid?'本地操作核查记录损坏，请联系维护人员。':`保存结果待核查：${unknown.operationId}`}</p><button type="button" disabled={busy||unknown.invalid} onClick={()=>void reconcile()}>按原操作号核查</button></div>}
     <div className="eg-toolbar"><label>画面或接线图 <select value={screenId} disabled={busy||!!unknown} onChange={e=>setScreenId(e.target.value)}><option value="">请选择画面</option>{screenList.map(item=><option key={item.screenId} value={item.screenId}>{item.name}（未选 {missingByScreen.get(item.screenId)||0}）</option>)}</select></label><button type="button" className="eg-button" disabled={busy||!!unknown||!screenId||!snapshot||!context.editable} onClick={addScreen}>添加该画面的全部点</button></div>
     <div className="eg-toolbar"><label>搜索点位 <input value={search} maxLength={128} disabled={busy||!!unknown} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void loadPage('',search);}}}/></label><button type="button" className="eg-button" disabled={busy||!!unknown} onClick={()=>void loadPage('',search)}>搜索</button><button type="button" className="eg-button" disabled={busy||!!unknown} onClick={()=>void load()}>{dirty?'放弃未保存选择并重新读取':'重新读取'}</button></div>

@@ -1,3 +1,4 @@
+#include "../infrastructure/ControlConfigurationStorage.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
 #include "../infrastructure/AlarmMmsSourcePrivate.h"
@@ -281,7 +282,7 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
     bool enabled=false, central=false;
     if (query.next()) {
         const auto scheme=query.value(1).toString();
-        central=scheme==u"central";
+        central=(scheme==u"central"||scheme==u"auxiliary");
         // The forwarding business is realtime only. A stored switch or point
         // policy cannot enable history for it.
         if (scheme==u"forward") return DbResult<bool>::success(false);
@@ -296,8 +297,8 @@ DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView 
         }
     }
     if (!enabled) return DbResult<bool>::success(false);
-    // Central records only explicitly selected points; auxiliary retains its
-    // existing total-point limit. Forward is rejected above.
+    // Both SCADA businesses count explicitly selected policies.
+    // Forward is rejected above; existing policies are preserved.
     QSqlQuery size(m_impl->database);
     size.prepare(central ? QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? AND history_policy IS NOT NULL LIMIT 1 OFFSET ?")
                          : QStringLiteral("SELECT 1 FROM logical_points WHERE revision_id=? LIMIT 1 OFFSET ?"));
@@ -419,8 +420,8 @@ DbResult<project::EngineeringWriteResult> MySqlLogicalPointRepository::updateHis
     QJsonObject setupJson;
     if (!setup.next() || !setup.value(0).toULongLong()
         || !project::decodeEngineeringSetup(setup.value(1).toByteArray(), &setupJson)
-        || setupJson.value("projectId").toString() != projectId || setupJson.value("scheme").toString() != u"central")
-        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("集控工程设置无效"), QStringLiteral("HISTORY_SELECTION_SETUP_INVALID")));
+        || setupJson.value("projectId").toString() != projectId || (setupJson.value("scheme").toString() != u"central" && setupJson.value("scheme").toString() != u"auxiliary"))
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("当前业务不支持留史点选择或工程设置无效"), QStringLiteral("HISTORY_SELECTION_SETUP_INVALID")));
     const quint64 setupVersion = setup.value(0).toULongLong(); setup.finish();
     QDeadlineTimer deadline(30000);
     for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
@@ -1205,7 +1206,7 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::updateInDraft(
     QSqlQuery alarmRules(m_impl->database);
     alarmRules.prepare(QStringLiteral(
         "SELECT rule_id,node_id,rule_version,binding_id,channel_id,enabled,conditions_json "
-        "FROM project_alarm_rules WHERE revision_id=? AND point_id=? LIMIT 257"));
+        "FROM project_alarm_rules WHERE revision_id=? AND point_id=? LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));
     alarmRules.addBindValue(point.revisionId);
     alarmRules.addBindValue(point.pointId);
     if (!alarmRules.exec()) {
@@ -1399,7 +1400,7 @@ DbResult<quint64> MySqlLogicalPointRepository::deleteInDraft(
     if(!controls)return fail(controls.error());
     if(controls.value()){
         control::ControlTargetSet config;
-        if(!control::decodeControlTargetSet(*controls.value(),&config)||config.projectId!=projectId||config.revisionId!=revisionId)
+        if(!decodeStoredControlTargets(m_impl->database,*controls.value(),&config)||config.projectId!=projectId||config.revisionId!=revisionId)
             return fail(error(DbErrorCode::InvalidData,QStringLiteral("控制配置无法核验"),QStringLiteral("POINT_REFERENCE_INVALID")));
         for(const auto &target:config.targets){if(target.pointId==pointId||(target.feedback&&target.feedback->pointId==pointId))return referenced(QStringLiteral("控制配置"));
             for(const auto &input:target.permissives)if(input.pointId==pointId)return referenced(QStringLiteral("控制配置"));}
@@ -1417,7 +1418,7 @@ DbResult<quint64> MySqlLogicalPointRepository::deleteInDraft(
     }
     if(scenes.lastError().isValid())return fail(sqlError(QStringLiteral("无法核对画面引用"),scenes.lastError(),QStringLiteral("POINT_SCREEN_READ_FAILED")));
     scenes.finish();
-    QSqlQuery alarms(m_impl->database);alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT 257"));alarms.addBindValue(revisionId.toString());
+    QSqlQuery alarms(m_impl->database);alarms.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json FROM project_alarm_rules WHERE revision_id=? LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));alarms.addBindValue(revisionId.toString());
     if(!alarms.exec())return fail(sqlError(QStringLiteral("无法核对告警引用"),alarms.lastError(),QStringLiteral("POINT_ALARM_READ_FAILED")));
     count=0;
     while(alarms.next()){

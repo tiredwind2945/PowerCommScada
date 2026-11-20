@@ -12,6 +12,7 @@ namespace powercommscada::realtime {
 namespace {
 
 constexpr char Magic[] = "PCSRv001";
+constexpr char CoverageMagic[] = "PCSRv002";
 constexpr qsizetype HeaderBytes = 8 + 32;
 
 bool fail(QStringView reason, QString *error)
@@ -197,9 +198,22 @@ bool PointPartitionCheckpointCodec::encode(
     stream << quint32(pointIds.size());
     for (const QString &pointId : pointIds)
         writePoint(stream, snapshot.points.value(pointId));
+    if (snapshot.coverage) {
+        stream << snapshot.coverage->catalogDigest;
+        auto ids = snapshot.coverage->entries.keys();
+        ids.sort(Qt::CaseSensitive);
+        stream << quint32(ids.size());
+        for (const auto &id : ids) {
+            const auto &entry = snapshot.coverage->entries.constFind(id).value();
+            const auto &binding = entry.binding;
+            stream << binding.pointId << binding.bindingId << binding.channelId
+                   << binding.sourceProtocol << binding.valueKind << binding.typeId
+                   << quint8(entry.availability) << entry.baselineSequence;
+        }
+    }
     if (stream.status() != QDataStream::Ok || body.size() > MaximumBytes - HeaderBytes)
         return fail(u"检查点编码失败或超限", error);
-    QByteArray result(Magic, 8);
+    QByteArray result(snapshot.coverage ? CoverageMagic : Magic, 8);
     result += QCryptographicHash::hash(body, QCryptographicHash::Sha256);
     result += body;
     *bytes = std::move(result);
@@ -213,7 +227,8 @@ bool PointPartitionCheckpointCodec::decode(
     if (!snapshot || bytes.size() <= HeaderBytes || bytes.size() > MaximumBytes)
         return fail(u"检查点载荷大小无效", error);
     const QByteArray frame = bytes.toByteArray();
-    if (frame.left(8) != QByteArray(Magic, 8))
+    const bool coverage = frame.left(8) == QByteArray(CoverageMagic, 8);
+    if (!coverage && frame.left(8) != QByteArray(Magic, 8))
         return fail(u"检查点版本无效", error);
     QByteArray body = frame.mid(HeaderBytes);
     if (frame.mid(8, 32)
@@ -258,6 +273,27 @@ bool PointPartitionCheckpointCodec::decode(
         if (!readPoint(stream, &point) || result.points.contains(point.pointId))
             return fail(u"检查点点位重复或无效", error);
         result.points.insert(point.pointId, std::move(point));
+    }
+    if (coverage) {
+        PointCoverageSnapshot directory;
+        quint32 count = 0;
+        stream >> directory.catalogDigest >> count;
+        if (stream.status() != QDataStream::Ok || count > PointPartitionStore::MaximumPoints)
+            return fail(u"检查点覆盖目录数量无效", error);
+        for (quint32 i = 0; i < count; ++i) {
+            PointCoverageEntry entry;
+            auto &binding = entry.binding;
+            quint8 availability = 0;
+            stream >> binding.pointId >> binding.bindingId >> binding.channelId
+                   >> binding.sourceProtocol >> binding.valueKind >> binding.typeId
+                   >> availability >> entry.baselineSequence;
+            entry.availability = PointAvailability(availability);
+            if (stream.status() != QDataStream::Ok || directory.entries.contains(binding.pointId))
+                return fail(u"检查点覆盖目录重复或截断", error);
+            const auto id = binding.pointId;
+            directory.entries.insert(id, std::move(entry));
+        }
+        result.coverage = std::move(directory);
     }
     if (stream.status() != QDataStream::Ok || !stream.atEnd()
         || !validSnapshot(result))

@@ -5,7 +5,7 @@
 
 namespace powercommscada::alarm {
 inline constexpr qsizetype MaximumAlarmRecoveryCheckpointBytes=128*1024;
-inline constexpr qsizetype MaximumAlarmRecoveryCheckpoints=256;
+inline constexpr qsizetype MaximumAlarmRecoveryCheckpoints=MaximumConfiguredAlarmRules;
 struct AlarmRecoveryCheckpointRecord {
     quint64 anchorOrdinal=0;
     QString checkpointId;
@@ -17,6 +17,7 @@ struct AlarmRecoveryCheckpointRecord {
 // installed through the current-state restore path or given live availability.
 QString alarmRecoveryCheckpointId(const integration::forward_::AlarmRecoveryAnchor &,const AlarmRuntimeRecord &);
 bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &);
+bool alarmRecoveryCheckpointMatchesSnapshot(const AlarmRecoveryCheckpointRecord &,const realtime::PointPartitionSnapshot &);
 bool validateAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &,const AlarmRecoveryAnchorView &);
 QByteArray encodeAlarmRecoveryCheckpointRecord(const AlarmRecoveryCheckpointRecord &);
 bool decodeAlarmRecoveryCheckpointRecord(QByteArrayView,AlarmRecoveryCheckpointRecord *);

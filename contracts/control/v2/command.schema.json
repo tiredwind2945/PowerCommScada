@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v2/command.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "projectId", "commandId", "idempotencyKey", "target", "parameter", "actor", "approver", "deadline", "requestSha256", "createdAt", "updatedAt", "approvedAt", "executionGeneration", "rowVersion", "status", "reasonCode", "archived"],
+  "properties": {
+    "schemaVersion": {"const": 2},
+    "projectId": {"$ref": "target-set.schema.json#/$defs/id"},
+    "commandId": {"$ref": "target-set.schema.json#/$defs/id"},
+    "idempotencyKey": {"$ref": "target-set.schema.json#/$defs/id"},
+    "target": {"$ref": "target-set.schema.json#/$defs/target"},
+    "parameter": {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"enum": ["none", "boolean", "int64", "decimal", "enum"]}, "value": {"type": "string", "maxLength": 64}}},
+    "actor": {"$ref": "../v1/command.schema.json#/$defs/actor"},
+    "approver": {"$ref": "../v1/command.schema.json#/$defs/actor"},
+    "deadline": {"type": "string", "format": "date-time"},
+    "requestSha256": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"},
+    "approvedAt": {"anyOf": [{"const": ""}, {"type": "string", "format": "date-time"}]},
+    "executionGeneration": {"$ref": "target-set.schema.json#/$defs/version"},
+    "rowVersion": {"type": "string", "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"},
+    "status": {"enum": ["awaiting_approval", "ready", "dispatching", "sent", "protocol_completed", "feedback_verified", "rejected", "expired", "cancelled", "result_unknown"]},
+    "reasonCode": {"type": "string", "maxLength": 64},
+    "archived": {"type": "boolean"},
+    "wireValue": {"$ref": "#/$defs/wireValue"},
+    "feedbackEvidence": {"$ref": "#/$defs/evidence"}
+  },
+  "allOf": [
+    {"if": {"properties": {"target": {"properties": {"executionMode": {"const": "protocol"}}, "required": ["executionMode"]}}},
+     "then": {"required": ["wireValue"]}, "else": {"not": {"required": ["wireValue"]}}}
+  ],
+  "$defs": {
+    "wireValue": {
+      "type": "object", "additionalProperties": false, "required": ["typeId", "engineeringValue", "protocolValue", "encodedHex"],
+      "properties": {"typeId": {"type": "integer", "minimum": 45, "maximum": 50}, "engineeringValue": {"type": "string", "minLength": 1, "maxLength": 64}, "protocolValue": {"type": "string", "minLength": 1, "maxLength": 64}, "encodedHex": {"type": "string", "pattern": "^([a-f0-9]{2}|[a-f0-9]{4}|[a-f0-9]{8})(?![\\s\\S])"}},
+      "allOf": [
+        {"if": {"properties": {"typeId": {"maximum": 47}}}, "then": {"properties": {"encodedHex": {"minLength": 2, "maxLength": 2}}}},
+        {"if": {"properties": {"typeId": {"minimum": 48, "maximum": 49}}}, "then": {"properties": {"encodedHex": {"minLength": 4, "maxLength": 4}}}},
+        {"if": {"properties": {"typeId": {"const": 50}}}, "then": {"properties": {"encodedHex": {"minLength": 8, "maxLength": 8}}}}
+      ]
+    },
+    "value": {"oneOf": [
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "boolean"}, "value": {"type": "boolean"}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "doublePoint"}, "value": {"type": "integer", "minimum": 0, "maximum": 3}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "int64"}, "value": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "uint64"}, "value": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])"}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "float64"}, "value": {"type": "string", "pattern": "^(?!(?:7ff|fff))[a-f0-9]{16}(?![\\s\\S])"}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value", "scale"], "properties": {"type": {"const": "decimal"}, "value": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"}, "scale": {"type": "integer", "minimum": -308, "maximum": 308}}},
+      {"type": "object", "additionalProperties": false, "required": ["type", "value"], "properties": {"type": {"const": "enum"}, "value": {"type": "string", "minLength": 1, "maxLength": 64}}}
+    ]},
+    "evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["armedAt", "protocolCompletedAt", "deadline", "streamId", "baselineSeconds", "baselineNanos", "sample"],
+      "properties": {
+        "armedAt": {"type": "string", "format": "date-time"}, "protocolCompletedAt": {"anyOf": [{"const": ""}, {"type": "string", "format": "date-time"}]},
+        "deadline": {"type": "string", "format": "date-time"}, "streamId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "baselineSeconds": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"}, "baselineNanos": {"type": "integer", "minimum": 0, "maximum": 999999999},
+        "sample": {"oneOf": [{"type": "object", "maxProperties": 0}, {"type": "object", "additionalProperties": false, "required": ["sequence", "value", "receivedSeconds", "receivedNanos", "sourceTime", "quality"], "properties": {
+          "sequence": {"$ref": "target-set.schema.json#/$defs/version"}, "value": {"$ref": "#/$defs/value"},
+          "receivedSeconds": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,18})(?![\\s\\S])"}, "receivedNanos": {"type": "integer", "minimum": 0, "maximum": 999999999},
+          "sourceTime": {"$ref": "../v1/command.schema.json#/properties/feedbackEvidence/properties/sample/oneOf/1/properties/sourceTime"},
+          "quality": {"$ref": "../v1/command.schema.json#/properties/feedbackEvidence/properties/sample/oneOf/1/properties/quality"}
+        }}]}
+      }
+    }
+  }
+}

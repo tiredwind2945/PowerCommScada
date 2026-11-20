@@ -186,7 +186,8 @@ QFuture<transport::HttpResponse> EquipmentScopeHttpApi::handle(const transport::
             const auto calculationRecord=calculations.value()->find(project,stamp->revisionId);if(!calculationRecord)return failure(context,calculationRecord.error());
             QHash<QString,QStringList> calculationDependencies;
             if(calculationRecord.value()){project::CalculationConfiguration configuration;if(!project::decodeCalculationConfiguration(calculationRecord.value()->configurationJson,&configuration))return unavailable();
-                for(const auto &definition:configuration.definitions)calculationDependencies.insert(definition.pointId,rules::Calculations::dependencyClosure(configuration,definition.pointId));}
+                const auto plan=rules::Calculations::prepare(configuration);if(!plan)return unavailable();
+                for(const auto &definition:configuration.definitions)calculationDependencies.insert(definition.pointId,plan->dependencyClosure(definition.pointId));}
             auto allowed=[&](identity::ScopeType type,const QString&id,QStringView permission){
                 const auto resource=m_runtime->resolve(project,type,id);if(!resource)return false;
                 const identity::AuthorizationEvaluator evaluator;const auto now=QDateTime::currentDateTimeUtc();

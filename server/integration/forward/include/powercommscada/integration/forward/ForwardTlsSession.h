@@ -58,6 +58,12 @@ public:
     // Installed only by the explicitly enabled isolated host composition.
     using IsolatedPartitionReceiver = std::function<bool(const PartitionFrameSessionSnapshot &, QByteArray)>;
     bool setIsolatedPartitionReceiver(IsolatedPartitionReceiver);
+    // Required before Hello for coverage snapshots and ordered lifecycle input.
+    // True means all business consumers admitted the input to their bounded
+    // queues. This is only the received ACK, never durable recovery evidence.
+    // Receives a fully validated batch before its final view becomes readable.
+    using PointEvidenceConsumer = realtime::PointPartitionStore::EvidenceAdmission;
+    bool setPointEvidenceConsumer(PointEvidenceConsumer);
     bool sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &);
     QString reportedActualRevision() const
     { return m_guard.welcome() ? m_hello.appliedConfigRevision : QString{}; }
@@ -71,6 +77,9 @@ public:
     bool sendActivate(const ForwardConfigContext &context);
     bool sendPrepareBundle(const PrepareForwardConfig &, const PowerComm::ForwardWire::RuntimeBundle &);
     bool queryConfigState(const ConfigStateQuery &query);
+    // Independent configuration proof: never waits for missing point inputs or
+    // pauses their recovery stream. Requires the negotiated isolation contract.
+    bool queryConfigurationApplied(const ConfigStateQuery &query);
     // Release a successful read-only query only while actual and expected revision agree.
     bool releaseConfigStateRead(const ConfigStateQuery &query);
     // The caller persists send intent and reauthorizes before invoking this.
@@ -86,6 +95,7 @@ public:
     bool sendProtocolControlReleaseAuthorization(const QJsonObject &result);
     bool sendControlAuthorization(const QJsonObject &result);
     realtime::PointPartitionView pointView(QStringView projectId) const;
+    bool pointDisplayOnly(QStringView projectId) const;
     std::shared_ptr<const realtime::PointPartitionSnapshot> pointSnapshot(
         QStringView projectId) const;
     void revoke(ForwardSessionCloseReason reason = ForwardSessionCloseReason::CenterRevoked)
@@ -129,6 +139,7 @@ signals:
     void pointSnapshotInstalled(const QString &projectId);
     // 仅已认证、归属和序号校验通过且已进入内存分区的原始增量；不是持久确认。
     void pointBatchApplied(const realtime::PointPartitionBatch &batch);
+    void pointEvidenceApplied(const realtime::PointEvidenceBatch &batch,const realtime::PointPartitionView &before);
     void closed();
 
 private:
@@ -157,6 +168,7 @@ private:
     void closeWithReason(ForwardSessionCloseReason reason);
     bool protocolContextCurrent(const QJsonObject &query) const;
     bool matchingContext(const ForwardConfigContext &context) const;
+    bool beginConfigStateQuery(const ConfigStateQuery &, bool configurationProof);
     bool sendReceivedPointAck(QStringView projectId);
     void releaseAlarmAnchor(QStringView projectId);
     void releaseObservationBoundary();
@@ -170,6 +182,7 @@ private:
     quint64 m_sessionEpoch = 0;
     ForwardSessionGuard m_guard;
     IsolatedPartitionReceiver m_isolatedPartitionReceiver;
+    PointEvidenceConsumer m_pointEvidenceConsumer;
     ForwardHello m_hello;
     QHash<QString, std::shared_ptr<PointStreamReceiver>> m_pointReceivers;
     std::optional<DataAck> m_eventPending;
@@ -197,6 +210,7 @@ private:
     ForwardConfigContext m_pending;
     std::optional<ConfigStateQuery> m_stateQuery;
     bool m_stateReplyReceived = false;
+    bool m_configurationProofQuery = false;
     QHash<QString,QHash<QString,TrustedSnapshotBinding>> m_controlBindings;
     struct ChannelProbe {QString requestId;QElapsedTimer elapsed;};
     QTimer m_channelProbeTimer;

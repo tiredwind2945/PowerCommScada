@@ -6,7 +6,7 @@
 
 namespace powercommscada::alarm {
 
-inline constexpr qsizetype MaximumRevisionAlarmRules = 256;
+inline constexpr qsizetype MaximumRevisionAlarmRules = MaximumConfiguredAlarmRules;
 inline constexpr qsizetype MaximumAlarmRuleBytes = 8192;
 
 struct AlarmRuleRecord

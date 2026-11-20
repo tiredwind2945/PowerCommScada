@@ -47,7 +47,7 @@ class AlarmAnchorReplay final {
 public:
     static constexpr qsizetype MaximumInputs = 1000;
     static constexpr qsizetype MaximumInputBytes = 8 * 1024 * 1024;
-    static constexpr qsizetype MaximumRules = 256;
+    static constexpr qsizetype MaximumRules = MaximumConfiguredAlarmRules;
     static constexpr qsizetype MaximumTransitions = 4096;
     static constexpr qsizetype MaximumGaps = 4096;
     static constexpr qsizetype MaximumReportBytes = 4 * 1024 * 1024;

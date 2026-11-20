@@ -32,14 +32,20 @@ export function slotReading(row,points,readings,preview=false){
   const status=readingStatus(point,reading);
   return {value:valueLabel(reading?.state?.point?.value),status,tone:status==='当前有效'?'current':'unknown',state:reading?.state || null};
 }
-export async function resolveVisiblePoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
-  if(pointIds.length>auxiliaryPointBudget || new Set(pointIds).size!==pointIds.length)throw new Error(`当前辅控视图最多读取 ${auxiliaryPointBudget} 个不同测点，请按模块或设备分页查看。`);
+export function resolveVisiblePoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
+  return resolvePointScope(projectId,revisionId,pointIds,signal,fetcher,auxiliaryPointBudget);
+}
+export function resolveSummaryPoints(projectId,revisionId,pointIds,signal,fetcher=globalThis.fetch){
+  return resolvePointScope(projectId,revisionId,pointIds,signal,fetcher,40000);
+}
+async function resolvePointScope(projectId,revisionId,pointIds,signal,fetcher,budget){
+  if(pointIds.length>budget || new Set(pointIds).size!==pointIds.length)throw new Error(`当前辅控视图最多读取 ${budget} 个不同测点，请按模块或设备分页查看。`);
   const client=createDataClient({projectId,purpose:'realtime'},fetcher),pending=[...pointIds],results=new Map();let failed=false;
   if(pointIds.length>32){
     const wanted=new Set(pointIds);let afterPointId='',exhausted=false;
     // Each response is already filtered and reauthorized by the catalog API.
     // A bound also prevents a small view from walking an arbitrarily large project.
-    for(let page=0;page<Math.ceil(auxiliaryPointBudget/100)&&wanted.size;page++){
+    for(let page=0;page<Math.ceil(budget/100)&&wanted.size;page++){
       signal?.throwIfAborted();const body=await client.points({projectId,expectedActiveRevisionId:revisionId,limit:100,...(afterPointId?{afterPointId}:{})},signal);
       for(const point of body.points)if(wanted.delete(point.pointId))results.set(point.pointId,point);
       if(!body.nextAfterPointId){exhausted=true;break;}afterPointId=body.nextAfterPointId;

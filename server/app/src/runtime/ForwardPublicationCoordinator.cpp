@@ -304,7 +304,10 @@ void ForwardPublicationCoordinator::finish(const PublicationTask &task)
     if(m_deferCommit&&task.status==PublicationTaskStatus::NodeAppliedPendingCommit){
         if(!m_session||!m_session->welcome()||m_dispatch->actualRevision()!=task.revisionId){emit blocked(QStringLiteral("PUBLICATION_BATCH_APPLIED_SESSION_LOST"));return;}
         const auto &w=*m_session->welcome();
-        const QJsonObject proof{{"kind","appliedReceipt"},{"projectId",task.projectId},{"nodeId",task.nodeId},{"instanceId",w.instanceId},{"sessionEpoch",QString::number(w.sessionEpoch)},{"configRevision",task.revisionId},{"publicationId",task.publicationId},{"modelSha256",QString::fromLatin1(task.modelSha256)},{"committed",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+        QJsonObject proof{{"kind","appliedReceipt"},{"projectId",task.projectId},{"nodeId",task.nodeId},{"instanceId",w.instanceId},{"sessionEpoch",QString::number(w.sessionEpoch)},{"configRevision",task.revisionId},{"publicationId",task.publicationId},{"modelSha256",QString::fromLatin1(task.modelSha256)},{"committed",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+        if(task.artifactFormat==u"legacy"&&w.negotiatedCapabilities.contains("pointDependencyIsolationV1")){
+            proof["schemaVersion"]=2;proof["requiredCapability"]="pointDependencyIsolationV1";
+        }
         emit batchMemberApplied(task,proof);m_session->revoke();emit terminal(task);return;
     }
     if (task.status == PublicationTaskStatus::Completed && m_ingress

@@ -14,10 +14,20 @@ bool date(const QJsonValue &v){return v.isString()&&v.toString().endsWith(u'Z')&
 bool proof(const QJsonValue &v,const QJsonObject &r,bool ready){
  if(v.isNull())return true;if(!v.isObject())return false;const auto p=v.toObject();
  if(p.size()>16||QJsonDocument(p).toJson(QJsonDocument::Compact).size()>65536||p["projectId"]!=r["projectId"]||p["nodeId"]!=r["nodeId"]||p["configRevision"]!=r["revisionId"]||p["publicationId"]!=r["publicationId"]||!id(p["instanceId"])||!number(p["sessionEpoch"])||p["modelSha256"]!=r["modelSha256"]||!date(p["observedAt"]))return false;
- if(!ready)return QStringList{"appliedReceipt","configState"}.contains(p["kind"].toString())&&p["committed"]==QJsonValue(true);
+ if(!ready){
+  if(p.contains("schemaVersion")||p.contains("requiredCapability"))return r["artifactFormat"].isUndefined()&&validateConfigurationAppliedProof(p);
+  return QStringList{"appliedReceipt","configState"}.contains(p["kind"].toString())&&p["committed"]==QJsonValue(true);
+ }
+ if(r["appliedProof"].toObject()["requiredCapability"]==QJsonValue("pointDependencyIsolationV1"))return r["artifactFormat"].isUndefined()&&validateConfigurationReadyProof(p);
+ if(p.contains("schemaVersion")||p.contains("requiredCapability"))return false;
  if(r["artifactFormat"]==QJsonValue("bundle_v1"))return validatePartitionReadyProof(p,r["inputCount"].toString().toULongLong());
  if(r["inputCount"]==QJsonValue("0"))return p["kind"]==QJsonValue("outputState")&&p["committed"]==QJsonValue(true)&&p["derivedCapability"]==QJsonValue(true);
  return p["kind"]==QJsonValue("inputSnapshot")&&p["inputCount"]==r["inputCount"];
+}
+int archiveVersion(const QJsonObject &r){
+ if(r["appliedProof"].toObject()["schemaVersion"]==QJsonValue(2)||r["readyProof"].toObject()["schemaVersion"]==QJsonValue(2))return 3;
+ for(const auto &n:r["receipt"].toObject()["nodes"].toArray())if(n.toObject()["appliedProof"].toObject()["schemaVersion"]==QJsonValue(2))return 3;
+ return r.contains("artifactFormat")?2:1;
 }
 bool valid(QStringView kind,const QJsonObject &r){
  if(!id(r["projectId"])||!id(r["batchId"]))return false;
@@ -38,12 +48,12 @@ PackageParticipantDescriptor PublicationBatchPackageCodec::descriptor(QStringVie
  if(kind==u"node")return {"project.publicationBatchNodes","project",1,{"project.publicationBatches","project.publicationTasks"},{PackageCoverage::FullBackup},43};
  if(kind==u"operation")return {"project.publicationBatchOperations","project",1,{"project.publicationBatches"},{PackageCoverage::FullBackup},43};return {};
 }
-QByteArray PublicationBatchPackageCodec::encode(QStringView kind,const QJsonObject &r){if(!valid(kind,r))return {};return QJsonDocument(QJsonObject{{"schemaVersion",r.contains("artifactFormat")?2:1},{"recordType","publicationBatchArchive"},{"kind",kind.toString()},{"executionEligible",false},{"record",r}}).toJson(QJsonDocument::Compact);}
+QByteArray PublicationBatchPackageCodec::encode(QStringView kind,const QJsonObject &r){if(!valid(kind,r))return {};return QJsonDocument(QJsonObject{{"schemaVersion",archiveVersion(r)},{"recordType","publicationBatchArchive"},{"kind",kind.toString()},{"executionEligible",false},{"record",r}}).toJson(QJsonDocument::Compact);}
 bool PublicationBatchPackageCodec::decode(QStringView kind,QByteArrayView bytes,ProjectPackageImportMode mode,std::optional<QJsonObject> *out,QString *error){
  const auto fail=[&]{if(error)*error=QStringLiteral("PUBLICATION_BATCH_ARCHIVE_INVALID");return false;};
  if(!out||bytes.isEmpty()||bytes.size()>1024*1024)return fail();QJsonParseError e;const auto d=QJsonDocument::fromJson(bytes.toByteArray(),&e);const auto o=d.object();
- if(e.error!=QJsonParseError::NoError||!d.isObject()||!keys(o,{"schemaVersion","recordType","kind","executionEligible","record"})||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2))||o["recordType"]!=QJsonValue("publicationBatchArchive")||o["kind"]!=QJsonValue(kind.toString())||o["executionEligible"]!=QJsonValue(false)||!o["record"].isObject()||!valid(kind,o["record"].toObject()))return fail();
- if(o["schemaVersion"]!=QJsonValue(o["record"].toObject().contains("artifactFormat")?2:1))return fail();
+ if(e.error!=QJsonParseError::NoError||!d.isObject()||!keys(o,{"schemaVersion","recordType","kind","executionEligible","record"})||(o["schemaVersion"]!=QJsonValue(1)&&o["schemaVersion"]!=QJsonValue(2)&&o["schemaVersion"]!=QJsonValue(3))||o["recordType"]!=QJsonValue("publicationBatchArchive")||o["kind"]!=QJsonValue(kind.toString())||o["executionEligible"]!=QJsonValue(false)||!o["record"].isObject()||!valid(kind,o["record"].toObject()))return fail();
+ if(o["schemaVersion"]!=QJsonValue(archiveVersion(o["record"].toObject())))return fail();
  if(mode==ProjectPackageImportMode::BackupRestore)*out=o["record"].toObject();else out->reset();if(error)error->clear();return true;
 }
 }

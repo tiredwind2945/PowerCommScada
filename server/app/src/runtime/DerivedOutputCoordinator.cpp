@@ -121,7 +121,7 @@ void DerivedOutputCoordinator::tick(){
             if(all){sameGrant=true;grantUntil=binding.validUntil;break;}
         }
         allowed=allowed&&sameGrant;
-        const auto executionGuard=view?m_runtime.executionGuard(route.projectId,route.revisionId,view->executionId):std::function<bool()>{};
+        const auto executionGuard=view?m_runtime.executionGuard(route.projectId,route.revisionId,view->executionId,route.pointId):std::function<bool()>{};
         allowed=allowed&&executionGuard&&executionGuard();
         // A source can reconnect while the output node's TLS session stays
         // unchanged. Explicit scope reconciliation and a new complete input

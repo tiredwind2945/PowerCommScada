@@ -46,7 +46,8 @@ public:
         return true;
     }
     void release(int count,qint64 bytes){pending-=count;pendingBytes-=bytes;}
-    void fail(const QString &code){emit owner->failed(code);publish();}
+    quint64 maintenanceFailures=0;
+    void fail(const QString &code){++maintenanceFailures;emit owner->failed(code);publish();}
     template<class F> bool request(F &&f){if(requests.fetch_add(1)>=64){requests--;emit owner->failed("OBSERVATION_REQUEST_LIMIT");return false;}
         QMetaObject::invokeMethod(worker,[this,fn=std::forward<F>(f)]{fn();requests--;});return true;}
     void invalidate(const QString &reason){poisoned=true;if(invalidationQueued.exchange(true))return;
@@ -272,6 +273,20 @@ bool DurableObservationQueue::validLimits(const Limits &limits){
 }
 DurableObservationQueue::DurableObservationQueue(QObject *p):DurableObservationQueue(Limits{},p){}
 DurableObservationQueue::DurableObservationQueue(Limits l,QObject *p):QObject(p),m_impl(std::make_unique<Impl>(this,l)){}
+bool DurableObservationQueue::closeForMaintenance()
+{
+    bool ok=false;
+    QMetaObject::invokeMethod(m_impl->worker,[&]{
+        const bool wasHealthy=m_impl->available && !m_impl->poisoned.load();
+        const bool receipts=m_impl->flushReceipts();
+        const bool closed=m_impl->gap("captureStopped");
+        ok=wasHealthy && receipts && closed && !m_impl->maintenanceFailures
+            && !m_impl->pending.load() && !m_impl->requests.load() && !m_impl->pendingRejections.load();
+        m_impl->available=false;m_impl->db.close();
+    },Qt::BlockingQueuedConnection);
+    return ok;
+}
+
 DurableObservationQueue::~DurableObservationQueue()=default;
 void DurableObservationQueue::open(const QString &p){if(m_impl->openRequested.exchange(true)){emit failed("OBSERVATION_ALREADY_OPEN");return;}m_impl->request([this,p]{m_impl->open(p);});}
 bool DurableObservationQueue::beginCapture(const QJsonObject &c,int schema){return R::context(c)&&(schema==1||schema==2)&&m_impl->request([this,c,schema]{m_impl->begin(c,schema);});}

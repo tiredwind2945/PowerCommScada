@@ -19,6 +19,7 @@
 #include "powercommscada/project/RetentionTaskPackageCodec.h"
 #include "powercommscada/project/PublicationTaskPackageCodec.h"
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
+#include "powercommscada/project/PointCheckpointPackageCodec.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
@@ -122,6 +123,7 @@ bool build(QByteArray bytes,QByteArray key,PackageRecoveryCatalog *out,QString *
 class TestPackageRecoverySourceCatalog final:public QObject{
     Q_OBJECT
 private slots:
+    void coverageCheckpointIncludesUnobservedReferences();
     void typedConfigurationClosureAndHashOnlyMetadata();
     void conditionalAlarmReferencesMustClose();
     void crossPointProofBindsSourceDefinitions();
@@ -541,5 +543,38 @@ void TestPackageRecoverySourceCatalog::alarmRecoveryRecordsRetainExactInputAndUn
     QVERIFY(!duplicate.appendValidatedRecord(u"alarm.recoveryRecords",AlarmRecoveryPackageCodec::encode(replay),&error));
     QCOMPARE(error,QStringLiteral("RECOVERY_NATURAL_KEY_DUPLICATE"));QVERIFY(!duplicate.finish(35,true,&catalog));
 }
+void TestPackageRecoverySourceCatalog::coverageCheckpointIncludesUnobservedReferences()
+{
+    const auto checkpoint = [](QString pointId, bool archive) {
+        realtime::PointPartitionSnapshot snapshot;
+        snapshot.identity={"project-a","node-a","instance-a","revision-a","stream-a"};
+        snapshot.snapshotId="snapshot-a"; snapshot.sessionEpoch=1; snapshot.nextSequence=1;
+        const PowerComm::ForwardWire::PointCoverageBinding binding{pointId,"binding-a","channel-a","iec104","singlePoint",30};
+        snapshot.coverage=realtime::PointCoverageSnapshot{
+            PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-a",u"revision-a",u"node-a",{binding}),
+            {{pointId,{binding,realtime::PointAvailability::MissingFirstValue,1}}}};
+        if(archive){
+            alarm::AlarmRecoveryAnchorRecord record;record.ordinal=1;record.snapshot=snapshot;auto &a=record.anchor;
+            a.anchorId="anchor-coverage";a.identity={"project-a","node-a","instance-a","revision-a","stream-a"};
+            a.sessionEpoch=1;a.snapshotId="snapshot-a";a.pointNextSequence=1;a.chunksSha256=QByteArray(32,'a');
+            a.eventStreamId="event-stream-a";a.eventReplayFrom=a.eventNextSequence=1;a.captureId="capture-a";a.catalogDigest=snapshot.coverage->catalogDigest;
+            return AlarmRecoveryAnchorPackageCodec::encode(record);
+        }
+        realtime::PointCheckpoint record;
+        if (!realtime::makePointCheckpoint(snapshot,&record)) return QByteArray{};
+        return PointCheckpointPackageCodec::encode(record);
+    };
+    for(const bool archive:{false,true})for (const bool missingReference : {false,true}) {
+        PackageRecoveryCatalogProjector projector(registry()); QString error; PackageRecoveryCatalog catalog;
+        QVERIFY(append(projector,configuration(),&error));
+        const auto bytes=checkpoint(missingReference?QStringLiteral("unpublished-point"):QStringLiteral("point-a"),archive);
+        QVERIFY(!bytes.isEmpty());
+        const auto accepted=projector.appendValidatedRecord(archive?u"alarm.recoveryAnchors":u"realtime.pointCheckpoints",bytes,&error);
+        const bool complete=accepted&&projector.finish(31,true,&catalog,&error);
+        if (missingReference) QVERIFY(!complete);
+        else QVERIFY2(complete,qPrintable(error));
+    }
+}
+
 QTEST_MAIN(TestPackageRecoverySourceCatalog)
 #include "test_package_recovery_source_catalog.moc"

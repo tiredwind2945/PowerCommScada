@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from '../alarms/capacity.mjs';
 import {createRule,validateRule,numericKind,ruleSchemaVersion} from '../alarms/model.mjs';
 import {validateHistoryPolicy} from '../../shared/point-ui/model.mjs';
 import {canonical,templatePolicySourceKey,templatePolicyScope} from './template-policy-source.mjs';
@@ -32,7 +33,7 @@ export function previewTemplateAlarm(snapshot,rule,enabled,context,now=performan
  if(rule.kind==='booleanEquals'&&rule.booleanValue!==snapshot.role.activeValue)throw new Error('告警触发原值与模板角色有效极性不同，请明确核对。');
  const old=snapshot.rules.find(item=>item.rule.ruleId===rule.ruleId);
  if(old&&!editableTemplateAlarm(snapshot,old))throw new Error('原规则含其他语义，请到告警配置页编辑。');
- if(!old&&snapshot.allRuleCount>=256)throw new Error('告警规则已达到256条预算。');
+ if(!old&&snapshot.allRuleCount>=maximumAlarmRules)throw new Error('告警规则已达到10000条预算。');
  const before=old?{rule:old.rule,enabled:old.enabled}:null,after={rule,enabled};
  if(canonical(before)===canonical(after))throw new Error('告警策略没有变化。');
  return preview(snapshot,context,'alarm',before,after,old?.rowVersion||'0',rule.ruleId,now);

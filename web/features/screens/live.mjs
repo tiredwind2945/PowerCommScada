@@ -1,3 +1,4 @@
+import {validCoverageReading} from '../data/coverage.mjs';
 import { collectBindings } from './model.mjs';
 // At most 32 visible bindings. Each subscription retains the server's per-point
 // authorization and ResyncRequired semantics; no device address enters the UI.
@@ -19,7 +20,7 @@ export function subscribeScene(scene, revisionId, onUpdate, onError, environment
       confirmed: item.confirmed
     }])));
   };
-  const valid = (data, binding) => data?.schemaVersion === 1 && data.projectId === scene.projectId && data.nodeId === binding.nodeId && data.configRevision === revisionId && data.point?.pointId === binding.pointId && ['current', 'stale'].includes(data.availability) && data.point?.quality;
+  const valid = (data, binding) => (data?.schemaVersion === 1 || validCoverageReading(data,binding.pointId)) && data.projectId === scene.projectId && data.nodeId === binding.nodeId && data.configRevision === revisionId && (data.schemaVersion===2&&data.point===null || data.point?.pointId === binding.pointId && ['current', 'stale'].includes(data.availability) && data.point?.quality);
   const deny = error => {
     for (const item of entries.values()) {
       item.state = null;

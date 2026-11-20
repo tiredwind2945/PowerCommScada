@@ -33,7 +33,7 @@ positions; its output has `installationRequiresCurrentFence=true` and never gran
 Current-state installation requires the separately authorized CAS/acknowledgement
 merge and realtime fencing operation; this reducer is not an installation permit.
 
-Limits are 256 rules, 10000 raw observations, 8 MiB raw input and 4096 transitions;
+Limits are 10000 rules, 10000 raw observations, 8 MiB raw input and 4096 transitions;
 capacity exhaustion fails instead of returning an apparently complete prefix.
 
 Installation locks the operation, current published project, endpoint runtime

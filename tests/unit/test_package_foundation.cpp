@@ -957,10 +957,10 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
     PackageParticipantRegistry registry;
     QString error;
     QVERIFY2(registerProductionPackageParticipants(&registry, &error), qPrintable(error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(69));
+    QCOMPARE(registry.descriptors().size(), qsizetype(74));
     QVector<PackageParticipantDescriptor> ordered;
     QVERIFY2(registry.resolveOrder(PackageCoverage::FullBackup, &ordered, &error), qPrintable(error));
-    QCOMPARE(ordered.size(), qsizetype(69));
+    QCOMPARE(ordered.size(), qsizetype(74));
     QSet<QString> seen;
     for (const auto &descriptor : ordered) {
         QVERIFY(!seen.contains(descriptor.participantId));
@@ -976,12 +976,13 @@ void TestPackageFoundation::productionRegistryIsCompleteAndAtomic()
         "alarm.recoveryObservations","alarm.recoveryObservationBoundaries","alarm.recoveryObservationOperations",
         "alarm.recoveryObservationInstallations","history.retention","history.calculatedSamples",
         "project.publicationBatches","project.publicationBatchNodes","project.publicationBatchOperations",
-        "alarm.observationMonoHeads","alarm.observationMonoBoundaries","history.retentionTasks"})
+        "alarm.observationMonoHeads","alarm.observationMonoBoundaries","history.retentionTasks",
+        "statistics.runs","statistics.batches","statistics.intervals","statistics.edges","statistics.totals"})
         QVERIFY2(seen.contains(QString::fromLatin1(id)),id);
     QVERIFY(!registerProductionPackageParticipants(&registry, &error));
-    QCOMPARE(registry.descriptors().size(), qsizetype(69));
+    QCOMPARE(registry.descriptors().size(), qsizetype(74));
     QVERIFY(registry.resolveOrder(PackageCoverage::FullProject, &ordered, &error));
-    for (const auto &descriptor : ordered) QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject));
+    for (const auto &descriptor : ordered) { QVERIFY(descriptor.coverage.contains(PackageCoverage::FullProject)); QVERIFY(!descriptor.participantId.startsWith(u"statistics.")); }
 }
 
 void TestPackageFoundation::instanceManifestRoundTripsExactSnapshotsAndZeroParticipants()

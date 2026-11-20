@@ -415,6 +415,9 @@
         },
         "projectTemplate": {
           "$ref": "#/$defs/projectTemplateInstance"
+        },
+        "runtimeStatistics": {
+          "$ref": "#/$defs/runtimeStatistics"
         }
       },
       "required": [
@@ -928,6 +931,212 @@
         "slots",
         "attributes"
       ]
+    },
+    "runtimeStatisticsSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slotId",
+        "valueKind",
+        "activeValues",
+        "inactiveValues"
+      ],
+      "properties": {
+        "slotId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "valueKind": {
+          "enum": [
+            "singlePoint",
+            "doublePoint",
+            "enumeration",
+            "int64",
+            "uint64"
+          ]
+        },
+        "activeValues": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "inactiveValues": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "valueKind": {
+                "const": "singlePoint"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeValues": {
+                "items": {
+                  "type": "boolean"
+                }
+              },
+              "inactiveValues": {
+                "items": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueKind": {
+                "const": "doublePoint"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeValues": {
+                "items": {
+                  "enum": [
+                    "on",
+                    "off"
+                  ]
+                }
+              },
+              "inactiveValues": {
+                "items": {
+                  "enum": [
+                    "on",
+                    "off"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueKind": {
+                "const": "enumeration"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeValues": {
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "inactiveValues": {
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueKind": {
+                "const": "int64"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeValues": {
+                "items": {
+                  "type": "string",
+                  "maxLength": 20,
+                  "pattern": "^(0|-[1-9][0-9]*|[1-9][0-9]*)$(?![\\s\\S])"
+                }
+              },
+              "inactiveValues": {
+                "items": {
+                  "type": "string",
+                  "maxLength": 20,
+                  "pattern": "^(0|-[1-9][0-9]*|[1-9][0-9]*)$(?![\\s\\S])"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueKind": {
+                "const": "uint64"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activeValues": {
+                "items": {
+                  "type": "string",
+                  "maxLength": 20,
+                  "pattern": "^(0|[1-9][0-9]*)$(?![\\s\\S])"
+                }
+              },
+              "inactiveValues": {
+                "items": {
+                  "type": "string",
+                  "maxLength": 20,
+                  "pattern": "^(0|[1-9][0-9]*)$(?![\\s\\S])"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "runtimeStatistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "enabled",
+        "running"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "running": {
+          "$ref": "#/$defs/runtimeStatisticsSignal"
+        },
+        "fault": {
+          "$ref": "#/$defs/runtimeStatisticsSignal"
+        }
+      }
     }
   },
   "description": "Additional semantic invariants (tree, unique codes, required ready data, exact numeric values and total budgets) are enforced by the server."

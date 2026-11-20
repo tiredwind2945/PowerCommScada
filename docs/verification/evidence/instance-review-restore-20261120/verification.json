@@ -1,0 +1,326 @@
+{
+  "date": "2026-11-20",
+  "scope": "restore_to_pending_identity_review_and_pre_activation_rollback",
+  "completePlanDelivered": false,
+  "verificationStoppedByUser": true,
+  "deployed": false,
+  "existingDeploymentsTouched": false,
+  "passed": {
+    "pythonCases": 101,
+    "relatedCtestGroups": 10,
+    "finalAffectedCtestGroups": 3,
+    "runtimeCases": 15,
+    "deploymentCases": 15,
+    "packageCases": 16,
+    "buildToolCases": 19
+  },
+  "realServiceRuns": {
+    "real-all-serial.log": {
+      "serviceReports": [
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 2.396,
+          "archiveEntries": 32,
+          "hostReadbackVerified": true,
+          "business": "forward",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        },
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 5.994,
+          "archiveEntries": 36,
+          "hostReadbackVerified": true,
+          "business": "auxiliary",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        },
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.722,
+          "archiveEntries": 36,
+          "hostReadbackVerified": true,
+          "business": "central",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        }
+      ],
+      "scriptResult": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "forward",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 39651,
+            "seconds": 0.978,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "auxiliary",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 39653,
+            "seconds": 1.008,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "central",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 39652,
+            "seconds": 1.124,
+            "independentDatabaseVerified": false
+          }
+        ],
+        "captureToolSha256": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f",
+        "lateFailureRollbackTested": false,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": true
+      }
+    },
+    "real-blank-fixed.log": {
+      "serviceReports": [
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.295,
+          "archiveEntries": 32,
+          "hostReadbackVerified": true,
+          "business": "forward",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false,
+            "blankTargetWithSeparateSchema": true,
+            "targetPepperAndTlsDifferFromSource": true,
+            "sourceBusiness": "forward"
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        },
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 3.466,
+          "archiveEntries": 36,
+          "hostReadbackVerified": true,
+          "business": "auxiliary",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false,
+            "blankTargetWithSeparateSchema": true,
+            "targetPepperAndTlsDifferFromSource": true,
+            "sourceBusiness": "auxiliary"
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        },
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 1.882,
+          "archiveEntries": 36,
+          "hostReadbackVerified": true,
+          "business": "central",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "originalAccountHttpLogin": true,
+            "sourceSessionRejected": true,
+            "reviewRestartStaysInactive": true,
+            "forwardAndBusinessRoutesStopped": true,
+            "sqlBusinessWritesDenied": true,
+            "queueFilesUnchanged": true,
+            "preActivationRollbackAndOriginalRestart": true,
+            "interruptedSwitchResumeOnce": true,
+            "reviewSessionRevocation": true,
+            "activationTested": false,
+            "blankTargetWithSeparateSchema": true,
+            "targetPepperAndTlsDifferFromSource": true,
+            "sourceBusiness": "central"
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        }
+      ],
+      "scriptResult": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "forward",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 33615,
+            "seconds": 0.976,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "auxiliary",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 33616,
+            "seconds": 3.317,
+            "independentDatabaseVerified": false
+          },
+          {
+            "business": "central",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 33616,
+            "seconds": 1.38,
+            "independentDatabaseVerified": false
+          }
+        ],
+        "captureToolSha256": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f",
+        "lateFailureRollbackTested": false,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": true
+      }
+    },
+    "real-failure-serial.log": {
+      "serviceReports": [
+        {
+          "realProcessesDrained": true,
+          "originalProcessesResumed": true,
+          "stoppedSeconds": 9.005,
+          "archiveEntries": 36,
+          "hostReadbackVerified": true,
+          "business": "auxiliary",
+          "changedCredentialRejectedBeforeStop": true,
+          "reviewRestore": {
+            "failedInstallPreservedOriginal": true,
+            "explicitOriginalRestart": true,
+            "noRepeatedInstallOrStart": true
+          },
+          "nativeSha256": {
+            "server": "d3ef0d69e9a3476e86eeacee54005373f873fbbc36e68c838ed4e24b4a7dc968",
+            "forward": "e838cd2aaed3c6268ccc3431818ec7b20eef939c2cda7b1f9f88a1f0374c6a33",
+            "powercommscada-package-capture": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f"
+          }
+        }
+      ],
+      "scriptResult": {
+        "status": "passed",
+        "coverage": "database_snapshot",
+        "reports": [
+          {
+            "business": "auxiliary",
+            "points": 100,
+            "participants": 74,
+            "archiveBytes": 27794,
+            "seconds": 0.995,
+            "independentDatabaseVerified": false
+          }
+        ],
+        "captureToolSha256": "1b46d01c89caebfffc0b4548e4a85e1424d4d6c9fc7d672db5f87c66f95f952f",
+        "lateFailureRollbackTested": false,
+        "liveRestoreTested": false,
+        "hostMaintenanceTested": true
+      }
+    }
+  },
+  "cancelledRun": {
+    "log": "real-50000.log",
+    "points": 50000,
+    "business": "forward",
+    "exitCode": 130,
+    "passed": false,
+    "reason": "User requested no further verification",
+    "temporaryDirectoryRemoved": true
+  },
+  "notImplemented": [
+    "business_activation",
+    "typed_queue_installation_and_watermark_reconciliation",
+    "node_identity_verification",
+    "independent_maintenance_http_authorization_and_ui",
+    "systemd_generation_selection",
+    "standalone_sqlite_complete_flow"
+  ],
+  "notVerified": [
+    "physical_cross_host_restore",
+    "all_modules_with_nonempty_data",
+    "10000_alarm_rules_and_4096_calculations_full_restore",
+    "all_phase_process_kill_and_power_loss",
+    "browser_restore_activation_end_to_end",
+    "host_reboot_and_long_running_stability"
+  ]
+}

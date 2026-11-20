@@ -290,7 +290,7 @@ qt_add_resources(powercommscada_persistence_mysql "powercommscada_identity_audit
     PREFIX "/powercommscada/migrations/mysql" FILES ${_identity_audit_hardening_migrations})
 
 set(_control_migrations)
-foreach(_control_migration IN ITEMS 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql 0036_01_control_resource_guards.sql 0036_02_control_recovery_records.sql 0036_03_control_recovery_resource_index.sql)
+foreach(_control_migration IN ITEMS 0064_01_control_items.sql 0064_02_control_device_index.sql 0064_03_control_operation_capacity.sql 0030_01_control_targets.sql 0030_02_control_operations.sql 0030_03_control_commands.sql 0036_01_control_resource_guards.sql 0036_02_control_recovery_records.sql 0036_03_control_recovery_resource_index.sql)
     set_source_files_properties("${_event_migrations}/${_control_migration}" PROPERTIES QT_RESOURCE_ALIAS "${_control_migration}")
     list(APPEND _control_migrations "${_event_migrations}/${_control_migration}")
 endforeach()
@@ -407,7 +407,15 @@ foreach(_file IN ITEMS 0038_01_calculation_configs.sql 0038_02_calculation_opera
 0060_partition_batch_capacity.sql
 0061_01_node_runtime_artifact_size.sql
 0061_02_recovery_record_capacity.sql
-0062_forward_configuration_import.sql)
+0062_forward_configuration_import.sql
+0063_01_calculation_capacity.sql
+0063_02_event_state_capacity.sql
+0063_03_anchor_capacity.sql
+0063_04_anchor_rules_capacity.sql
+0063_05_operation_capacity.sql
+0063_06_installation_capacity.sql
+0063_07_mono_head_capacity.sql
+0063_08_mono_boundary_capacity.sql)
     set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
     list(APPEND _auxiliary_increment_migrations "${_event_migrations}/${_file}")
 endforeach()
@@ -424,3 +432,21 @@ target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnaps
 target_sources(powercommscada_persistence_mysql PRIVATE
     include/powercommscada/persistence/mysql/MySqlForwardNodeTrustRepository.h
     src/repositories/MySqlForwardNodeTrustRepository.cpp)
+
+target_sources(powercommscada_persistence_mysql PRIVATE
+    include/powercommscada/persistence/mysql/MySqlInstanceInstallation.h
+    src/package/MySqlInstanceInstallation.cpp)
+
+set(_statistics_migrations)
+foreach(_file IN ITEMS 0065_01_runs.sql 0065_02_batches.sql 0065_03_intervals.sql 0065_04_edges.sql 0065_05_totals.sql)
+    set_source_files_properties("${_event_migrations}/${_file}" PROPERTIES QT_RESOURCE_ALIAS "${_file}")
+    list(APPEND _statistics_migrations "${_event_migrations}/${_file}")
+endforeach()
+qt_add_resources(powercommscada_persistence_mysql "powercommscada_statistics_migrations"
+    PREFIX "/powercommscada/migrations/mysql" FILES ${_statistics_migrations})
+target_sources(powercommscada_persistence_mysql PRIVATE
+    include/powercommscada/persistence/mysql/MySqlStatisticsRepository.h
+    src/repositories/MySqlStatisticsRepository.cpp)
+target_link_libraries(powercommscada_persistence_mysql PUBLIC powercommscada_statistics)
+
+target_sources(powercommscada_persistence_mysql PRIVATE src/package/PackageSnapshotStatistics.cpp)

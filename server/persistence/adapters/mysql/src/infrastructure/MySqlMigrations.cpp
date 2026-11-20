@@ -20,6 +20,7 @@ void initializePowerCommScadaMySqlMigrationResources()
     Q_INIT_RESOURCE(powercommscada_recovery_isolation_migrations);
     Q_INIT_RESOURCE(powercommscada_engineering_migrations);
     Q_INIT_RESOURCE(powercommscada_auxiliary_increment_migrations);
+    Q_INIT_RESOURCE(powercommscada_statistics_migrations);
 }
 
 namespace powercommscada::persistence::mysql {
@@ -549,6 +550,30 @@ DbResult<QVector<MigrationDefinition>> loadMySqlMigrations()
     if(!forwardImportStatement)return DbResult<QVector<MigrationDefinition>>::failure(forwardImportStatement.error());
     migrations.push_back(MigrationDefinition{62,QStringLiteral("0062-forward-configuration-import"),MigrationPhase::Expand,
         {forwardImportStatement.value()},QStringLiteral("为采集转发配置导入回执增加独立操作类型"),true});
+    QStringList ruleCapacityStatements;
+    for (const auto &file : {"0063_01_calculation_capacity.sql", "0063_02_event_state_capacity.sql", "0063_03_anchor_capacity.sql", "0063_04_anchor_rules_capacity.sql", "0063_05_operation_capacity.sql", "0063_06_installation_capacity.sql", "0063_07_mono_head_capacity.sql", "0063_08_mono_boundary_capacity.sql"}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + QString::fromLatin1(file));
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        ruleCapacityStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{63, QStringLiteral("0063-rule-capacity"), MigrationPhase::Expand,
+        ruleCapacityStatements, QStringLiteral("扩展告警和计算配置、恢复证据容量，保留既有记录和授权"), true});
+    QStringList deviceOperationStatements;
+    for (const auto &file : {"0064_01_control_items.sql", "0064_02_control_device_index.sql", "0064_03_control_operation_capacity.sql"}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + QString::fromLatin1(file));
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        deviceOperationStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{64, QStringLiteral("0064-control-items"), MigrationPhase::Expand,
+        deviceOperationStatements, QStringLiteral("增加修订内逐项控制配置存储；保留旧配置、执行证据和默认关闭策略"), true});
+    QStringList statisticsStatements;
+    for (const auto &file : {"0065_01_runs.sql", "0065_02_batches.sql", "0065_03_intervals.sql", "0065_04_edges.sql", "0065_05_totals.sql"}) {
+        const auto statement = loadStatement(QStringLiteral(":/powercommscada/migrations/mysql/") + QString::fromLatin1(file));
+        if (!statement) return DbResult<QVector<MigrationDefinition>>::failure(statement.error());
+        statisticsStatements.append(statement.value());
+    }
+    migrations.push_back(MigrationDefinition{65, QStringLiteral("0065-equipment-statistics"), MigrationPhase::Expand,
+        statisticsStatements, QStringLiteral("保存设备统计分段、原始输入、水位与累计；迁移和恢复不自动启用统计或继续旧状态计时"), true});
     return DbResult<QVector<MigrationDefinition>>::success(std::move(migrations));
 }
 

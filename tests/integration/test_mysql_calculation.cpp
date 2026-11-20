@@ -54,6 +54,7 @@ private slots:
     void pollingConnectionsAreBoundedAndReconnectAfterFailure();
     void idleHistoryWatermarksReuseConnectionAndSealOnStop();
     void savesCasIdempotencyAuditAndUnknownCommit();
+    void capacitySavePublishAndPackage();
     void rejectsBadSourceCrossPointUnitsAndChannelMutation();
     void referencedCalculatedOutputCannotDisappear();
     void publishedIsolationDraftInheritanceAndNonemptyPackageClone();
@@ -137,6 +138,30 @@ void MySqlCalculationTest::idleHistoryWatermarksReuseConnectionAndSealOnStop(){
     QSqlQuery sealed(fixture.db);QVERIFY(sealed.exec("SELECT record_bytes FROM history_retention_producers"));QVERIFY(sealed.next());
     const auto state=QJsonDocument::fromJson(sealed.value(0).toByteArray()).object()["payload"].toObject();
     QCOMPARE(state["state"].toString(),QString("sealed"));QCOMPARE(state["pendingCount"].toString(),QString("0"));
+}
+void MySqlCalculationTest::capacitySavePublishAndPackage(){
+    QVERIFY2(base("capacity"),qPrintable(m_error));
+    Fixture fixture(m_config);QVERIFY(fixture.db.open());QVERIFY(fixture.db.transaction());QSqlQuery sql(fixture.db);
+    sql.prepare("INSERT INTO logical_points (revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) SELECT revision_id,?,point_type,point_name,unit,1,created_at,updated_at FROM logical_points WHERE revision_id=? AND point_id=?");
+    auto c=configuration();
+    // Large enough to cross the former 2 MiB configuration CHECK.
+    auto expression=c.definitions[0].expression;
+    for(int depth=0;depth<3;++depth)expression={{"op","add"},{"args",QJsonArray{expression,expression}}};
+    c.definitions[0].expression=expression;const auto first=c.definitions.first();
+    for(int i=1;i<rules::Calculations::MaximumDefinitions;++i){
+        auto d=first;d.pointId=QStringLiteral("capacity-output-%1").arg(i);c.definitions.append(d);
+        sql.bindValue(0,d.pointId);sql.bindValue(1,m_revision);sql.bindValue(2,m_output);QVERIFY(sql.exec());sql.finish();
+    }
+    QVERIFY(fixture.db.commit());
+    const auto original=record(c);QVERIFY(original.configurationJson.size()>2*1024*1024);
+    const auto saved=m_repository->saveDraft(original,0,m_version,u"capacity-save",u"engineer");QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+    auto found=m_repository->find(m_project,m_revision);QVERIFY(found&&found.value());QCOMPARE(found.value()->configurationJson,original.configurationJson);
+    const auto payload=project::CalculationConfigurationPackageCodec::encode(*found.value());QVERIFY(!payload.isEmpty());
+    project::CalculationConfigurationRecord restored;QVERIFY(project::CalculationConfigurationPackageCodec::decode(payload,project::ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.configurationJson,original.configurationJson);
+    auto extra=first;extra.pointId="capacity-overflow";c.definitions.append(extra);QVERIFY(project::encodeCalculationConfiguration(c).isEmpty());
+    sql.prepare("UPDATE project_revisions SET revision_status='published',row_version=row_version+1 WHERE revision_id=?");sql.addBindValue(m_revision);QVERIFY(sql.exec());sql.finish();
+    sql.prepare("UPDATE projects SET active_revision_id=?,project_status='active' WHERE project_id=?");sql.addBindValue(m_revision);sql.addBindValue(m_project);QVERIFY(sql.exec());sql.finish();
+    const auto published=m_repository->findPublished(m_project);QVERIFY(published&&published.value());QCOMPARE(published.value()->configurationJson,original.configurationJson);
 }
 void MySqlCalculationTest::savesCasIdempotencyAuditAndUnknownCommit(){
     QVERIFY2(base("atomic"),qPrintable(m_error));const auto initial=record(configuration());const auto originalVersion=m_version;auto saved=m_repository->saveDraft(initial,0,m_version,u"first",u"engineer",[]{return true;});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));++m_version;QCOMPARE(saved.value().configurationRowVersion,quint64(1));QCOMPARE(saved.value().revisionRowVersion,m_version);QVERIFY(!m_repository->findPublished(m_project).value());
@@ -265,19 +290,25 @@ void MySqlCalculationTest::aggregatePublicationPersistsEveryAppliedAndHoldsReadi
         // This SQL test supplies a typed persisted receipt fixture. Real TLS Applied and
         // current snapshots are independently required by the formal process/browser run.
         QJsonObject proof{{"kind","configState"},{"projectId",m_project},{"nodeId",member.task.nodeId},{"instanceId","batch-fixture-instance"},{"sessionEpoch","1"},{"configRevision",m_revision},{"publicationId",member.task.publicationId},{"modelSha256",QString::fromLatin1(member.task.modelSha256)},{"committed",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+        if(member.task.nodeId==batch.nodes.first().task.nodeId){proof["schemaVersion"]=2;proof["requiredCapability"]="pointDependencyIsolationV1";
+            auto malformed=proof;malformed["schemaVersion"]=1;QVERIFY(!command("applied",member.task.nodeId,malformed));}
         changed=command("applied",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();const auto single=tasks.value()->commitAppliedSingleNode(member.task.publicationId,task.value()->rowVersion,request.expectedProjectRowVersion,m_revision);QVERIFY(!single);QCOMPARE(single.error().diagnosticCode,QString("PUBLICATION_BATCH_MEMBER_REQUIRES_BATCH_COMMIT"));
     }
     changed=command("commit");QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();QCOMPARE(batch.status,QString("committed_waiting_ready"));for(const auto &n:batch.nodes)QCOMPARE(n.task.status,project::PublicationTaskStatus::Completed);
     const auto committedReplay=batches.value()->create(request,current());QVERIFY(committedReplay);QCOMPARE(committedReplay.value().status,QString("pending_authorization"));
     sql.prepare("SELECT active_revision_id FROM projects WHERE project_id=?");sql.addBindValue(m_project);QVERIFY(sql.exec()&&sql.next());QCOMPARE(sql.value(0).toString(),m_revision);sql.finish();sql.prepare("SELECT pending_publication_id FROM project_scope_security_heads WHERE project_id=?");sql.addBindValue(m_project);QVERIFY(sql.exec()&&sql.next());QCOMPARE(sql.value(0).toString(),batch.batchId);sql.finish();QVERIFY(!command("ready"));
-    for(const auto &member:QVector<project::PublicationBatchNode>(batch.nodes)){auto proof=member.appliedProof;proof["kind"]="inputSnapshot";proof["inputCount"]=QString::number(member.inputCount);proof["snapshotId"]="real-snapshot-fixture";proof["observedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);changed=command("readyProof",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();}
+    for(const auto &member:QVector<project::PublicationBatchNode>(batch.nodes)){auto proof=member.appliedProof;proof["kind"]="inputSnapshot";proof["inputCount"]=QString::number(member.inputCount);proof["snapshotId"]="real-snapshot-fixture";proof["observedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        if(project::pointDependencyPublication(member)){QVERIFY(!command("readyProof",member.task.nodeId,proof));proof["kind"]="configurationApplied";proof.remove("inputCount");proof.remove("snapshotId");}
+        changed=command("readyProof",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();}
     QVERIFY(sql.exec("UPDATE iam_users SET authz_version=2 WHERE user_id='batch-engineer'"));sql.finish();const auto revoked=command("ready");QVERIFY(!revoked);QCOMPARE(revoked.error().code,DbErrorCode::PermissionDenied);QVERIFY(sql.exec("UPDATE iam_users SET authz_version=1 WHERE user_id='batch-engineer'"));sql.finish();
     changed=command("ready");QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();QCOMPARE(batch.status,QString("ready"));
     const auto completedBeforeReconcile=batch.nodes;
     changed=command("begin",{},{{"mode","reconcile"}});QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();QCOMPARE(batch.status,QString("committed_waiting_ready"));
     sql.prepare("SELECT pending_publication_id FROM project_scope_security_heads WHERE project_id=?");sql.addBindValue(m_project);QVERIFY(sql.exec()&&sql.next());QCOMPARE(sql.value(0).toString(),batch.batchId);sql.finish();
     for(qsizetype index=0;index<batch.nodes.size();++index){const auto &node=batch.nodes[index];QCOMPARE(node.task.status,project::PublicationTaskStatus::Completed);QCOMPARE(node.task.rowVersion,completedBeforeReconcile[index].task.rowVersion);QCOMPARE(node.appliedProof,completedBeforeReconcile[index].appliedProof);QVERIFY(node.readyProof.isEmpty());}QVERIFY(!command("ready"));
-    for(const auto &member:QVector<project::PublicationBatchNode>(batch.nodes)){auto proof=member.appliedProof;proof["kind"]="inputSnapshot";proof["inputCount"]=QString::number(member.inputCount);proof["snapshotId"]="reconnected-snapshot-fixture";proof["instanceId"]="batch-fixture-reconnected";proof["sessionEpoch"]="2";proof["observedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);changed=command("readyProof",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();}
+    for(const auto &member:QVector<project::PublicationBatchNode>(batch.nodes)){auto proof=member.appliedProof;proof["kind"]="inputSnapshot";proof["inputCount"]=QString::number(member.inputCount);proof["snapshotId"]="reconnected-snapshot-fixture";proof["instanceId"]="batch-fixture-reconnected";proof["sessionEpoch"]="2";proof["observedAt"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        if(project::pointDependencyPublication(member)){QVERIFY(!command("readyProof",member.task.nodeId,proof));proof["kind"]="configurationApplied";proof.remove("inputCount");proof.remove("snapshotId");}
+        changed=command("readyProof",member.task.nodeId,proof);QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();}
     changed=command("ready");QVERIFY2(changed,changed?"":qPrintable(changed.error().diagnosticCode));batch=changed.value();QCOMPARE(batch.status,QString("ready"));
     const auto recovered=batches.value()->recover();QVERIFY(recovered);const auto restored=batches.value()->find(m_project,batch.batchId);QVERIFY(restored&&restored.value());batch=*restored.value();QCOMPARE(batch.status,QString("committed_waiting_ready"));for(const auto &n:batch.nodes){QCOMPARE(n.task.status,project::PublicationTaskStatus::Completed);QVERIFY(n.readyProof.isEmpty());QVERIFY(!n.appliedProof.isEmpty());}QVERIFY(!command("ready"));
     project::PackageParticipantRegistry registry;QString error;QVERIFY(project::registerProductionPackageParticipants(&registry,&error));project::PackageRecoveryCatalogProjector projector(registry);QHash<QString,int> counts;auto snapshot=MySqlPackageSnapshotRepository::connect(m_config,{});QVERIFY(snapshot);const auto capture=snapshot.value()->captureInstance([&](QStringView participant,QByteArrayView bytes,QString *why){++counts[participant.toString()];return projector.appendValidatedRecord(participant,bytes,why);});QVERIFY2(capture,capture?"":qPrintable(capture.error().diagnosticCode));for(const auto &id:{"project.publicationBatches","project.publicationBatchNodes","project.publicationBatchOperations"})QVERIFY(counts.value(id)>0);project::PackageRecoveryCatalog catalog;QVERIFY2(projector.finish(50,true,&catalog,&error),qPrintable(error));

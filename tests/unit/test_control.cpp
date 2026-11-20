@@ -152,7 +152,11 @@ private slots:
     void durableAuthorizationRejectsChangedRow();
     void protocolAddressRoundTripAndDigest();
     void independentFeedbackLifecycle();
+    void scopedDependencyLossKeepsUnknownAndNeverResends();
     void protocolFeedbackLifecycle();
+    void typedFeedbackLifecycleWhileCapabilityClosed();
+    void typedPermissiveScopeAndFreshness();
+    void typedExecutionRemainsUnavailable();
     void protocolFeedbackAdmissionAndReauthorization();
     void protocolFeedbackUnsafeSamples_data();
     void protocolFeedbackUnsafeSamples();
@@ -187,6 +191,68 @@ private slots:
     void interruptedAndArchivedRecordsDoNotResume();
     void protocolTargetExplicitlyUnsupported();
 };
+void TestControl::typedExecutionRemainsUnavailable(){
+    Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);prepareProtocolFeedback(h);
+    auto &t=h.repository.published.targets[0];t.action=ControlAction::Start;
+    t.operation=ControlOperation{"启动","","",{},0};
+    t.protocolControl->encoding=ControlEncoding{45,"fixed","1","1","0"};
+    t.feedback->predicate=ControlPredicate{"boolean","true","",""};
+    auto result=h.create();QVERIFY(!result.succeeded());QCOMPARE(result.reasonCode,QString("CONTROL_DEVICE_OPERATIONS_UNAVAILABLE"));
+    QCOMPARE(h.repository.writes,0);QCOMPARE(h.dispatches,0);
+}
+void TestControl::typedPermissiveScopeAndFreshness(){
+    FakeRepository repository;auto t=target();
+    t.operation=ControlOperation{"启停","","",{},0};
+    t.permissives={{"permit","permit-point","permit-binding","7",false,"other-node",ControlPredicate{"range","","10","12"},0}};
+    ControlRuntimeState base{"revision-1","7",9,true,true,true,true};base.streamId="base-stream";
+    ControlRuntimeState permit=base;permit.sessionEpoch=10;permit.streamId="other-stream";
+    realtime::PointState p;p.pointId="permit-point";p.bindingId="permit-binding";p.sourceGeneration=7;p.value=qint64(11);
+    p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;p.receivedTime={now.addSecs(-3600).toSecsSinceEpoch(),0};permit.observation=p;
+    QString observedNode;bool allowed=true;
+    ControlService service(repository,[&](const auto&,QStringView permission,const auto&,QStringView,const auto&){return permission==u"point.read"&&allowed;},
+        [&](QStringView,const ControlTarget &target)->std::optional<ControlRuntimeState>{
+            if(target.pointId=="permit-point"){observedNode=target.nodeId;return permit;}return base;
+        },{},true,[&]{return now;});
+    QVERIFY(service.permissiveBlockReason(t,u"project-1",requester(),now).isEmpty());QCOMPARE(observedNode,QString("other-node"));
+    t.permissives[0].maximumAgeMillis=1000;
+    QCOMPARE(service.permissiveBlockReason(t,u"project-1",requester(),now),QString("CONTROL_PERMISSIVE_UNAVAILABLE"));
+    permit.observation->receivedTime={now.toSecsSinceEpoch(),0};
+    QVERIFY(service.permissiveBlockReason(t,u"project-1",requester(),now).isEmpty());
+    permit.observation->value=qint64(15);
+    QCOMPARE(service.permissiveBlockReason(t,u"project-1",requester(),now),QString("CONTROL_PERMIT_BLOCKED"));
+    permit.observation->value=true;
+    QCOMPARE(service.permissiveBlockReason(t,u"project-1",requester(),now),QString("CONTROL_PERMISSIVE_UNAVAILABLE"));
+    allowed=false;QCOMPARE(service.permissiveBlockReason(t,u"project-1",requester(),now),QString("CONTROL_FORBIDDEN"));
+    allowed=true;t.permissives[0].nodeId=t.nodeId;
+    QCOMPARE(service.permissiveBlockReason(t,u"project-1",requester(),now),QString("CONTROL_PERMISSIVE_UNAVAILABLE"));
+}
+void TestControl::typedFeedbackLifecycleWhileCapabilityClosed(){
+    for(bool unsafe:{false,true}){
+        Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);prepareProtocolFeedback(h);
+        auto &t=h.repository.published.targets[0];t.action=ControlAction::Setpoint;t.parameterType=ControlParameterType::Decimal;
+        t.minimum="16";t.maximum="30";t.approvalRequired=false;
+        t.operation=ControlOperation{"温度","℃","0.5",{},0};
+        t.protocolControl=ControlProtocol{"channel-1",1,500,false,ControlEncoding{50,"parameter","","1","0"}};
+        t.feedback=ControlFeedback{"feedback-point","feedback-binding","7",false,5000,ControlPredicate{"range","","0.1","0.1"},true};
+        h.feedbackRuntime->observation->value=realtime::DecimalValue{210,1};
+        ControlCommand c;c.projectId="project-1";c.commandId="command-1";c.idempotencyKey="key-1";c.target=t;
+        c.parameter={ControlParameterType::Decimal,"22.5"};c.actor=requester();c.createdAtUtc=now;c.updatedAtUtc=now.addSecs(3);
+        c.deadlineUtc=now.addSecs(120);c.status=ControlStatus::Sent;c.reasonCode="CONTROL_FEEDBACK_PENDING";c.executionGeneration=9;
+        ControlFeedbackEvidence e;e.armedAtUtc=now.addSecs(2);e.protocolCompletedAtUtc=now.addSecs(3);e.deadlineUtc=now.addSecs(7);
+        e.streamId="stream";e.baselineReceived={now.toSecsSinceEpoch(),0};c.feedbackEvidence=e;c.requestSha256=controlCommandDigest(c);
+        QString error;QVERIFY2(validateControlCommand(c,&error),qPrintable(error));h.repository.commands[c.commandId]=c;
+        auto batch=protocolFeedbackBatch(h);batch.updates[0].point.value=realtime::DecimalValue{227,1};h.clockTime=now.addSecs(4);
+        auto result=h.service->observeFeedback(u"project-1",u"command-1",&batch,now.addSecs(4));
+        QVERIFY(result.succeeded());QCOMPARE(result.command->status,ControlStatus::Sent);QCOMPARE(h.dispatches,0);
+        if(unsafe)batch.updates[0].point.quality.validity=realtime::Validity::Bad;
+        else batch.updates[0].point.value=realtime::DecimalValue{225,1};
+        result=h.service->observeFeedback(u"project-1",u"command-1",&batch,now.addSecs(4));
+        QVERIFY2(result.succeeded(),qPrintable(result.reasonCode));
+        QCOMPARE(result.command->status,unsafe?ControlStatus::ResultUnknown:ControlStatus::ProtocolCompleted);
+        if(!unsafe)QCOMPARE(result.command->feedbackEvidence->sample["value"].toObject(),controlObservationValueToJson(realtime::DecimalValue{225,1}));
+        QCOMPARE(h.dispatches,0);
+    }
+}
 void TestControl::protocolServiceDurablePhaseAuthorization(){
     for(bool feedback:{false,true})for(bool revoke:{false,true}){
         Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);
@@ -520,6 +586,29 @@ void TestControl::permissiveWireAndDigest(){
     command.target.permissives[0].expectedValue=true;QVERIFY(controlCommandDigest(command)!=digest);
 }
 
+void TestControl::scopedDependencyLossKeepsUnknownAndNeverResends(){
+ for(int mode=0;mode<8;++mode){
+    Harness h(true,ProtocolExecutionPolicy::HumanDiscrete);prepareProtocolFeedback(h);
+    auto &target=h.repository.published.targets[0];target.permissives={{"permit","permit-point","permit-binding","7",true}};
+    h.permissive=h.runtime;auto p=*h.feedbackRuntime->observation;p.pointId="permit-point";p.bindingId="permit-binding";p.value=true;h.permissive->observation=p;
+    auto pending=pendingProtocolFeedback(h);QVERIFY2(pending.succeeded(),qPrintable(pending.reasonCode));
+    auto input=protocolFeedbackBatch(h);QSet<QString> affected{mode==1?"point-1":mode==2?"permit-point":mode==3?"feedback-point":"unrelated"};
+    if(mode==4){affected={"point-1"};input.identity.nodeId="another-node";}
+    if(mode==5){affected={"point-1"};input.sessionEpoch++;}
+    if(mode==6)h.runtime.current=false;
+    if(mode==7)h.permissive->current=false;
+    auto result=mode<6?h.service->observeDependencyLoss(u"project-1",u"command-1",input.identity,input.sessionEpoch,affected,now.addSecs(4))
+        :h.service->observeFeedback(u"project-1",u"command-1",nullptr,now.addSecs(4));
+    QVERIFY(result.succeeded());const bool lost=(mode>=1&&mode<=3)||mode>=6;
+    QCOMPARE(result.command->status,lost?ControlStatus::ResultUnknown:ControlStatus::Sent);
+    if(lost){QCOMPARE(result.command->reasonCode,QStringLiteral("CONTROL_REQUIRED_INPUT_LOST"));
+        h.runtime.current=true;h.permissive->current=true;
+        const auto restored=h.service->observeFeedback(u"project-1",u"command-1",&input,now.addSecs(4));
+        QVERIFY(restored.succeeded());QCOMPARE(restored.command->status,ControlStatus::ResultUnknown);
+        QVERIFY(restored.command->feedbackEvidence->sample.isEmpty());}
+    QCOMPARE(h.dispatches,1);
+ }
+}
 void TestControl::independentFeedbackLifecycle(){
     auto arm=[](Harness &h){
         h.runtime.streamId="stream";h.feedbackRuntime=h.runtime;

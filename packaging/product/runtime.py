@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -291,6 +292,24 @@ def command_environment(record: dict, release: Path, component: str) -> tuple[li
     return command, env
 
 
+def maintenance_startup_binding(record: dict, component: str) -> str:
+    """Pin deployment config/credentials loaded for this process incarnation."""
+    config = configuration(record, component)
+    paths = [Path(record['configRefs']['scada' if component == 'Scada' else 'forward'])]
+    if component == 'Scada':
+        paths.append(Path(record['configRefs']['scadaSecrets']))
+        ingress = config.get('forwardIngress', {})
+        paths.extend(Path(ingress[key]) for key in ('serverCertificatePath', 'serverPrivateKeyPath', 'caCertificatePath') if ingress.get(key))
+    else:
+        paths.extend(Path(config['scada'][key]) for key in ('caFile', 'certificateFile', 'privateKeyFile'))
+    digest = hashlib.sha256()
+    for path in paths:
+        data = private_file(path).read_bytes()
+        digest.update(len(data).to_bytes(8, 'big'))
+        digest.update(data)
+    return digest.hexdigest()
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -353,6 +372,16 @@ def probe_http(record: dict, component: str) -> bool:
     try:
         report = http_json(health_url(config, component))
         if component == "Scada":
+            if config.get('recoveryReview'):
+                return (report.get('service') == 'powercommscada-server'
+                        and report.get('version') == record['productVersion']
+                        and report.get('status') == 'ok'
+                        and report.get('runtimeMode') == 'recovery_review'
+                        and report.get('businessState') == 'pending_activation'
+                        and report.get('generationId') == config['recoveryReview']['generationId']
+                        and report.get('activationEligible') is False
+                        and {item.get('name'): item.get('status') for item in report.get('checks', [])}
+                            == {'recovery-identity': 'ok', 'transport': 'ok'})
             return validate_scada_health(report, record["productVersion"],
                                          config.get("forwardIngress", {}).get("enabled", False),
                                          config.get("businessPresentation"))
@@ -404,20 +433,36 @@ def stop_process(item: dict, package_id: str, timeout: float = 15) -> None:
 
 def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
     with runtime_lock(record) as directory:
+        assert_maintenance_released(record)
+        from instance_generation import resolve
+        selected = resolve(record)
         pending = directory / "pending-start.json"
         if pending.exists():
             raise ValueError("Interrupted start requires stop before another start")
         state = load_state(directory)
         if any(process_running(item, record["packageId"]) for item in state["processes"].values()):
             raise ValueError("Deployment is already running; stop before starting again")
-        order = [name for name in ("Scada", "Forward") if name in record["components"]]
-        commands = {name: command_environment(record, release, name) for name in order}
+        state = {'schemaVersion': 1, 'processes': {}}
+        order = [name for name in ("Scada", "Forward") if name in selected["components"]]
+        startup_bindings = {name: maintenance_startup_binding(selected, name) for name in order}
+        commands = {name: command_environment(selected, release, name) for name in order}
         atomic_json(pending, {"schemaVersion": 1, "packageId": record["packageId"]})
         started = []
         try:
             for component in order:
+                if maintenance_startup_binding(selected, component) != startup_bindings[component]:
+                    raise ValueError("Configuration changed while preparing component startup")
                 command, env = commands[component]
-                config = configuration(record, component)
+                maintenance = Path(record["dataDir"]) / ".maintenance"
+                maintenance.mkdir(mode=0o700, exist_ok=True)
+                component_maintenance = maintenance / component
+                component_maintenance.mkdir(mode=0o700, exist_ok=True)
+                from instance_backup import private_directory
+                private_directory(maintenance)
+                private_directory(component_maintenance)
+                env["POWERCOMM_MAINTENANCE_DIRECTORY"] = str(component_maintenance)
+                env["POWERCOMM_MAINTENANCE_BINDING"] = startup_bindings[component]
+                config = configuration(selected, component)
                 managed = component == "Forward" and config["mode"] == "managed"
                 notify = None
                 notify_path = directory / "notify-forward.sock"
@@ -438,7 +483,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
                     with os.fdopen(descriptor, "ab", buffering=0) as output:
                         process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                                                    stdout=output, stderr=output,
-                                                   cwd=Path(record["dataDir"]) / component.lower(),
+                                                   cwd=Path(selected["dataDir"]) / component.lower(),
                                                    start_new_session=True)
                     _children[process.pid] = process
                     item = {"pid": process.pid, "startTicks": process_ticks(process.pid) or "exited",
@@ -446,7 +491,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
                     state["processes"][component] = item
                     started.append(item)
                     atomic_json(directory / "runtime-state.json", state)
-                    wait_ready(record, component, process, notify, timeout)
+                    wait_ready(selected, component, process, notify, timeout)
                     item["ready"] = True
                     atomic_json(directory / "runtime-state.json", state)
                 finally:
@@ -478,11 +523,21 @@ def systemd_action(record: dict, action: str) -> None:
 def start(record: dict, release: Path, timeout: float = 25) -> dict:
     if record["mode"] == "user":
         return start_user(record, release, timeout)
+    assert_maintenance_released(record)
+    from instance_generation import resolve
+    resolve(record)  # systemd generation selection is deliberately unsupported.
     # Validate every configuration before starting either service.
     for component in record["components"]:
         command_environment(record, release, component)
     systemd_action(record, "start")
     return status(record)
+
+
+def assert_maintenance_released(record: dict) -> None:
+    """A crashed maintenance owner must not be bypassed by an ordinary start."""
+    fence = Path(record["dataDir"]) / ".maintenance" / "active.json"
+    if fence.exists() or fence.is_symlink():
+        raise ValueError("Maintenance requires reconciliation before startup")
 
 
 def stop(record: dict) -> dict:
@@ -507,6 +562,9 @@ def stop(record: dict) -> dict:
 
 
 def status(record: dict) -> dict:
+    from instance_generation import resolve
+    selected = resolve(record)
+    review = selected != record
     state = {"processes": {}}
     if record["mode"] == "user":
         directory = Path(record["dataDir"]) / ".runtime"
@@ -527,13 +585,15 @@ def status(record: dict) -> dict:
             running = values.get("ActiveState") == "active" and values.get("SubState") == "running"
             ready = running and values.get("Result") == "success"
         pending = (component == "Forward"
-                   and not (Path(record["dataDir"]) / "forward/applied.json").is_file())
+                   and not (Path(selected["dataDir"]) / "forward/applied.json").is_file())
         if ready and component == "Scada":
-            ready = probe_http(record, component)
+            ready = probe_http(selected, component)
         result["components"][component] = {
             "processRunning": bool(running), "processReady": bool(ready),
-            "businessState": "stopped" if not running else (
+            "businessState": "pending_activation" if review else "stopped" if not running else (
                 "pending-first-activation" if pending else "not-assessed")}
+    if review:
+        result.update(runtimeMode='recovery_review', activationEligible=False, localBusinessReady=False)
     return result
 
 
@@ -547,13 +607,18 @@ def main() -> int:
     if args.action == "ready":
         if args.component != "Scada" or "Scada" not in record["components"]:
             raise ValueError("HTTP readiness requires installed Scada")
+        from instance_generation import resolve
+        selected = resolve(record)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            if probe_http(record, "Scada"):
+            if probe_http(selected, "Scada"):
                 return 0
             time.sleep(0.2)
         raise RuntimeError("SCADA did not become ready")
     if args.action == "run":
+        assert_maintenance_released(record)
+        from instance_generation import resolve
+        resolve(record)
         if args.component not in record["components"] or record["mode"] != "systemd":
             raise ValueError("Component is not installed for systemd")
         command, env = command_environment(record, release, args.component)

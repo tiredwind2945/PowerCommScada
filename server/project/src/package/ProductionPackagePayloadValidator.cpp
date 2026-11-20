@@ -1,3 +1,4 @@
+#include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/ReportPackageCodec.h"
 #include "powercommscada/project/ForwardNodePackageCodec.h"
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
@@ -53,6 +54,7 @@ bool validateProductionPackagePayload(QStringView id,QByteArrayView bytes) {
     if(id==u"screens.operations"){std::optional<screens::ScreenBatchOperation> r;return ScreenOperationPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.engineeringStagingTasks"){std::optional<EngineeringStagingTask> r;return EngineeringStagingPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.engineeringStagedRows"){std::optional<QJsonObject> r;return EngineeringStagingPackageCodec::decodeRow(bytes,mode,&r);}
+    if(id.startsWith(u"statistics.")){std::optional<QJsonObject> r;return StatisticsPackageCodec::decode(id.mid(11),bytes,mode,&r);}
     if(id.startsWith(u"report.")){std::optional<QJsonObject> r;return ReportPackageCodec::decode(id.mid(7),bytes,mode,&r);}
     if(id==u"project.engineeringInspections"){std::optional<EngineeringInspectionTask> r;return EngineeringInspectionPackageCodec::decode(bytes,mode,&r);}
     if(id==u"project.engineeringPointBaselines"){EngineeringPointBaseline r;return EngineeringPointBaselinePackageCodec::decode(bytes,mode,rewrites,&r);}

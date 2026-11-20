@@ -2,6 +2,7 @@
 
 #include "powercommscada/history/HistoryRecordSelector.h"
 #include "powercommscada/persistence/DbContracts.h"
+#include "powercommscada/realtime/PointEvidencePlan.h"
 
 #include <QMutex>
 #include <QObject>
@@ -26,14 +27,17 @@ public:
     using Process = std::function<persistence::DbResult<qsizetype>(
         const realtime::PointPartitionBatch &,
         const QHash<QString, HistoryRecordPolicy> &)>;
+    using CoverageProcess = std::function<persistence::DbResult<qsizetype>(
+        const realtime::PointEvidencePlan &,const QHash<QString,HistoryRecordPolicy> &)>;
 
     explicit HistoryBatchQueue(
         Process process, QObject *parent = nullptr,
         std::chrono::milliseconds retryInterval = std::chrono::seconds(5),
-        std::chrono::milliseconds stopDrainBudget = std::chrono::seconds(10));
+        std::chrono::milliseconds stopDrainBudget = std::chrono::seconds(10),CoverageProcess coverage = {});
     ~HistoryBatchQueue() override;
     bool submit(realtime::PointPartitionBatch batch,
-                QHash<QString, HistoryRecordPolicy> policies);
+                QHash<QString, HistoryRecordPolicy> policies,std::shared_ptr<realtime::EvidenceCommit> commit = {});
+    bool submitEvidence(std::shared_ptr<const realtime::PointEvidencePlan>,QHash<QString,HistoryRecordPolicy>,std::shared_ptr<realtime::EvidenceCommit>);
     void stop();
     qsizetype pendingBatches() const;
     qsizetype pendingUpdates() const;
@@ -48,11 +52,15 @@ private:
         realtime::PointPartitionBatch batch;
         QHash<QString, HistoryRecordPolicy> policies;
         quint64 sourceBatches = 1;
+        std::shared_ptr<realtime::EvidenceCommit> commit;
+        std::shared_ptr<const realtime::PointEvidencePlan> evidence;
+        qsizetype count()const{return evidence?evidence->evidence.changes.size():batch.updates.size();}
     };
     void startWorkerLocked();
     void drain();
 
     Process m_process;
+    CoverageProcess m_coverage;
     mutable QMutex m_mutex;
     std::deque<Work> m_pending;
     qsizetype m_pendingUpdates = 0;

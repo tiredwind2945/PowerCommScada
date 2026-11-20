@@ -19,12 +19,12 @@ bool AlarmRecoveryAnchorCodec::validate(const AlarmRecoveryAnchor &a)
         && a.eventReplayFrom > 0 && a.eventNextSequence >= a.eventReplayFrom
         && a.eventNextSequence != std::numeric_limits<quint64>::max()
         && a.eventNextSequence - a.eventReplayFrom <= MaximumReplayEvents
-        && a.chunksSha256.size() == 32;
+        && a.chunksSha256.size() == 32 && (a.catalogDigest.isEmpty() || a.catalogDigest.size() == 32);
 }
 QJsonObject AlarmRecoveryAnchorCodec::json(const AlarmRecoveryAnchor &a)
 {
     if (!validate(a)) return {};
-    QJsonObject result{{"protocolVersion","1"},{"schemaVersion",a.observationCursor?2:1},{"messageType","AlarmRecoveryAnchor"},
+    QJsonObject result{{"protocolVersion","1"},{"schemaVersion",!a.catalogDigest.isEmpty()?3:a.observationCursor?2:1},{"messageType","AlarmRecoveryAnchor"},
         {"anchorId",a.anchorId},{"projectId",a.identity.projectId},{"nodeId",a.identity.nodeId},
         {"instanceId",a.identity.instanceId},{"configRevision",a.identity.configRevision},
         {"sessionEpoch",QString::number(a.sessionEpoch)},{"pointStreamId",a.identity.streamId},
@@ -33,7 +33,9 @@ QJsonObject AlarmRecoveryAnchorCodec::json(const AlarmRecoveryAnchor &a)
         {"eventStreamId",a.eventStreamId},{"eventReplayFrom",QString::number(a.eventReplayFrom)},
         {"eventNextSequence",QString::number(a.eventNextSequence)},{"captureId",a.captureId},
         {"coverage","soeOnly"}};
-    if(a.observationCursor){result["observationCursor"]=*a.observationCursor;result["observationBoundaryId"]=a.observationBoundaryId;}return result;
+    if(a.observationCursor){result["observationCursor"]=*a.observationCursor;result["observationBoundaryId"]=a.observationBoundaryId;}
+    if(!a.catalogDigest.isEmpty())result["catalogSha256"]=QString::fromLatin1(a.catalogDigest.toHex());
+    return result;
 }
 bool AlarmRecoveryAnchorCodec::decode(QByteArrayView bytes, AlarmRecoveryAnchor *out, QString *error)
 {
@@ -42,6 +44,12 @@ bool AlarmRecoveryAnchorCodec::decode(QByteArrayView bytes, AlarmRecoveryAnchor 
     QJsonParseError parse;
     const auto document = QJsonDocument::fromJson(bytes.toByteArray(),&parse);
     auto object = document.object(); AlarmRecoveryAnchor a;
+    if(object["schemaVersion"]==QJsonValue(3)){
+        const auto hex=object.take("catalogSha256").toString().toLatin1();
+        a.catalogDigest=QByteArray::fromHex(hex);
+        if(a.catalogDigest.size()!=32||a.catalogDigest.toHex()!=hex)return wire::fail(u"覆盖目录摘要无效",error);
+        object["schemaVersion"]=object.contains("observationCursor")?2:1;
+    }
     if(object["schemaVersion"]==QJsonValue(2)){if(!object["observationCursor"].isObject())return wire::fail(u"单调观测游标缺失",error);a.observationCursor=object.take("observationCursor").toObject();if(!wire::id(object.take("observationBoundaryId"),&a.observationBoundaryId))return wire::fail(u"单调观测边界标识缺失",error);object["schemaVersion"]=1;}
     if (parse.error != QJsonParseError::NoError || !document.isObject()
         || !wire::exactFields(object,{"protocolVersion","schemaVersion","messageType","anchorId",
@@ -79,16 +87,18 @@ bool AlarmRecoveryAnchorCodec::matchesSnapshot(const AlarmRecoveryAnchor &a,
         && a.identity.configRevision == s.identity.configRevision && a.identity.streamId == s.identity.streamId
         && a.sessionEpoch == s.sessionEpoch && a.snapshotId == s.snapshotId
         && a.pointNextSequence == s.nextSequence && !s.sequenceExhausted
-        && s.availability == realtime::PartitionAvailability::Current && a.chunksSha256 == hash;
+        && s.availability == realtime::PartitionAvailability::Current && a.chunksSha256 == hash
+        && (s.coverage ? a.catalogDigest == s.coverage->catalogDigest : a.catalogDigest.isEmpty());
 }
 QByteArray AlarmRecoveryAnchorCodec::acknowledgement(const AlarmRecoveryAnchor &a)
 {
     if (!validate(a)) return {};
-    return QJsonDocument(QJsonObject{{"protocolVersion","1"},{"schemaVersion",1},
+    QJsonObject result{{"protocolVersion","1"},{"schemaVersion",a.catalogDigest.isEmpty()?1:2},
         {"messageType","AlarmRecoveryAnchorAck"},{"anchorId",a.anchorId},
         {"projectId",a.identity.projectId},{"nodeId",a.identity.nodeId},
         {"instanceId",a.identity.instanceId},{"configRevision",a.identity.configRevision},
-        {"sessionEpoch",QString::number(a.sessionEpoch)},{"status","locallyPersisted"}})
-        .toJson(QJsonDocument::Compact);
+        {"sessionEpoch",QString::number(a.sessionEpoch)},{"status","locallyPersisted"}};
+    if(!a.catalogDigest.isEmpty())result["catalogSha256"]=QString::fromLatin1(a.catalogDigest.toHex());
+    return QJsonDocument(result).toJson(QJsonDocument::Compact);
 }
 } // namespace powercommscada::integration::forward_

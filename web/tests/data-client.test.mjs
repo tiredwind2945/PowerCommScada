@@ -214,3 +214,14 @@ test('分页索引只接受当前修订的授权点 ID 和正确游标', async (
   body.points[0].name='unexpected';await assert.rejects(client.pointIndex(fields),/索引/);
   delete body.points[0].name;body.points[1].pointId='p-1';await assert.rejects(client.pointIndex(fields),/索引/);
 });
+
+test('coverage distinguishes missing values, retained stale originals and real bad quality', () => {
+  const coverage={schemaVersion:1,catalogSha256:'a'.repeat(64),pointAvailability:'current',streamTrusted:true,baselineSequence:'1',bindingId:'binding',channelId:'channel'};
+  const full={schemaVersion:2,projectId:'project',points:[{nodeId:'node',pointId:'point',availability:'current',configRevision:'revision',coverage,state:{...state,schemaVersion:2,coverage,point:{...point,quality:{...point.quality,validity:'bad'}}}}]};
+  const refs=[{nodeId:'node',pointId:'point'}];assert.equal(validatePointSet(full,'project',refs,'revision',[metadata]),full);
+  const missing=structuredClone(full);missing.points[0].state=null;missing.points[0].availability='unavailable';missing.points[0].coverage.pointAvailability='missingFirstValue';
+  assert.equal(validatePointSet(missing,'project',refs,'revision',[metadata]),missing);
+  const stale=structuredClone(full);stale.points[0].availability=stale.points[0].state.availability='stale';stale.points[0].coverage.pointAvailability=stale.points[0].state.coverage.pointAvailability='channelDisconnected';
+  assert.equal(validatePointSet(stale,'project',refs,'revision',[metadata]),stale);
+  for(const mutate of [v=>v.points[0].availability='current',v=>v.points[0].coverage.bindingId='forged',v=>v.schemaVersion=1]){const invalid=structuredClone(missing);mutate(invalid);assert.throws(()=>validatePointSet(invalid,'project',refs,'revision',[metadata]));}
+});

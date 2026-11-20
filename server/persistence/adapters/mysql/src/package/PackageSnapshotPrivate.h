@@ -98,6 +98,7 @@ struct Context {
     }
 };
 void captureReports(Context &);
+void captureStatistics(Context &);
 void captureForwardNodes(Context &);
 void captureEngineering(Context &);
 void captureEquipmentScope(Context &);

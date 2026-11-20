@@ -30,6 +30,8 @@ struct State {
     identity::IssuedSession reviewerSession;
     ControlTargetSet set;
     QHash<QString,ControlCommand> commands;
+    std::optional<ControlConfigurationReceipt> patchReceipt;
+    QString patchActor;
     QHash<QString,ControlRecoveryRecord> recovery;
     QJsonObject journal,lastReleaseReceipt;
     bool requesterReleaseRevoked=false,reviewerReleaseRevoked=false,revokeAtRelease=false,releaseSupported=true;
@@ -79,6 +81,32 @@ public:
         return okay(p==state->set.projectId&&r==state->set.revisionId?std::optional<ControlTargetSet>{state->set}:std::nullopt);
     }
     persistence::DbResult<std::optional<ControlTargetSet>>findPublishedTargets(QStringView p)override{return findTargets(p,state->set.revisionId);}
+    persistence::DbResult<ControlTargetPage> targetPage(QStringView p,QStringView r,QStringView equipment,QStringView after,
+        quint64 version,int limit,std::function<bool(const ControlTarget&)>visible)override{
+        auto found=findTargets(p,r.isEmpty()?QStringView(state->set.revisionId):r);
+        if(!found||!found.value())return error<ControlTargetPage>(persistence::DbErrorCode::NotFound);
+        auto set=*found.value();if(version&&version!=set.rowVersion)return error<ControlTargetPage>(persistence::DbErrorCode::Conflict);
+        ControlTargetPage page{set.projectId,set.revisionId,set.rowVersion,set.revisionRowVersion,{}, {}};
+        std::sort(set.targets.begin(),set.targets.end(),[](const auto&a,const auto&b){return a.targetId<b.targetId;});
+        for(const auto&t:set.targets){if((!equipment.isEmpty()&&t.equipmentId!=equipment)||t.targetId<=after||!visible(t))continue;
+            if(page.targets.size()==limit){page.nextAfter=page.targets.last().targetId;break;}page.targets.append(t);}
+        return okay(page);
+    }
+    persistence::DbResult<ControlConfigurationReceipt> patchDraft(const ControlConfigurationPatch &p,QStringView actor,
+        std::function<bool()>authorize,std::function<bool(const ControlTarget&)>authorizeTarget)override{
+        if(!authorize||!authorize())return error<ControlConfigurationReceipt>(persistence::DbErrorCode::PermissionDenied);
+        for(const auto&t:p.upsertTargets)if(!authorizeTarget(t))return error<ControlConfigurationReceipt>(persistence::DbErrorCode::PermissionDenied);
+        QMutexLocker lock(&state->mutex);
+        if(p.expectedRowVersion!=state->set.rowVersion||p.expectedRevisionRowVersion!=state->set.revisionRowVersion)return error<ControlConfigurationReceipt>(persistence::DbErrorCode::Conflict);
+        ControlConfigurationReceipt receipt;receipt.projectId=p.projectId;receipt.revisionId=p.revisionId;receipt.operationId=p.operationId;
+        receipt.rowVersion=++state->set.rowVersion;receipt.revisionRowVersion=++state->set.revisionRowVersion;
+        receipt.targetCount=state->set.targets.size();receipt.configurationSha256=QByteArray(64,'a');for(const auto&t:p.upsertTargets)receipt.changedTargetIds.append(t.targetId);
+        state->patchReceipt=receipt;state->patchActor=actor.toString();++state->saves;return okay(receipt);
+    }
+    persistence::DbResult<std::optional<ControlConfigurationReceipt>> findPatchOperation(QStringView project,QStringView operation,QStringView actor)override{
+        QMutexLocker lock(&state->mutex);
+        return okay(state->patchReceipt&&state->patchActor==actor&&state->patchReceipt->projectId==project&&state->patchReceipt->operationId==operation?state->patchReceipt:std::optional<ControlConfigurationReceipt>{});
+    }
     persistence::DbResult<ControlTargetSet>saveDraft(const ControlTargetSet&set,quint64 expectedSet,quint64 expectedRevision,QStringView,QStringView,std::function<bool()>authorize)override{
         if(!authorize||!authorize())return error<ControlTargetSet>(persistence::DbErrorCode::PermissionDenied);
         QMutexLocker lock(&state->mutex);if(state->failAudit)return error<ControlTargetSet>(persistence::DbErrorCode::Unavailable);
@@ -256,6 +284,8 @@ QJsonObject json(const transport::HttpResponse&r){return QJsonDocument::fromJson
 class TestControlHttpApi final:public QObject{
     Q_OBJECT
 private slots:
+    void deviceTargetPagesAndLegacyIsolation();
+    void partialConfigurationSecurityAndReceipt();
     void protocolRequiresExplicitHostPolicy();
     void permissivesFilterAndFinalChallenge();
     void publishedReadinessUsesRequestChecks();
@@ -286,6 +316,30 @@ private slots:
     void releaseReconcilesPersistedNodeReceiptAfterFreshTwoPersonReview();
     void archivedRecoveryNeverCreatesLiveRelease();
 };
+#include "device_control_http_cases.inc"
+
+void TestControlHttpApi::deviceTargetPagesAndLegacyIsolation(){
+    Harness h;h.state->set.schemaVersion=2;
+    auto &first=h.state->set.targets[0];first.equipmentId="fan";first.operation=ControlOperation{"启动",{},{},{},0};
+    auto second=first;second.targetId="hidden-target";second.pointId="private-point";h.state->set.targets.append(second);
+    h.state->authorization.bindings={binding("user-1",permissions(),identity::ScopeType::Point,"point-1")};
+    auto query=h.get("/api/v2/control/targets","schemaVersion=2&projectId=project-1&equipmentId=fan&limit=1");
+    auto response=wait(h.api.targetPage(query));QCOMPARE(response.status,200);
+    auto body=json(response);QCOMPARE(body["schemaVersion"].toInt(),2);QCOMPARE(body["targets"].toArray().size(),1);
+    QCOMPARE(body["targets"].toArray()[0].toObject()["targetId"].toString(),QString("breaker-open"));
+    QVERIFY(body["nextAfter"].toString().isEmpty());QVERIFY(!body["capabilities"].toObject()["deviceOperations"].toBool());
+    for(const auto &suffix:{"&limit=2","&approved=true","&expectedRowVersion=01","&afterTargetId=breaker-open","&schemaVersion=1"}){
+        auto invalid=query;invalid.query+=suffix;QCOMPARE(wait(h.api.targetPage(invalid)).status,400);
+    }
+    auto changed=h.get("/api/v2/control/targets","projectId=project-1&expectedRowVersion=2");QCOMPARE(wait(h.api.targetPage(changed)).status,409);
+    QCOMPARE(wait(h.api.published(h.get())).status,422);
+    QCOMPARE(h.state->dispatches.load(),0);
+    h.state->revokeDuringRead=true;QCOMPARE(wait(h.api.targetPage(query)).status,403);
+    h.state->revokeDuringRead=false;h.state->authorization.bindings={binding("user-1",permissions())};
+    QCOMPARE(wait(h.api.saveTargets(h.save())).status,400);QCOMPARE(h.state->saves.load(),0);
+    QVERIFY(wait(h.api.request(h.commandRequest())).status!=200);QCOMPARE(h.state->dispatches.load(),0);
+}
+
 void TestControlHttpApi::protocolRequiresExplicitHostPolicy(){
     for(bool enabled:{false,true}){
         Harness h(true,enabled);auto &t=h.state->set.targets[0];t.executionMode="protocol";t.protocolControl=ControlProtocol{"channel-1",1,500,true};t.equipmentId="fan-1";t.approvalRequired=false;

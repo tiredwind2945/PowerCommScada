@@ -1,0 +1,848 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powercomm.local/contracts/control/v2/target-set.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "revisionId",
+    "rowVersion",
+    "revisionRowVersion",
+    "targets"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revisionId": {
+      "$ref": "#/$defs/id"
+    },
+    "rowVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "revisionRowVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "targets": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "../v1/target-set.schema.json#/$defs/target"
+          },
+          {
+            "$ref": "#/$defs/target"
+          }
+        ]
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/scene"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}(?![\\s\\S])"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])"
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "targetId",
+        "equipmentId",
+        "nodeId",
+        "pointId",
+        "targetBindingId",
+        "action",
+        "parameterType",
+        "minimum",
+        "maximum",
+        "approvalRequired",
+        "configRevision",
+        "sourceGeneration",
+        "enabled",
+        "executionMode",
+        "operation"
+      ],
+      "properties": {
+        "targetId": {
+          "$ref": "#/$defs/id"
+        },
+        "equipmentId": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "pointId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "targetBindingId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "action": {
+          "enum": [
+            "open",
+            "close",
+            "start",
+            "stop",
+            "setpoint",
+            "mode",
+            "raise",
+            "lower"
+          ]
+        },
+        "parameterType": {
+          "enum": [
+            "none",
+            "boolean",
+            "int64",
+            "decimal",
+            "enum"
+          ]
+        },
+        "minimum": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "maximum": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "approvalRequired": {
+          "type": "boolean"
+        },
+        "configRevision": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "executionMode": {
+          "enum": [
+            "simulation",
+            "protocol"
+          ]
+        },
+        "permissives": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/permissive"
+          }
+        },
+        "feedback": {
+          "$ref": "#/$defs/feedback"
+        },
+        "protocolControl": {
+          "$ref": "#/$defs/protocolControl"
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "nodeId": {
+                "$ref": "#/$defs/id"
+              },
+              "permissives": {
+                "items": {
+                  "properties": {
+                    "nodeId": {
+                      "$ref": "#/$defs/id"
+                    }
+                  }
+                }
+              },
+              "pointId": {
+                "$ref": "#/$defs/id"
+              },
+              "targetBindingId": {
+                "$ref": "#/$defs/id"
+              },
+              "sourceGeneration": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "executionMode": {
+                "const": "protocol"
+              },
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "protocolControl",
+              "feedback"
+            ],
+            "properties": {
+              "pointId": {
+                "$ref": "#/$defs/id"
+              },
+              "targetBindingId": {
+                "$ref": "#/$defs/id"
+              },
+              "sourceGeneration": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "mode"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameterType": {
+                "const": "enum"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "open",
+                  "close",
+                  "start",
+                  "stop",
+                  "raise",
+                  "lower"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameterType": {
+                "const": "none"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "setpoint"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameterType": {
+                "enum": [
+                  "boolean",
+                  "int64",
+                  "decimal"
+                ]
+              },
+              "feedback": {
+                "properties": {
+                  "expectedSource": {
+                    "const": "parameter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "mode"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operation": {
+                "properties": {
+                  "choices": {},
+                  "step": {
+                    "const": ""
+                  }
+                }
+              },
+              "feedback": {
+                "properties": {
+                  "expectedSource": {
+                    "const": "parameter"
+                  },
+                  "predicate": {
+                    "properties": {
+                      "kind": {
+                        "const": "enum"
+                      },
+                      "value": {
+                        "const": ""
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameterType": {
+                "enum": [
+                  "none",
+                  "boolean",
+                  "enum"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "minimum": {
+                "const": ""
+              },
+              "maximum": {
+                "const": ""
+              },
+              "operation": {
+                "properties": {
+                  "step": {
+                    "const": ""
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "raise",
+                  "lower"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "protocolControl": {
+                "properties": {
+                  "typeId": {
+                    "const": 47
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "action": {
+                "const": "mode"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operation": {
+                "properties": {
+                  "choices": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "pointId": {
+                "const": ""
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "targetBindingId": {
+                "const": ""
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "targetBindingId": {
+                "const": ""
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "pointId": {
+                "const": ""
+              }
+            }
+          }
+        }
+      ]
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sceneId",
+        "name",
+        "enabled",
+        "steps",
+        "durationSeconds"
+      ],
+      "properties": {
+        "sceneId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "targetId",
+              "parameter"
+            ],
+            "properties": {
+              "targetId": {
+                "$ref": "#/$defs/id"
+              },
+              "parameter": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "none",
+                      "boolean",
+                      "int64",
+                      "decimal",
+                      "enum"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "trigger": {
+          "$ref": "#/$defs/trigger"
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "systemId",
+        "nodeId",
+        "pointId",
+        "bindingId",
+        "ruleId",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "pointBoolean",
+            "pointHigh",
+            "pointLow",
+            "alarmActivated"
+          ]
+        },
+        "systemId": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "ruleId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "permissive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "nodeId",
+        "pointId",
+        "bindingId",
+        "sourceGeneration",
+        "maximumAgeMillis",
+        "predicate"
+      ],
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "nodeId": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "maximumAgeMillis": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 3600000
+            }
+          ]
+        },
+        "predicate": {
+          "$ref": "#/$defs/predicate"
+        }
+      }
+    },
+    "feedback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointId",
+        "bindingId",
+        "sourceGeneration",
+        "timeoutMillis",
+        "predicate",
+        "expectedSource"
+      ],
+      "properties": {
+        "pointId": {
+          "$ref": "#/$defs/id"
+        },
+        "bindingId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceGeneration": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}(?![\\s\\S])"
+        },
+        "timeoutMillis": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 60000
+        },
+        "predicate": {
+          "$ref": "#/$defs/predicate"
+        },
+        "expectedSource": {
+          "enum": [
+            "fixed",
+            "parameter"
+          ]
+        }
+      }
+    },
+    "protocolControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "channelId",
+        "commonAddress",
+        "ioa",
+        "selectBeforeExecute",
+        "typeId",
+        "valueSource",
+        "value",
+        "scale",
+        "offset"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "kind": {
+          "const": "iec104Typed"
+        },
+        "channelId": {
+          "$ref": "#/$defs/id"
+        },
+        "commonAddress": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "ioa": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "selectBeforeExecute": {
+          "const": true
+        },
+        "typeId": {
+          "type": "integer",
+          "minimum": 45,
+          "maximum": 50
+        },
+        "valueSource": {
+          "enum": [
+            "fixed",
+            "parameter",
+            "choice"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "scale": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "offset": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "unit",
+        "step",
+        "choices",
+        "maximumAgeMillis"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "step": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "choices": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "label",
+              "wireValue"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/$defs/id"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "wireValue": {
+                "type": "string",
+                "maxLength": 64
+              }
+            }
+          }
+        },
+        "maximumAgeMillis": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 3600000
+            }
+          ]
+        }
+      }
+    },
+    "predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value",
+        "minimum",
+        "maximum"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "boolean",
+            "doublePoint",
+            "enum",
+            "range"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "minimum": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "maximum": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    }
+  }
+}

@@ -17,10 +17,308 @@ std::shared_ptr<realtime::PointPartitionSnapshot> snapshot(QString node,QString 
     p.quality.validity=realtime::Validity::Good;p.quality.freshness=realtime::Freshness::Fresh;p.receivedTime={10,0};
     s->points.insert(point,p);s->sourceGenerations.insert(p.bindingId,1);return s;
 }
+realtime::PointPartitionSnapshot coverageSnapshot() {
+    auto s=*snapshot("node-a","a",21);s.points.clear();s.sourceGenerations.clear();
+    const QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings{
+        {"a","shared","channel-a","iec104","float64",13},
+        {"c","shared","channel-a","iec104","float64",13},
+        {"b","healthy","channel-b","iec104","float64",13},
+        {"missing","missing-binding","channel-a","iec104","float64",13}};
+    s.coverage=realtime::PointCoverageSnapshot{PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project",u"revision",u"node-a",bindings),{}};
+    for(const auto &binding:bindings){
+        const bool missing=binding.pointId=="missing";
+        s.coverage->entries.insert(binding.pointId,{binding,missing?realtime::PointAvailability::MissingFirstValue:realtime::PointAvailability::Current,1});
+        if(!missing){auto p=snapshot("node-a",binding.pointId,21)->points[binding.pointId];
+            p.bindingId=binding.bindingId;p.channelId=binding.channelId;s.points.insert(p.pointId,p);s.sourceGenerations.insert(p.bindingId,1);}
+    }
+    return s;
+}
+rules::CalculationConfiguration coverageConfiguration() {
+    auto configuration=config();const auto prototype=configuration.definitions[0];configuration.definitions.clear();
+    for(const auto &id:QStringList{"a","b","c","missing"}){
+        auto d=prototype;d.pointId=id+"-only";d.inputs={{id,"node-a",rules::CalculationValueType::Float64,"C",10000}};
+        d.expression={{"op","ref"},{"pointId",id}};configuration.definitions.append(d);
+    }
+    auto d=prototype;d.pointId="chain";d.inputs={{"a-only","",rules::CalculationValueType::Float64,"C",10000}};
+    d.expression={{"op","ref"},{"pointId","a-only"}};configuration.definitions.append(d);return configuration;
+}
 }
 class CalculationRuntimeTest:public QObject {
     Q_OBJECT
 private slots:
+    void orderedCoverageCannotSkipLossRecoveryOrIntermediateQuality() {
+        using namespace realtime;
+        PointPartitionStore store;QVERIFY(store.installSnapshot(coverageSnapshot()));
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return store.readView();},
+            [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({coverageConfiguration()});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"chain").has_value());
+        const auto healthy=*runtime.point(u"project",u"b-only");
+        const auto healthyProof=runtime.executionGuard(u"project",u"revision",healthy.executionId,u"b-only");
+        const auto old=*runtime.point(u"project",u"a-only");
+        const auto oldProof=runtime.executionGuard(u"project",u"revision",old.executionId,u"a-only");
+        const auto chainProof=runtime.executionGuard(u"project",u"revision",runtime.point(u"project",u"chain")->executionId,u"chain");
+        QVector<app::CalculatedPointView> changes;QVector<std::function<bool()>> blockedProofs;
+        connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &id){
+            if(id!="a-only")return;const auto value=runtime.point(project,id);if(!value)return;changes.append(*value);
+            const auto guard=runtime.executionGuard(project,u"revision",value->executionId,id);
+            if(!guard())blockedProofs.append(guard);
+        });
+        auto a=*store.readView().point(u"a");a.value=30.0;
+        auto bad=a;bad.quality.validity=Validity::Bad;
+        auto b=*store.readView().point(u"b");b.value=99.0;
+        const auto before=store.readView();
+        PointEvidenceBatch first{before.identity(),1,before.catalogDigest(),{
+            {1,PointEvidenceKind::Observation,"a",PointAvailability::Current,a},
+            {2,PointEvidenceKind::PointUnavailable,"a",PointAvailability::SourceUnavailable,{}},
+            {3,PointEvidenceKind::Baseline,"a",PointAvailability::Current,a},
+            {4,PointEvidenceKind::Observation,"a",PointAvailability::Current,bad}}};
+        QVERIFY(runtime.evidence(first,before));QVERIFY(!oldProof());QVERIFY(!chainProof());QVERIFY(healthyProof());
+        QVERIFY(store.applyEvidence(first));
+        const auto secondBefore=store.readView();a.value=40.0;
+        PointEvidenceBatch second{secondBefore.identity(),1,secondBefore.catalogDigest(),{
+            {5,PointEvidenceKind::ChannelUnavailable,"channel-a",PointAvailability::ChannelDisconnected,{}},
+            {6,PointEvidenceKind::Observation,"b",PointAvailability::Current,b},
+            {7,PointEvidenceKind::Baseline,"a",PointAvailability::Current,a},
+            {8,PointEvidenceKind::Observation,"a",PointAvailability::Current,a}}};
+        QVERIFY(runtime.evidence(second,secondBefore));QVERIFY(store.applyEvidence(second));
+        // The latest reader already contains recovery before the FIFO starts.
+        QTRY_COMPARE(changes.size(),7);
+        QCOMPARE(changes[0].result.evidence["a"].sequence,quint64(1));QVERIFY(!changes[0].boundary);
+        QCOMPARE(changes[1].result.errorCode,QString("CALCULATION_INPUT_MISSING"));QVERIFY(changes[1].boundary);
+        QVERIFY(changes[2].boundary);QVERIFY(changes[2].result.succeeded());
+        QVERIFY(!changes[3].boundary);QVERIFY(!changes[3].result.succeeded());
+        QCOMPARE(changes[3].result.evidence["a"].quality.validity,Validity::Bad);
+        QVERIFY(changes[4].boundary);QVERIFY(!changes[4].result.succeeded());
+        QVERIFY(changes[5].boundary);QVERIFY(changes[5].result.succeeded());
+        QVERIFY(!changes[6].boundary);QCOMPARE(changes[6].result.evidence["a"].sequence,quint64(8));
+        QVERIFY(!blockedProofs.isEmpty());for(const auto &proof:blockedProofs)QVERIFY(!proof());
+        QVERIFY(!oldProof());QVERIFY(!chainProof());QVERIFY(healthyProof());
+        QCOMPARE(runtime.point(u"project",u"b-only")->executionId,healthy.executionId);
+        QCOMPARE(std::get<double>(*runtime.point(u"project",u"b-only")->result.value),99.0);
+        QVERIFY(runtime.point(u"project",u"b-only")->sequence>healthy.sequence);
+        const auto final=*runtime.point(u"project",u"a-only");
+        QVERIFY(runtime.executionGuard(u"project",u"revision",final.executionId,u"a-only")());
+        QVERIFY(!runtime.point(u"project",u"c-only")->result.succeeded());runtime.stop();
+    }
+    void coverageFirstValueGenerationAndMalformedBatchRespectClosures() {
+        using namespace realtime;
+        PointPartitionStore store;QVERIFY(store.installSnapshot(coverageSnapshot()));
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return store.readView();},
+            [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({coverageConfiguration()});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"chain").has_value());
+        const auto healthy=*runtime.point(u"project",u"b-only"),original=*runtime.point(u"project",u"a-only");
+        const auto siblingProof=runtime.executionGuard(u"project",u"revision",runtime.point(u"project",u"c-only")->executionId,u"c-only");
+        auto missing=*snapshot("node-a","missing",45);auto p=missing.points["missing"];p.bindingId="missing-binding";p.channelId="channel-a";
+        auto a=*store.readView().point(u"a");a.sourceGeneration=2;a.value=55.0;
+        auto before=store.readView();PointEvidenceBatch first{before.identity(),1,before.catalogDigest(),{
+            {1,PointEvidenceKind::Baseline,"missing",PointAvailability::Current,p},
+            {2,PointEvidenceKind::Baseline,"a",PointAvailability::Current,a},
+            {3,PointEvidenceKind::Baseline,"a",PointAvailability::Current,a}}};
+        QVERIFY(runtime.evidence(first,before));QVERIFY(!siblingProof());QVERIFY(store.applyEvidence(first));
+        QTRY_VERIFY(runtime.point(u"project",u"missing-only")->result.succeeded());
+        QTRY_VERIFY(runtime.point(u"project",u"a-only")->result.evidence["a"].sequence==4);
+        QVERIFY(runtime.point(u"project",u"missing-only")->boundary);QVERIFY(!runtime.point(u"project",u"c-only")->result.succeeded());
+        QVERIFY(runtime.point(u"project",u"a-only")->executionId!=original.executionId);
+        QCOMPARE(runtime.point(u"project",u"b-only")->sequence,healthy.sequence);
+        QCOMPARE(runtime.point(u"project",u"b-only")->executionId,healthy.executionId);
+        const auto guard=runtime.executionGuard(u"project",u"revision",healthy.executionId,u"b-only");QVERIFY(guard());
+        // A valid prefix followed by a gap is rejected before any calculation.
+        before=store.readView();PointEvidenceBatch invalid{before.identity(),1,before.catalogDigest(),{
+            {4,PointEvidenceKind::Observation,"a",PointAvailability::Current,a},
+            {6,PointEvidenceKind::PointUnavailable,"a",PointAvailability::SourceUnavailable,{}}}};
+        QVERIFY(!runtime.evidence(invalid,before));QVERIFY(!guard());QVERIFY(!runtime.point(u"project",u"a-only"));
+        QCOMPARE(store.readView().nextSequence(),quint64(4));runtime.stop();
+    }
+    void coverageQueueLossAndRetiredSessionCannotReopenProofs_data() {
+        QTest::addColumn<int>("mode");
+        QTest::newRow("frame-budget")<<0;QTest::newRow("record-budget")<<1;
+        QTest::newRow("retired-session")<<2;QTest::newRow("revoked")<<3;
+    }
+    void realBadQualityRetiresOnlyDependentProofBeforeCommit() {
+        using namespace realtime;
+        PointPartitionStore store;QVERIFY(store.installSnapshot(coverageSnapshot()));
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return store.readView();},
+            [](QStringView,QStringView){return true;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({coverageConfiguration()});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"chain").has_value());
+        const auto old=*runtime.point(u"project",u"a-only"),healthy=*runtime.point(u"project",u"b-only");
+        const auto oldProof=runtime.executionGuard(u"project",u"revision",old.executionId,u"a-only");
+        const auto healthyProof=runtime.executionGuard(u"project",u"revision",healthy.executionId,u"b-only");
+        QVector<bool> succeeded;QVector<bool> boundaries;
+        connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &point){
+            if(point!="a-only")return;const auto view=runtime.point(project,point);if(!view)return;
+            succeeded.append(view->result.succeeded());boundaries.append(view->boundary);
+        });
+        auto good=*store.readView().point(u"a"),bad=good;bad.quality.validity=Validity::Bad;
+        const auto view=store.readView();PointEvidenceBatch input{view.identity(),1,view.catalogDigest(),{
+            {1,PointEvidenceKind::Observation,"a",PointAvailability::Current,bad},
+            {2,PointEvidenceKind::Observation,"a",PointAvailability::Current,good}}};
+        bool retiredBeforeCommit=false;
+        QVERIFY(store.admitEvidence(input,[&](const auto &batch,const auto &before){
+            const auto accepted=runtime.evidence(batch,before);
+            retiredBeforeCommit=!oldProof()&&healthyProof()&&store.readView().nextSequence()==1;
+            return accepted;
+        }));
+        QVERIFY(retiredBeforeCommit);QTRY_COMPARE(succeeded.size(),2);
+        QCOMPARE(succeeded,QVector<bool>({false,true}));QCOMPARE(boundaries,QVector<bool>({false,false}));
+        QVERIFY(!oldProof());QVERIFY(healthyProof());
+        QCOMPARE(runtime.point(u"project",u"b-only")->executionId,healthy.executionId);
+        QCOMPARE(runtime.point(u"project",u"b-only")->sequence,healthy.sequence);runtime.stop();
+    }
+    void coverageQueueLossAndRetiredSessionCannotReopenProofs() {
+        QFETCH(int,mode);using namespace realtime;
+        PointPartitionStore store;QVERIFY(store.installSnapshot(coverageSnapshot()));bool admitted=true;
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return store.readView();},
+            [&](QStringView,QStringView){return admitted;},[]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({coverageConfiguration()});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"chain").has_value());
+        const auto old=*runtime.point(u"project",u"b-only");
+        const auto proof=runtime.executionGuard(u"project",u"revision",old.executionId,u"b-only");
+        auto a=*store.readView().point(u"a");a.value=99.0;
+        const int count=mode==0?129:mode==1?9:1,records=mode==1?1024:1;
+        for(int i=0;i<count;++i){
+            const auto before=store.readView();PointEvidenceBatch batch{before.identity(),1,before.catalogDigest(),{}};
+            for(int j=0;j<records;++j)batch.changes.append({before.nextSequence()+quint64(j),PointEvidenceKind::Observation,"a",PointAvailability::Current,a});
+            const bool accepted=runtime.evidence(batch,before);
+            QCOMPARE(accepted,mode>=2||i<count-1);if(accepted)QVERIFY(store.applyEvidence(batch));
+        }
+        if(mode<2){
+            QVERIFY(!runtime.healthy());QVERIFY(!proof());QCOMPARE(runtime.rejectedCount(),quint64(1));
+            QTest::qWait(100);QVERIFY(!runtime.healthy());QVERIFY(!proof());
+            QVERIFY(!runtime.point(u"project",u"a-only")->result.succeeded());
+        }else{
+            if(mode==2)store.markStale();else admitted=false;
+            // point() denies the revoked admission immediately; let the queued
+            // worker run before checking that its old atomic fence is retired.
+            QTRY_VERIFY(!proof());QVERIFY(!runtime.point(u"project",u"a-only"));
+        }
+        runtime.stop();
+    }
+    void bindingGenerationRetiresOnlyItsOldSiblingPoints() {
+        auto node=snapshot("node-a","a",21);
+        auto sibling=node->points["a"];sibling.pointId="b";sibling.value=22.0;node->points.insert("b",sibling);
+        auto separate=sibling;separate.pointId="c";separate.bindingId="separate";separate.value=23.0;
+        node->points.insert("c",separate);node->sourceGenerations.insert("separate",1);
+        auto configuration=config();const auto prototype=configuration.definitions[0];configuration.definitions.clear();
+        for(const auto &id:QStringList{"a","b","c"}){
+            auto definition=prototype;definition.pointId=id+"-only";
+            definition.inputs={{id,"node-a",rules::CalculationValueType::Float64,"C",10000}};
+            definition.expression={{"op","ref"},{"pointId",id}};configuration.definitions.append(definition);
+        }
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return node;},
+            [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"c-only").has_value());
+        const auto healthy=*runtime.point(u"project",u"c-only");
+        const auto oldSibling=*runtime.point(u"project",u"b-only");
+        const auto oldProof=runtime.executionGuard(u"project",u"revision",oldSibling.executionId,u"b-only");
+        node->points["a"].sourceGeneration=2;node->sourceGenerations["binding"]=2;node->nextSequence=3;
+        // The immutable point store retains the last sibling value as stale;
+        // it must not be used as current evidence in the binding's new epoch.
+        node->points["b"].quality.freshness=realtime::Freshness::Stale;
+        sibling.value=99.0;runtime.observe({node->identity,1,{{2,sibling}}});
+        QTRY_VERIFY(!runtime.point(u"project",u"b-only")->result.succeeded());
+        QVERIFY(!oldProof());QCOMPARE(runtime.point(u"project",u"c-only")->executionId,healthy.executionId);
+        QCOMPARE(runtime.point(u"project",u"c-only")->sequence,healthy.sequence);
+        sibling.value=24.0;sibling.sourceGeneration=2;node->points["b"]=sibling;node->nextSequence=4;
+        runtime.observe({node->identity,1,{{3,sibling}}});
+        QTRY_VERIFY(runtime.point(u"project",u"b-only")->result.succeeded());
+        QVERIFY(runtime.point(u"project",u"b-only")->boundary);
+        QCOMPARE(std::get<double>(*runtime.point(u"project",u"b-only")->result.value),24.0);
+        QCOMPARE(runtime.point(u"project",u"c-only")->sequence,healthy.sequence);runtime.stop();
+    }
+    void firstValueAndGenerationChangesWithinOneNodeKeepOtherOutputsCurrent() {
+        auto node=snapshot("node-a","b",25);
+        auto configuration=config();
+        auto aOnly=configuration.definitions[0];aOnly.pointId="a-only";aOnly.inputs.removeLast();
+        aOnly.inputs[0].maxAgeMillis=10000;
+        aOnly.expression=QJsonDocument::fromJson(R"({"op":"ref","pointId":"a"})").object();
+        auto bOnly=aOnly;bOnly.pointId="b-only";bOnly.inputs[0].pointId="b";
+        bOnly.expression=QJsonDocument::fromJson(R"({"op":"ref","pointId":"b"})").object();
+        configuration.definitions={aOnly,bOnly};
+        bool admitted=true;
+        app::CalculationRuntime runtime([&](QStringView,QStringView){return node;},
+            [&](QStringView,QStringView){return admitted;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"b-only").has_value());
+        QVERIFY(runtime.point(u"project",u"b-only")->result.succeeded());
+        QCOMPARE(runtime.point(u"project",u"a-only")->result.errorCode,QString("CALCULATION_INPUT_MISSING"));
+        const auto healthy=*runtime.point(u"project",u"b-only");
+        const auto healthyGuard=runtime.executionGuard(u"project",u"revision",healthy.executionId,u"b-only");
+        QVERIFY(!runtime.executionGuard(u"project",u"revision",healthy.executionId,u"a-only")());
+        auto first=snapshot("node-a","a",30)->points["a"];first.bindingId="binding-a";
+        node->points.insert("a",first);node->sourceGenerations.insert(first.bindingId,1);node->nextSequence=2;
+        runtime.observe({node->identity,1,{{1,first}}});
+        QTRY_VERIFY(runtime.point(u"project",u"a-only")->result.succeeded());
+        QVERIFY(runtime.point(u"project",u"a-only")->boundary);
+        QCOMPARE(runtime.point(u"project",u"b-only")->executionId,healthy.executionId);
+        QCOMPARE(runtime.point(u"project",u"b-only")->sequence,healthy.sequence);
+        const auto firstView=*runtime.point(u"project",u"a-only");
+        const auto firstGuard=runtime.executionGuard(u"project",u"revision",firstView.executionId,u"a-only");
+        // Queue an old-generation callback before installing the new source.
+        auto old=first;old.value=99.0;runtime.observe({node->identity,1,{{2,old}}});
+        first.sourceGeneration=2;first.value=31.0;node->points["a"]=first;
+        node->sourceGenerations[first.bindingId]=2;node->nextSequence=3;
+        QTRY_VERIFY(runtime.point(u"project",u"a-only")->executionId!=firstView.executionId);
+        QVERIFY(!firstGuard());QVERIFY(healthyGuard());
+        QCOMPARE(std::get<double>(*runtime.point(u"project",u"a-only")->result.value),31.0);
+        QVERIFY(runtime.point(u"project",u"a-only")->boundary);
+        QCOMPARE(runtime.point(u"project",u"b-only")->sequence,healthy.sequence);
+        QVector<bool> qualityResults;
+        connect(&runtime,&app::CalculationRuntime::changed,&runtime,[&](const QString &project,const QString &point){
+            if(point!=u"a-only")return;
+            const auto view=runtime.point(project,point);if(view&&!view->boundary)qualityResults.append(view->result.succeeded());
+        });
+        auto bad=first;bad.quality.validity=realtime::Validity::Bad;
+        node->nextSequence=5;
+        runtime.observe({node->identity,1,{{3,bad},{4,first}}});
+        QTRY_COMPARE(qualityResults,QVector<bool>({false,true}));
+        QCOMPARE(runtime.point(u"project",u"b-only")->sequence,healthy.sequence);
+        QVERIFY(healthyGuard());
+        admitted=false;QTRY_VERIFY(!healthyGuard());QVERIFY(!runtime.point(u"project",u"b-only"));
+        admitted=true;QTRY_VERIFY(runtime.point(u"project",u"b-only").has_value());
+        QVERIFY(runtime.point(u"project",u"b-only")->executionId!=healthy.executionId);
+        QVERIFY(runtime.point(u"project",u"b-only")->boundary);
+        runtime.stop();
+    }
+    void missingAndReturningSourceOnlyReplaceDependentExecutions() {
+        auto a=snapshot("node-a","a",21),b=snapshot("node-b","b",25);
+        auto configuration=config();
+        for(auto &definition:configuration.definitions){definition.maxSkewMillis=10000;for(auto &input:definition.inputs)input.maxAgeMillis=10000;}
+        auto independent=configuration.definitions.first();independent.pointId="independent";
+        independent.inputs.removeFirst();
+        independent.expression=QJsonDocument::fromJson(R"({"op":"ref","pointId":"b"})").object();
+        configuration.definitions.append(independent);
+        auto chained=independent;chained.pointId="chained";
+        chained.inputs={{"maximum","",rules::CalculationValueType::Float64,"C",10000}};
+        chained.expression=QJsonDocument::fromJson(R"({"op":"ref","pointId":"maximum"})").object();
+        configuration.definitions.append(chained);
+        app::CalculationRuntime runtime([&](QStringView node,QStringView){return node==u"node-a"?a:b;},
+            [](QStringView,QStringView){return true;},[configuration]{return persistence::DbResult<QVector<rules::CalculationConfiguration>>::success({configuration});});
+        runtime.start();QTRY_VERIFY(runtime.point(u"project",u"chained").has_value());
+        const auto healthy=*runtime.point(u"project",u"independent");
+        const auto affected=*runtime.point(u"project",u"maximum");
+        const auto transitive=*runtime.point(u"project",u"chained");
+        const auto healthyProof=runtime.executionGuard(u"project",u"revision",healthy.executionId,u"independent");
+        const auto oldProof=runtime.executionGuard(u"project",u"revision",affected.executionId,u"maximum");
+        const auto transitiveProof=runtime.executionGuard(u"project",u"revision",transitive.executionId,u"chained");
+        QVERIFY(healthyProof());QVERIFY(oldProof());QVERIFY(transitiveProof());
+        a->points.clear(); // A typed reader reports no current evidence for this point.
+        QTRY_VERIFY(!runtime.point(u"project",u"maximum")->result.succeeded());
+        QVERIFY(!oldProof());QVERIFY(!transitiveProof());QVERIFY(healthyProof());
+        const auto stillHealthy=*runtime.point(u"project",u"independent");
+        QCOMPARE(stillHealthy.executionId,healthy.executionId);
+        QCOMPARE(stillHealthy.sequence,healthy.sequence);
+        QCOMPARE(stillHealthy.result.evidence["b"].observedMonotonicMillis,healthy.result.evidence["b"].observedMonotonicMillis);
+        const auto unavailable=*runtime.point(u"project",u"maximum");
+        auto fresh=snapshot("node-a","a",40);a->points=fresh->points;a->nextSequence=4;
+        QTRY_VERIFY(runtime.point(u"project",u"maximum")->result.succeeded());
+        QVERIFY(runtime.point(u"project",u"maximum")->executionId!=unavailable.executionId);
+        QVERIFY(runtime.point(u"project",u"maximum")->boundary);
+        QCOMPARE(std::get<double>(*runtime.point(u"project",u"chained")->result.value),40.0);
+        QCOMPARE(runtime.point(u"project",u"independent")->sequence,healthy.sequence);
+        QVERIFY(healthyProof());
+        // Node-wide loss still invalidates its own dependencies, not other nodes.
+        a->availability=realtime::PartitionAvailability::Stale;
+        QTRY_VERIFY(!runtime.point(u"project",u"maximum")->result.succeeded());
+        QVERIFY(healthyProof());runtime.stop();QVERIFY(!healthyProof());
+    }
     void pollingStateIsReleasedOnItsWorkerBeforeRestart() {
         using Result=persistence::DbResult<QVector<rules::CalculationConfiguration>>;
         std::atomic_int loads{0},created{0},released{0};std::atomic_bool wrongThread{false};

@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from '../alarms/capacity.mjs';
 import {canonical,templatePolicyScope,templatePolicySourceKey,readTemplatePolicySource,templatePolicyClients} from './template-policy-source.mjs';
 import {previewTemplatePolicyReuse,readTemplatePolicyReuseSource,saveTemplatePolicyReuse} from './template-policy-reuse.mjs';
 import {TemplatePolicyPreviewMillis} from './template-policy-model.mjs';
@@ -38,7 +39,7 @@ export function previewTemplatePolicyDistribution(source,targets,choices,selecti
   return {equipmentId:target.device.equipmentId,name:target.device.name,status:reason?'skipped':'ready',reason,replaceHistory:choice.replaceHistory,
    selection:request,plan:reason?null:review.plan,origin:reason?null:review.origin};
  });
- if(source.allRuleCount+added>256)throw new Error('整批新增告警将超过256条预算，请缩小目标范围。');
+ if(source.allRuleCount+added>maximumAlarmRules)throw new Error('整批新增告警将超过10000条预算，请缩小目标范围。');
  if(selection.mode==='alarm'){
   const ids=items.filter(i=>i.status==='ready').map(i=>i.plan.targetId),known=[...source.rules,...targets.flatMap(t=>t.rules)].map(r=>r.rule.ruleId);
   if(new Set(ids).size!==ids.length||ids.some(id=>known.includes(id)))throw new Error('新规则ID重复或已在已读取策略中存在，请重新生成整批预览。');

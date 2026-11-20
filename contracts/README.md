@@ -1,5 +1,9 @@
 # contracts
 
+2026-11-19 [普通 ZIP 实例备份 v1](instance-backup/v1/README.md)：新增不加密的独立容器契约；当前接入数据库快照导出/类型与引用校验、SQLite 快照及存储代次原语。完整主机维护、恢复安装和页面尚未接通。
+
+2026-11-19 [辅控点及依赖隔离约束](forward/v1/point-dependency-isolation.md)：已接入计算依赖/逐输出执行资格、独立快照/范围证据、TLS 显式消费门禁、[告警不可判定与覆盖归档](alarm/v8/point-coverage.md)、控制/场景局部失效接口及[逐点读取 v2](http/v2/point-coverage.md)；生产节点生命周期、消费者装配、持久恢复流水与发布解耦尚未贯通，`pointDependencyIsolationV1` 未开放生产协商。
+
 2026-11-19 [配置生命周期 v1](configuration/v1/README.md)：统一草稿、发布与实际运行核验语义；首批接入本机 SQLite 持久草稿和网页一键发布。完整工程适配与页面分支收敛仍在后续范围。
 
 2026-11-03 [集控接线图契约](screens/v1/collector-monitoring.md)：Scene v1 可选 collector、16张原子保存/原号查询、已发布画面256+32点订阅及序号变化帧；旧通用32点接口保持。
@@ -426,6 +430,8 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 
 [控制 v1](control/v1/README.md) 登记工程目标双 CAS/保存查证、已发布目标、命令申请/逐条读取、不同身份审批和发送前取消，以及认证 TLS 的模拟执行请求/回执。新增 `control.read` / `control.edit`；既有 request/approve/cancel 独立授权。默认关闭，发送前持久意图/双方最新授权，Forward 最终期限/版本/来源代次校验，不以普通点 Publish 执行控制。未知不重发，同来源绑定未知不自动解锁；备份命令归档不可执行。
 
+2026-11-20：[控制 v2 配置基础](control/v2/README.md) 增加类型化动作/反馈条件、精确值映射、设备分页、局部草稿修改及紧凑回执契约。场景仅有内部冻结领域模型；协议执行、持久场景和正式设备面板尚未实现，`deviceOperations=false`，旧 v1 禁止降级执行新版目标。按用户要求暂缓其余实施，范围见[接口说明](../docs/interfaces/辅控通用设备操作接口.md)。
+
 本轮真实范围及未交付现场协议、上级控制、互锁与反馈等边界见[实施记录](../docs/verification/SCADA控制与运行操作实施记录.md)和[接口](../docs/interfaces/控制与运行操作.md)。不将模拟回执或记录级包参与器声明为现场控制/完整备份。
 
 ## 2026-10-13 历史读取授权修复
@@ -553,3 +559,7 @@ v2 支持用原 active 状态播种零延时回差，保留原发生与确认，
 2026-11-03 集控候选审阅扩展见 [review v1](project/engineering/v1/review.md)：持久处理决定、主归属预检及变更计划复用schema49任务/行；预检不授予生成或发布。
 
 集控运行报表首版契约：[report/v1](report/v1/README.md)，包括有界选点、持久任务、结果分页、Excel和打印授权。
+
+2026-11-19 辅控共用采集衔接：新增可选 [部分首值显示](forward/v1/point-display-subset.md) 和授权 [实时点组摘要](equipment/v1/realtime-group-summary.md)；设备绑定、留史选择复用现有实体与接口，见[衔接说明](../docs/interfaces/辅控共用采集衔接.md)。
+
+2026-11-19 辅控故障隔离续作：统一提交屏障与完整目录单调恢复见 [缺失来源恢复证据](alarm/v9/missing-mono.md)；配置应用独立证明和数据摘要见 [发布证明 v2](project/publication/v2/batches.md#按点隔离的配置证明独立-proof-schemaversion-2)。能力尚未生产广告，实测与未完成项见[接口](../docs/interfaces/辅控按点故障隔离.md)。

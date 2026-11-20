@@ -21,10 +21,12 @@ bool guardedEnqueue(const transport::OutboundGuard &guard,const std::function<bo
     return sent;
 }
 std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStringView project,const control::ControlTarget &target) {
-    if(!ingress)return {};auto session=ingress->activeSession(target.nodeId);auto snapshot=ingress->pointSnapshot(target.nodeId,project);
-    if(!session||!session->welcome()||!snapshot)return {};auto it=snapshot->points.constFind(target.pointId);
-    if(it==snapshot->points.cend()||it->bindingId!=target.targetBindingId)return {};
-    control::ControlRuntimeState state;state.configRevision=snapshot->identity.configRevision;state.sourceGeneration=QString::number(it->sourceGeneration);
+    if(!ingress)return {};auto session=ingress->activeSession(target.nodeId);auto snapshot=ingress->pointView(target.nodeId,project);
+    if(!session||!session->welcome()||!snapshot)return {};
+    const auto evidence=snapshot.evidence(target.pointId);
+    if(!evidence || !evidence->available() || evidence->observation->bindingId!=target.targetBindingId)return {};
+    const auto &it=evidence->observation;
+    control::ControlRuntimeState state;state.configRevision=snapshot.identity().configRevision;state.sourceGeneration=QString::number(it->sourceGeneration);
     state.sessionEpoch=session->welcome()->sessionEpoch;state.nodeOnline=true;
     state.supportsProtocol=session->welcome()->negotiatedCapabilities.contains("controlProtocolV1")
         &&session->welcome()->negotiatedCapabilities.contains("controlContextV1");
@@ -36,12 +38,16 @@ std::optional<control::ControlRuntimeState> runtime(ForwardIngress *ingress,QStr
     state.supportsAutomaticSimulation=session->welcome()->negotiatedCapabilities.contains("controlAutomaticSimulationV1");
     const auto now=QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
     const auto seconds=now/1000;
-    const auto age=it->receivedTime.seconds>=seconds-30&&it->receivedTime.seconds<=seconds
-        ? now-(it->receivedTime.seconds*1000+it->receivedTime.nanos/1000000):qint64(-1);
-    state.current=age>=0&&age<=30000&&snapshot->availability==realtime::PartitionAvailability::Current&&snapshot->sessionEpoch==state.sessionEpoch
+    const int maxAge=target.operation?target.operation->maximumAgeMillis:30000;
+    const auto received=it->receivedTime;
+    const bool timeValid=received.nanos<1000000000&&received.seconds<=seconds
+        &&(received.seconds<seconds||received.nanos/1000000<=now%1000);
+    const bool timely=timeValid&&(!maxAge||(received.seconds>=seconds-(maxAge/1000+1)
+        &&now-(received.seconds*1000+received.nanos/1000000)<=maxAge));
+    state.current=timely&&snapshot.availability()==realtime::PartitionAvailability::Current&&snapshot.sessionEpoch()==state.sessionEpoch
         &&session->reportedActualRevision()==state.configRevision;
     state.goodQuality=it->quality.validity==realtime::Validity::Good&&it->quality.freshness==realtime::Freshness::Fresh&&!it->quality.substituted&&!it->quality.test;
-    state.observation=*it;state.streamId=snapshot->identity.streamId;
+    state.observation=*it;state.streamId=snapshot.identity().streamId;
     return state;
 }
 }

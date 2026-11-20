@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/control/Control.h"
+#include "powercommscada/control/ControlConfiguration.h"
 #include "powercommscada/control/ControlRecovery.h"
 #include "powercommscada/project/ProjectPackageCodec.h"
 #include <optional>
@@ -37,6 +38,10 @@ struct ControlTargetOperationRecord {
     QByteArray requestSha256;
     control::ControlTargetSet result;
     QDateTime createdAtUtc;
+    std::optional<control::ControlConfigurationReceipt> patchResult;
+    QString revisionId() const;
+    QJsonObject resultJson() const;
+    bool decodeResult(QByteArrayView);
 };
 class ControlTargetOperationPackageCodec final {
 public:

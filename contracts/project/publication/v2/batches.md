@@ -38,3 +38,30 @@ schema54保留旧input_count的4096约束，分区成员写入互斥的partition
 安全图在原 schema 字符串 "2" 紧凑行仍超过 8 MiB 时使用 "3"：额外增加 `owners` 数组，每项为 `[ownerType, ownerId]`；`points` 每项为 `[pointId, ownerIndex, tombstone]`，ownerIndex 为从零开始的 JSON 整数。字典按排序后的点首次出现顺序编码，禁止重复、未引用项、越界/非整数索引，最多2001项。解码还原全部逐点主归属后执行原图验证，读取权限与墓碑语义不变。总编码预算仍为8MiB；旧1/2格式保持可读且未超限时编码不变。工程安装、当前安全图及完整备份共用该解码器；旧二进制不能读取新3格式，含该格式的备份必须使用支持版本校验。
 
 同一认证会话内的分区重同步不撤销已提交配置的摄入授权：运行读取立即失效并通知订阅，只有同一计划/实例/会话中更高分区代次的新快照及同步屏障全部完成，才重新开放。未换代的分区仍须精确匹配原流、快照且序号不回退；旧代次、不同计划/点数或不同会话不得沿用就绪证明。原持久回执不改写，严格旧向量校验仍拒绝换代；节点换会话仍通过原批次reconcile获取新完整向量。授权变更、租约失效和显式发布关闭继续撤销提交授权，不受瞬态恢复规则豁免。
+
+## 按点隔离的配置证明（独立 proof schemaVersion 2）
+
+正常整节点、双端协商 `pointDependencyIsolationV1` 的发布在 ConfigPrepare 中声明该必需能力。
+节点应用证明沿原 appliedReceipt/configState，新增 `schemaVersion:2` 和
+`requiredCapability:"pointDependencyIsolationV1"`。中心提交后逐节点只读 ConfigState 再核验
+修订、publicationId、工件 SHA、实例、会话及 committed；形成同版本
+`kind:"configurationApplied"` 的 readyProof，不以输入首值数量作为配置成功依据。
+所有参与节点仍须确认；无配置证明、撤权、旧会话与版本不符仍拒绝。采用该证明的节点
+不得退回 inputSnapshot/outputState。分区 bundle_v1 与旧节点证据含义不变。
+
+配置证明是发布完成的持久事实，后续数据断线不把原 ready 批次改回失败；实时业务继续
+逐点和流资格校验。该协议接入仍不代表新能力已开启，生产广告须等待原始恢复链路验收。
+工程包含新证明的记录使用 archive schemaVersion 3，恢复仍 executionEligible=false；旧记录
+继续原版本和字节。表结构复用既有证明 JSON，不新增存储实体或更改 SQL 表结构。
+
+含新应用证明的授权批次响应附加 `dataSummary`（schemaVersion 1）：
+`configurationApplied:boolean`、`state:pending|partial|complete`、十进制字符串
+`inputCount/availableCount/unavailableCount`。只表示当前流可信且品质 good/fresh 的真实输入
+数，不含目录或依赖图；坏品质原样继续交付品质告警/历史。断线或恢复会更新摘要，不回写
+原发布任务。旧证明响应不添加该字段；零真实输入节点不把派生输出当采集首值。
+
+新配置证明查证在精确匹配当前已提交修订、且已协商隔离能力的会话上执行，不能等待输入
+首值或告警恢复边界。该只读查询不暂停点流、原始恢复流水或锚点持久化，不提前确认任何
+数据；原未知结果核查仍沿用旧只读封锁语义。查询响应仍必须由发布方精确验证工件和原任务。
+已查证 ready 批次的页面每 3 秒读取一次数据摘要；隐藏时跳过、请求不重叠、退出取消，
+撤权清空。恢复原请求和状态刷新不得派发新操作。

@@ -1,0 +1,1 @@
+ALTER TABLE project_calculation_configs MODIFY configuration_json LONGBLOB NOT NULL, DROP CHECK chk_calc_config_size, ADD CONSTRAINT chk_calc_config_size CHECK (OCTET_LENGTH(configuration_json) BETWEEN 1 AND 16777216)

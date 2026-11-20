@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "status": "incomplete",
+  "scope": "database snapshot and offline storage primitives",
+  "completed": [
+    "ordinary ZIP64 container",
+    "native MySQL typed export and reference validation",
+    "SQLite backup snapshot",
+    "atomic generation descriptor primitives"
+  ],
+  "pending": [
+    "host file and credential coverage",
+    "all typed database installers",
+    "live maintenance coordinator and current authorization/audit",
+    "deployment generation loading",
+    "pending activation login and node reconciliation",
+    "shared UI and end-to-end restore acceptance"
+  ],
+  "verification": {
+    "ctestTargetsPassed": 3,
+    "pythonZipScenarios": 14,
+    "pythonStorageScenarios": 8,
+    "nativeScenarios": 6,
+    "mysql": {
+      "status": "passed",
+      "coverage": "database_snapshot",
+      "reports": [
+        {
+          "business": "forward",
+          "points": 50000,
+          "participants": 69,
+          "archiveBytes": 324525,
+          "seconds": 43.394
+        },
+        {
+          "business": "auxiliary",
+          "points": 50000,
+          "participants": 69,
+          "archiveBytes": 324527,
+          "seconds": 42.897
+        },
+        {
+          "business": "central",
+          "points": 50000,
+          "participants": 69,
+          "archiveBytes": 324524,
+          "seconds": 42.883
+        }
+      ],
+      "liveRestoreTested": false,
+      "hostMaintenanceTested": false
+    },
+    "mysqlFixture": "one draft, 50000 unbound single-point definitions; same fixture labeled forward/auxiliary/central",
+    "nonemptyAccountsTested": false,
+    "alarmCapacityTested": false,
+    "calculationCapacityTested": false,
+    "liveRestoreTested": false,
+    "hostMaintenanceTested": false,
+    "browserTested": false,
+    "deploymentChanged": false,
+    "physicalPowerLossTested": false,
+    "filesOver4GiBTested": false
+  },
+  "failuresRetained": [
+    "missing vite prevented the first generic unit target build; test then linked only its actual domain dependencies",
+    "sandbox blocked local sockets",
+    "first MySQL run failed during signal-based cleanup; owned temporary server shut down by SQL and runner fixed",
+    "64 MiB reference budget rejected 50000-point fixture; new plain path bounded at 256 MiB and rerun"
+  ],
+  "sourceSha256": {
+    "contracts/instance-backup/v1/README.md": "db869fbce44a8318ddee441716af50348852675c7c844dfc14b5bd2107c3f9ea",
+    "packaging/product/instance_backup.py": "08c108b9871a8d0b808ebe1593a043d4555d99d409d7e9f4f072d567a4254f93",
+    "packaging/product/instance_storage.py": "54aaa71d40050b1bfb4fef661764888635a2c68a7bada52e8143a8016f270bf3",
+    "server/project/include/powercommscada/project/PlainInstanceRecords.h": "7b707774f8f31fc313976cb4e6798f14a671c9c7636becc7138741260a3836fe",
+    "server/project/src/package/PlainInstanceRecords.cpp": "a972f63048cbf613325aae27e315cf999ed5df019eeeaabd82d845474d5c8c70",
+    "server/tools/package-capture/main.cpp": "3398a6f81a4cc82fb6d65119798960dc5792a6ceb580ac558b286b8dedd1173f",
+    "tests/unit/test_plain_instance_records.cpp": "9e92683d9e4bbf23ae8b973813d08fdf3d8ef57ccc95c446496bab155e47793c",
+    "tests/acceptance/run_instance_backup_mysql.py": "edf1b5cef1b239cff92618cdd09aa1d80e8822977fbf22a6e92ea7722ea0e129",
+    "packaging/product/tests/test_instance_backup.py": "718e7d9bab484fcbf323a4094e0064bb7481fcc7797dbaa568dea741e6a50559",
+    "packaging/product/tests/test_instance_storage.py": "d9311479c5a3de31b24496c8ff8bac58615615db1f6f9f79dcce60a74dfab691"
+  }
+}

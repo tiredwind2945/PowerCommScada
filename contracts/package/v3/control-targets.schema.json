@@ -24,7 +24,14 @@
       "description": "Row versions are positive in package records. Import disables every target and clears node assignment; clone also rewrites project, revision, target, equipment, logical-point and source-binding identities.",
       "allOf": [
         {
-          "$ref": "../../control/v1/target-set.schema.json"
+          "oneOf": [
+            {
+              "$ref": "../../control/v1/target-set.schema.json"
+            },
+            {
+              "$ref": "../../control/v2/target-set.schema.json"
+            }
+          ]
         },
         {
           "type": "object",

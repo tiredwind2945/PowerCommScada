@@ -33,6 +33,8 @@ export function validateBusinessSetting(payload) {
       || !['fixed', 'unconfigured'].includes(payload.state)
       || (payload.state === 'fixed' && !['forward', 'auxiliary', 'central'].includes(payload.business))
       || (payload.state === 'unconfigured' && payload.business !== null)
+      || (payload.reselectable !== undefined && typeof payload.reselectable !== 'boolean')
+      || (payload.reselectable === true && (typeof payload.version !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(payload.version) || BigInt(payload.version) > 18446744073709551615n))
       || (payload.runtimeReady !== undefined && typeof payload.runtimeReady !== 'boolean')
       || (payload.state === 'unconfigured' && payload.runtimeReady === true))
     throw new HostError('服务返回的业务设置无法核验。', {code: 'invalid_business_setting'});
@@ -125,7 +127,7 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
       if (!scope.current(generation)) throw new DOMException('请求上下文已经切换', 'AbortError');
       try {
         const current = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
-        if (current.state !== 'fixed' || current.business !== setting.business)
+        if (current.state !== 'fixed' || current.business !== setting.business || (setting.version !== undefined && current.version !== setting.version))
           throw new HostError('已提交业务与服务运行配置不一致，请重新登录核验。', {code:'business_runtime_mismatch'});
         if (current.runtimeReady !== false) return current;
       } catch (error) {
@@ -156,6 +158,26 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
           catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
         } else throw error;
       }
+      return waitForBusinessRuntime(setting);
+    },
+    reselectBusiness: async (session, business, expectedVersion, operationId) => {
+      if (typeof expectedVersion !== 'string' || !/^[1-9][0-9]{0,19}$/.test(expectedVersion) || BigInt(expectedVersion) >= 18446744073709551615n)
+        throw new HostError('业务版本无法核验，请刷新登录页。', {code:'invalid_business_setting'});
+      const generation=scope.generation;
+      let setting;
+      try {
+        setting=validateBusinessSetting(await request('/api/v1/web/business/reselect', {method:'POST',session,
+          body:{schemaVersion:'1',business,expectedVersion,operationId}}));
+      } catch (error) {
+        if (!scope.current(generation)) throw error;
+        if (error.status && error.status < 500) throw error;
+        try {setting=validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
+        catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
+      }
+      const version=String(BigInt(expectedVersion)+1n);
+      if (setting.operationId !== operationId || setting.operationBusiness !== business || setting.operationVersion !== version
+          || setting.state !== 'fixed' || setting.business !== business || setting.version !== version)
+        throw new HostError('业务设置已变化，请重新核验后选择；不会重复提交。', {code:'business_runtime_mismatch'});
       return waitForBusinessRuntime(setting);
     },
     context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),

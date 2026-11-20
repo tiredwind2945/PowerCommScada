@@ -54,6 +54,7 @@ public:
         QString projectId,QString nodeId,QString revisionId,QString operationId,QString installationId,
         std::function<bool()> stillAuthorized,QString actorId=QStringLiteral("system"),identity::audit::AuditContext audit={});
     bool live(realtime::PointPartitionBatch batch);
+    bool evidence(realtime::PointEvidenceBatch batch,QSet<QString> affectedPoints,std::shared_ptr<realtime::EvidenceCommit> commit = {});
     QFuture<bool> partitionBoundary(realtime::PointPartitionSnapshot);
     QFuture<bool> partitionLive(realtime::PointPartitionBatch);
     bool observeObservationBatch(const QJsonObject &batch);
@@ -66,6 +67,7 @@ public:
         quint64 expectedRowVersion, std::function<bool()> authorize);
     bool current(const alarm::AlarmRule &rule) const;
     QString automationPermit(const alarm::AlarmTransition &) const;
+    QSet<realtime::PointDependencySource> automationDependencies(const alarm::AlarmTransition &,QStringView permit) const;
     alarm::AlarmInhibitionStatus inhibitionStatus(const alarm::AlarmRule &) const;
     void stop();
     qsizetype pendingJobs() const;
@@ -75,11 +77,14 @@ public:
     quint64 cancelledCount() const;
 
 private:
+    QString automationPermitLocked(const alarm::AlarmTransition &) const;
     struct Work {
         QString projectId, nodeId;
         qsizetype bytes = 0, updates = 0;
         bool boundary = false, stale = false, acknowledgement = false, liveInput = false, elapsed = false, connection = false, channel = false,mono=false;
         bool partitioned = false;
+        bool scopedEvidence = false;
+        std::shared_ptr<realtime::EvidenceCommit> commit;
         std::function<void(bool)> completed;
         bool observationInput = false; // Raw handoff only; never capture/install work.
         QSet<QString> points;
@@ -91,6 +96,7 @@ private:
     };
     Work channelWork(QString project,QString revision,QString node);
     bool submit(Work work);
+    bool inputPendingLocked(QStringView source,const QSet<QString> &points) const;
     struct ChannelWatch { std::chrono::steady_clock::time_point started; realtime::UtcInstant since; };
     std::map<QString,ChannelWatch> m_channelWatches;
     struct ChannelWindow { QJsonObject proof; std::chrono::steady_clock::time_point expires; };
@@ -120,10 +126,12 @@ private:
         alarm::AlarmInhibitionStatus inhibition = alarm::AlarmInhibitionStatus::Unknown;
         QString conditionEvidence;
         bool configured = false;
+        QSet<QString> points;
     };
     QHash<QString, AutomationGate> m_automationGates;
     QHash<QString, quint64> m_gatePending;
     QHash<QString, qsizetype> m_inputPending;
+    QHash<QString,QHash<QString,qsizetype>> m_pointInputPending;
     QSet<QString> m_faulted;
     QHash<QString, quint64> m_generations;
     QHash<QString, quint64> m_connectionGenerations;

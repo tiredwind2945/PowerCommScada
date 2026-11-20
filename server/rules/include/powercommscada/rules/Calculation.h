@@ -1,6 +1,7 @@
 #pragma once
 
 #include "powercommscada/realtime/PointValue.h"
+#include "powercommscada/realtime/PointDependencyIndex.h"
 #include <QHash>
 #include <QJsonObject>
 #include <QStringList>
@@ -50,15 +51,41 @@ struct CalculationResult {
     bool succeeded() const { return value.has_value() && errorCode.isEmpty(); }
 };
 
+// Immutable validated graph, owned by one configuration generation.
+class CalculationPlan final {
+    friend class Calculations;
+    QString revisionId;
+    QVector<CalculationDefinition> ordered;
+    QHash<QString, QStringList> dependencies;
+    QHash<QString, QString> fingerprints;
+    realtime::PointDependencyIndex sourceIndex;
+    QHash<QString, QHash<QString, quint64>> maximumAges;
+public:
+    QStringList dependencyClosure(QStringView pointId) const { return dependencies.value(pointId.toString()); }
+    QSet<QString> affectedOutputs(const QSet<realtime::PointDependencySource> &sources) const
+    { return sourceIndex.affected(sources); }
+};
+
 class Calculations final {
 public:
-    static constexpr qsizetype MaximumDefinitions = 256;
+    static constexpr qsizetype MaximumDefinitions = 4096;
     static constexpr qsizetype MaximumInputs = 16;
     static constexpr qsizetype MaximumExpressionNodes = 128;
     static constexpr qsizetype MaximumExpressionDepth = 8;
     static constexpr qsizetype MaximumDependencyDepth = 16;
     static constexpr qsizetype MaximumTransitiveDependencies = 64;
-    static constexpr qsizetype MaximumConfigurationBytes = 2 * 1024 * 1024;
+    static constexpr qsizetype MaximumConfigurationBytes = 16 * 1024 * 1024;
+    static std::optional<CalculationPlan> prepare(const CalculationConfiguration &, QString *error = nullptr);
+    static QHash<QString, CalculationResult> evaluate(const CalculationPlan &,
+        const QHash<QString, CalculationObservation> &, qint64 monotonicMillis,
+        realtime::UtcInstant calculatedAt);
+    // Previous results must belong to this exact immutable plan. Reevaluate
+    // changed source closures and elapsed deadlines; retain all other results.
+    static QHash<QString, CalculationResult> evaluateIncremental(const CalculationPlan &,
+        const QHash<QString, CalculationObservation> &, qint64 monotonicMillis,
+        realtime::UtcInstant calculatedAt, QHash<QString, CalculationResult> previous,
+        const QSet<realtime::PointDependencySource> &changedSources,
+        QSet<QString> *evaluatedOutputs = nullptr);
     static bool decode(QByteArrayView, CalculationConfiguration *, QString *error = nullptr);
     static QByteArray encode(const CalculationConfiguration &);
     static bool validate(const CalculationConfiguration &, QString *error = nullptr);

@@ -187,6 +187,14 @@ class TestPublicationPreparationGate : public QObject
 {
     Q_OBJECT
 private slots:
+    void pointDependencyCapabilityBindsPreparedPublication(){
+        FakeTasks tasks;project::PublicationPreparationGate gate(tasks);auto node=nodeSession();auto declared=capabilities;
+        auto legacy=gate.authorize(u"publication-1",session(),node,declared,now);QVERIFY(legacy);QVERIFY(!legacy.value().publication.requiredCapabilities.contains("pointDependencyIsolationV1"));
+        node.negotiatedCapabilities.insert("pointDependencyIsolationV1");
+        QVERIFY(!gate.authorize(u"publication-1",session(),node,declared,now));
+        declared.insert("pointDependencyIsolationV1");auto current=gate.authorize(u"publication-1",session(),node,declared,now);QVERIFY(current);
+        QVERIFY(current.value().publication.requiredCapabilities.contains("pointDependencyIsolationV1"));
+    }
     void acceptsCurrentSourceAndSession();
     void derivedModelRequiresBothDeclaredAndNegotiatedCapability();
     void ev8000ModelRequiresBothDeclaredAndNegotiatedCapability();

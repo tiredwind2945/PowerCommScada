@@ -1,0 +1,1 @@
+ALTER TABLE alarm_recovery_anchor_points MODIFY rules_json LONGBLOB NOT NULL, DROP CHECK chk_alarm_anchor_rules_size, ADD CONSTRAINT chk_alarm_anchor_rules_size CHECK (OCTET_LENGTH(rules_json) BETWEEN 2 AND 16777216)

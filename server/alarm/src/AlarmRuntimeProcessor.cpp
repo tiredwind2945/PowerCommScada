@@ -1,6 +1,9 @@
 #include "powercommscada/alarm/AlarmRuntimeProcessor.h"
 #include "powercommscada/alarm/ObservationMonoCheckpoint.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
+#include "powercommscada/alarm/AlarmCoverageEvidence.h"
+#include "powercommscada/realtime/PointDependencyIndex.h"
+#include <QJsonArray>
 #include "powercommscada/alarm/ObservationRecovery.h"
 
 #include <QCryptographicHash>
@@ -114,7 +117,7 @@ persistence::DbResult<AlarmStateMachine *> AlarmRuntimeProcessor::machine(const 
     }
     if (m_state.machines.size() >= size_t(MaximumAlarmRuntimeRules))
         return Result::failure(failure(persistence::DbErrorCode::CapacityExceeded,
-            QStringLiteral("告警运行规则超过 256 条上限"), QStringLiteral("ALARM_RUNTIME_RULE_LIMIT")));
+            QStringLiteral("告警运行规则超过 10000 条上限"), QStringLiteral("ALARM_RUNTIME_RULE_LIMIT")));
     auto loaded = m_repository.findState(rule);
     if (!loaded) return Result::failure(loaded.error());
     auto fresh = std::make_unique<AlarmStateMachine>(rule);
@@ -174,17 +177,41 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processComposites(const 
         if(rule.kind!=AlarmConditionKind::CrossPoint||(!boundary&&std::none_of(rule.inputs.cbegin(),rule.inputs.cend(),[&](const auto &ref){return timed?ref.ruleId==triggerRule:ref.pointId==point;})))continue;
         if(trustedFingerprints.isEmpty())for(const auto &trusted:rules)trustedFingerprints.insert(trusted.ruleId,alarmRuleFingerprint(trusted));
         AlarmCompositeEvidence evidence;quint64 sequence=0;realtime::PointPartitionIdentity identity;
+        QJsonObject unavailable; QSet<QString> missing;
         for(const auto &ref:rule.inputs){
             auto sourceRule=rule;sourceRule.ruleId=ref.ruleId;const auto found=m_state.machines.find(key(sourceRule));
             if(found!=m_state.machines.end()&&!actualFingerprints.contains(ref.ruleId))actualFingerprints.insert(ref.ruleId,alarmRuleFingerprint(found->second->rule()));
             if(found==m_state.machines.end()||!trustedFingerprints.contains(ref.ruleId)||trustedFingerprints.value(ref.ruleId)!=actualFingerprints.value(ref.ruleId))
                 return R::failure(failure(persistence::DbErrorCode::Conflict,QStringLiteral("跨点组合缺少当前来源规则"),QStringLiteral("ALARM_COMPOSITE_SOURCE_MISSING")));
-            const auto &source=*found->second;if(evidence.operands.isEmpty())identity=source.state().identity;
+            const auto &source=*found->second;
+            if (source.state().coverageEvidence) {
+                const auto &coverage = *source.state().coverageEvidence;
+                if (unavailable.isEmpty()) unavailable = coverage;
+                else if (unavailable["identity"] != coverage["identity"]
+                    || unavailable["sessionEpoch"] != coverage["sessionEpoch"]
+                    || unavailable["catalogSha256"] != coverage["catalogSha256"])
+                    return R::failure(failure(persistence::DbErrorCode::Conflict, {}, QStringLiteral("ALARM_COVERAGE_CONTEXT_MISMATCH")));
+                for (const auto &id : coverage["pointIds"].toArray()) missing.insert(id.toString());
+                if (coverage["sequence"].toString().toULongLong() > unavailable["sequence"].toString().toULongLong())
+                    unavailable["sequence"] = coverage["sequence"];
+            }
+            if(evidence.operands.isEmpty())identity=source.state().identity;
             sequence=qMax(sequence,source.state().lastSequence);evidence.operands.append({source.rule(),source.checkpoint()});
             if(evidence.triggerRuleId.isEmpty()&&(boundary||(timed?ref.ruleId==triggerRule:ref.pointId==point)))evidence.triggerRuleId=ref.ruleId;
         }
         auto selected=machine(rule);if(!selected)return R::failure(selected.error());
-        const auto prepared=selected.value()->prepareComposite(evidence,identity,sequence,processed,boundary,timed);
+        if (!unavailable.isEmpty()) {
+            auto ids = missing.values(); ids.sort(); QJsonArray points;
+            for (const auto &id : ids) points.append(id);
+            unavailable["pointIds"] = points;
+            const auto prepared = selected.value()->prepareUnavailable(unavailable);
+            if (prepared.decision == AlarmDecision::DuplicateOrOld) continue;
+            const auto saved = persist(*selected.value(), prepared);
+            if (!saved) return R::failure(saved.error());
+            ++count; continue;
+        }
+        const auto prepared=selected.value()->prepareComposite(evidence,identity,sequence,processed,
+            boundary || bool(selected.value()->state().coverageEvidence),timed);
         if(prepared.decision==AlarmDecision::DuplicateOrOld)continue;
         const auto saved=persist(*selected.value(),prepared);if(!saved)return R::failure(saved.error());++count;
     }
@@ -222,6 +249,8 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
             if (!loaded) return Result::failure(loaded.error());
         }
         State staged;
+        staged.coveragePlans = m_state.coveragePlans;
+        staged.coverageInputs = m_state.coverageInputs;
         for (const auto &[identifier, machine] : m_state.machines)
             staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*machine));
         QVector<AlarmRuntimeWrite> pending;
@@ -254,11 +283,58 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
         const auto prepared = processor.processBoundary(snapshot, rules);
         if (!prepared) return prepared;
         const auto saved = flush();
+        if (saved) {m_state.coveragePlans = std::move(staged.coveragePlans);m_state.coverageInputs=std::move(staged.coverageInputs);}
         return saved ? prepared : Result::failure(saved.error());
+    }
+    std::optional<realtime::PointDependencyIndex> dependencies;
+    if (snapshot.coverage) {
+        QVector<realtime::PointDependencyConsumer> consumers;
+        for (const auto &rule : rules) {
+            if (connectionAlarm(rule)) continue;
+            realtime::PointDependencyConsumer consumer; consumer.id = rule.ruleId;
+            if (rule.kind == AlarmConditionKind::CrossPoint) {
+                for (const auto &input : rule.inputs) consumer.dependencies.append(input.ruleId);
+            } else consumer.sources.append({rule.nodeId, rule.pointId});
+            if (rule.inhibition) consumer.dependencies.append(rule.inhibition->ruleId);
+            consumers.append(std::move(consumer));
+        }
+        dependencies = realtime::PointDependencyIndex::build(snapshot.identity.projectId, snapshot.identity.configRevision,
+            consumers, {MaximumAlarmRuntimeRules, 100000, 128, 1048576, 64});
+        if (!dependencies) return Result::failure(failure(persistence::DbErrorCode::InvalidData, {}, QStringLiteral("ALARM_COVERAGE_DEPENDENCIES_INVALID")));
+        auto plan = std::make_shared<CoveragePlan>();
+        plan->index = *dependencies; plan->catalogDigest = snapshot.coverage->catalogDigest;
+        plan->instanceId = snapshot.identity.instanceId; plan->streamId = snapshot.identity.streamId;
+        plan->sessionEpoch = snapshot.sessionEpoch;
+        for(const auto &entry:snapshot.coverage->entries){
+            plan->channelPoints[entry.binding.channelId].insert(entry.binding.pointId);
+            plan->bindingPoints[entry.binding.bindingId].insert(entry.binding.pointId);
+        }
+        for (const auto &rule : rules) if (!connectionAlarm(rule)) plan->rules.insert(rule.ruleId, rule);
+        m_state.coveragePlans.insert(snapshot.identity.projectId + QChar(0x1f) + snapshot.identity.nodeId, std::move(plan));
+        m_state.coverageInputs.insert(snapshot.identity.projectId+QChar(0x1f)+snapshot.identity.nodeId,validator.fork());
+    } else {
+        m_state.coveragePlans.remove(snapshot.identity.projectId + QChar(0x1f) + snapshot.identity.nodeId);
+        m_state.coverageInputs.remove(snapshot.identity.projectId + QChar(0x1f) + snapshot.identity.nodeId);
     }
     qsizetype changed = 0;
     for (const auto &rule : rules) {
         if(connectionAlarm(rule)||rule.kind==AlarmConditionKind::CrossPoint)continue;
+        if (dependencies) {
+            QStringList missing;
+            for (const auto &source : dependencies->sources(rule.ruleId)) {
+                const auto entry = snapshot.coverage->entries.constFind(source.pointId);
+                if (entry == snapshot.coverage->entries.cend()) return Result::failure(failure(
+                    persistence::DbErrorCode::InvalidData, {}, QStringLiteral("ALARM_COVERAGE_POINT_NOT_PUBLISHED")));
+                if (entry->availability != realtime::PointAvailability::Current) missing.append(source.pointId);
+            }
+            if (!missing.isEmpty()) {
+                auto selected = machine(rule); if (!selected) return Result::failure(selected.error());
+                const auto prepared = selected.value()->prepareUnavailable(alarmCoverageEvidence(snapshot, missing));
+                if (prepared.decision == AlarmDecision::DuplicateOrOld) continue;
+                const auto saved = persist(*selected.value(), prepared); if (!saved) return Result::failure(saved.error());
+                ++changed; continue;
+            }
+        }
         const auto point = snapshot.points.constFind(rule.pointId);
         if (point == snapshot.points.cend()) return Result::failure(failure(persistence::DbErrorCode::InvalidData,
             QStringLiteral("告警规则点位不在完整快照内"), QStringLiteral("ALARM_BOUNDARY_POINT_MISSING")));
@@ -274,6 +350,106 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBoundary(
     auto combined=processComposites(rules,{}, {},true);if(!combined)return Result::failure(combined.error());
     return Result::success(changed+combined.value());
 }
+persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processEvidence(
+    const realtime::PointEvidenceBatch &batch,const QVector<AlarmRule> &rules,realtime::UtcInstant processedTime)
+{
+    using Result=persistence::DbResult<qsizetype>;
+    const auto source=batch.identity.projectId+QChar(0x1f)+batch.identity.nodeId;
+    const auto plan=m_state.coveragePlans.value(source);
+    const auto input=m_state.coverageInputs.value(source);
+    const auto reject=[&]{if(input)input->markStale();return Result::failure(failure(persistence::DbErrorCode::Conflict,{},QStringLiteral("ALARM_COVERAGE_INPUT_INVALID")));};
+    if(!plan||!input||processedTime.nanos>=1000000000||!validRules(rules,batch.identity))return reject();
+    QHash<QString,QByteArray> expected;
+    for(const auto &rule:rules)if(!connectionAlarm(rule))expected.insert(rule.ruleId,alarmRuleFingerprint(rule));
+    if(expected.size()!=plan->rules.size())return reject();
+    for(const auto &rule:plan->rules)if(expected.value(rule.ruleId)!=alarmRuleFingerprint(rule))return reject();
+    // Validate every record before writing the first runtime row. The fork
+    // shares immutable pages and their existing budget; it is not a snapshot
+    // reserialization or a source of fabricated observations.
+    auto validated=input->fork();
+    if(!validated->applyEvidence(batch))return reject();
+    validated.reset();
+    qsizetype changed=0;
+    for(const auto &change:batch.changes){
+        QSet<QString> affected;
+        if(change.kind==realtime::PointEvidenceKind::ChannelUnavailable)affected=plan->channelPoints.value(change.scopeId);
+        else affected.insert(change.scopeId);
+        if(change.kind==realtime::PointEvidenceKind::Baseline&&change.observation
+            &&change.observation->sourceGeneration>input->readView().sourceGenerations().value(change.observation->bindingId))
+            affected.unite(plan->bindingPoints.value(change.observation->bindingId));
+        if(!input->applyEvidence({batch.identity,batch.sessionEpoch,batch.catalogDigest,{change}}))return reject();
+        const auto result=change.kind==realtime::PointEvidenceKind::Observation
+            ?processBatch({batch.identity,batch.sessionEpoch,{{change.sequence,*change.observation}}},rules,processedTime)
+            :processCoverageBoundary(input->readView(),affected);
+        if(!result){input->markStale();return Result::failure(result.error());}
+        changed+=result.value();
+    }
+    return Result::success(changed);
+}
+persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processCoverageBoundary(
+    const realtime::PointPartitionView &view, const QSet<QString> &changedPointIds)
+{
+    using Result = persistence::DbResult<qsizetype>;
+    const auto reject = [&] { return Result::failure(failure(persistence::DbErrorCode::Conflict,
+        {}, QStringLiteral("ALARM_COVERAGE_BOUNDARY_INVALID"))); };
+    if (!view || view.availability() != realtime::PartitionAvailability::Current || !view.nextSequence()
+        || view.sequenceExhausted() || changedPointIds.size() > realtime::PointPartitionStore::MaximumPoints) return reject();
+    const auto plan = m_state.coveragePlans.value(view.identity().projectId + QChar(0x1f) + view.identity().nodeId);
+    if (!plan || view.catalogDigest() != plan->catalogDigest || view.identity().configRevision != plan->index.revisionId()
+        || view.identity().instanceId != plan->instanceId || view.identity().streamId != plan->streamId
+        || view.sessionEpoch() != plan->sessionEpoch) return reject();
+    QSet<realtime::PointDependencySource> sources;
+    for (const auto &id : changedPointIds) {
+        if (!view.evidence(id)) return reject();
+        sources.insert({view.identity().nodeId, id});
+    }
+    const auto affected = plan->index.affected(sources);
+    QStringList ordinary, composites;
+    for (const auto &id : affected) {
+        const auto found = plan->rules.constFind(id);
+        if (found == plan->rules.cend()) return reject();
+        (found->kind == AlarmConditionKind::CrossPoint ? composites : ordinary).append(id);
+    }
+    ordinary.sort(); composites.sort(); ordinary.append(composites);
+    qsizetype changed = 0;
+    for (const auto &id : ordinary) {
+        const auto &rule = plan->rules.constFind(id).value();
+        auto selected = machine(rule); if (!selected) return Result::failure(selected.error());
+        QStringList missing;
+        for (const auto &source : plan->index.sources(id)) {
+            const auto evidence = view.evidence(source.pointId);
+            if (!evidence) return reject();
+            if (!evidence->available()) missing.append(source.pointId);
+        }
+        PreparedAlarmChange prepared;
+        if (!missing.isEmpty()) prepared = selected.value()->prepareUnavailable(alarmCoverageEvidence(view, missing));
+        else if (rule.kind != AlarmConditionKind::CrossPoint) {
+            const auto point = view.point(rule.pointId); if (!point) return reject();
+            const auto sequence = view.nextSequence() - 1;
+            prepared = selected.value()->prepareBoundary({view.identity(), sequence,
+                inputId(view.identity(), sequence, rule.pointId), AlarmInputOrigin::Live, *point});
+        } else {
+            AlarmCompositeEvidence evidence; quint64 sequence = 0;
+            for (const auto &ref : rule.inputs) {
+                const auto source = plan->rules.constFind(ref.ruleId);
+                if (source == plan->rules.cend()) return reject();
+                const auto machine = m_state.machines.find(key(*source));
+                if (machine == m_state.machines.end()) return reject();
+                const auto checkpoint = machine->second->checkpoint(); if (checkpoint.isEmpty()) return reject();
+                evidence.operands.append({*source, checkpoint});
+                sequence = qMax(sequence, machine->second->state().lastSequence);
+                if (evidence.triggerRuleId.isEmpty()) evidence.triggerRuleId = ref.ruleId;
+            }
+            prepared = selected.value()->prepareComposite(evidence, view.identity(), sequence, {}, true);
+        }
+        if (prepared.decision == AlarmDecision::DuplicateOrOld) continue;
+        const auto saved = persist(*selected.value(), prepared);
+        if (!saved) return Result::failure(saved.error());
+        ++changed;
+    }
+    return Result::success(changed);
+}
+
 persistence::DbResult<QVector<AlarmRuntimeRecord>> AlarmRuntimeProcessor::captureBoundary(
     const realtime::PointPartitionSnapshot &snapshot, const QVector<AlarmRule> &rules) const
 {
@@ -289,6 +465,15 @@ persistence::DbResult<QVector<AlarmRuntimeRecord>> AlarmRuntimeProcessor::captur
         if(rule.kind==AlarmConditionKind::CrossPoint||connectionAlarm(rule))continue;
         const auto found = m_state.machines.find(key(rule));
         const auto point = snapshot.points.constFind(rule.pointId);
+        if(snapshot.coverage&&found!=m_state.machines.cend()&&found->second->state().coverageEvidence){
+            const auto &state=found->second->state();QStringList unavailable;
+            for(const auto &id:state.coverageEvidence->value("pointIds").toArray())unavailable.append(id.toString());
+            const auto expected=alarmCoverageEvidence(snapshot,unavailable);
+            auto frozen=record(*found->second);
+            if(expected.isEmpty()||expected!=*state.coverageEvidence||alarmRuleFingerprint(frozen.rule)!=alarmRuleFingerprint(rule)||!validateAlarmRuntimeRecord(frozen))
+                return Result::failure(failure(persistence::DbErrorCode::Conflict,{},QStringLiteral("ALARM_CAPTURE_COVERAGE_CHANGED")));
+            records.append(std::move(frozen));continue;
+        }
         if (found == m_state.machines.cend() || point == snapshot.points.cend()
             || alarmRuleFingerprint(found->second->rule()) != alarmRuleFingerprint(rule))
             return Result::failure(failure(persistence::DbErrorCode::Conflict,
@@ -300,7 +485,7 @@ persistence::DbResult<QVector<AlarmRuntimeRecord>> AlarmRuntimeProcessor::captur
             || state.identity.streamId != snapshot.identity.streamId)
             return Result::failure(failure(persistence::DbErrorCode::Conflict,
                 QStringLiteral("告警状态未停在请求的可信边界"),QStringLiteral("ALARM_CAPTURE_CONTEXT_CHANGED")));
-        auto expected = snapshot; expected.points.clear(); expected.sourceGenerations.clear();
+        auto expected = snapshot; expected.coverage.reset(); expected.points.clear(); expected.sourceGenerations.clear();
         expected.points.insert(point->pointId,*point); expected.sourceGenerations.insert(point->bindingId,point->sourceGeneration);
         auto actual = expected; actual.points.clear(); actual.sourceGenerations.clear();
         actual.points.insert(state.lastPoint->pointId,*state.lastPoint);
@@ -343,6 +528,8 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatch(
         if (affected) { auto loaded = machine(rule); if (!loaded) return Result::failure(loaded.error()); }
     }
     State staged;
+    staged.coveragePlans=m_state.coveragePlans;
+    staged.coverageInputs=m_state.coverageInputs;
     for (const auto &[identifier, machine] : m_state.machines)
         staged.machines.emplace(identifier, std::make_unique<AlarmStateMachine>(*machine));
     struct Notification { qsizetype index; AlarmTransition transition; quint64 epoch; };
@@ -401,6 +588,21 @@ persistence::DbResult<qsizetype> AlarmRuntimeProcessor::processBatchDirect(
         for (const auto &rule : rules) {
             if (connectionAlarm(rule) || rule.kind==AlarmConditionKind::CrossPoint || rule.pointId != update.point.pointId) continue;
             auto selected = machine(rule); if (!selected) return Result::failure(selected.error());
+            const auto source=batch.identity.projectId+QChar(0x1f)+batch.identity.nodeId;
+            const auto plan=m_state.coveragePlans.value(source);
+            const auto coverage=m_state.coverageInputs.value(source);
+            if(plan&&coverage){
+                const auto view=coverage->readView();QStringList missing;
+                for(const auto &dependency:plan->index.sources(rule.ruleId)){
+                    const auto evidence=view.evidence(dependency.pointId);
+                    if(!evidence||!evidence->available())missing.append(dependency.pointId);
+                }
+                if(!missing.isEmpty()){
+                    const auto prepared=selected.value()->prepareUnavailable(alarmCoverageEvidence(view,missing));
+                    if(prepared.decision!=AlarmDecision::DuplicateOrOld){const auto saved=persist(*selected.value(),prepared);if(!saved)return Result::failure(saved.error());++changed;}
+                    continue;
+                }
+            }
             const AlarmInput input{batch.identity, update.sequence, inputId(batch.identity, update.sequence, rule.pointId),
                 AlarmInputOrigin::Live, update.point};
             const auto prepared = selected.value()->prepareLive(input, processedTime);
@@ -443,6 +645,8 @@ persistence::DbResult<bool> AlarmRuntimeProcessor::processElapsed(const AlarmRul
 }
 persistence::DbResult<void> AlarmRuntimeProcessor::markStale(QStringView projectId, QStringView nodeId)
 {
+    const auto coverage=m_state.coverageInputs.value(projectId.toString()+QChar(0x1f)+nodeId);
+    if(coverage)coverage->markStale();
     for (auto &[identifier, selected] : m_state.machines) {
         Q_UNUSED(identifier);
         if (selected->rule().projectId != projectId || selected->rule().nodeId != nodeId

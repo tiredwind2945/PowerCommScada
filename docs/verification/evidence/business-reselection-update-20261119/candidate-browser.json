@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "checks": [
+    "1920/1366/390 and CSS 200% login and expanded choices, keyboard opening, cancel focus return, no horizontal overflow or writes before submit",
+    "forward → auxiliary → central → forward, one submission each, waits for runtime, persisted login label after logout/reload",
+    "wrong password makes no selection request; permission/configured/stale failures preserve current business and return to login",
+    "ordinary login remains available after refused reselection"
+  ],
+  "dimensions": [
+    {
+      "width": 1920,
+      "fontSize": "13px",
+      "buttonHeight": 34
+    },
+    {
+      "width": 1366,
+      "fontSize": "13px",
+      "buttonHeight": 34
+    },
+    {
+      "width": 390,
+      "fontSize": "13px",
+      "buttonHeight": 34
+    }
+  ],
+  "writes": 6
+}

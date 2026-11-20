@@ -40,7 +40,12 @@ public:
     bool freezeSnapshot(int maxBatchBytes, EncodedPointSnapshot *snapshot,
                         QString *error = nullptr, bool compactCursor = false,
                         QHash<QString, quint64> *frozenGenerations = nullptr,
-                        bool allowSubset = false);
+                        bool allowSubset = false,
+                        const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog = nullptr);
+    // Called only from trusted, serialized source lifecycle evidence. Does not
+    // consume or invent a PointRuntimeStore observation or its timestamp.
+    bool invalidateScope(QStringView scopeId, bool channel, QString *error = nullptr);
+    bool advanceLocalInvalidation(quint64 storeSequence, QString *error = nullptr);
     bool previewBatch(int maxBatchBytes, QByteArray *payload,
                       QString *error = nullptr);
     bool confirmBatch(QString *error = nullptr);
@@ -66,6 +71,9 @@ private:
     QHash<QString, PowerComm::App::PointBinding> m_bindings;
     QHash<QString, PowerComm::App::PointStoreEvent> m_latest;
     QSet<QString> m_snapshotPoints;
+    QByteArray m_catalogDigest;
+    QSet<QString> m_unavailablePoints;
+    QHash<QString, QStringList> m_channelPoints;
     QHash<QString, quint64> m_generations;
     QQueue<QJsonObject> m_pending;
     quint64 m_nextStoreSequence = 0;

@@ -42,6 +42,7 @@ QJsonArray page(DurableObservationQueue &q,const QString &id){
 class DurableObservationTests:public QObject{
     Q_OBJECT
 private slots:
+    void maintenanceClosesCaptureAndRetainsSequence();
     void finishPreservesAlreadyAcceptedRowsWithoutReceipt();
     void durableIdentityTypesAndReceipt();
     void batchesCommitBeforeReceiptsAndFenceExactPrefixes();
@@ -81,6 +82,24 @@ private slots:
     void newTransportArchivesV2BacklogWithoutEnablingLiveMono();
     void schema1DatabaseMigratesWithoutRelabeling();
 };
+void DurableObservationTests::maintenanceClosesCaptureAndRetainsSequence()
+{
+    QTemporaryDir directory;const auto path=directory.filePath("observations.db");QString stream;
+    {
+        DurableObservationQueue queue;QVERIFY(open(queue,path));stream=begin(queue);QVERIFY(!stream.isEmpty());
+        QVERIFY(queue.observe(point(),1,100000000));
+        QVERIFY(queue.closeForMaintenance());
+        QVERIFY(!queue.closeForMaintenance());
+    }
+    {
+        DurableObservationQueue queue;QVERIFY(open(queue,path));
+        const auto rows=page(queue,stream);QCOMPARE(rows.size(),3);
+        QCOMPARE(rows.last().toObject()["kind"].toString(),QStringLiteral("gap"));
+        QCOMPARE(rows.last().toObject()["reason"].toString(),QStringLiteral("captureStopped"));
+        QVERIFY(queue.closeForMaintenance());
+    }
+}
+
 void DurableObservationTests::finishPreservesAlreadyAcceptedRowsWithoutReceipt(){
     QTemporaryDir dir;DurableObservationQueue queue;QVERIFY(open(queue,dir.filePath("finish.sqlite")));
     const auto stream=begin(queue);QVERIFY(!stream.isEmpty());

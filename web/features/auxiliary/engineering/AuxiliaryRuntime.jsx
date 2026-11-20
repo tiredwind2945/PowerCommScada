@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createSetupClient} from './../../project/setup-client.mjs';
 import {createEquipmentClient} from '../../equipment/client.mjs';
-import {runtimeRows,runtimeCsv,importRuntimeCsv,suggestRuntimeMappings,runtimeMappingsHaveDuplicateAddresses} from './auxiliary-runtime.mjs';
+import {auxiliaryMappingLimits,runtimeRows,runtimeCsv,importRuntimeCsv,suggestRuntimeMappings,runtimeMappingsHaveDuplicateAddresses} from './auxiliary-runtime.mjs';
 import {PointRecognitionPanel} from './../../point-recognition/PointRecognitionPanel.jsx';
 
 export function AuxiliaryRuntime({context,state,onSaved,onPendingChange}){
@@ -20,7 +20,7 @@ export function AuxiliaryRuntime({context,state,onSaved,onPendingChange}){
  const change=()=>{setDirty(true);setConfirmed(false);setIssues([]);};
  function sourceEdit(i,key,value){setSources(values=>values.map((s,j)=>i===j?{...s,[key]:value}:s));change();}
  function download(){const url=URL.createObjectURL(new Blob([runtimeCsv(rows)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='采集地址映射.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- async function upload(file){if(!file)return;try{if(file.size>2*1024*1024)throw Error('CSV 不得超过 2 MiB。');const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());setRows(importRuntimeCsv(text,rows));change();setMessage('地址映射已读取，尚未保存或发布。');}catch(e){error(e);}}
+ async function upload(file){if(!file)return;try{if(file.size>auxiliaryMappingLimits.bytes)throw Error('CSV 不得超过 8 MiB。');const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());setRows(importRuntimeCsv(text,rows));change();setMessage('地址映射已读取，尚未保存或发布。');}catch(e){error(e);}}
  async function generate(){if(working.current||unknown)return;working.current=true;setBusy(true);setIssues([]);setMessage('正在校验地址、类型和现有绑定…');
   try{const sc=client(),latest=await sc.read(context.revisionId);if(latest.revisionRowVersion!==state.revisionRowVersion)throw Error('工程已被修改，请重新读取后再编辑采集配置。');
    const {generatedTemplateVersion,...input}=structuredClone(latest.setup);input.sources=sources;input.auxiliaryDraft.runtime={schemaVersion:1,purpose,confirmed,mappings:rows.map(r=>r.mapping)};

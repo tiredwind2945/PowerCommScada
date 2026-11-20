@@ -46,6 +46,10 @@ int main(int argc, char *argv[])
     options.connection.port = static_cast<quint16>(port);
     options.connection.databaseName = QStringLiteral("powercommscada");
     options.connection.username = QStringLiteral("powercommscada_app");
+    // Offline schema work may wait for durable DDL longer than an interactive
+    // business query. Keep it bounded and never reconnect/replay implicitly.
+    options.connection.connectOptions = QStringLiteral(
+        "MYSQL_OPT_CONNECT_TIMEOUT=5;MYSQL_OPT_READ_TIMEOUT=30;MYSQL_OPT_WRITE_TIMEOUT=30;MYSQL_OPT_RECONNECT=0");
     options.actor = QStringLiteral("local-start-server");
     options.backupConfirmed = parser.isSet(backupOption);
 

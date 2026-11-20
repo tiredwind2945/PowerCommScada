@@ -97,10 +97,17 @@ test('three businesses default to the same acquisition surface and auxiliary mod
   const html=render(ProjectSetup,{context:{business,visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});
   assert.match(html,/aria-label="采集配置"/);assert.match(html,/还没有采集通道/);
   assert.doesNotMatch(html,/辅控工程快捷设置|选择 CAD 或 PDF 图纸/);
-  assert.equal(html.includes('辅控组态'),business==='auxiliary');
+  assert.equal(html.includes('资料辅助建模'),business==='auxiliary');
  }
  const extension=render(ProjectSetup,{context:{business:'auxiliary',auxiliarySetup:true,visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});
  assert.match(extension,/辅控工程快捷设置/);
+});
+
+test('auxiliary binding entry uses existing equipment workspace and requires its capability',()=>{
+ const context={business:'auxiliary',visible:true,revisionId:'draft',project:{projectId:'p',name:'工程',status:'active'}};
+ assert.match(render(ProjectSetup,{context:{...context,canOpenEquipment:true}}),/>设备与点位绑定<\/button>/);
+ assert.doesNotMatch(render(ProjectSetup,{context}),/>设备与点位绑定<\/button>/);
+ assert.match(render(ProjectSetup,{context:{...context,canOpenEquipment:true,locked:true}}),/disabled=""[^>]*>设备与点位绑定/);
 });
 
 

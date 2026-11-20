@@ -63,13 +63,23 @@ public:
         event.subjectType=QStringLiteral("project");event.subjectId=project.toString();event.outcome=QStringLiteral("denied");event.occurredAtUtc=QDateTime::currentDateTimeUtc();
         event.context.requestId=requestId.toString();event.context.sessionId=actor.sessionId;event.context.authzVersion=actor.authzVersion;event.context.sourceId=actor.system?QStringLiteral("rules.automatic"):QStringLiteral("control.http");event.context.reasonCode=reason.toString();
         if(isControlIdentifier(commandId))event.context.commandId=commandId.toString();
-        auto targets=control->findPublishedTargets(project);if(targets&&targets.value())for(const auto&t:targets.value()->targets)if(t.targetId==targetId){event.subjectType=QStringLiteral("point");event.subjectId=t.pointId;event.context.configRevision=t.configRevision;break;}
+        if(isControlIdentifier(targetId)){auto target=control->findPublishedTarget(project,targetId);if(target&&target.value()){event.subjectType=QStringLiteral("point");event.subjectId=target.value()->pointId;event.context.configRevision=target.value()->configRevision;}}
         auto written=audit->append(event);if(!written)return persistence::DbResult<void>::failure(written.error());return persistence::DbResult<void>::success();
     }
 
     std::optional<ControlActor> systemActor(QStringView id,QStringView project)override {
         auto snapshot=roles->loadForInternalSystem(id,project);if(!snapshot||!snapshot.value().authzVersion)return {};
         return ControlActor{id.toString(),{},snapshot.value().authzVersion,true};
+    }
+    bool beginAuthorizationSnapshot(const ControlActor &actor,QStringView project,const QDateTime &now)override {
+        authorizationSnapshot.reset();snapshotProject.clear();
+        if(actor.system)return false;
+        auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
+        if(!user||!user.value()||!session||!session.value()||!authorization
+            ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
+            ||session.value()->userId!=actor.actorId
+            ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
+        authorizationSnapshot=authorization.value();snapshotActor=actor;snapshotProject=project.toString();snapshotTime=now;return true;
     }
     bool authorize(const ControlActor &actor,QStringView permission,const ControlTarget &target,QStringView project,const QDateTime &now)override {
         if(actor.system){
@@ -78,21 +88,31 @@ public:
             identity::ResourceContext resource;resource.projectId=project.toString();resource.scopeIds.insert(identity::ScopeType::Point,target.pointId);
             return identity::AuthorizationEvaluator{}.allows(actor.actorId,snapshot.value().bindings,permission,resource,now);
         }
-        auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
-        if(!user||!user.value()||!session||!session.value()||!authorization
-            ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
-            ||session.value()->userId!=actor.actorId
-            ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
+        identity::AuthorizationSnapshot current;
+        if(authorizationSnapshot){
+            if(snapshotProject!=project||snapshotActor.actorId!=actor.actorId||snapshotActor.sessionId!=actor.sessionId
+                ||snapshotActor.authzVersion!=actor.authzVersion||now<snapshotTime||now>snapshotTime.addSecs(15))return false;
+        }else{
+            auto user=users->findById(actor.actorId);auto session=sessions->findById(actor.sessionId);auto authorization=roles->loadForHumanUser(actor.actorId);
+            if(!user||!user.value()||!session||!session.value()||!authorization
+                ||user.value()->user.authzVersion!=actor.authzVersion||authorization.value().authzVersion!=actor.authzVersion
+                ||session.value()->userId!=actor.actorId
+                ||identity::SessionTokenService{}.evaluate(*session.value(),user.value()->user,now)!=identity::SessionState::Active)return false;
+            current=authorization.value();
+        }
         identity::ResourceContext resource;resource.projectId=project.toString();
         // Equipment/ancestor scope cannot be inferred from a display reference.
         if(!target.pointId.isEmpty())resource.scopeIds.insert(identity::ScopeType::Point,target.pointId);
         const auto workspace=permission==QStringLiteral("control.edit")?QStringLiteral("workspace.engineering.enter"):QStringLiteral("workspace.ops.enter");
-        for(const auto &binding:authorization.value().bindings) {
+        for(const auto &binding:(authorizationSnapshot?authorizationSnapshot->bindings:current.bindings)) {
             QVector<identity::RoleBinding> one{binding};identity::AuthorizationEvaluator evaluator;
             if(evaluator.allows(actor.actorId,one,permission,resource,now)&&evaluator.allows(actor.actorId,one,workspace,resource,now)
                 &&(permission!=QStringLiteral("control.edit")||(evaluator.allows(actor.actorId,one,QStringLiteral("project.edit"),resource,now)&&evaluator.allows(actor.actorId,one,QStringLiteral("point.read"),resource,now))))return true;
         }return false;
     }
+private:
+    std::optional<identity::AuthorizationSnapshot> authorizationSnapshot;
+    ControlActor snapshotActor;QString snapshotProject;QDateTime snapshotTime;
 };
 }
 #include "ControlRecoveryHttpPrivate.h"
@@ -121,6 +141,7 @@ qsizetype ControlHttpApi::inFlight()const{QMutexLocker l(&m_mutex);return m_inFl
 quint64 ControlHttpApi::rejectedCount()const{QMutexLocker l(&m_mutex);return m_rejected;}
 #define CONTROL_ROUTE(method,mode) QFuture<transport::HttpResponse> ControlHttpApi::method(const transport::HttpRequest&r){return handle(r,Mode::mode);}
 CONTROL_ROUTE(targets,Targets) CONTROL_ROUTE(saveTargets,Save) CONTROL_ROUTE(targetOperation,Operation) CONTROL_ROUTE(published,Published)
+CONTROL_ROUTE(targetPage,TargetPage) CONTROL_ROUTE(patchTargets,PatchTargets) CONTROL_ROUTE(patchOperation,PatchOperation)
 CONTROL_ROUTE(commands,Commands) CONTROL_ROUTE(request,Request) CONTROL_ROUTE(sceneStep,SceneStep) CONTROL_ROUTE(approve,Approve) CONTROL_ROUTE(cancel,Cancel)
 CONTROL_ROUTE(investigation,Investigation) CONTROL_ROUTE(releaseRequest,ReleaseRequest) CONTROL_ROUTE(releaseApprove,ReleaseApprove) CONTROL_ROUTE(releaseOperation,ReleaseOperation)
 #undef CONTROL_ROUTE
@@ -131,23 +152,40 @@ bool ControlHttpApi::reconcile(QString *error){
     future.waitForFinished();if(!future.result()&&error)*error=QStringLiteral("控制命令恢复核对失败");return future.result();
 }
 QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpRequest &r,Mode mode) {
-    const auto context=responseContext(r);const bool write=mode==Mode::Save||mode==Mode::Request||mode==Mode::SceneStep||mode==Mode::Approve||mode==Mode::Cancel||mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove;
+    const auto context=responseContext(r);const bool write=mode==Mode::PatchTargets||mode==Mode::Save||mode==Mode::Request||mode==Mode::SceneStep||mode==Mode::Approve||mode==Mode::Cancel||mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove;
     if(write&&!originAllowed(r,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
     auto cookieValue=cookie(r,kSessionCookieName);
     if(cookieValue.state!=CookieState::Found||!canonicalToken(cookieValue.value)){wipe(cookieValue.value);return ready(publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效")));}
     if(write){auto supplied=r.headers.value("x-csrf-token").toLatin1();auto expected=csrfToken(cookieValue.value);bool valid=canonicalToken(supplied)&&constantTimeEqual(supplied,expected);wipe(supplied);wipe(expected);
         if(!valid){wipe(cookieValue.value);return ready(publicError(context,403,"AUTH_CSRF_REJECTED",QStringLiteral("请求安全校验失败")));}}
-    QJsonObject body;QString project,revision,commandId,operationId;
+    QJsonObject body;QString project,revision,commandId,operationId,equipmentId,afterTargetId;
+    quint64 pageVersion=0;int pageLimit=100;
     bool valid=true;
-    if(write){QJsonParseError e;auto doc=QJsonDocument::fromJson(r.body,&e);valid=r.query.isEmpty()&&contentTypeIsJson(r)&&!r.body.isEmpty()&&r.body.size()<=(mode==Mode::Save?MaximumControlTargetSetBytes+4096:MaximumControlCommandBytes)&&e.error==QJsonParseError::NoError&&doc.isObject();body=doc.object();project=body.value("projectId").toString();}
+    if(write){QJsonParseError e;auto doc=QJsonDocument::fromJson(r.body,&e);valid=r.query.isEmpty()&&contentTypeIsJson(r)&&!r.body.isEmpty()&&r.body.size()<=(mode==Mode::PatchTargets?MaximumControlPatchBytes:mode==Mode::Save?MaximumControlTargetSetBytes+4096:MaximumControlCommandBytes)&&e.error==QJsonParseError::NoError&&doc.isObject();body=doc.object();project=body.value("projectId").toString();}
+    else if(mode==Mode::TargetPage){
+        valid=r.body.isEmpty()&&r.query.size()<=768;QSet<QString> keys;
+        for(const auto &pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){
+            if(keys.contains(pair.first)||pair.second.isEmpty())valid=false;keys.insert(pair.first);
+            if(pair.first=="schemaVersion")valid=valid&&pair.second=="2";
+            else if(pair.first=="projectId")project=pair.second;
+            else if(pair.first=="revisionId")revision=pair.second;
+            else if(pair.first=="equipmentId")equipmentId=pair.second;
+            else if(pair.first=="afterTargetId")afterTargetId=pair.second;
+            else if(pair.first=="expectedRowVersion")valid=valid&&number(QJsonValue(pair.second),&pageVersion);
+            else if(pair.first=="limit"){bool ok=false;pageLimit=pair.second.toInt(&ok);valid=valid&&ok&&QString::number(pageLimit)==pair.second&&pageLimit>=1&&pageLimit<=100;}
+            else valid=false;
+        }
+        valid=valid&&(revision.isEmpty()||isControlIdentifier(revision))&&(equipmentId.isEmpty()||isControlIdentifier(equipmentId))
+            &&(afterTargetId.isEmpty()||(isControlIdentifier(afterTargetId)&&pageVersion>0));
+    }
     else{valid=r.body.isEmpty()&&r.query.size()<=512;QSet<QString>keys;for(auto pair:QUrlQuery(r.query).queryItems(QUrl::FullyDecoded)){if(keys.contains(pair.first)||!isControlIdentifier(pair.second))valid=false;keys.insert(pair.first);
-        if(pair.first=="schemaVersion"){if(pair.second!="1")valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
-    valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
+        if(pair.first=="schemaVersion"){if(pair.second!=(mode==Mode::PatchOperation?"2":"1"))valid=false;}else if(pair.first=="projectId")project=pair.second;else if(mode==Mode::Targets&&pair.first=="revisionId")revision=pair.second;else if((mode==Mode::Commands||mode==Mode::Investigation)&&pair.first=="commandId")commandId=pair.second;else if((mode==Mode::PatchOperation||mode==Mode::Operation||mode==Mode::ReleaseOperation)&&pair.first=="operationId")operationId=pair.second;else valid=false;}}
+    valid=valid&&isControlIdentifier(project)&&(mode!=Mode::Targets||isControlIdentifier(revision))&&(mode!=Mode::PatchOperation&&mode!=Mode::Operation&&mode!=Mode::ReleaseOperation||isControlIdentifier(operationId))&&(mode!=Mode::Investigation||isControlIdentifier(commandId));
     if(!valid){wipe(cookieValue.value);return ready(publicError(context,400,"CONTROL_INVALID_REQUEST",QStringLiteral("控制请求字段无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     {QMutexLocker l(&m_mutex);if(m_stopping||m_inFlight>=MaximumInFlight){++m_rejected;wipe(cookieValue.value);return ready(unavailableResponse(context,!m_stopping));}++m_inFlight;}
     QString token=QString::fromLatin1(cookieValue.value);wipe(cookieValue.value);
-    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,token=std::move(token)]()mutable{
+    m_pool.start([this,promise,context,mode,body,project,revision,commandId,operationId,equipmentId,afterTargetId,pageVersion,pageLimit,token=std::move(token)]()mutable{
         struct End{ControlHttpApi*self;QString&t;~End(){wipe(t);QMutexLocker l(&self->m_mutex);--self->m_inFlight;}}guard{this,token};
         auto execute=[&]()->transport::HttpResponse {
             QDeadlineTimer deadline(15000);
@@ -166,9 +204,44 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                 return true;
             };
             auto denied=[&](){return publicError(context,403,"CONTROL_ACCESS_DENIED",QStringLiteral("无权访问该工程操作目标或命令"));};
-            ControlTarget empty;const bool engineering=mode==Mode::Targets||mode==Mode::Save||mode==Mode::Operation;
+            const bool v2=mode==Mode::TargetPage||mode==Mode::PatchTargets||mode==Mode::PatchOperation;
+            if(v2&&!backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc()))return denied();
+            ControlTarget empty;const bool engineering=mode==Mode::PatchTargets||mode==Mode::PatchOperation||mode==Mode::Targets||mode==Mode::Save||mode==Mode::Operation||(mode==Mode::TargetPage&&!revision.isEmpty());
             if(engineering&&!authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc()))return denied();
             auto &repo=backend->repository();QJsonObject nodeResult;
+            if(mode==Mode::TargetPage){
+                const auto permission=engineering?QStringLiteral("control.edit"):QStringLiteral("control.read");
+                const auto visible=[&](const ControlTarget &t){return authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc());};
+                auto page=repo.targetPage(project,revision,equipmentId,afterTargetId,pageVersion,pageLimit,visible);
+                if(!page)return storage(context,page.error());
+                if(deadline.hasExpired())return unavailableResponse(context,false);
+                if(page.value().projectId!=project||(!revision.isEmpty()&&page.value().revisionId!=revision)||page.value().targets.size()>pageLimit)return unavailableResponse(context,false);
+                if(!backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc()))return denied();
+                QJsonArray targets;
+                for(const auto &t:page.value().targets){if(!visible(t))return denied();targets.append(controlTargetToJson(t));}
+                if(targets.isEmpty()&&!authorize(actor,permission,empty,project,QDateTime::currentDateTimeUtc()))return denied();
+                return transport::HttpResponse::json({{"schemaVersion",2},{"projectId",project},{"revisionId",page.value().revisionId},
+                    {"rowVersion",QString::number(page.value().rowVersion)},{"revisionRowVersion",QString::number(page.value().revisionRowVersion)},
+                    {"targets",targets},{"nextAfter",page.value().nextAfter},{"capabilities",QJsonObject{{"deviceOperations",false}}}});
+            }
+            if(mode==Mode::PatchTargets||mode==Mode::PatchOperation){
+                const auto allowed=[&]{return backend->beginAuthorizationSnapshot(actor,project,QDateTime::currentDateTimeUtc())
+                    &&authorize(actor,u"control.edit",empty,project,QDateTime::currentDateTimeUtc());};
+                const auto allowedTarget=[&](const ControlTarget &t){return authorize(actor,u"control.edit",t,project,QDateTime::currentDateTimeUtc());};
+                if(mode==Mode::PatchOperation){
+                    auto found=repo.findPatchOperation(project,operationId,actor.actorId);
+                    if(!found)return storage(context,found.error());
+                    if(!found.value())return publicError(context,404,"CONTROL_OPERATION_NOT_FOUND",QStringLiteral("原操作尚无已提交证据"));
+                    if(!allowed())return denied();
+                    return transport::HttpResponse::json(controlConfigurationReceiptToJson(*found.value()));
+                }
+                ControlConfigurationPatch patch;
+                if(!decodeControlConfigurationPatch(body,&patch))return publicError(context,400,"CONTROL_PATCH_INVALID",QStringLiteral("设备动作局部草稿无效"));
+                patch.auditContext.requestId=context.requestId;patch.auditContext.sessionId=actor.sessionId;patch.auditContext.authzVersion=actor.authzVersion;
+                auto saved=repo.patchDraft(patch,actor.actorId,allowed,allowedTarget);
+                if(!saved)return storage(context,saved.error());
+                return transport::HttpResponse::json(controlConfigurationReceiptToJson(saved.value()));
+            }
             if(mode==Mode::Investigation||mode==Mode::ReleaseRequest||mode==Mode::ReleaseApprove||mode==Mode::ReleaseOperation){
                 const auto recoveryMode=mode==Mode::Investigation?"investigation":mode==Mode::ReleaseRequest?"request":mode==Mode::ReleaseApprove?"approve":"operation";
                 const auto id=mode==Mode::ReleaseRequest?body["commandId"].toString():commandId;
@@ -189,7 +262,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                     // Repository exposes draft revision version even for an empty set.
                     return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(set)}});
                 }
-                auto set=*result.value();QJsonArray states;
+                auto set=*result.value();if(set.schemaVersion!=1)return publicError(context,422,"CONTROL_V2_REQUIRED",QStringLiteral("此配置需要设备操作 v2 接口"));QJsonArray states;
                 if(mode==Mode::Published){QVector<ControlTarget>allowed;
                     for(const auto&t:set.targets){if(!authorize(actor,QStringLiteral("control.read"),t,project,QDateTime::currentDateTimeUtc()))continue;allowed.append(t);auto current=m_runtime?m_runtime(project,t):std::nullopt;const auto blocked=service.requestBlockReason(t,project,actor,QDateTime::currentDateTimeUtc());
                         QJsonArray actions;for(const auto &permission:{QStringLiteral("control.read"),QStringLiteral("control.request"),QStringLiteral("control.approve"),QStringLiteral("control.cancel"),QStringLiteral("control.release"),QStringLiteral("control.release.approve")})if(authorize(actor,permission,t,project,QDateTime::currentDateTimeUtc()))actions.append(permission);
@@ -208,7 +281,7 @@ QFuture<transport::HttpResponse> ControlHttpApi::handle(const transport::HttpReq
                 const QSet<QString>keys{"schemaVersion","projectId","revisionId","expectedRowVersion","expectedRevisionRowVersion","operationId","targetSet"};quint64 setVersion=0,revisionVersion=0;ControlTargetSet set;
                 if(!exact(body,keys)||body.value("schemaVersion")!=QJsonValue(1)||!number(body.value("expectedRowVersion"),&setVersion)||!number(body.value("expectedRevisionRowVersion"),&revisionVersion)||!revisionVersion
                     ||!isControlIdentifier(body.value("operationId").toString())||!decodeControlTargetSet(QJsonDocument(body.value("targetSet").toObject()).toJson(QJsonDocument::Compact),&set)
-                    ||set.projectId!=project||set.revisionId!=body.value("revisionId").toString())return publicError(context,400,"CONTROL_INVALID_TARGETS",QStringLiteral("操作目标草稿无效"));
+                    ||set.schemaVersion!=1||set.projectId!=project||set.revisionId!=body.value("revisionId").toString())return publicError(context,400,"CONTROL_INVALID_TARGETS",QStringLiteral("操作目标草稿无效"));
                 set.rowVersion=setVersion+1;set.revisionRowVersion=revisionVersion;set.auditContext.requestId=context.requestId;set.auditContext.sessionId=actor.sessionId;set.auditContext.authzVersion=actor.authzVersion;
                 auto saved=repo.saveDraft(set,setVersion,revisionVersion,body.value("operationId").toString(),actor.actorId,[&]{return authorize(actor,QStringLiteral("control.edit"),empty,project,QDateTime::currentDateTimeUtc());});
                 if(!saved)return storage(context,saved.error());return transport::HttpResponse::json({{"schemaVersion",4},{"capabilities",QJsonObject{{"protocolScenes",m_protocolEnabled},{"automaticProtocolScenes",m_automaticProtocolEnabled},{"investigation",bool(m_recovery)},{"release",m_releaseEnabled}}},{"enabled",m_enabled},{"simulationOnly",!m_protocolEnabled},{"targetSet",controlTargetSetToJson(saved.value())}});

@@ -46,6 +46,9 @@ public:
     // Completes on the owner event loop after the writer has serviced its queue.
     void probe(std::function<void()> completion);
 
+    // Caller has stopped and detached every producer. FIFO drain, then close.
+    bool closeForMaintenance();
+
 signals:
     void ready(bool success);
     void changed();

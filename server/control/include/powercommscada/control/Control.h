@@ -10,6 +10,7 @@
 #include <QVector>
 #include <optional>
 #include "powercommscada/realtime/PointPartitionStore.h"
+#include "powercommscada/control/ControlOperation.h"
 
 namespace powercommscada::control {
 
@@ -19,8 +20,8 @@ inline constexpr qsizetype MaximumControlCommandBytes = 32 * 1024;
 inline constexpr int MaximumPendingControlCommands = 16;
 inline constexpr int MaximumControlDeadlineSeconds = 300;
 
-enum class ControlAction { Open, Close, Start, Stop, Setpoint };
-enum class ControlParameterType { None, Boolean, Int64, Decimal };
+enum class ControlAction { Open, Close, Start, Stop, Setpoint, Mode, Raise, Lower };
+enum class ControlParameterType { None, Boolean, Int64, Decimal, Enumeration };
 enum class ControlStatus {
     AwaitingApproval, Ready, Dispatching, Sent, ProtocolCompleted,
     FeedbackVerified, Rejected, Expired, Cancelled, ResultUnknown
@@ -36,12 +37,17 @@ struct ControlParameter {
 struct ControlPermissive {
     QString role, pointId, bindingId, sourceGeneration;
     bool expectedValue = false;
+    QString nodeId;
+    std::optional<ControlPredicate> predicate;
+    int maximumAgeMillis=0;
 };
 
 struct ControlFeedback {
     QString pointId, bindingId, sourceGeneration;
     bool expectedValue = false;
     int timeoutMillis = 5000;
+    std::optional<ControlPredicate> predicate;
+    bool parameterRelative=false;
 };
 struct ControlFeedbackEvidence {
     QDateTime armedAtUtc, protocolCompletedAtUtc, deadlineUtc;
@@ -54,6 +60,7 @@ struct ControlProtocol {
     int commonAddress = 1;
     int ioa = 0;
     bool close = false;
+    std::optional<ControlEncoding> encoding;
 };
 struct ControlTarget {
     QString targetId;
@@ -73,6 +80,7 @@ struct ControlTarget {
     QVector<ControlPermissive> permissives;
     std::optional<ControlFeedback> feedback;
     std::optional<ControlProtocol> protocolControl;
+    std::optional<ControlOperation> operation;
 };
 
 struct ControlSceneStep { QString targetId; ControlParameter parameter; };
@@ -85,6 +93,7 @@ struct ControlScene {
     bool enabled = false;
     QVector<ControlSceneStep> steps;
     std::optional<ControlSceneTrigger> trigger;
+    int durationSeconds=300;
 };
 struct ControlTargetSet {
     QString projectId;
@@ -95,6 +104,7 @@ struct ControlTargetSet {
     // Transient server-derived context; never part of the configuration JSON.
     identity::audit::AuditContext auditContext;
     QVector<ControlScene> scenes;
+    int schemaVersion=1;
 };
 
 struct ControlActor {
@@ -169,6 +179,7 @@ bool controlStatusTerminal(ControlStatus status);
 bool controlTransitionAllowed(ControlStatus previous, ControlStatus next);
 bool controlEvidenceTransitionAllowed(const ControlCommand &previous, const ControlCommand &next);
 bool validateControlTarget(const ControlTarget &target, QString *error = nullptr);
+bool decodeControlTarget(const QJsonObject &,ControlTarget *,QString *error=nullptr);
 bool validateControlParameter(const ControlParameter &parameter, const ControlTarget &target,
                               QString *error = nullptr);
 // Exact finite decimal comparison; input <=64 characters, exponent in [-308,308].
@@ -176,7 +187,7 @@ bool compareControlDecimals(QStringView left, QStringView right, int *comparison
 bool validateControlTargetSet(const ControlTargetSet &set, QString *error = nullptr);
 // Execution subset only; unsupported/legacy scene configurations remain readable.
 bool supportedProtocolControlScene(const ControlTargetSet &, const ControlScene &);
-QString controlSceneCommandId(QStringView sceneId, QStringView runId, int stepIndex);
+QString controlSceneCommandId(QStringView sceneId, QStringView runId, int stepIndex,int schemaVersion=1);
 bool validateControlCommand(const ControlCommand &command, QString *error = nullptr);
 QJsonObject controlTargetToJson(const ControlTarget &target);
 QJsonObject controlTargetSetToJson(const ControlTargetSet &set);

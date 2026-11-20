@@ -32,7 +32,7 @@ QByteArray rulesBytes(const QVector<alarm::AlarmRule> &rules,QStringView pointId
     return QJsonDocument(list).toJson(QJsonDocument::Compact);
 }
 bool readRules(QByteArrayView b,QVector<alarm::AlarmRule> *out) {
-    if(b.size()<2 || b.size()>2*1024*1024) return false;
+    if(b.size()<2 || b.size()>16*1024*1024) return false;
     QJsonParseError parse; const auto d=QJsonDocument::fromJson(b.toByteArray(),&parse);
     if(parse.error!=QJsonParseError::NoError || !d.isArray() || d.array().size()>alarm::MaximumAlarmAnchorRules) return false;
     for(const auto &v:d.array()) { alarm::AlarmRule r; if(!v.isObject() || !alarm::decodeAlarmRule(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact),&r)) return false; out->append(r); }
@@ -95,7 +95,7 @@ DbResult<QMap<QString,QByteArray>> loadRules(QSqlDatabase &db,const alarm::Alarm
     const QDeadlineTimer &deadline) {
     using R=DbResult<QMap<QString,QByteArray>>; const auto &a=record.anchor;
     QSqlQuery q(db); q.prepare(QStringLiteral("SELECT rule_id,node_id,rule_version,point_id,binding_id,channel_id,conditions_json "
-        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT 257 FOR UPDATE"));
+        "FROM project_alarm_rules WHERE revision_id=? AND node_id=? AND enabled=1 ORDER BY rule_id LIMIT %1 FOR UPDATE").arg(alarm::MaximumConfiguredAlarmRules + 1));
     q.addBindValue(a.identity.configRevision); q.addBindValue(a.identity.nodeId);
     if(!q.exec()) return R::failure(sqlError(q.lastError())); QMap<QString,QByteArray> catalog;
     while(q.next()) {
@@ -139,6 +139,9 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
     if(bytes.isEmpty() || record.ordinal || record.snapshot.availability!=realtime::PartitionAvailability::Current)
         return R::failure(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_ANCHOR_RECORD_INVALID")));
     const auto &a=record.anchor; const auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
+    auto indexedPoints=record.snapshot.points;
+    if(record.snapshot.coverage)for(auto it=indexedPoints.begin();it!=indexedPoints.end();)
+        if(record.snapshot.coverage->entries.value(it.key()).availability!=realtime::PointAvailability::Current)it=indexedPoints.erase(it);else ++it;
     const auto header=QJsonDocument(integration::forward_::AlarmRecoveryAnchorCodec::json(a)).toJson(QJsonDocument::Compact);
     QMap<QString,alarm::AlarmRuntimeRecord> captures;
     if(runtime) {
@@ -149,8 +152,7 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
             alarm::AlarmRecoveryCheckpointRecord candidate{1,alarm::alarmRecoveryCheckpointId(a,state),a,capturedTime,state};
             if(captures.contains(state.rule.ruleId)||!alarm::validateAlarmRecoveryCheckpointRecord(candidate)
                 ||expected.value(state.rule.ruleId)!=alarm::alarmRuleFingerprint(state.rule)
-                ||!record.snapshot.points.contains(state.rule.pointId)
-                ||alarm::encodeAlarmAnchorPoint(a,*state.state.lastPoint)!=alarm::encodeAlarmAnchorPoint(a,record.snapshot.points.value(state.rule.pointId)))
+                ||!alarm::alarmRecoveryCheckpointMatchesSnapshot(candidate,record.snapshot))
                 return R::failure(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_RECOVERY_CHECKPOINT_EVIDENCE_INVALID")));
             captures.insert(state.rule.ruleId,state);
         }
@@ -171,7 +173,9 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
     // published ownership, without scanning another node's point catalog.
     constexpr qsizetype PointBatchSize=128;
     QMap<QString,QStringList> channelPoints;
-    for(const auto &p:record.snapshot.points)channelPoints[p.channelId].append(p.pointId);
+    if(record.snapshot.coverage){
+        for(const auto &entry:record.snapshot.coverage->entries)channelPoints[entry.binding.channelId].append(entry.binding.pointId);
+    }else for(const auto &p:record.snapshot.points)channelPoints[p.channelId].append(p.pointId);
     for(auto channel=channelPoints.begin();channel!=channelPoints.end();++channel){
       channel.value().sort(Qt::CaseSensitive);
       for(qsizetype offset=0;offset<channel->size();offset+=PointBatchSize){
@@ -185,14 +189,27 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
         while(source.next()){
           if(deadline.hasExpired())return fail(failure(DbErrorCode::Timeout));
           const auto selected=record.snapshot.points.constFind(source.value(0).toString());
-          if(selected==record.snapshot.points.cend()||++found>ids.size())return fail(failure(DbErrorCode::InvalidData));
-          const auto &p=selected.value();QVector<project::Iec104InputBinding> bindings;project::Iec104ClientSettings settings;
-          if(!typeMatches(source.value(1).toString(),p.value)||!project::decodeIec104InputBindings(source.value(2).toString().toUtf8(),&bindings)
+          const realtime::PointCoverageEntry *covered=nullptr;
+          if(record.snapshot.coverage){const auto entry=record.snapshot.coverage->entries.constFind(source.value(0).toString());if(entry!=record.snapshot.coverage->entries.cend())covered=&entry.value();}
+          if((selected==record.snapshot.points.cend()&&!covered)||++found>ids.size())return fail(failure(DbErrorCode::InvalidData));
+          const auto bindingId=covered?covered->binding.bindingId:selected->bindingId;
+          const auto channelId=covered?covered->binding.channelId:selected->channelId;
+          QVector<project::Iec104InputBinding> bindings;project::Iec104ClientSettings settings;
+          if((selected!=record.snapshot.points.cend()&&!typeMatches(source.value(1).toString(),selected->value))||!project::decodeIec104InputBindings(source.value(2).toString().toUtf8(),&bindings)
             ||source.value(3).toString()!=a.identity.nodeId||source.value(4).toInt()!=1
             ||(source.value(5).toString()!=u"acquisition"&&source.value(5).toString()!=u"bidirectional")
             ||source.value(6).toString()!=u"iec104"||!project::decodeIec104ClientSettings(source.value(7).toString().toUtf8(),&settings))
               return fail(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_ANCHOR_POINT_SOURCE_INVALID")));
-          bool bound=false;for(const auto &b:bindings)if(b.enabled&&b.bindingId==p.bindingId&&b.channelId==p.channelId)bound=true;
+          bool bound=false;for(const auto &b:bindings)if(b.enabled&&b.bindingId==bindingId&&b.channelId==channelId){
+              if(covered){
+                  const auto kind=(b.typeId==1||b.typeId==30)?QStringLiteral("singlePoint")
+                      :(b.typeId==3||b.typeId==31)?QStringLiteral("doublePoint")
+                      :(b.typeId==11||b.typeId==35||b.typeId==15||b.typeId==37)?QStringLiteral("int64"):QStringLiteral("float64");
+                  if(covered->binding.sourceProtocol!=u"iec104"||covered->binding.typeId!=b.typeId||covered->binding.valueKind!=kind)
+                      return fail(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_ANCHOR_CATALOG_SOURCE_INVALID")));
+              }
+              bound=true;
+          }
           if(!bound)return fail(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_ANCHOR_BINDING_INVALID")));
         }
         if(found!=ids.size())return fail(failure(DbErrorCode::InvalidData,QStringLiteral("ALARM_ANCHOR_POINT_NOT_PUBLISHED")));
@@ -226,12 +243,12 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
         while(children.next()) {
             if(deadline.hasExpired()) return fail(failure(DbErrorCode::Timeout));
             const auto pointId=children.value(1).toString();
-            if(++count>record.snapshot.points.size() || children.value(0).toString()!=a.identity.projectId || !record.snapshot.points.contains(pointId)
-                || children.value(2).toByteArray()!=alarm::encodeAlarmAnchorPoint(a,record.snapshot.points.value(pointId))
+            if(++count>indexedPoints.size() || children.value(0).toString()!=a.identity.projectId || !indexedPoints.contains(pointId)
+                || children.value(2).toByteArray()!=alarm::encodeAlarmAnchorPoint(a,indexedPoints.value(pointId))
                 || children.value(3).toByteArray()!=rulesBytes(record.rules,pointId)
                 || children.value(4).toByteArray()!=QCryptographicHash::hash(children.value(2).toByteArray()+children.value(3).toByteArray(),QCryptographicHash::Sha256)) return fail(failure(DbErrorCode::InvalidData));
         }
-        if(count!=record.snapshot.points.size()) return fail(failure(DbErrorCode::InvalidData));
+        if(count!=indexedPoints.size()) return fail(failure(DbErrorCode::InvalidData));
     } else {
         old.finish(); QSqlQuery insert(db); insert.prepare(QStringLiteral("INSERT INTO alarm_recovery_anchors "
             "(project_id,node_id,anchor_id,config_revision,event_stream_id,anchor_json,anchor_sha256,record_bytes,record_sha256) VALUES (?,?,?,?,?,?,?,?,?)"));
@@ -249,7 +266,7 @@ DbResult<alarm::AlarmRecoveryAnchorRecord> MySqlAlarmRecoveryAnchorRepository::a
             if(!point.exec())return DbResult<void>::failure(sqlError(point.lastError()));
             pointRows.clear();pointValues.clear();batchBytes=0;return DbResult<void>::success();
         };
-        for(const auto &p:record.snapshot.points){
+        for(const auto &p:indexedPoints){
             if(deadline.hasExpired())return fail(failure(DbErrorCode::Timeout));
             const auto pointBytes=alarm::encodeAlarmAnchorPoint(a,p),ruleBytes=rulesBytes(record.rules,p.pointId);
             const auto rowBytes=pointBytes.size()+ruleBytes.size()+512;
@@ -344,7 +361,7 @@ DbResult<QVector<alarm::AlarmRecoveryCheckpointRecord>> MySqlAlarmRecoveryAnchor
     const auto selected=find(projectId,pointId,ordinal);if(!selected)return fail(selected.error());
     QVector<alarm::AlarmRecoveryCheckpointRecord> records;
     if(selected.value()) {
-        QSqlQuery query(db);query.prepare(checkpointSelection+QStringLiteral("WHERE project_id=? AND point_id=? AND anchor_ordinal=? ORDER BY rule_id LIMIT 257"));
+        QSqlQuery query(db);query.prepare(checkpointSelection+QStringLiteral("WHERE project_id=? AND point_id=? AND anchor_ordinal=? ORDER BY rule_id LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));
         query.addBindValue(projectId.toString());query.addBindValue(pointId.toString());query.addBindValue(QString::number(ordinal));
         if(!query.exec())return fail(sqlError(query.lastError()));QMap<QString,QByteArray> actual;
         while(query.next()) {

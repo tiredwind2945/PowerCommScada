@@ -668,6 +668,7 @@ private slots:
     }
     void defaultsHistoryOnlyForNewPoints() {
         auto s=snapshot();
+        auto forward=QJsonDocument::fromJson(s.setup.setupJson).object();forward["scheme"]="forward";s.setup.setupJson=encoded(forward);
         replaceFiles(s,{upload("sourcePointId,name,type,ioa,typeId\na,A,analog,1,13\ns,S,single_point,2,1\nd,D,double_point,3,3\nc,C,counter,4,15\n")});
         const auto first=planEngineeringSetup(s,{"node-1"});QVERIFY(first.ready);QCOMPARE(first.projection.points.size(),4);
         for(const auto &point:first.projection.points) {
@@ -694,6 +695,24 @@ private slots:
     void centralNewPointsRequireManualHistorySelection() {
         auto s=snapshot();
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="central";s.setup.setupJson=encoded(input);
+        const auto first=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report))));
+        QVERIFY(!first.projection.points.isEmpty());
+        for(const auto &point:first.projection.points) QVERIFY(!point.historyPolicy);
+        s.points=first.projection.points;s.channels=first.projection.channels;s.screens=first.projection.screens;
+        s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(first.projection.directory)};
+        input["generated"]=first.projection.generated;s.setup.setupJson=encoded(input);
+        auto &chosen=s.points.first();history::HistoryRecordPolicy policy;policy.periodicMillis=30000;chosen.historyPolicy=policy;
+        const auto second=planEngineeringSetup(s,{"node-1"});
+        QVERIFY2(second.ready,qPrintable(QString::fromUtf8(encoded(second.report))));
+        for(const auto &point:second.projection.points){
+            const auto previous=std::find_if(s.points.cbegin(),s.points.cend(),[&](const auto &p){return p.pointId==point.pointId;});
+            QVERIFY(previous!=s.points.cend());QVERIFY(point.historyPolicy==previous->historyPolicy);
+        }
+    }
+    void auxiliaryNewPointsRequireManualHistorySelection() {
+        auto s=snapshot();
+        auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="auxiliary";s.setup.setupJson=encoded(input);
         const auto first=planEngineeringSetup(s,{"node-1"});
         QVERIFY2(first.ready,qPrintable(QString::fromUtf8(encoded(first.report))));
         QVERIFY(!first.projection.points.isEmpty());

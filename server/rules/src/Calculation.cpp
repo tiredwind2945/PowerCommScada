@@ -300,26 +300,94 @@ bool Calculations::decode(QByteArrayView bytes, CalculationConfiguration *output
         *output = std::move(config); return true;
     } catch (const QString &failure) { if (error) *error = failure; return false; }
 }
+std::optional<CalculationPlan> Calculations::prepare(const CalculationConfiguration &config, QString *error) {
+    if (!validate(config, error)) return std::nullopt;
+    CalculationPlan plan; plan.revisionId = config.revisionId;
+    QVector<realtime::PointDependencyConsumer> consumers;
+    consumers.reserve(config.definitions.size());
+    for (const auto &definition : config.definitions) {
+        realtime::PointDependencyConsumer consumer;
+        consumer.id = definition.pointId;
+        for (const auto &input : definition.inputs) {
+            if (input.nodeId.isEmpty()) consumer.dependencies.append(input.pointId);
+            else consumer.sources.append({input.nodeId, input.pointId});
+        }
+        consumers.append(std::move(consumer));
+    }
+    const auto sourceIndex = realtime::PointDependencyIndex::build(config.projectId, config.revisionId,
+        consumers, {MaximumDefinitions, MaximumDefinitions * MaximumInputs,
+                    MaximumTransitiveDependencies, MaximumDefinitions * MaximumTransitiveDependencies,
+                    MaximumDependencyDepth}, error);
+    if (!sourceIndex) return std::nullopt;
+    plan.sourceIndex = *sourceIndex;
+    QHash<QString, const CalculationDefinition *> definitions;
+    for (const auto &d : config.definitions) definitions.insert(d.pointId, &d);
+    for (const auto &id : order(config)) {
+        const auto &d = *definitions[id];
+        plan.ordered.append(d);
+        auto &ages = plan.maximumAges[id];
+        const auto includeAge = [&](const QString &point, quint64 age) {
+            const auto old = ages.constFind(point);
+            if (old == ages.cend() || age < *old) ages.insert(point, age);
+        };
+        for (const auto &input : d.inputs) {
+            if (!input.nodeId.isEmpty()) includeAge(input.pointId, input.maxAgeMillis);
+            else {
+                const auto inherited = plan.maximumAges.value(input.pointId);
+                for (auto leaf = inherited.cbegin(); leaf != inherited.cend(); ++leaf)
+                    includeAge(leaf.key(), qMin(*leaf, input.maxAgeMillis));
+            }
+        }
+        plan.dependencies.insert(id, closure(definitions, id));
+        plan.fingerprints.insert(id, QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(definitionJson(d)).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex()));
+    }
+    return plan;
+}
 QStringList Calculations::dependencyClosure(const CalculationConfiguration &config, QStringView pointId) {
     if (!validate(config)) return {};
     QHash<QString, const CalculationDefinition *> definitions;
     for (const auto &d : config.definitions) definitions.insert(d.pointId, &d);
     if (!definitions.contains(pointId.toString())) return {};
-    return closure(definitions,pointId.toString());
+    return closure(definitions, pointId.toString());
 }
 QHash<QString, CalculationResult> Calculations::evaluate(const CalculationConfiguration &config,
     const QHash<QString, CalculationObservation> &observations, qint64 now, realtime::UtcInstant at) {
-    QHash<QString, CalculationResult> results;
-    QString failure;
-    if (now < 0 || at.nanos >= 1000000000 || !validate(config, &failure)) return results;
-    QHash<QString, const CalculationDefinition *> definitions;
-    for (const auto &d : config.definitions) definitions.insert(d.pointId, &d);
-    for (const auto &id : order(config)) {
-        const auto &d = *definitions[id];
+    const auto plan = prepare(config);
+    return plan ? evaluate(*plan, observations, now, at) : QHash<QString, CalculationResult>{};
+}
+QHash<QString, CalculationResult> Calculations::evaluate(const CalculationPlan &plan,
+    const QHash<QString, CalculationObservation> &observations, qint64 now, realtime::UtcInstant at) {
+    return evaluateIncremental(plan, observations, now, at, {}, {});
+}
+QHash<QString, CalculationResult> Calculations::evaluateIncremental(const CalculationPlan &plan,
+    const QHash<QString, CalculationObservation> &observations, qint64 now, realtime::UtcInstant at,
+    QHash<QString, CalculationResult> results,
+    const QSet<realtime::PointDependencySource> &changedSources, QSet<QString> *evaluatedOutputs) {
+    if (evaluatedOutputs) evaluatedOutputs->clear();
+    if (now < 0 || at.nanos >= 1000000000) return results;
+    auto selected = plan.affectedOutputs(changedSources);
+    for (const auto &d : plan.ordered) {
+        const auto &id = d.pointId;
+        const auto previous = results.constFind(id);
+        bool expired = false;
+        if (previous != results.cend() && previous->succeeded()) {
+            const auto limits = plan.maximumAges.constFind(id);
+            for (auto leaf = limits->cbegin(); leaf != limits->cend(); ++leaf) {
+                const auto sample = previous->evidence.constFind(leaf.key());
+                if (sample == previous->evidence.cend() || sample->observedMonotonicMillis < 0
+                    || sample->observedMonotonicMillis > now
+                    || quint64(now - sample->observedMonotonicMillis) > *leaf) {
+                    expired = true; break;
+                }
+            }
+        }
+        if (previous != results.cend() && !selected.contains(id) && !expired) continue;
+        if (evaluatedOutputs) evaluatedOutputs->insert(id);
         CalculationResult result;
-        result.pointId = id; result.calculatedAt = at; result.dependencies = closure(definitions, id);
-        result.definitionSha256 = QString::fromLatin1(QCryptographicHash::hash(
-            QJsonDocument(definitionJson(d)).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+        result.pointId = id; result.calculatedAt = at;
+        result.dependencies = plan.dependencies.value(id);
+        result.definitionSha256 = plan.fingerprints.value(id);
         try {
             QHash<QString, Value> values;
             qint64 earliest = now, latest = -1;
@@ -340,7 +408,7 @@ QHash<QString, CalculationResult> Calculations::evaluate(const CalculationConfig
                     require(observations.contains(input.pointId), "CALCULATION_INPUT_MISSING");
                     const auto sample = observations.value(input.pointId);
                     result.evidence.insert(input.pointId, sample);
-                    require(sample.current && sample.nodeId == input.nodeId && sample.revisionId == config.revisionId
+                    require(sample.current && sample.nodeId == input.nodeId && sample.revisionId == plan.revisionId
                         && !sample.streamId.isEmpty() && sample.sourceGeneration > 0 && sample.sequence > 0,
                         "CALCULATION_INPUT_NOT_CURRENT");
                     require(matches(input.valueType, sample.value), "CALCULATION_INPUT_TYPE_INVALID");

@@ -4,6 +4,7 @@
 #include "powercommscada/project/CalculationConfiguration.h"
 #include <QJsonArray>
 #include "powercommscada/persistence/mysql/MySqlAlarmRuntimeRepository.h"
+#include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlMigrationRunner.h"
 #include "powercommscada/persistence/mysql/MySqlMigrations.h"
 
@@ -54,6 +55,7 @@ private slots:
     void calculatedSourcesHaveNullAcquisitionIdentityAndAtomicTransitions();
     void boundedGroupsAreAtomicExactAndFencePublication();
     void orderedSequenceReceiptBindsEveryIntermediateWrite();
+    void explicitMissingCoveragePersistsWithoutSamplesAndRestoresStale();
 };
 void MySqlAlarmRuntimeTest::atomicStateTransitionCasAuditRestoreAndPublishedGuard()
 {
@@ -657,5 +659,67 @@ void MySqlAlarmRuntimeTest::orderedSequenceReceiptBindsEveryIntermediateWrite()
     }
     QSqlDatabase::removeDatabase(name);
 }
+void MySqlAlarmRuntimeTest::explicitMissingCoveragePersistsWithoutSamplesAndRestoresStale()
+{
+    const auto database = qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if (!database.startsWith("powercommscada_alarm_runtime_")
+        || qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION") != 1)
+        QSKIP("A disposable alarm-runtime MySQL database is required");
+    MySqlProbeConfig config; config.host="127.0.0.1"; config.username="root";
+    config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT")); config.databaseName=database;
+    const auto migrations=loadMySqlMigrations(); QVERIFY(migrations);
+    MySqlMigrationOptions options; options.connection=config; options.actor="coverage-test"; options.backupConfirmed=true;
+    QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+    const auto connectionName=QStringLiteral("alarm-point-coverage-fixture");
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",connectionName); fixture.setHostName(config.host);
+        fixture.setPort(config.port); fixture.setDatabaseName(database); QVERIFY(fixture.open("root",{}));
+        QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES ('coverage-project','范围隔离','active','coverage-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions (revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES ('coverage-revision','coverage-project',NULL,1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        auto r=rule(); r.projectId="coverage-project"; r.configRevision="coverage-revision";
+        QVERIFY(sql.prepare("INSERT INTO project_alarm_rules (revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES (?,?,?,?,?,?,?,1,1,?)"));
+        for (const auto &value : {r.configRevision,r.ruleId,r.nodeId,r.ruleVersion,r.pointId,r.bindingId,r.channelId}) sql.addBindValue(value);
+        auto conditions=QJsonDocument::fromJson(alarm::encodeAlarmRule(r)).object();
+        for(const auto *field:{"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})conditions.remove(field);
+        sql.addBindValue(QJsonDocument(conditions).toJson(QJsonDocument::Compact)); QVERIFY(sql.exec()); sql.finish();
+        auto initial=snapshot(); initial.identity.projectId=r.projectId; initial.identity.configRevision=r.configRevision;
+        initial.points.clear(); initial.sourceGenerations.clear();
+        const PowerComm::ForwardWire::PointCoverageBinding binding{r.pointId,r.bindingId,r.channelId,"iec104","singlePoint",1};
+        initial.coverage=realtime::PointCoverageSnapshot{
+            PowerComm::ForwardWire::pointCoverageCatalogDigest(r.projectId,r.configRevision,r.nodeId,{binding}),
+            {{r.pointId,{binding,realtime::PointAvailability::MissingFirstValue,1}}}};
+        auto connected=MySqlAlarmRuntimeRepository::connect(config,{}); QVERIFY(connected); auto runtime=connected.takeValue();
+        alarm::AlarmRuntimeProcessor::State owner; alarm::AlarmRuntimeProcessor processor(*runtime,owner);
+        const auto saved=processor.processBoundary(initial,{r}); QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));
+        const auto state=runtime->findState(r); QVERIFY(state); QVERIFY(state.value());
+        QVERIFY(state.value()->state.coverageEvidence); QVERIFY(!state.value()->state.lastPoint);
+        QVERIFY(state.value()->state.indeterminate); QVERIFY(!state.value()->state.synchronized);
+        alarm::AlarmStateMachine restart(r); QVERIFY(restart.restoreStale(state.value()->checkpointBytes));
+        QVERIFY(!restart.state().lastPoint); QVERIFY(!restart.state().synchronized);
+        auto checkpoints=MySqlPointCheckpointRepository::connect(config,{}); QVERIFY(checkpoints);
+        realtime::PointCheckpoint checkpoint; QVERIFY(realtime::makePointCheckpoint(initial,&checkpoint));
+        QVERIFY(checkpoints.value()->replace(checkpoint,std::nullopt));
+        const auto stored=checkpoints.value()->load(r.projectId,r.nodeId); QVERIFY(stored); QVERIFY(stored.value());
+        QCOMPARE(stored.value()->encodedSnapshot,checkpoint.encodedSnapshot);
+        realtime::PointPartitionSnapshot restored; QVERIFY(realtime::validatePointCheckpoint(*stored.value(),&restored));
+        QCOMPARE(restored.availability,realtime::PartitionAvailability::Stale);
+        QVERIFY(restored.points.isEmpty()); QVERIFY(restored.sourceGenerations.isEmpty());
+        QCOMPARE(restored.coverage->entries.size(),1);
+        realtime::PointPartitionStore live; QVERIFY(live.installSnapshot(initial));
+        QVERIFY(live.applyEvidence({initial.identity,1,initial.coverage->catalogDigest,
+            {{1,realtime::PointEvidenceKind::Baseline,r.pointId,realtime::PointAvailability::Current,point(true,101)}}}));
+        const auto recovered=processor.processCoverageBoundary(live.readView(),{r.pointId});
+        QVERIFY2(recovered,recovered?"":qPrintable(recovered.error().diagnosticCode));
+        const auto current=runtime->findState(r); QVERIFY(current); QVERIFY(current.value());
+        QVERIFY(current.value()->state.synchronized); QVERIFY(current.value()->state.active);
+        QVERIFY(!current.value()->state.coverageEvidence);
+        const auto events=runtime->listTransitions(r.projectId,r.configRevision,r.ruleId,100,0);
+        QVERIFY(events); QVERIFY(events.value().isEmpty());
+        runtime.reset(); checkpoints.takeValue().reset(); fixture.close();
+    }
+    QSqlDatabase::removeDatabase(connectionName);
+}
+
 QTEST_GUILESS_MAIN(MySqlAlarmRuntimeTest)
 #include "test_mysql_alarm_runtime.moc"

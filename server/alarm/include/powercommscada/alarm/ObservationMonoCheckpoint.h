@@ -11,6 +11,8 @@ struct ObservationMonoCheckpoint {
     QMap<QString,QJsonObject> points; // Original point wire values, never rounded.
     QMap<QString,ObservationMonoPointOrigin> origins;
     QVector<AlarmRuntimeRecord> states;
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> coverageCatalog;
+    QByteArray catalogDigest;
 };
 struct ObservationMonoBoundary { QString boundaryId;ObservationMonoCheckpoint checkpoint;QJsonObject anchor;bool boundToAnchor=false;realtime::PointPartitionSnapshot snapshot; };
 QByteArray observationMonoInputCommitment(quint64 sequence,QByteArrayView recordSha256,quint64 recordBytes);

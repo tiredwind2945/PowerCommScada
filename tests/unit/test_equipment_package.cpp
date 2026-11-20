@@ -164,6 +164,16 @@ class EquipmentPackageTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void runtimeStatisticsClonesStableSlots() {
+        auto d=sourceDirectory();
+        for(auto &device:d.equipment)device.runtimeStatistics=equipment::RuntimeStatisticsConfig{true,{"position","doublePoint",{"on"},{"off"}},std::nullopt};
+        auto record=sourceRecord();record.directoryJson=equipment::encodeEquipmentDirectory(d);record.sha256=QCryptographicHash::hash(record.directoryJson,QCryptographicHash::Sha256);
+        const auto encoded=project::EquipmentDirectoryPackageCodec::encode(record);
+        equipment::EquipmentDirectoryRecord cloned;QString error;
+        QVERIFY2(project::EquipmentDirectoryPackageCodec::decode(encoded,project::ProjectPackageImportMode::Clone,cloneRewrites(),&cloned,&error),qPrintable(error));
+        equipment::EquipmentDirectory copy;QVERIFY(equipment::decodeEquipmentDirectory(cloned.directoryJson,&copy));
+        for(int i=0;i<copy.equipment.size();++i){const auto &config=*copy.equipment[i].runtimeStatistics;QVERIFY(config.enabled);QCOMPARE(config.running.slotId,"position-copy-"+QString::number(i+1));QCOMPARE(config.running.activeValues,QJsonArray{"on"});}
+    }
     void customTemplateClosureClonesTemplateAndInstanceMappings()
     {
         auto d=sourceDirectory();const auto item=equipment::equipmentDirectoryToJson(d)["equipment"].toArray()[0].toObject();

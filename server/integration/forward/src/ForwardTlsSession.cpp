@@ -83,6 +83,14 @@ bool ForwardTlsSession::setIsolatedPartitionReceiver(IsolatedPartitionReceiver r
     m_isolatedPartitionReceiver=std::move(receiver);return true;
 }
 
+bool ForwardTlsSession::setPointEvidenceConsumer(PointEvidenceConsumer consumer)
+{
+    if (QThread::currentThread() != thread() || m_stage != Stage::Hello || !consumer
+        || m_pointEvidenceConsumer) return false;
+    m_pointEvidenceConsumer = std::move(consumer);
+    return true;
+}
+
 bool ForwardTlsSession::sendIsolatedPartitionReply(const PowerComm::ForwardWire::PartitionDataFrame &frame)
 {
     using namespace PowerComm::ForwardWire;
@@ -320,20 +328,38 @@ bool ForwardTlsSession::sendActivate(const ForwardConfigContext &context)
 
 bool ForwardTlsSession::queryConfigState(const ConfigStateQuery &query)
 {
+    return beginConfigStateQuery(query, false);
+}
+
+bool ForwardTlsSession::queryConfigurationApplied(const ConfigStateQuery &query)
+{
+    return beginConfigStateQuery(query, true);
+}
+
+bool ForwardTlsSession::beginConfigStateQuery(const ConfigStateQuery &query, bool configurationProof)
+{
     const auto *active = welcome();
-    if (publicationQuiesceActive() || !m_protocolPending.isEmpty() || m_stage != Stage::Ready || !m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty() || m_stateQuery || !active
+    if (publicationQuiesceActive() || !m_protocolPending.isEmpty() || m_stage != Stage::Ready
+        || (!configurationProof && (!m_anchorPending.isEmpty() || !m_observationBoundaryPending.isEmpty())) || m_stateQuery || !active
         || !m_hello.capabilities.contains(QStringLiteral("configStateQuery"))
         || query.nodeId != active->nodeId || query.instanceId != active->instanceId
         || query.sessionEpoch != active->sessionEpoch
         || !active->expectedConfigRevisions.contains(query.projectId)) return false;
-    if(active->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")&&!m_controlBindings.value(query.projectId).isEmpty()&&!m_observationBoundaryProjects.contains(query.projectId)
+    if (configurationProof && (!active->negotiatedCapabilities.contains("pointDependencyIsolationV1")
+        || active->expectedConfigRevisions.value(query.projectId).isEmpty()
+        || reportedActualRevision() != active->expectedConfigRevisions.value(query.projectId))) return false;
+    if(!configurationProof&&active->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")&&!m_controlBindings.value(query.projectId).isEmpty()&&!m_observationBoundaryProjects.contains(query.projectId)
         &&!active->expectedConfigRevisions.value(query.projectId).isEmpty()&&reportedActualRevision()==active->expectedConfigRevisions.value(query.projectId))return false;
     QByteArray payload;
     if (!ConfigStateCodec::encodeQuery(query, &payload) || !sendTrusted(payload)) return false;
-    // Hold the session read-only until reconciliation closes it.
+    // Reconciliation retains its original read-only fence. Configuration proof
+    // is independent of live/recovery input; no input ACK or readiness is implied.
     m_stateQuery = query;
-    m_channelProbeTimer.stop();m_channelProbes.clear();
-    emit channelStatesUnavailable();
+    m_configurationProofQuery = configurationProof;
+    if (!configurationProof) {
+        m_channelProbeTimer.stop();m_channelProbes.clear();
+        emit channelStatesUnavailable();
+    }
     return true;
 }
 
@@ -344,7 +370,8 @@ bool ForwardTlsSession::releaseConfigStateRead(const ConfigStateQuery &query)
         ||!ConfigStateCodec::matches(*m_stateQuery,query)
         ||w->expectedConfigRevisions.value(query.projectId)!=reportedActualRevision())return false;
     m_stateQuery.reset();m_stateReplyReceived=false;
-    m_channelProbeTimer.start();return true;
+    if (!m_configurationProofQuery) m_channelProbeTimer.start();
+    m_configurationProofQuery=false;return true;
 }
 
 bool ForwardTlsSession::protocolContextCurrent(const QJsonObject &q) const {
@@ -356,7 +383,7 @@ bool ForwardTlsSession::protocolContextCurrent(const QJsonObject &q) const {
     const auto bindings=m_controlBindings.constFind(project);if(bindings==m_controlBindings.cend())return false;
     const auto binding=bindings->constFind(q["pointId"].toString());
     if(binding==bindings->cend()||binding->bindingId!=q["bindingId"].toString()||binding->channelId!=q["channelId"].toString()||binding->sourceProtocol!="iec104")return false;
-    const auto view=pointView(project);if(!view||view.availability()!=realtime::PartitionAvailability::Current
+    const auto view=pointView(project);if(pointDisplayOnly(project)||!view||view.availability()!=realtime::PartitionAvailability::Current
         ||view.sessionEpoch()!=w->sessionEpoch||view.identity().configRevision!=revision)return false;
     const auto point=view.point(q["pointId"].toString());
     return point&&point->bindingId==binding->bindingId&&QString::number(point->sourceGeneration)==q["sourceGeneration"].toString()
@@ -377,6 +404,10 @@ bool ForwardTlsSession::sendProtocolControl(const QJsonObject &request){
     if(QThread::currentThread()!=thread()||!welcome()||!welcome()->negotiatedCapabilities.contains("controlProtocolV1")
         ||!m_protocolPending.isEmpty()||!m_controlPending.isEmpty()||!m_protocolContextElapsed.isValid()||m_protocolContextElapsed.elapsed()>=1500)return false;
     const auto execution=PowerComm::ControlWire::requestExecution(request);if(!execution)return false;
+    // The v2 capability is not currently advertised by either host. It is
+    // independently required and cannot be inferred from the v1 control path.
+    if(execution->command["schemaVersion"]==QJsonValue(2)
+        &&!welcome()->negotiatedCapabilities.contains("controlTypedDeviceV2"))return false;
     auto query=m_protocolContext;query.remove("available");query.remove("channelGeneration");query["messageType"]="ProtocolControlContextQuery";
     const auto &e=*execution;const auto t=e.command["target"].toObject();
     if(e.command["idempotencyKey"].toString().startsWith("s.")&&!welcome()->negotiatedCapabilities.contains("controlProtocolSceneV1"))return false;
@@ -410,7 +441,7 @@ bool ForwardTlsSession::sendProtocolControlAuthorization(const QJsonObject &resu
 bool ForwardTlsSession::sendDerivedPoint(const QJsonObject &request) {
     const auto *w=welcome();const auto project=request["projectId"].toString(),route=request["routeId"].toString();
     if(QThread::currentThread()!=thread()||publicationQuiesceActive()||m_stage!=Stage::Ready||m_stateQuery||!w
-        ||!w->negotiatedCapabilities.contains("derivedPointInputV1")||!PowerComm::ForwardWire::validDerivedPointInput(request)
+        ||pointDisplayOnly(project)||!w->negotiatedCapabilities.contains("derivedPointInputV1")||!PowerComm::ForwardWire::validDerivedPointInput(request)
         ||m_derivedPending.contains(route)||m_derivedPending.size()>=128
         ||request["nodeId"]!=QJsonValue(w->nodeId)||request["instanceId"]!=QJsonValue(w->instanceId)
         ||request["sessionEpoch"]!=QJsonValue(QString::number(w->sessionEpoch))
@@ -436,7 +467,7 @@ bool ForwardTlsSession::sendControl(const QJsonObject &request)
         || request.value("nodeId").toString() != active->nodeId
         || request.value("instanceId").toString() != active->instanceId
         || request.value("sessionEpoch").toString() != QString::number(active->sessionEpoch)
-        || !active->expectedConfigRevisions.contains(project)) return false;
+        || !active->expectedConfigRevisions.contains(project) || pointDisplayOnly(project)) return false;
     const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
     if (payload.size() > 32 * 1024 || !sendTrusted(payload)) return false;
     m_controlPending.insert(id, project);
@@ -452,6 +483,13 @@ bool ForwardTlsSession::sendControlAuthorization(const QJsonObject &result)
         || result.value("requestSha256").toString()!=m_controlHashes.value(id)
         || result.value("sessionEpoch").toString()!=QString::number(active->sessionEpoch))return false;
     return sendTrusted(QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+
+bool ForwardTlsSession::pointDisplayOnly(QStringView projectId) const
+{
+    if (QThread::currentThread() != thread()) return true;
+    const auto receiver = m_pointReceivers.value(projectId.toString());
+    return receiver && receiver->displayOnly();
 }
 
 realtime::PointPartitionView ForwardTlsSession::pointView(QStringView projectId) const
@@ -702,7 +740,8 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         || type == QStringLiteral("RecoveryObservationBoundary") || type == QStringLiteral("AlarmRecoveryAnchor")
         || type == QStringLiteral("EventBatch") || type == QStringLiteral("BeginPointSnapshot")
         || type == QStringLiteral("PointSnapshotChunk") || type == QStringLiteral("PointSnapshotCursor")
-        || type == QStringLiteral("EndPointSnapshot") || type == QStringLiteral("PointUpdateBatch"))) {
+        || type == QStringLiteral("EndPointSnapshot") || type == QStringLiteral("PointUpdateBatch")
+        || type == QStringLiteral("PointDependencyEvidenceBatch"))) {
         closeWithReason(ForwardSessionCloseReason::ProtocolRejected); return;
     }
     if (type == QStringLiteral("RuntimeBundleAck")) {
@@ -830,15 +869,17 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
     if (type == QStringLiteral("AlarmRecoveryAnchor")) {
         AlarmRecoveryAnchor anchor;
         const auto *active = m_guard.welcome();
-        if (m_stage != Stage::Ready || !active || m_stateQuery
+        if (m_stage != Stage::Ready || !active || (m_stateQuery && !m_configurationProofQuery)
             || !active->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
             || !AlarmRecoveryAnchorCodec::decode(payload,&anchor)
+            || (!anchor.catalogDigest.isEmpty()&&!active->negotiatedCapabilities.contains("pointDependencyIsolationV1"))
             || (anchor.observationCursor&&!active->negotiatedCapabilities.contains("recoveryObservationsV2"))
             || anchor.sessionEpoch != m_sessionEpoch || !m_guard.allowsPointStream(anchor.identity)
             || m_anchorPending.contains(anchor.identity.projectId) || m_anchorProjects.contains(anchor.identity.projectId)) {
             qWarning() << "ALARM_ANCHOR_CONTEXT_REJECTED";
             close(); return;
         }
+        if (pointDisplayOnly(anchor.identity.projectId)) { close(); return; }
         const auto snapshot = pointSnapshot(anchor.identity.projectId);
         if (!snapshot || !AlarmRecoveryAnchorCodec::matchesSnapshot(anchor,*snapshot,
                 m_snapshotHashes.value(anchor.identity.projectId))) {
@@ -891,11 +932,18 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
         || type == QStringLiteral("PointSnapshotChunk")
         || type == QStringLiteral("PointSnapshotCursor")
         || type == QStringLiteral("EndPointSnapshot")
-        || type == QStringLiteral("PointUpdateBatch")) {
-        if(type==QStringLiteral("PointUpdateBatch")&&m_guard.welcome()
+        || type == QStringLiteral("PointUpdateBatch")
+        || type == QStringLiteral("PointDependencyEvidenceBatch")) {
+        const bool evidenceInput = type == QStringLiteral("PointDependencyEvidenceBatch");
+        const bool liveInput = type == QStringLiteral("PointUpdateBatch") || evidenceInput;
+        if ((evidenceInput || (type == QStringLiteral("BeginPointSnapshot")
+                && object["schemaVersion"] == QJsonValue(3))) && !m_pointEvidenceConsumer) {
+            closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed); return;
+        }
+        if(liveInput&&m_guard.welcome()
             &&m_guard.welcome()->negotiatedCapabilities.contains("recoveryObservationBoundariesV1")
             &&!m_observationBoundaryProjects.contains(object["projectId"].toString())){close();return;}
-        if (m_stage == Stage::ActualUnknown || m_stage == Stage::Closed || (type==QStringLiteral("PointUpdateBatch")&&!m_observationBoundaryPending.isEmpty())) {
+        if (m_stage == Stage::ActualUnknown || m_stage == Stage::Closed || (liveInput&&!m_observationBoundaryPending.isEmpty())) {
             close();
             return;
         }
@@ -905,43 +953,61 @@ void ForwardTlsSession::receiveAuthorized(const QByteArray &payload,
             && (m_snapshotHashes.contains(projectId) || m_anchorPending.contains(projectId) || m_anchorProjects.contains(projectId))) {
             close(); return;
         }
-        if (type == QStringLiteral("PointUpdateBatch") && m_guard.welcome()
+        if (liveInput && m_guard.welcome()
             && m_guard.welcome()->negotiatedCapabilities.contains(QStringLiteral("alarmRecoveryAnchorV1"))
-            && !m_anchorProjects.contains(projectId)) { close(); return; }
+            && !m_anchorProjects.contains(projectId) && !pointDisplayOnly(projectId)) { close(); return; }
         const auto receiver = m_pointReceivers.value(projectId);
         if (!receiver) {
             close();
             return;
         }
         realtime::PointPartitionBatch applied;
-        const auto outcome = receiver->receive(payload, m_guard, nullptr, &applied);
+        realtime::PointEvidenceBatch evidence;
+        bool consumerCalled=false,consumerAdmitted=false;
+        realtime::PointPartitionView evidenceBefore;
+        PointEvidenceConsumer admission;
+        if(evidenceInput)admission=[&](const auto &batch,const auto &before){
+            consumerCalled=true;
+            evidenceBefore=before;
+            auto decision=m_pointEvidenceConsumer?m_pointEvidenceConsumer(batch,before):realtime::EvidenceAdmissionResult{false};
+            consumerAdmitted=decision;
+            return decision;
+        };
+        const auto outcome = receiver->receive(payload, m_guard, nullptr, &applied,
+            evidenceInput ? &evidence : nullptr, admission);
         if (outcome == PointStreamReceiver::Outcome::Rejected
             || outcome == PointStreamReceiver::Outcome::ResyncRequired
-            || (type == QStringLiteral("PointUpdateBatch")
+            || (liveInput
                 && outcome == PointStreamReceiver::Outcome::AwaitingSnapshot)) {
-            close();
+            if(consumerCalled&&!consumerAdmitted)closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed);
+            else close();
             return;
         }
         if (outcome == PointStreamReceiver::Outcome::BatchApplied)
             emit pointBatchApplied(applied);
+        if(outcome==PointStreamReceiver::Outcome::EvidenceApplied)
+            emit pointEvidenceApplied(evidence,evidenceBefore);
         if (outcome == PointStreamReceiver::Outcome::SnapshotInstalled) {
             PointSnapshotEnd end;
             if (!PointSnapshotTransferCodec::decodeEnd(payload,&end)) { close(); return; }
             // Legacy snapshot codec exposes the wire digest as hex text;
             // the anchor value object uses the corresponding 32 digest bytes.
-            m_snapshotHashes.insert(projectId,QByteArray::fromHex(end.chunksSha256));
+            if (!pointDisplayOnly(projectId))
+                m_snapshotHashes.insert(projectId,QByteArray::fromHex(end.chunksSha256));
             emit pointSnapshotInstalled(projectId);
         }
         if (m_stage == Stage::Closed) return;
         if ((outcome == PointStreamReceiver::Outcome::SnapshotInstalled
              || outcome == PointStreamReceiver::Outcome::BatchApplied
+             || outcome == PointStreamReceiver::Outcome::EvidenceApplied
              || outcome == PointStreamReceiver::Outcome::Duplicate)
             && !sendReceivedPointAck(projectId)) {
             closeWithReason(ForwardSessionCloseReason::CenterProcessingFailed);
             return;
         }
         if (outcome == PointStreamReceiver::Outcome::SnapshotInstalled
-            || outcome == PointStreamReceiver::Outcome::BatchApplied)
+            || outcome == PointStreamReceiver::Outcome::BatchApplied
+            || outcome == PointStreamReceiver::Outcome::EvidenceApplied)
             emit pointStateChanged(projectId);
         return;
     }

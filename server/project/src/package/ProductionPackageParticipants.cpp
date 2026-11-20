@@ -1,3 +1,4 @@
+#include "powercommscada/project/StatisticsPackageCodec.h"
 #include "powercommscada/project/ReportPackageCodec.h"
 #include "powercommscada/project/ForwardNodePackageCodec.h"
 #include "powercommscada/project/RuntimeBundlePackageCodec.h"
@@ -53,6 +54,7 @@ QVector<PackageParticipantDescriptor> productionPackageParticipantDescriptors()
     return {
         ProjectPackageCodec::descriptor(), ProjectRevisionPackageCodec::descriptor(),
         ForwardNodePackageCodec::descriptor(u"credentials"), ForwardNodePackageCodec::descriptor(u"projectGrants"),
+        StatisticsPackageCodec::descriptor(u"runs"), StatisticsPackageCodec::descriptor(u"batches"), StatisticsPackageCodec::descriptor(u"intervals"), StatisticsPackageCodec::descriptor(u"edges"), StatisticsPackageCodec::descriptor(u"totals"),
         ReportPackageCodec::descriptor(u"tasks"), ReportPackageCodec::descriptor(u"chunks"), ReportPackageCodec::descriptor(u"audit"),
         EngineeringPointBaselinePackageCodec::descriptor(), EngineeringSetupPackageCodec::descriptor(), EngineeringOperationPackageCodec::descriptor(), EngineeringInspectionPackageCodec::descriptor(), EngineeringStagingPackageCodec::descriptor(), EngineeringStagingPackageCodec::rowDescriptor(),
         ChannelPackageCodec::descriptor(), LogicalPointPackageCodec::descriptor(),

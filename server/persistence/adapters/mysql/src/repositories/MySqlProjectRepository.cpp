@@ -8,6 +8,7 @@
 #include <QSqlQuery>
 #include <QTimeZone>
 #include <QUuid>
+#include <QScopeGuard>
 
 namespace powercommscada::persistence::mysql {
 namespace {
@@ -125,6 +126,36 @@ MySqlProjectRepository::MySqlProjectRepository(std::unique_ptr<Impl> impl)
 }
 
 MySqlProjectRepository::~MySqlProjectRepository() = default;
+
+DbResult<bool> MySqlProjectRepository::withUnconfiguredInstance(const std::function<void()> &action)
+{
+    const auto thread=m_impl->verifyThread();
+    if(!thread)return DbResult<bool>::failure(thread.error());
+    auto &db=m_impl->database;
+    QSqlQuery setup(db);
+    if(!setup.exec("SET SESSION innodb_lock_wait_timeout=2")
+        ||!setup.exec("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")||!db.transaction())
+        return DbResult<bool>::failure(sqlError(QStringLiteral("无法核验工程配置状态"),db.lastError(),"BUSINESS_PROJECT_GUARD_BEGIN"));
+    const auto rollback=qScopeGuard([&]{db.rollback();});
+    // Lock existing parents and the insertion gap before checking children.
+    // Draft creation and engineering writes already lock their project parent.
+    QSqlQuery projects(db);
+    if(!projects.exec("SELECT project_status,active_revision_id FROM projects ORDER BY project_id LIMIT 2 FOR UPDATE"))
+        return DbResult<bool>::failure(sqlError(QStringLiteral("无法锁定工程状态"),projects.lastError(),"BUSINESS_PROJECT_GUARD_LOCK"));
+    int count=0;
+    while(projects.next()){
+        if(++count>1||projects.value(0).toString()!=u"pending_activation"||!projects.value(1).isNull())
+            return DbResult<bool>::success(false);
+    }
+    projects.finish();
+    QSqlQuery revisions(db);
+    if(!revisions.exec("SELECT revision_id FROM project_revisions ORDER BY revision_id LIMIT 1 FOR UPDATE"))
+        return DbResult<bool>::failure(sqlError(QStringLiteral("无法核验工程修订"),revisions.lastError(),"BUSINESS_REVISION_GUARD_LOCK"));
+    if(revisions.next())return DbResult<bool>::success(false);
+    revisions.finish();
+    action();
+    return DbResult<bool>::success(true);
+}
 
 DbResult<std::unique_ptr<MySqlProjectRepository>> MySqlProjectRepository::connect(
     const MySqlProbeConfig &config, QStringView password)

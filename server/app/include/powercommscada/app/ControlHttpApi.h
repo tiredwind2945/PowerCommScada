@@ -13,6 +13,9 @@ public:
     virtual control::IControlRepository &repository() = 0;
     virtual std::optional<control::ControlActor> systemActor(QStringView,QStringView){return {};}
     virtual persistence::DbResult<void> recordRejected(const control::ControlActor &,QStringView project,QStringView targetId,QStringView commandId,QStringView action,QStringView reason,QStringView requestId) = 0;
+    // One bounded request phase uses a fresh identity/session/role snapshot.
+    // The caller refreshes before final response/commit; no cross-request cache.
+    virtual bool beginAuthorizationSnapshot(const control::ControlActor &,QStringView,const QDateTime &) { return true; }
     virtual bool authorize(const control::ControlActor &, QStringView permission,
         const control::ControlTarget &, QStringView project, const QDateTime &now) = 0;
 };
@@ -29,6 +32,9 @@ public:
         ControlHttpBackendFactory, RuntimeProvider, Dispatch, bool enabled=false, bool protocolEnabled=false, bool automaticProtocolEnabled=false, bool releaseEnabled=false, RecoveryExchange recovery={});
     ~ControlHttpApi();
     QFuture<transport::HttpResponse> targets(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> patchTargets(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> patchOperation(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> targetPage(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> saveTargets(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> targetOperation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &);
@@ -45,7 +51,7 @@ public:
     void resume(); void stop();
     qsizetype inFlight()const; quint64 rejectedCount()const;
 private:
-    enum class Mode{Targets,Save,Operation,Published,Commands,Request,SceneStep,Approve,Cancel,Investigation,ReleaseRequest,ReleaseApprove,ReleaseOperation};
+    enum class Mode{PatchTargets,PatchOperation,TargetPage,Targets,Save,Operation,Published,Commands,Request,SceneStep,Approve,Cancel,Investigation,ReleaseRequest,ReleaseApprove,ReleaseOperation};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;

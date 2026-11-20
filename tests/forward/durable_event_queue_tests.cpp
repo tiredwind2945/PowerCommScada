@@ -53,6 +53,7 @@ class DurableEventQueueTests final : public QObject
 {
     Q_OBJECT
 private slots:
+    void maintenanceDrainsAcceptedWritesAndRejectsLostWrites();
     void burstCommitsBoundedBatchesAndFencesCursor();
     void failedBatchRollsBackRowsSequencesAndReceipts();
     void restartPreservesIdentityAndOnlyDurableAckDeletes();
@@ -66,6 +67,24 @@ private slots:
     void recoveryCursorExposesPriorWriteFailure();
     void sharedCollectorCapturesBeforeCurrentFenceExactlyOnce();
 };
+
+void DurableEventQueueTests::maintenanceDrainsAcceptedWritesAndRejectsLostWrites()
+{
+    QTemporaryDir directory;
+    const auto path=directory.filePath("events.db");
+    {
+        DurableEventQueue queue; QVERIFY(open(queue,path));
+        for(int i=0;i<20;++i) QVERIFY(queue.enqueue("project-1","node-1",testEvent()));
+        QVERIFY(queue.closeForMaintenance());
+        QVERIFY(!queue.closeForMaintenance());
+    }
+    {
+        DurableEventQueue queue; QVERIFY(open(queue,path));
+        QCOMPARE(page(queue)["items"].toArray().size(),20);
+        QVERIFY(!queue.enqueue("project-1","node-1",{}));
+        QVERIFY(!queue.closeForMaintenance());
+    }
+}
 
 void DurableEventQueueTests::burstCommitsBoundedBatchesAndFencesCursor()
 {

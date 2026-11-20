@@ -1,0 +1,33 @@
+{
+  "date": "2026-11-20",
+  "scope": "minimal_scope_freeze_documentation_and_cli_help",
+  "completeBusinessRestoreDelivered": false,
+  "businessActivationProvided": false,
+  "runtimeBusinessCodeChanged": false,
+  "nativeBuildPerformed": false,
+  "webBuildPerformed": false,
+  "productPackageProduced": false,
+  "deployed": false,
+  "existingDeploymentsTouched": false,
+  "passed": {
+    "pythonCases": 149,
+    "backupRestoreCases": 103,
+    "runtimeCases": 15,
+    "deploymentCases": 15,
+    "packageContractCases": 16,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 35.055,
+    "pythonSyntaxFiles": 3,
+    "cliHelpSubprocesses": 2,
+    "unsupportedActivationCommandSubprocesses": 2
+  },
+  "log": "python-regression.log",
+  "limitations": [
+    "Runtime process tests use fixture programs, not production SCADA or Forward binaries.",
+    "Restore unit tests mock native installation and service startup; they are not live MySQL or business recovery acceptance.",
+    "No capacity, physical cross-host, full nonempty module, reboot or endurance acceptance was performed.",
+    "Existing fail-closed activation, node and queue boundaries remain unchanged."
+  ]
+}

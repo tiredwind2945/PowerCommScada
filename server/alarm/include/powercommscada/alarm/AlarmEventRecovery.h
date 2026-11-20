@@ -55,10 +55,10 @@ public:
         QStringView project, QStringView revision, QStringView node)>;
     static constexpr qsizetype MaximumInputs = 100;
     static constexpr qsizetype MaximumInputBytes = 1024 * 1024;
-    static constexpr qsizetype MaximumRules = 256;
-    static constexpr qsizetype MaximumStateBytes = 8 * 1024 * 1024;
+    static constexpr qsizetype MaximumRules = MaximumConfiguredAlarmRules;
+    static constexpr qsizetype MaximumStateBytes = 64 * 1024 * 1024;
     static constexpr qsizetype MaximumRecordBytes = 128 * 1024;
-    static constexpr qsizetype MaximumRecords = MaximumInputs * MaximumRules;
+    static constexpr qsizetype MaximumRecords = 25600;
     static constexpr qsizetype MaximumOutputBytes = 64 * 1024 * 1024;
     static QString consumerId() { return QStringLiteral("alarm-events-v1"); }
     static persistence::DbResult<AlarmRecoveryCandidate> prepare(

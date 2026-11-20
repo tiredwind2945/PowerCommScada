@@ -18,6 +18,8 @@ struct AlarmRecoveryAnchor {
     QString captureId;
     std::optional<QJsonObject> observationCursor;
     QString observationBoundaryId;
+    // Present only in wire v3. Binds coverage, including unobserved inputs.
+    QByteArray catalogDigest;
 };
 
 class AlarmRecoveryAnchorCodec final {

@@ -48,7 +48,8 @@ function subscribeGroup({projectId, activeRevisionId, points}, onUpdate, onError
   const emit = () => {if (!stopped) onUpdate({...readings});};
   function clear() {readings = Object.fromEntries(references.map(ref => [referenceKey(ref), {state: null, confirmed: false}]));emit();}
   function apply(body, confirmed) {
-    readings = Object.fromEntries(body.points.map(item => [referenceKey(item), {state: item.state, confirmed}]));
+    readings = Object.fromEntries(body.points.map(item => [referenceKey(item), {state: item.state, confirmed,
+      ...(item.coverage?{coverage:item.coverage,configRevision:item.configRevision}:{})}]));
     emit();
   }
   function stop() {stopped = true;abort.abort();if (timer !== null) timers.clearTimeout(timer);socket?.close();socket = null;}

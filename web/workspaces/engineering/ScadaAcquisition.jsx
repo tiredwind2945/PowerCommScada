@@ -38,7 +38,7 @@ export function ScadaAcquisition({context}) {
     : null;
   if (historyOpen) return <HistorySelectionPage key={`${context.point.actorUserId}:${context.point.projectId}:${context.point.revisionId}`} context={{...context.point,editable:context.point.editable&&!context.inlineLocked}}
     onBack={()=>setHistoryOpen(false)} onPendingChange={setHistoryPending}/>;
-  const historyAction=context.point.business==='central'&&<button type="button" className="eg-button"
+  const historyAction=['central','auxiliary'].includes(context.point.business)&&context.historyVisible&&<button type="button" className="eg-button"
     disabled={pending||context.inlineLocked||!context.point.editable||!context.point.revisionId}
     onClick={()=>setHistoryOpen(true)}>留史点选择</button>;
   if (context.singlePage) return <section aria-label="点位维护">

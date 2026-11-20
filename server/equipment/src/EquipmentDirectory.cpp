@@ -369,6 +369,7 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
         if (instance.auxiliaryMonitoring) item.insert("auxiliaryMonitoring", auxiliaryMonitoringToJson(*instance.auxiliaryMonitoring));
         if (instance.cardTemplate) item.insert("cardTemplate", cardTemplateToJson(*instance.cardTemplate));
         if (instance.projectTemplate) item.insert("projectTemplate", *instance.projectTemplate);
+        if (instance.runtimeStatistics) item.insert("runtimeStatistics", runtimeStatisticsToJson(*instance.runtimeStatistics));
         instances.append(item);
     }
     QJsonObject result{{"schemaVersion", 1}, {"projectId", directory.projectId},
@@ -465,7 +466,7 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         QString status;
         QJsonArray definitions, values, slotValues, bindings;
         if (!fields(instance, {"equipmentId", "stationId", "areaId", "name", "category", "code", "description",
-                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring", "cardTemplate", "projectTemplate"}, error)
+                "configurationStatus", "attributeDefinitions", "attributeValues", "slots", "pointBindings"}, {"auxiliaryMonitoring", "cardTemplate", "projectTemplate", "runtimeStatistics"}, error)
             || !stringField(instance, "equipmentId", &value.equipmentId, error)
             || !stringField(instance, "stationId", &value.stationId, error)
             || !stringField(instance, "areaId", &value.areaId, error)
@@ -532,6 +533,12 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         if (instance.contains("projectTemplate")) {
             if (!instance["projectTemplate"].isObject()) return fail(error, QStringLiteral("工程模板实例格式无效"));
             value.projectTemplate = instance["projectTemplate"].toObject();
+        }
+        if (instance.contains("runtimeStatistics")) {
+            RuntimeStatisticsConfig statistics;
+            if (!instance["runtimeStatistics"].isObject()
+                || !decodeRuntimeStatistics(instance["runtimeStatistics"].toObject(), &statistics, error)) return false;
+            value.runtimeStatistics = std::move(statistics);
         }
         result.equipment.append(value);
     }
@@ -640,6 +647,7 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
             boundSlots.insert(binding.slotId);
         }
         if (!validateCardTemplate(instance, error)) return false;
+        if (!validateRuntimeStatistics(instance, error)) return false;
         if (instance.configurationStatus == ConfigurationStatus::Ready) {
             for (const auto &definition : instance.attributeDefinitions)
                 if (definition.required && !values.contains(definition.attributeId))

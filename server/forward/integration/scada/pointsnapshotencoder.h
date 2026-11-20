@@ -1,6 +1,7 @@
 #pragma once
 
 #include <powercomm/app/runtime/pointruntimestore.h>
+#include <powercomm/forwardwire/PointCoverageCatalog.h>
 
 #include <QByteArray>
 #include <QHash>
@@ -41,7 +42,8 @@ public:
                        const QVector<PowerComm::App::PointStoreEvent> &observations,
                        quint64 nextSequence, int maxBatchBytes,
                        EncodedPointSnapshot *result, QString *error = nullptr,
-                       bool compactCursor = false);
+                       bool compactCursor = false,
+                       const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog = nullptr);
 };
 
 } // namespace PowerCommForwarder::Scada

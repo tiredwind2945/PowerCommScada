@@ -45,6 +45,9 @@ public:
     // Only a current authenticated transport may pass an exact durable receipt.
     void acknowledge(const QString &streamId,quint64 nextSequence,const QString &checkpointId);
     QJsonObject status() const;
+    // Caller has stopped and detached every producer. FIFO drain, then close.
+    bool closeForMaintenance();
+
 signals:
     void ready(bool);
     void captureStarted(const QString &streamId);

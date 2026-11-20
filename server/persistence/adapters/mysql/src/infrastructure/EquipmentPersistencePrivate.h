@@ -29,6 +29,15 @@ inline DbResult<void> validateEquipmentReferences(QSqlDatabase &database,
     if (!equipment::decodeEquipmentDirectory(directory.value(0).toByteArray(),&decoded)
         || decoded.projectId!=projectId) return invalid(QStringLiteral("EQUIPMENT_DIRECTORY_INVALID"));
     directory.finish();
+    // A saved statistics draft is not an installed producer/consumer. Keep all
+    // artifact/publication paths closed until the durable runtime capability is
+    // composed. A prospective point edit still performs ordinary reference checks.
+    if (!replacement) for (const auto &device : decoded.equipment) {
+        if (device.runtimeStatistics && device.runtimeStatistics->enabled)
+            return DbResult<void>::failure({DbErrorCode::Conflict,
+                QStringLiteral("设备运行统计的持久运行链路尚未开放，不能发布已启用的统计配置"),
+                QStringLiteral("EQUIPMENT_STATISTICS_RUNTIME_UNAVAILABLE"), false});
+    }
     QHash<QString,QPair<QString,QString>> pointCache;
     for (const auto &reference : equipment::equipmentPointReferences(decoded)) {
         if (deadline.hasExpired()) return DbResult<void>::failure({DbErrorCode::Timeout,

@@ -467,6 +467,8 @@ private slots:
     void derivedPointsRequireNegotiationContextAndMatchingReceipts();
     void rejectsDivergentNodeRevisionBeforePrepare();
     void receivesPublishedPointSnapshotAndIncrement_data();
+    void coverageEvidenceRequiresConsumerBeforeAck_data();
+    void coverageEvidenceRequiresConsumerBeforeAck();
     void completedRecoveryTimersDoNotRecreatePendingRequests();
     void recoveryReleaseChecksFinalScopeGuard_data();
     void recoveryReleaseChecksFinalScopeGuard();
@@ -577,6 +579,7 @@ void TestForwardTlsSession::publicationQuiesceBeforeMissingSnapshot()
     QByteArray buffer;
     QCOMPARE(QJsonDocument::fromJson(takeFrame(&client, &buffer)).object()["messageType"], QJsonValue("ForwardWelcome"));
     QVERIFY(session->publicationRecoveryPending(u"project-a"));
+    QVERIFY(!session->queryConfigurationApplied({"unsupported-proof","project-a","node-1","instance-1",7}));
     QVERIFY(session->canQuiescePublication());
     QSignalSpy stopped(session, &ForwardTlsSession::publicationQuiesced);
     QVERIFY(session->requestPublicationQuiesce(u"project-a", u"publication-1"));
@@ -1736,6 +1739,248 @@ void TestForwardTlsSession::recoveryReleaseChecksFinalScopeGuard(){
     QCOMPARE(checks.load(),2);QCOMPARE(authorizations.load(),2);QVERIFY(!wrongThread);ingress.stop();
 }
 
+void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("same-session-baseline-loss-recovery") << 0;
+    QTest::newRow("missing-consumer") << 1;
+    QTest::newRow("consumer-rejects") << 2;
+    QTest::newRow("consumer-throws") << 3;
+    QTest::newRow("unscoped-sequence-gap") << 4;
+    QTest::newRow("old-revision") << 5;
+    QTest::newRow("revoked-during-consumer") << 6;
+    QTest::newRow("configuration-proof-with-missing-input-and-anchor") << 7;
+}
+
+void TestForwardTlsSession::coverageEvidenceRequiresConsumerBeforeAck()
+{
+    QFETCH(int, mode);
+    namespace RT = powercommscada::realtime;
+    const auto clientCert = cert(m_directory.path(), "client");
+    const auto fingerprint = QCryptographicHash::hash(clientCert.toDer(), QCryptographicHash::Sha256).toHex();
+    QtTlsFrameServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0, configuration(m_directory.path(), "localhost", {clientCert})));
+    auto partition = std::make_shared<RT::PointPartitionStore>();
+    QPointer<ForwardTlsSession> session;
+    QVector<RT::PointEvidenceBatch> admitted;
+    bool consumerSawOnlyPrecedingView=true;
+    int legacyBatches = 0;
+    connect(&server, &QtTlsFrameServer::peerConnected, &server, [&](auto *connection) {
+        session = new ForwardTlsSession(connection, [fingerprint, partition, mode](QByteArrayView actual)
+            -> std::optional<TrustedForwardPeer> {
+            if (actual != fingerprint) return std::nullopt;
+            auto peer = trustedPeer();
+            peer.supportedOptionalCapabilities = {"pointDependencyIsolationV1"};
+            if(mode==7)peer.supportedOptionalCapabilities.unite({"alarmRecoveryAnchorV1","channelStateV1",
+                "recoveryObservationTransportV2","recoveryObservationsV1","recoveryObservationsV2",
+                "recoveryObservationBoundariesV1"});
+            peer.trustedConfigRevisions["project-a"] = "revision-3";
+            peer.publishedPointBindings["project-a"] = {
+                {"point-1", {"binding-1", "channel-1", "iec104", "doublePoint", 3}},
+                {"point-2", {"binding-2", "channel-2", "iec104", "doublePoint", 3}}};
+            peer.pointPartitions["project-a"] = partition;
+            return peer;
+        }, 7, &server);
+        if (mode != 1) QVERIFY(session->setPointEvidenceConsumer([&](const RT::PointEvidenceBatch &batch,const RT::PointPartitionView &before) {
+            consumerSawOnlyPrecedingView=consumerSawOnlyPrecedingView
+                &&before.nextSequence()==batch.changes.first().sequence
+                &&partition->readView().nextSequence()==before.nextSequence()
+                &&partition->readView().pointCount()==before.pointCount();
+            admitted.append(batch);
+            if (mode == 3) throw std::runtime_error("injected consumer failure");
+            if (mode == 6) partition->markStale();
+            return mode != 2;
+        }));
+        connect(session, &ForwardTlsSession::pointBatchApplied, &server, [&](const auto &) { ++legacyBatches; });
+    });
+    QSslSocket client;
+    client.setSslConfiguration(configuration(m_directory.path(), "client", {cert(m_directory.path(), "localhost")}));
+    client.connectToHostEncrypted("127.0.0.1", server.serverPort(), "localhost");
+    QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
+    auto encode=[](const QJsonObject &value) { return QJsonDocument(value).toJson(QJsonDocument::Compact); };
+    auto greeting=QJsonDocument::fromJson(hello()).object(); auto caps=greeting["capabilities"].toArray();
+    caps.append("capabilityNegotiationV1"); caps.append("pointDependencyIsolationV1");
+    if(mode==7)for(const auto *cap:{"configStateQuery","alarmRecoveryAnchorV1","channelStateV1","recoveryObservationTransportV2",
+        "recoveryObservationsV1","recoveryObservationsV2","recoveryObservationBoundariesV1"})caps.append(cap);
+    greeting["capabilities"]=caps;
+    client.write(frame(encode(greeting)));
+    QByteArray buffered;
+    quint64 channelSequence=0;
+    const auto nextFrame=[&]{
+        for(int attempt=0;attempt<16;++attempt){
+            auto object=QJsonDocument::fromJson(takeFrame(&client,&buffered)).object();
+            if(object["messageType"]!=QJsonValue("ChannelStateRequest"))return object;
+            object["messageType"]="ChannelStateBatch";object["sequence"]=QString::number(++channelSequence);
+            object["sampledTime"]=PowerComm::ForwardWire::instant(QDateTime::currentDateTimeUtc());
+            object["channels"]=QJsonArray{QJsonObject{{"channelId","channel-1"},{"generation","1"},{"state","running"}},
+                QJsonObject{{"channelId","channel-2"},{"generation","1"},{"state","running"}}};
+            if(!PowerComm::ForwardWire::validChannelStateBatch(object)||client.write(frame(encode(object)))<0)return QJsonObject{};
+        }return QJsonObject{};
+    };
+    QCOMPARE(nextFrame()["messageType"], QJsonValue("ForwardWelcome"));
+    QVERIFY(session && session->welcome());
+    QVERIFY(!session->setPointEvidenceConsumer([](const auto &,const auto &) { return true; }));
+    ConfigStateQuery configQuery{"configuration-proof","project-a","node-1","instance-1",7};
+    const auto configurationState=[&]{return QJsonObject{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","ConfigState"},
+        {"requestId",configQuery.requestId},{"projectId",configQuery.projectId},{"nodeId",configQuery.nodeId},
+        {"instanceId",configQuery.instanceId},{"sessionEpoch","7"},{"state","committed"},
+        {"publicationId","publication-1"},{"actualRevision","revision-3"},{"modelSha256",QString(64,'a')}};};
+    if(mode==7){
+        QVERIFY(session->welcome()->negotiatedCapabilities.contains("recoveryObservationsV2"));
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        QVERIFY(!session->queryConfigState(configQuery)); // Legacy reconciliation remains fenced.
+        auto wrong=configQuery;wrong.sessionEpoch=8;QVERIFY(!session->queryConfigurationApplied(wrong));
+        QSignalSpy unavailable(session,&ForwardTlsSession::channelStatesUnavailable);
+        QVERIFY(session->queryConfigurationApplied(configQuery));
+        QVERIFY(!session->queryConfigurationApplied(configQuery));
+        QCOMPARE(unavailable.size(),0);
+        const auto query=nextFrame();
+        QCOMPARE(query["messageType"],QJsonValue("QueryConfigState"));
+        QCOMPARE(query["requestId"],QJsonValue(configQuery.requestId));
+        QVERIFY(!session->releaseConfigStateRead(configQuery)); // No premature proof completion.
+    }
+    auto envelope=[](const QString &type, int version=3) {
+        return QJsonObject{{"protocolVersion","1"},{"schemaVersion",version},{"messageType",type},
+            {"projectId","project-a"},{"nodeId","node-1"},{"instanceId","instance-1"},
+            {"configRevision","revision-3"},{"streamId","stream-1"}};
+    };
+    const QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog{
+        {"point-1","binding-1","channel-1","iec104","doublePoint",3},
+        {"point-2","binding-2","channel-2","iec104","doublePoint",3}};
+    const auto digest=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-a",u"revision-3",u"node-1",catalog);
+    auto begin=envelope("BeginPointSnapshot");
+    begin["snapshotId"]="snapshot-1";begin["pointCount"]=2;begin["chunkCount"]=1;
+    begin["nextSequence"]="1";begin["catalogSha256"]=QString::fromLatin1(digest.toHex());
+    auto chunk=envelope("PointSnapshotChunk");chunk["snapshotId"]="snapshot-1";chunk["chunkIndex"]=0;
+    QJsonArray missing;
+    for (const auto &binding:catalog) missing.append(QJsonObject{{"pointId",binding.pointId},
+        {"bindingId",binding.bindingId},{"channelId",binding.channelId},{"availability","missingFirstValue"}});
+    chunk["points"]=missing;
+    const auto chunkBytes=encode(chunk);
+    QByteArray length(8, '\0'); qToBigEndian<quint64>(quint64(chunkBytes.size()), length.data());
+    QCryptographicHash hash(QCryptographicHash::Sha256); hash.addData(length);hash.addData(chunkBytes);
+    auto cursor=envelope("PointSnapshotCursor",2);cursor["snapshotId"]="snapshot-1";
+    cursor["nextSequence"]="1";cursor["sourceGenerations"]=QJsonArray{};
+    auto end=begin;end["messageType"]="EndPointSnapshot";end["chunksSha256"]=QString::fromLatin1(hash.result().toHex());
+    for (const auto &bytes:{encode(begin),chunkBytes,encode(cursor),encode(end)})client.write(frame(bytes));
+    if(mode==1){
+        QTRY_VERIFY_WITH_TIMEOUT(!session||!session->welcome(),5000);
+        QVERIFY(admitted.isEmpty()); QVERIFY(!partition->readView()); return;
+    }
+    auto ack=nextFrame();
+    QCOMPARE(ack["nextSequence"],QJsonValue("1")); QCOMPARE(ack["level"],QJsonValue("received"));
+    QCOMPARE(partition->readView().coveredPointCount(),2); QCOMPARE(partition->readView().pointCount(),0);
+    if(mode==7){
+        QSignalSpy replies(session,&ForwardTlsSession::configStateReceived);
+        const auto state=configurationState();ConfigState decoded;
+        QVERIFY(ConfigStateCodec::decodeState(encode(state),&decoded));
+        client.write(frame(encode(state)));QTRY_COMPARE(replies.size(),1);
+        QVERIFY(session->releaseConfigStateRead(configQuery));
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        QVERIFY(admitted.isEmpty()); // Configuration proof required no first input or raw boundary.
+        configQuery.requestId="configuration-proof-2";
+        QVERIFY(session->queryConfigurationApplied(configQuery));
+        QCOMPARE(nextFrame()["messageType"],QJsonValue("QueryConfigState"));
+        // A complete all-missing baseline and its independently persisted anchor
+        // can arrive while the configuration query is outstanding.
+        namespace R=PowerComm::ForwardWire::Recovery;
+        const QJsonObject context{{"projectId","project-a"},{"nodeId","node-1"},{"configRevision","revision-3"},
+            {"captureId","capture-1"},{"monotonicEpoch","mono-1"}};
+        QJsonArray sources,channels;
+        for(const auto &b:catalog){
+            sources.append(QJsonObject{{"pointId",b.pointId},{"bindingId",b.bindingId},{"channelId",b.channelId},
+                {"sourceGeneration","0"},{"lastRawSequence","0"},{"lastStoreSequence","0"},
+                {"lastMonotonicNanos","0"},{"validity","unknown"}});
+            channels.append(QJsonObject{{"channelId",b.channelId},{"generation","1"},{"state","running"}});
+        }
+        const QJsonObject gap{{"schemaVersion",2},{"streamId","raw-stream"},{"sequence","1"},{"context",context},
+            {"kind","gap"},{"storeSequence","0"},{"monotonicNanos","0"},{"point",QJsonValue::Null},
+            {"reason","captureStarted"},{"fence",QJsonValue::Null}};
+        auto fence=gap;fence["sequence"]="2";fence["kind"]="clockFence";fence["reason"]="";fence["monotonicNanos"]="1000";
+        fence["fence"]=QJsonObject{{"schemaVersion",1},{"observedTime",QJsonObject{{"seconds","123"},{"nanos",0}}},
+            {"previousSequence","0"},{"previousMonotonicNanos","0"},{"nodeState","running"},{"sources",sources},{"channels",channels}};
+        const QJsonObject raw{{"protocolVersion","1"},{"schemaVersion",2},{"messageType","RecoveryObservationBatch"},
+            {"projectId","project-a"},{"nodeId","node-1"},{"instanceId","instance-1"},{"configRevision","revision-3"},
+            {"sessionEpoch","7"},{"streamId","raw-stream"},{"records",QJsonArray{gap,fence}}};
+        QVERIFY(R::batch(raw));QSignalSpy rawInput(session,&ForwardTlsSession::recoveryObservationBatchReceived);
+        client.write(frame(encode(raw)));QTRY_COMPARE(rawInput.size(),1);
+        const QJsonObject cursor{{"streamId","raw-stream"},{"context",context},{"nextSequence","3"},
+            {"lastStoreSequence","0"},{"storeThroughSequence","0"},{"monotonicNanos","1000"}};
+        AlarmRecoveryAnchor anchor;
+        anchor.anchorId="coverage-anchor";anchor.identity={"project-a","node-1","instance-1","revision-3","stream-1"};
+        anchor.sessionEpoch=7;anchor.snapshotId="snapshot-1";anchor.pointNextSequence=1;
+        anchor.chunksSha256=hash.result();anchor.eventStreamId="event-stream";
+        anchor.eventReplayFrom=1;anchor.eventNextSequence=1;anchor.captureId="capture-1";anchor.catalogDigest=digest;
+        anchor.observationCursor=cursor;anchor.observationBoundaryId="coverage-boundary";
+        QVERIFY(AlarmRecoveryAnchorCodec::validate(anchor));
+        QSignalSpy anchors(session,&ForwardTlsSession::alarmAnchorReceived);
+        client.write(frame(encode(AlarmRecoveryAnchorCodec::json(anchor))));
+        QTest::qWait(20);QCOMPARE(anchors.size(),0); // The query cannot release an uncommitted raw prefix.
+        QVERIFY(session&&session->welcome());
+        QVERIFY(session->completeRecoveryObservationInput("raw-durable",3));
+        QCOMPARE(nextFrame(),R::receipt(raw,"raw-durable",3));
+        QTRY_COMPARE(anchors.size(),1);
+        QVERIFY(session->completeAlarmAnchor(u"project-a",u"coverage-anchor"));
+        QCOMPARE(nextFrame()["messageType"],QJsonValue("AlarmRecoveryAnchorAck"));
+        QVERIFY(session->publicationRecoveryPending(u"project-a"));
+        const QJsonObject boundary{{"protocolVersion","1"},{"schemaVersion",1},{"messageType","RecoveryObservationBoundary"},
+            {"boundaryId","coverage-boundary"},{"anchorId",anchor.anchorId},{"projectId","project-a"},
+            {"nodeId","node-1"},{"instanceId","instance-1"},{"configRevision","revision-3"},{"sessionEpoch","7"},
+            {"pointStreamId","stream-1"},{"snapshotId","snapshot-1"},{"snapshotChunksSha256",QString::fromLatin1(hash.result().toHex())},
+            {"cursor",cursor}};
+        QVERIFY(R::boundary(boundary));QSignalSpy boundaries(session,&ForwardTlsSession::recoveryObservationBoundaryReceived);
+        client.write(frame(encode(boundary)));QTRY_COMPARE(boundaries.size(),1);
+        QVERIFY(session->completeRecoveryObservationBoundary(u"coverage-boundary"));
+        QCOMPARE(nextFrame()["messageType"],QJsonValue("RecoveryObservationBoundaryAck"));
+        QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+    }
+    const QJsonObject observation{{"pointId","point-1"},{"bindingId","binding-1"},{"channelId","channel-1"},
+        {"sourceGeneration","1"},{"value",QJsonObject{{"kind","doublePoint"},{"value","on"}}},
+        {"quality",QJsonObject{{"validity","bad"},{"freshness","fresh"},{"test",false},{"substituted",false},{"raw",QJsonValue::Null}}},
+        {"sourceTime",QJsonValue::Null},{"receivedTime",QJsonObject{{"seconds","123"},{"nanos",0}}}};
+    auto batch=envelope("PointDependencyEvidenceBatch",1);batch["catalogSha256"]=begin["catalogSha256"];
+    batch["changes"]=QJsonArray{QJsonObject{{"sequence",mode==4?"2":"1"},{"kind","baseline"},
+        {"scopeId","point-1"},{"observation",observation}}};
+    if(mode==5)batch["configRevision"]="old-revision";
+    client.write(frame(encode(batch)));
+    if(mode>=2&&mode<=6){
+        QTRY_VERIFY_WITH_TIMEOUT(!session||!session->welcome(),5000);
+        QCOMPARE(admitted.size(),mode<4||mode==6?1:0);
+        QVERIFY(!partition->readView().evidence(u"point-1")->streamTrusted);
+        QVERIFY(consumerSawOnlyPrecedingView);
+        QCOMPARE(partition->readView().nextSequence(),quint64(1));
+        QCOMPARE(partition->readView().pointCount(),0);
+        buffered+=client.readAll(); QVERIFY(!buffered.contains("DataAck"));
+        QCOMPARE(legacyBatches,0);return;
+    }
+    ack=nextFrame();
+    QCOMPARE(ack["nextSequence"],QJsonValue("2")); QCOMPARE(admitted.size(),1);
+    QCOMPARE(admitted[0].sessionEpoch,quint64(7)); QVERIFY(partition->readView().evidence(u"point-1")->available());
+    QVERIFY(!partition->readView().evidence(u"point-2")->observation);
+    batch["changes"]=QJsonArray{
+        QJsonObject{{"sequence","2"},{"kind","channelUnavailable"},{"scopeId","channel-1"},{"reason","channelDisconnected"}},
+        QJsonObject{{"sequence","3"},{"kind","baseline"},{"scopeId","point-1"},{"observation",observation}}};
+    client.write(frame(encode(batch)));
+    ack=nextFrame();
+    QCOMPARE(ack["nextSequence"],QJsonValue("4")); QCOMPARE(admitted.size(),2);
+    QCOMPARE(admitted[1].changes.size(),2); QCOMPARE(admitted[1].changes[0].kind,RT::PointEvidenceKind::ChannelUnavailable);
+    QCOMPARE(admitted[1].changes[1].kind,RT::PointEvidenceKind::Baseline);
+    QCOMPARE(partition->readView().evidence(u"point-1")->baselineSequence,quint64(3));
+    QVERIFY(partition->readView().evidence(u"point-1")->available());
+    QCOMPARE(session->welcome()->sessionEpoch,quint64(7)); QCOMPARE(legacyBatches,0);
+    QVERIFY(consumerSawOnlyPrecedingView);
+    if(mode==7){
+        QSignalSpy replies(session,&ForwardTlsSession::configStateReceived);
+        const auto state=configurationState();
+        ConfigState decoded;QVERIFY(ConfigStateCodec::decodeState(encode(state),&decoded));
+        client.write(frame(encode(state)));QTRY_COMPARE(replies.size(),1);
+        auto wrong=configQuery;wrong.requestId="other";QVERIFY(!session->releaseConfigStateRead(wrong));
+        QVERIFY(session->releaseConfigStateRead(configQuery));
+        QVERIFY(!session->publicationRecoveryPending(u"project-a"));
+        QCOMPARE(partition->readView().nextSequence(),quint64(4));
+    }
+}
+
 void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement_data(){
     QTest::addColumn<int>("contextMode");QTest::newRow("context-success")<<0;QTest::newRow("context-replay")<<1;
     QTest::newRow("context-timeout")<<2;QTest::newRow("context-mismatch")<<3;QTest::newRow("context-no-capability")<<4;QTest::newRow("context-unavailable")<<5;
@@ -1751,6 +1996,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement_data(){
     QTest::newRow("bridge-scope-closed-after-persist-before-command")<<28;
     QTest::newRow("bridge-scope-closed-before-select-grant")<<29;
     QTest::newRow("bridge-scope-closed-before-execute-grant")<<30;
+    QTest::newRow("display-subset-with-recovery")<<31;
 }
 void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
 {
@@ -1768,7 +2014,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     QObject::connect(&server, &QtTlsFrameServer::peerConnected, &server,
                      [&](auto *connection) {
         session = new ForwardTlsSession(connection,
-            [fingerprint, partition](QByteArrayView actual)
+            [fingerprint, partition, contextMode](QByteArrayView actual)
                 -> std::optional<TrustedForwardPeer> {
                 if (actual != fingerprint) return std::nullopt;
                 auto peer = trustedPeer();
@@ -1778,6 +2024,10 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
                 peer.publishedPointBindings.insert(QStringLiteral("project-a"),
                     {{QStringLiteral("point-1"),
                       {QStringLiteral("binding-1"), QStringLiteral("channel-1"),QStringLiteral("iec104"),QStringLiteral("doublePoint")}}});
+                if(contextMode==31){
+                    peer.supportedOptionalCapabilities.unite({"pointDisplaySubsetV1","alarmRecoveryAnchorV1"});
+                    peer.publishedPointBindings["project-a"].insert("point-2",{"binding-2","channel-2","iec104","doublePoint"});
+                }
                 peer.pointPartitions.insert(QStringLiteral("project-a"),
                     partition);
                 return peer;
@@ -1795,7 +2045,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     client.connectToHostEncrypted(QStringLiteral("127.0.0.1"), server.serverPort(),
                                   QStringLiteral("localhost"));
     QTRY_VERIFY_WITH_TIMEOUT(client.isEncrypted(), 5000);
-    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();caps.append("capabilityNegotiationV1");if(contextMode!=4)caps.append("controlContextV1");if(contextMode!=16)caps.append("controlProtocolV1");h["capabilities"]=caps;
+    auto h=QJsonDocument::fromJson(hello()).object();auto caps=h["capabilities"].toArray();caps.append("capabilityNegotiationV1");if(contextMode!=4)caps.append("controlContextV1");if(contextMode!=16)caps.append("controlProtocolV1");if(contextMode==31){caps.append("pointDisplaySubsetV1");caps.append("alarmRecoveryAnchorV1");}h["capabilities"]=caps;
     client.write(frame(QJsonDocument(h).toJson(QJsonDocument::Compact)));
     QByteArray received;
     QVERIFY(!takeFrame(&client, &received).isEmpty());
@@ -1860,8 +2110,9 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     for (const QByteArray &payload : {encode(begin), chunkPayload, encode(cursor), encode(end)})
         client.write(frame(payload));
     QTRY_COMPARE_WITH_TIMEOUT(changes, 1, 5000);
-    QVERIFY(session->pointSnapshot(u"project-a"));
-    QCOMPARE(session->pointSnapshot(u"project-a")->nextSequence, quint64{42});
+    if(contextMode==31){QVERIFY(session->pointDisplayOnly(u"project-a"));QVERIFY(!session->pointSnapshot(u"project-a"));}
+    else QVERIFY(session->pointSnapshot(u"project-a"));
+    QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64{42});
     const auto snapshotAck = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
     QCOMPARE(snapshotAck.value(QStringLiteral("messageType")),
              QJsonValue(QStringLiteral("DataAck")));
@@ -1880,7 +2131,7 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
     QCOMPARE(appliedBatches.first().identity.projectId, QStringLiteral("project-a"));
     QCOMPARE(appliedBatches.first().sessionEpoch, quint64{7});
     QCOMPARE(appliedBatches.first().updates.first().sequence, quint64{42});
-    QCOMPARE(session->pointSnapshot(u"project-a")->nextSequence, quint64{43});
+    QCOMPARE(session->pointView(u"project-a").nextSequence(), quint64{43});
     const auto batchAck = QJsonDocument::fromJson(takeFrame(&client, &received)).object();
     QCOMPARE(batchAck.value(QStringLiteral("nextSequence")),
              QJsonValue(QStringLiteral("43")));
@@ -1891,6 +2142,19 @@ void TestForwardTlsSession::receivesPublishedPointSnapshotAndIncrement()
              QJsonValue(QStringLiteral("43")));
     QCOMPARE(changes, 2);
     QCOMPARE(appliedBatches.size(), qsizetype{1});
+    if(contextMode==31){
+        QVERIFY(!session->pointSnapshot(u"project-a"));
+        QJsonObject query{{"protocolVersion",1},{"messageType","ProtocolControlContextQuery"},{"requestId",QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {"projectId","project-a"},{"nodeId","node-1"},{"instanceId",session->welcome()->instanceId},{"sessionEpoch","7"},
+            {"configRevision","revision-3"},{"channelId","channel-1"},{"pointId","point-1"},{"bindingId","binding-1"},{"sourceGeneration","1"},{"commonAddress",1}};
+        QVERIFY(!session->queryProtocolControlContext(query));
+        QCOMPARE(session->pointView(u"project-a").availability(),powercommscada::realtime::PartitionAvailability::Current);
+        auto anchor=envelope("AlarmRecoveryAnchor");
+        client.write(frame(encode(anchor)));
+        QTRY_VERIFY(!session);
+        QVERIFY(!partition->readSnapshot());
+        return;
+    }
     if(contextMode>=17){
         namespace ctl=powercommscada::control;namespace wire=PowerComm::ControlWire;
         ctl::ControlCommand c;c.projectId="project-a";c.commandId="bridge-command";c.idempotencyKey="bridge-key";

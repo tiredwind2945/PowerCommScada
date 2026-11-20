@@ -741,6 +741,18 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         qInfo("3000-point atomic history policy update: %lld ms", writeTimer.elapsed());
         QVERIFY(query.exec("SELECT COUNT(*) FROM logical_points WHERE revision_id='history-draft' AND history_policy IS NOT NULL"));
         QVERIFY(query.next()); QCOMPARE(query.value(0).toInt(), 7000); query.finish();
+        auto auxiliarySetup=setup;auxiliarySetup["scheme"]="auxiliary";
+        query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='history-draft'");
+        query.addBindValue(QJsonDocument(auxiliarySetup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        changes={{"point-unbound",history::HistoryRecordPolicy{}}};
+        QVERIFY(!write(5,changes,[]{return false;}));
+        const auto auxiliaryWrite=write(5,changes,[]{return true;},"auxiliary-history-select");
+        QVERIFY2(auxiliaryWrite,auxiliaryWrite?"":qPrintable(auxiliaryWrite.error().diagnosticCode));
+        QCOMPARE(auxiliaryWrite.value().operation.revisionRowVersion,quint64(6));
+        QVERIFY(points.value()->find(u"history-draft",u"point-unbound").value()->historyPolicy);
+        QVERIFY(points.value()->find(u"history-draft",u"point-1").value()->historyPolicy);
+        const auto auxiliaryReplay=write(5,changes,[]{return true;},"auxiliary-history-select");
+        QVERIFY(auxiliaryReplay);QCOMPARE(auxiliaryReplay.value().operation.revisionRowVersion,quint64(6));
         QVERIFY(query.exec("DELETE FROM project_engineering_operations WHERE revision_id='history-draft'"));
         QVERIFY(query.exec("DELETE FROM project_engineering_setups WHERE revision_id='history-draft'"));
         QVERIFY(query.exec("DELETE FROM logical_points WHERE revision_id='history-draft'"));
@@ -776,6 +788,12 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         auto centralRealtime=points.value()->publishedHistoryPolicies(u"catalog-project",u"revision-live",u"node-1");QVERIFY(centralRealtime);QVERIFY(centralRealtime.value().contains("point-1"));QCOMPARE(centralRealtime.value()["point-1"].inputSource,history::HistoryInputSource::Realtime);
         auto centralEvents=points.value()->publishedHistoryPolicies(u"catalog-project",u"revision-live",u"node-1",false,{},true);QVERIFY(centralEvents);QCOMPARE(centralEvents.value()["point-1"].inputSource,history::HistoryInputSource::Events);
         const auto centralProjection=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(centralProjection);for(const auto &p:centralProjection.value().points)if(p.pointId==u"point-1")QCOMPARE(p.historyRecording,QString("realtime"));
+        query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='revision-live'");
+        query.addBindValue(QJsonDocument(setup).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        const auto auxiliaryPolicies=points.value()->publishedHistoryPolicies(u"catalog-project",u"revision-live",u"node-1");
+        QVERIFY(auxiliaryPolicies);QCOMPARE(auxiliaryPolicies.value()["point-1"].inputSource,history::HistoryInputSource::Events);
+        const auto auxiliaryProjection=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(auxiliaryProjection);
+        for(const auto &p:auxiliaryProjection.value().points)if(p.pointId==u"point-1")QCOMPARE(p.historyRecording,QString("events"));
         query.prepare("UPDATE logical_points SET history_policy=? WHERE revision_id='revision-live' AND point_id='point-1'");query.addBindValue(QString::fromUtf8(project::encodeHistoryRecordPolicy(history::HistoryRecordPolicy{})));QVERIFY(query.exec());
         // The forwarding business is realtime only even with an explicit true.
         auto forwarding=project::emptyEngineeringSetup(u"catalog-project",u"forward");forwarding["historyRecordingEnabled"]=true;
@@ -834,9 +852,9 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
             for(int i=start;i<end;++i)statement+=QStringLiteral("%1('revision-live','limit-point-%2','analog','limit','V',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))").arg(i==start?"":",").arg(i);
             QVERIFY2(query.exec(statement),qPrintable(query.lastError().text()));
         }
-        const auto oversized=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(oversized);QVERIFY(!oversized.value());
+        const auto oversized=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(oversized);QVERIFY(oversized.value());
         const auto projected=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::Realtime);QVERIFY(projected);
-        bool found=false;for(const auto &point:projected.value().points)if(point.pointId==u"point-1"){found=true;QCOMPARE(point.historyRecording,QString("unsupported"));}QVERIFY(found);
+        bool found=false;for(const auto &point:projected.value().points)if(point.pointId==u"point-1"){found=true;QVERIFY(point.historyRecording!=QString("unsupported"));}QVERIFY(found);
         // Preview reads a large revision independently of the existing capture gate.
         // This is a repository-only capacity check, not a publication or write test.
         for (int start=0; start<49999; start+=1000) {
@@ -861,11 +879,15 @@ void MySqlRuntimeCatalogTest::publishedCurrentArchivedUnknownAndBaseline()
         QCOMPARE(stored.value().points.size(),3001);
         QVERIFY(stored.value().points["scale-point-02999"].manuallySelected);
         // Central uses selected history policies, independently of the 60000
-        // connected points. Auxiliary retains its total-point limit.
+        // connected points. Auxiliary shares that selected-policy gate.
         auto central=project::emptyEngineeringSetup(u"catalog-project",u"central");central["historyRecordingEnabled"]=true;
         query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='revision-live'");
         query.addBindValue(QJsonDocument(central).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
         const auto selectedGate=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(selectedGate&&selectedGate.value());
+        central["scheme"]="auxiliary";
+        query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='revision-live'");
+        query.addBindValue(QJsonDocument(central).toJson(QJsonDocument::Compact));QVERIFY(query.exec());
+        const auto auxiliaryGate=points.value()->historyRecordingEnabled(u"revision-live");QVERIFY(auxiliaryGate&&auxiliaryGate.value());
         QElapsedTimer historyTimer;historyTimer.start();const auto historyCatalog=repository->snapshot(u"catalog-project",project::RuntimeCatalogPurpose::History);
         QVERIFY2(historyCatalog,historyCatalog?"":qPrintable(historyCatalog.error().diagnosticCode));
         QVERIFY(historyCatalog.value().points.size()>=60000);

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "powercommscada/realtime/PointValue.h"
+#include "powercommscada/realtime/EvidenceCommit.h"
+#include "powercomm/forwardwire/PointCoverageCatalog.h"
 
 #include <QHash>
 #include <QReadWriteLock>
@@ -9,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <cstddef>
+#include <functional>
 
 namespace powercommscada::realtime {
 
@@ -35,6 +38,32 @@ struct PointState
 
 enum class PartitionAvailability { Current, Stale };
 
+enum class PointAvailability : quint8 {
+    Current, MissingFirstValue, SourceUnavailable, ChannelDisconnected, AwaitingBaseline
+};
+
+struct PointCoverageEntry {
+    PowerComm::ForwardWire::PointCoverageBinding binding;
+    PointAvailability availability = PointAvailability::MissingFirstValue;
+    quint64 baselineSequence = 0;
+};
+
+struct PointCoverageSnapshot {
+    QByteArray catalogDigest;
+    QHash<QString, PointCoverageEntry> entries;
+};
+
+struct PointEvidence {
+    bool streamTrusted = false;
+    PointAvailability availability = PointAvailability::MissingFirstValue;
+    quint64 baselineSequence = 0;
+    // Original observation, including real bad quality. Missing is not a value.
+    std::optional<PointState> observation;
+    std::optional<PowerComm::ForwardWire::PointCoverageBinding> binding;
+    bool available() const { return streamTrusted && availability == PointAvailability::Current
+        && observation.has_value(); }
+};
+
 struct PointPartitionSnapshot
 {
     PointPartitionIdentity identity;
@@ -45,6 +74,7 @@ struct PointPartitionSnapshot
     QHash<QString, PointState> points;
     QHash<QString, quint64> sourceGenerations;
     PartitionAvailability availability = PartitionAvailability::Current;
+    std::optional<PointCoverageSnapshot> coverage;
 };
 
 struct PointPartitionUpdate
@@ -58,6 +88,22 @@ struct PointPartitionBatch
     PointPartitionIdentity identity;
     quint64 sessionEpoch = 0;
     QVector<PointPartitionUpdate> updates;
+};
+
+enum class PointEvidenceKind { Observation, Baseline, PointUnavailable, ChannelUnavailable };
+struct PointEvidenceChange {
+    quint64 sequence = 0;
+    PointEvidenceKind kind = PointEvidenceKind::Observation;
+    // Point ID for point records; channel ID for channel invalidation.
+    QString scopeId;
+    PointAvailability reason = PointAvailability::Current;
+    std::optional<PointState> observation;
+};
+struct PointEvidenceBatch {
+    PointPartitionIdentity identity;
+    quint64 sessionEpoch = 0;
+    QByteArray catalogDigest;
+    QVector<PointEvidenceChange> changes;
 };
 
 namespace detail { struct PointPartitionState; struct PointPartitionBudget; }
@@ -82,6 +128,14 @@ public:
     // Preserve the same immutable data while refusing to present it as current.
     PointPartitionView asStale() const;
     qsizetype pointCount() const;
+    qsizetype coveredPointCount() const;
+    // On-demand aggregate over immutable pages, without materializing values.
+    qsizetype usablePointCount() const;
+    QByteArray catalogDigest() const;
+    std::optional<PointEvidence> evidence(QStringView pointId) const;
+    // Resolve only the changed scope through the immutable catalog indexes.
+    // A new binding generation also retires its other points.
+    QVector<QString> affectedPoints(const PointEvidenceChange &) const;
     const QHash<QString, quint64> &sourceGenerations() const;
     std::optional<PointState> point(QStringView pointId) const;
     bool readPoints(const QVector<QString> &ids, QVector<PointState> *points) const;
@@ -123,6 +177,9 @@ public:
     static constexpr qsizetype MaximumResidentPages = 4096;
 
     PointPartitionStore();
+    // Copy only the immutable root. Mutations use the same bounded COW budget;
+    // useful for validating a whole ordered batch before consumer side effects.
+    std::shared_ptr<PointPartitionStore> fork() const;
 
     bool installSnapshot(PointPartitionSnapshot candidate,
                          QString *error = nullptr);
@@ -136,6 +193,11 @@ public:
     bool restoreStale(PointPartitionSnapshot candidate,
                       QString *error = nullptr);
     bool applyUpdates(PointPartitionBatch batch, QString *error = nullptr);
+    bool applyEvidence(PointEvidenceBatch batch, QString *error = nullptr);
+    using EvidenceAdmission = std::function<EvidenceAdmissionResult(const PointEvidenceBatch &, const PointPartitionView &before)>;
+    // Validate a private COW candidate, call admission outside the store lock,
+    // then commit only if the original root has not been revoked/replaced.
+    bool admitEvidence(const PointEvidenceBatch &, const EvidenceAdmission &, QString *error = nullptr);
     PointPartitionView readView() const;
     std::shared_ptr<const PointPartitionSnapshot> readSnapshot() const;
     PointPartitionMetrics metrics() const;

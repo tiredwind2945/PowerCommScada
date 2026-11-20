@@ -14,7 +14,7 @@ bool valid(const event::EventConsumerCheckpoint &c) {
     return id.match(c.stream.projectId).hasMatch() && id.match(c.stream.nodeId).hasMatch()
         && id.match(c.stream.streamId).hasMatch()
         && (c.consumerId==u"history-events-v1" || c.consumerId==u"alarm-events-v1")
-        && c.nextSequence>0 && c.rowVersion>0 && c.retainedFrom>0&&c.retainedFrom<=c.nextSequence && c.stateBytes.size()<=8*1024*1024 && retainedHistoryState(c)
+        && c.nextSequence>0 && c.rowVersion>0 && c.retainedFrom>0&&c.retainedFrom<=c.nextSequence && c.stateBytes.size()<=(c.consumerId==u"alarm-events-v1"?alarm::AlarmEventRecovery::MaximumStateBytes:8*1024*1024) && retainedHistoryState(c)
         && (c.consumerId != u"alarm-events-v1"
             || alarm::AlarmEventRecovery::validateState(c.stream, c.nextSequence, c.stateBytes));
 }
@@ -32,7 +32,7 @@ QByteArray EventConsumerCheckpointPackageCodec::encode(const event::EventConsume
 }
 bool EventConsumerCheckpointPackageCodec::decode(QByteArrayView bytes,ProjectPackageImportMode mode,
     std::optional<event::EventConsumerCheckpoint> *out) {
-    if(!out || bytes.isEmpty() || bytes.size()>12*1024*1024) return false;
+    if(!out || bytes.isEmpty() || bytes.size()>88*1024*1024) return false;
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(bytes.toByteArray(),&parse);const auto o=doc.object();
     const bool retained=o["schemaVersion"]==QJsonValue(2);
     if(parse.error!=QJsonParseError::NoError || !doc.isObject() || o.size()!=(retained?10:9)

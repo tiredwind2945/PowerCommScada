@@ -105,11 +105,14 @@ bool PublicationBatchService::currentNode(const PublicationBatch &b,const Public
         const auto captured=liveProof(m_ingress.partitionedPointStore(n.task.nodeId,b.projectId),n,requireProof);
         return captured&&captured->projectId==b.projectId&&captured->revisionId==b.revisionId&&captured->nodeId==n.task.nodeId&&captured->sessionEpoch==w.sessionEpoch&&captured->instanceId==w.instanceId;
     }
+    if(pointDependencyPublication(n))return w.negotiatedCapabilities.contains("pointDependencyIsolationV1")
+        &&(!requireProof||validateConfigurationReadyProof(n.readyProof));
     if(n.inputCount){const auto snapshot=m_ingress.pointSnapshot(n.task.nodeId,b.projectId);return snapshot&&snapshot->availability==realtime::PartitionAvailability::Current&&snapshot->identity.configRevision==b.revisionId&&snapshot->identity.nodeId==n.task.nodeId&&snapshot->identity.instanceId==w.instanceId&&snapshot->sessionEpoch==w.sessionEpoch&&snapshot->points.size()==qsizetype(n.inputCount)&&!snapshot->snapshotId.isEmpty();}
     return n.derived&&w.negotiatedCapabilities.contains("derivedPointInputV1")&&(!requireProof||n.readyProof["kind"]==QJsonValue("outputState"));
 }
 void PublicationBatchService::verifyWatched(const PublicationBatch &b){
     if(!m_scope)return;
+    if(std::all_of(b.nodes.cbegin(),b.nodes.cend(),pointDependencyPublication))return;
     bool current=true;for(const auto &n:b.nodes)current=current&&currentNode(b,n,true);
     if(!b.nodes.isEmpty()&&b.nodes.first().task.artifactFormat==u"bundle_v1"){
         // Runtime freshness gates reads dynamically. Closing the committed graph
@@ -119,7 +122,16 @@ void PublicationBatchService::verifyWatched(const PublicationBatch &b){
         if(current!=wasCurrent)m_scope->notifyPartitionReadiness(b.projectId);
     }else if(!current&&m_scope->isOpen(b.projectId))m_scope->closeProject(b.projectId);
 }
-bool PublicationBatchService::runtimeReady(const PublicationBatch &b)const{if(b.status!="ready"||!m_scope||!m_scope->isOpen(b.projectId))return false;for(const auto &n:b.nodes)if(!currentNode(b,n,true))return false;return true;}
+bool PublicationBatchService::runtimeReady(const PublicationBatch &b)const{if(b.status!="ready"||!m_scope||!m_scope->isOpen(b.projectId))return false;for(const auto &n:b.nodes)if(pointDependencyPublication(n)?!validateConfigurationReadyProof(n.readyProof):!currentNode(b,n,true))return false;return true;}
+QJsonObject PublicationBatchService::dataSummary(const PublicationBatch &b)const{
+    if(std::none_of(b.nodes.cbegin(),b.nodes.cend(),pointDependencyPublication))return {};
+    quint64 total=0,available=0;
+    for(const auto &n:b.nodes){total+=n.inputCount;const auto view=m_ingress.pointView(n.task.nodeId,b.projectId);
+        if(view&&view.identity().configRevision==b.revisionId&&view.coveredPointCount()==qsizetype(n.inputCount))available+=quint64(view.usablePointCount());
+    }
+    return {{"schemaVersion",1},{"configurationApplied",b.status==u"ready"},{"state",available==total?"complete":available?"partial":"pending"},
+        {"inputCount",QString::number(total)},{"availableCount",QString::number(available)},{"unavailableCount",QString::number(total-available)}};
+}
 void PublicationBatchService::persist(QString id,QString action,QString node,QJsonObject proof){auto i=m_drives.find(id);if(i==m_drives.end()||i->busy)return;i->busy=true;PublicationBatchCommand request{i->batch.projectId,id,operationId(),std::move(action),std::move(node),i->batch.rowVersion,std::move(proof)};observe(this,command(request,i->token),[this,id,action=request.action](BatchResult result){auto i=m_drives.find(id);if(i==m_drives.end())return;i->busy=false;if(!result){qWarning()<<"Publication batch transition rejected"<<action<<result.error().diagnosticCode;if(m_scope)m_scope->closeProject(i->batch.projectId);session_http::wipe(i->token);m_drives.erase(i);return;}i->batch=result.value();if(action==u"block"){session_http::wipe(i->token);m_drives.erase(i);return;}if(action==u"commit"){for(auto w=m_watched.begin();w!=m_watched.end();)if(w->projectId==i->batch.projectId){m_unready.remove(w.key());w=m_watched.erase(w);}else ++w;i->adopted=true;if(m_scope&&i->batch.nodes.first().task.artifactFormat==u"bundle_v1"){m_scope->setPartitionReadiness(i->batch.projectId,i->batch.revisionId,{});m_scope->reload(i->batch.projectId,false,i->batch.revisionId);}if(!m_ingress.adoptCommittedBatch(i->batch)){blocked(id,"PUBLICATION_BATCH_BINDINGS_FAILED");return;}}if(action==u"ready"){
             if(m_scope&&i->batch.nodes.first().task.artifactFormat==u"bundle_v1"){
                 QVector<std::pair<std::shared_ptr<realtime::PartitionedPointStore>,realtime::PartitionReadinessProof>> proofs;
@@ -137,7 +149,7 @@ void PublicationBatchService::drive(QString id){
         if(!all)return;
         for(const auto &n:b.nodes){const auto session=m_ingress.activeSession(n.task.nodeId);const auto &w=*session->welcome();const auto at=QDateTime::fromString(n.readyProof["observedAt"].toString(),Qt::ISODateWithMs);if(!n.readyProof.isEmpty()&&n.readyProof["sessionEpoch"]==QJsonValue(QString::number(w.sessionEpoch))&&at.msecsTo(QDateTime::currentDateTimeUtc())<1000)continue;
             if(n.task.artifactFormat==u"bundle_v1"){const auto captured=liveProof(m_ingress.partitionedPointStore(n.task.nodeId,b.projectId),n,false);if(!captured)return;persist(id,"readyProof",n.task.nodeId,partitionProof(b,n,w,*captured));return;}
-            if(!n.inputCount){query(id,n.task.nodeId,true);return;}auto p=proof(b,n,w,"inputSnapshot");p.insert("inputCount",QString::number(n.inputCount));p.insert("snapshotId",m_ingress.pointSnapshot(n.task.nodeId,b.projectId)->snapshotId);persist(id,"readyProof",n.task.nodeId,p);return;}
+            if(pointDependencyPublication(n)||!n.inputCount){query(id,n.task.nodeId,true);return;}auto p=proof(b,n,w,"inputSnapshot");p.insert("inputCount",QString::number(n.inputCount));p.insert("snapshotId",m_ingress.pointSnapshot(n.task.nodeId,b.projectId)->snapshotId);persist(id,"readyProof",n.task.nodeId,p);return;}
         persist(id,"ready");return;
     }
     for(const auto &n:b.nodes){if(n.task.status==PublicationTaskStatus::NodeAppliedPendingCommit&&!n.appliedProof.isEmpty())continue;
@@ -154,8 +166,13 @@ void PublicationBatchService::query(QString id,QString node,bool ready){
     connect(timeout,&QTimer::timeout,context,[this,id,context,generation]{auto i=m_drives.find(id);if(i!=m_drives.end()&&i->generation==generation)blocked(id,"PUBLICATION_BATCH_STATE_QUERY_TIMEOUT");context->deleteLater();});
     connect(session,&integration::forward_::ForwardTlsSession::configStateReceived,context,[this,id,node,ready,request,b,n,w,session,context,generation](const integration::forward_::ConfigState &state){if(!integration::forward_::ConfigStateCodec::matches(request,state.query))return;auto i=m_drives.find(id);if(i==m_drives.end()||i->generation!=generation){context->deleteLater();return;}i->busy=false;i->waitingNode.clear();
         if(!state.committed||state.actualRevision!=b.revisionId||state.publicationId!=n.task.publicationId||state.modelSha256!=n.task.modelSha256){session->revoke();blocked(id,"PUBLICATION_BATCH_ACTUAL_REVISION_UNKNOWN");context->deleteLater();return;}
-        auto p=proof(b,n,w,ready?"outputState":"configState");if(ready){p.insert("derivedCapability",w.negotiatedCapabilities.contains("derivedPointInputV1"));if(!session->releaseConfigStateRead(request)){blocked(id,"PUBLICATION_BATCH_STATE_RELEASE_FAILED");context->deleteLater();return;}}else session->revoke();persist(id,ready?"readyProof":"applied",node,p);context->deleteLater();});
+        const bool isolated=pointDependencyPublication(n)||(!ready&&n.task.artifactFormat==u"legacy"&&w.negotiatedCapabilities.contains("pointDependencyIsolationV1"));
+        if(isolated&&!w.negotiatedCapabilities.contains("pointDependencyIsolationV1")){session->revoke();blocked(id,"PUBLICATION_BATCH_DEPENDENCY_CAPABILITY_REQUIRED");context->deleteLater();return;}
+        auto p=proof(b,n,w,ready?(isolated?"configurationApplied":"outputState"):"configState");
+        if(isolated){p["schemaVersion"]=2;p["requiredCapability"]="pointDependencyIsolationV1";}
+        if(ready){if(!isolated)p.insert("derivedCapability",w.negotiatedCapabilities.contains("derivedPointInputV1"));if(!session->releaseConfigStateRead(request)){blocked(id,"PUBLICATION_BATCH_STATE_RELEASE_FAILED");context->deleteLater();return;}}else session->revoke();persist(id,ready?"readyProof":"applied",node,p);context->deleteLater();});
     connect(session,&integration::forward_::ForwardTlsSession::closed,context,[this,id,context,generation]{auto i=m_drives.find(id);if(i!=m_drives.end()&&i->generation==generation&&i->busy)blocked(id,"PUBLICATION_BATCH_STATE_SESSION_CLOSED");context->deleteLater();});
-    if(!session->queryConfigState(request)){i->busy=false;i->waitingNode.clear();context->deleteLater();if(!ready)blocked(id,"PUBLICATION_BATCH_STATE_QUERY_REJECTED");return;}timeout->start(5000);
+    const bool sent=ready&&pointDependencyPublication(n)?session->queryConfigurationApplied(request):session->queryConfigState(request);
+    if(!sent){i->busy=false;i->waitingNode.clear();context->deleteLater();if(!ready)blocked(id,"PUBLICATION_BATCH_STATE_QUERY_REJECTED");return;}timeout->start(5000);
 }
 }

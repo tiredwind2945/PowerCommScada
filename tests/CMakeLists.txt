@@ -2,6 +2,26 @@ add_subdirectory(forward)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    foreach(_instance_check IN ITEMS host maintenance generation restore)
+        add_test(NAME powercommscada_instance_${_instance_check}
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_${_instance_check}.py")
+        set_tests_properties(powercommscada_instance_${_instance_check} PROPERTIES TIMEOUT 60 LABELS "backup;maintenance;fault")
+    endforeach()
+    add_test(NAME powercommscada_instance_backup_zip
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_backup.py")
+    set_tests_properties(powercommscada_instance_backup_zip PROPERTIES TIMEOUT 60 LABELS "backup;package;fault")
+    add_test(NAME powercommscada_instance_backup_storage
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_storage.py")
+    set_tests_properties(powercommscada_instance_backup_storage PROPERTIES TIMEOUT 60 LABELS "backup;storage;fault")
+    add_test(NAME powercommscada_instance_backup_tasks
+        COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_SOURCE_DIR}/packaging/product/tests" -p test_instance_tasks.py)
+    set_tests_properties(powercommscada_instance_backup_tasks PROPERTIES TIMEOUT 60 LABELS "backup;storage;fault")
+    add_test(NAME powercommscada_instance_sqlite_restore
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_sqlite_restore.py")
+    set_tests_properties(powercommscada_instance_sqlite_restore PROPERTIES TIMEOUT 60 LABELS "backup;storage;fault")
+    add_test(NAME powercommscada_instance_native_worker
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_native_worker.py")
+    set_tests_properties(powercommscada_instance_native_worker PROPERTIES TIMEOUT 60 LABELS "backup;fault")
     add_test(NAME powercommscada_tool_capacity_baseline
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acceptance/test_capacity_baseline_runner.py")
     set_tests_properties(powercommscada_tool_capacity_baseline PROPERTIES TIMEOUT 20 LABELS "capacity;tools")
@@ -67,6 +87,8 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_node_connection_alarm.py")
     add_test(NAME powercommscada_contract_control_capabilities
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_control_capabilities.py")
+    add_test(NAME powercommscada_contract_device_operations
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/validate_device_operations.py")
     add_test(NAME powercommscada_contract_protocol_recovery
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forward_protocol_recovery.py")
     add_test(NAME powercommscada_contract_monitoring_import
@@ -83,6 +105,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME powercommscada_contract_package_v2
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_package_v2.py")
     set_tests_properties(powercommscada_contract_package_v2 PROPERTIES TIMEOUT 30)
+    add_test(NAME powercommscada_contract_point_dependency_coverage
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_point_dependency_coverage.py")
+    set_tests_properties(powercommscada_contract_point_dependency_coverage PROPERTIES TIMEOUT 30)
     add_test(NAME powercommscada_contract_recovery_isolation
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_recovery_isolation.py")
     set_tests_properties(powercommscada_contract_recovery_isolation PROPERTIES TIMEOUT 30)
@@ -121,6 +146,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_auxiliary_environment_overview
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-environment-overview.test.mjs")
+    add_test(NAME powercommscada_web_auxiliary_summary
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/auxiliary-summary-client.test.mjs")
     add_test(NAME powercommscada_web_point_recognition
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/point-recognition.test.mjs"
@@ -195,6 +223,8 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/screens-presentation.test.mjs")
     add_test(NAME powercommscada_web_screens_measurements COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/screens-measurements.test.mjs")
+    add_test(NAME powercommscada_web_rule_capacity COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/rule-capacity.test.mjs")
+    add_test(NAME powercommscada_web_alarm_point_coverage COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test "${PROJECT_SOURCE_DIR}/web/tests/alarm-point-coverage.test.mjs")
     add_test(NAME powercommscada_web_alarms
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/alarms.test.mjs")

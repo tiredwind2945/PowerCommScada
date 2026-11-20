@@ -6,7 +6,7 @@
 
 namespace powercommscada::alarm {
 
-inline constexpr qsizetype MaximumAlarmRuntimeRules = 256;
+inline constexpr qsizetype MaximumAlarmRuntimeRules = MaximumConfiguredAlarmRules;
 inline constexpr qsizetype MaximumAlarmStateBytes = 64 * 1024;
 inline constexpr qsizetype MaximumAlarmTransitionBytes = 128 * 1024;
 

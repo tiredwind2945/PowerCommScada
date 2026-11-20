@@ -73,6 +73,17 @@ public:
 DurableProtocolQueue::DurableProtocolQueue(QObject *parent):QObject(parent),d(std::make_unique<Impl>(this)){
     state={{"ready",false},{"schemaVersion",1},{"count","0"},{"bytes","0"},{"failures","0"},{"maximumRows",MaximumRows},{"maximumBytes",QString::number(MaximumBytes)},{"maximumDatabaseBytes",QString::number(32*1024*1024)}};
 }
+bool DurableProtocolQueue::closeForMaintenance()
+{
+    bool ok=false;
+    QMetaObject::invokeMethod(d->worker,[&]{
+        const auto saved=status();
+        ok=d->available && !pending.load() && saved["failures"].toString().toULongLong()==0;
+        d->available=false;d->db.close();
+    },Qt::BlockingQueuedConnection);
+    return ok;
+}
+
 DurableProtocolQueue::~DurableProtocolQueue(){
     // Jobs access d through the owner. Drain their FIFO before reset clears
     // that pointer; all status/mutex members are still alive in this body.

@@ -96,7 +96,10 @@ bool decodeAlarmAnchorPoint(const integration::forward_::AlarmRecoveryAnchor &a,
     if(!out || b.isEmpty() || b.size()>32*1024 || !Codec::validate(a)
         || !realtime::PointPartitionCheckpointCodec::decode(b,&s) || s.points.size()!=1 || s.sourceGenerations.size()!=1) return false;
     s.availability=realtime::PartitionAvailability::Current;
-    if(!Codec::matchesSnapshot(a,s,a.chunksSha256) || !s.points.cbegin()->sourceGeneration) return false;
+    // This indexed payload is a real observation, not the full catalog. The
+    // enclosing archive owns and validates the coverage commitment.
+    auto pointAnchor=a;pointAnchor.catalogDigest.clear();
+    if(!Codec::matchesSnapshot(pointAnchor,s,a.chunksSha256) || !s.points.cbegin()->sourceGeneration) return false;
     *out=s.points.cbegin().value(); return true;
 }
 bool validateAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
@@ -108,7 +111,21 @@ bool validateAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
     for(auto it=r.snapshot.sourceGenerations.cbegin();it!=r.snapshot.sourceGenerations.cend();++it) if(!it.value()) return false;
     QSet<QString> ids;
     for(const auto &rule:r.rules) {
-        if(ids.contains(rule.ruleId) || !r.snapshot.points.contains(rule.pointId)
+        if(ids.contains(rule.ruleId))return false;
+        if(r.snapshot.coverage){
+            if(!validateAlarmRule(rule)||rule.calculation||connectionAlarm(rule)
+                ||rule.projectId!=r.anchor.identity.projectId||rule.nodeId!=r.anchor.identity.nodeId
+                ||rule.configRevision!=r.anchor.identity.configRevision)return false;
+            auto references=alarmRuleReferences(rule);
+            references.append({rule.ruleId,rule.pointId,rule.bindingId,rule.channelId});
+            for(const auto &ref:references){
+                const auto entry=r.snapshot.coverage->entries.constFind(ref.pointId);
+                if(entry==r.snapshot.coverage->entries.cend()||entry->binding.bindingId!=ref.bindingId
+                    ||entry->binding.channelId!=ref.channelId)return false;
+            }
+            if(r.snapshot.points.contains(rule.pointId)&&rule.kind!=AlarmConditionKind::CrossPoint
+                &&!matchesRule(r.anchor,r.snapshot.points.value(rule.pointId),rule))return false;
+        }else if(!r.snapshot.points.contains(rule.pointId)
             || !matchesRule(r.anchor,r.snapshot.points.value(rule.pointId),rule)) return false;
         ids.insert(rule.ruleId);
     }
@@ -120,6 +137,7 @@ QByteArray encodeAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
     auto s=r.snapshot; s.availability=realtime::PartitionAvailability::Stale; QByteArray b;
     if(!realtime::PointPartitionCheckpointCodec::encode(s,&b)) return {};
     int version=1;b=storedSnapshot(std::move(b),&version);if(b.isEmpty())return {};
+    if(s.coverage)version+=2;
     QJsonArray rules; for(const auto &rule:r.rules) rules.append(QJsonDocument::fromJson(encodeAlarmRule(rule)).object());
     auto bytes=QJsonDocument(QJsonObject{{"schemaVersion",version},{"ordinal",QString::number(r.ordinal)},
         {"anchor",Codec::json(r.anchor)},{"snapshot",QString::fromLatin1(b.toBase64())},{"rules",rules}}).toJson(QJsonDocument::Compact);
@@ -128,13 +146,15 @@ QByteArray encodeAlarmRecoveryAnchorRecord(const AlarmRecoveryAnchorRecord &r) {
 bool decodeAlarmRecoveryAnchorRecord(QByteArrayView b,AlarmRecoveryAnchorRecord *out) {
     if(!out || b.isEmpty() || b.size()>MaximumAlarmAnchorRecordBytes) return false;
     QJsonParseError parse; auto d=QJsonDocument::fromJson(b.toByteArray(),&parse); auto o=d.object(); AlarmRecoveryAnchorRecord r;
-    if(parse.error!=QJsonParseError::NoError || !d.isObject() || o.size()!=5 || (o["schemaVersion"]!=1&&o["schemaVersion"]!=2)
+    const auto version=o["schemaVersion"].toInt();
+    if(parse.error!=QJsonParseError::NoError || !d.isObject() || o.size()!=5 || version<1||version>4||o["schemaVersion"]!=QJsonValue(version)
         || !integer(o["ordinal"],&r.ordinal) || !o["anchor"].isObject() || !o["snapshot"].isString()
         || !o["rules"].isArray() || !Codec::decode(QJsonDocument(o["anchor"].toObject()).toJson(QJsonDocument::Compact),&r.anchor)) return false;
     const auto encoded=o["snapshot"].toString().toLatin1(); auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
     if(bytes.toBase64()!=encoded||bytes.size()>MaximumAlarmAnchorSnapshotBytes)return false;
-    if(o["schemaVersion"]==2){QByteArray expanded;if(!expandSnapshot(bytes,&expanded))return false;bytes=std::move(expanded);}
+    if(version==2||version==4){QByteArray expanded;if(!expandSnapshot(bytes,&expanded))return false;bytes=std::move(expanded);}
     if(!realtime::PointPartitionCheckpointCodec::decode(bytes,&r.snapshot))return false;
+    if(r.snapshot.coverage.has_value()!=(version>=3)||r.anchor.catalogDigest.isEmpty()==(version>=3))return false;
     const auto rules=o["rules"].toArray(); if(rules.size()>MaximumAlarmAnchorRules) return false;
     for(const auto &v:rules) { AlarmRule rule; if(!v.isObject() || !decodeAlarmRule(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact),&rule)) return false; r.rules.append(rule); }
     if(!validateAlarmRecoveryAnchorRecord(r)) return false;

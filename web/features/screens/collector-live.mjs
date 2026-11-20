@@ -1,3 +1,4 @@
+import {validCoverageReading,validPointCoverage} from '../data/coverage.mjs';
 import {collectorElements,elementReferences} from './collector.mjs';
 export function subscribeCollector(document,deviceKey,onUpdate,onError,env={}){
   const scene=document.scene, refs=elementReferences(collectorElements(scene,deviceKey));
@@ -22,8 +23,9 @@ export function subscribeCollector(document,deviceKey,onUpdate,onError,env={}){
         const update={},seen=new Set();
         for(const item of m.points){const key=JSON.stringify([item.nodeId,item.pointId]);if(!expected.has(key)||seen.has(key)||!['current','stale','unavailable'].includes(item.availability))throw new Error('画面点集范围无效');seen.add(key);
           const state=item.state;
+          if(item.coverage&&!validPointCoverage(item.coverage,item.availability,state?.point??null))throw new Error('逐点覆盖证据无效');
           if(item.availability==='unavailable'){if(state!==null)throw new Error('不可用点携带有效状态');}
-          else if(!state||state.schemaVersion!==1||state.projectId!==scene.projectId||state.nodeId!==item.nodeId||state.configRevision!==document.revisionId||state.point?.pointId!==item.pointId||!state.point?.quality||!state.point?.value||state.availability!==item.availability)throw new Error('点值版本或质量信息不完整');
+          else if(!state||!(state.schemaVersion===1||validCoverageReading(state,item.pointId))||state.projectId!==scene.projectId||state.nodeId!==item.nodeId||state.configRevision!==document.revisionId||state.point?.pointId!==item.pointId||!state.point?.quality||!state.point?.value||state.availability!==item.availability)throw new Error('点值版本或质量信息不完整');
           update[key]={state,confirmed:state!==null};
         }
         if(!confirmed&&seen.size!==expected.size)throw new Error('初始画面快照不完整');

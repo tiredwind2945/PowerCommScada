@@ -14,6 +14,13 @@ public:
         const MySqlProbeConfig &config, QStringView password);
     DbResult<std::optional<control::ControlTargetSet>> findTargets(QStringView projectId, QStringView revisionId) override;
     DbResult<std::optional<control::ControlTargetSet>> findPublishedTargets(QStringView projectId) override;
+    DbResult<std::optional<control::ControlTarget>> findPublishedTarget(QStringView projectId, QStringView targetId) override;
+    DbResult<control::ControlTargetPage> targetPage(QStringView projectId, QStringView revisionId,
+        QStringView equipmentId, QStringView afterTargetId, quint64 expectedSetVersion, int limit,
+        std::function<bool(const control::ControlTarget &)> visible) override;
+    DbResult<control::ControlConfigurationReceipt> patchDraft(const control::ControlConfigurationPatch &,QStringView,
+        std::function<bool()>,std::function<bool(const control::ControlTarget &)>) override;
+    DbResult<std::optional<control::ControlConfigurationReceipt>> findPatchOperation(QStringView,QStringView,QStringView) override;
     DbResult<std::optional<control::ControlTargetSet>> findTargetOperation(
         QStringView projectId, QStringView operationId, QStringView actorId) override;
     DbResult<control::ControlTargetSet> saveDraft(const control::ControlTargetSet &candidate,

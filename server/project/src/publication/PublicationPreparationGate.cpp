@@ -206,6 +206,11 @@ PublicationPreparationGate::authorize(
     publication.projectModelJson = source.artifact.modelJson;
     publication.runtimeBundle = source.runtimeBundle;
     publication.requiredCapabilities.insert(capability);
+    if(!source.runtimeBundle&&admittedSession.negotiatedCapabilities.contains("pointDependencyIsolationV1")){
+        if(!admittedCapabilities.contains("pointDependencyIsolationV1"))
+            return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_DEPENDENCY_ISOLATION_REQUIRED")));
+        publication.requiredCapabilities.insert("pointDependencyIsolationV1");
+    }
     if (!source.runtimeBundle && expectedStatus != PublicationTaskStatus::ActualUnknown) {
         // Every new activation uses the same snapshot protocol, regardless of size.
         const auto name = QStringLiteral("pointSnapshotCompactV2");

@@ -1,0 +1,3 @@
+-- Existing BLOB columns have no byte-length CHECK constraints.
+-- Application limits: calculation 16 MiB; alarm state/anchor/mono 64 MiB;
+-- observation recovery operation/installation 128 MiB. No data rewrite.

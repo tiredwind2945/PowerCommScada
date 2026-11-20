@@ -65,7 +65,39 @@ class MySqlAlarmAnchorTest final:public QObject {
 private slots:
     void atomicTrustedEvidencePointScopeWatermarksAndArchive();
     void largeTrustedSnapshotPersistsWithoutRules();
+    void coverageArchiveChecksUnobservedPublishedBindings();
 };
+void MySqlAlarmAnchorTest::coverageArchiveChecksUnobservedPublishedBindings()
+{
+    const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+    if(!database.startsWith("powercommscada_alarm_anchor_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable anchor database required");
+    MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+    const auto name=QStringLiteral("coverage-anchor-fixture");
+    {
+        auto fixture=QSqlDatabase::addDatabase("QMYSQL",name);fixture.setHostName(config.host);fixture.setPort(config.port);fixture.setDatabaseName(database);QVERIFY(fixture.open("root",{}));QSqlQuery sql(fixture);
+        QVERIFY(sql.exec("INSERT INTO projects VALUES('coverage-project','coverage archive','active','coverage-revision',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        QVERIFY(sql.exec("INSERT INTO project_revisions(revision_id,project_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES('coverage-revision','coverage-project',1,'published','fixture',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))"));
+        project::Iec104ClientSettings settings;settings.remoteAddress="127.0.0.1";settings.stationTimeZone="UTC";
+        sql.prepare("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES('coverage-revision','channel-1','node-1','acquisition','iec104',1,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");sql.addBindValue(QString::fromUtf8(project::encodeIec104ClientSettings(settings)));QVERIFY(sql.exec());
+        for(int i=1;i<=2;++i){sql.prepare("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at,iec104_inputs) VALUES('coverage-revision',?,'single_point',?,'',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)");sql.addBindValue(QString("point-%1").arg(i));sql.addBindValue(QString("point %1").arg(i));sql.addBindValue(QString::fromUtf8(project::encodeIec104InputBindings({{QString("binding-%1").arg(i),"channel-1",quint32(i),1,true}})));QVERIFY(sql.exec());}
+        auto candidate=record("coverage-anchor");candidate.rules.clear();candidate.anchor.identity.projectId="coverage-project";candidate.anchor.identity.configRevision="coverage-revision";
+        auto &snapshot=candidate.snapshot;snapshot.identity.projectId="coverage-project";snapshot.identity.configRevision="coverage-revision";snapshot.points.remove("point-2");snapshot.sourceGenerations.remove("binding-2");
+        QVector<PowerComm::ForwardWire::PointCoverageBinding> bindings{{"point-1","binding-1","channel-1","iec104","singlePoint",1},{"point-2","binding-2","channel-1","iec104","singlePoint",1}};
+        snapshot.coverage=realtime::PointCoverageSnapshot{};auto &coverage=*snapshot.coverage;
+        coverage.catalogDigest=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"coverage-project",u"coverage-revision",u"node-1",bindings);
+        for(const auto &binding:bindings)coverage.entries.insert(binding.pointId,{binding,binding.pointId==u"point-1"?realtime::PointAvailability::Current:realtime::PointAvailability::MissingFirstValue,0});candidate.anchor.catalogDigest=coverage.catalogDigest;
+        auto connected=MySqlAlarmRecoveryAnchorRepository::connect(config,{});QVERIFY(connected);auto repository=connected.takeValue();
+        auto forged=candidate;forged.snapshot.coverage->entries["point-2"].binding.bindingId="forged";bindings[1].bindingId="forged";forged.snapshot.coverage->catalogDigest=PowerComm::ForwardWire::pointCoverageCatalogDigest(u"coverage-project",u"coverage-revision",u"node-1",bindings);forged.anchor.catalogDigest=forged.snapshot.coverage->catalogDigest;
+        const auto rejected=repository->appendWithCheckpoints(forged,{}, {100,0});QVERIFY(!rejected);QCOMPARE(rejected.error().diagnosticCode,QString("ALARM_ANCHOR_BINDING_INVALID"));
+        QVERIFY(sql.exec("CREATE TRIGGER coverage_anchor_fail BEFORE INSERT ON alarm_recovery_anchor_points FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='coverage rollback'"));QVERIFY(!repository->appendWithCheckpoints(candidate,{}, {100,0}));QVERIFY(sql.exec("DROP TRIGGER coverage_anchor_fail"));
+        QVERIFY(sql.exec("SELECT COUNT(*) FROM alarm_recovery_anchors WHERE project_id='coverage-project'"));QVERIFY(sql.next());QCOMPARE(sql.value(0).toInt(),0);sql.finish();
+        const auto saved=repository->appendWithCheckpoints(candidate,{}, {100,0});QVERIFY2(saved,saved?"":qPrintable(saved.error().diagnosticCode));const auto duplicate=repository->appendWithCheckpoints(candidate,{}, {100,0});QVERIFY(duplicate);QCOMPARE(duplicate.value().ordinal,saved.value().ordinal);
+        QVERIFY(sql.exec("SELECT record_bytes FROM alarm_recovery_anchors WHERE anchor_id='coverage-anchor'"));QVERIFY(sql.next());alarm::AlarmRecoveryAnchorRecord restored;QVERIFY(alarm::decodeAlarmRecoveryAnchorRecord(sql.value(0).toByteArray(),&restored));sql.finish();QVERIFY(restored.snapshot.coverage);QCOMPARE(restored.snapshot.coverage->entries.size(),2);QCOMPARE(restored.snapshot.points.size(),1);QCOMPARE(restored.snapshot.availability,realtime::PartitionAvailability::Stale);
+        const auto healthy=repository->find(u"coverage-project",u"point-1",saved.value().ordinal);QVERIFY(healthy&&healthy.value());const auto missing=repository->find(u"coverage-project",u"point-2",saved.value().ordinal);QVERIFY(missing&&!missing.value()); // No fabricated point can enter legacy replay.
+        repository.reset();fixture.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+}
 void MySqlAlarmAnchorTest::largeTrustedSnapshotPersistsWithoutRules()
 {
     const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");

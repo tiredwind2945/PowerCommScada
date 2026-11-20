@@ -15,6 +15,7 @@ struct PointSnapshotBoundary
     int pointCount = 0;
     int chunkCount = 0;
     quint64 nextSequence = 0;
+    QByteArray catalogDigest;
 };
 
 struct PointSnapshotValue
@@ -27,6 +28,7 @@ struct PointSnapshotValue
     Quality quality;
     std::optional<SourceInstant> sourceTime;
     UtcInstant receivedTime;
+    bool observed = true;
 };
 
 struct PointSnapshotChunk

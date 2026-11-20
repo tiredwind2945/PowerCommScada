@@ -57,6 +57,8 @@ python3 packaging/product/deploy.py install --package /absolute/path/to/package.
 
 ## 显式启动、停止与状态
 
+三业务备份恢复已按最小范围冻结：Linux 用户模式 MySQL 可做维护备份；恢复工具只到待启用身份核查及启用前回退，**不提供恢复副本的业务启用**，不等于完整实例恢复交付。操作前阅读[最小操作说明](../../docs/interfaces/普通ZIP备份恢复最小操作说明.md)。systemd 维护、恢复网页和节点/队列对账暂缓，不影响下述原有普通启停入口；不得手改恢复代次绕过启动保护。
+
 ```sh
 python3 packaging/product/deploy.py start --prefix /absolute/new-install
 python3 packaging/product/deploy.py status --prefix /absolute/new-install

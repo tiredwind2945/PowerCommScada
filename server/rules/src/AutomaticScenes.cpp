@@ -1,6 +1,31 @@
 #include "powercommscada/rules/AutomaticScenes.h"
 #include <cmath>
 namespace powercommscada::rules {
+std::optional<realtime::PointDependencyIndex> AutomaticScenes::dependencyIndex(const control::ControlTargetSet &set) {
+    if(!control::validateControlTargetSet(set))return {};
+    QVector<realtime::PointDependencyConsumer> consumers;
+    for(const auto &scene:set.scenes){
+        if(!scene.enabled||!scene.trigger)continue;
+        realtime::PointDependencyConsumer consumer;consumer.id=scene.sceneId;
+        QSet<realtime::PointDependencySource> sources{{scene.trigger->nodeId,scene.trigger->pointId}};
+        for(const auto &step:scene.steps)for(const auto &target:set.targets)if(target.targetId==step.targetId){
+            sources.insert({target.nodeId,target.pointId});
+            for(const auto &permit:target.permissives)sources.insert({target.nodeId,permit.pointId});
+            if(target.feedback)sources.insert({target.nodeId,target.feedback->pointId});
+        }
+        for(const auto &source:sources)consumer.sources.append(source);
+        consumers.append(std::move(consumer));
+    }
+    return realtime::PointDependencyIndex::build(set.projectId,set.revisionId,consumers,{16,784,49,784,1});
+}
+void AutomaticScenes::reset(QStringView project,const QSet<QString> &scenes) {
+    for(const auto &scene:scenes)m_baselines.remove(project.toString()+QChar(0x1f)+scene);
+}
+void AutomaticScenes::baseline(const control::ControlTargetSet &set,const control::ControlScene &scene,
+    const realtime::PointPartitionBatch &batch,const realtime::PointPartitionUpdate &update) {
+    reset(set.projectId,{scene.sceneId});
+    (void)edge(set,scene,batch,update);
+}
 std::optional<bool> AutomaticScenes::condition(const control::ControlSceneTrigger &t,const realtime::PointState &p) {
     using namespace realtime;
     if(p.pointId!=t.pointId||p.bindingId!=t.bindingId||!p.sourceGeneration

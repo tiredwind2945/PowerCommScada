@@ -8,6 +8,7 @@
 #include <QFuture>
 #include <QObject>
 #include <QVector>
+#include <QMap>
 
 #include <functional>
 #include <optional>
@@ -26,6 +27,8 @@ struct RealtimePointSetQuery
 {
     QString projectId;
     QVector<RealtimePointSetReference> points;
+    QString expectedRevision;
+    QMap<QString, QVector<RealtimePointSetReference>> summaryGroups;
 };
 
 /// 一次当前会话读取授权一个有界点集；任一点无权时，不读取或返回部分结果。
@@ -47,6 +50,7 @@ public:
 
     RealtimePointSetHttpApi(identity::BoundedAuthenticationWorker &worker,
                             SnapshotReader reader, QObject *parent = nullptr);
+    QFuture<transport::HttpResponse> summarize(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> latestPoints(const transport::HttpRequest &request);
     // Internal only: references resolved from an authorized published screen.
     QFuture<transport::HttpResponse> latestScreenPoints(const transport::HttpRequest &request, const RealtimePointSetQuery &query);

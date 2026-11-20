@@ -308,9 +308,10 @@ QFuture<transport::HttpResponse> AuthenticationHttpApi::login(
         [context](identity::AuthenticationResult result) mutable {
             if (!result.succeeded()) {
                 qCInfo(lcAuthenticationAudit).noquote()
-                    << QStringLiteral("login requestId=%1 outcome=%2")
+                    << QStringLiteral("login requestId=%1 outcome=%2 diagnostic=%3")
                            .arg(context.requestId)
-                           .arg(static_cast<int>(result.outcome));
+                           .arg(static_cast<int>(result.outcome))
+                           .arg(static_cast<int>(result.diagnostic));
                 auto response = authenticationErrorResponse(result.outcome,
                                                             context);
                 disableCaching(&response);

@@ -1,3 +1,4 @@
+import {maximumAlarmRules} from './capacity.mjs';
 import {createCurrentReminder} from './reminder.mjs';
 
 // One scoped reader, one request, no retained alarm archive. Aborted/late
@@ -18,7 +19,7 @@ export function createWorkspaceReminder({read,onChange,onSound=()=>{},onExpired=
    const body=await Promise.race([read(active.signal),aborted]);
    if(token!==generation||disposed)return;
    if(active.signal.aborted)throw new Error('读取超时');
-   if(!Array.isArray(body.states)||body.states.length>256||new Set(body.states.map(item=>item.rule.ruleId)).size!==body.states.length)throw new Error('告警列表无效');
+   if(!Array.isArray(body.states)||body.states.length>maximumAlarmRules||new Set(body.states.map(item=>item.rule.ruleId)).size!==body.states.length)throw new Error('告警列表无效');
    const result=reminder.observe(body.states,now());
    emit({count:result.count,status:'current'});
    if(result.sound)onSound();

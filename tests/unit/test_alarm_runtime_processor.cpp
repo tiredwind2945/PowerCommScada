@@ -1,6 +1,8 @@
 #include "powercommscada/alarm/AlarmRuntimeProcessor.h"
 #include "powercommscada/project/AlarmRuntimePackageCodec.h"
 
+#include "powercommscada/alarm/ObservationRecovery.h"
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QSet>
 #include <QTest>
@@ -123,6 +125,9 @@ struct RuleGroup {
 class TestAlarmRuntimeProcessor : public QObject {
     Q_OBJECT
 private slots:
+    void coverageBoundaryPreservesRealSamplesAndMissingOperands();
+    void orderedCoverageEvidenceDoesNotReplayBaseline();
+    void capacityBoundaryTailUpdateAndRecoveryRecords();
     void maintenancePreservesRecordingAndBlocksActions();
     void compoundDelayAndBackupKeepOriginalConditions();
     void heartbeatTransactionsNeverNotifyControl();
@@ -149,6 +154,43 @@ private slots:
     void atomicBoundaryCompositeUsesPreparedSourcesAcrossGroups();
     void atomicBoundaryRetiresEveryOldNodeBeforeCurrentGroup();
 };
+void TestAlarmRuntimeProcessor::capacityBoundaryTailUpdateAndRecoveryRecords()
+{
+    QElapsedTimer elapsed;elapsed.start();
+    RuleGroup group(alarm::MaximumAlarmRuntimeRules);AtomicRepository repo;
+    alarm::AlarmRuntimeProcessor::State owner;int notifications=0;
+    alarm::AlarmRuntimeProcessor processor(repo,owner,[&](const auto &,quint64){++notifications;});
+    const auto baseline=processor.processBoundary(group.initial,group.rules);
+    QVERIFY2(baseline,baseline?"":qPrintable(baseline.error().diagnosticCode));
+    QCOMPARE(owner.machines.size(),size_t(alarm::MaximumAlarmRuntimeRules));
+    QCOMPARE(repo.states.size(),alarm::MaximumAlarmRuntimeRules);QCOMPARE(notifications,0);
+    const auto capture=processor.captureBoundary(group.initial,group.rules);QVERIFY(capture);
+    QCOMPARE(capture.value().size(),alarm::MaximumAlarmRuntimeRules);
+    alarm::ObservationRecoveryReport report;
+    report.startBoundaryId="start";report.endBoundaryId="end";report.streamId="raw-stream";
+    report.fromSequence=2;report.throughSequence=2;report.inputSha256=QByteArray(64,'a');report.ruleSha256=QByteArray(64,'b');
+    report.rawInputComplete=true;report.rulesComplete=true;report.states=capture.value();
+    alarm::ObservationRecoveryOperation operation{"operation","project-1","node-1",{100,0},QByteArray(64,'a'),QByteArray(64,'b'),report};
+    const auto bytes=alarm::encodeObservationRecoveryOperation(operation);QVERIFY(bytes.size()>2*1024*1024);
+    alarm::ObservationRecoveryOperation decoded;QVERIFY(alarm::decodeObservationRecoveryOperation(bytes,&decoded));
+    QCOMPARE(decoded.report.states.size(),alarm::MaximumAlarmRuntimeRules);
+    alarm::ObservationRecoveryInstallation receipt{"installation","operation","project-1","node-1",QByteArray(64,'a'),{},"raw-stream",2,2,1};
+    for(const auto &record:capture.value()){
+        alarm::AlarmStateMachine stale(record.rule);QVERIFY(stale.restoreStale(record.checkpointBytes));
+        receipt.states.append({record.rule,stale.state(),stale.checkpoint()});
+    }
+    const auto receiptBytes=alarm::encodeObservationRecoveryInstallation(receipt);QVERIFY(receiptBytes.size()>2*1024*1024);
+    alarm::ObservationRecoveryInstallation restored;QVERIFY(alarm::decodeObservationRecoveryInstallation(receiptBytes,&restored));
+    QCOMPARE(restored.states.size(),alarm::MaximumAlarmRuntimeRules);
+    auto tail=group.changes;tail.updates={group.changes.updates.last()};
+    QVERIFY(processor.processBatch(tail,group.rules,{101,999}));
+    QVERIFY(repo.states[group.rules.last().ruleId].state.active);QVERIFY(!repo.states[group.rules.first().ruleId].state.active);
+    QCOMPARE(notifications,1);
+    auto excess=group.rules;auto extra=rule();extra.ruleId="overflow";excess.append(extra);
+    QVERIFY(!processor.processBoundary(group.initial,excess));
+    QCOMPARE(owner.machines.size(),size_t(alarm::MaximumAlarmRuntimeRules));
+    qInfo()<<"capacity rules"<<group.rules.size()<<"recovery bytes"<<bytes.size()<<"installation bytes"<<receiptBytes.size()<<"elapsed ms"<<elapsed.elapsed();
+}
 void TestAlarmRuntimeProcessor::orderedChainsKeepEveryTransitionAndAtomicPrefix()
 {
     for(const int mode:{0,1,2}){
@@ -642,5 +684,103 @@ void TestAlarmRuntimeProcessor::maintenancePreservesRecordingAndBlocksActions()
     QVERIFY(processor.processBatch(batch(5,true,203),{rule()},{203,0}));QCOMPARE(actions,2);QCOMPARE(repository.transitions.size(),5);
     auto changed=request;changed.shelving->ruleScope=false;QVERIFY(!processor.acknowledge(rule(),changed,repository.stored->state.rowVersion,[]{return true;}));
 }
+void TestAlarmRuntimeProcessor::coverageBoundaryPreservesRealSamplesAndMissingOperands()
+{
+    RuleGroup group(3);
+    group.rules[1].activationDelayMillis = 5000;
+    auto composite = group.rules[1]; composite.ruleId = "combined";
+    composite.kind = alarm::AlarmConditionKind::CrossPoint; composite.severity = "warning"; composite.activationDelayMillis = 0;
+    for (const auto &source : {group.rules[1], group.rules.last()})
+        composite.inputs.append({source.ruleId, source.pointId, source.bindingId, source.channelId});
+    group.rules.append(composite);
+    const auto missing = group.rules[2];
+    auto &inhibited = group.rules[0]; inhibited.severity = "warning";
+    inhibited.inhibition = alarm::AlarmInhibition{missing.ruleId, missing.pointId, missing.bindingId, missing.channelId};
+    QVector<PowerComm::ForwardWire::PointCoverageBinding> catalog;
+    for (const auto &point : group.initial.points)
+        catalog.append({point.pointId, point.bindingId, point.channelId, "iec104", "singlePoint", 1});
+    group.initial.coverage = realtime::PointCoverageSnapshot{
+        PowerComm::ForwardWire::pointCoverageCatalogDigest(group.initial.identity.projectId,
+            group.initial.identity.configRevision, group.initial.identity.nodeId, catalog), {}};
+    for (const auto &entry : catalog) group.initial.coverage->entries.insert(entry.pointId,
+        {entry, realtime::PointAvailability::Current, 1});
+    group.initial.points.remove(missing.pointId);
+    group.initial.coverage->entries[missing.pointId].availability = realtime::PointAvailability::MissingFirstValue;
+    AtomicRepository repository; alarm::AlarmRuntimeProcessor::State state;
+    alarm::AlarmRuntimeProcessor processor(repository, state);
+    const auto result = processor.processBoundary(group.initial, group.rules);
+    QVERIFY2(result, result ? "" : qPrintable(result.error().diagnosticCode));
+    QCOMPARE(result.value(), 4);
+    for (const auto &id : {inhibited.ruleId, missing.ruleId, composite.ruleId}) {
+        const auto &saved = repository.states[id];
+        QVERIFY(!saved.state.synchronized); QVERIFY(saved.state.indeterminate);
+        QVERIFY(saved.state.coverageEvidence); QVERIFY(!saved.state.lastPoint);
+        QVERIFY(alarm::validateAlarmRuntimeRecord(saved));
+        alarm::AlarmRuntimeRecord decoded;
+        const auto bytes = alarm::encodeAlarmRuntimeRecord(saved);
+        QCOMPARE(QJsonDocument::fromJson(bytes).object()["schemaVersion"], QJsonValue(6));
+        QVERIFY(alarm::decodeAlarmRuntimeRecord(bytes, &decoded));
+        QCOMPARE(decoded.checkpointBytes, saved.checkpointBytes);
+    }
+    QVERIFY(repository.states[group.rules[1].ruleId].state.synchronized);
+    QVERIFY(!repository.states[group.rules[1].ruleId].state.indeterminate);
+    QVERIFY(repository.transitions.isEmpty());
+    realtime::PointPartitionStore store; QVERIFY(store.installSnapshot(group.initial));
+    auto healthy = group.initial.points.value(group.rules[1].pointId); healthy.value = true; healthy.receivedTime = {101, 999};
+    const realtime::PointEvidenceBatch observed{store.readView().identity(), 1, store.readView().catalogDigest(),
+        {{1, realtime::PointEvidenceKind::Observation, healthy.pointId, realtime::PointAvailability::Current, healthy}}};
+    QVERIFY(store.applyEvidence(observed));
+    const auto live = processor.processBatch({observed.identity, 1, {{1, healthy}}}, group.rules, {102, 0});
+    QVERIFY2(live, live ? "" : qPrintable(live.error().diagnosticCode));
+    const auto healthyBefore = repository.states[group.rules[1].ruleId];
+    QVERIFY(healthyBefore.state.pendingActive); QVERIFY(*healthyBefore.state.pendingActive);
+    QVERIFY(store.applyEvidence({store.readView().identity(), 1, store.readView().catalogDigest(),
+        {{2, realtime::PointEvidenceKind::PointUnavailable, missing.pointId, realtime::PointAvailability::SourceUnavailable, {}}}}));
+    const auto lost = processor.processCoverageBoundary(store.readView(), {missing.pointId});
+    QVERIFY2(lost, lost ? "" : qPrintable(lost.error().diagnosticCode)); QCOMPARE(lost.value(), 3);
+    QCOMPARE(repository.states[group.rules[1].ruleId].checkpointBytes, healthyBefore.checkpointBytes);
+    auto recovered = point(true, 103); recovered.pointId = missing.pointId;
+    QVERIFY(store.applyEvidence({store.readView().identity(), 1, store.readView().catalogDigest(),
+        {{3, realtime::PointEvidenceKind::Baseline, missing.pointId, realtime::PointAvailability::Current, recovered}}}));
+    const auto restored = processor.processCoverageBoundary(store.readView(), {missing.pointId});
+    QVERIFY2(restored, restored ? "" : qPrintable(restored.error().diagnosticCode)); QCOMPARE(restored.value(), 3);
+    QCOMPARE(repository.states[group.rules[1].ruleId].checkpointBytes, healthyBefore.checkpointBytes);
+    QVERIFY(repository.states[missing.ruleId].state.synchronized);
+    QVERIFY(!repository.states[missing.ruleId].state.coverageEvidence);
+    QVERIFY(repository.transitions.isEmpty());
+    // The absence of explicit directory coverage remains a whole-boundary error.
+    auto legacy = group.initial; legacy.coverage.reset();
+    QVERIFY(!processor.processBoundary(legacy, group.rules));
+}
+
+void TestAlarmRuntimeProcessor::orderedCoverageEvidenceDoesNotReplayBaseline()
+{
+    auto initial=snapshot(false);const auto original=initial.points.value("point-1");
+    const PowerComm::ForwardWire::PointCoverageBinding binding{"point-1","binding-1","channel-1","iec104","singlePoint",1};
+    initial.coverage=realtime::PointCoverageSnapshot{PowerComm::ForwardWire::pointCoverageCatalogDigest(u"project-1",u"revision-1",u"node-1",{binding}),
+        {{"point-1",{binding,realtime::PointAvailability::Current,1}}}};
+    AtomicRepository repository;alarm::AlarmRuntimeProcessor::State state;
+    QVector<quint64> emitted;alarm::AlarmRuntimeProcessor processor(repository,state,[&](const auto &t,quint64){emitted.append(t.sequence);});
+    QVERIFY(processor.processBoundary(initial,{rule()}));
+    auto recovered=original;recovered.value=true;recovered.receivedTime={101,0};
+    auto off=recovered;off.value=false;off.receivedTime={102,0};
+    auto on=recovered;on.receivedTime={103,0};
+    realtime::PointEvidenceBatch evidence{initial.identity,1,initial.coverage->catalogDigest,{
+        {1,realtime::PointEvidenceKind::PointUnavailable,"point-1",realtime::PointAvailability::SourceUnavailable,{}},
+        {2,realtime::PointEvidenceKind::Baseline,"point-1",realtime::PointAvailability::Current,recovered},
+        {3,realtime::PointEvidenceKind::Observation,"point-1",realtime::PointAvailability::Current,off},
+        {4,realtime::PointEvidenceKind::Observation,"point-1",realtime::PointAvailability::Current,on}}};
+    const auto result=processor.processEvidence(evidence,{rule()},{104,0});QVERIFY2(result,result?"":qPrintable(result.error().diagnosticCode));
+    QCOMPARE(repository.states[rule().ruleId].state.lastSequence,quint64(4));
+    QVERIFY(!emitted.contains(1));QVERIFY(!emitted.contains(2));QVERIFY(emitted.contains(4));
+    QVERIFY(std::none_of(repository.transitions.cbegin(),repository.transitions.cend(),[](const auto &t){return t.transition.sequence<=2;}));
+    const auto before=repository.states[rule().ruleId].checkpointBytes;
+    evidence.changes={{5,realtime::PointEvidenceKind::Observation,"point-1",realtime::PointAvailability::Current,off},
+        {7,realtime::PointEvidenceKind::Observation,"point-1",realtime::PointAvailability::Current,on}};
+    QVERIFY(!processor.processEvidence(evidence,{rule()},{105,0}));
+    QCOMPARE(repository.states[rule().ruleId].checkpointBytes,before); // No prefix event before sequence-gap rejection.
+    QVERIFY(state.coverageInputs.value("project-1"+QString(QChar(0x1f))+"node-1")->readView().availability()==realtime::PartitionAvailability::Stale);
+}
+
 QTEST_GUILESS_MAIN(TestAlarmRuntimeProcessor)
 #include "test_alarm_runtime_processor.moc"

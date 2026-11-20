@@ -42,6 +42,26 @@ class TestAppConfig : public QObject
     Q_OBJECT
 
 private slots:
+    void recoveryReviewRequiresIdentityAndRejectsExecution() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        QJsonObject identity{{"enabled",true},{"bootstrapDefaultAdministrator",false},
+            {"allowedOrigins",QJsonArray{"http://127.0.0.1:8080"}},
+            {"mysql",QJsonObject{{"databaseName","candidate"},{"username","review"},{"allowEmptyPassword",true}}},
+            {"passwordPepperSecretRefs",QJsonObject{{"identity.password.pepper.v1","env:TEST_PEPPER"}}}};
+        QJsonObject valid{{"schemaVersion",1},{"businessPresentation","auxiliary"},{"identity",identity},
+            {"recoveryReview",QJsonObject{{"generationId","restored-1"},{"requestId","restore-1"}}}};
+        const auto load=[&](const QJsonObject &value){return loadAppConfig(writeConfigFile(dir,QJsonDocument(value).toJson()));};
+        const auto parsed=load(valid);QVERIFY2(parsed.ok(),qPrintable(parsed.errors.join('\n')));
+        QCOMPARE(parsed.config.recoveryReview.generationId,QStringLiteral("restored-1"));
+        for(const auto &review:{QJsonObject{},QJsonObject{{"generationId","../old"},{"requestId","r"}},
+                QJsonObject{{"generationId","g"},{"requestId","r"},{"enabled",true}}}) {
+            auto value=valid;value["recoveryReview"]=review;QVERIFY(!load(value).ok());
+        }
+        auto value=valid;identity["bootstrapDefaultAdministrator"]=true;value["identity"]=identity;QVERIFY(!load(value).ok());
+        value=valid;value["control"]=QJsonObject{{"enabled",true}};QVERIFY(!load(value).ok());
+        value=valid;value.remove("businessPresentation");QVERIFY(!load(value).ok());
+        value=valid;value["forwardIngress"]=QJsonObject{{"enabled",true}};QVERIFY(!load(value).ok());
+    }
     void engineeringMySqlOptionsRespectExplicitConfiguration() {
         QTemporaryDir dir;QVERIFY(dir.isValid());
         const auto load=[&](const QJsonObject &mysql){

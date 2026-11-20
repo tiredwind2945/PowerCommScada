@@ -67,7 +67,8 @@ bool PointSnapshotEncoder::encode(
     const QHash<QString, PowerComm::App::PointBinding> &bindings,
     const QVector<PowerComm::App::PointStoreEvent> &observations,
     quint64 nextSequence, int maxBatchBytes,
-    EncodedPointSnapshot *result, QString *error, bool compactCursor)
+    EncodedPointSnapshot *result, QString *error, bool compactCursor,
+    const QVector<PowerComm::ForwardWire::PointCoverageBinding> *coverageCatalog)
 {
     if (!result || !nextSequence || maxBatchBytes <= 0
         || maxBatchBytes > MaximumMessageBytes
@@ -75,8 +76,23 @@ bool PointSnapshotEncoder::encode(
         || !validId(identity.instanceId) || !validId(identity.configRevision)
         || !validId(identity.streamId) || !validId(identity.snapshotId))
         return fail(error, QStringLiteral("SNAPSHOT_CONTEXT_INVALID"));
+    const bool coverage = coverageCatalog != nullptr;
+    if (coverage) compactCursor = true;
+    QByteArray catalogDigest;
+    if (coverage) {
+        catalogDigest = PowerComm::ForwardWire::pointCoverageCatalogDigest(identity.projectId,
+            identity.configRevision, identity.nodeId, *coverageCatalog);
+        if (catalogDigest.isEmpty() || coverageCatalog->size() != bindings.size())
+            return fail(error, QStringLiteral("SNAPSHOT_CATALOG_INVALID"));
+        for (const auto &entry : *coverageCatalog) {
+            const auto found = bindings.constFind(entry.pointId);
+            if (found == bindings.cend() || found->pointId.value != entry.pointId
+                || found->id.value != entry.bindingId || found->channelId.value != entry.channelId)
+                return fail(error, QStringLiteral("SNAPSHOT_CATALOG_BINDING_MISMATCH"));
+        }
+    }
     if (bindings.size() > MaximumPoints || (!compactCursor && bindings.size() > 4096)
-        || observations.size() != bindings.size())
+        || (coverage ? observations.size() > bindings.size() : observations.size() != bindings.size()))
         return fail(error, QStringLiteral("SNAPSHOT_POINT_SET_INCOMPLETE"));
 
     QHash<QString, QJsonObject> projected;
@@ -98,9 +114,18 @@ bool PointSnapshotEncoder::encode(
             && *generation != event.propagation.originGeneration)
             return fail(error, QStringLiteral("SNAPSHOT_SOURCE_GENERATION_MISMATCH"));
         generations.insert(binding->id.value, event.propagation.originGeneration);
+        if (coverage) point.insert(QStringLiteral("availability"), QStringLiteral("current"));
         projected.insert(pointId, std::move(point));
     }
 
+    if (coverage) {
+        for (const auto &entry : *coverageCatalog) {
+            if (projected.contains(entry.pointId)) continue;
+            projected.insert(entry.pointId, {{QStringLiteral("pointId"), entry.pointId},
+                {QStringLiteral("bindingId"), entry.bindingId}, {QStringLiteral("channelId"), entry.channelId},
+                {QStringLiteral("availability"), QStringLiteral("missingFirstValue")}});
+        }
+    }
     QStringList pointIds = projected.keys();
     std::sort(pointIds.begin(), pointIds.end());
     EncodedPointSnapshot encoded;
@@ -108,7 +133,7 @@ bool PointSnapshotEncoder::encode(
     QJsonArray points;
     auto emptyChunk = [&]() {
         QJsonObject chunk = commonFields(identity, QStringLiteral("PointSnapshotChunk"));
-        if (compactCursor) chunk.insert(QStringLiteral("schemaVersion"), 2);
+        if (compactCursor) chunk.insert(QStringLiteral("schemaVersion"), coverage ? 3 : 2);
         chunk.insert(QStringLiteral("chunkIndex"), encoded.chunks.size());
         chunk.insert(QStringLiteral("points"), QJsonArray{});
         return chunk;
@@ -149,10 +174,11 @@ bool PointSnapshotEncoder::encode(
 
     const QString sequence = QString::number(nextSequence);
     QJsonObject begin = commonFields(identity, QStringLiteral("BeginPointSnapshot"));
-    if (compactCursor) begin.insert(QStringLiteral("schemaVersion"), 2);
+    if (compactCursor) begin.insert(QStringLiteral("schemaVersion"), coverage ? 3 : 2);
     begin.insert(QStringLiteral("pointCount"), projected.size());
     begin.insert(QStringLiteral("chunkCount"), encoded.chunks.size());
     begin.insert(QStringLiteral("nextSequence"), sequence);
+    if (coverage) begin.insert(QStringLiteral("catalogSha256"), QString::fromLatin1(catalogDigest.toHex()));
     encoded.begin = bytes(begin);
 
     QJsonArray sourceGenerations;
@@ -172,12 +198,13 @@ bool PointSnapshotEncoder::encode(
     encoded.cursor = bytes(cursor);
 
     QJsonObject end = commonFields(identity, QStringLiteral("EndPointSnapshot"));
-    if (compactCursor) end.insert(QStringLiteral("schemaVersion"), 2);
+    if (compactCursor) end.insert(QStringLiteral("schemaVersion"), coverage ? 3 : 2);
     end.insert(QStringLiteral("pointCount"), projected.size());
     end.insert(QStringLiteral("chunkCount"), encoded.chunks.size());
     end.insert(QStringLiteral("nextSequence"), sequence);
     end.insert(QStringLiteral("chunksSha256"),
                QString::fromLatin1(digest.result().toHex()));
+    if (coverage) end.insert(QStringLiteral("catalogSha256"), QString::fromLatin1(catalogDigest.toHex()));
     encoded.end = bytes(end);
     if (!within(encoded.begin, maxBatchBytes)
         || !within(encoded.cursor, maxBatchBytes)

@@ -380,7 +380,7 @@ QJsonObject ManagedConfigService::observationFence(){
  QJsonArray channelRows;for(const auto &c:channels)channelRows.append(c);const auto now=QDateTime::currentDateTimeUtc();return {{"schemaVersion",1},{"observedTime",QJsonObject{{"seconds",QString::number(now.toSecsSinceEpoch())},{"nanos",now.time().msec()*1000000}}},{"previousSequence","0"},{"previousMonotonicNanos","0"},{"nodeState",(m_host.runtime().state()==ProjectRuntimeState::Running||m_host.runtime().state()==ProjectRuntimeState::Degraded)?"running":"unknown"},{"sources",sources},{"channels",channelRows}};
 }
 
-bool ManagedConfigService::canRecoveryAnchor() const
+bool ManagedConfigService::canRecoveryAnchor(bool completeCoverage) const
 {
     // The first SCADA anchor repository rechecks IEC104 published ownership.
     // Keep other supported point streams available without negotiating anchors.
@@ -388,7 +388,7 @@ bool ManagedConfigService::canRecoveryAnchor() const
         if (!std::holds_alternative<PowerComm::App::Iec104Address>(binding.address)) return false;
     return m_captureValid && !m_captureId.isEmpty() && m_eventQueue
         && m_pointSource.canStream()
-        && (!m_observationMonoEnabled||m_pointSource.latest().size()==m_pointSource.bindings().size())
+        && (!m_observationMonoEnabled||completeCoverage||m_pointSource.latest().size()==m_pointSource.bindings().size())
         && m_eventQueue->status().value(QStringLiteral("ready")).toBool()
         && m_eventQueue->status().value(QStringLiteral("failedOperations")).toInteger()
             == m_captureQueueFailureGeneration;

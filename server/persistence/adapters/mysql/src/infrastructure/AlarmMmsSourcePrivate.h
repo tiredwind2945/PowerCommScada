@@ -36,7 +36,7 @@ inline bool referencesMatch(QSqlDatabase &db, QStringView project, QStringView r
     const QHash<QString,integration::forward_::PublishedInputBinding> &inputs)
 {
     QSqlQuery query(db);
-    query.prepare(QStringLiteral("SELECT a.rule_id,a.rule_version,a.point_id,a.binding_id,a.channel_id,a.conditions_json FROM project_alarm_rules a JOIN project_channels c ON c.revision_id=a.revision_id AND c.channel_id=a.channel_id WHERE a.revision_id=? AND a.node_id=? AND c.protocol_id='iec61850' LIMIT 257"));
+    query.prepare(QStringLiteral("SELECT a.rule_id,a.rule_version,a.point_id,a.binding_id,a.channel_id,a.conditions_json FROM project_alarm_rules a JOIN project_channels c ON c.revision_id=a.revision_id AND c.channel_id=a.channel_id WHERE a.revision_id=? AND a.node_id=? AND c.protocol_id='iec61850' LIMIT %1").arg(alarm::MaximumConfiguredAlarmRules + 1));
     query.addBindValue(revision.toString()); query.addBindValue(node.toString());
     if (!query.exec()) return false;
     int count=0;
