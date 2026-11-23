@@ -2,16 +2,16 @@
   "schemaVersion": 2,
   "apiVersion": "v1",
   "qtSeries": "6.10",
-  "frameworkRevision": "0c7b4330b6e74eb2c9e6e5c42e6fd7bf7f5fb91e",
+  "frameworkRevision": "6bfb15343d0b7dfd637898dbb6cd1b4f90eabbc8",
   "compatibility": {
     "matrixId": "scada-0.1-forward-0.1-app-0.10-external-input1-model6",
     "sharedWebVersion": "1.0.0",
-    "forwardContractSha256": "eb75c23077f8e20742ff509422429f46a5bfef69c8a85bbcb93745603876a546",
+    "forwardContractSha256": "82837305becc1539a657442f3bbed6e795e99308a116919c0d9cf90137327e97",
     "sharedWebSha256": "9e5d276725f8d1f0453f21d5bed8412dfd62fdeed13aa642b52b473ecadd9678",
     "sharedChannelUiVersion": "1.0.0",
     "sharedChannelUiSha256": "6a9af184829e42e46622a79bcc49166df25ef5f8e496e5e4fa174e62814e026f",
     "sharedPointUiVersion": "1.0.0",
-    "sharedPointUiSha256": "b92f432429bcaf89a7bfd96e5bfa18518d8506ac3626b2059dc953be50c0ccf3",
+    "sharedPointUiSha256": "0237a2421c95de1e6477e984793c8c8c3cdb932367621ea87f978673dca6099b",
     "sharedBindingUiVersion": "1.0.0",
     "sharedBindingUiSha256": "8f4f67fa95cbb2953de935cb313960c5fd41045b11d1d83546a1ead941275f9c"
   },
@@ -24,7 +24,8 @@
   "frameworkCapabilities": [
     "iec104-receive-batch-v1",
     "iec104-publish-batch-v1",
-    "app-publish-batch-v1"
+    "app-publish-batch-v1",
+    "app-typed-control-v2"
   ],
   "candidateValidation": "short-tests-only; remaining features and extended acceptance excluded at user request"
 }
