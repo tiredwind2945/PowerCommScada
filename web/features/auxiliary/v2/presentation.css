@@ -1,0 +1,79 @@
+/* Presentation mode keeps the monitoring workspace and persistent module navigation. */
+.topbar .button.presentation-trigger{display:inline-flex;flex-shrink:0}
+
+html[data-presentation="true"]{
+  --header-height:0px;
+  --bottom-nav-height:64px;
+}
+html[data-presentation="true"] .topbar{display:none}
+html[data-presentation="true"] .main{
+  margin:0;
+  width:100%;
+  height:calc(100dvh - var(--bottom-nav-height));
+  min-height:0;
+  padding-top:18px;
+  padding-bottom:18px;
+  overflow:auto;
+}
+html[data-presentation="true"] .bottom-navigation{height:64px}
+html[data-presentation="true"] .context-row{
+  width:100%;
+  padding-inline:0;
+  flex-wrap:wrap;
+  align-items:center;
+  column-gap:20px;
+  row-gap:10px;
+}
+html[data-presentation="true"] .context-row>div:first-child{min-width:0}
+html[data-presentation="true"] .heading-actions{margin-left:auto;flex-wrap:wrap}
+
+/* Overlays use the full content area above the persistent navigation. */
+html[data-presentation="true"] .drawer{top:0;bottom:var(--bottom-nav-height)}
+html[data-presentation="true"] .overlay-backdrop{bottom:var(--bottom-nav-height)}
+html[data-presentation="true"] .modal{top:calc(50dvh - 32px);max-height:calc(100dvh - 96px)}
+html[data-presentation="true"] .station-central{min-height:0;max-height:none;height:clamp(420px,calc(100dvh - 210px),860px)}
+html[data-presentation="true"] .station-view-body{min-height:0;flex:1 1 0}
+html[data-presentation="true"] .station-view-body>:is(.station-scene,.site-plan){min-height:0;max-height:none}
+
+@media(min-width:1001px){
+  /* Remaining viewport space determines the scene height, including offline banners. */
+  html[data-presentation="true"] .main:has(.station-dashboard){display:flex;flex-direction:column}
+  html[data-presentation="true"] .main>:is(.context-row,.notice,.overview-alert,.bottom-note){flex:0 0 auto}
+  html[data-presentation="true"] .station-dashboard{flex:1 1 0;min-height:340px;grid-auto-rows:minmax(0,1fr);align-items:stretch}
+  html[data-presentation="true"] .station-central{height:100%;min-height:0;max-height:none}
+  html[data-presentation="true"] .station-dashboard>.station-column{
+    display:flex;
+    flex-direction:column;
+    align-self:stretch;
+    min-height:0;
+    max-height:100%;
+    overflow:auto;
+    scrollbar-width:thin;
+    scrollbar-color:var(--line) transparent;
+  }
+  html[data-presentation="true"] .station-column>.panel{flex:0 0 auto}
+}
+@media(max-width:740px){
+  .topbar .button.presentation-trigger{display:inline-flex;width:32px;min-height:30px;padding:6px;font-size:0;gap:0}
+  .topbar .button.presentation-trigger .icon{width:17px;height:17px}
+  html[data-presentation="true"] .main{padding-top:14px}
+  html[data-presentation="true"] .heading-actions{margin-top:11px;gap:8px}
+  html[data-presentation="true"] .station-central{height:clamp(390px,calc(100dvh - 260px),760px)}
+}
+@media(max-width:640px){
+  .topbar .button.presentation-trigger{display:inline-flex;width:30px;min-height:28px;padding:5px;font-size:0;gap:0}
+  .topbar .button.presentation-trigger .icon{width:16px;height:16px}
+  html[data-presentation="true"] .station-central{height:clamp(390px,calc(100dvh - 280px),700px)}
+  html[data-presentation="true"] .heading-actions .overview-viewbar{width:100%}
+}
+@media(max-width:480px){.topbar:has(.presentation-trigger) .demo-tag{display:none}}
+
+/* Pending results and exit remain reachable outside the hidden application header. */
+.presentation-controls{position:fixed;z-index:40;top:18px;right:max(24px,2.5vw);display:flex;align-items:center;gap:10px}
+.presentation-controls[hidden]{display:none}
+.presentation-controls>.button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:13px;box-shadow:0 2px 8px #152e4b0c}
+.button.presentation-exit[hidden]{display:none}
+.presentation-controls .icon{width:16px;height:16px;filter:var(--icon-filter,none)}
+html[data-presentation="true"] .heading-actions{padding-right:248px}
+html[data-presentation="true"] .review-workspace{margin-top:0;height:100dvh}
+html[data-presentation="true"] .cfg-heading-actions{padding-right:248px}

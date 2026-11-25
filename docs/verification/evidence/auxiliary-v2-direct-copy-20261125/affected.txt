@@ -1,0 +1,52 @@
+TAP version 13
+# Subtest: web/tests/app-shell-render.test.mjs
+ok 1 - web/tests/app-shell-render.test.mjs
+  ---
+  duration_ms: 461.452773
+  type: 'test'
+  ...
+# Subtest: web/tests/auxiliary-v2-css.test.mjs
+ok 2 - web/tests/auxiliary-v2-css.test.mjs
+  ---
+  duration_ms: 50.628808
+  type: 'test'
+  ...
+# Subtest: web/tests/auxiliary-v2-integration.test.mjs
+ok 3 - web/tests/auxiliary-v2-integration.test.mjs
+  ---
+  duration_ms: 46.529919
+  type: 'test'
+  ...
+# Subtest: web/tests/configuration-lifecycle.test.mjs
+ok 4 - web/tests/configuration-lifecycle.test.mjs
+  ---
+  duration_ms: 60.048388
+  type: 'test'
+  ...
+# Subtest: web/tests/configuration-recovery.test.mjs
+ok 5 - web/tests/configuration-recovery.test.mjs
+  ---
+  duration_ms: 107.623311
+  type: 'test'
+  ...
+# Subtest: web/tests/module-boundaries.test.mjs
+ok 6 - web/tests/module-boundaries.test.mjs
+  ---
+  duration_ms: 229.536399
+  type: 'test'
+  ...
+# Subtest: web/tests/scada-workspace-lifecycle.test.mjs
+ok 7 - web/tests/scada-workspace-lifecycle.test.mjs
+  ---
+  duration_ms: 40.008505
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 468.373451

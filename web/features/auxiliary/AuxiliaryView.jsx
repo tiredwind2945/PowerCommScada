@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {mountAuxiliarySurface} from './native/runtime.mjs';
+import {mountAuxiliarySurface} from './v2/runtime.mjs';
 import {projectAuxiliarySnapshot} from './projection.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
@@ -8,7 +8,7 @@ import {AuxiliaryOverviewLocation} from './AuxiliaryOverviewLocation.jsx';
 import {EquipmentMonitoringLinks} from './EquipmentMonitoringLinks.jsx';
 import {EquipmentRecords} from './EquipmentRecords.jsx';
 import {ControlRuntime} from '../control/ControlRuntime.jsx';
-import nativeSurfaceStyles from './native-surface.css?url';
+import nativeSurfaceStyles from './v2/live-surface.css?url';
 import './auxiliary.css';
 import './device-cards/card-styles.css';
 import './device-cards/device-visuals.css';
@@ -18,7 +18,7 @@ export function AuxiliaryView(props){
   const root=useRef(null),surface=useRef(null),page=useRef(null),callbacks=useRef(props),[targets,setTargets]=useState({location:null,picker:null});callbacks.current=props;
   const overviewChoices=useRef([]),onOverviewChoices=useRef(choices=>{overviewChoices.current=choices;page.current?.setOverviewLocations(choices);});
   const snapshot=useMemo(()=>projectAuxiliarySnapshot(props),[props.directory,props.revisionId,props.projectName,props.points,props.readings,props.summaries,props.alarms,props.alarmMessage,props.message,props.preview]);
-  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:auxiliaryAsset,onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),overview:host.querySelector('[data-aux-overview-root]'),picker:host.querySelector('[data-aux-project-picker]'),events:host.querySelector('[data-aux-events-root]'),linkage:host.querySelector('[data-aux-linkage-root]'),control:host.querySelector('[data-aux-control-root]')};setTargets(previous=>previous.location===next.location&&previous.overview===next.overview&&previous.picker===next.picker&&previous.events===next.events&&previous.linkage===next.linkage&&previous.control===next.control&&previous.contextKey===next.contextKey?previous:next);}};}
+  const options=useRef(null);if(!options.current){const invoke=name=>(...args)=>callbacks.current[name]?.(...args);options.current={asset:auxiliaryAsset,onAppearance:invoke('onAppearance'),onVisiblePoints:invoke('onVisiblePoints'),onOpenPoint:invoke('onOpenPoint'),onRefresh:invoke('onRefresh'),onOpenAlarms:invoke('onOpenAlarms'),onAcknowledge:invoke('onAcknowledge'),onOpenGraphic:invoke('onOpenGraphic'),onOpenOpsView:invoke('onOpenOpsView'),onOpenWorkspaces:invoke('onOpenWorkspaces'),onOpenPassword:invoke('onOpenPassword'),onLogout:invoke('onLogout'),onRendered:(host,context)=>{const next={context,contextKey:JSON.stringify(context),location:host.querySelector('[data-aux-location-root]'),overview:host.querySelector('[data-aux-overview-root]'),picker:host.querySelector('[data-aux-project-picker]'),events:host.querySelector('[data-aux-events-root]'),linkage:host.querySelector('[data-aux-linkage-root]'),control:host.querySelector('[data-aux-control-root]')};setTargets(previous=>previous.location===next.location&&previous.overview===next.overview&&previous.picker===next.picker&&previous.events===next.events&&previous.linkage===next.linkage&&previous.control===next.control&&previous.contextKey===next.contextKey?previous:next);}};}
   useEffect(()=>{
     let disposed=false;const shadow=root.current.shadowRoot||root.current.attachShadow({mode:'open'}),styles=document.createElement('link'),host=document.createElement('section');
     styles.rel='stylesheet';styles.href=nativeSurfaceStyles;host.className='aux-app aux-native';host.dataset.preview=String(props.preview===true);host.setAttribute('aria-label',props.preview?'辅控业务页面草稿预览':'辅控运行监控');surface.current=host;shadow.replaceChildren(styles,host);

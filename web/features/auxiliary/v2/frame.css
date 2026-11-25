@@ -1,0 +1,42 @@
+@import './surface.css';
+/* Host adapters for the copied v2 surface, scoped to the auxiliary business. */
+.pc-app-shell[data-auxiliary-v2="true"] > .pc-brand-bar {display:none;}
+.pc-app-shell[data-auxiliary-v2="true"] > .pc-workspace-layout {display:block; min-height:100dvh;}
+.pc-app-shell[data-auxiliary-v2="true"] > .pc-workspace-layout > #workspace-navigation {display:none;}
+.pc-app-shell[data-auxiliary-v2="true"] .pc-workspace-main {padding:0; overflow:visible;}
+.aux-v2-frame {min-height:100dvh; background:var(--bg);}
+.aux-v2-frame > .topbar {z-index:60;}
+.aux-v2-frame .top-right {position:relative;}
+.aux-v2-frame .aux-v2-account {position:absolute;right:0;top:48px;z-index:80;display:grid;min-width:150px;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow);}
+.aux-v2-frame .aux-v2-account button {padding:10px 14px;text-align:left;color:var(--ink);}
+.aux-v2-frame .aux-v2-runtime-workspace {padding-top:68px;}
+.aux-v2-frame .aux-v2-connected-main {overflow:auto;padding-bottom:24px;}
+.aux-v2-frame .scada-workspace .scada-business-views {padding:0;border:0;}
+.aux-v2-frame .engineering-sidebar,.aux-v2-frame .ops-tabs {display:none;}
+.aux-v2-frame .scada-workspace #engineering-layout {display:block;}
+.aux-v2-frame .scada-workspace #engineering-main {padding:0;overflow:visible;}
+.aux-v2-frame .aux-monitor {margin:0;}
+.aux-v2-frame .aux-prototype-host {height:calc(100dvh - 68px);}
+.aux-v2-frame .aux-v2-connected-runtime > .scada-workspace:not([data-workspace="ops"]) {padding:24px;}
+.aux-v2-frame .cfg-sidebar .cfg-nav-group button:disabled {opacity:.5;cursor:not-allowed;}
+@media(max-width:760px){
+ .aux-v2-frame .topbar {height:auto;min-height:68px;flex-wrap:wrap;gap:6px;padding:8px 12px;}
+ .aux-v2-frame .brand {margin-right:auto;}
+ .aux-v2-frame .brand-name {font-size:16px;}
+ .aux-v2-frame .workspace {display:flex;order:3;width:100%;justify-content:center;}
+ .aux-v2-frame .top-user {display:flex;}
+ .aux-v2-frame .top-right>.button {display:inline-flex;min-height:34px;padding:6px;font-size:0;}
+ .aux-v2-frame .top-right>.button .icon {width:18px;height:18px;}
+ .aux-v2-frame .top-right>.button>span:not(.appearance-swatch) {display:none;}
+ .aux-v2-frame .workspace button {padding:8px 14px;}
+ .aux-v2-frame .review-workspace {display:flex;flex-direction:column;margin-top:116px;height:auto;min-height:calc(100dvh - 116px);}
+ .aux-v2-frame .cfg-sidebar {border-right:0;border-bottom:1px solid var(--line);padding:10px;}
+ .aux-v2-frame .cfg-project,.aux-v2-frame .cfg-sidebar-bottom {display:none;}
+ .aux-v2-frame .cfg-sidebar nav {display:flex;gap:8px;overflow:auto;}
+ .aux-v2-frame .cfg-nav-group {display:flex;gap:4px;margin:0;}
+ .aux-v2-frame .cfg-nav-group p {display:none;}
+ .aux-v2-frame .cfg-nav-group button {width:auto;white-space:nowrap;min-height:40px;}
+ .aux-v2-frame .cfg-main {padding:12px;}
+ .aux-v2-frame .aux-v2-runtime-workspace {padding-top:116px;}
+ .aux-v2-frame .aux-prototype-host {height:calc(100dvh - 116px);}
+}

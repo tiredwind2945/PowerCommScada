@@ -1,0 +1,25 @@
+.temperature-history{min-width:0;margin:12px 0 0;color:var(--ink);font-size:12px;line-height:1.55}
+.temperature-history-summary{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 14px}
+.temperature-history-summary strong{font-size:13px;font-weight:600}
+.temperature-history-summary>span,.temperature-history-window,.temperature-history-note{color:var(--muted)}
+.temperature-history-range{margin:8px 0 3px;color:var(--muted)}
+.temperature-history-range>span{display:block;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.temperature-history-window{margin:0 0 8px;font-size:11px}
+.temperature-history-chart{width:100%;height:auto;display:block;overflow:visible}
+.temperature-history-chart text{font:11px sans-serif;fill:var(--muted)}
+.temperature-history-grid{stroke:var(--line-soft);stroke-width:1}
+.temperature-history-limit{stroke:#bc883c;stroke-width:1;stroke-dasharray:4 4}
+.temperature-history-chart .temperature-history-limit-label{fill:#ae7729}
+.temperature-history-point{fill:var(--blue);stroke:var(--surface);stroke-width:1.5}
+.temperature-history-chart .temperature-history-value{fill:var(--ink);font-weight:600}
+.temperature-history-chart .temperature-history-invalid{fill:var(--muted);font-size:18px}
+.temperature-history-note,.temperature-history-warning{margin:9px 0 0}
+.temperature-history-warning{color:var(--ink);padding:8px 10px;background:var(--surface-soft);border-left:3px solid #bc883c}
+.temperature-history-empty{padding:16px 0;color:var(--muted)}
+.temperature-history-details{margin-top:10px;border-top:1px solid var(--line-soft)}
+.temperature-history-details>summary{padding:9px 0;cursor:pointer;color:var(--blue)}
+.temperature-history-details table{width:100%;font-size:11px}
+.temperature-history-details th,.temperature-history-details td{padding:8px 5px;border-bottom:1px solid var(--line-soft);background:transparent;color:var(--ink);white-space:normal}
+.temperature-history-details th{color:var(--muted);font-weight:400}
+.temperature-history.is-mini .temperature-history-note{margin-top:2px;font-size:10px}
+.incident-trend>.temperature-history{display:block;margin:12px 0 0}

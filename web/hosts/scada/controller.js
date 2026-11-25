@@ -327,8 +327,19 @@ function openInlineSection(view) {
   element?.scrollIntoView({block:"start",behavior:"smooth"});
 }
 const engineeringViews = ["overview", "acquisition", "forwarding", "equipment", "control", "alarms", "screens", "placement", "publication", "users"];
+let auxiliaryFrameQueued=false,auxiliaryFrameKey='';
+function reportAuxiliaryFrame(){
+ if(callbacks.context?.business!=='auxiliary'||auxiliaryFrameQueued)return;
+ auxiliaryFrameQueued=true;queueMicrotask(()=>{
+  auxiliaryFrameQueued=false;if(disposed)return;
+  const navigation=Object.fromEntries(['setup',...engineeringViews].map(id=>{const button=dom.querySelector(`#engineering-nav-${id}`);return [id,{hidden:!!button?.hidden,disabled:!button||button.disabled}];}));
+  const next={engineeringView:state.engineering.view,opsView:state.opsView,pending:state.engineering.pendingEdits||simpleFlowLocked(),navigation};
+  const key=JSON.stringify(next);if(key===auxiliaryFrameKey)return;auxiliaryFrameKey=key;callbacks.onAuxiliaryState?.(next);
+ });
+}
 function renderEngineeringView() {
   if (disposed) return;
+  reportAuxiliaryFrame();
   const view = state.engineering.view;
   const single = singlePageEngineering() && sharedEngineeringView(view);
   const setupRoot = dom.querySelector("#engineering-setup-root");
@@ -2877,6 +2888,7 @@ function openAuxiliaryEngineering(reference={}){
 
 function renderRoute() {
   if (disposed) return;
+  reportAuxiliaryFrame();
   for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
     dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(currentPath === "/ops" && !!state.session && state.opsView === view));
   const workspaceAllowed = currentPath === '/engineering' ? activeModules.has('configuration')
@@ -2903,7 +2915,7 @@ function renderRoute() {
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
   ui?.updateAlarmRuntime?.({business:callbacks.context?.business,workspaceReminder:true,onProjectChanged:selectOpsProject,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
-  ui?.updateScreenRuntime?.({business:callbacks.context?.business,embeddedShell:true,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
+  ui?.updateScreenRuntime?.({onAppearance:callbacks.onAuxiliaryAppearance,business:callbacks.context?.business,embeddedShell:true,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "screen", projectId: state.opsProjectId, autoSelectFirst:state.opsAutoSelectScreen, onProjectChanged: selectOpsProject, onSessionExpired: expireSession, onOpenHistory: openOpsHistory,
     onOpenScreenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')&&activeModules.has('configuration')&&activeModules.has('screens')?()=>selectEngineeringView('screens'):undefined,
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
@@ -3254,5 +3266,16 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     ui.dispose();
   }
   update(initial);
-  return {update, canNavigate, deactivate, dispose};
+  return {update, canNavigate, deactivate, dispose, auxiliaryNavigate(action={}){
+    if(disposed||callbacks.context?.business!=='auxiliary')return;
+    if(action.workspace==='engineering'){
+      if(!workspaces().some(workspace=>workspace.entryPath==='/engineering'))return;
+      if(action.view==='setup')openSetupView();else if(action.view)selectEngineeringView(action.view);else navigate('/engineering');
+    }else if(action.workspace==='ops'){
+      if(!workspaces().some(workspace=>workspace.entryPath==='/ops'))return;
+      if(!canNavigate('/ops'))return;
+      if(action.view)state.opsView=action.view;
+      if(currentPath==='/ops')renderRoute();else navigate('/ops');
+    }else if(action.workspace==='diagnostics'&&workspaces().some(workspace=>workspace.entryPath==='/diagnostics'))navigate('/diagnostics');
+  }};
 }

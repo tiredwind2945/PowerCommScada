@@ -1,0 +1,12 @@
+@import '../../control/control.css';
+@import './surface.css';
+@import './connected.css';
+@import '../device-cards/card-styles.css';
+@import '../device-cards/device-visuals.css';
+
+/* The copied host frame owns the one v2 topbar in embedded mode. */
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .topbar.embedded-business-toolbar {display:none;}
+.aux-app[data-shell-embedded="true"] .main {margin-top:0;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) {height:100%;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) > #app {height:100%;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .main {height:calc(100% - var(--bottom-nav-height,78px)); min-height:0;}

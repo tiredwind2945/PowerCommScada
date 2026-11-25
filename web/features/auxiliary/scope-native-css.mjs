@@ -4,8 +4,9 @@ export function scopeAuxiliaryStyles(){return {
   Once(root){
     root.walkRules(rule=>{
       const source=rule.source?.input?.file?.replaceAll('\\','/')||'';
+      if(['/v2/frame.css','/v2/connected.css','/v2/live-surface.css'].some(path=>source.endsWith(path)))return;
       const cards=/\/features\/auxiliary\/device-cards\/(?:card-styles|device-visuals)\.css$/.test(source);
-      if(!source.includes('/features/auxiliary/native/')&&!cards)return;
+      if(!source.includes('/features/auxiliary/native/')&&!source.includes('/features/auxiliary/v2/')&&!cards)return;
       if(rule.parent?.type==='atrule'&&/keyframes$/i.test(rule.parent.name))return;
       rule.selectors=rule.selectors.map(selector=>{
         const scoped=selector.replace(/:root|(?<![\w-])(?:html|body)(?![\w-])|#app\b/g,'.aux-app').replace(/\.aux-app\s+\.aux-app/g,'.aux-app');

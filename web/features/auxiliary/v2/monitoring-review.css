@@ -1,0 +1,73 @@
+/* Standalone v2: share the left column between environmental and online monitoring. */
+.v2-monitoring-panel .v2-monitor-grid{grid-template-rows:repeat(2,minmax(0,1fr));gap:5px;padding:3px 10px 6px;overflow:hidden}
+html[data-theme] .v2-monitoring-panel .v2-monitor-item{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:1px;min-height:0;padding:3px 7px}
+.v2-monitor-item>span{flex:0 0 auto}
+.v2-monitor-heading{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0;line-height:16px}
+.v2-monitor-heading strong{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v2-monitor-heading>span{font-size:11px;color:var(--muted);white-space:nowrap;flex:0 0 auto}
+.v2-monitor-value-row{display:flex;align-items:baseline;justify-content:space-between;gap:5px;min-width:0;line-height:22px}
+.v2-monitoring-panel .v2-monitor-reading{font-size:18px;line-height:22px;text-align:left}
+.v2-monitoring-panel .v2-monitor-reading small{font-size:11px}
+.v2-monitoring-panel .v2-monitor-reading.is-mode{font-size:15px}
+.v2-monitor-judgment{font-size:11px;color:var(--muted);white-space:nowrap}
+.v2-monitoring-panel .v2-monitor-context{display:block;font-size:11px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v2-monitoring-panel .v2-monitor-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 12px;border-bottom:1px solid var(--line-soft);font-size:12px;line-height:18px}
+.v2-monitor-summary>span{display:flex;justify-content:center;align-items:baseline;gap:5px;white-space:nowrap;color:color-mix(in srgb,var(--ink) 20%,var(--muted))}
+.v2-monitor-summary b{font-size:18px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--ink)}
+.v2-monitor-summary b.text-amber{color:var(--amber)}
+.v2-monitor-summary .is-unknown b{color:var(--muted)}
+.v2-monitoring-panel .v2-measurement-footer{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:10px;line-height:14px;padding:0 12px 5px}
+.v2-monitoring-panel .v2-measurement-footer .link-button{font-size:11px;white-space:nowrap}
+.v2-monitor-item:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+@media(min-width:1001px) and (min-height:821px){
+ html[data-theme] .station-dashboard>.station-column.left>.v2-environment-panel{flex:1 1 0;min-height:200px}
+ html[data-theme] .station-dashboard>.station-column.left>.v2-monitoring-panel{flex:1.1 1 0;min-height:156px;container-type:size;container-name:online-monitor}
+}
+@container online-monitor (min-height:280px){
+ .v2-monitoring-panel .v2-monitor-grid{gap:8px;padding:8px 10px 5px}
+ html[data-theme] .v2-monitoring-panel .v2-monitor-item{justify-content:center;gap:3px;padding:6px 9px}
+ .v2-monitor-heading{line-height:18px}
+ .v2-monitor-heading strong{font-size:13px}
+ .v2-monitor-heading>span{font-size:12px}
+ .v2-monitor-value-row{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:3px;min-height:46px}
+ .v2-monitoring-panel .v2-monitor-reading{font-size:22px;line-height:26px}
+ .v2-monitoring-panel .v2-monitor-reading small{font-size:12px}
+ .v2-monitoring-panel .v2-monitor-reading.is-mode{font-size:18px}
+ .v2-monitor-judgment{font-size:12px;line-height:17px}
+ .v2-monitoring-panel .v2-monitor-context{font-size:12px;line-height:18px}
+ .v2-monitoring-panel .v2-measurement-footer{font-size:11px;line-height:16px;padding-bottom:6px}
+}
+.monitoring-device-drawer .drawer-head{padding:20px 22px}
+.monitoring-device-drawer .drawer-body{padding:18px 22px}
+.monitoring-device-drawer .drawer-status{gap:12px;margin-bottom:14px}
+.monitoring-device-drawer .drawer-readings{margin-bottom:16px;padding:16px}
+.monitoring-device-drawer .reading-value{font-size:32px;line-height:38px}
+.monitoring-device-drawer .reading-value.is-mode{font-size:24px}
+.monitoring-detail-section{margin:0 0 20px}
+.monitoring-detail-section h3{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;font-size:13px;font-weight:600;line-height:18px;color:var(--ink)}
+.monitoring-detail-section h3 small{font-size:11px;font-weight:400;color:var(--muted)}
+.monitoring-detail-section .facts{gap:10px}
+.monitoring-device-drawer .facts dt{white-space:nowrap;flex:0 0 auto;color:var(--muted)}
+.monitoring-device-drawer .facts dd{min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.monitoring-note{font-size:12px;line-height:18px;color:var(--muted);margin:9px 0 0}
+.monitoring-history-chart{display:block;width:100%;height:auto;overflow:visible}
+.monitoring-history-chart text{font-family:inherit;font-size:11px;fill:var(--muted)}
+.monitoring-chart-grid{stroke:var(--line-soft);stroke-width:1}
+.monitoring-chart-line{fill:none;stroke:var(--blue);stroke-width:2}
+.monitoring-chart-point{fill:var(--surface);stroke:var(--blue);stroke-width:2}
+.monitoring-history-table{width:100%;margin-top:12px;border-collapse:collapse;font-size:12px}
+.monitoring-history-table th,.monitoring-history-table td{padding:8px 5px;text-align:left;border-bottom:1px solid var(--line-soft);white-space:nowrap}
+.monitoring-history-table th{font-weight:400;color:var(--muted);background:var(--surface-soft)}
+.monitoring-empty{font-size:12px;line-height:18px;color:var(--muted);margin:0 0 9px}
+.monitoring-related-alarm{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line-soft)}
+.monitoring-related-alarm>div{display:flex;flex-direction:column;gap:4px}
+.monitoring-related-alarm strong{font-size:12px;color:var(--ink)}
+.monitoring-related-alarm.danger strong{color:var(--red)}
+.monitoring-related-alarm.warning strong{color:var(--amber)}
+.monitoring-related-alarm small{font-size:12px;color:var(--muted)}
+.monitoring-related-alarm .link-button{font-size:12px;white-space:nowrap}
+.monitoring-device-drawer .drawer-actions{margin-top:13px;gap:8px}
+.monitoring-device-drawer .drawer-actions .button{font-size:12px}
+.monitoring-binding-details{padding:12px 0;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+.monitoring-binding-details summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.monitoring-binding-details .facts{margin-top:14px}
