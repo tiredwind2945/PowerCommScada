@@ -19,7 +19,7 @@ import html from ${JSON.stringify(path.join(root,'web/hosts/scada/workspace.html
 const mode=new URLSearchParams(location.search).get('case');
 const result=window.result={writes:[],plans:[],queries:0,navigations:[],target:null,contextReads:0,mounts:0,unmounts:0,screenReads:0};
 const project={projectId:'fixture',name:'测试工程',status:'pending_activation',rowVersion:'1',activeRevisionId:null};
-const business=mode.startsWith('central-')?'central':'forward';
+const business=mode.startsWith('central-')?'central':mode.startsWith('auxiliary-')?'auxiliary':'forward';
 const contexts={business,modules:['configuration','monitoring'],workspaces:[{id:'engineering',name:'工程配置',entryPath:'/engineering'},{id:'ops',name:'运行监控',entryPath:'/ops'}]};
 const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
 if(mode==='authority'){
@@ -84,6 +84,12 @@ if(mode==='authority'){
  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
  assert.equal(await page.evaluate(()=>window.result.screenReads),0,'automatic publication must not wait for preview screens');
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
+ await page.goto(url+'/?case=auxiliary-publish');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
+ await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
+ assert.equal(await page.evaluate(()=>window.result.screenReads),0,'auxiliary publication also skips optional preview reads');
+ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
+ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/setup').length),1);
+ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/generate').length),1);
  await page.goto(url+'/?case=central-save');await page.getByRole('button',{name:'保存草稿',exact:true}).click();
  await page.waitForFunction(()=>window.result.screenReads===1,{timeout:12000});
  assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false,'saving still loads the preview and never dispatches');assert.equal(await page.evaluate(()=>window.result.plans[0].detail),undefined,'saving retains the full plan');
@@ -94,6 +100,6 @@ if(mode==='authority'){
  await page.goto(url+'/?case=authority');await page.getByRole('button',{name:'模拟发布范围变化'}).click();await page.getByRole('heading',{name:'正在同步配置与发布状态'}).waitFor();
  await page.waitForFunction(()=>window.result.mounts>=2,{timeout:12000});assert.equal(new URL(page.url()).pathname,'/engineering');
  const authority=await page.evaluate(()=>window.result);assert.ok(authority.contextReads>=4);assert.ok(authority.unmounts>=1);assert.ok(!authority.navigations.includes('/workspaces'));assert.equal(await page.getByRole('button',{name:'重新核验并刷新'}).count(),0);assert.deepEqual(errors,[]);
- console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.');
+ console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; auxiliary/central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.');
  }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

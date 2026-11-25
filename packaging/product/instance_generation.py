@@ -81,6 +81,8 @@ def save_binding(record, selected, generation_id, *, business, instance_id, iden
 
 def resolve(record):
     """Resolve once under the runtime lock before preparing any component."""
+    if record.get('schemaVersion') == 4:
+        raise BackupError('SQLITE_INSTANCE_REQUIRES_ITS_OWN_BACKUP_AND_RECOVERY_WORKFLOW')
     root = directory(record)
     if not root.exists() and not root.is_symlink():
         return record

@@ -1,0 +1,16 @@
+[Unit]
+Description=PowerCommSCADA SQLite local instance
+StartLimitIntervalSec=60
+StartLimitBurst=5
+[Service]
+Type=simple
+WorkingDirectory=/home/epacs/powercommscada-instance-20261125
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /home/epacs/powercommscada-instance-20261125/control/start.py
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=25
+UMask=0077
+[Install]
+WantedBy=default.target

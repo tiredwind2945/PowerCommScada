@@ -25,6 +25,7 @@ public:
     DbResult<project::LogicalPoint> createInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion) override;
+    DbResult<project::LogicalPoint> createReferencedInDraft(const project::LogicalPoint &, quint64, QStringView referencePointId, quint64 expectedReferenceVersion);
     DbResult<quint64> createBatchInDraft(const QVector<project::LogicalPoint> &,
         quint64 expectedRevisionRowVersion) override;
     DbResult<std::optional<project::LogicalPoint>> find(
@@ -37,7 +38,7 @@ public:
     DbResult<QList<project::LogicalPoint>> searchInChannel(
         QStringView revisionId, QStringView afterPointId, QStringView channelId, QStringView text, int limit);
     DbResult<project::LogicalPointPage> pageInChannel(QStringView revisionId,
-        QStringView channelId, QStringView text, int pageNumber, int pageSize, bool lastPage = false);
+        QStringView channelId, QStringView text, int pageNumber, int pageSize, bool lastPage = false, QStringView kind = {});
     DbResult<project::LogicalPoint> updateInDraft(
         const project::LogicalPoint &candidate,
         quint64 expectedRevisionRowVersion,
@@ -86,6 +87,7 @@ public:
 
 private:
     class Impl;
+    DbResult<project::LogicalPoint> createPointInDraft(const project::LogicalPoint &, quint64, QStringView, quint64);
     explicit MySqlLogicalPointRepository(std::unique_ptr<Impl> impl);
     DbResult<void> lockDraft(const project::LogicalPoint &point,
                              quint64 expectedRevisionRowVersion);
@@ -96,7 +98,7 @@ private:
                                                  QStringView pointId);
     DbResult<QList<project::LogicalPoint>> listFiltered(
         QStringView revisionId, QStringView afterPointId, QStringView channelId,
-        QStringView search, int limit, qint64 offset = 0);
+        QStringView search, int limit, qint64 offset = 0, QStringView kind = {});
     DbResult<project::HistorySelectionPreview> loadHistorySelection(
         QStringView projectId, QStringView revisionId,
         const QMap<QString, history::HistoryRecordPolicy> &manualPolicies, bool fromStoredPolicies);

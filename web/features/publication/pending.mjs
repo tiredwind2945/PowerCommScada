@@ -1,3 +1,4 @@
+import {durableConfigurationStorage} from '../project/configuration-storage.mjs';
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?![\s\S])/.test(value);
 const version=value=>typeof value==='string'&&/^[1-9][0-9]*$(?![\s\S])/.test(value)&&BigInt(value)<18446744073709551615n;
 const exact=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===fields.length&&fields.every(key=>Object.hasOwn(value,key));
@@ -18,11 +19,11 @@ export function publicationBatchIntent(context,action,{operationId,batchId,sourc
  if(!validPublicationBatchIntent(intent,context))throw Error('批次原请求范围或版本无效。');return intent;
 }
 export function readPublicationBatchPending(context,storage){
- try{storage??=globalThis.sessionStorage;const raw=storage?.getItem(key(context));if(!raw||raw.length>16384)return null;const value=JSON.parse(raw);return validPublicationBatchIntent(value,context)?value:null;}catch{return null;}
+ try{storage??=durableConfigurationStorage();const raw=storage?.getItem(key(context));if(!raw||raw.length>16384)return null;const value=JSON.parse(raw);return validPublicationBatchIntent(value,context)?value:null;}catch{return null;}
 }
 export function savePublicationBatchPending(context,intent,storage){
- try{storage??=globalThis.sessionStorage;if(!validPublicationBatchIntent(intent,context))return false;const encoded=JSON.stringify(intent),old=storage?.getItem(key(context));if(encoded.length>16384||old&&old!==encoded||!storage)return false;storage.setItem(key(context),encoded);return storage.getItem(key(context))===encoded;}catch{return false;}
+ try{storage??=durableConfigurationStorage();if(!validPublicationBatchIntent(intent,context))return false;const encoded=JSON.stringify(intent),old=storage?.getItem(key(context));if(encoded.length>16384||old&&old!==encoded||!storage)return false;storage.setItem(key(context),encoded);return storage.getItem(key(context))===encoded;}catch{return false;}
 }
 export function clearPublicationBatchPending(context,operationId,storage){
- try{storage??=globalThis.sessionStorage;if(readPublicationBatchPending(context,storage)?.request.operationId===operationId)storage.removeItem(key(context));}catch{/* A retained receipt is queried again after refresh. */}
+ try{storage??=durableConfigurationStorage();if(readPublicationBatchPending(context,storage)?.request.operationId===operationId)storage.removeItem(key(context));}catch{/* A retained receipt is queried again after refresh. */}
 }

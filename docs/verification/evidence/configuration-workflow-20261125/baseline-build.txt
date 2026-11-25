@@ -1,0 +1,169 @@
+vite v6.4.2 building for production...
+transforming...
+
+/assets/home/gear.svg referenced in /assets/home/gear.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-regular.svg referenced in /assets/home/central-nav-clipboard-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-clipboard-duotone.svg referenced in /assets/home/central-nav-clipboard-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-regular.svg referenced in /assets/home/central-nav-squares-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-squares-duotone.svg referenced in /assets/home/central-nav-squares-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-regular.svg referenced in /assets/home/central-nav-database-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-database-duotone.svg referenced in /assets/home/central-nav-database-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-regular.svg referenced in /assets/home/central-nav-file-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-file-duotone.svg referenced in /assets/home/central-nav-file-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-regular.svg referenced in /assets/home/central-nav-bell-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-bell-duotone.svg referenced in /assets/home/central-nav-bell-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-regular.svg referenced in /assets/home/central-nav-stack-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-stack-duotone.svg referenced in /assets/home/central-nav-stack-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-regular.svg referenced in /assets/home/central-nav-arrows-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-arrows-duotone.svg referenced in /assets/home/central-nav-arrows-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-regular.svg referenced in /assets/home/central-nav-drives-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-drives-duotone.svg referenced in /assets/home/central-nav-drives-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-regular.svg referenced in /assets/home/central-nav-sliders-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-sliders-duotone.svg referenced in /assets/home/central-nav-sliders-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-regular.svg referenced in /assets/home/central-nav-shield-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-shield-duotone.svg referenced in /assets/home/central-nav-shield-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-regular.svg referenced in /assets/home/central-nav-users-regular.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+
+/assets/home/central-nav-users-duotone.svg referenced in /assets/home/central-nav-users-duotone.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+✓ 4902 modules transformed.
+✗ Build failed in 2.06s
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+Could not resolve "../../../contracts/equipment/v1/card-template-catalog.json" from "../../../../tmp/unified-configuration-20261125/baseline-web/features/equipment/card-template-model.mjs"
+file: /tmp/unified-configuration-20261125/baseline-web/features/equipment/card-template-model.mjs
+    at getRollupError (file:///home/epacs/Code/powercommscada/web/node_modules/rollup/dist/es/shared/parseAst.js:319:41)
+    at error (file:///home/epacs/Code/powercommscada/web/node_modules/rollup/dist/es/shared/parseAst.js:315:42)
+    at ModuleLoader.handleInvalidResolvedId (file:///home/epacs/Code/powercommscada/web/node_modules/rollup/dist/es/shared/node-entry.js:22474:24)
+    at file:///home/epacs/Code/powercommscada/web/node_modules/rollup/dist/es/shared/node-entry.js:22434:26 {
+  code: 'UNRESOLVED_IMPORT',
+  exporter: '../../../contracts/equipment/v1/card-template-catalog.json',
+  id: '/tmp/unified-configuration-20261125/baseline-web/features/equipment/card-template-model.mjs',
+  watchFiles: [
+    '/tmp/unified-configuration-20261125/baseline-web/index.html',
+    '/tmp/unified-configuration-20261125/baseline-web/app/main.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/package.json',
+    '/home/epacs/Code/powercommscada/web/node_modules/react/jsx-runtime.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/react/index.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/react-dom/client.js',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/index.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/app/AppShell.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/app/InstanceSetup.jsx',
+    '/home/epacs/Code/powercommscada/web/node_modules/react/cjs/react-jsx-runtime.production.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/react/cjs/react.production.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/react-dom/cjs/react-dom-client.production.js',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/ScadaWorkspace.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/app/host-client.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/app/instance-entry.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/app/router.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/app/business-context.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/shared/lifecycle/authority-events.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/app/default-entry.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/app/WorkspaceNavigation.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/features/project/LocalForwardOperationOverlay.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/features/common/workspace-ui.css',
+    '/tmp/unified-configuration-20261125/baseline-web/app/management-theme.css',
+    '/tmp/unified-configuration-20261125/baseline-web/app/central-theme.css',
+    '/tmp/unified-configuration-20261125/baseline-web/app/central-navigation.css',
+    '/tmp/unified-configuration-20261125/baseline-web/app/app-shell.css',
+    '/tmp/unified-configuration-20261125/baseline-web/app/central-unified.css',
+    '/tmp/unified-configuration-20261125/baseline-web/shared/ui/controls.css',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/index.es.js',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/workspace.html',
+    '/home/epacs/Code/powercommscada/web/node_modules/scheduler/index.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/react-dom/index.js',
+    '/tmp/unified-configuration-20261125/baseline-web/shared/http/scada-http.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/features/common/same-origin.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/views.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/features/project/local-forward-client.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/lifecycle.mjs',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/scada.css',
+    '/tmp/unified-configuration-20261125/baseline-web/shared/ui/engineering-ui.jsx',
+    '/tmp/unified-configuration-20261125/baseline-web/features/system-info/SystemInfoWorkspace.jsx',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Acorn.es.js',
+    '/tmp/unified-configuration-20261125/baseline-web/features/project/local-forward-operation.mjs',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirTrafficControl.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AddressBookTabs.es.js',
+    '/tmp/unified-configuration-20261125/baseline-web/hosts/scada/controller.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AddressBook.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Airplane.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirplaneLanding.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/ssr/index.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirplaneInFlight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirplaneTaxiing.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirplaneTakeoff.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AirplaneTilt.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Alarm.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Airplay.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignBottom.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Alien.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignBottomSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignCenterHorizontal.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignCenterVertical.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignCenterHorizontalSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignCenterVerticalSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignLeftSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignRightSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignTop.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AlignTopSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AmazonLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AnchorSimple.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Anchor.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Ambulance.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AndroidLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AngularLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Angle.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Aperture.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AppStoreLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AppWindow.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/AppleLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ApproximateEquals.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Armchair.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/Archive.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ApplePodcastsLogo.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowArcLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowArcRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendDoubleUpLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendDownLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendDoubleUpRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendDownRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendLeftDown.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendLeftUp.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendRightDown.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendUpLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendRightUp.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowCircleDown.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowBendUpRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowCircleDownLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowCircleRight.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowCircleLeft.es.js',
+    '/home/epacs/Code/powercommscada/web/node_modules/@phosphor-icons/react/dist/csr/ArrowCircleDownRight.es.js',
+    ... 4784 more items
+  ]
+}
+
+Node.js v22.23.3

@@ -9,6 +9,7 @@
 #include <QSet>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QTcpServer;
@@ -32,6 +33,8 @@ class QtHttpTransport final : public QObject, public IHttpTransport
 public:
     explicit QtHttpTransport(QObject *parent = nullptr);
     ~QtHttpTransport() override;
+    using RequestFence = std::function<std::shared_ptr<void>(const HttpRequest &, std::optional<HttpResponse> *)>;
+    void setRequestFence(RequestFence fence) { m_requestFence=std::move(fence); }
 
     bool listen(const QString &address, quint16 port, QString *error) override;
     void stop() override;
@@ -86,6 +89,7 @@ private:
     /// 由 m_server 托管生命周期，本指针仅用于查询端口与关闭监听。
     QTcpServer *m_listener = nullptr;
     quint64 m_requestGeneration = 1;
+    RequestFence m_requestFence;
 };
 
 }  // namespace powercommscada::transport

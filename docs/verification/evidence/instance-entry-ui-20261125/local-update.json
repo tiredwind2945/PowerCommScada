@@ -1,0 +1,28 @@
+{
+  "updated": true,
+  "oldPackage": "0.1.0-69e03e35b848-20261124T151111Z",
+  "newPackage": "0.1.0-69e03e35b848-20261125T004319Z",
+  "archiveSha256": "c0dcfa6bedba9cccc6faae2bc4f55b0b9be1a70e3d1bfcf280dc5580e00aab70",
+  "instance": {
+    "business": null,
+    "code": "",
+    "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+    "operationId": "",
+    "phase": "unconfigured",
+    "schemaVersion": "1",
+    "version": "0"
+  },
+  "preservedConfigAndSqliteFiles": {
+    "config/forward/node.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/forward/node.key": "d4119adbd0793df5e64ba5c73dc3f126838afa579130a26f6254a35178daba8d",
+    "config/forward/runtime.json": "f26bf150237e0298248e74c734bb8afc913472d3d9dd90cc72cc5d88f78962da",
+    "config/forward/scada-ca.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/node-trust.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/scada/scada.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/scada.key": "50ccda21044f7aa7752d87f48138a6bd891e69abdd2863abd5acf4f92ac10191",
+    "config/scada/secrets.env": "49acabbdc4a479a56c7dfa8b08aa9fcdf7059d665c6ed1a0fdc59df7615eee4a",
+    "config/scada/server.json": "5afcd98795b09822c880ada72b3309e214bdc81df71fb81a37a93c9701087a21",
+    "data/scada/instance.sqlite": "d5b703bbb33b02bf45fe0c881c3c3e20a863d2a8a788ac7ed207f39b72e6e922"
+  },
+  "databaseAccessPerformed": false
+}

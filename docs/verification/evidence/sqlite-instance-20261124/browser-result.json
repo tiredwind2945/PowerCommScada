@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "viewports": [
+    1366,
+    390
+  ],
+  "selectionBeforeLogin": true,
+  "localForwardEntry": true,
+  "pageErrors": []
+}

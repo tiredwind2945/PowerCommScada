@@ -1,3 +1,5 @@
+import {durableConfigurationStorage} from '../project/configuration-storage.mjs';
+import {withPendingWriteLock} from '../project/pending-write.mjs';
 import {recoverPublicationRead} from '../project/publication-read.mjs';
 import {createScadaRequester,ScadaApiError} from '../../shared/http/scada-http.mjs';
 import {createPublicationBatchClient,validBatchId,validateBatch} from './client.mjs';
@@ -5,20 +7,20 @@ import {publicationBatchIntent,validPublicationBatchIntent} from './pending.mjs'
 import {createEngineeringWorkflow} from '../project/workflow.mjs';
 const key=c=>'powercomm.partition-publication:'+JSON.stringify([c.actorUserId,c.projectId]);
 const version=v=>typeof v==='string'&&/^(0|[1-9][0-9]*)$/.test(v)&&BigInt(v)<18446744073709551615n;
-export function readBundlePublication(c,storage=globalThis.sessionStorage){
+export function readBundlePublication(c,storage=durableConfigurationStorage()){
   const raw=storage?.getItem(key(c));if(!raw)return null;
   let v;try{v=JSON.parse(raw);}catch{throw Error('原分区发布记录损坏，请保留记录并核查服务端原批次。');}
   if(raw.length>65536||v.schemaVersion!==1||v.actorUserId!==c.actorUserId||v.projectId!==c.projectId||!validBatchId(v.revisionId)||!validBatchId(v.batchId)||!['preparing','create','dispatch','reconcile','observing'].includes(v.stage)||v.autoRuntime!==undefined&&typeof v.autoRuntime!=='boolean'||v.intent&&!validPublicationBatchIntent(v.intent,c)||v.batch&&!validateBatch(v.batch,c.projectId,v.batchId))throw Error('原分区发布记录无法核验，请查原批次。');
   return v;
 }
-export function hasBundlePublication(c,storage=globalThis.sessionStorage){try{return !!storage?.getItem(key(c));}catch{return true;}}
-export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,storage=globalThis.sessionStorage,onProgress=()=>{},makeId=p=>`${p}-${crypto.randomUUID()}`}={}){
+export function hasBundlePublication(c,storage=durableConfigurationStorage()){try{return !!storage?.getItem(key(c));}catch{return true;}}
+export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,storage=durableConfigurationStorage(),onProgress=()=>{},makeId=p=>`${p}-${crypto.randomUUID()}`}={}){
   const rawRequest=createScadaRequester(fetcher,{timeoutMs:120000,publicationRecovery:true});
   const request=(url,options={})=>options.method==='POST'?rawRequest(url,options):recoverPublicationRead(()=>rawRequest(url,options),{current:()=>!options.signal?.aborted});
   const batches=createPublicationBatchClient(c,fetcher);
   const engineering=createEngineeringWorkflow({...c,fetchImpl:fetcher});
   let journal=readBundlePublication(c,storage);
-  function retain(value){const encoded=JSON.stringify(value);if(encoded.length>65536||!storage)throw Error('无法保留原发布标识，操作未提交。');storage.setItem(key(c),encoded);if(storage.getItem(key(c))!==encoded)throw Error('原发布标识未保存，操作未提交。');journal=value;onProgress(value);}
+  function retain(value){if(storage?.getItem(key(c))!==(journal?JSON.stringify(journal):null))throw Error('原批次记录已变化，请重新核查。');const encoded=JSON.stringify(value);if(encoded.length>65536||!storage)throw Error('无法保留原发布标识，操作未提交。');storage.setItem(key(c),encoded);if(storage.getItem(key(c))!==encoded)throw Error('原发布标识未保存，操作未提交。');journal=value;onProgress(value);}
   async function metadata(revisionId,nodeId,signal){
     const v=await request('/api/v1/draft-artifacts?'+new URLSearchParams({projectId:c.projectId,revisionId,nodeId}),{signal});
     if(v.schemaVersion!=='1'||v.projectId!==c.projectId||v.revisionId!==revisionId||v.nodeId!==nodeId||!version(v.revisionRowVersion)||v.revisionRowVersion==='0'||!version(v.artifactRowVersion)||typeof v.artifactCurrent!=='boolean')throw new ScadaApiError(502,'工件版本无法核验。');return v;
@@ -76,5 +78,6 @@ export function createBundlePublicationWorkflow(c,{fetcher=globalThis.fetch,stor
     const value=await batches.submitIntent(journal.intent,signal);retain({...journal,stage:'observing',intent:null,batch:value});return value;
   }
   function finish(){if(journal?.stage!=='preparing'&&!(journal?.batch?.status==='ready'&&journal.batch.runtimeReady))throw Error('原发布尚未就绪。');storage.removeItem(key(c));journal=null;onProgress(null);}
-  return {publish,check,dispatchPending,reconcile,retryOriginal,finish,get journal(){return journal;}};
+  const lock=run=>globalThis.window?withPendingWriteLock(key(c),run):run();
+  return {publish:(...args)=>lock(()=>publish(...args)),check:(...args)=>lock(()=>check(...args)),dispatchPending:(...args)=>lock(()=>dispatchPending(...args)),reconcile:(...args)=>lock(()=>reconcile(...args)),retryOriginal:(...args)=>lock(()=>retryOriginal(...args)),finish,get journal(){return journal;}};
 }

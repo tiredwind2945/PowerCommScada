@@ -1,0 +1,4 @@
+# Registered by the installation role after the user selected auxiliary.
+# Existing rules retained; AppArmor remains enabled. No signal permission added.
+owner "/home/epacs/powercommscada-instance-20261125/data/scada/mysql/" r,
+owner "/home/epacs/powercommscada-instance-20261125/data/scada/mysql/**" rwk,

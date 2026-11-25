@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QUuid>
 #include <QSignalSpy>
 #include <QElapsedTimer>
 #include <QLocalServer>
@@ -152,6 +153,58 @@ private slots:
         const auto imported=result.configuration["points"].toArray();
         QCOMPARE(imported[0].toObject()["typeId"],QJsonValue(1));
         QCOMPARE(importLocalForwardPoints(input).configuration,result.configuration);
+    }
+    void reimportUsesSavedSourceAndManualMerge() {
+        using namespace powercommscada::integration::forward_;
+        LocalForwardPointImportRequest request;request.reimport=true;request.channelId="c1";request.configuration=config();
+        request.configuration["points"]=QJsonArray{};request.configuration["destinations"]=QJsonArray{};request.configuration["mappings"]=QJsonArray{};
+        const auto file=[](const QByteArray &bytes){return QJsonObject{{"fileId","file-1"},{"name","points.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(bytes.toBase64())},{"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};};
+        request.file=file("pointId,name,typeId,ioa,unit\nA,Voltage,13,1,V\n");
+        auto result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.code+":"+result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));
+        const auto original=result.configuration;const QJsonValue pointId=original["points"].toArray()[0].toObject().value("id");
+        QTemporaryDir directory;QString error;PowerCommForwarder::LocalForwardConfigStore store(directory.path());QVERIFY(store.open(&error));QVERIFY(store.replace(original,0).ok());
+        request.configuration=store.read().snapshot.configuration;
+        request.file=file("pointId,name,typeId,ioa,unit\nA,Source renamed,13,1,V\n");
+        result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.code+":"+result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));
+        QCOMPARE(result.configuration["points"].toArray()[0].toObject()["id"],pointId);QCOMPARE(result.configuration["points"].toArray()[0].toObject()["name"],QJsonValue("Source renamed"));
+        auto points=request.configuration["points"].toArray();auto point=points[0].toObject();point["name"]="Manual";point["unit"]="kV";points[0]=point;request.configuration["points"]=points;
+        result=importLocalForwardPoints(request);QVERIFY(!result.ok());const auto issues=result.reimportReport["issues"].toArray();QVERIFY(!issues.isEmpty());
+        for(const auto &value:issues){const auto issue=value.toObject();if(!issue["resolutionKey"].toString().isEmpty())request.resolutions[issue["resolutionKey"].toString()]="keep_manual";}
+        result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.code+":"+result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));
+        QCOMPARE(result.configuration["points"].toArray()[0].toObject()["name"],QJsonValue("Manual"));QCOMPARE(result.configuration["points"].toArray()[0].toObject()["unit"],QJsonValue("kV"));
+        auto channels=original["channels"].toArray();auto channel=channels[0].toObject();channel.remove("pointTable");channels[0]=channel;request.configuration=original;request.configuration["channels"]=channels;request.resolutions={};request.file=file("pointId,name,typeId,ioa,unit\nA,Voltage,13,1,V\n");
+        result=importLocalForwardPoints(request);QCOMPARE(result.code,QString("SOURCE_BASELINE_REQUIRED"));const auto key=result.reimportReport["issues"].toArray()[0].toObject()["resolutionKey"].toString();QVERIFY(!key.isEmpty());request.resolutions[key]="keep_manual";
+        result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.message));QCOMPARE(result.configuration["points"].toArray()[0].toObject()["id"],pointId);
+    }
+    void automaticReimportRequiresBoundIdentityReview() {
+        using namespace powercommscada::integration::forward_;
+        LocalForwardPointImportRequest request;request.reimport=true;request.channelId="c1";request.configuration=config();request.configuration["points"]=QJsonArray{};request.configuration["destinations"]=QJsonArray{};request.configuration["mappings"]=QJsonArray{};
+        const auto file=[](const QByteArray &bytes){return QJsonObject{{"fileId","auto-file"},{"autoRecognize",true},{"name","auto.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(bytes.toBase64())},{"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};};
+        request.file=file("name,typeId,ioa\nOld,1,1\nOther,1,2\n");auto result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));request.configuration=result.configuration;
+        request.file=file("name,typeId,ioa\nNew,1,1\nOther,1,2\n");result=importLocalForwardPoints(request);QVERIFY(!result.ok());const auto reviews=result.reimportReport["identityReviews"].toArray();QCOMPARE(reviews.size(),1);const auto key=reviews[0].toObject()["resolutionKey"].toString();QVERIFY(key.startsWith("auto-identity."));request.resolutions[key]="use_source";
+        result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));QCOMPARE(result.configuration["points"].toArray().size(),2);
+        request.file=file("name,typeId,ioa\nOther,1,2\nNew,1,1\n");result=importLocalForwardPoints(request);QVERIFY(!result.ok());bool rejected=false;for(const auto &entry:result.reimportReport["issues"].toArray())rejected|=entry.toObject()["code"]=="AUTO_IDENTITY_SOURCE_CHANGED";QVERIFY(rejected);
+        auto channels=request.configuration["channels"].toArray();auto channel=channels[0].toObject();auto table=channel["pointTable"].toObject();auto broken=table["file"].toObject();broken["sha256"]=QString(64,'a');table["file"]=broken;channel["pointTable"]=table;channels[0]=channel;request.configuration["channels"]=channels;QCOMPARE(importLocalForwardPoints(request).code,QString("SOURCE_BASELINE_INVALID"));
+    }
+    void removedSourceRetainsReferencesWithoutInventingSourceOrder() {
+        using namespace powercommscada::integration::forward_;
+        LocalForwardPointImportRequest request;request.reimport=true;request.channelId="c1";request.configuration=config();request.configuration["points"]=QJsonArray{};request.configuration["destinations"]=QJsonArray{};request.configuration["mappings"]=QJsonArray{};
+        const auto file=[](const QByteArray &bytes){return QJsonObject{{"fileId","explicit"},{"name","points.csv"},{"format","csv"},{"contentBase64",QString::fromLatin1(bytes.toBase64())},{"sha256",QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};};
+        request.file=file("pointId,name,typeId,ioa\nA,First,1,1\nB,Second,1,2\n");auto result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.message));request.configuration=result.configuration;QString retainedId;
+        for(const auto &entry:result.configuration["points"].toArray())if(entry.toObject()["name"]=="First")retainedId=entry.toObject()["id"].toString();
+        request.configuration["destinations"]=config()["destinations"];auto mapping=config()["mappings"].toArray()[0].toObject();mapping["pointId"]=retainedId;request.configuration["mappings"]=QJsonArray{mapping};
+        request.file=file("pointId,name,typeId,ioa\nB,Second,1,2\nC,Third,1,3\n");result=importLocalForwardPoints(request);QVERIFY(!result.ok());bool reviewed=false;
+        for(const auto &entry:result.reimportReport["issues"].toArray()){const auto issue=entry.toObject();if(issue["code"]=="SOURCE_REMOVED"){request.resolutions[issue["resolutionKey"].toString()]="retain";reviewed=true;}}QVERIFY(reviewed);
+        result=importLocalForwardPoints(request);QVERIFY2(result.ok(),qPrintable(result.message+":"+QString::fromUtf8(QJsonDocument(result.reimportReport).toJson())));QCOMPARE(result.count,3);QCOMPARE(result.configuration["mappings"],request.configuration["mappings"]);
+        for(const auto &entry:result.configuration["points"].toArray())if(entry.toObject()["id"]==retainedId)QVERIFY(!entry.toObject().contains("sourceOrder"));
+    }
+    void localDraftDiscoveryAndDiscardAreBoundToReceipt() {
+        QTemporaryDir directory;QString error;using Store=PowerCommForwarder::LocalForwardConfigStore;Store store(directory.path());QVERIFY(store.open(&error));
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);const auto saved=store.saveDraft(id,config(),0);QVERIFY(saved.ok());
+        const auto listed=store.listDrafts();QVERIFY(listed.ok());QCOMPARE(listed.drafts.size(),1);QVERIFY(listed.drafts[0].candidate.configuration.isEmpty());
+        QVERIFY(!store.discardDraft(id,1,saved.draft.candidate.sha256).ok());QVERIFY(!store.discardDraft(id,0,QByteArray(64,'a')).ok());QVERIFY(store.readDraft(id).ok());
+        QVERIFY(store.discardDraft(id,0,saved.draft.candidate.sha256).ok());QCOMPARE(store.readDraft(id).error,QString("DRAFT_NOT_FOUND"));
+        const auto second=QUuid::createUuid().toString(QUuid::WithoutBraces);QVERIFY(store.saveDraft(second,config(),0).ok());QVERIFY(store.claimDraft(second).ok());QVERIFY(!store.discardDraft(second,0,saved.draft.candidate.sha256).ok());QCOMPARE(store.readDraft(second).draft.state,QString("publishing"));
     }
     void automaticallyParsesOriginalPointTableWithoutPersistingFiles() {
         using namespace powercommscada::integration::forward_;

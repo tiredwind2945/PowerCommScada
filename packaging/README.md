@@ -1,5 +1,7 @@
 # 软件构建与场景部署
 
+2026-11-24 新首次业务流程见 [ADR-0011](../docs/architecture/ADR-0011-SQLite实例引导与按业务启动.md) 和 [部署 v4](../contracts/deployment/v4/README.md)：Linux 用户模式先启动 SQLite 引导，未选业务无 MySQL 前置条件；采集转发全程走本机 SQLite，辅控/集控选定后才检查本机数据库。以下 v2/v3 的既有平台安装与 systemd 约定保留历史适用范围，不自动转换现有安装。
+
 当前决定见 [ADR-0009](../docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md)：一个产品、两个后台进程、唯一平台 Web，转发、辅控、集控按同机或中心/节点角色部署。首轮支持 Linux 新安装及显式启停；Windows 与 systemd 实机另行验证。
 
 ## 目录与一键入口

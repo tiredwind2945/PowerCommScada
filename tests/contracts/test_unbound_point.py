@@ -22,6 +22,12 @@ def body():
         iec104Inputs=[],historyPolicy=None,sourceKind='unbound')
 
 class UnboundPointContracts(unittest.TestCase):
+    def test_reference_insert_requires_a_versioned_acquisition_reference(self):
+        value=body();value.pop('sourceKind');value['iec104Inputs']=[dict(bindingId='binding',channelId='channel',ioa=2,typeId=1,enabled=True)]
+        reference=dict(referencePointId='reference',expectedReferenceRowVersion='7')
+        VALIDATOR.validate(value|reference)
+        for patch in ({'referencePointId':'reference'},{'expectedReferenceRowVersion':'7'},reference|{'sourceKind':'unbound'},reference|{'inputProtocol':'iec61850'},reference|{'iec104Inputs':[]},reference|{'expectedReferenceRowVersion':'0'}):
+            with self.assertRaises(jsonschema.ValidationError):VALIDATOR.validate(value|patch)
     def test_unbound_is_explicit_and_has_no_protocol_or_input(self):
         VALIDATOR.validate(body())
         VALIDATOR.validate(body()|dict(type='analog',unit='kV'))

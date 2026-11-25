@@ -1,0 +1,19 @@
+{
+  "oldDirectoryDeleted": "/home/epacs/powercommscada-blank-20261124",
+  "oldSchemaDeleted": true,
+  "oldScopedAccountDeleted": true,
+  "businessDataMigrated": false,
+  "oldAdminCredentialsPreserved": false,
+  "newDatabaseCreated": false,
+  "newBusinessCredentialsProvisioned": false,
+  "hostMysqlServiceKept": true,
+  "unconfiguredInstance": {
+    "business": null,
+    "code": "",
+    "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+    "operationId": "",
+    "phase": "unconfigured",
+    "schemaVersion": "1",
+    "version": "0"
+  }
+}

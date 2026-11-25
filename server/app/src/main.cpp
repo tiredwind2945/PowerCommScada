@@ -4,6 +4,7 @@
 namespace powercommscada::app { int rcdInspectorMain(); }
 #include "powercommscada/app/AuthenticationComposition.h"
 #include "powercommscada/app/LocalForwardMain.h"
+#include "powercommscada/app/InstanceMain.h"
 #include "../../shared/maintenance/ProcessMaintenance.h"
 #include <QDeadlineTimer>
 
@@ -52,6 +53,8 @@ int main(int argc, char *argv[])
         return powercommscada::app::rcdInspectorMain();
     if (app.arguments().contains(QStringLiteral("--forward-local")))
         return powercommscada::app::runLocalForwardMain(app);
+    if (app.arguments().contains(QStringLiteral("--instance")))
+        return powercommscada::app::runInstanceMain(app);
     QCoreApplication::setApplicationName(QStringLiteral("powercommscada-server"));
     QCoreApplication::setApplicationVersion(QStringLiteral(POWERCOMMSCADA_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("PowerComm"));

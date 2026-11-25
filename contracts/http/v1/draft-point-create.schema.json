@@ -69,8 +69,12 @@
     },
     "stateSemantics": {
       "oneOf": [
-        {"type": "null"},
-        {"$ref": "../../project/v1/single-point-state-semantics.schema.json"}
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "../../project/v1/single-point-state-semantics.schema.json"
+        }
       ],
       "description": "Optional single-point display mapping; manual mappings are confirmed and default mappings remain pending field verification."
     },
@@ -81,6 +85,14 @@
     "sourceKind": {
       "const": "unbound",
       "description": "Explicit unbound logical point intent. No acquisition protocol, binding or calculated definition is created; configure the calculation separately in the same draft."
+    },
+    "referencePointId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+    },
+    "expectedReferenceRowVersion": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
     }
   },
   "$defs": {
@@ -91,7 +103,19 @@
   },
   "allOf": [
     {
-      "not": {"required": ["sourceKind", "inputProtocol"]}
+      "if": {"required": ["referencePointId"]},
+      "then": {
+        "properties": {"iec104Inputs": {"minItems": 1, "maxItems": 1}},
+        "not": {"anyOf": [{"required": ["sourceKind"]}, {"required": ["inputProtocol"]}]}
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "sourceKind",
+          "inputProtocol"
+        ]
+      }
     },
     {
       "if": {
@@ -118,19 +142,40 @@
         }
       },
       "else": {
-        "if": {"required": ["sourceKind"]},
+        "if": {
+          "required": [
+            "sourceKind"
+          ]
+        },
         "then": {
           "properties": {
-            "iec104Inputs": {"maxItems": 0},
-            "type": {"enum": ["single_point", "analog"]}
+            "iec104Inputs": {
+              "maxItems": 0
+            },
+            "type": {
+              "enum": [
+                "single_point",
+                "analog"
+              ]
+            }
           }
         },
         "else": {
           "properties": {
-            "iec104Inputs": {"minItems": 1}
+            "iec104Inputs": {
+              "minItems": 1
+            }
           }
         }
       }
     }
-  ]
+  ],
+  "dependentRequired": {
+    "referencePointId": [
+      "expectedReferenceRowVersion"
+    ],
+    "expectedReferenceRowVersion": [
+      "referencePointId"
+    ]
+  }
 }

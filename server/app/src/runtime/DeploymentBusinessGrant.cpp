@@ -28,7 +28,7 @@ bool version(const QJsonValue &value, quint64 *out) {
 
 std::optional<QString> authorizeDeploymentBusinessGrant(
     QByteArrayView bytes, QStringView expectedInstanceId,
-    const identity::CurrentSessionResult &current, const QDateTime &now)
+    const identity::CurrentSessionResult &current, const QDateTime &now, bool localInstance)
 {
     if (!identifier(expectedInstanceId)
         || !now.isValid() || now.timeSpec() != Qt::UTC || !current.succeeded()
@@ -52,6 +52,11 @@ std::optional<QString> authorizeDeploymentBusinessGrant(
                     {binding}, u"deployment.manage", now))
                 return QStringLiteral("iam-builtin-administrator");
         }
+    }
+    if(localInstance&&session.user.userId==u"local-admin"){
+        for(const auto &binding:session.authorization.bindings)
+            if(binding.roleId==u"local-admin"&&binding.projectId==u"local-project"&&binding.scopeType==identity::ScopeType::Project&&binding.scopeId==u"local-project"
+                &&identity::AuthorizationEvaluator{}.allowsInAnyScope(session.user.userId,{binding},u"deployment.manage",now))return QStringLiteral("iam-local-administrator");
     }
     if (bytes.isEmpty() || bytes.size() > 256 * 1024) return std::nullopt;
     QJsonParseError error;

@@ -1,0 +1,34 @@
+{
+  "passed": true,
+  "state": {
+    "business": null,
+    "code": "",
+    "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+    "operationId": "",
+    "phase": "unconfigured",
+    "schemaVersion": "1",
+    "version": "0"
+  },
+  "restartPreservedInstanceAndUnselectedState": true,
+  "pidBefore": 3811591,
+  "pidAfter": 3813643,
+  "businessChildProcesses": 0,
+  "mysqlLibrariesLoaded": false,
+  "authenticationEndpointBeforeSelection": 404,
+  "platformHealthEndpointBeforeSelection": 404,
+  "servedAssetsVerified": 40,
+  "indexVerifiedAgainstInstalledManifest": true,
+  "sqliteIntegrity": "ok",
+  "selectionOperations": 0,
+  "selectionAudit": 0,
+  "oldDirectoryAbsent": true,
+  "oldAdminCredentialsNotRetained": true,
+  "service": [
+    "NRestarts=0",
+    "ExecMainStatus=0",
+    "ActiveState=active",
+    "SubState=running",
+    "UnitFileState=enabled"
+  ],
+  "actualHostRebootTested": false
+}

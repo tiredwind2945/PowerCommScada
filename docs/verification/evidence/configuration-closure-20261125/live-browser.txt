@@ -1,0 +1,8 @@
+locator.waitFor: Timeout 30000ms exceeded.
+Call log:
+[2m  - waiting for locator('.project-setup').first() to be visible[22m
+
+    at /tmp/verify-configuration-closure-live.cjs:14:127 {
+  log: [ "  - waiting for locator('.project-setup').first() to be visible" ],
+  name: 'TimeoutError'
+}

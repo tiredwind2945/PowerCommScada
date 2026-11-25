@@ -1,0 +1,395 @@
+{
+  "date": "2026-11-25",
+  "baselineCommit": "69e03e35b848b49fa8dc8c868bf190a0f7f51a2a",
+  "alreadyDirtyWorkspace": true,
+  "scope": [
+    "shared reimport rules",
+    "save/prepare/publish orchestration",
+    "durable draft and original-task recovery"
+  ],
+  "webTests": 1817,
+  "recoveryTests": 11,
+  "nativeNewCases": 4,
+  "ctestGroups": 5,
+  "productionModules": 649,
+  "resources": 40,
+  "isolatedLocalBrowser": {
+    "realQtHttp": true,
+    "realSqlite": true,
+    "simulatedDevice": true,
+    "draftResume": true,
+    "lostSaveRecovery": true,
+    "sourceRename": true,
+    "noAutomaticReplay": true,
+    "savePosts": 3,
+    "publishPosts": 2,
+    "widths": [
+      1366,
+      390
+    ],
+    "passed": true
+  },
+  "mysqlFull": {
+    "passed": 14,
+    "failed": 3,
+    "skipped": 3,
+    "baselineSameThreeFailures": true,
+    "oldReleaseLibraries": 50
+  },
+  "deploymentsModified": true,
+  "sourceSha256": {
+    "server/integration/forward/src/LocalForwardPointReimport.cpp": "76b93bdf62a5d6056b3c3af95ba23c936a71512916b923ed6ee65bcb7448b68f",
+    "server/integration/forward/src/LocalForwardPointImport.cpp": "bccc11b4b2328637a7807cf978b29c20a8df8ec6373e8a823e2984dbab305131",
+    "server/integration/forward/src/LocalForwardRuntimeModel.cpp": "e3196890aeddc67904137ae0085fd1ab84d43635721a605235f14781fce636dc",
+    "server/forward/infrastructure/repositories/LocalForwardConfigStore.cpp": "33c88179e8a9f73b02d7b0730469afd44a57e7138dc67c210d354683f148b9ff",
+    "server/forward/infrastructure/repositories/LocalForwardConfigStore.h": "08610155e2191e95b597dc5a2beda11a287606ae48042df50344e2719ba7be7e",
+    "server/app/src/composition/LocalForwardWorker.cpp": "b6760bdad0fc7b7ef67333474ed111de12c3db7e91ddc6fbfc00a9ee78ea685b",
+    "server/app/src/composition/LocalForwardMain.cpp": "6f61b4a3d3837013f3c9017f0589a9134e0fb72c9cc2349c166ec3f08a254f1a",
+    "server/app/src/http/LocalForwardHttpApi.cpp": "47eadd69a43951ae01a0201cdf11d9599d9823bf8d3640fbff19d3096d4187b6",
+    "web/features/project/configuration-lifecycle.mjs": "b42faf85ed2c5c2cb8d83a8b7ee491fc681d5bf4e6a615529a285a150ded1955",
+    "web/features/project/configuration-journal.mjs": "bd12afc937e9085cd9e9f52104a28d5adce44660cc033e39c04a8586659b2a25",
+    "web/features/project/configuration-storage.mjs": "ff93fb82ca2a343b1cde642e316341b57fb5a6cec27977aa16c263503fcfd44c",
+    "web/features/project/publication-cache.mjs": "fca9aee27ef9ebeebbd95294cfe4522bc0f352cb182093a637cb96ec01eaff51",
+    "web/features/project/local-forward-client.mjs": "c83b62f86c8a58290e4df2c26bd5fa40de5dee2de1a4c36896d3ca5ea80a2488",
+    "web/features/project/local-forward-setup-client.mjs": "28d22ae38e9a9dd4145cd0b1c63fa01dbad9d234515d05b2382d694c51426466",
+    "web/features/project/local-forward-projection.mjs": "660c59831f79118cadc18d2afb2b3c1f7fc0351eee81b38a458adc4bfb52d744",
+    "web/features/project/setup-client.mjs": "5dd472a968c6b86a788478199305637f10a245d2105219a9a8c486cc90e45480",
+    "web/features/project/workflow.mjs": "1657b1bd7124d43fefc35f1ffe280bc96aab26932060359deaf0fb6714b5e837",
+    "web/features/publication/bundle-workflow.mjs": "abc4923f5e8b3ae3c73c5dd64a903e5fffb54650864c4332231f60e34b4883b7",
+    "web/features/publication/pending.mjs": "090b8b894a7c965a76b7ab07d3bd1b10ed3e1f35108329155dde59eaf03987b3",
+    "web/hosts/scada/controller.js": "09bf8a36211e573483da46ff60d3d2a105da324325fcbbab7c4b492c684136e9",
+    "web/workspaces/engineering/ProjectSetup.jsx": "a7938462482ecd66b6bbacaed0e87af9131f9f7d5458e3ba95c5b4420ff7940b",
+    "web/tests/configuration-recovery.test.mjs": "ae69f2c89e833ca78ec76264d730d995aa872cdf25daa6d02e85fa4ebdc9a25f",
+    "tests/forward/local_forward_model_tests.cpp": "9499a41ed80f24f5270d703643f8f2898cbcee859374a929badae858f41a9ff8",
+    "tests/forward/local_forward_http_integration.py": "1003392f1e4f67ac44c66f4ddc86a87127d0049c01d2231646a6d1fef9d00be4",
+    "tests/e2e/run_configuration_recovery_browser.cjs": "42b601943f32e1cd0554bb80a40c488434eaddcfa3f98de1d5e50350db12b658"
+  },
+  "logSha256": {
+    "prepare-current.txt": "2532a91ddfb2a72640ea9c68d1115aaec00d027f4c0c221bb8a9c9f531e241be",
+    "browser-delivery.txt": "665f9cdd8095dff94cd1a821b9a2cf8574dc200e85368034bf3b044b4afefd5b",
+    "ctest-final.txt": "7e7f1f96a0cb3465c9abf2029b8b1e293dca7c11a3e8d2e8b1c36c2e2e985539",
+    "package-http-rerun.txt": "e1e0cc19eb819f6259954dbb602732eaab46f0ec7ab623a696f6a491264906f7",
+    "build-final-frozen.txt": "a326d097ef5f4c20fede41fc27157b81422db26f853fe3f871f0c9227f8747ac",
+    "native-final.txt": "5d2eb5709b396c230ff8e19c4b60e9a423d7c852b11421a27d5dcbfc4528c92d",
+    "update.txt": "ce2890c941a1f3f613ed6ccc65e7c129cd62306d7db28dd2ab9c891c6a7f2f77",
+    "platform-browser.txt": "170e2c5c8ea5af8094fe04888e76b498ee62ab86a61feaa5407f62f02a2bd3fd",
+    "final-package-http.txt": "e1e0cc19eb819f6259954dbb602732eaab46f0ec7ab623a696f6a491264906f7",
+    "recovery-ctest-final.txt": "ba4635097b49a8ce5c0b37d24083df7cad16ff4f8c60f800b92af3b3a7255048",
+    "live-final-detail.txt": "dc7104cc422b7f4657de8c80f539463fa57b87030ccfb5d97f565163d514b49f",
+    "mysql.txt": "049e845638a822100b611e4f42423df695075a11ebb02f7d8c617ce3897f950d",
+    "web-superseded.txt": "9d9a53674276ccd47f0969be76037a75b5641cb54b9a85e737c0a75cb62eb3bf",
+    "prepare.txt": "04f7fce38a833e82a9905268c2ca01bbb9e8817dfda93e80b26ddfad90599c9e",
+    "browser-rerun.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "update-final.txt": "5fc80001731a18e76ea54d3d29ebf8894b1ec1a925fbf1d4f361a97e28a409a8",
+    "package-http.txt": "631cb70b141924000683a6bb4e881b184f02dde79ebe9a6e9671572b1f30d6ab",
+    "trace.txt": "69b040aec30c2fb736755dd1cb5065d02e9b21e49c2d0d1d42155e1b708d5607",
+    "web-verified.txt": "dab0b4e98ac0281d0107f2448725e18b803f15bda6605cdc064167b1e4d86c15",
+    "native-release.txt": "251e6a1e28047c2067571ed6364deb6b98094799b65a40a282761fba7e3bd7ad",
+    "web-all.txt": "1a4045fbc9201dc6ea628cabcf7627a789357429b8298e76ca5cd09f5bc631db",
+    "http.txt": "4427297d9545d3c1a7cd8530539732f450c866e7407eee4c39dfa9c045732147",
+    "native.txt": "0c6273e2254757255b770c6f00114c401cda6b35426306f909d9bd007d549d88",
+    "gdb.txt": "6bc3b0768b0e76b055a4552b7ba1b9fb0c9a25e2a8f231c9eb38c82da4683b91",
+    "live-final-first.txt": "c3490ed54c4228db980c284a28915e8e9235153e2552bdf0bd763820d94e9d70",
+    "package.txt": "2807d4ab48f7438924f2bce79fd4ae4a0c8237e6caeb6a46b9246d2ac81e6c09",
+    "http-rerun.txt": "e1e0cc19eb819f6259954dbb602732eaab46f0ec7ab623a696f6a491264906f7",
+    "browser.txt": "81ed13641045c6b23aecc229272c4b7bb65f00749e289777e07e908b35afe69f",
+    "live-browser-current.txt": "dc7104cc422b7f4657de8c80f539463fa57b87030ccfb5d97f565163d514b49f",
+    "mysql-baseline.txt": "903bd7c82ee1a7611bb450ad020c35a35a7ebda7a396782b315d74bbe2e950f1",
+    "live-browser.txt": "045033099c67cc2befa87e9a74f63ca2b95b561d69638e1db6cb7b3e44451207",
+    "recovery-final.txt": "9ba5fe309ed0800366c26e9650029fdaceb4f18eb1e50f72ca604f902bfa4bcb",
+    "package-final.txt": "1fc2d0a517a72867235a32c5f8f941d06ec5bcb3f73525d612c6172bea597497",
+    "prepare-final.txt": "3b1bbb81ac271ba2e8728243a005b68376ad6cee6d38cf7c00bdf925ab0d02c7"
+  },
+  "localService": {
+    "preservationPassed": true,
+    "browserPassed": true,
+    "packageId": "0.1.0-69e03e35b848-20261125T125047Z",
+    "packageSha256": "246049f352f760fa45f6d186fa29936c322871c095ad23603ecd5b07bb41b932",
+    "instance": [
+      "03325fc7-9468-4700-b991-318787f7558f",
+      "auxiliary",
+      8
+    ],
+    "counts": {
+      "projects": 1,
+      "project_revisions": 1,
+      "logical_points": 2136,
+      "project_publication_tasks": 1
+    },
+    "staticTablesPreserved": 47,
+    "configurationAndSqlitePreserved": true,
+    "originalSessionsPreserved": 1,
+    "sharedMysqlProcessPreserved": true,
+    "service": {
+      "MainPID": "186306",
+      "NRestarts": "0",
+      "KillMode": "mixed",
+      "ActiveState": "active",
+      "SubState": "running"
+    },
+    "enabled": "enabled",
+    "health": {
+      "business": "auxiliary",
+      "checks": [
+        {
+          "detail": "entries=1; chargedBytes=2195772; hits=3; misses=1; evictions=0",
+          "name": "input-binding-projections",
+          "status": "ok"
+        },
+        {
+          "detail": "{\"capacityRejected\":\"0\",\"committed\":\"17\",\"failed\":\"0\",\"pending\":0}",
+          "name": "protocol-events",
+          "status": "ok"
+        },
+        {
+          "detail": "business=auxiliary; modules=persistence,identity,project,equipment,integration.powercore,integration.forward,realtime,alarm,event,history,report,control,rules,screens,diagnostics",
+          "name": "business-runtime",
+          "status": "ok"
+        },
+        {
+          "detail": "模块边界已装配；不表示对应业务能力已经实现",
+          "name": "module-lifecycle",
+          "status": "ok"
+        },
+        {
+          "name": "transport",
+          "status": "ok"
+        },
+        {
+          "name": "forward-ingress",
+          "status": "ok"
+        },
+        {
+          "detail": "entries=1; encodedBytes=828; droppedBatches=0; probeTimeouts=0",
+          "name": "forward-channel-states",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=6; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=1; channels=1; batches=139; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+          "name": "network-log",
+          "status": "ok"
+        },
+        {
+          "detail": "{\"committedFrames\":\"3\",\"committedGroups\":\"2\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":1836049,\"peakFrames\":3,\"pendingBytes\":0,\"pendingFrames\":0}",
+          "name": "raw-observation-transport",
+          "status": "ok"
+        },
+        {
+          "detail": "residentRoots=1; residentPages=34; copiedPages=0; capacityRejections=0; materializations=2",
+          "name": "realtime-storage",
+          "status": "ok"
+        },
+        {
+          "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+          "name": "realtime-partitions",
+          "status": "ok"
+        },
+        {
+          "detail": "saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+          "name": "point-checkpoints",
+          "status": "ok"
+        },
+        {
+          "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+          "name": "history-batches",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; queued=0; processed=2; rejectedCapacity=0; rejectedShutdown=0",
+          "name": "draft-artifacts",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=3; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "performance-log",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=2; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "runtime-audit",
+          "status": "ok"
+        },
+        {
+          "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+          "name": "business-selection-worker",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+          "name": "audit-archive-read",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "point-diagnostics",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "runtime-catalog",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0",
+          "name": "derived-outputs",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; failed=0",
+          "name": "calculated-alarms",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}",
+          "name": "calculation-history",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0",
+          "name": "calculations",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "forwarding-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; protocolEnabled=0",
+          "name": "control-feedback",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; protocolEnabled=0; completed=0; rejected=0",
+          "name": "automatic-scenes",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; protocolEnabled=0; inFlight=0; rejected=0",
+          "name": "control-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=1; summaryEntries=1; summaryChargedBytes=7172; summaryHits=4; summaryMisses=2; summaryEvictions=0",
+          "name": "engineering-tasks",
+          "status": "degraded"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=2; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "forward-connection-journal",
+          "status": "ok"
+        },
+        {
+          "detail": "trusted-scope runtime installed; per-project readiness is reported separately",
+          "name": "equipment-scope",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "equipment-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "pending=0; rejected=0; failed=0",
+          "name": "alarm-anchor-ingress",
+          "status": "ok"
+        },
+        {
+          "detail": "pending=0; committed=141; failures=0; rejected=0",
+          "name": "alarm-pipeline",
+          "status": "ok"
+        },
+        {
+          "detail": "processedEvents=0; recordedEvidence=0; failureCount=0",
+          "name": "alarm-event-recovery",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "screen-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+          "name": "event-history-recovery",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "history-queries",
+          "status": "ok"
+        },
+        {
+          "detail": "active=0; resyncRequired=0",
+          "name": "realtime-point-sets",
+          "status": "ok"
+        },
+        {
+          "detail": "active=0; resyncRequired=0",
+          "name": "realtime-subscriptions",
+          "status": "ok"
+        },
+        {
+          "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=1; encodedBytes=828; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=1; residentPages=34; copiedPages=0; capacityRejections=0; materializations=2} | raw-observation-transport=ok{{\"committedFrames\":\"3\",\"committedGroups\":\"2\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":1836049,\"peakFrames\":3,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=1; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=141; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+          "name": "data-pipeline",
+          "status": "ok"
+        }
+      ],
+      "service": "powercommscada-server",
+      "startedAt": "2026-11-25T12:52:15.976Z",
+      "status": "degraded",
+      "uptimeSeconds": 280,
+      "version": "0.1.0"
+    },
+    "healthAttention": [
+      {
+        "detail": "inFlight=0; rejected=1; summaryEntries=1; summaryChargedBytes=7172; summaryHits=4; summaryMisses=2; summaryEvictions=0",
+        "name": "engineering-tasks",
+        "status": "degraded"
+      }
+    ],
+    "engineeringQueueRejectionAudit": "2026-11-25 12:52:58.775000\tTASK_POOL_CAPACITY\t{\"poolId\": \"engineering\", \"capacity\": 1, \"inFlight\": 1, \"elapsedMs\": 0, \"requestRoute\": \"/api/v1/engineering/check-point-file\", \"requestMethod\": \"POST\", \"rejectionReason\": \"capacity\"}",
+    "browser": {
+      "passed": true,
+      "origin": "http://127.0.0.1:18080",
+      "assetsVerified": 40,
+      "business": "auxiliary",
+      "viewports": [
+        1366,
+        390
+      ],
+      "loginAndLogout": true,
+      "configurationWrites": 0,
+      "liveFileChecks": [
+        {
+          "name": "valid.csv",
+          "valid": true,
+          "issueCount": 0,
+          "rows": [],
+          "generationEligible": false
+        },
+        {
+          "name": "invalid.csv",
+          "valid": false,
+          "issueCount": 2,
+          "rows": [
+            3,
+            3
+          ],
+          "generationEligible": false
+        }
+      ],
+      "pageErrors": []
+    },
+    "programRollback": false,
+    "dataRestored": false
+  },
+  "packageId": "0.1.0-69e03e35b848-20261125T125047Z",
+  "packageSha256": "246049f352f760fa45f6d186fa29936c322871c095ad23603ecd5b07bb41b932",
+  "frozenPackageRuntime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  },
+  "healthAllGreen": false,
+  "finalFrozenHttpPassed": true
+}

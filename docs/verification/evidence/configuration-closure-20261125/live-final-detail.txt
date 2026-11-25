@@ -1,0 +1,1 @@
+{"passed":true,"origin":"http://127.0.0.1:18080","assetsVerified":40,"business":"auxiliary","viewports":[1366,390],"loginAndLogout":true,"configurationWrites":0,"liveFileChecks":[{"name":"valid.csv","valid":true,"issueCount":0,"rows":[],"generationEligible":false},{"name":"invalid.csv","valid":false,"issueCount":2,"rows":[3,3],"generationEligible":false}],"pageErrors":[]}

@@ -69,14 +69,15 @@ export async function readChannelBatchSources(client, {revisionRowVersion, nodeI
   const points = [], seen = new Set(), pageSize = client.batchPageSize === 400 ? 400 : 100;
   for (const channelId of channelIds) {
    for (const filter of allTypesForOrder ? [''] : pointType === 'signal' ? ['single_point', 'double_point'] : [pointType]) {
-    let pageNumber = 1, totalPages, totalCount;
+    let pageNumber = 1, totalPages, totalCount, originalOrder;
     do {
       if (signal?.aborted) throw new DOMException('已取消读取', 'AbortError');
-      const page = await client.sourcePage({revisionRowVersion, nodeId, channelId, pointType: filter, pageNumber, pageSize, acquiredOnly: true}, signal);
+      const page = await client.sourcePage({revisionRowVersion, nodeId, channelId, pointType: filter, pageNumber, pageSize, acquiredOnly: true,...(allTypesForOrder&&client.supportsOriginalOrder&&pageNumber===1?{includeOriginalOrder:true}:{})}, signal);
       if (page.revisionRowVersion !== revisionRowVersion || page.pageNumber !== pageNumber || !Number.isSafeInteger(page.totalCount) || !Number.isInteger(page.totalPages) || page.totalPages < pageNumber || page.totalPages !== Math.max(1, Math.ceil(page.totalCount / pageSize)) || page.points.length !== Math.min(pageSize, Math.max(0, page.totalCount - (pageNumber - 1) * pageSize))) throw Object.assign(Error('采集点目录已变化，请刷新后重试。'), {status: 409});
       if (totalPages !== undefined && (page.totalPages !== totalPages || page.totalCount !== totalCount)) throw Object.assign(Error('采集点目录已变化，请刷新后重试。'), {status: 409});
       totalPages = page.totalPages; totalCount = page.totalCount;
-      for (const point of page.points) { if (seen.has(point.id)) throw Error('采集点目录中存在重复点，请刷新后重试。'); seen.add(point.id); points.push(point); }
+      if(allTypesForOrder&&client.supportsOriginalOrder&&pageNumber===1)originalOrder=new Map(page.originalOrder.map(row=>[row.pointId,row]));
+      for (const point of page.points) { if (seen.has(point.id)) throw Error('采集点目录中存在重复点，请刷新后重试。'); seen.add(point.id);const order=originalOrder?.get(point.id); points.push(order?{...point,sourceOrder:order.sourceOrder,sourceSheet:order.sourceSheet,sourceSheetOrder:order.sourceSheetOrder,sourceFileName:order.fileName,sourceRow:order.sourceRow}:point); }
       if (points.length > 200000) throw Error('所选采集点超过 200000 点上限。');
       pageNumber++;
     } while (pageNumber <= totalPages);

@@ -1,9 +1,12 @@
 #pragma once
+#include <QList>
 
 #include <QByteArray>
 #include <QJsonObject>
 #include <QString>
 #include <memory>
+#include <functional>
+#include <optional>
 
 namespace PowerCommForwarder {
 
@@ -37,6 +40,14 @@ public:
     };
     DraftResult saveDraft(const QString &id, const QJsonObject &configuration, qint64 baseGeneration);
     DraftResult readDraft(const QString &id);
+    struct DraftListResult {
+        Status status = Status::Unavailable;
+        QList<Draft> drafts;
+        QString error;
+        bool ok() const { return status == Status::Ok; }
+    };
+    DraftListResult listDrafts();
+    DraftResult discardDraft(const QString &id, qint64 baseGeneration, const QByteArray &sha256);
     DraftResult claimDraft(const QString &id);
     bool failDraft(const QString &id);
     static bool validDraftId(const QString &id);
@@ -47,6 +58,7 @@ public:
     LocalForwardConfigStore &operator=(const LocalForwardConfigStore &) = delete;
 
     bool open(QString *error);
+    std::optional<bool> withUnconfiguredInstance(const std::function<void()> &action);
     static Result validate(const QJsonObject &configuration);
     Result read();
     Result replace(const QJsonObject &configuration, qint64 expectedGeneration, const QString &draftId = {});

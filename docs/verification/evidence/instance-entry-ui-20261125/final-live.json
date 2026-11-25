@@ -1,0 +1,31 @@
+{
+  "packageId": "0.1.0-69e03e35b848-20261125T004319Z",
+  "liveBusiness": {
+    "business": "forward",
+    "runtimeReady": true,
+    "schemaVersion": "1",
+    "state": "fixed",
+    "writable": false
+  },
+  "health": {
+    "business": "forward",
+    "mode": "forward-local",
+    "schemaVersion": "1",
+    "status": "ok"
+  },
+  "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+  "instanceVersion": 1,
+  "selectionOperations": 1,
+  "selectionChangedAfterCutover": true,
+  "selectionNotReset": true,
+  "mysqlLibrariesLoaded": false,
+  "supervisedChildren": 2,
+  "servedResourcesVerified": 40,
+  "platformConfigurationPreserved": true,
+  "service": [
+    "NRestarts=0",
+    "ActiveState=active",
+    "SubState=running",
+    "UnitFileState=enabled"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "passed": true,
+  "cases": [
+    {
+      "business": "auxiliary",
+      "version": 2,
+      "login": 200,
+      "context": 200,
+      "reselectable": true,
+      "receiptLookup": 403
+    },
+    {
+      "business": "central",
+      "version": 3,
+      "login": 200,
+      "context": 200,
+      "reselectable": true,
+      "receiptLookup": 200
+    },
+    {
+      "business": "forward",
+      "version": 4,
+      "login": 200,
+      "context": 200,
+      "reselectable": true,
+      "receiptLookup": 403
+    },
+    {
+      "business": "central",
+      "version": 5,
+      "login": 200,
+      "context": 200,
+      "reselectable": true,
+      "receiptLookup": 403
+    }
+  ],
+  "platformConfiguredDenied": true,
+  "schema": 65,
+  "scope": "disposable real MySQL, repeated business switching, login/context and empty guard"
+}

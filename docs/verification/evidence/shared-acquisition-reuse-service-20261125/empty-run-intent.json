@@ -1,0 +1,53 @@
+{
+  "operationId": "cc31964e-2e80-4bb3-b9dc-cd1fbfee4969",
+  "reason": "Repair update-triggered interruption of a never-configured, never-accepted empty calculation run",
+  "before": {
+    "payload": {
+      "lastFailureCode": "CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED",
+      "minimumAcceptedAt": {
+        "nanos": 849000000,
+        "seconds": "1795603091"
+      },
+      "nextSequence": "1",
+      "pendingBytes": "0",
+      "pendingCount": "0",
+      "protectedFrom": {
+        "nanos": 349000000,
+        "seconds": "1795602753"
+      },
+      "retiredThrough": "0",
+      "runId": "e3fe91c1-dbc6-4aad-a028-c959e28d792a",
+      "state": "interrupted",
+      "unclean": true
+    },
+    "recordId": "calculated-history",
+    "recordType": "producer",
+    "rowVersion": "12353",
+    "schemaVersion": 1,
+    "target": {
+      "kind": "producer",
+      "nodeId": "",
+      "pointId": "",
+      "projectId": "",
+      "streamId": ""
+    }
+  },
+  "proof": {
+    "baselineHealthWasOk": true,
+    "counts": {
+      "logical_points": 0,
+      "project_revisions": 0,
+      "project_calculation_configs": 0,
+      "project_calculation_operations": 0,
+      "project_publication_tasks": 0,
+      "project_publication_batches": 0,
+      "project_node_runtime_artifacts": 0,
+      "project_engineering_operations": 0,
+      "history_retention_producer_inputs": 0,
+      "calculated_history_samples": 0
+    },
+    "all47StaticTableDigestsMatch": true,
+    "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+    "serverUuid": "d56643da-e8ad-11f1-98e4-48ea624ba0e3"
+  }
+}

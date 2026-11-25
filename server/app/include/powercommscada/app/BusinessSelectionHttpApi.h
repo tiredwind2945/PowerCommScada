@@ -1,6 +1,7 @@
 #pragma once
 #include "powercommscada/app/AuthenticationHttpApi.h"
 #include "powercommscada/app/DeploymentBusinessStore.h"
+#include "powercommscada/app/InstanceConfigurationStore.h"
 #include "powercommscada/persistence/DbContracts.h"
 #include <QThreadPool>
 #include <atomic>
@@ -13,7 +14,7 @@ public:
     BusinessSelectionHttpApi(identity::BoundedAuthenticationWorker &, AuthenticationHttpPolicy,
         QString directory, QString instanceId, std::shared_ptr<std::mutex> commitGate,
         QString runtimeBusiness = {}, std::function<void(const QString &)> activationRequested = {},
-        UnconfiguredGuard unconfiguredGuard = {});
+        UnconfiguredGuard unconfiguredGuard = {}, bool sqliteInstance = false, QString runtimeVersion = {});
     ~BusinessSelectionHttpApi();
     QFuture<transport::HttpResponse> read(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> initialize(const transport::HttpRequest &);
@@ -30,6 +31,9 @@ private:
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     DeploymentBusinessStore m_store;
+    std::unique_ptr<InstanceConfigurationStore> m_instance;
+    QString m_runtimeVersion;
+    DeploymentBusinessStore::Result readStore() const;
     QString m_instanceId;
     std::shared_ptr<std::mutex> m_commitGate;
     QString m_runtimeBusiness;

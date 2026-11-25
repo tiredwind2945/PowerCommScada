@@ -11,13 +11,14 @@ namespace powercommscada::app {
 // All database, parsing and runtime socket work remains on LocalForwardWorker.
 class LocalForwardHttpApi final : public QObject {
 public:
-    enum class Action { SaveDraft, ReadDraft, PublishDraft, Read, Directory, Selection, Catalog, Status, Apply, Retry, Import, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics };
+    enum class Action { SaveDraft, ReadDraft, ListDrafts, DiscardDraft, PublishDraft, Read, Directory, Selection, Catalog, Status, Apply, Retry, Import, Backup, Preview, Restore, Points, Changes, Events, Channels, Diagnostics };
     LocalForwardHttpApi(identity::BoundedAuthenticationWorker &, LocalForwardWorker &,
-                        AuthenticationHttpPolicy, QObject *parent = nullptr);
+                        AuthenticationHttpPolicy, QObject *parent = nullptr, QString instanceId = {});
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, Action);
 private:
     identity::BoundedAuthenticationWorker &m_auth;
     LocalForwardWorker &m_worker;
     AuthenticationHttpPolicy m_policy;
+    QString m_instanceId;
 };
 }

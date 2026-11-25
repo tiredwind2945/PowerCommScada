@@ -2,6 +2,7 @@
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
+#include "powercommscada/integration/forward/LocalForwardPointImport.h"
 #include "powercommscada/project/ForwardConfigurationImport.h"
 #include "powercommscada/identity/Session.h"
 #include <QCryptographicHash>
@@ -264,7 +265,7 @@ private slots:
         auto response=wait(h.api.stateDefaultsPage(request));QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],1);QCOMPARE(json(response)["rows"].toArray()[0].toObject()["candidate"].toObject()["stateDefaultCandidate"].toObject()["trueText"],QStringLiteral("故障"));
         h.s->snapshot.points[0].stateSemantics=SinglePointStateSemantics{QStringLiteral("人工0"),QStringLiteral("人工1")};response=wait(h.api.stateDefaultsPage(request));QCOMPARE(response.status,200);QCOMPARE(json(response)["totalCount"],0);QCOMPARE(h.s->writes.load(),0);
     }
-    void auxiliaryPointFileCheckUsesStructureParserWithoutWriting() {
+    void auxiliaryPointFileCheckUsesSharedAcquisitionParserWithoutWriting() {
         Harness h({}, {}, "auxiliary");auto request=h.request("check-point-file",true);
         QFile input(QFINDTESTDATA("../fixtures/pointtables/automatic-two-sheets.xlsx"));QVERIFY(input.open(QIODevice::ReadOnly));const auto raw=input.readAll();
         auto file=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object()["sources"].toArray().first().toObject()["files"].toArray().first().toObject();
@@ -273,6 +274,57 @@ private slots:
         auto response=send();QCOMPARE(response.status,200);QVERIFY2(json(response)["valid"].toBool(),qPrintable(QString::fromUtf8(response.body)));QCOMPARE(json(response)["files"].toArray().size(),2);QVERIFY(json(response)["warnings"].isArray());QCOMPARE(json(response)["warnings"].toArray().first().toObject()["code"],"SHEET_SKIPPED");QCOMPARE(json(response)["generationEligible"],false);
         file["autoRecognize"]=false;response=send();QCOMPARE(response.status,200);QVERIFY(!json(response)["valid"].toBool());QCOMPARE(json(response)["issues"].toArray().first().toObject()["code"],"SHEET_REQUIRED");
         QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);
+    }
+    void acquisitionFileChecksMatchLocalImporterAcrossBusinesses_data() {
+        QTest::addColumn<QJsonObject>("file");QTest::addColumn<bool>("valid");
+        auto add=[](const char *name,const QByteArray &raw,QString format,bool valid,QJsonObject options={}) {
+            QJsonObject file{{"fileId","test-file"},{"name","table."+format},{"format",format},
+                {"contentBase64",QString::fromLatin1(raw.toBase64())},{"sha256",QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex())},
+                {"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}},{"autoRecognize",true},{"ioaStart",1}};
+            for(auto i=options.begin();i!=options.end();++i)file[i.key()]=i.value();
+            QTest::newRow(name)<<file<<valid;
+        };
+        add("csv", "name,typeId,unit\nSwitch,1,\nVoltage,13,V\n", "csv",true);
+        add("tsv", "name\ttypeId\nSwitch\t1\n", "tsv",true);
+        add("txt", "name,typeId\nSwitch,1\n", "txt",true);
+        add("manual-mapping", "key,label,address,ti\np1,Switch,41,1\n", "csv",true,
+            {{"autoRecognize",false},{"mapping",QJsonObject{{"sourcePointId",0},{"name",1},{"ioa",2},{"typeId",3}}}});
+        add("range", "ignored,ignored\nname,typeId\nFirst,1\nSecond,1\nInvalid,no\n", "csv",true,{{"headerRow",2},{"dataEndRow",4},{"ioaStart",100}});
+        add("duplicate-address", "sourcePointId,name,ioa,typeId\np1,First,1,1\np2,Second,1,1\n", "csv",false);
+        add("invalid-tail", "name,typeId\nFirst,1\nSecond,invalid\n", "csv",false);
+        add("broken-workbook", "not an XLSX workbook", "xlsx",false);
+        for(const auto &[fixture,valid]:QList<QPair<QString,bool>>{
+                {"automatic-two-sheets.xlsx",true},{"device-channel-format.xlsx",true},
+                {"device-channel-unsupported-formula.xlsx",false},
+                {"automatic-multisheet-10000.xlsx",true},{"automatic-multisheet-10001.xlsx",false}}){
+            QFile input(QFINDTESTDATA(qPrintable("../fixtures/pointtables/"+fixture)));QVERIFY(input.open(QIODevice::ReadOnly));
+            add(qPrintable(fixture),input.readAll(),"xlsx",valid);
+        }
+    }
+    void acquisitionFileChecksMatchLocalImporterAcrossBusinesses() {
+        QFETCH(QJsonObject,file);QFETCH(bool,valid);
+        integration::forward_::LocalForwardPointImportRequest local;
+        local.file=file;local.channelId="channel-1";local.configuration={{"schemaVersion",1},
+            {"channels",QJsonArray{QJsonObject{{"id",local.channelId},{"protocol","iec104"}}}},
+            {"points",QJsonArray{}},{"destinations",QJsonArray{}},{"mappings",QJsonArray{}}};
+        const auto imported=integration::forward_::importLocalForwardPoints(local);
+        QVERIFY2(imported.ok()==valid,qPrintable(imported.code+":"+imported.message));
+        QVERIFY(!imported.check.isEmpty());
+        for(const QString business:{"forward","auxiliary","central"}) {
+            Harness h({}, {},business);auto request=h.request("check-point-file",true);
+            request.body=QJsonDocument(QJsonObject{{"schemaVersion","1"},{"projectId","project-1"},{"channelId",local.channelId},{"file",file}}).toJson(QJsonDocument::Compact);
+            const auto response=wait(h.api.checkPointFile(request));QCOMPARE(response.status,200);
+            auto report=json(response);QCOMPARE(report.take("projectId"),QJsonValue("project-1"));QCOMPARE(report,imported.check);
+            QCOMPARE(h.s->factories.load(),0);QCOMPARE(h.s->writes.load(),0);QCOMPARE(h.s->snapshotReads.load(),0);
+            // A valid file uses the same row rules when generating an actual
+            // collection project; business layout is not part of file checking.
+            auto setup=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();setup["scheme"]=business;
+            auto sources=setup["sources"].toArray();auto source=sources[0].toObject();source["files"]=QJsonArray{file};sources[0]=source;setup["sources"]=sources;
+            h.s->snapshot.setup.setupJson=QJsonDocument(setup).toJson(QJsonDocument::Compact);
+            const auto plan=planEngineeringSetup(h.s->snapshot,{"node-1"},EngineeringPlanDetail::Generation);
+            QVERIFY2(plan.ready==valid,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
+            if(valid)QCOMPARE(plan.projection.points.size(),imported.count);
+        }
     }
     void centralCanCheckPointFileWithoutWritingTheDraft() {
         Harness h({}, {}, "central");auto r=h.request("check-point-file",true);

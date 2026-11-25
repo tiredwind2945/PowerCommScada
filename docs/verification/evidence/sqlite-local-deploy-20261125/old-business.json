@@ -1,0 +1,9 @@
+{
+  "business": "auxiliary",
+  "reselectable": true,
+  "runtimeReady": true,
+  "schemaVersion": "1",
+  "state": "fixed",
+  "version": "1",
+  "writable": false
+}

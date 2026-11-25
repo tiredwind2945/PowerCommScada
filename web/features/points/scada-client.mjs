@@ -13,13 +13,14 @@ const pointValid = point => point && validVersion(point.rowVersion) && Array.isA
   !validatePoint(pointView(point), {allowEmptyInputs: true, typeOptions: allTypes.map(value => ({value}))});
 export function createScadaPointClient({projectId, csrfToken}, fetcher = globalThis.fetch) {
   const request = createScadaRequester(fetcher);
-  async function readList(revisionId,{afterPointId='',channelId='',text='',numbered=false,pageNumber=1,pageSize=50,expectedRevisionRowVersion}={},signal){
-    if(numbered&&afterPointId||!Number.isInteger(pageSize)||pageSize<1||pageSize>100
+  async function readList(revisionId,{afterPointId='',channelId='',text='',numbered=false,pageNumber=1,pageSize=50,expectedRevisionRowVersion,kind=''}={},signal){
+    if(!['','signal','measurement'].includes(kind)||kind&&!numbered||numbered&&afterPointId||!Number.isInteger(pageSize)||pageSize<1||pageSize>100
       ||numbered&&pageNumber!=='last'&&(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>2147483647)
       ||expectedRevisionRowVersion&&!validVersion(expectedRevisionRowVersion))throw new PointApiError(400,'点表分页参数无效。');
       const query = new URLSearchParams({projectId, revisionId, limit: String(pageSize)});
       if(numbered){query.set('page',String(pageNumber));if(expectedRevisionRowVersion)query.set('expectedRevisionRowVersion',expectedRevisionRowVersion);}else if (afterPointId) query.set('afterPointId', afterPointId);
       if (channelId) query.set('channelId', channelId);
+      if(kind)query.set('kind',kind);
       if (text) {
         if (typeof text !== 'string' || !text.trim() || text.length > 128 || /[\x00-\x1f]/.test(text))
           throw new PointApiError(400, '搜索内容须为 1～128 个字符，且不能包含控制字符。');
@@ -43,7 +44,7 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
       }
       let previous = numbered?body.afterPointId||'':afterPointId;
       for (const point of body.points) {
-        if (point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
+        if ((kind==='signal'&&!['single_point','double_point'].includes(point.type)||kind==='measurement'&&point.type!=='analog')||point.pointId <= previous || (channelId && !point.iec104Inputs.some(input => input.channelId === channelId)))
           throw new PointApiError(502, '点表分页或通道范围异常，请重新读取。');
         previous = point.pointId;
       }
@@ -61,12 +62,13 @@ export function createScadaPointClient({projectId, csrfToken}, fetcher = globalT
     },
     list:(revisionId,options,signal)=>readList(revisionId,options,signal),
     page:(revisionId,options={},signal)=>readList(revisionId,{...options,numbered:true},signal),
-    async save(revisionId, revisionRowVersion, point, editing, signal) {
+    async save(revisionId, revisionRowVersion, point, editing, signal, reference) {
       if(!editing && Object.hasOwn(point,'sourceKind') && (point.sourceKind!=='unbound'||Object.hasOwn(point,'inputProtocol')||point.inputs?.length||!['single_point','analog'].includes(point.type)))
         throw new PointApiError(400,'未绑定点须为单点或模拟量，且不能声明协议或输入绑定。');
       const body = {schemaVersion: '1', projectId, revisionId, pointId: point.id, type: point.type,
         name: point.name, unit: point.unit, iec104Inputs: point.inputs, historyPolicy: point.historyPolicy,
         expectedRevisionRowVersion: revisionRowVersion};
+      if(reference){if(editing||!validId(reference.id)||!validVersion(reference.rowVersion))throw new PointApiError(400,'参考点身份或版本无效。');body.referencePointId=reference.id;body.expectedReferenceRowVersion=reference.rowVersion;}
       if (Object.hasOwn(point,'stateSemantics')) body.stateSemantics=point.stateSemantics;
       if (editing) body.expectedPointRowVersion = point.rowVersion;
       else if (point.sourceKind === 'unbound') body.sourceKind='unbound';

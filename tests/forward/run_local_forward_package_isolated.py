@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import shutil
@@ -30,15 +31,18 @@ def inside(package):
     assert not shutil.which('mysql') and not shutil.which('mysqld') and not shutil.which('mysqldump')
     assert not (QT / 'plugins/sqldrivers/libqsqlmysql.so').exists()
     installed=package.parent/'installed'; data=package.parent/'data'
-    subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(installed),'--data-dir',str(data)],check=True)
+    probe=socket.socket();probe.bind(('127.0.0.1',0));port=probe.getsockname()[1];probe.close()
+    origin='http://127.0.0.1:'+str(port)
+    install_args=['--origin',origin,'--port',str(port)]
+    subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(installed),'--data-dir',str(data),*install_args],check=True)
     rejected=package.parent/'must-not-create'; rejected_data=package.parent/'must-not-create-data'
-    repeated=subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(rejected),'--data-dir',str(data)],
+    repeated=subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(rejected),'--data-dir',str(data),*install_args],
                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     assert repeated.returncode!=0 and not rejected.exists()
     readme=package/'README.md'; original=readme.read_bytes()
     try:
         readme.write_bytes(original+b'\ncorrupted\n')
-        damaged=subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(rejected),'--data-dir',str(rejected_data)],
+        damaged=subprocess.run([sys.executable,str(package/'install.py'),'--prefix',str(rejected),'--data-dir',str(rejected_data),*install_args],
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         assert damaged.returncode!=0 and not rejected.exists() and not rejected_data.exists()
     finally:
@@ -46,10 +50,13 @@ def inside(package):
     env = os.environ.copy()
     env.update(FORWARD_LOCAL_PLATFORM=str(installed / 'bin/powercommscada-server'),
                FORWARD_LOCAL_FORWARD=str(installed / 'bin/powercomm-forwarderd'),
-               FORWARD_LOCAL_DEVICE=str(ROOT / '.build/linux/tests/forward/powercommforwarder_local_iec104_fixture'),
+               FORWARD_LOCAL_DEVICE=os.environ.get('FORWARD_LOCAL_DEVICE',str(ROOT / '.build/linux/tests/forward/powercommforwarder_local_iec104_fixture')),
                LD_LIBRARY_PATH=str(installed / 'lib'))
     env.pop('QT_PLUGIN_PATH', None)
     env.pop('QT_QPA_PLATFORM_PLUGIN_PATH', None)
+    if os.environ.get('FORWARD_LOCAL_INSTANCE_ENTRY')=='1':
+        subprocess.run([sys.executable,str(ROOT/'tests/acceptance/test_instance_entry.py'),
+                        '--binary',str(installed/'bin/powercommscada-server'),'-v'],env=env,check=True)
     if os.environ.get('FORWARD_LOCAL_ONLY_PERF')!='1':
         subprocess.run([sys.executable, str(ROOT / 'tests/forward/local_forward_http_integration.py')], env=env, check=True)
         subprocess.run([sys.executable, str(ROOT / 'tests/forward/local_reconnect_interval_integration.py')], env=env, check=True)
@@ -60,18 +67,29 @@ def inside(package):
         subprocess.run([sys.executable,str(ROOT/'tests/forward/local_forward_performance.py')],env=env,check=True)
     sys.path.insert(0,str(ROOT/'tests/forward'))
     import local_forward_http_integration as integration
-    probe=socket.socket(); probe.bind(('127.0.0.1',0)); port=probe.getsockname()[1]; probe.close()
-    running=subprocess.Popen([str(installed/'run.sh'),str(data),'https://local.example',str(port)],env=env,
+    running=subprocess.Popen([str(installed/'run.sh'),str(data),origin,str(port)],env=env,
                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     def platform_owns_port():
         try:
             children=Path(f'/proc/{running.pid}/task/{running.pid}/children').read_text().split()
-            return any(integration.owns_listener(int(pid),port) for pid in children)
+            return integration.owns_listener(running.pid,port) or any(integration.owns_listener(int(pid),port) for pid in children)
         except OSError:
             return False
     try:
         integration.wait_for(lambda: platform_owns_port() or running.poll() is not None)
         assert running.poll() is None and platform_owns_port()
+        status,_,body=integration.request(port,'GET','/api/v1/instance')
+        assert status==200 and json.loads(body)['business'] is None
+        status,_,body=integration.request(port,'GET','/')
+        token=re.search(rb'name="powercomm-instance-token" content="([0-9a-f]+)"',body).group(1).decode()
+        status,_,body=integration.request(port,'POST','/api/v1/instance/business',
+            json.dumps({'schemaVersion':'1','business':'forward','expectedVersion':'0','operationId':'package-first-selection'}).encode(),
+            {'Content-Type':'application/json','Origin':origin,'X-Instance-Token':token})
+        assert status==200,(status,body)
+        def local_started():
+            try:return integration.request(port,'GET','/api/v1/web/business')[0]==200
+            except OSError:return False
+        integration.wait_for(local_started)
         status,_,_=integration.request(port,'GET','/api/forward-local/v1/configuration')
         assert status==401
     finally:
@@ -79,7 +97,7 @@ def inside(package):
             running.send_signal(signal.SIGTERM)
             try: running.wait(timeout=10)
             except subprocess.TimeoutExpired: running.kill(); running.wait(timeout=5)
-    assert sorted(p.name for p in data.iterdir())==['forward-config.sqlite']
+    assert sorted(p.name for p in data.iterdir())==['forward-config.sqlite','instance.sqlite']
     print('isolated package run passed: no network outside loopback, no mysql executables, no host Qt plugins')
 
 

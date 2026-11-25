@@ -86,6 +86,8 @@ struct DraftPointCreateRequest
     quint64 expectedPointRowVersion = 0;
     // Distinguish legacy requests that omit semantics from an explicit clear.
     bool stateSemanticsProvided = false;
+    QString referencePointId;
+    quint64 expectedReferenceRowVersion = 0;
 };
 
 struct DraftPointDeleteRequest
@@ -102,6 +104,7 @@ struct DraftPointListRequest
     QString afterPointId;
     QString channelId;
     QString searchText;
+    QString pointKind;
     int limit = 50;
     int pageNumber = 0; // Zero keeps the bounded cursor API for internal callers.
     bool lastPage = false;

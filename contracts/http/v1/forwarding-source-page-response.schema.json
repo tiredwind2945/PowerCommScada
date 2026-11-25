@@ -225,6 +225,56 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 20000
+    },
+    "originalOrder": {
+      "type": "array",
+      "maxItems": 200000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pointId",
+          "fileId",
+          "fileName",
+          "sourceSheet",
+          "sourceSheetOrder",
+          "sourceOrder",
+          "sourceRow"
+        ],
+        "properties": {
+          "pointId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "fileId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "fileName": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "sourceSheet": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "sourceSheetOrder": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200000
+          },
+          "sourceOrder": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "sourceRow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 11000
+          }
+        }
+      }
     }
   }
 }

@@ -9,18 +9,28 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding', 'ForwardPointSelection'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
+const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding', 'ForwardPointSelection', 'Iec104ChannelSelection'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-forwarding-render-'));
-let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding, ForwardPointSelection;
+let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding, ForwardPointSelection, Iec104ChannelSelection;
 try {
   for (const output of compiled.outputFiles.filter(file => file.path.endsWith('.js'))) await writeFile(join(temporary, basename(output.path).replace(/\.js$/, '.mjs')), output.text);
   ({ForwardingEditor, ForwardingAddressFields} = await import(pathToFileURL(join(temporary, 'ForwardingEditor.mjs')).href));
   ({ForwardingUnknownSave} = await import(pathToFileURL(join(temporary, 'ForwardingUI.mjs')).href));
   ({SimpleForwarding} = await import(pathToFileURL(join(temporary, 'SimpleForwarding.mjs')).href));
   ({ForwardPointSelection} = await import(pathToFileURL(join(temporary, 'ForwardPointSelection.mjs')).href));
+  ({Iec104ChannelSelection} = await import(pathToFileURL(join(temporary, 'Iec104ChannelSelection.mjs')).href));
 } finally { await rm(temporary, {recursive: true, force: true}); }
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 const simpleProps = {context: {revisionId: 'draft-1'}, page: {}, configuration: {destinations: [], iec104Ranges: []}, mappings: [], nodes: [], sourceReady: true, newProtocol: 'iec104Server', editable: true, errors: []};
+test('平台和本机转发批量选点均分别建议遥信与遥测续号',()=>{
+  const props={selected:{destinationId:'target-1',nodeId:'node-1'},mappings:[{destinationId:'target-1',expectedPointType:'single_point',iec104Address:{ioa:7}},{destinationId:'target-1',expectedPointType:'analog',iec104Address:{ioa:20}}],ranges:[],channels:[],client:{},page:{revisionRowVersion:'1'},editable:true};
+  for(const localForward of [false,true]){
+    const markup=render(Iec104ChannelSelection,{...props,localForward});
+    assert.match(markup,/aria-label="遥信转发起始点号"[^>]*value="8"/);
+    assert.match(markup,/aria-label="遥测转发起始点号"[^>]*value="21"/);
+    assert.match(markup,/aria-label="起始点号"/);
+  }
+});
 test('simple forwarding hides routine status and duplicate metadata but retains actionable notices', () => {
   const clean = render(SimpleForwarding, {...simpleProps, message: ''});
   assert.doesNotMatch(clean, /<h1>/);

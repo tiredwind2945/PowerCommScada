@@ -10,6 +10,7 @@
 #include <optional>
 #include <QList>
 #include <QHash>
+#include <QJsonArray>
 #include <QStringList>
 
 namespace powercommscada::project {
@@ -26,6 +27,7 @@ struct DraftRuntimeModelSource
     int sourcePageNumber = 0, sourceTotalPages = 1;
     QHash<QString, QString> sourceChannelNames;
     QVector<int> sourceSelectionIndexes;
+    QJsonArray originalOrder;
 };
 
 // SQL-filtered source picker page. `limit` includes one lookahead row, so the
@@ -42,6 +44,7 @@ struct DraftSourcePageRequest
     QString channelId, pointType;
     QStringList selectedPointIds;
     QVector<int> searchSelectionIndexes;
+    bool includeOriginalOrder = false;
 };
 
 // Read-only discovery metadata; runtime model bytes and database handles are

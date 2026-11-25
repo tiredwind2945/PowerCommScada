@@ -14,17 +14,4 @@ if [[ $data_dir != /* || ! -d $data_dir || -L $data_dir ]]; then
 fi
 export LD_LIBRARY_PATH="$root_dir/lib"
 unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
-"$root_dir/bin/powercommscada-server" --forward-local --data-dir "$data_dir" --origin "$origin" --port "$port" &
-platform=$!
-"$root_dir/bin/powercomm-forwarderd" --local-runtime-socket "$data_dir/runtime.sock" &
-forward=$!
-cleanup() {
-    kill "$platform" "$forward" 2>/dev/null || true
-    wait "$platform" "$forward" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-set +e
-wait -n "$platform" "$forward"
-result=$?
-set -e
-exit "$result"
+exec "$root_dir/bin/powercommscada-server" --instance --data-dir "$data_dir" --origin "$origin" --port "$port"

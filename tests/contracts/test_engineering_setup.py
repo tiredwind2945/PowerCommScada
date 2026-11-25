@@ -42,11 +42,15 @@ class EngineeringContracts(unittest.TestCase):
         self.assertFalse(v.is_valid({**request,'operationId':'save-1'}))
         bad=deepcopy(request);bad['file']['format']='dxf';self.assertFalse(v.is_valid(bad))
         bad=deepcopy(request);del bad['file']['contentBase64'];self.assertFalse(v.is_valid(bad))
-        response=dict(schemaVersion='1',projectId='project-1',channelId='channel-1',fileId=file['fileId'],sha256=file['sha256'],valid=True,generationEligible=False,issueCount=0,issues=[],files=[])
+        response=dict(schemaVersion='1',projectId='project-1',channelId='channel-1',fileId=file['fileId'],sha256=file['sha256'],valid=True,generationEligible=False,issueCount=0,issues=[],files=[],warnings=[dict(code='SHEET_SKIPPED',message='说明未导入')])
         v=validator('point-file-check','response');v.validate(response)
         self.assertFalse(v.is_valid({**response,'generationEligible':True}))
         self.assertFalse(v.is_valid({**response,'planToken':'a'*64}))
         self.assertFalse(v.is_valid({**response,'valid':False}))
+        local={k:value for k,value in response.items() if k!='projectId'}
+        validator('point-file-check','fileCheck').validate(local)
+        self.assertFalse(validator('point-file-check','fileCheck').is_valid({**local,'projectId':'local-project'}))
+        self.assertFalse(v.is_valid({**response,'warnings':[dict(code='SHEET_SKIPPED')]}))
     def test_history_switch_is_optional_boolean_in_all_input_forms(self):
         for definition in ('persisted', 'editable', 'summary'):
             value=setup()

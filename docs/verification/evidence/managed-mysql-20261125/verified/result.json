@@ -1,0 +1,36 @@
+{
+  "passed": true,
+  "noDatabaseBeforePlatformSelection": true,
+  "administratorCredentialsRequested": false,
+  "platforms": [
+    {
+      "business": "auxiliary",
+      "version": 2,
+      "login": true,
+      "context": true
+    },
+    {
+      "business": "central",
+      "version": 3,
+      "login": true,
+      "context": true
+    },
+    {
+      "business": "forward",
+      "version": 4,
+      "login": true,
+      "context": true
+    },
+    {
+      "business": "auxiliary",
+      "version": 5,
+      "login": true,
+      "context": true
+    }
+  ],
+  "schema": 65,
+  "managedDatabaseStoppedForForward": true,
+  "databaseIdentityAndSecretsRetained": true,
+  "restartLogin": true,
+  "configuredDenied": true
+}

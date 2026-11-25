@@ -820,6 +820,17 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::finishWrite(
 DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion)
 {
+    return createPointInDraft(candidate,expectedRevisionRowVersion,{},0);
+}
+DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createReferencedInDraft(
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion)
+{
+    if(reference.isEmpty()||!referenceVersion)return DbResult<project::LogicalPoint>::failure(error(DbErrorCode::InvalidData,"参考点参数无效","POINT_REFERENCE_INVALID"));
+    return createPointInDraft(candidate,expectedRevisionRowVersion,reference,referenceVersion);
+}
+DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createPointInDraft(
+    const project::LogicalPoint &candidate, quint64 expectedRevisionRowVersion, QStringView reference, quint64 referenceVersion)
+{
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
     if (!thread) return DbResult<project::LogicalPoint>::failure(thread.error());
     project::LogicalPoint point = candidate;
@@ -842,6 +853,20 @@ DbResult<project::LogicalPoint> MySqlLogicalPointRepository::createInDraft(
     if (!locked) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(locked.error()); }
     const auto inputs = validateInputChannels(point);
     if (!inputs) { m_impl->database.rollback(); return DbResult<project::LogicalPoint>::failure(inputs.error()); }
+    if(!reference.isEmpty()) {
+        const auto ref=find(point.revisionId,reference);
+        auto fail=[&](DbError failure){m_impl->database.rollback();return DbResult<project::LogicalPoint>::failure(std::move(failure));};
+        if(!ref)return fail(ref.error());
+        if(!ref.value()||ref.value()->rowVersion!=referenceVersion||ref.value()->type!=point.type||point.iec104Inputs.size()!=1)
+            return fail(error(DbErrorCode::Conflict,"参考点已变化，请重新读取","POINT_REFERENCE_CHANGED"));
+        int matches=0;for(const auto &binding:ref.value()->iec104Inputs)matches+=binding.channelId==point.iec104Inputs.first().channelId;
+        if(matches!=1)return fail(error(DbErrorCode::InvalidData,"参考点采集通道不唯一或不匹配","POINT_REFERENCE_CHANNEL"));
+        QSqlQuery occupied(m_impl->database);
+        occupied.prepare("SELECT 1 FROM logical_points WHERE revision_id=? AND JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?,'ioa',?)) LIMIT 1");
+        occupied.addBindValue(point.revisionId);occupied.addBindValue(point.iec104Inputs.first().channelId);occupied.addBindValue(point.iec104Inputs.first().ioa);
+        if(!occupied.exec())return fail(sqlError("无法核验采集地址",occupied.lastError(),"POINT_REFERENCE_ADDRESS_READ"));
+        if(occupied.next())return fail(error(DbErrorCode::Conflict,"采集地址已被使用，请填写空闲地址","POINT_REFERENCE_ADDRESS_OCCUPIED"));
+    }
     QSqlQuery query(m_impl->database);
     query.prepare(QStringLiteral(
         "INSERT INTO logical_points (revision_id, point_id, point_type, point_name, "
@@ -996,7 +1021,7 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::searchInChan
 }
 
 namespace {
-QString pointListFilter(QStringView channelId, QStringView search)
+QString pointListFilter(QStringView channelId, QStringView search, QStringView kind = {})
 {
     QString sql;
     // The same predicate protects channel deletion; disabled references remain visible.
@@ -1013,6 +1038,8 @@ QString pointListFilter(QStringView channelId, QStringView search)
             " OR LOWER(p.point_name) COLLATE utf8mb4_bin"
             " LIKE LOWER(CONVERT(? USING utf8mb4)) COLLATE utf8mb4_bin"
             " ESCAPE _utf8mb4'!' COLLATE utf8mb4_bin)");
+    if(kind==u"signal")sql+=" AND p.point_type IN ('single_point','double_point')";
+    if(kind==u"measurement")sql+=" AND p.point_type='analog'";
     return sql;
 }
 void bindPointListFilter(QSqlQuery &query, QStringView channelId, QStringView search)
@@ -1033,7 +1060,7 @@ void bindPointListFilter(QSqlQuery &query, QStringView channelId, QStringView se
 
 DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered(
     QStringView revisionId, QStringView afterPointId, QStringView channelId,
-    QStringView search, int limit, qint64 offset)
+    QStringView search, int limit, qint64 offset, QStringView kind)
 {
     using Result = DbResult<QList<project::LogicalPoint>>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
@@ -1048,7 +1075,7 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
         "p.iec104_inputs, p.history_policy, CASE WHEN OCTET_LENGTH(p.state_semantics)<=1024 THEN p.state_semantics END, OCTET_LENGTH(p.state_semantics) FROM logical_points p "
         "JOIN project_revisions r ON r.revision_id=p.revision_id "
         "WHERE p.revision_id=? AND p.point_id>?");
-    sql += pointListFilter(channelId, search);
+    sql += pointListFilter(channelId, search,kind);
     sql += QStringLiteral(" ORDER BY p.point_id LIMIT ? OFFSET ?");
     QSqlQuery query(m_impl->database);
     if (!query.prepare(sql)) return Result::failure(sqlError(
@@ -1073,19 +1100,20 @@ DbResult<QList<project::LogicalPoint>> MySqlLogicalPointRepository::listFiltered
 
 DbResult<project::LogicalPointPage> MySqlLogicalPointRepository::pageInChannel(
     QStringView revisionId, QStringView channelId, QStringView text,
-    int pageNumber, int pageSize, bool lastPage)
+    int pageNumber, int pageSize, bool lastPage, QStringView kind)
 {
     using Result = DbResult<project::LogicalPointPage>;
     const auto thread = m_impl->owner.verifyAccess(QStringLiteral("mysql-logical-point-repository"));
     if (!thread) return Result::failure(thread.error());
     const auto search = text.toString().trimmed();
     if (revisionId.isEmpty() || revisionId.size() > 64 || channelId.size() > 64
-        || search.size() > 128 || pageNumber < 1 || pageSize < 1 || pageSize > 100)
+        || search.size() > 128 || pageNumber < 1 || pageSize < 1 || pageSize > 100
+        || (!kind.isEmpty()&&kind!=u"signal"&&kind!=u"measurement"))
         return Result::failure(error(DbErrorCode::InvalidData,
             QStringLiteral("逻辑点分页参数无效"), QStringLiteral("POINT_PAGE_INVALID")));
     QSqlQuery count(m_impl->database);
     const auto sql = QStringLiteral("SELECT COUNT(*) FROM logical_points p WHERE p.revision_id=?")
-        + pointListFilter(channelId, search);
+        + pointListFilter(channelId, search,kind);
     if (!count.prepare(sql)) return Result::failure(sqlError(
         QStringLiteral("无法准备逻辑点统计"), count.lastError(), QStringLiteral("MYSQL_POINT_COUNT_PREPARE_FAILED")));
     count.addBindValue(revisionId.toString());
@@ -1106,7 +1134,7 @@ DbResult<project::LogicalPointPage> MySqlLogicalPointRepository::pageInChannel(
     // Read at most one predecessor as the exact published-catalog anchor.
     // Full definitions remain bounded to 101 rows, regardless of target page.
     auto rows = listFiltered(revisionId, {}, channelId, search,
-        pageSize + (offset > 0 ? 1 : 0), qMax(qint64(0), offset - 1));
+        pageSize + (offset > 0 ? 1 : 0), qMax(qint64(0), offset - 1),kind);
     if (!rows) return Result::failure(rows.error());
     page.points = rows.takeValue();
     if (offset > 0 && !page.points.isEmpty()) page.afterPointId = page.points.takeFirst().pointId;

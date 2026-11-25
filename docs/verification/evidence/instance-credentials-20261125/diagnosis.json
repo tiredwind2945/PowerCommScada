@@ -1,0 +1,23 @@
+{
+  "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+  "userSelections": [
+    {
+      "business": "auxiliary",
+      "version": 2,
+      "operationId": "e02f5299-bb99-4102-87b5-a48cebeacbde",
+      "code": "MYSQL_PLATFORM_START_FAILED"
+    },
+    {
+      "business": "auxiliary",
+      "version": 4,
+      "operationId": "47d9086d-b414-4488-b9e0-c0aca2788ac1",
+      "code": "MYSQL_PLATFORM_START_FAILED"
+    }
+  ],
+  "childDiagnostic": "SECRET_ENV_MISSING",
+  "credentialVariableCount": 0,
+  "mysqlPort": 13317,
+  "passwordlessAdminSocketAccess": "denied",
+  "databaseProvisioned": false,
+  "needs": "explicit administrator credentials file path; do not paste password"
+}

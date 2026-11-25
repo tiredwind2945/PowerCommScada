@@ -1,0 +1,82 @@
+TAP version 13
+# Subtest: web/tests/configuration-lifecycle.test.mjs
+ok 1 - web/tests/configuration-lifecycle.test.mjs
+  ---
+  duration_ms: 91.415289
+  type: 'test'
+  ...
+# Subtest: web/tests/engineering-setup.test.mjs
+ok 2 - web/tests/engineering-setup.test.mjs
+  ---
+  duration_ms: 28140.323369
+  type: 'test'
+  ...
+# Subtest: web/tests/engineering-workflow.test.mjs
+ok 3 - web/tests/engineering-workflow.test.mjs
+  ---
+  duration_ms: 181.66864
+  type: 'test'
+  ...
+# Subtest: web/tests/local-forward-client.test.mjs
+ok 4 - web/tests/local-forward-client.test.mjs
+  ---
+  duration_ms: 3092.427421
+  type: 'test'
+  ...
+# Subtest: web/tests/local-forward-setup-client.test.mjs
+ok 5 - web/tests/local-forward-setup-client.test.mjs
+  ---
+  duration_ms: 100.755236
+  type: 'test'
+  ...
+# Subtest: web/tests/local-forwarding-client.test.mjs
+ok 6 - web/tests/local-forwarding-client.test.mjs
+  ---
+  duration_ms: 77.077476
+  type: 'test'
+  ...
+# Subtest: web/tests/local-points-client.test.mjs
+ok 7 - web/tests/local-points-client.test.mjs
+  ---
+  duration_ms: 89.919515
+  type: 'test'
+  ...
+# Subtest: web/tests/publication-batch.test.mjs
+ok 8 - web/tests/publication-batch.test.mjs
+  ---
+  duration_ms: 64.978548
+  type: 'test'
+  ...
+# Subtest: web/tests/publication-presentation.test.mjs
+ok 9 - web/tests/publication-presentation.test.mjs
+  ---
+  duration_ms: 70.723615
+  type: 'test'
+  ...
+# Subtest: web/tests/publication-read.test.mjs
+ok 10 - web/tests/publication-read.test.mjs
+  ---
+  duration_ms: 56.673139
+  type: 'test'
+  ...
+# Subtest: web/tests/publication-recovery.test.mjs
+ok 11 - web/tests/publication-recovery.test.mjs
+  ---
+  duration_ms: 56.61686
+  type: 'test'
+  ...
+# Subtest: web/tests/setup-business-render.test.mjs
+ok 12 - web/tests/setup-business-render.test.mjs
+  ---
+  duration_ms: 589.257645
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 28150.663795

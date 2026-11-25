@@ -319,6 +319,12 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
         setting=await client.reselectBusiness(session,business,reselectVersion,crypto.randomUUID());
         if (!scope.current(generation)) return;
         setBusinessSetting(setting);
+        if(setting.instanceManaged){
+          try {session=await client.login(username,secret);}
+          catch {if(scope.current(generation))browser.location.replace('/login');return;}
+          if (!scope.current(generation)) return;
+          browser.location.replace('/workspaces');return;
+        }
       }
       if (registry.hostKind === 'scada' && setting.state !== 'fixed') {
         if (!setting.writable) throw Error('此服务尚未启用首次业务设置，请联系部署人员完成初始化。');

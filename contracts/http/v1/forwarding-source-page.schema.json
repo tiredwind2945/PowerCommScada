@@ -111,11 +111,50 @@
         "minimum": 0,
         "maximum": 39999
       }
+    },
+    "includeOriginalOrder": {
+      "const": true
     }
   },
   "dependentRequired": {
     "searchSelectionIndexes": [
       "selectedPointIds"
     ]
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "includeOriginalOrder"
+        ]
+      },
+      "then": {
+        "properties": {
+          "pageNumber": {
+            "const": 1
+          },
+          "nodeId": {
+            "minLength": 1
+          },
+          "channelId": {
+            "minLength": 1
+          },
+          "pointType": {
+            "const": ""
+          },
+          "q": {
+            "const": ""
+          },
+          "acquiredOnly": {
+            "const": true
+          }
+        },
+        "not": {
+          "required": [
+            "selectedPointIds"
+          ]
+        }
+      }
+    }
+  ]
 }

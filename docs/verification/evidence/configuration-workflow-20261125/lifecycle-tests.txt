@@ -1,0 +1,118 @@
+TAP version 13
+# Subtest: one action persists a draft then publishes its exact identity
+ok 1 - one action persists a draft then publishes its exact identity
+  ---
+  duration_ms: 2.0256
+  type: 'test'
+  ...
+# Subtest: draft save response loss queries the original draft before publishing
+ok 2 - draft save response loss queries the original draft before publishing
+  ---
+  duration_ms: 0.297467
+  type: 'test'
+  ...
+# Subtest: publication response loss polls only original task and verifies runtime revision
+ok 3 - publication response loss polls only original task and verifies runtime revision
+  ---
+  duration_ms: 2.587915
+  type: 'test'
+  ...
+# Subtest: pending publication never causes a second publish or assumes unchanged config means success
+ok 4 - pending publication never causes a second publish or assumes unchanged config means success
+  ---
+  duration_ms: 2.491076
+  type: 'test'
+  ...
+# Subtest: stale runtime generation and hash remain saved but unknown
+ok 5 - stale runtime generation and hash remain saved but unknown
+  ---
+  duration_ms: 0.354966
+  type: 'test'
+  ...
+# Subtest: another draft identity or baseline never authorizes publication
+ok 6 - another draft identity or baseline never authorizes publication
+  ---
+  duration_ms: 7.747435
+  type: 'test'
+  ...
+# Subtest: authorization denial stops recovery immediately
+ok 7 - authorization denial stops recovery immediately
+  ---
+  duration_ms: 0.333846
+  type: 'test'
+  ...
+# Subtest: context loss after saving cannot dispatch publication
+ok 8 - context loss after saving cannot dispatch publication
+  ---
+  duration_ms: 0.325087
+  type: 'test'
+  ...
+# Subtest: confirmed failure stays a failure and is not retried
+ok 9 - confirmed failure stays a failure and is not retried
+  ---
+  duration_ms: 0.448656
+  type: 'test'
+  ...
+# Subtest: no-op published revision is valid and invalid jumps are rejected
+ok 10 - no-op published revision is valid and invalid jumps are rejected
+  ---
+  duration_ms: 2.0992
+  type: 'test'
+  ...
+# Subtest: saving a local draft has no publication or runtime side effect
+ok 11 - saving a local draft has no publication or runtime side effect
+  ---
+  duration_ms: 0.222258
+  type: 'test'
+  ...
+# Subtest: explicit publication requires the original identity, version and digest
+ok 12 - explicit publication requires the original identity, version and digest
+  ---
+  duration_ms: 0.222438
+  type: 'test'
+  ...
+# Subtest: invalid baselines cannot save a draft
+ok 13 - invalid baselines cannot save a draft
+  ---
+  duration_ms: 0.212767
+  type: 'test'
+  ...
+# Subtest: published or interrupted references can only be inspected, never dispatched
+ok 14 - published or interrupted references can only be inspected, never dispatched
+  ---
+  duration_ms: 0.114749
+  type: 'test'
+  ...
+# Subtest: engineering and local adapters share save, preparation and explicit publication order
+ok 15 - engineering and local adapters share save, preparation and explicit publication order
+  ---
+  duration_ms: 0.176478
+  type: 'test'
+  ...
+# Subtest: saving or rejected preparation never publishes a draft
+ok 16 - saving or rejected preparation never publishes a draft
+  ---
+  duration_ms: 0.128109
+  type: 'test'
+  ...
+# Subtest: the shared command refuses overlapping saves and does not repeat unknown writes
+ok 17 - the shared command refuses overlapping saves and does not repeat unknown writes
+  ---
+  duration_ms: 0.178628
+  type: 'test'
+  ...
+# Subtest: context change or invalid prepared evidence stops before publication
+ok 18 - context change or invalid prepared evidence stops before publication
+  ---
+  duration_ms: 0.138279
+  type: 'test'
+  ...
+1..18
+# tests 18
+# suites 0
+# pass 18
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 26.174726

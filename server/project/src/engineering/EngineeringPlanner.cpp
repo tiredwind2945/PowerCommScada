@@ -855,4 +855,32 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         {"activeRevisionChanged",false},{"siteConnected",false}};
     return plan;
 }
+EngineeringPlan planEngineeringPointFile(const QJsonObject &file,QStringView channelId,QString *error) {
+    if(error)error->clear();
+    const QJsonObject source{{"channelId",channelId.toString()},{"name",QStringLiteral("点表检查")},{"vendor",""},
+        {"protocolId","iec104"},{"nodeId","point-file-check"},{"remoteAddress","192.0.2.1"},
+        {"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},{"equipmentCode",""},{"equipmentName",""},
+        {"category","general"},{"stationCode","site"},{"stationName",""},{"files",QJsonArray{file}}};
+    auto input=emptyEngineeringSetup(u"point-file-check",u"forward");input["sources"]=QJsonArray{source};
+    EngineeringSnapshot snapshot;snapshot.project.projectId="point-file-check";snapshot.project.name=QStringLiteral("点表检查");
+    snapshot.revision.projectId=snapshot.project.projectId;snapshot.revision.revisionId="point-file-check";snapshot.revision.rowVersion=1;
+    snapshot.setup={snapshot.project.projectId,snapshot.revision.revisionId,1,QJsonDocument(input).toJson(QJsonDocument::Compact)};
+    QString validation;
+    if(!validateEngineeringSetupRecord(snapshot.setup,&validation)){
+        if(error)*error=validation;
+        return {};
+    }
+    return planEngineeringSetup(snapshot,{"point-file-check"},EngineeringPlanDetail::LocalPointImport);
+}
+
+QJsonObject engineeringPointFileCheck(const EngineeringPlan &plan,const QJsonObject &file,QStringView channelId) {
+    QJsonArray issues;
+    for(const auto &entry:plan.report["issues"].toArray()){
+        if(issues.size()==20)break;
+        auto issue=entry.toObject();issue["message"]=issue["message"].toString().left(512);issues.append(issue);
+    }
+    return {{"schemaVersion","1"},{"channelId",channelId.toString()},{"fileId",file["fileId"]},{"sha256",file["sha256"]},
+        {"valid",plan.ready},{"generationEligible",false},{"issueCount",plan.report["issueCount"].toInt(issues.size())},
+        {"issues",issues},{"files",plan.report["files"].toArray()},{"warnings",plan.report["warnings"].toArray()}};
+}
 } // namespace powercommscada::project

@@ -31,6 +31,9 @@ public:
         quint64 soeRejected=0;
         QJsonObject catalog;
         QJsonObject draft;
+        QJsonObject pointFileCheck;
+        QJsonObject reimportReport;
+        QJsonArray drafts;
     };
     LocalForwardWorker(QString dataDirectory, QString runtimeSocket);
     ~LocalForwardWorker();
@@ -38,9 +41,11 @@ public:
     void stop();
     QFuture<Reply> read();
     QFuture<Reply> saveDraft(QString id, QJsonObject configuration, qint64 baseGeneration);
-    QFuture<Reply> readDraft(QString id);
+    QFuture<Reply> readDraft(QString id, bool includeConfiguration = false);
+    QFuture<Reply> listDrafts();
+    QFuture<Reply> discardDraft(QString id, qint64 baseGeneration, QByteArray sha256);
     QFuture<Reply> publishDraft(QString id);
-    QFuture<Reply> readDirectory();
+    QFuture<Reply> readDirectory(bool includeSourceFiles = false);
     QFuture<Reply> readSelection(QJsonObject query);
     QFuture<Reply> readCatalog(QJsonObject query);
     QFuture<Reply> inspect();

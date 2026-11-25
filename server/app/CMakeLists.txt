@@ -131,10 +131,12 @@ add_library(powercommscada_local_forward_worker STATIC
 target_include_directories(powercommscada_local_forward_worker PUBLIC include)
 target_link_libraries(powercommscada_local_forward_worker PUBLIC powercommscada_forward_local_model Qt6::Core)
 target_sources(powercommscada_app PRIVATE
+    include/powercommscada/app/InstanceMain.h src/composition/InstanceMain.cpp
+    include/powercommscada/app/InstanceConfigurationStore.h src/runtime/InstanceConfigurationStore.cpp
     include/powercommscada/app/LocalForwardHttpApi.h src/http/LocalForwardHttpApi.cpp
     include/powercommscada/app/LocalForwardRealtimeApi.h src/http/LocalForwardRealtimeApi.cpp
     include/powercommscada/app/LocalForwardMain.h src/composition/LocalForwardMain.cpp)
-target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_worker powercommscada_local_forward_identity)
+target_link_libraries(powercommscada_app PRIVATE powercommscada_local_forward_worker powercommscada_local_forward_identity Qt6::Sql)
 
 # 组合根是唯一装配具体传输实现的地方（REQ-CPP-05）。
 target_link_libraries(powercommscada_app

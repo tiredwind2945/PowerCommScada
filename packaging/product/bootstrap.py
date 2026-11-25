@@ -12,7 +12,7 @@ import zipfile
 
 FILES = (
     'ONE-CLICK.md', 'one_click.py', 'business_init.py', 'deploy.py', 'https_proxy.py', 'https_verify.py', 'package.py',
-    'preflight.py', 'prepare_mysql.py', 'runtime.py',
+    'preflight.py', 'prepare_mysql.py', 'runtime.py', 'instance.py',
     'templates/powercomm-forwarder.service.in', 'templates/powercomm-scada.service.in',
     'product.tar.gz',
 )

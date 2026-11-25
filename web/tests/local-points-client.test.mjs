@@ -17,7 +17,7 @@ function fixture(mappings=[],initial=cfg){let snapshot=structuredClone({...initi
   return response({...stamp,catalog:{points:selected,count:rows.length,pageNumber:current,afterPointId:start?rows[start-1].id:'',nextAfterPointId:start+selected.length<rows.length?selected.at(-1).id:null}});
  }
  if(url.endsWith('/draft')){const body=JSON.parse(opt.body);assert.equal(body.expectedGeneration,gen);pending=body.configuration;draft={draftId:body.draftId,baseGeneration:gen,sha256:'a'.repeat(64),state:'draft',publishedGeneration:null};return response({...stamp,draft});}
- if(url.endsWith('/publish')){assert.equal(JSON.parse(opt.body).draftId,draft.draftId);snapshot=pending;gen=String(Number(gen)+1);return response({...stamp,generation:gen,configurationSaved:true,runtimeState:'running',draft:{...draft,state:'published',publishedGeneration:gen}});}throw Error(url);
+ if(url.includes('/draft?'))return response({schemaVersion:1,ok:true,draft});if(url.endsWith('/publish')){assert.equal(JSON.parse(opt.body).draftId,draft.draftId);snapshot=pending;gen=String(Number(gen)+1);return response({...stamp,generation:gen,configurationSaved:true,runtimeState:'running',draft:{...draft,state:'published',publishedGeneration:gen}});}throw Error(url);
  })};}
 test('edits a point by replacing the complete v1 configuration with compare-and-swap',async()=>{const f=fixture(),page=await f.client.page('local-config');const p={...page.points[0],name:'renamed'};const stored=await f.client.save('local-config',page.revisionRowVersion,p,true);assert.equal(stored.name,'renamed');assert.equal(f.getConfig().points[0].name,'renamed');assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,1);});
 test('a mapped point cannot be removed and stale versions do not write',async()=>{const f=fixture([{id:'m1',pointId:'p1',destinationId:'d1'}]),page=await f.client.page('local-config');await assert.rejects(f.client.remove('local-config','2',page.points[0]),/转发映射/);await assert.rejects(f.client.save('local-config','1',page.points[0],true),e=>e.status===409);assert.equal(f.calls.filter(x=>x.endsWith('/publish')).length,0);});
@@ -81,6 +81,7 @@ test('a committed insert with failed readback is reported as saved and is not re
  const client=createLocalPointClient({csrfToken:'csrf'},async(url,opt)=>{
   if(url.endsWith('/configuration')){if(++reads>1)return new Response(JSON.stringify({code:'UNAVAILABLE'}),{status:503,headers:{'Content-Type':'application/json'}});return response({schemaVersion:1,ok:true,generation:'2',sha256:'a'.repeat(64),configuration:snapshot});}
   if(url.endsWith('/draft')){draft={draftId:JSON.parse(opt.body).draftId,baseGeneration:'2',sha256:'a'.repeat(64),state:'draft',publishedGeneration:null};return response({schemaVersion:1,ok:true,draft});}
+  if(url.includes('/draft?'))return response({schemaVersion:1,ok:true,draft});
   if(url.endsWith('/publish')){writes++;return response({schemaVersion:1,ok:true,configurationSaved:true,generation:'3',sha256:draft.sha256,runtimeState:'running',draft:{...draft,state:'published',publishedGeneration:'3'}});}
   throw Error(url);
  });

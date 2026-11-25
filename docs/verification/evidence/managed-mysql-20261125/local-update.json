@@ -1,0 +1,66 @@
+{
+  "packageId": "0.1.0-69e03e35b848-20261125T084656Z",
+  "sha256": "c9b473591080773ca3feb939b5980812f7c425d5d68a4273cb8a304362286806",
+  "instanceBefore": [
+    "03325fc7-9468-4700-b991-318787f7558f",
+    "forward",
+    5
+  ],
+  "instanceAfter": [
+    "03325fc7-9468-4700-b991-318787f7558f",
+    "forward",
+    5
+  ],
+  "controlSchema": 2,
+  "businessSetting": {
+    "business": "forward",
+    "instanceManaged": true,
+    "operationBusiness": "auxiliary",
+    "operationCode": "MYSQL_PLATFORM_START_FAILED",
+    "operationId": "47d9086d-b414-4488-b9e0-c0aca2788ac1",
+    "operationStatus": "failed",
+    "operationVersion": "4",
+    "reselectable": true,
+    "runtimeReady": true,
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "5",
+    "writable": false
+  },
+  "configurationHashesBefore": {
+    "config/forward/scada-ca.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/forward/node.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/forward/node.key": "d4119adbd0793df5e64ba5c73dc3f126838afa579130a26f6254a35178daba8d",
+    "config/forward/runtime.json": "f26bf150237e0298248e74c734bb8afc913472d3d9dd90cc72cc5d88f78962da",
+    "config/scada/scada.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/scada.key": "50ccda21044f7aa7752d87f48138a6bd891e69abdd2863abd5acf4f92ac10191",
+    "config/scada/server.json": "5afcd98795b09822c880ada72b3309e214bdc81df71fb81a37a93c9701087a21",
+    "config/scada/secrets.env": "49acabbdc4a479a56c7dfa8b08aa9fcdf7059d665c6ed1a0fdc59df7615eee4a",
+    "config/scada/node-trust.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6"
+  },
+  "configurationHashesAfter": {
+    "config/forward/scada-ca.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/forward/node.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/forward/node.key": "d4119adbd0793df5e64ba5c73dc3f126838afa579130a26f6254a35178daba8d",
+    "config/forward/runtime.json": "f26bf150237e0298248e74c734bb8afc913472d3d9dd90cc72cc5d88f78962da",
+    "config/scada/scada.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/scada.key": "50ccda21044f7aa7752d87f48138a6bd891e69abdd2863abd5acf4f92ac10191",
+    "config/scada/server.json": "c5b329937487aeb8ea6bca88529b160161929abd4335223c32ecca91b21a4bdf",
+    "config/scada/secrets.env": "49acabbdc4a479a56c7dfa8b08aa9fcdf7059d665c6ed1a0fdc59df7615eee4a",
+    "config/scada/node-trust.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6"
+  },
+  "deferredManagedDatabaseEnabled": true,
+  "forwardConfigurationUnchanged": true,
+  "forwardState": {
+    "metadata": [
+      [
+        0,
+        "bd95ec6856ac55632c15d8a10c8b420e988fa4336dd51b4c614a7a653cd09276"
+      ]
+    ],
+    "drafts": 0,
+    "channels": 0
+  },
+  "rollbackSnapshot": "/home/epacs/powercommscada-instance-20261125/control/pre-managed-mysql-20261125",
+  "releaseEligible": false
+}

@@ -28,7 +28,7 @@ constexpr qsizetype MaxRows = 1000000;
 const QStringList Names{"channels", "points", "destinations", "mappings"};
 const QStringList Tables{"channels", "points", "destinations", "mappings"};
 const QList<QSet<QString>> Fields{
-    {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation"},
+    {"id", "name", "enabled", "protocol", "address", "localAddress", "port", "commonAddress", "timeZone", "autoReconnect", "reconnectIntervalMs", "automaticGeneralInterrogation", "pointTable"},
     {"id", "channelId", "name", "type", "address", "typeId", "unit", "scale", "offset", "enabled", "sourceOrder", "sourceSheet", "sourceSheetOrder"},
     {"id", "name", "enabled", "protocol", "address", "localAddress", "localPort", "port", "commonAddress", "timeZone", "intervalMs", "deadband", "sendMode", "maximumConnections", "independentSessions", "interrogationEnabled", "qualityLossPolicy", "defaultUnitId", "payloadProfileId", "maximumDatagramBytes", "batchWindowMs", "maximumPointsPerBatch", "ackMode", "ackTimeoutMs", "maximumRetries", "maximumPendingBatches", "stationId", "timestampZone", "missingSourceTime", "allowedClientAddresses"},
     {"id", "pointId", "destinationId", "enabled", "address", "type", "typeId", "operation", "scale", "offset", "unitId", "table", "valueEncoding", "registerCount", "wordOrder", "byteOrder", "key", "monitorIndex"}
@@ -62,6 +62,13 @@ bool normalize(const QJsonObject &input, QJsonObject *output, QString *error) {
                 if (!Fields[group].contains(it.key())) { *error = "unknown configuration field"; return false; }
                 const auto v = it.value();
                 const QString key = it.key();
+                if(key=="pointTable"){
+                    const auto table=v.toObject();
+                    if(group!=0||!v.isObject()||table.size()!=4||table.value("schemaVersion")!=1
+                        ||!table.value("file").isObject()||!table.value("generated").isObject()||!table.value("resolutions").isObject()
+                        ||serialize(table).size()>MaxBytes){*error="invalid acquisition source baseline";return false;}
+                    continue;
+                }
                 if (key == "allowedClientAddresses") {
                     if (group != 2 || !v.isArray() || v.toArray().isEmpty() || v.toArray().size() > 64) { *error = "invalid allowed client addresses"; return false; }
                     for (const auto &address : v.toArray()) if (!address.isString() || address.toString().size() > 45) { *error = "invalid allowed client address"; return false; }
@@ -223,6 +230,20 @@ bool LocalForwardConfigStore::open(QString *error) {
     return true;
 }
 
+std::optional<bool> LocalForwardConfigStore::withUnconfiguredInstance(const std::function<void()> &action) {
+    if(!d->onOwner()||!d->db.isOpen())return {};
+    auto &db=d->db;if(!execute(db,"BEGIN IMMEDIATE"))return {};
+    struct Rollback {QSqlDatabase &db;~Rollback(){db.rollback();}} rollback{db};
+    QSqlQuery q(db);
+    if(!q.exec("SELECT generation,sha256 FROM metadata WHERE id=1")||!q.next())return {};
+    const bool original=q.value(0).toLongLong()==0&&q.value(1).toByteArray()==digest(emptyConfiguration());q.finish();
+    if(!original)return false;
+    for(const auto &table:QStringList{"channels","points","destinations","mappings","configuration_drafts"}){
+        if(!q.exec("SELECT 1 FROM "+table+" LIMIT 1"))return {};if(q.next())return false;q.finish();
+    }
+    action();return true;
+}
+
 LocalForwardConfigStore::Result LocalForwardConfigStore::read() {
     if (!d->onOwner() || !d->db.isOpen()) return failure(Status::Unavailable, "configuration database unavailable");
     auto &db = d->db;
@@ -379,6 +400,29 @@ LocalForwardConfigStore::DraftResult LocalForwardConfigStore::claimDraft(const Q
     if (!q.exec()) return {Status::Unavailable,result.draft,"DRAFT_CLAIM_FAILED"};
     if (q.numRowsAffected()!=1) return {Status::Conflict,result.draft,"GENERATION_CONFLICT"};
     auto claimed=result; claimed.draft.state="publishing"; return claimed;
+}
+LocalForwardConfigStore::DraftListResult LocalForwardConfigStore::listDrafts() {
+    if(!d->onOwner()||!d->db.isOpen())return {Status::Unavailable,{},"DRAFT_STORAGE_UNAVAILABLE"};
+    auto &db=d->db;if(!db.transaction())return {Status::Unavailable,{},"DRAFT_LIST_FAILED"};
+    QSqlQuery q(db);QStringList ids;
+    if(!q.exec("SELECT id FROM configuration_drafts ORDER BY ordinal DESC LIMIT 17")){db.rollback();return {Status::Unavailable,{},"DRAFT_LIST_FAILED"};}
+    while(q.next())ids.append(q.value(0).toString());q.finish();
+    if(ids.size()>16){db.rollback();return {Status::Unavailable,{},"DRAFT_CAPACITY_EXCEEDED"};}
+    QList<Draft> drafts;
+    for(const auto &id:ids){auto value=readDraft(id);if(!value.ok()){db.rollback();return {value.status,{},value.error};}
+        value.draft.candidate.configuration={};drafts.append(std::move(value.draft));}
+    if(!db.commit()){db.rollback();return {Status::Unavailable,{},"DRAFT_LIST_FAILED"};}
+    return {Status::Ok,drafts,{}};
+}
+LocalForwardConfigStore::DraftResult LocalForwardConfigStore::discardDraft(const QString &id,qint64 base,const QByteArray &sha) {
+    const auto current=readDraft(id);if(!current.ok())return current;
+    if(current.draft.baseGeneration!=base||current.draft.candidate.sha256!=sha||!QStringList{"draft","failed"}.contains(current.draft.state))
+        return {Status::Conflict,current.draft,"DRAFT_DISCARD_CONFLICT"};
+    QSqlQuery q(d->db);q.prepare("DELETE FROM configuration_drafts WHERE id=? AND base_generation=? AND sha256=? AND state IN ('draft','failed')");
+    q.addBindValue(id);q.addBindValue(base);q.addBindValue(QString::fromLatin1(sha));
+    if(!q.exec())return {Status::Unavailable,current.draft,"DRAFT_DISCARD_FAILED"};
+    if(q.numRowsAffected()!=1)return {Status::Conflict,current.draft,"DRAFT_DISCARD_CONFLICT"};
+    return {Status::Ok,current.draft,{}};
 }
 bool LocalForwardConfigStore::failDraft(const QString &id) {
     if (!d->onOwner() || !d->db.isOpen() || !validDraftId(id)) return false;

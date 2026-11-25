@@ -1,0 +1,7 @@
+{
+  "command": "node --test web/tests/instance-entry.test.mjs web/tests/app-shell-render.test.mjs web/tests/app-host-client.test.mjs web/tests/business-context.test.mjs",
+  "tests": 47,
+  "pass": 47,
+  "fail": 0,
+  "exitCode": 0
+}

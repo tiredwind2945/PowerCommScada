@@ -1,4 +1,5 @@
 #include "powercommscada/app/BusinessSelectionHttpApi.h"
+#include "powercommscada/app/InstanceRequestFence.h"
 #include "powercommscada/app/SystemInfoService.h"
 #include "powercommscada/app/SystemInfoHttpApi.h"
 #include <QFileInfo>
@@ -282,6 +283,9 @@ Application::Application(AppConfig config, QObject *parent)
     , m_secrets(std::make_shared<EnvironmentSecretProvider>())
     , m_recoveryRuntime(std::make_shared<RecoveryRuntimeState>())
 {
+    if(!m_config.instanceControl.directory.isEmpty())installInstanceRequestFence(
+        *static_cast<transport::QtHttpTransport*>(m_transport.get()),m_config.instanceControl.directory,
+        m_config.instanceControl.instanceId,m_config.businessPresentation,m_config.instanceControl.version);
     m_httpPerformance=std::make_shared<HttpPerformanceMonitor>();
     m_transport=observeHttpPerformance(std::move(m_transport),m_httpPerformance);
 }
@@ -294,6 +298,12 @@ Application::~Application()
 
 bool Application::start(QString *error)
 {
+    if(!m_config.instanceControl.directory.isEmpty()){
+        const auto s=InstanceConfigurationStore(m_config.instanceControl.directory).read();
+        if(s.isEmpty()||s.value("instanceId")!=m_config.instanceControl.instanceId||s.value("business")!=m_config.businessPresentation||s.value("version")!=m_config.instanceControl.version){
+            if(error)*error=QStringLiteral("实例业务版本无法核验");return false;
+        }
+    }
     const auto stopNodeTrustOnFailure=qScopeGuard([this] {
         if(!m_started && m_nodeTrustRuntime)m_nodeTrustRuntime->stop();
     });
@@ -1418,9 +1428,11 @@ void Application::registerRoutes()
             *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
             m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
             m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit,m_businessProfile.webModules());
-        if(m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty()) {
-            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,m_config.businessSelection.directory,m_config.businessSelection.instanceId,m_businessCommitGate,m_businessProfile.business,
+        if((m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty())||!m_config.instanceControl.directory.isEmpty()) {
+            const bool instance=!m_config.instanceControl.directory.isEmpty();
+            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,instance?m_config.instanceControl.directory:m_config.businessSelection.directory,instance?m_config.instanceControl.instanceId:m_config.businessSelection.instanceId,m_businessCommitGate,m_businessProfile.business,
                 [this](const QString &business) {
+                    if(!m_config.instanceControl.directory.isEmpty())return; // SQLite supervisor owns the process transition.
                     QMetaObject::invokeMethod(this, [this,business] {
                         if (!m_started || m_businessProfile.business==business || m_businessRestartRequested) return;
                         m_businessRestartRequested = true;
@@ -1442,7 +1454,7 @@ void Application::registerRoutes()
                     password.fill(QChar{});password.clear();
                     if(!repository)return persistence::DbResult<bool>::failure(repository.error());
                     return repository.value()->withUnconfiguredInstance(action);
-                });
+                },instance,m_config.instanceControl.version);
             m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
                 m_businessSelectionHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
                 QStringLiteral("capacity=4; workers=1; inFlight=%1; rejected=%2").arg(m_businessSelectionHttpApi->inFlight()).arg(m_businessSelectionHttpApi->rejectedCount())};});

@@ -1,0 +1,16 @@
+{
+  "realQtHttp": true,
+  "realSqlite": true,
+  "simulatedDevice": true,
+  "draftResume": true,
+  "lostSaveRecovery": true,
+  "sourceRename": true,
+  "noAutomaticReplay": true,
+  "savePosts": 3,
+  "publishPosts": 2,
+  "widths": [
+    1366,
+    390
+  ],
+  "passed": true
+}

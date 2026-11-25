@@ -1,0 +1,43 @@
+{
+  "packageId": "0.1.0-69e03e35b848-20261125T081637Z",
+  "health": {
+    "business": "forward",
+    "mode": "forward-local",
+    "schemaVersion": "1",
+    "status": "ok"
+  },
+  "setting": {
+    "business": "forward",
+    "instanceManaged": true,
+    "operationBusiness": "forward",
+    "operationCode": "",
+    "operationId": "e6576bd2-e288-40de-8b39-3795b0790866",
+    "operationStatus": "completed",
+    "operationVersion": "1",
+    "reselectable": true,
+    "runtimeReady": true,
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "1",
+    "writable": false
+  },
+  "service": {
+    "MainPID": "4034628",
+    "NRestarts": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "processCount": 3,
+  "mysqlLibrariesLoaded": false,
+  "assetsVerified": 40,
+  "documentVerified": true,
+  "state": [
+    "03325fc7-9468-4700-b991-318787f7558f",
+    "forward",
+    1,
+    "running"
+  ],
+  "businessOperations": 1,
+  "businessAudits": 1
+}

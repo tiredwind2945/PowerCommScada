@@ -15,6 +15,7 @@ public:
     struct Operation {
         QString operationId, business, actorId, grantId, sessionId, requestId, authzVersion, timeUtc;
         quint64 expectedVersion = 0, resultVersion = 0;
+        QString status, code; // SQLite supervisor outcome; legacy records leave these empty.
     };
     struct Result {
         Status status = Status::Unavailable;

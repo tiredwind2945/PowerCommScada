@@ -15,6 +15,6 @@ namespace powercommscada::app {
 /// with a live instance lease and an atomic audit/storage boundary.
 std::optional<QString> authorizeDeploymentBusinessGrant(
     QByteArrayView protectedConfiguration, QStringView expectedInstanceId,
-    const identity::CurrentSessionResult &currentSession, const QDateTime &nowUtc);
+    const identity::CurrentSessionResult &currentSession, const QDateTime &nowUtc, bool localInstance = false);
 
 } // namespace powercommscada::app

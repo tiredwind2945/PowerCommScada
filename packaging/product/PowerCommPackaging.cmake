@@ -11,6 +11,7 @@ foreach(_component IN ITEMS Forward Scada)
     install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/deploy.py"
         DESTINATION share/powercomm/product COMPONENT ${_component})
     install(FILES "${CMAKE_CURRENT_LIST_DIR}/package.py" "${CMAKE_CURRENT_LIST_DIR}/runtime.py"
+        "${CMAKE_CURRENT_LIST_DIR}/instance.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_backup.py" "${CMAKE_CURRENT_LIST_DIR}/instance_storage.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_tasks.py"
         "${CMAKE_CURRENT_LIST_DIR}/instance_host.py" "${CMAKE_CURRENT_LIST_DIR}/instance_maintenance.py"
@@ -25,6 +26,7 @@ install(FILES "${CMAKE_CURRENT_LIST_DIR}/ONE-CLICK.md"
               "${CMAKE_CURRENT_LIST_DIR}/https_verify.py"
               "${CMAKE_CURRENT_LIST_DIR}/preflight.py"
               "${CMAKE_CURRENT_LIST_DIR}/prepare_mysql.py"
+              "${CMAKE_CURRENT_LIST_DIR}/managed_mysql.py"
     DESTINATION share/powercomm/product COMPONENT Scada)
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/templates/powercomm-forwarder.service.in"
     DESTINATION share/powercomm/product/templates COMPONENT Forward)

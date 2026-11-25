@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Isolated local profile HTTP integration; no existing service is used."""
+import hashlib
 import base64
 import http.client
 import json
@@ -104,6 +105,39 @@ def main():
             assert status in (404,405), status
             status, _, body = request(port, 'GET', endpoint + 'configuration', headers=auth)
             assert status == 200 and json.loads(body)['generation'] == '0', (status, body)
+            # Recovery APIs do not change the active configuration or dispatch.
+            writes = {**auth, 'Origin': ORIGIN, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json'}
+            source_config = {'schemaVersion': 1, 'channels': [{'id': 'source', 'name': 'source', 'enabled': True, 'protocol': 'iec104', 'address': '127.0.0.1', 'port': 2404, 'commonAddress': 1, 'timeZone': 'UTC'}], 'points': [], 'destinations': [], 'mappings': []}
+            raw = b'pointId,name,typeId,ioa,unit\nA,Voltage,13,1,V\n'
+            source_file = {'fileId': 'source-file', 'name': 'source.csv', 'format': 'csv', 'contentBase64': base64.b64encode(raw).decode(), 'sha256': hashlib.sha256(raw).hexdigest(), 'sheetName': '', 'headerRow': 1, 'mapping': {}, 'defaults': {}}
+            def post_recovery(path, value, extra=None):
+                status, _, body = request(port, 'POST', endpoint + path, json.dumps(value).encode(), extra or writes)
+                return status, json.loads(body)
+            status, parsed = post_recovery('point-table/parse', {'schemaVersion': 1, 'configuration': source_config, 'channelId': 'source', 'file': source_file, 'reimport': True, 'resolutions': {}})
+            assert status == 200, (status, parsed)
+            candidate = parsed['configuration']; draft_id = str(uuid.uuid4())
+            status, saved = post_recovery('draft', {'schemaVersion': 1, 'draftId': draft_id, 'expectedGeneration': '0', 'configuration': candidate})
+            assert status == 200, saved
+            status, _, body = request(port, 'GET', endpoint + 'drafts', headers=auth)
+            assert status == 200 and json.loads(body)['drafts'][0]['draftId'] == draft_id
+            assert json.loads(body)['instanceId']
+            status, _, body = request(port, 'GET', endpoint + 'draft?' + urlencode({'draftId': draft_id}), headers=auth)
+            assert status == 200 and 'configuration' not in json.loads(body)
+            status, _, body = request(port, 'GET', endpoint + 'draft?' + urlencode({'draftId': draft_id, 'includeConfiguration': 'true'}), headers=auth)
+            assert status == 200 and json.loads(body)['configuration'] == candidate
+            assert candidate['channels'][0]['pointTable']['file'] == source_file
+            changed = raw.replace(b'Voltage', b'Renamed'); replacement = {**source_file, 'contentBase64': base64.b64encode(changed).decode(), 'sha256': hashlib.sha256(changed).hexdigest()}
+            status, merged = post_recovery('point-table/parse', {'schemaVersion': 1, 'configuration': candidate, 'channelId': 'source', 'file': replacement, 'reimport': True, 'resolutions': {}})
+            assert status == 200 and merged['configuration']['points'][0]['name'] == 'Renamed', merged
+            assert merged['configuration']['points'][0]['id'] == candidate['points'][0]['id']
+            discard = {'schemaVersion': 1, 'draftId': draft_id, 'expectedGeneration': '0', 'sha256': saved['draft']['sha256']}
+            assert post_recovery('draft/discard', discard, {**writes, 'X-CSRF-Token': 'invalid'})[0] == 403
+            assert post_recovery('draft/discard', {**discard, 'sha256': '0' * 64})[0] == 409
+            assert post_recovery('draft/discard', discard)[0] == 200
+            status, _, body = request(port, 'GET', endpoint + 'drafts', headers=auth)
+            assert status == 200 and json.loads(body)['drafts'] == []
+            status, _, body = request(port, 'GET', endpoint + 'configuration', headers=auth)
+            assert status == 200 and json.loads(body)['generation'] == '0' and json.loads(body)['configuration']['channels'] == []
             sock = Path(data) / 'runtime.sock'
             forward = subprocess.Popen([str(FORWARD), '--local-runtime-socket', str(sock)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -129,6 +163,25 @@ def main():
                        'columns':{},'autoRecognize':True}
             status, _, body=request(port,'POST',endpoint+'point-table/parse',json.dumps(automatic).encode(),headers)
             assert status==200 and len(json.loads(body)['configuration']['points'])==2,(status,body)
+            raw=b'name,typeId,ioa\nSwitch,1,1\nVoltage,13,2\n'
+            shared_file={'fileId':'shared-file','name':'points.csv','format':'csv','sha256':hashlib.sha256(raw).hexdigest(),
+                         'contentBase64':base64.b64encode(raw).decode(),'sheetName':'','headerRow':1,
+                         'mapping':{},'defaults':{},'autoRecognize':True,'ioaStart':1}
+            shared={'schemaVersion':1,'configuration':import_config,'channelId':'c1','file':shared_file}
+            status,_,body=request(port,'POST',endpoint+'point-table/parse',json.dumps(shared).encode(),headers)
+            checked=json.loads(body)
+            assert status==200 and checked['check']['valid'] and checked['check']['sha256']==shared_file['sha256'],(status,body)
+            assert checked['check']['files'][0]['headers'] and len(checked['configuration']['points'])==2,(status,body)
+            status,_,_=request(port,'POST',endpoint+'point-table/parse',json.dumps({**shared,'columns':{}}).encode(),headers)
+            assert status==400,status
+            bad=b'name,typeId\nSwitch,1\nVoltage,invalid\n'
+            shared['file']={**shared_file,'contentBase64':base64.b64encode(bad).decode(),'sha256':hashlib.sha256(bad).hexdigest()}
+            status,_,body=request(port,'POST',endpoint+'point-table/parse',json.dumps(shared).encode(),headers)
+            checked=json.loads(body)
+            assert status==422 and not checked['check']['valid'] and any(i['row']==3 for i in checked['check']['issues']),(status,body)
+            shared['file']['sha256']='0'*64
+            status,_,_=request(port,'POST',endpoint+'point-table/parse',json.dumps(shared).encode(),headers)
+            assert status==422,status
             automatic['columns']={'name':0}
             status, _, _=request(port,'POST',endpoint+'point-table/parse',json.dumps(automatic).encode(),headers)
             assert status==422,status

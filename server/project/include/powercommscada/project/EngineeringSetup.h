@@ -67,6 +67,12 @@ struct EngineeringPlan {
     bool ready = false;
 };
 
+// One stateless acquisition-file check for all businesses and the local importer.
+// Connection, equipment layout and publication are checked separately against
+// the saved project. The projection remains an in-memory import candidate.
+EngineeringPlan planEngineeringPointFile(const QJsonObject &file, QStringView channelId, QString *error = nullptr);
+QJsonObject engineeringPointFileCheck(const EngineeringPlan &, const QJsonObject &file, QStringView channelId);
+
 QJsonObject emptyEngineeringSetup(QStringView projectId, QStringView scheme);
 bool decodeEngineeringSetup(QByteArrayView, QJsonObject *, QString *error = nullptr);
 bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const QJsonObject &,QString *error = nullptr);

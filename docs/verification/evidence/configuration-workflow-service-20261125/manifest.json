@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "browser/auxiliary-1366.jpg": "08568d40d43fd5abcace1e992024fa58a5cc256a3fa9e0fde8f3b4b917c99450",
+    "browser/auxiliary-390.jpg": "aa458a3a9167680363b1fdc22390e2e1c73c848da7f11d4b7a588b56f525024d",
+    "browser/login-1366.jpg": "87f605055b58c6373251126711e9cb5874f0889c9da5d320b069afd79738e78f",
+    "browser/login-390.jpg": "347d73e03f3dd37ef046a6f5046a3562c0477aa0f8fbb8c8d3ae2c862f017255",
+    "browser/result.json": "43788b2bf6b82aef6121d32c93ea03afa7c350b78b7198a03442e55f2f7acf61",
+    "browser/served-assets.json": "8a0c53193e02fec6531506e6d20fbdc2b045041ec7fee7eea27cb614039ab44f",
+    "final-verification.json": "0ac93ba3dd5e7e19000e005603b420d91895386b2ec417f0969b2777fcf992ef",
+    "live-browser.txt": "3c8c525b8dd6fe896b594f18a7e19b76e7c4df7e9c3be02cce31a9bc97061624",
+    "package-result.json": "0f0459b2da43e15e0342b07b14481511bb569c61ee817677c1dfbacb89a98b36",
+    "package.txt": "ce22e56ae492bf369c79bc186df8517a580f0c48f62a2976236bb6e9316a07dd",
+    "prepare.txt": "962b3dd1dcd4fd66b9bdd8d0ce0878a4b7c2fa5c0cdff79669f6524bae3689df",
+    "state-comparison.json": "fed1f9ce77499d849f9d6e28d5b6e5ae2ab69288b04205b8a02a4fa34aa1415d",
+    "update-local-service.py": "5e5b5767b153b13302913537d29ca4a35b387a71903a7a17827dfa0d52649486",
+    "update.txt": "011b61473cca9813a8a6d37a08aef40540ce7753ea177c8b2a62fb83b4128d1f",
+    "verify-final.py": "2658f0c90f8cf34c1ba73a713eca264a077ba84f5f5c04e697a355cef2a8ecd0"
+  }
+}

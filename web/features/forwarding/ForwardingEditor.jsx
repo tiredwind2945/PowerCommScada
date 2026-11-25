@@ -5,7 +5,8 @@ import {addSelectedPoints, applyIec104ChannelBatch, insertIec104ForwardPoint, ve
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createForwardingClient} from './client.mjs';
 import {createLocalForwardingClient} from './local-forward-client.mjs';
-import {choosePointTableFile,readLocalPointTable,writePointTable} from '../project/local-point-table-export.mjs';
+import {choosePointTableFile,readLocalPointTable,readDraftForwardingPointTable,writePointTable} from '../project/local-point-table-export.mjs';
+import {createSetupClient} from '../project/setup-client.mjs';
 import {beginLocalForwardOperation} from '../project/local-forward-operation.mjs';
 import {importForwardingCsv} from './csv-import.mjs';
 import {protocolLabels, pointLabels, sendModeLabels, createDestination, createMapping, sourceEligibility, validateConfiguration, configurationRuntimeIssues, mappingCanRun, sourceCanRun, newStableId} from './model.mjs';
@@ -129,11 +130,11 @@ export function ForwardingEditor({context}) {
     finally { if (n === serial.current) setBusy(false); }
   }
   async function exportTarget(target) {
-    if(!context.localForward||dirty||busy||!page||editorPending)return;
+    if(dirty||busy||!page||editorPending||unknown||conflict||accessBlocked||rcdPending)return;
     const n=begin(),epoch=context.epoch,projectId=context.projectId,revisionId=context.revisionId;
     const isCurrent=()=>n===serial.current&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.projectId===projectId&&callbacks.current.revisionId===revisionId;
     setMessage('');
-    try{const handle=await choosePointTableFile('forwarding',target.name);if(!isCurrent())return;setMessage('正在读取已保存的转发点表…');const table=await readLocalPointTable({kind:'forwarding',id:target.destinationId,generation:page.revisionRowVersion,csrfToken:context.csrfToken,isCurrent,signal:controller.current.signal});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage('');}
+    try{const handle=await choosePointTableFile('forwarding',target.name);if(!isCurrent())return;setMessage('正在读取已保存的转发点表…');const table=context.localForward?await readLocalPointTable({kind:'forwarding',id:target.destinationId,generation:page.revisionRowVersion,csrfToken:context.csrfToken,isCurrent,signal:controller.current.signal}):await readDraftForwardingPointTable({targetId:target.destinationId,revisionId,revisionRowVersion:page.revisionRowVersion,configurationRowVersion:page.configurationRowVersion,contentSha256:page.contentSha256,forwardingClient:client,setupClient:createSetupClient({projectId,csrfToken:context.csrfToken,isCurrent}),isCurrent,signal:controller.current.signal});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage(context.localForward?'':`已导出保存的转发草稿点表，按点位 ID 排序。${page.configuration.iec104Ranges.some(range=>range.destinationId===target.destinationId)?'区间仅展开当前匹配的采集点；以后新增的点需重新导出。':''}`);}
     catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else failure(error);}}
     finally{if(n===serial.current)setBusy(false);}
   }
@@ -389,7 +390,7 @@ export function ForwardingEditor({context}) {
     onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
-    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={context.localForward?target=>void exportTarget(target):undefined}
+    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
     onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}

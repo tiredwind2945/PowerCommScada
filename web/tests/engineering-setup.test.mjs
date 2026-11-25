@@ -14,7 +14,7 @@ test('partition publication capability is read only and bound to the current dra
 });
 const reply=(value,status=200)=>({ok:status===200,status,json:async()=>value});
 test('file checks bind content and channel without a save receipt or publication',async()=>{
-  const file={fileId:'file-1',sha256:'a'.repeat(64)};let result={schemaVersion:'1',projectId:'p',channelId:'c',fileId:file.fileId,sha256:file.sha256,valid:false,generationEligible:false,issueCount:1,issues:[{code:'ROW_WIDTH',message:'数据列数与表头不一致',row:12}],files:[]};
+  const file={fileId:'file-1',sha256:'a'.repeat(64)};let result={schemaVersion:'1',projectId:'p',channelId:'c',fileId:file.fileId,sha256:file.sha256,valid:false,generationEligible:false,issueCount:1,issues:[{code:'ROW_WIDTH',message:'数据列数与表头不一致',row:12}],files:[],warnings:[]};
   const calls=[];const client=createSetupClient({projectId:'p',csrfToken:'csrf',fetchImpl:async(url,options)=>{calls.push({url,body:JSON.parse(options.body),headers:options.headers});return reply(result);}});
   assert.equal((await client.checkPointFile({channelId:'c',file})).issues[0].row,12);
   assert.match(calls[0].url,/check-point-file/);assert.equal(calls[0].body.operationId,undefined);assert.equal(calls[0].headers['X-CSRF-Token'],'csrf');

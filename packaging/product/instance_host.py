@@ -54,6 +54,8 @@ def _read_private(path):
 
 
 def plan_deployment(record, *, control):
+    if record.get('schemaVersion') == 4:
+        raise BackupError('SQLITE_INSTANCE_REQUIRES_ITS_OWN_BACKUP_AND_RECOVERY_WORKFLOW')
     """Closed coverage: newly introduced persistence/config needs registration."""
     check_control(control)
     data = private_directory(Path(record['dataDir']))

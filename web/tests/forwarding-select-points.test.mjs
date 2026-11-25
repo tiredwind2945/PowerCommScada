@@ -193,3 +193,10 @@ test('插入不改变其他目标映射及目标的不同类型点',()=>{
  assert.deepEqual(result.configuration.mappings.find(m=>m.sourcePointId==='analog'),before.mappings.find(m=>m.sourcePointId==='analog'));
  assert.equal(result.configuration.mappings.find(m=>m.sourcePointId==='b').iec104Address.ioa,3);
 });
+
+
+test('平台跨页按服务端原件索引补齐顺序，索引只在通道第一页读取',async()=>{
+ const calls=[];const client={supportsOriginalOrder:true,sourcePage:async options=>{calls.push(options);const n=options.pageNumber===1?100:1;return {revisionRowVersion:'4',pageNumber:options.pageNumber,totalPages:2,totalCount:101,points:Array.from({length:n},(_,i)=>point(`p${(options.pageNumber-1)*100+i}`,i+1)),...(options.includeOriginalOrder?{originalOrder:Array.from({length:101},(_,i)=>({pointId:`p${i}`,sourceOrder:i+1,sourceSheet:'原表',sourceSheetOrder:1,fileName:'points.csv',sourceRow:i+2}))}:{})};}};
+ const points=await readChannelBatchSources(client,{revisionRowVersion:'4',nodeId:'node-1',channelIds:['ch-1'],pointType:'signal',allTypesForOrder:true});
+ assert.equal(points[100].sourceOrder,101);assert.equal(points[100].sourceFileName,'points.csv');assert.equal(calls[0].includeOriginalOrder,true);assert.equal(calls[1].includeOriginalOrder,undefined);
+});

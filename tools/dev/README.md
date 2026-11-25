@@ -32,3 +32,8 @@
 该入口只用于独立 Forward 管理 API / 协议回归，默认回环端口 8080、数据目录 `data/forward/`，不提供本地管理页面、不准备 SCADA 数据库。可显式传 Forward CLI 参数；`POWERCOMM_FORWARD_BUILD_DIR` / `POWERCOMM_FORWARD_EXECUTABLE` 可选择构建或可执行文件。产品部署使用统一包的 combined/center/node 角色。
 
 本目录同时收纳 `preview_*` 页面夹具和开发评审脚本；它们复用 `web/dev` 与正式组件，不进入生产 Web 模块图或安装包。自动验收编排和浏览器断言分别位于 `tests/acceptance`、`tests/e2e`。
+# SQLite 首次业务入口（2026-11-24）
+
+`start-server.sh` 默认启动本机 SQLite 实例，不读取平台配置或数据库凭据。首次运行先显式执行 `tools/dev/start-server.sh --initialize-instance`，随后正常启动并访问 `http://127.0.0.1:8000/`。首次创建拒绝覆盖已有数据。
+
+可用 `POWERCOMMSCADA_INSTANCE_DIR`、`POWERCOMMSCADA_INSTANCE_PORT`、`POWERCOMMSCADA_INSTANCE_ORIGIN` 设置入口；辅控/集控的未来配置引用通过 `POWERCOMMSCADA_INSTANCE_SCADA_CONFIG` 和 `POWERCOMMSCADA_INSTANCE_NODE_CONFIG` 在首次创建时固定。也可直接使用 `packaging/product/instance.py init|run`，其中 `--scada-secrets` 仅在选定平台业务后读取。采集转发不需要这些参数。已有平台使用 `POWERCOMMSCADA_CONFIG` 显式启动，不能用新入口接管旧工程。

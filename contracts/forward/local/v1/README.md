@@ -4,7 +4,7 @@
 
 IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧版无限制行为。限制仅对实际 TCP 来源地址匹配，运行模型使用 schemaVersion 7，并在配置激活后生效。
 
-本目录规定本机采集转发开发候选的规范化配置和接口；完整产品验收尚未完成。顶层为 `schemaVersion: 1` 和 `channels`、`points`、`destinations`、`mappings` 四个数组；每条记录的 `id` 在所属数组内唯一，点引用通道，映射引用点和转发目标。保存按 ID 排序后计算 SHA-256。未知字段拒绝，不存原始点表或运行数据。
+本目录规定本机采集转发开发候选的规范化配置和接口；完整产品验收尚未完成。顶层为 `schemaVersion: 1` 和 `channels`、`points`、`destinations`、`mappings` 四个数组；每条记录的 `id` 在所属数组内唯一，点引用通道，映射引用点和转发目标。保存按 ID 排序后计算 SHA-256。未知字段拒绝；运行数据不写入配置。采集通道可带可选 pointTable 来源基线，保存原始工程文件及合并证据，见[配置生命周期契约](../../../configuration/v1/README.md)。
 
 首批模型适配 IEC 104 采集：通道 `protocol: iec104`。通道包含 `id`、`name`、`enabled`、设备 `address`、`port`、`commonAddress`、`timeZone`，可包含 `localAddress`、`autoReconnect`、`reconnectIntervalMs` 和 `automaticGeneralInterrogation`。未指定重连间隔时为 20000 毫秒，显式设置仍按该值生效（底层最短 100 毫秒）；总召或启动就绪超时的单通道重试使用相同间隔。点包含 `id`、`channelId`、`name`、`enabled`、`type`（`single_point`、`double_point`、`analog` 或 `counter`）、信息体 `address`、IEC 类型 `typeId` 与 `unit`。
 
@@ -26,7 +26,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 
 本机身份候选仅接受固定 `admin/admin123`，会话令牌随机生成并仅在内存保存摘要；进程重启后全部失效。身份、密码、授权、会话、登录失败次数均不写 SQLite；账号管理与改密不可用。HTTP 层沿用现有安全 Cookie、来源检查、CSRF 和退出语义。
 
-点表解析候选复用现有有界文件读取器，每次最多 2 MiB、10000 条数据行，由调用方明确选择采集通道、工作表和列（名称、地址，以及标识和 IEC 类型）；也可明确要求按通道、地址及类型生成稳定标识，并为整张表指定类型。相同通道内重复的地址和类型、重复标识、缺列与无效行被拒绝。解析只返回内存中的配置候选；保存前单独执行完整运行模型校验。此能力尚未连接 Web 点表上传接口，未实现旧页面的自动识别和多表工作流。
+点表解析候选复用现有有界文件读取器，每次最多 2 MiB、10000 条数据行，由调用方明确选择采集通道、工作表和列（名称、地址，以及标识和 IEC 类型）；也可明确要求按通道、地址及类型生成稳定标识，并为整张表指定类型。相同通道内重复的地址和类型、重复标识、缺列与无效行被拒绝。解析只返回内存中的配置候选；保存前单独执行完整运行模型校验。正式采集页的文件检查使用下述共用文件载荷；旧列映射载荷仅供兼容调用。
 
 ## 本机 HTTP 和实时接口（开发候选）
 
@@ -36,7 +36,7 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 - `GET /api/forward-local/v1/status`：已保存状态及运行状态；`GET .../channels?channelId=...` 最多查询 256 个通道。
 - `POST .../apply`：JSON `{schemaVersion:1, expectedGeneration:"0", configuration:{...}}`；同内容不重复提交。
 - `POST .../retry`：JSON `{schemaVersion:1}`；只重试当前已保存配置。
-- `POST .../point-table/parse`：带页面配置、通道、格式、列映射和 Base64 文件的 JSON，仅返回内存候选；原始文件上限 2 MiB。`autoRecognize: true` 复用原工程点表识别器，可选 `ioaStart` 与 `dataEndRow`；此模式不能同时提供明确列映射。原件、识别报告和生成工件均不持久化。
+- `POST .../point-table/parse`：带页面配置、通道、格式、列映射和 Base64 文件的 JSON，仅返回内存候选；原始文件上限 2 MiB。`autoRecognize: true` 复用原工程点表识别器，可选 `ioaStart` 与 `dataEndRow`；此模式不能同时提供明确列映射。兼容解析请求不持久化原件、识别报告或生成工件。正式采集页使用互斥的 `{schemaVersion:1,configuration,channelId,file}` 载荷，`file` 直接遵循[工程文件契约](../../../project/engineering/v1/engineering-input.schema.json)，不再转换列名、丢弃字段或另设映射限制；混用新旧字段拒绝。三业务通过同一函数执行无状态文件检查，响应 `check` 使用[检查回执契约](../../../project/engineering/v1/point-file-check.schema.json#/$defs/fileCheck)，包含原文件 ID/摘要、工作表、表头、样例、排除行、警告及最多 20 条实际行号问题。成功 200 同时返回配置候选，逐行失败 422 携带 `check`；元数据/摘要或配置适配失败不提供可通过的检查回执。明确映射模式沿用工程规则，需要稳定来源编码；自动识别模式沿用原件身份规则。保存与发布仍分别验证配置，不因文件检查通过而自动提交。
 - `GET .../backup`：返回 ZIP；`POST .../backup/preview` 和 `POST .../backup/restore` 接受 `application/zip`，后者需 `X-Expected-Generation`。ZIP 上限沿用现有备份的 64 MiB，恢复整体替换。
 - `GET .../points?pointId=...`：最多 256 点的当前值；`GET .../changes?epoch=...&after=...`：读取有序变化。
 - `GET .../events?epoch=...&after=...`：读取当前运行期间的有界 SOE 缓冲；游标及保留、溢出、拒绝计数由状态接口的 `buffers` 提供。进程退出或配置切换后不恢复历史事件。
@@ -45,3 +45,6 @@ IEC 104 目标可选 `allowedClientAddresses` 非空 IP 数组；省略沿用旧
 `/api/forward-local/v1/realtime?pointId=...` 支持 WSS，同一订阅最多 256 点、进程最多 8 个订阅。首帧 `snapshot` 含点值、运行配置代次及摘要、流 epoch 和下一个序号；之后 `changes` 按源端内存队列顺序返回变化，未观测点的当前值为 `null`。进程/配置切换或有界队列发生覆盖时，先发送 `unavailable` 并重新捕获快照；慢客户端超过 512 KiB 排队上限时中止。队列最多 4096 项并有溢出计数，不保证跨进程重启续传。会话在每轮读取时重核，退出后连接关闭。
 
 该接口目前仅作为开发候选：采集模型仅支持 IEC 104，单点源端非默认倍率尚不支持；Modbus TCP、UDP 目标已有模型预检，真实端点覆盖仍不足。完整故障、长期稳定性、全部协议、安装及浏览器验收未完成。
+
+
+2026-11-25：正式采集保存的重新导入调用共享工程规划器，文件载荷另带 `reimport:true,resolutions`，成功或需核对时返回 `reimportReport`。来源基线随配置草稿、发布和配置 ZIP 保留。`GET drafts`、显式 `GET draft?draftId=...&includeConfiguration=true`、按 UUID/基础代次/摘要 `POST draft/discard` 及目录 `includeSourceFiles=true` 的边界见[配置契约](../../../configuration/v1/README.md)。它们沿用本机认证及写入屏障，不绕过运行进程核验。

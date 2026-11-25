@@ -1,0 +1,10 @@
+********* Start testing of LocalForwardModelTests *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : LocalForwardModelTests::initTestCase()
+FAIL!  : LocalForwardModelTests::automaticReimportRequiresBoundIdentityReview() 'result.ok()' returned FALSE. (点表变更需要核对，请处理检查项后保存)
+   Loc: [/home/epacs/Code/powercommscada/tests/forward/local_forward_model_tests.cpp(183)]
+PASS   : LocalForwardModelTests::reimportUsesSavedSourceAndManualMerge()
+PASS   : LocalForwardModelTests::localDraftDiscoveryAndDiscardAreBoundToReceipt()
+PASS   : LocalForwardModelTests::cleanupTestCase()
+Totals: 4 passed, 1 failed, 0 skipped, 0 blacklisted, 129ms
+********* Finished testing of LocalForwardModelTests *********

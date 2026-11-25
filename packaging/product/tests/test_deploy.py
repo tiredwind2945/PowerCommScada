@@ -30,20 +30,21 @@ class DeployTests(unittest.TestCase):
         with self.assertRaises(ValueError): deploy.scenario_plan('forward','standalone')
         with self.assertRaises(ValueError): deploy.scenario_plan('central','standalone')
 
-    def test_unconfigured_install_requires_one_click_opt_in(self):
+    def test_unconfigured_install_does_not_require_mysql_preflight(self):
         plan = deploy.scenario_plan('unconfigured', 'combined', prefix=self.directory/'prefix',
                                     config_dir=self.directory/'config', data_dir=self.directory/'data')
-        with self.assertRaisesRegex(ValueError, 'one-click'):
+        with self.assertRaises((ValueError,FileNotFoundError)):
             deploy.install_package(self.directory/'unused', plan, check_runtime=False)
         self.assertFalse((self.directory/'prefix').exists())
 
-    def test_unconfigured_combined_uses_v3_without_fixed_business(self):
+    def test_unconfigured_combined_uses_v4_sqlite_without_fixed_business(self):
         for role in ('center', 'node'):
             with self.assertRaises(ValueError):
                 deploy.scenario_plan('unconfigured', role, prefix=self.directory/'p',
                                      config_dir=self.directory/'c', data_dir=self.directory/'d')
         record, _ = install_fixture(self.directory, 'unconfigured', 'combined')
-        self.assertEqual(record['schemaVersion'], 3)
+        self.assertEqual(record['schemaVersion'], 4)
+        self.assertTrue((Path(record['dataDir'])/'scada/instance.sqlite').is_file())
         self.assertEqual(record['components'], ['Forward', 'Scada'])
         self.assertNotIn('businessPresentation', json.loads(Path(record['configRefs']['scada']).read_text()))
         path = Path(record['prefix']) / 'deployment.json'

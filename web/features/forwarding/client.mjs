@@ -20,12 +20,20 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
     if (!exact(body, ['schemaVersion', 'projectId', 'revisionId', 'operationId', 'configurationRowVersion', 'revisionRowVersion', 'contentSha256', 'replayed']) || body.schemaVersion !== 1 || body.projectId !== context.projectId || body.revisionId !== context.revisionId || body.operationId !== operationId || !validVersion(body.configurationRowVersion) || body.configurationRowVersion === '0' || !validVersion(body.revisionRowVersion) || body.revisionRowVersion === '0' || typeof body.replayed !== 'boolean' || typeof body.contentSha256 !== 'string' || !/^[0-9a-f]{64}$(?![\s\S])/.test(body.contentSha256)) fail('保存凭证与转发操作范围不匹配，请查询原操作。');
     return body;
   }
-  function sourcePage(body, {afterPointId, nodeId, limit, numbered = false, selectedPointIds}) {
-    if (!exact(body, ['schemaVersion', 'projectId', 'revisionId', 'revisionRowVersion', 'nodes', 'points', 'nextAfterPointId', ...(numbered ? ['channels','totalCount','pageNumber','pageSize','totalPages'] : [])]) || body.schemaVersion !== 1 || body.projectId !== context.projectId || body.revisionId !== context.revisionId || !validVersion(body.revisionRowVersion) || body.revisionRowVersion === '0' || !Array.isArray(body.nodes) || body.nodes.length > 256 || !Array.isArray(body.points) || body.points.length > limit || typeof body.nextAfterPointId !== 'string' || body.nextAfterPointId !== '' && !validId(body.nextAfterPointId)) fail('转发源点目录的范围、版本或分页不匹配。');
+  function sourcePage(body, {afterPointId, nodeId, limit, numbered = false, selectedPointIds, includeOriginalOrder = false}) {
+    if (!exact(body, ['schemaVersion', 'projectId', 'revisionId', 'revisionRowVersion', 'nodes', 'points', 'nextAfterPointId', ...(numbered ? ['channels','totalCount','pageNumber','pageSize','totalPages'] : []),...(includeOriginalOrder?['originalOrder']:[])]) || body.schemaVersion !== 1 || body.projectId !== context.projectId || body.revisionId !== context.revisionId || !validVersion(body.revisionRowVersion) || body.revisionRowVersion === '0' || !Array.isArray(body.nodes) || body.nodes.length > 256 || !Array.isArray(body.points) || body.points.length > limit || typeof body.nextAfterPointId !== 'string' || body.nextAfterPointId !== '' && !validId(body.nextAfterPointId)) fail('转发源点目录的范围、版本或分页不匹配。');
     if (numbered) {
       if (!Number.isSafeInteger(body.totalCount) || body.totalCount < 0 || body.totalCount > 200000 || body.pageSize !== limit || !Number.isInteger(body.pageNumber) || !Number.isInteger(body.totalPages) || body.totalPages !== Math.max(1, Math.ceil(body.totalCount / limit)) || body.pageNumber < 1 || body.pageNumber > body.totalPages || body.points.length !== Math.min(limit, Math.max(0, body.totalCount - (body.pageNumber - 1) * limit)) || !Array.isArray(body.channels) || body.channels.length > 256) fail('转发点表总数或页码不匹配。');
       const ids = new Set();
       for (const channel of body.channels) {if (!exact(channel, ['channelId','nodeId','name']) || !validId(channel.channelId) || !validId(channel.nodeId) || typeof channel.name !== 'string' || channel.name.length > 200 || ids.has(channel.channelId) || nodeId && channel.nodeId !== nodeId) fail('采集通道范围或名称无效。');ids.add(channel.channelId);}
+    }
+    if(includeOriginalOrder){
+      if(!Array.isArray(body.originalOrder)||body.originalOrder.length>200000)fail('原点表顺序索引无效。');
+      const ids=new Set(),positions=new Set();
+      for(const row of body.originalOrder){const position=JSON.stringify([row.sourceSheetOrder,row.sourceOrder]);
+        if(!exact(row,['pointId','fileId','fileName','sourceSheet','sourceSheetOrder','sourceOrder','sourceRow'])||!validId(row.pointId)||!validId(row.fileId)||typeof row.fileName!=='string'||row.fileName.length>256||typeof row.sourceSheet!=='string'||row.sourceSheet.length>128||!Number.isInteger(row.sourceSheetOrder)||row.sourceSheetOrder<1||row.sourceSheetOrder>200000||!Number.isInteger(row.sourceOrder)||row.sourceOrder<1||row.sourceOrder>10000||!Number.isInteger(row.sourceRow)||row.sourceRow<1||row.sourceRow>11000||ids.has(row.pointId)||positions.has(position))fail('原点表顺序索引缺失或重复。');
+        ids.add(row.pointId);positions.add(position);
+      }
     }
     const nodeIds = new Set();
     for (const node of body.nodes) {
@@ -53,6 +61,7 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
     return {...body, points: body.points.map(point => ({id: point.pointId, name: point.name, type: point.type, unit: point.unit, sourceStatus: point.sourceStatus, inputs: point.sources,...(selectedPointIds?{selectionIndex:point.selectionIndex}:{}),...(point.sourceKind==='calculated'?{sourceKind:point.sourceKind,valueType:point.valueType}:{})}))};
   }
   return {
+    supportsOriginalOrder:true,
     async draft(signal) { scope(true); return configuration(await request(`/api/v1/forwarding/draft?${query({revisionId: context.revisionId})}`, {signal}), true); },
     async published(signal) { scope(false); return configuration(await request(`/api/v1/forwarding/published?${query({})}`, {signal}), false); },
     async inspectRcd(contentBase64, signal) {
@@ -69,12 +78,13 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
       const search = query({revisionId: context.revisionId, limit: String(limit), ...(afterPointId ? {afterPointId} : {}), ...(nodeId ? {nodeId} : {}), ...(q ? {q} : {})});
       return sourcePage(await request(`/api/v1/forwarding/sources?${search}`, {signal}), {afterPointId, nodeId, limit});
     },
-    async sourcePage({revisionRowVersion, pageNumber = 1, pageSize = 50, nodeId = '', channelId = '', pointType = '', q = '', acquiredOnly = true, selectedPointIds, searchSelectionIndexes = []}, signal) {
+    async sourcePage({revisionRowVersion, pageNumber = 1, pageSize = 50, nodeId = '', channelId = '', pointType = '', q = '', acquiredOnly = true, selectedPointIds, searchSelectionIndexes = [], includeOriginalOrder = false}, signal) {
       scope(true);
       if (!validVersion(revisionRowVersion) || revisionRowVersion === '0' || pageNumber !== 'last' && (!Number.isSafeInteger(pageNumber) || pageNumber < 1) || ![10,20,50,100].includes(pageSize) || nodeId && !validId(nodeId) || channelId && !validId(channelId) || pointType && !['single_point','double_point','analog','counter','enumeration','text'].includes(pointType) || typeof q !== 'string' || q.length > 128 || /[\u0000-\u001f\u007f]/.test(q) || typeof acquiredOnly !== 'boolean') throw new ScadaApiError(400, '转发点表筛选或页码无效。');
       if (selectedPointIds !== undefined && (!Array.isArray(selectedPointIds) || selectedPointIds.length > 200000 || selectedPointIds.some(id => !validId(id)))) throw new ScadaApiError(400, '已选点范围无效。');
       if (!Array.isArray(searchSelectionIndexes) || searchSelectionIndexes.length > 200000 || new Set(searchSelectionIndexes).size !== searchSelectionIndexes.length || searchSelectionIndexes.some(index => !Number.isInteger(index) || index < 0 || index >= (selectedPointIds?.length || 0))) throw new ScadaApiError(400, '已选映射搜索范围无效。');
-      const body = sourcePage(await request('/api/v1/forwarding/sources/page', {method:'POST', signal, headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken}, body:JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,expectedRevisionRowVersion:revisionRowVersion,pageNumber,pageSize,nodeId,channelId,pointType,q,acquiredOnly,...(selectedPointIds === undefined ? {} : {selectedPointIds,searchSelectionIndexes})})}), {afterPointId:'',nodeId,limit:pageSize,numbered:true,selectedPointIds});
+      if(includeOriginalOrder&&(pageNumber!==1||!nodeId||!channelId||pointType||q||!acquiredOnly||selectedPointIds!==undefined))throw new ScadaApiError(400,'原点表顺序查询范围无效。');
+      const body = sourcePage(await request('/api/v1/forwarding/sources/page', {method:'POST', signal, headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken}, body:JSON.stringify({schemaVersion:1,projectId:context.projectId,revisionId:context.revisionId,expectedRevisionRowVersion:revisionRowVersion,pageNumber,pageSize,nodeId,channelId,pointType,q,acquiredOnly,...(includeOriginalOrder?{includeOriginalOrder:true}:{}),...(selectedPointIds === undefined ? {} : {selectedPointIds,searchSelectionIndexes})})}), {afterPointId:'',nodeId,limit:pageSize,numbered:true,selectedPointIds,includeOriginalOrder});
       if (body.revisionRowVersion !== revisionRowVersion || pageNumber !== 'last' && body.pageNumber !== Math.min(pageNumber, body.totalPages) || pageNumber === 'last' && body.pageNumber !== body.totalPages) throw new ScadaApiError(409, '采集草稿已变化，请重新读取后继续。');
       const selected = selectedPointIds && new Set(selectedPointIds);
       if (body.points.some(point => selected && !selected.has(point.id) || channelId && !point.inputs.some(input => input.channelId === channelId) || pointType && point.type !== pointType || acquiredOnly && point.sourceKind === 'calculated')) fail('转发点表返回了筛选范围外的点。');

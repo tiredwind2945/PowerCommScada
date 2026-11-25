@@ -1,0 +1,16 @@
+Internal ctest changing into directory: /tmp/powercomm-reuse-stage1-build
+Test project /tmp/powercomm-reuse-stage1-build
+    Start 103: powercommscada_web_configuration_lifecycle
+1/5 Test #103: powercommscada_web_configuration_lifecycle ...   Passed    0.08 sec
+    Start 104: powercommscada_web_configuration_recovery
+2/5 Test #104: powercommscada_web_configuration_recovery ....   Passed    0.11 sec
+    Start 105: powercommscada_web_engineering_workflow
+3/5 Test #105: powercommscada_web_engineering_workflow ......   Passed    0.34 sec
+    Start 118: powercommforwarder_local_config_tests
+4/5 Test #118: powercommforwarder_local_config_tests ........   Passed   19.97 sec
+    Start 119: powercommforwarder_local_model_tests
+5/5 Test #119: powercommforwarder_local_model_tests .........   Passed   48.02 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Total Test time (real) =  68.54 sec

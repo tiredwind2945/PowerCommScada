@@ -1,0 +1,7 @@
+{
+  "operationId": "cc31964e-2e80-4bb3-b9dc-cd1fbfee4969",
+  "evidence": "/home/epacs/powercommscada-instance-20261125/control/empty-run-recovery-cc31964e-2e80-4bb3-b9dc-cd1fbfee4969",
+  "orderedStopDropIn": "/home/epacs/.config/systemd/user/powercommscada-preview.service.d/ordered-stop.conf",
+  "failureCodeRetained": true,
+  "businessDataChanged": false
+}

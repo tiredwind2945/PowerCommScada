@@ -1,0 +1,10 @@
+{"stage": "fresh-target-verified", "port": 40991}
+{"stage": "persist-secrets-attempt"}
+{"stage": "secrets-persisted"}
+{"stage": "create-database-attempt"}
+{"stage": "create-user-attempt"}
+{"stage": "grant-attempt"}
+{"stage": "new-database-confirmed-empty"}
+{"stage": "tcp-server-identity-verified"}
+{"stage": "migration-attempt"}
+{"stage": "migration-complete"}

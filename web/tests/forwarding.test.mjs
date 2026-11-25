@@ -226,3 +226,16 @@ test('same source with multiple output mappings retains separate, validated sele
   assert.deepEqual((await read(body)).points.map(row=>row.selectionIndex),[0,1]);
   await assert.rejects(read({...body,points:[{...first,selectionIndex:0},{...first,selectionIndex:0}]}),/映射身份/);
 });
+
+
+test('原点表索引查询绑定通道并拒绝重复或伪造序号',async()=>{
+ const row={pointId:'point-1',fileId:'file-1',fileName:'points.csv',sourceSheet:'',sourceSheetOrder:1,sourceOrder:1,sourceRow:2};
+ const base={...sourcePage(),channels:[{channelId:'channel-1',nodeId:'node-1',name:'通道'}],totalCount:1,pageNumber:1,pageSize:100,totalPages:1,originalOrder:[row]};
+ const options={revisionRowVersion:base.revisionRowVersion,nodeId:'node-1',channelId:'channel-1',pageSize:100,includeOriginalOrder:true};
+ let sent;const client=createForwardingClient(context,async(url,init)=>{sent=JSON.parse(init.body);return response(base);});
+ assert.deepEqual((await client.sourcePage(options)).originalOrder,[row]);assert.equal(sent.includeOriginalOrder,true);
+ for(const originalOrder of [[row,row],[{...row,sourceOrder:0}],[{...row,pointId:'invalid id'}]]){
+  const bad=createForwardingClient(context,async()=>response({...base,originalOrder}));await assert.rejects(bad.sourcePage(options),{status:502});
+ }
+ await assert.rejects(client.sourcePage({...options,pageNumber:2}),{status:400});
+});

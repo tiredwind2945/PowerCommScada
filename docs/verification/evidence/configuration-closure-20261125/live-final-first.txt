@@ -1,0 +1,6 @@
+page.evaluate: Error: Live point check mismatch
+    at eval (eval at evaluate (:311:30), <anonymous>:9:250)
+    at async <anonymous>:337:30
+    at /tmp/verify-configuration-closure-final-live.cjs:15:27 {
+  log: []
+}

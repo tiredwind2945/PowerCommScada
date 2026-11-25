@@ -1,0 +1,70 @@
+TAP version 13
+# Subtest: reads normalized configuration into the existing channel representation
+ok 1 - reads normalized configuration into the existing channel representation
+  ---
+  duration_ms: 12.243461
+  type: 'test'
+  ...
+# Subtest: uses original automatic parser contract and retains unrelated forwarding mappings
+ok 2 - uses original automatic parser contract and retains unrelated forwarding mappings
+  ---
+  duration_ms: 2.319347
+  type: 'test'
+  ...
+# Subtest: does not remove mapped points or silently replace manual names
+ok 3 - does not remove mapped points or silently replace manual names
+  ---
+  duration_ms: 1.703983
+  type: 'test'
+  ...
+# Subtest: cannot save a file changed after it was parsed
+ok 4 - cannot save a file changed after it was parsed
+  ---
+  duration_ms: 0.544645
+  type: 'test'
+  ...
+# Subtest: does not silently ignore import settings changed on saved normalized points
+ok 5 - does not silently ignore import settings changed on saved normalized points
+  ---
+  duration_ms: 0.462016
+  type: 'test'
+  ...
+# Subtest: passes the complete shared file settings without a second mapping restriction
+ok 6 - passes the complete shared file settings without a second mapping restriction
+  ---
+  duration_ms: 0.98223
+  type: 'test'
+  ...
+# Subtest: retains shared error rows, warning and worksheet evidence and rejects mismatched replies
+ok 7 - retains shared error rows, warning and worksheet evidence and rejects mismatched replies
+  ---
+  duration_ms: 0.793192
+  type: 'test'
+  ...
+# Subtest: rejects a changed configuration before saving channel edits
+ok 8 - rejects a changed configuration before saving channel edits
+  ---
+  duration_ms: 0.392686
+  type: 'test'
+  ...
+# Subtest: 重新导入保留已有映射并更新原表工作表及点序
+ok 9 - 重新导入保留已有映射并更新原表工作表及点序
+  ---
+  duration_ms: 1.01513
+  type: 'test'
+  ...
+# Subtest: the acquisition editor can persist its draft without applying configuration
+ok 10 - the acquisition editor can persist its draft without applying configuration
+  ---
+  duration_ms: 0.844142
+  type: 'test'
+  ...
+1..10
+# tests 10
+# suites 0
+# pass 10
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 27.739031

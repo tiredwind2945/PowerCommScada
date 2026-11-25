@@ -1,0 +1,18 @@
+{
+  "newSetupReadyWithPlatformSchemaAbsent": true,
+  "instance": {
+    "business": null,
+    "code": "",
+    "instanceId": "03325fc7-9468-4700-b991-318787f7558f",
+    "operationId": "",
+    "phase": "unconfigured",
+    "schemaVersion": "1",
+    "version": "0"
+  },
+  "pid": 3811591,
+  "businessChildProcesses": 0,
+  "mysqlLibrariesLoaded": false,
+  "oldServiceStopped": true,
+  "oldSchemaRemoved": true,
+  "otherDatabasesPreserved": true
+}

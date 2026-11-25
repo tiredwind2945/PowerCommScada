@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "cases": [
+    {
+      "business": "auxiliary",
+      "selectedBeforePlatformInputs": true,
+      "healthStatus": "degraded",
+      "login": 200,
+      "schema": 65
+    },
+    {
+      "business": "central",
+      "selectedBeforePlatformInputs": true,
+      "healthStatus": "ok",
+      "login": 200,
+      "schema": 65
+    }
+  ],
+  "scope": "startup and authentication only"
+}

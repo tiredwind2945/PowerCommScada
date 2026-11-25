@@ -115,3 +115,5 @@ DXF 现可在工程预览内直接从受控原件读取到可终止 Worker，核
 
 
 `POST /api/v1/engineering/check-point-file?projectId=…` 按 `point-file-check.schema.json` 对刚选择的单份原始点表做无状态检查。使用与快捷生成相同的 CSV/TSV/TXT/XLS/XLSX 解析、自动识别和逐行规则；连接参数使用检查专用值，不要求先填写装置地址，也不读取或写入草稿、不生成正式点位、不发布。请求携带当前会话、精确 Origin 和 CSRF，同一绑定需具备工程导入/编辑权限，结果返回前再次授权；正文最多约 2.8 MiB，原件仍限 2 MiB，沿用工程单任务入场。响应绑定通道、文件 ID 和 SHA-256，最多返回 20 条问题及受限样例，`generationEligible=false`，不提供 planToken。此检查不代替保存/发布时对全部通道、累计点数及现有工程引用的核验。
+
+2026-11-25：普通采集点表的无状态检查在采集转发、辅控、集控间统一调用 `planEngineeringPointFile` 和同一有界回执投影。辅控不再在此入口合成 `auxiliaryDraft` 或调用结构生成；设备布局、运行映射和跨文件/工程检查保留在显式结构和保存/生成阶段。本机采集页直接传递相同 `file` 对象并保留相同诊断，旧本机列映射 API 继续兼容。

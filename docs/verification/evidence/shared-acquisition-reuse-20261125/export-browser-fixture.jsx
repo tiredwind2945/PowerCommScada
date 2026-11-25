@@ -1,0 +1,23 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {ForwardingEditor} from '/home/epacs/Code/powercommscada/web/features/forwarding/ForwardingEditor.jsx';
+import {createDestination,createMapping,emptyConfiguration} from '/home/epacs/Code/powercommscada/web/features/forwarding/model.mjs';
+const target=createDestination('iec104Server','node-1');target.name='上送目标';target.enabled=true;
+const source={pointId:'p1',name:'测试开关',type:'single_point',unit:'',sourceStatus:'active',sources:[{bindingId:'b1',channelId:'ch1',nodeId:'node-1',enabled:true,ioa:42,typeId:1}]};
+const point={id:'p1',name:'测试开关',type:'single_point',unit:'',sourceStatus:'active',inputs:source.sources};
+const mapping=createMapping(target,point);mapping.iec104Address.ioa=201;
+const configuration={...emptyConfiguration('project-1'),destinations:[target],mappings:[mapping],iec104Ranges:location.search.includes('range=1')?[{rangeId:'range-1',destinationId:target.destinationId,sourceChannelId:'ch1',sourceTypeId:1,firstInputIoa:40,lastInputIoa:45,firstOutputIoa:100,outputTypeId:1,enabled:true}]:[]};
+const common={schemaVersion:1,projectId:'project-1',revisionId:'revision-1',revisionRowVersion:'4'};
+const draft={...common,configurationRowVersion:'2',contentSha256:'a'.repeat(64),configuration};
+const setup={schemaVersion:'1',projectId:'project-1',revisionId:'revision-1',revisionRowVersion:'4',setupRowVersion:'3',nodeIds:['node-1'],generationInputCurrent:true,setup:{sources:[{channelId:'ch1',nodeId:'node-1',name:'装置一',remoteAddress:'10.0.0.1',commonAddress:1}]}};
+window.calls=[];window.written='';window.draftReads=0;const params=new URLSearchParams(location.search);
+window.showSaveFilePicker=async()=>({createWritable:async()=>({write:async blob=>{window.written=await blob.text();},close:async()=>{},abort:async()=>{}})});
+window.fetch=async(url,options={})=>{window.calls.push([String(url),options.method||'GET']);let body;
+ if(String(url).startsWith('/api/v1/forwarding/draft?')){window.draftReads++;body=params.has('race')&&window.draftReads>=3?{...draft,contentSha256:'b'.repeat(64)}:draft;}
+ else if(String(url).startsWith('/api/v1/engineering/setup?'))body=setup;
+ else if(String(url).startsWith('/api/v1/forwarding/sources?'))body={...common,nodes:[{nodeId:'node-1'}],points:[source],nextAfterPointId:''};
+ else if(String(url)==='/api/v1/forwarding/sources/page')body={...common,nodes:[{nodeId:'node-1'}],points:[JSON.parse(options.body).selectedPointIds?{...source,selectionIndex:0}:source],nextAfterPointId:'',channels:[{channelId:'ch1',nodeId:'node-1',name:'装置一'}],totalCount:1,pageNumber:1,pageSize:100,totalPages:1};
+ else return new Response(JSON.stringify({message:'unexpected '+url}),{status:404,headers:{'Content-Type':'application/json'}});
+ return new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});
+};
+createRoot(document.getElementById('app')).render(<ForwardingEditor context={{business:params.get('business')||'auxiliary',visible:true,editable:true,projectId:'project-1',revisionId:'revision-1',csrfToken:'csrf',epoch:1}}/>);

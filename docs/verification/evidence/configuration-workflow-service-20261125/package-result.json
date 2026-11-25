@@ -1,0 +1,15 @@
+{
+  "package": "/tmp/powercomm-configuration-workflow-delivery/powercommscada-0.1.0-69e03e35b848-20261125T114222Z-x86_64.tar.gz",
+  "sha256": "6057498af47f7a02bbcd5de9bf2f812825651fce32a90035f507cde6c6fa2abc",
+  "installer": "/tmp/powercomm-configuration-workflow-delivery/powercommscada-installer-0.1.0-69e03e35b848-20261125T114222Z-x86_64.pyz",
+  "installerSha256": "8ba5fb91e05a8f6298177071164e4d3453d7ccdccbff6647da44b5423b25e3a2",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

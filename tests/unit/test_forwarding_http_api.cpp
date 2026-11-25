@@ -52,6 +52,7 @@ struct State
     QVector<project::LogicalPoint> sourcePoints;
     QVector<project::Channel> sourceChannels;
     int sourceLimit = 0;
+    QJsonArray originalOrder;
 };
 
 identity::RoleBinding binding(const QStringList &permissions,
@@ -128,6 +129,7 @@ public:
             result.sourceTotalCount=entries.size();result.sourceTotalPages=qMax(1,int((entries.size()+page.pageSize-1)/page.pageSize));result.sourcePageNumber=page.lastPage?result.sourceTotalPages:qMin(page.pageNumber,result.sourceTotalPages);result.points.clear();
             for(const auto &entry:entries.mid((result.sourcePageNumber-1)*page.pageSize,page.pageSize)){result.points.append(entry.first);if(page.selectedOnly)result.sourceSelectionIndexes.append(entry.second);}
             result.sourceChannelNames.insert("channel-1","测试采集通道");
+            if(page.includeOriginalOrder)result.originalOrder=m_state->originalOrder;
         }
         if(m_state->changeRevisionOnRead)++m_state->draft.rowVersion;
         if(m_state->revokeOnRead)m_state->authorization.bindings.clear();
@@ -438,6 +440,12 @@ private slots:
         QJsonObject input{{"schemaVersion",1},{"projectId","project-1"},{"revisionId","revision-draft"},{"expectedRevisionRowVersion","4"},{"pageNumber","last"},{"pageSize",10},{"nodeId","node-1"},{"channelId",""},{"pointType",""},{"q",""},{"acquiredOnly",true}};
         auto run=[&](){request.body=QJsonDocument(input).toJson(QJsonDocument::Compact);return wait(h.api.sourcePage(request));};
         auto response=run();QCOMPARE(response.status,200);auto body=json(response);QCOMPARE(body.value("totalCount").toInt(),123);QCOMPARE(body.value("pageNumber").toInt(),13);QCOMPARE(body.value("points").toArray().size(),3);QCOMPARE(body.value("channels").toArray().first().toObject().value("name").toString(),QStringLiteral("测试采集通道"));QCOMPARE(h.state->sourceLimit,10);QCOMPARE(h.state->saves.load(),0);
+        input["includeOriginalOrder"]=true;QCOMPARE(run().status,400);
+        input["pageNumber"]=1;input["channelId"]="channel-1";
+        h.state->originalOrder=QJsonArray{QJsonObject{{"pointId","point-001"},{"fileId","file-1"},{"fileName","points.csv"},{"sourceSheet",""},{"sourceSheetOrder",1},{"sourceOrder",1},{"sourceRow",2}}};
+        response=run();QCOMPARE(response.status,200);QCOMPARE(json(response)["originalOrder"].toArray(),h.state->originalOrder);
+        input["pointType"]="single_point";QCOMPARE(run().status,400);input["pointType"]="";
+        input.remove("includeOriginalOrder");input["pageNumber"]="last";input["channelId"]="";
         input["q"]="位置12";response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),5);
         input["selectedPointIds"]=QJsonArray{"point-001","point-123"};input["searchSelectionIndexes"]=QJsonArray{0};response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),2);
         input["selectedPointIds"]=QJsonArray{"point-001","point-001","point-123"};response=run();QCOMPARE(response.status,200);QCOMPARE(json(response).value("totalCount").toInt(),2);QCOMPARE(json(response).value("points").toArray()[1].toObject().value("selectionIndex").toInt(),2);

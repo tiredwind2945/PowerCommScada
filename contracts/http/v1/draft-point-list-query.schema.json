@@ -35,6 +35,12 @@
     "expectedRevisionRowVersion": {
       "type": "string",
       "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "kind": {
+      "enum": [
+        "signal",
+        "measurement"
+      ]
     }
   },
   "$defs": {
@@ -49,6 +55,18 @@
         "required": [
           "page",
           "afterPointId"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "page"
         ]
       }
     }

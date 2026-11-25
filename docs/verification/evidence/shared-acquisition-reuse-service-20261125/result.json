@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "origin": "http://127.0.0.1:18080",
+  "assetsVerified": 40,
+  "business": "auxiliary",
+  "viewports": [
+    1366,
+    390
+  ],
+  "loginAndLogout": true,
+  "configurationWrites": 0,
+  "pageErrors": []
+}

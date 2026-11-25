@@ -1,0 +1,8 @@
+Internal ctest changing into directory: /tmp/powercomm-reuse-stage1-build
+Test project /tmp/powercomm-reuse-stage1-build
+    Start 104: powercommscada_web_configuration_recovery
+1/1 Test #104: powercommscada_web_configuration_recovery ...   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.11 sec

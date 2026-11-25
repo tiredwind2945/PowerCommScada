@@ -302,7 +302,9 @@ def main() -> int:
     parser.add_argument('--package', type=Path, required=True, help=argparse.SUPPRESS)
     parser.add_argument('--access-host', required=True, help='HTTPS 入口的 IP 地址或 DNS 名称')
     parser.add_argument('--https-port', type=int, default=8443)
-    parser.add_argument('--mysql-socket', type=Path, required=True)
+    parser.add_argument('--mysql-socket', type=Path)
+    parser.add_argument('--legacy-platform-initialize', action='store_true',
+                        help='显式使用旧 systemd 平台预初始化流程；首次 SQLite 选择请使用 deploy.py 的 unconfigured/user')
     parser.add_argument('--mysql-port', type=int, default=3306)
     parser.add_argument('--mysql-defaults', type=Path)
     parser.add_argument('--certificate', type=Path)
@@ -315,6 +317,8 @@ def main() -> int:
     parser.add_argument('--config-dir', type=Path, default=Path('/etc/powercomm'))
     parser.add_argument('--data-dir', type=Path, default=Path('/var/lib/powercomm'))
     args = parser.parse_args()
+    if not args.legacy_platform_initialize or not args.mysql_socket:
+        parser.error('首次业务选择请使用 deploy.py install --scenario unconfigured --mode user；旧 systemd 流程须显式传入 --legacy-platform-initialize 和 --mysql-socket')
     try:
         print(json.dumps(install(args), ensure_ascii=False, indent=2))
         return 0

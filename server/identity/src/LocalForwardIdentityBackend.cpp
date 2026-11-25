@@ -67,10 +67,13 @@ public:
         return {CurrentSessionOutcome::Success,CurrentSessionDiagnostic::None,std::move(success),request.nowUtc};
     }
     LogoutResult logout(LogoutRequest request) override {
+        auto fence=m_mutationFence?m_mutationFence():std::shared_ptr<void>{};
+        if(m_mutationFence&&!fence)return {LogoutOutcome::ServiceUnavailable,LogoutDiagnostic::SessionRevokeFailed};
         const auto hash=SessionTokenService::hashToken(request.rawToken); request.rawToken.fill(QChar('\0'));
         if (!hash) return {LogoutOutcome::InvalidRequest,LogoutDiagnostic::RequestInvalid};
         m_sessions.remove(*hash); return {LogoutOutcome::Success,LogoutDiagnostic::None};
     }
+    void setAuthorizationMutationFence(AuthorizationMutationFence fence) override {m_mutationFence=std::move(fence);}
     ProjectDirectoryResult listProjects(ProjectDirectoryRequest request) override {
         const auto session=currentSession({std::move(request.rawToken),request.nowUtc,false});
         if (!session.succeeded()) return {ProjectDirectoryOutcome::InvalidSession,{},{}};
@@ -84,6 +87,7 @@ private:
     SessionTokenService m_tokens;
     LoginAttemptLimiter m_limiter;
     QHash<QByteArray,SessionRecord> m_sessions;
+    AuthorizationMutationFence m_mutationFence;
 };
 }
 std::unique_ptr<IIdentityBackend> createLocalForwardIdentityBackend() { return std::make_unique<LocalForwardIdentityBackend>(); }

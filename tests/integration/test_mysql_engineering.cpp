@@ -1,4 +1,5 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
+#include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
 #include "../support/central_engineering_input.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
@@ -18,12 +19,17 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QElapsedTimer>
+#include <QProcess>
+#include "powercommscada/transport/QtHttpTransport.h"
 #include "powercommscada/persistence/mysql/MySqlPackageSnapshotRepository.h"
 #include "powercommscada/project/EngineeringSetupPackageCodec.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/ForwardConfigurationZip.h"
 #include "powercommscada/project/ForwardConfigurationImport.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
+#include "powercommscada/app/ForwardingHttpApi.h"
+#include "powercommscada/app/ProjectHttpApi.h"
+#include "powercommscada/app/DraftArtifactComposition.h"
 #include "powercommscada/identity/Session.h"
 #include "powercommscada/project/EquipmentScopePackageCodec.h"
 #include "powercommscada/project/ProductionPackagePayloadValidator.h"
@@ -70,6 +76,103 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void sharedAcquisitionOrderAndReferencedInsertHttp() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="reuse-test";options.backupConfirmed=true;
+        QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);
+        auto repo=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(repo);
+        auto forwardingRepo=MySqlForwardingRepository::connect(config,{});QVERIFY(forwardingRepo);
+        app::AppConfig::IdentitySettings settings;settings.enabled=true;settings.mysql.host=config.host;settings.mysql.port=config.port;settings.mysql.databaseName=database;settings.mysql.username="root";settings.mysql.allowEmptyPassword=true;
+        auto secrets=std::make_shared<app::EnvironmentSecretProvider>();
+        for(const auto &scheme:{QString("auxiliary"),QString("central")}) {
+            const auto id="reuse-"+scheme,revision=id+"-draft";Project project;project.projectId=id;project.name=id;QVERIFY(projects.value()->create(project));
+            QVERIFY(repo.value()->initialize(id,revision,1,id,scheme,context(id+"-init")));
+            auto initial=repo.value()->inputState(id,revision);QVERIFY(initial);
+            auto input=QJsonDocument::fromJson(inputs(id)).object();input["scheme"]=scheme;input["drawings"]=QJsonArray{};
+            QVERIFY(repo.value()->save(initial.value(),1,QJsonDocument(input).toJson(QJsonDocument::Compact),context(id+"-save")));
+            auto before=repo.value()->snapshot(id,revision);QVERIFY(before);const auto plan=planEngineeringSetup(before.value(),{"node-1"});QVERIFY(plan.ready);
+            QVERIFY(repo.value()->generate(before.value(),plan,context(id+"-generate")));
+            before=repo.value()->snapshot(id,revision);QVERIFY(before);QCOMPARE(before.value().points.size(),2);
+            LogicalPoint reference;for(const auto &point:before.value().points)if(point.type==LogicalPointType::SinglePoint)reference=point;
+            QVERIFY(!reference.pointId.isEmpty());
+            QJsonObject destination{{"destinationId","dispatch"},{"name","Test upstream"},{"nodeId","node-1"},{"enabled",true},{"protocol","iec104Server"},{"qualityLossPolicy","allowWithDiagnostic"},
+                {"sendPolicy",QJsonObject{{"mode","onChange"},{"deadband",0},{"intervalMs",1000},{"durable",false}}},
+                {"iec104Server",QJsonObject{{"listenAddress","127.0.0.1"},{"port",22404},{"commonAddress",1},{"maximumConnections",4},{"independentSessions",true},{"interrogationEnabled",true},{"clockSynchronizationEnabled",false},{"stationTimeZone","UTC"}}}};
+            QJsonObject mapping{{"mappingId","existing-reference"},{"destinationId","dispatch"},{"sourcePointId",reference.pointId},{"expectedPointType","single_point"},{"enabled",true},{"operation","direct"},{"scale",1},{"offset",0},{"iec104Address",QJsonObject{{"ioa",201},{"typeId",30}}}};
+            ForwardingConfigurationRecord forwardingRecord;forwardingRecord.projectId=id;forwardingRecord.revisionId=revision;
+            forwardingRecord.configurationJson=QJsonDocument(QJsonObject{{"schemaVersion",2},{"projectId",id},{"destinations",QJsonArray{destination}},{"mappings",QJsonArray{mapping}},{"iec104Ranges",QJsonArray{}}}).toJson(QJsonDocument::Compact);
+            const auto forwardingSaved=forwardingRepo.value()->saveDraft(forwardingRecord,0,before.value().revision.rowVersion,id+"-forward",u"engineer",[]{return true;});QVERIFY(forwardingSaved);
+            const auto priorForwarding=forwardingRepo.value()->find(id,revision);QVERIFY(priorForwarding&&priorForwarding.value());
+            before=repo.value()->snapshot(id,revision);QVERIFY(before);
+            auto state=std::make_shared<HttpIdentity>();const auto now=QDateTime::currentDateTimeUtc();state->user.userId="engineer";state->user.username="engineer";state->user.normalizedUsername="engineer";state->user.displayName="Engineer";state->user.authzVersion=2;state->user.createdAtUtc=state->user.updatedAtUtc=now;
+            state->authorization.authzVersion=2;identity::RoleBinding binding;binding.subjectId="engineer";binding.roleId="role-1";binding.projectId=id;binding.scopeType=identity::ScopeType::Project;binding.scopeId=id;
+            for(const auto &permission:QStringList{"workspace.engineering.enter","project.read","project.edit","project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit","forwarding.read","forwarding.edit"})binding.permissions.insert(permission);
+            state->authorization.bindings={binding};state->session=*identity::SessionTokenService{}.issue(state->user,now);
+            identity::BoundedAuthenticationWorker auth{[state](QString*){return std::make_unique<TestHttpIdentityBackend>(state);}};QVERIFY(auth.start());
+            app::ForwardingHttpApi forwarding(auth,{{"https://scada.example"}},app::createMySqlForwardingHttpBackendFactory(settings,secrets));
+            auto request=[&](const QJsonObject &body){transport::HttpRequest r;r.method="POST";r.headers.insert("cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+state->session.rawToken);r.headers.insert("origin","https://scada.example");r.headers.insert("content-type","application/json");r.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1())));r.body=QJsonDocument(body).toJson(QJsonDocument::Compact);return r;};
+            auto wait=[](QFuture<transport::HttpResponse> future){future.waitForFinished();return future.result();};
+            QJsonObject query{{"schemaVersion",1},{"projectId",id},{"revisionId",revision},{"expectedRevisionRowVersion",QString::number(before.value().revision.rowVersion)},{"pageNumber",1},{"pageSize",100},{"nodeId","node-1"},{"channelId","channel-1"},{"pointType",""},{"q",""},{"acquiredOnly",true},{"includeOriginalOrder",true}};
+            auto response=wait(forwarding.sourcePage(request(query)));QCOMPARE(response.status,200);
+            const auto order=QJsonDocument::fromJson(response.body).object()["originalOrder"].toArray();QCOMPARE(order.size(),2);
+            QSet<QString> pointIds;for(const auto &row:order){pointIds.insert(row.toObject()["pointId"].toString());QCOMPARE(row.toObject()["sourceSheetOrder"].toInt(),1);QVERIFY(row.toObject()["sourceOrder"].toInt()>=1);}
+            for(const auto &point:before.value().points)QVERIFY(pointIds.contains(point.pointId));
+            auto worker=app::createMySqlDraftArtifactWorker(settings,secrets);QVERIFY(worker&&worker->start());
+            app::ProjectHttpApi points(auth,{{"https://scada.example"}},nullptr,{},worker.get());
+            const auto browserFixture=qEnvironmentVariable("POWERCOMMSCADA_REUSE_BROWSER_FIXTURE");
+            if(!browserFixture.isEmpty()) {
+                QVERIFY(qEnvironmentVariableIntValue("POWERCOMMSCADA_INSECURE_LAN_HTTP")==1);
+                transport::QtHttpTransport http;QString error;QVERIFY2(http.listen("127.0.0.1",0,&error),qPrintable(error));
+                const auto origin=QString("http://127.0.0.1:%1").arg(http.boundPort());
+                app::ForwardingHttpApi browserForwarding(auth,{{origin}},app::createMySqlForwardingHttpBackendFactory(settings,secrets));
+                app::ProjectHttpApi browserPoints(auth,{{origin}},nullptr,{},worker.get());
+                app::EngineeringHttpApi browserSetup(auth,{{origin}},app::createMySqlEngineeringBackendFactory(settings,secrets),[](QStringView){return QStringList{"node-1"};},{},{},scheme);
+                const QJsonObject cfg{{"projectId",id},{"revisionId",revision},{"revisionRowVersion",QString::number(before.value().revision.rowVersion)},
+                    {"csrfToken",QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1()))}};
+                http.addRoute("GET","/",[&,cfg](const auto &) {
+                    transport::HttpResponse r;r.contentType="text/html; charset=utf-8";
+                    r.headers.append({"Set-Cookie",app::session_http::kSessionCookieName+"="+state->session.rawToken.toLatin1()+"; Path=/api; SameSite=Strict; HttpOnly"});
+                    r.body="<!doctype html><meta name=viewport content='width=device-width'><link rel=stylesheet href=/fixture.css><main id=root></main><script>window.fixture="+QJsonDocument(cfg).toJson(QJsonDocument::Compact)+"</script><script type=module src=/fixture.js></script>";return r;
+                });
+                for(const auto &name:{QString("fixture.js"),QString("fixture.css")})http.addRoute("GET","/"+name,[browserFixture,name](const auto &){
+                    transport::HttpResponse r;r.contentType=name.endsWith("css")?"text/css":"text/javascript";QFile f(browserFixture+"/"+name);if(!f.open(QIODevice::ReadOnly))r.status=404;else r.body=f.readAll();return r;
+                });
+                http.addAsyncRoute("POST","/api/v1/forwarding/sources/page",[&](const auto &r){return browserForwarding.sourcePage(r);});
+                http.addAsyncRoute("GET","/api/v1/draft-points/list",[&](const auto &r){return browserPoints.draftPointList(r);});
+                http.addAsyncRoute("GET","/api/v1/engineering/setup",[&](const auto &r){return browserSetup.setup(r);});
+                http.addAsyncRoute("POST","/api/v1/engineering/check-point-file",[&](const auto &r){return browserSetup.checkPointFile(r);});
+                http.addAsyncRoute("GET","/api/v1/forwarding/draft",[&](const auto &r){return browserForwarding.draft(r);});
+                QProcess browser;browser.setProcessChannelMode(QProcess::MergedChannels);
+                browser.start("node",{QFINDTESTDATA("../e2e/run_shared_acquisition_mysql_browser.cjs"),origin,scheme});
+                QVERIFY(browser.waitForStarted());QTRY_VERIFY_WITH_TIMEOUT(browser.state()==QProcess::NotRunning,60000);
+                const auto output=browser.readAll();qInfo().noquote()<<output;QVERIFY2(browser.exitStatus()==QProcess::NormalExit&&browser.exitCode()==0,output.constData());
+                http.stop();browserForwarding.stop();
+            }
+            QJsonObject create{{"schemaVersion","1"},{"projectId",id},{"revisionId",revision},{"pointId","inserted-point"},{"type","single_point"},{"name","Manual point"},{"unit",""},{"expectedRevisionRowVersion",QString::number(before.value().revision.rowVersion)},
+                {"iec104Inputs",QJsonArray{QJsonObject{{"bindingId","inserted-binding"},{"channelId","channel-1"},{"ioa",202},{"typeId",1},{"enabled",true}}}},{"historyPolicy",QJsonValue::Null},{"referencePointId",reference.pointId},{"expectedReferenceRowVersion",QString::number(reference.rowVersion)}};
+            response=wait(points.createDraftPoint(request(create)));QCOMPARE(response.status,201);
+            auto after=repo.value()->snapshot(id,revision);QVERIFY(after);QCOMPARE(after.value().points.size(),3);QCOMPARE(after.value().directory.directoryJson,before.value().directory.directoryJson);QCOMPARE(after.value().setup.setupJson,before.value().setup.setupJson);
+            const auto retainedForwarding=forwardingRepo.value()->find(id,revision);QVERIFY(retainedForwarding&&retainedForwarding.value());
+            QCOMPARE(retainedForwarding.value()->rowVersion,priorForwarding.value()->rowVersion);QCOMPARE(retainedForwarding.value()->configurationJson,priorForwarding.value()->configurationJson);
+            for(const auto &original:before.value().points){bool unchanged=false;for(const auto &point:after.value().points)if(point.pointId==original.pointId)unchanged=point==original;QVERIFY(unchanged);}
+            QCOMPARE(wait(points.createDraftPoint(request(create))).status,409);
+            create["expectedRevisionRowVersion"]=QString::number(after.value().revision.rowVersion);create["pointId"]="rejected-point";
+            create["expectedReferenceRowVersion"]="999";QCOMPARE(wait(points.createDraftPoint(request(create))).status,409);create["expectedReferenceRowVersion"]=QString::number(reference.rowVersion);
+            auto occupied=create["iec104Inputs"].toArray();auto address=occupied[0].toObject();address["ioa"]=101;occupied[0]=address;create["iec104Inputs"]=occupied;QCOMPARE(wait(points.createDraftPoint(request(create))).status,409);
+            auto rejected=repo.value()->snapshot(id,revision);QVERIFY(rejected);QCOMPARE(rejected.value().revision.rowVersion,after.value().revision.rowVersion);QCOMPARE(rejected.value().points.size(),3);
+            for(const auto &kind:{QString("signal"),QString("measurement")}) {
+                auto list=request({});list.method="GET";list.body.clear();list.query="projectId="+id+"&revisionId="+revision+"&channelId=channel-1&page=1&limit=100&kind="+kind+"&expectedRevisionRowVersion="+QString::number(after.value().revision.rowVersion);
+                const auto listed=wait(points.draftPointList(list));QCOMPARE(listed.status,200);
+                const auto body=QJsonDocument::fromJson(listed.body).object();QCOMPARE(body["totalCount"].toInt(),kind=="signal"?2:1);
+                for(const auto &row:body["points"].toArray())QCOMPARE(row.toObject()["type"].toString(),kind=="signal"?QString("single_point"):QString("analog"));
+            }
+            state->authorization.bindings.clear();QCOMPARE(wait(points.createDraftPoint(request(create))).status,403);QCOMPARE(wait(forwarding.sourcePage(request(query))).status,403);
+            forwarding.stop();worker->stop();auth.stop();
+        }
+    }
     void forwardBackupHttpUsesRealMySqlTransaction() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
         MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";

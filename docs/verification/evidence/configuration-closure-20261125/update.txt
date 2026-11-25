@@ -1,0 +1,1 @@
+{"updated": "0.1.0-69e03e35b848-20261125T124227Z", "instance": ["03325fc7-9468-4700-b991-318787f7558f", "auxiliary", 8], "health": "ok", "staticTablesPreserved": 47, "configurationPreserved": true, "forwardStatePreserved": true}

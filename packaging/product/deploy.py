@@ -76,12 +76,13 @@ def scenario_plan(scenario: str, role: str | None = None, *, mode: str = "user",
         if role == "combined":
             operations.append("provision-local-node-trust-and-registration")
     if "Scada" in components:
-        requirements["Scada"] = ["qt-tls-openssl3", "qmysql-driver", "prepared-mysql-schema", "private-secret-references"]
+        requirements["Scada"] = (["qt-tls-openssl3", "sqlite-driver", "private-state-directory"] if scenario == "unconfigured" and mode == 'user'
+                                 else ["qt-tls-openssl3", "qmysql-driver", "prepared-mysql-schema", "private-secret-references"])
     services = runtime.services_for(components, scenario)
     actions = [{"component": component, "service": services[component],
                 "action": "register-unit" if mode == "systemd" else "install-reference",
                 "startsService": False} for component in components]
-    return {"schemaVersion": 3 if scenario == "unconfigured" else 2, "scenario": scenario, "role": role, "components": components,
+    return {"schemaVersion": (4 if mode == 'user' else 3) if scenario == "unconfigured" else 2, "scenario": scenario, "role": role, "components": components,
             "mode": mode, "directories": {"prefix": str(prefix), "config": str(config_dir), "data": str(data_dir)},
             "requirements": requirements, "serviceActions": actions,
             "operations": operations, "startsServices": False, "modifiesDatabase": False,
@@ -184,6 +185,10 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
                                                                            "protocolReleaseEnabled": False}}
             if plan["scenario"] != "unconfigured":
                 settings["businessPresentation"] = plan["scenario"]
+            if plan["schemaVersion"] == 4:
+                # This is only a deferred policy. No MySQL program, state,
+                # credential or connection is touched before a platform choice.
+                settings["instanceDatabase"] = {"mode": "managed-local"}
             write_private(Path(refs["scada"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
             write_private(Path(refs["scadaSecrets"]),
                           "# Provision the database/schema and administrator explicitly before startup.\n"
@@ -299,8 +304,12 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
     if plan != scenario_plan(plan["scenario"], plan["role"], mode=plan["mode"], prefix=prefix,
                              config_dir=config_dir, data_dir=data_dir):
         raise ValueError("Deployment plan was modified")
-    if plan["scenario"] == "unconfigured" and allow_unconfigured is not True:
-        raise ValueError("Unconfigured installation requires the one-click business selection workflow")
+    if plan['schemaVersion'] == 3 and allow_unconfigured is not True:
+        raise ValueError('Legacy systemd unconfigured installation requires the explicit legacy one-click workflow')
+    if plan["schemaVersion"] == 4:
+        # Runtime probes for the full SCADA component load QMYSQL. The instance
+        # entry validates SQLite itself; MySQL is checked only after selection.
+        check_runtime = False
     if plan["mode"] == "systemd":
         if not provision_system_services or os.geteuid() != 0:
             raise ValueError("Systemd installation requires root and explicit --provision-system")
@@ -342,6 +351,12 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                       "configRefs": refs, "services": services,
                       "sourceManifestSha256": installed["sourceManifestSha256"],
                       "installedAt": datetime.now(timezone.utc).isoformat()}
+            if record['schemaVersion'] == 4:
+                arguments = runtime.instance_arguments(record, initializing=True)
+                subprocess.run([str(release/'bin/powercommscada-server'), *arguments,
+                                '--initialize-instance', '--initialize-only'],
+                               env=runtime.runtime_environment(release), check=True, timeout=15,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             # Render before any privileged account operation to reject unsafe systemd paths early.
             if plan["mode"] == "systemd":
                 for component in record["components"]:

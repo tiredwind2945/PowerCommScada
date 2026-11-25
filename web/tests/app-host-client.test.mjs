@@ -253,3 +253,52 @@ test('reselection waits for the same committed version through a backend rebuild
   assert.equal((await client.reselectBusiness(session,'auxiliary','1','op-change')).runtimeReady,true);
   assert.equal(posts,1);assert.equal(reads,2);
 });
+
+test('SQLite reselection recovers a lost reply from the exact public receipt after old session expires', async () => {
+  const calls=[], setting={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:true,version:'4',runtimeReady:true,
+    instanceManaged:true,operationId:'switch-4',operationBusiness:'central',operationVersion:'4',operationStatus:'completed'};
+  const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>{
+    calls.push([url,options.method]);
+    if(options.method==='POST')throw Error('connection closed');
+    if(url.includes('/operation?'))return json({code:'AUTH_SESSION_INVALID'},401);
+    return json(setting);
+  }});
+  assert.equal((await client.reselectBusiness(session,'central','3','switch-4')).version,'4');
+  assert.equal(calls.filter(x=>x[1]==='POST').length,1);
+  assert.equal(calls.length,3);
+});
+
+test('SQLite reselection refuses another public receipt and reports automatic rollback', async () => {
+  for (const change of [{operationId:'another'}, {business:'forward',version:'5',operationStatus:'failed'}]) {
+    let mutations=0;
+    const setting={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:true,version:'4',runtimeReady:true,
+      instanceManaged:true,operationId:'switch-4',operationBusiness:'central',operationVersion:'4',operationStatus:'completed',...change};
+    const client=createHostClient(scada,{transport:async(url,options)=>{
+      if(options.method==='POST'){mutations++;throw Error('connection closed');}
+      if(url.includes('/operation?'))return json({code:'AUTH_SESSION_INVALID'},401);
+      return json(setting);
+    }});
+    await assert.rejects(client.reselectBusiness(session,'central','3','switch-4'),{code:change.operationStatus==='failed'?'business_switch_failed':'business_runtime_mismatch'});
+    assert.equal(mutations,1);
+  }
+});
+
+test('SQLite pending switch observes rollback during readiness polling without resubmission', async () => {
+  let mutations=0;
+  const pending={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:false,version:'2',runtimeReady:false,
+    instanceManaged:true,operationId:'switch-2',operationBusiness:'central',operationVersion:'2',operationStatus:'pending'};
+  const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>{
+    if(options.method==='POST'){mutations++;return json(pending);}
+    return json({...pending,business:'forward',version:'3',runtimeReady:true,reselectable:true,operationStatus:'failed'});
+  }});
+  await assert.rejects(client.reselectBusiness(session,'central','1','switch-2'),{code:'business_switch_failed'});
+  assert.equal(mutations,1);
+});
+
+test('SQLite rollback reports missing platform credentials without disclosing environment names or secrets',async()=>{
+  const pending={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false,reselectable:false,version:'2',runtimeReady:false,
+    instanceManaged:true,operationId:'switch-2',operationBusiness:'auxiliary',operationVersion:'2',operationStatus:'pending'};
+  const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>json(options.method==='POST'?pending:
+    {...pending,business:'forward',version:'3',runtimeReady:true,reselectable:true,operationStatus:'failed',operationCode:'MYSQL_CREDENTIALS_REQUIRED'})});
+  await assert.rejects(client.reselectBusiness(session,'auxiliary','1','switch-2'),error=>error.code==='business_switch_failed'&&/尚未配置数据库账号凭据/.test(error.message)&&/已恢复原业务/.test(error.message)&&!error.message.includes('POWERCOMM'));
+});

@@ -1,0 +1,149 @@
+{
+  "business": "auxiliary",
+  "checks": [
+    {
+      "detail": "business=auxiliary; modules=persistence,identity,project,equipment,integration.powercore,integration.forward,realtime,alarm,event,history,report,control,rules,screens,diagnostics",
+      "name": "business-runtime",
+      "status": "ok"
+    },
+    {
+      "detail": "\u6a21\u5757\u8fb9\u754c\u5df2\u88c5\u914d\uff1b\u4e0d\u8868\u793a\u5bf9\u5e94\u4e1a\u52a1\u80fd\u529b\u5df2\u7ecf\u5b9e\u73b0",
+      "name": "module-lifecycle",
+      "status": "ok"
+    },
+    {
+      "name": "transport",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; queued=0; processed=0; rejectedCapacity=0; rejectedShutdown=0",
+      "name": "draft-artifacts",
+      "status": "ok"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=1; spoolBytes=779; committed=0; failed=0; rejected=0; retries=1; conflicts=0; oldestPendingMs=157; storageError=0; deliveryBlocked=1; spoolFull=0",
+      "name": "performance-log",
+      "status": "degraded"
+    },
+    {
+      "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+      "name": "runtime-audit",
+      "status": "ok"
+    },
+    {
+      "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+      "name": "audit-archive-read",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "point-diagnostics",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "runtime-catalog",
+      "status": "ok"
+    },
+    {
+      "detail": "rejected=0",
+      "name": "derived-outputs",
+      "status": "ok"
+    },
+    {
+      "detail": "rejected=0; failed=0",
+      "name": "calculated-alarms",
+      "status": "ok"
+    },
+    {
+      "detail": "rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}",
+      "name": "calculation-history",
+      "status": "ok"
+    },
+    {
+      "detail": "rejected=0",
+      "name": "calculations",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "forwarding-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "rejected=0; protocolEnabled=0",
+      "name": "control-feedback",
+      "status": "ok"
+    },
+    {
+      "detail": "enabled=0; protocolEnabled=0; completed=0; rejected=0",
+      "name": "automatic-scenes",
+      "status": "ok"
+    },
+    {
+      "detail": "enabled=0; protocolEnabled=0; inFlight=0; rejected=0",
+      "name": "control-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0; summaryEntries=0; summaryChargedBytes=0; summaryHits=0; summaryMisses=0; summaryEvictions=0",
+      "name": "engineering-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "Forward\u5165\u53e3\u672a\u542f\u7528",
+      "name": "forward-connection-journal",
+      "status": "ok"
+    },
+    {
+      "detail": "trusted-scope runtime installed; per-project readiness is reported separately",
+      "name": "equipment-scope",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "equipment-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "Forward \u5165\u53e3\u672a\u542f\u7528",
+      "name": "alarm-anchor-ingress",
+      "status": "ok"
+    },
+    {
+      "detail": "pending=0; committed=0; failures=0; rejected=0",
+      "name": "alarm-pipeline",
+      "status": "ok"
+    },
+    {
+      "detail": "processedEvents=0; recordedEvidence=0; failureCount=0",
+      "name": "alarm-event-recovery",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "screen-tasks",
+      "status": "ok"
+    },
+    {
+      "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+      "name": "event-history-recovery",
+      "status": "ok"
+    },
+    {
+      "detail": "inFlight=0; rejected=0",
+      "name": "history-queries",
+      "status": "ok"
+    },
+    {
+      "detail": "active=0; resyncRequired=0",
+      "name": "realtime-point-sets",
+      "status": "ok"
+    }
+  ],
+  "service": "powercommscada-server",
+  "startedAt": "2026-11-24T15:00:59.599Z",
+  "status": "degraded",
+  "uptimeSeconds": 3,
+  "version": "0.1.0"
+}

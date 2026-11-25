@@ -10,6 +10,9 @@ namespace powercommscada::integration::forward_ {
 // The caller may select columns explicitly or use the original automatic rules.
 // Nothing is persisted by this function.
 struct LocalForwardPointImportRequest {
+    QJsonObject file; // shared engineering file contract; mutually exclusive with legacy fields
+    bool reimport = false; // merge against the saved acquisition source baseline
+    QJsonObject resolutions;
     QByteArray content;
     QString format; // csv, tsv, txt, xls, xlsx
     QString sheetName;
@@ -28,7 +31,11 @@ struct LocalForwardPointImportResult {
     QString code, message;
     int row = 0;
     int count = 0;
+    QJsonObject check; // bounded shared file diagnostics, including invalid input
+    QJsonObject reimportReport;
     bool ok() const { return code.isEmpty() && count > 0; }
 };
 LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointImportRequest &request);
+LocalForwardPointImportResult reimportLocalForwardPoints(const LocalForwardPointImportRequest &request);
+bool validateLocalForwardPointTable(QStringView channelId, const QJsonObject &, QString *error = nullptr);
 }

@@ -1,3 +1,4 @@
+import {createConfigurationWorkflow} from '../../features/project/configuration-lifecycle.mjs';
 import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {PublicationProgress} from '../../features/project/PublicationProgress.jsx';
@@ -8,7 +9,8 @@ import {createPortal} from 'react-dom';
 import {FileText, PencilSimple} from '@phosphor-icons/react';
 import {createSetupClient,emptySetup,newSource,readSetupFile,setupInputLimits,validateSetupFiles} from './../../features/project/setup-client.mjs';
 import {createLocalForwardSetupClient} from '../../features/project/local-forward-setup-client.mjs';
-import {choosePointTableFile,readLocalPointTable,writePointTable} from '../../features/project/local-point-table-export.mjs';
+import {choosePointTableFile,readLocalPointTable,readDraftAcquisitionPointTable,writePointTable} from '../../features/project/local-point-table-export.mjs';
+import {createScadaPointClient} from '../../features/points/scada-client.mjs';
 import {localForwardRuntimeTitle,localForwardSaveNotice} from '../../features/project/local-forward-status.mjs';
 import {beginLocalForwardOperation} from '../../features/project/local-forward-operation.mjs';
 import {createScreenClient} from '../../features/screens/client.mjs';
@@ -53,8 +55,8 @@ const issueAdvice={
   NODE_REQUIRED:'请在通道参数中选择已登记的采集节点；如没有可选节点，请先登记节点。',
   ROW_COLUMN_COUNT:'请核对表头行及该数据行，处理表头范围之外的内容后重新上传点表。'
 };
-function issueMessage(issue,business){return issue.code==='SHEET_REQUIRED'&&business==='central'?'无法自动识别工作表。':issue.message;}
-function adviceForIssue(issue,business){return issue.code==='SHEET_REQUIRED'&&business==='central'?'请将点表整理为可识别的格式后重新导入。':issueAdvice[issue.code];}
+function issueMessage(issue){return issue.message;}
+function adviceForIssue(issue){return issueAdvice[issue.code];}
 function editable(summary){if(!summary)return null;const {generatedTemplateVersion,...data}=summary;return data;}
 function newQuickSource(){return {...newSource(),port:2404,commonAddress:1};}
 function collectionChannelGroups(sources){
@@ -107,6 +109,7 @@ export function ProjectSetup({context}) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false),[dirty,setDirty]=useState(false),[uncertain,setUncertain]=useState(false);
   const [setupReadFailure,setSetupReadFailure]=useState(false);
   const [localRuntime,setLocalRuntime]=useState(null);
+  const [configurationRecovery,setConfigurationRecovery]=useState([]),[recoveryError,setRecoveryError]=useState('');
   const [pipelineProgress,setPipelineProgress]=useState(null);
   const pipelinePublication=useRef(false),publicationChannel=useRef(''),pipelinePhase=useRef('saving');
   function publicationStage(phase,text){pipelinePhase.current=phase;setMessage(text);if(pipelinePublication.current){const value={phase,message:text,canContinue:false};setPipelineProgress(value);callbacks.current.onPublicationProgress?.(value);}}
@@ -143,7 +146,7 @@ export function ProjectSetup({context}) {
   const callbacks=useRef(context),current=useRef(true),serial=useRef(0),revision=useRef(''),snapshot=useRef(null),inputRef=useRef(null),busyRef=useRef(false);
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
-  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.localForward]);
+  const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.localForward]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
   useEffect(()=>{setPointPage(false);setPointEditing(false);setPointChannel('');setStatePage(false);setStatePageDirty(false);setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);},[context.revisionId,context.project?.projectId,context.epoch]);
   useEffect(()=>{if(!dirty&&!importProgress&&!receiverPending&&!statePageDirty&&!stateSaveUnknown&&!stateApplyPending&&!stateExternalPending&&!pointEditing&&!auxiliaryPending&&!batchImport)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,importProgress,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,batchImport]);
@@ -155,6 +158,33 @@ export function ProjectSetup({context}) {
     }catch(error){if(current.current&&token===serial.current){setSetupReadFailure(true);errorMessage(error);}}finally{if(current.current&&token===serial.current){busyRef.current=false;setBusy(false);}}
   }
   useEffect(()=>{if(context.revisionId&&context.revisionId!==revision.current)void load(context.revisionId);},[context.revisionId,client]);
+  async function refreshConfigurationRecovery(){
+    if(!client)return;
+    try{
+      const records=context.localForward?await client.recoverPending():[client.pendingOperation()].filter(Boolean);
+      if(!current.current)return;setConfigurationRecovery(records);setRecoveryError('');setUncertain(records.length>0);
+    }catch(error){if(current.current){setRecoveryError(error.message);setUncertain(true);}}
+  }
+  useEffect(()=>{void refreshConfigurationRecovery();const listener=()=>void refreshConfigurationRecovery();window.addEventListener('storage',listener);return()=>window.removeEventListener('storage',listener);},[client,loaded?.revisionRowVersion]);
+  async function recoverConfiguration(action,record){
+    if(busyRef.current||!client)return;busyRef.current=true;setBusy(true);
+    try{
+      if(!context.localForward){
+        const result=await client.recoverOperation({retain:true});if(result){
+          const info=await client.read(result.revisionId);if(!current.current)return;await client.acknowledgeOperation(result);
+          revision.current=info.revisionId;setLoaded(info);setInput(editable(info.setup));setScheme(info.setup.scheme);setDirty(false);
+          callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:result.action==='generate'});
+          setMessage('原操作回执已核验，已恢复保存的草稿；请核对后继续。');
+        }
+      }else if(action==='publish'){
+        await client.publishDraft(record);const info=await client.read();if(!current.current)return;setLoaded(info);setInput(editable(info.setup));setDirty(false);setMessage('原草稿发布完成，请核对运行状态。');
+      }else if(action==='edit'){
+        const setup=await client.resumeDraft(record);if(!current.current)return;setInput(editable(setup));setDirty(true);setMessage('已恢复原草稿内容，可以继续编辑后保存。');
+      }else if(action==='discard')await client.discardDraft(record);
+      await refreshConfigurationRecovery();
+    }catch(error){errorMessage(error);await refreshConfigurationRecovery();}
+    finally{busyRef.current=false;if(current.current)setBusy(false);}
+  }
   async function refreshLocalRuntime(){
     if(!context.localForward||!client)return;
     try{const result=await client.status();if(current.current)setLocalRuntime({state:result.runtimeState||'unknown',message:result.detail||'',generation:result.generation});}
@@ -177,13 +207,13 @@ export function ProjectSetup({context}) {
     }
   },[context.revisionId,context.project?.activeRevisionId,busy,dirty]);
   useEffect(()=>{if(!loaded&&!dirty)setName(context.project?.name||'');},[context.project?.name,loaded,dirty]);
-  function errorMessage(error){if(!current.current)return;setFailure(true);setMessage(error.message||'工程操作未完成，请重新读取。');if(error.operationId)setUncertain(true);if(error.status===401)callbacks.current.onSessionExpired?.();}
+  function errorMessage(error){if(!current.current)return;setFailure(true);setMessage(error.message||'工程操作未完成，请重新读取。');if(error.operationId){setUncertain(true);void refreshConfigurationRecovery();}if(error.status===401)callbacks.current.onSessionExpired?.();}
   async function exportChannel(source){
-    if(!context.localForward||dirty||busyRef.current||!loaded?.revisionRowVersion)return;
+    if(dirty||busyRef.current||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent))))return;
     busyRef.current=true;setBusy(true);setFailure(false);setMessage('');
-    const token=++serial.current,epoch=context.epoch,projectId=context.project?.projectId;
-    const isCurrent=()=>current.current&&serial.current===token&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.project?.projectId===projectId;
-    try{const handle=await choosePointTableFile('acquisition',source.name);if(!isCurrent())return;setMessage('正在读取已保存的采集点表…');const table=await readLocalPointTable({kind:'acquisition',id:source.channelId,generation:loaded.revisionRowVersion,csrfToken:context.csrfToken,isCurrent});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage('');}
+    const token=++serial.current,epoch=context.epoch,projectId=context.project?.projectId,revisionId=context.revisionId;
+    const isCurrent=()=>current.current&&serial.current===token&&callbacks.current.visible&&callbacks.current.epoch===epoch&&callbacks.current.project?.projectId===projectId&&callbacks.current.revisionId===revisionId;
+    try{const handle=await choosePointTableFile('acquisition',source.name);if(!isCurrent())return;setMessage('正在读取已保存的采集点表…');const table=context.localForward?await readLocalPointTable({kind:'acquisition',id:source.channelId,generation:loaded.revisionRowVersion,csrfToken:context.csrfToken,isCurrent}):await readDraftAcquisitionPointTable({source,revisionId,revisionRowVersion:loaded.revisionRowVersion,setupRowVersion:loaded.setupRowVersion,pointClient:createScadaPointClient({projectId,csrfToken:context.csrfToken}),setupClient:client,isCurrent});await writePointTable(handle,table,isCurrent);if(isCurrent())setMessage(context.localForward?'':'已导出保存的草稿点表，按点位 ID 排序。');}
     catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else errorMessage(error);}}
     finally{if(current.current&&serial.current===token){busyRef.current=false;setBusy(false);}}
   }
@@ -325,7 +355,11 @@ export function ProjectSetup({context}) {
       busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存并生效…');
       let confirmedReceipt=null;
       try {
-        const receipt=await client.saveAndApply(structuredClone(inputRef.current));
+        const workflow=createConfigurationWorkflow({
+          isCurrent:()=>current.current&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project.projectId,
+          saveDraft:setup=>client.saveDraft(setup),publishDraft:draft=>client.publishDraft(draft),
+        });
+        const {publication:receipt}=await workflow.run(structuredClone(inputRef.current));
         confirmedReceipt=receipt;
         const info=await client.read();if(!current.current)return;
         setLoaded(info);setInput(editable(info.setup));setDirty(false);setFailure(receipt.runtimeState==='degraded');
@@ -336,14 +370,16 @@ export function ProjectSetup({context}) {
           && receipt.generation===info.revisionRowVersion;
       } catch(error){
         if(confirmedReceipt && error.status!==401 && error.status!==403){
-          if(current.current){setFailure(true);setUncertain(true);setMessage('配置已保存，但当前配置读取暂不可用，请读取当前配置和运行状态后再操作。');}
+          if(current.current){setFailure(true);setSetupReadFailure(true);setUncertain(true);setMessage('配置已保存，但当前配置读取暂不可用，请读取当前配置和运行状态后再操作。');}
+        }else if(error.reimportReport){
+          setPlan({...error.reimportReport,localReimport:true,inputSignature:JSON.stringify({...inputRef.current,resolutions:{}})});setDetails(true);errorMessage(error);
         }else if(error.saved){
-          try{const info=await client.read();if(current.current){setLoaded(info);setInput(editable(info.setup));setDirty(false);}}catch{}
+          try{const info=await client.read();if(current.current){setLoaded(info);setInput(editable(info.setup));setDirty(false);}}catch{if(current.current)setSetupReadFailure(true);}
           if(current.current){setFailure(true);setMessage(error.unknown?'配置已保存，运行状态待核验。':`配置已保存、未运行：${error.message}`);}
         }else if(error.unknown){if(current.current){setFailure(true);setUncertain(true);setMessage(error.message);}}
         else errorMessage(error);
       }finally{
-        releaseOperation();busyRef.current=false;
+        releaseOperation();void refreshConfigurationRecovery();busyRef.current=false;
         if(current.current){
           setBusy(false);
           if(enterRealtime){callbacks.current.onPendingChange?.(false);callbacks.current.onLocalSaveApplied?.();}
@@ -365,23 +401,40 @@ export function ProjectSetup({context}) {
     if(invalidEnd){if(sharedAcquisition){revealCentralAdvanced(invalidEnd.channelId);setImportSheetOpen(previous=>new Set([...previous,...invalidEnd.files.map(file=>file.fileId)]));}setFailure(true);setMessage(business==='central'?'已有数据结束行须在表头行之后，且不超过 11000；请调整表头行，或更换点表文件。':'数据结束行须在表头行之后，且不超过 11000。');return;}
     if(sources.some(source=>{const address=source.remoteAddress.trim();return !ipValid(address);})){setFailure(true);setMessage('请填写有效的装置 IP 地址。');return;}
     busyRef.current=true;setBusy(true);setFailure(false);pipelinePublication.current=publish;publicationStage('saving','正在保存点表和装置地址…');
-    let runRevision='';
-    try{const fields=await initializeAndSave({quickDefaults:true});publicationStage('checking','正在检查点表和采集地址…');const automaticPlan=publish&&!inputRef.current?.auxiliaryDraft;if(automaticPlan)setPlan(null);const result=await client.plan(automaticPlan?{...fields,detail:'automatic'}:fields);if(!current.current)return;setPlan(result.planDetail==='automatic'?null:result);
-      const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
-        const source=inputRef.current?.sources?.find(item=>item.channelId===file.channelId);
-        const inputFile=source?.files?.find(item=>item.fileId===file.fileId);
-        const label=[inputFile?.name||'点表',file.sheetName].filter(Boolean).join(' · ');
-        return {message:`${label}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对是否需要采集。`};
-      });
-      setQuickWarnings([...(result.warnings||[]),...excludedWarnings]);
-      if(!result.ready){if(sharedAcquisition){const firstIssue=(result.issues||[]).find(issue=>issue.channelId||issue.fileId);const issueSource=sources.find(source=>source.channelId===firstIssue?.channelId||source.files.some(file=>file.fileId===firstIssue?.fileId));if(issueSource)revealCentralAdvanced(issueSource.channelId);}setDetails(true);setFailure(true);setMessage((result.issues||[]).some(issue=>issue.code==='ROW_LIMIT')?`采集资料已保存；点表数据行总数超过 ${scheme==='central'?100000:scheme==='forward'?200000:40000} 行，请减少数据后重试，本次未生成或发布。`:`点表和地址已保存，但有 ${result.issueCount} 项需要核对，尚未生成采集点。`);return;}
-      if(inputRef.current?.auxiliaryDraft&&result.generationKind!=='auxiliary_runtime'){
-        setFailure(true);setMessage('采集资料已保存；请在辅控组态中核对设备结构和采集映射，再发布。');return;
-      }
-      if(!inputRef.current?.auxiliaryDraft&&!completeAddressSamples(result,inputRef.current))throw Error('未取得完整的地址样例，请重新检查点表；尚未生成或发布。');
-      runRevision=await completeQuickPlan(fields,result,publish);
-    }
-    catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);if(runRevision){callbacks.current.onPendingChange?.(false);const source=(inputRef.current?.sources||[]).find(item=>item.channelId===(pointChannel||publicationChannel.current))||(inputRef.current?.sources||[]).at(-1);callbacks.current.onGenerateAndRun?.(runRevision,{channelId:source?.channelId,nodeId:source?.nodeId});}else if(pipelinePublication.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}pipelinePublication.current=false;}}
+    const workflow=createConfigurationWorkflow({
+      isCurrent:()=>current.current&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project.projectId,
+      saveDraft:()=>initializeAndSave({quickDefaults:true}),
+      prepareDraft:async fields=>{
+        publicationStage('checking','正在检查点表和采集地址…');const automaticPlan=publish&&!inputRef.current?.auxiliaryDraft;if(automaticPlan)setPlan(null);const result=await client.plan(automaticPlan?{...fields,detail:'automatic'}:fields);if(!current.current)return {ready:false};setPlan(result.planDetail==='automatic'?null:result);
+        const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
+          const source=inputRef.current?.sources?.find(item=>item.channelId===file.channelId);
+          const inputFile=source?.files?.find(item=>item.fileId===file.fileId);
+          const label=[inputFile?.name||'点表',file.sheetName].filter(Boolean).join(' · ');
+          return {message:`${label}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对是否需要采集。`};
+        });
+        setQuickWarnings([...(result.warnings||[]),...excludedWarnings]);
+        if(!result.ready){if(sharedAcquisition){const firstIssue=(result.issues||[]).find(issue=>issue.channelId||issue.fileId);const issueSource=sources.find(source=>source.channelId===firstIssue?.channelId||source.files.some(file=>file.fileId===firstIssue?.fileId));if(issueSource)revealCentralAdvanced(issueSource.channelId);}setDetails(true);setFailure(true);setMessage((result.issues||[]).some(issue=>issue.code==='ROW_LIMIT')?`采集资料已保存；点表数据行总数超过 ${scheme==='central'?100000:scheme==='forward'?200000:40000} 行，请减少数据后重试，本次未生成或发布。`:`点表和地址已保存，但有 ${result.issueCount} 项需要核对，尚未生成采集点。`);return {ready:false};}
+        if(inputRef.current?.auxiliaryDraft&&result.generationKind!=='auxiliary_runtime'){
+          setFailure(true);setMessage('采集资料已保存；请在辅控组态中核对设备结构和采集映射，再发布。');return {ready:false};
+        }
+        if(!inputRef.current?.auxiliaryDraft&&!completeAddressSamples(result,inputRef.current))throw Error('未取得完整的地址样例，请重新检查点表；尚未生成或发布。');
+        await completeQuickPlan(fields,result,publish);
+        return {ready:true,draft:{revisionId:fields.revisionId}};
+      },
+      publishDraft:draft=>{
+        if(callbacks.current.publicationDenied)throw Object.assign(Error('当前无发布权限，请核对授权。'),{status:403});
+        if(typeof callbacks.current.onGenerateAndRun!=='function')throw Error('发布入口暂不可用，请重新读取工程。');
+        callbacks.current.onPendingChange?.(false);
+        const source=(inputRef.current?.sources||[]).find(item=>item.channelId===(pointChannel||publicationChannel.current))||(inputRef.current?.sources||[]).at(-1);
+        callbacks.current.onGenerateAndRun?.(draft.revisionId,{channelId:source?.channelId,nodeId:source?.nodeId});
+        // The controller owns the persisted single-node/partition task and its
+        // runtime verification. Starting it is never a completion receipt.
+        return {state:'pending',revisionId:draft.revisionId};
+      },
+    });
+    let publicationStarted=false;
+    try{const result=await workflow.run(undefined,{publish});publicationStarted=!!result.publication;}
+    catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);if(!publicationStarted&&pipelinePublication.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}pipelinePublication.current=false;}}
   }
   async function check(event){event?.preventDefault();if(sharedAcquisition){await saveQuickAndContinue({publish:false});return;}if(!client||!scheme||busyRef.current||uncertain||(business&&scheme!==business))return;
     busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存资料并检查点表…');
@@ -470,7 +523,7 @@ export function ProjectSetup({context}) {
     onImported={async receipt=>{const info=await load(context.revisionId,{preserveMessage:true});callbacks.current.onCommitted?.({revisionId:context.localForward?info?.revisionId:receipt.revisionId,projectName:info?.projectName||project.name,revisionRowVersion:context.localForward?info?.revisionRowVersion:receipt.revisionRowVersion,generated:context.localForward||!!(info?.generationInputCurrent??info?.generationCurrent),forwardingSaved:true});setFailure(!info);setMessage(context.localForward?(info?(receipt.cleared?'配置已清空，请核对运行状态。':'已恢复配置，请核对运行状态。'):'配置已提交，但读取失败，请重新读取。'):(info?'已导入，待检查与发布。请核对现场地址和节点。':'导入已提交，但配置读取失败，请重新读取后检查。'));}}/>;
   const backupToolbarAction=business==='forward'&&ready&&!chooseDraft&&(backupControl||(!project.activeRevisionId&&<button type="button" className="eg-button" disabled={disabled||dirty||!!context.drafts?.length} onClick={()=>void createImportDraft()}>导入配置</button>));
   const sourceFields=sharedAcquisition?<>
-    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} toolbarActions={backupToolbarAction} showToolbar={!context.localForward} onAdd={addSource} onBatchImport={()=>setBatchImport(true)} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={context.localForward?exportChannel:undefined} exportDisabled={dirty||!loaded?.revisionRowVersion} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
+    <AcquisitionChannels warnings={importWarnings} sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources} toolbarActions={backupToolbarAction} showToolbar={!context.localForward} onAdd={addSource} onBatchImport={()=>setBatchImport(true)} onEdit={editChannel} onRemove={index=>setChannelRemoval(index)} onExport={exportChannel} exportDisabled={dirty||!loaded?.revisionRowVersion||(!context.localForward&&(!context.revisionId||!(loaded.generationInputCurrent??loaded.generationCurrent)))} exportNeedsSave={context.localForward?'请先保存并生效':'请先保存采集资料并生成点表'} sourceRef={(id,node)=>{if(node)sourceRefs.current.set(id,node);else sourceRefs.current.delete(id);}} runtimeChannelId={runtimeTarget?.status==='found'?context.runtimeReference.channelId:undefined}/>
     {batchImport&&<BatchPointImport setup={data} client={client} isCurrent={()=>current.current&&callbacks.current.visible&&!callbacks.current.locked&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project?.projectId&&callbacks.current.revisionId===context.revisionId} onSessionExpired={()=>callbacks.current.onSessionExpired?.()} onClose={()=>setBatchImport(false)} onApply={(sources,rows)=>{
       const next=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));next.sources.push(...sources);validateSetupFiles(next);const cleared=clearSequentialResolutions(next);edit(next);
       setImportEvidence(previous=>[...previous,...rows.flatMap(row=>row.result.files.map(entry=>({...entry,sourceSha256:row.upload.sha256})))]);
@@ -558,10 +611,12 @@ export function ProjectSetup({context}) {
     {statePage&&stateEditor}
     {pointPage&&!statePage&&sharedAcquisition&&context.revisionId&&<section className="ps-point-maintenance" aria-label="采集点维护"><aside className="pc-point-tree" aria-label="采集通道"><div className="pc-point-tree__heading"><strong>采集通道</strong><span>{pointSources.length}</span></div><nav className="pc-point-tree__list" aria-label="按通道筛选">{pointGroups.map(group=><div key={group.key||'ungrouped'}>{group.name&&<span className="ps-channel-group">{group.name}</span>}{group.items.map(source=><button className="pc-point-tree__item" type="button" key={source.channelId} title={source.name||source.channelId} aria-pressed={selectedPointChannel===source.channelId} disabled={pointEditing} onClick={()=>setPointChannel(source.channelId)}>{source.name||source.channelId}</button>)}</div>)}</nav></aside>{selectedPointChannel?<ScadaPoints context={{...context.pointContext,revisionId:context.revisionId,business,editable:!!context.pointContext?.editable&&!disabled}} embedded drawer fixedChannelId={selectedPointChannel} channelOptions={pointSources.map(source=>({id:source.channelId,name:source.name||source.channelId}))} onEditorChange={setPointEditing}/>:<section className="eg-list-pane ps-point-placeholder"><div className="eg-empty"><strong>{loaded?.setup?'暂无采集通道':'正在读取采集通道'}</strong>{loaded?.setup&&<p>请先在采集配置中添加通道。</p>}</div></section>}</section>}
     {auxiliaryPage&&!statePage&&<ProjectSetup context={{...context,auxiliarySetup:true,onPendingChange:setAuxiliaryPending,onCloseAuxiliary:closeAuxiliary}}/>}
+    {(configurationRecovery.length>0||recoveryError)&&<section className="ps-card ps-publication-recovery" aria-label="配置草稿与任务恢复"><h2>配置草稿与任务恢复</h2><p>{recoveryError||'发现原配置操作。核查只读取原状态，不会自动保存或发布。'}</p><button type="button" disabled={busy} onClick={()=>void (context.localForward?refreshConfigurationRecovery():recoverConfiguration('query'))}>核查原操作</button>{context.localForward&&configurationRecovery.map(record=><div key={record.draftId}><p>草稿 {record.draftId} · {record.state}</p>{!record.dispatchUncertain&&!record.replacementPending&&record.state==='draft'&&<button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('publish',record)}>继续发布已保存草稿</button>}{['draft','failed'].includes(record.state)&&!record.dispatchUncertain&&<><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending||record.baseGeneration!==loaded?.revisionRowVersion} onClick={()=>void recoverConfiguration('edit',record)}>恢复草稿编辑</button><button type="button" disabled={busy||dirty||pointEditing||statePageDirty||auxiliaryPending} onClick={()=>void recoverConfiguration('discard',record)}>丢弃未发布草稿</button></>}</div>)}</section>}
     <div hidden={(pointPage||statePage||auxiliaryPage)&&sharedAcquisition}>
     <header className="ps-heading" hidden={(context.singlePage&&needsDraft)||!!(centralHeaderSlot&&sharedAcquisition)}>{!sharedAcquisition&&<div>{!context.singlePage&&<div className="ps-eyebrow">工程配置</div>}<div className="ps-title-row"><h1>{preview?'工程预览':scheme?'配置工程资料':'开始配置当前工程'}</h1></div><p>{preview?'以下画面来自已保存的工程草稿，数值在发布并完成同步后显示。':'先提供点表，系统自动检查并生成基础配置。需要补充的信息会在检查后展开。'}</p></div>}
       {!centralHeaderSlot&&projectHeader}</header>
     {sharedAcquisition&&localNotice.message&&!context.publicationProgress&&!pipelineProgress&&<p className={failure||localNotice.failure?'ps-message ps-error':'ps-message'} role={failure||localNotice.failure?'alert':'status'}>{localNotice.message}</p>}
+
     {context.localForward&&uncertain&&<button type="button" disabled={busy} onClick={()=>void load(context.revisionId)}>读取当前配置和运行状态</button>}
     {context.runtimeReference&&<div className="ps-runtime-context" role="status"><strong>来自运行排障：{context.runtimeReference.name||'所选通道'}</strong><p>{runtimeTarget?.status==='found'?'已定位对应采集装置。草稿参数可能与运行版本不同；保存后仍需发布。':context.runtimeReference.destinationId?'已定位转发配置；请在下方展开区核对原目标。':loaded?runtimeTarget?.message:'正在读取对应草稿。'}</p><button type="button" disabled={disabled||dirty} onClick={context.onReturnRuntime}>返回运行排障</button></div>}
     {context.publicationRecovery&&!context.publicationProgress&&<section className="ps-card ps-publication-recovery" role="status" aria-label="原发布任务状态"><h2>{context.publicationRecovery.phase==='restoring'?'正在读取原发布任务':'原发布任务状态'}</h2><p>{context.publicationRecovery.message}</p>{context.publicationRecovery.publicationId&&<details><summary>任务与版本信息 · {context.publicationRecovery.status}</summary><p>任务：{context.publicationRecovery.publicationId}</p><p>版本：{context.publicationRecovery.revisionId} · 节点：{context.publicationRecovery.nodeId}</p></details>}<button type="button" disabled={context.publicationRecovery.phase==='restoring'||busy||dirty||cadPending||runtimePending||quickForwardPending} onClick={()=>callbacks.current.onPublicationRecovery?.()}>{context.publicationRecovery.nodeOffline?'重新检查节点状态':context.publicationRecovery.phase==='read_denied'?'重新核验发布权限':context.publicationRecovery.phase==='restore_error'?'重新读取原任务':context.publicationRecovery.phase==='review'?'发布':context.publicationRecovery.phase==='pending'?'发布':'查看发布进度'}</button>{context.publicationRecovery.canCancel&&<button type="button" disabled={busy} onClick={()=>callbacks.current.onCancelPublication?.()}>取消未发布任务</button>}</section>}
@@ -590,7 +645,7 @@ export function ProjectSetup({context}) {
         {forwardOnly&&plan&&<SemanticReview candidates={plan.candidates} stale={dirty}/>}
         {forwardOnly&&Object.keys(data.resolutions||{}).some(key=>key.startsWith('ioa.'))&&<div className="ps-card"><p>当前资料中有顺序地址变更的确认。如需重新选择，可清除这些确认并重新检查；其他差异处理保留。</p><button type="button" disabled={disabled} onClick={clearAddressConfirmations}>清除顺序地址变更确认并重新检查</button></div>}
         {forwardOnly&&plan&&data.sources.some(source=>source.files.some(file=>file.ioaStart!==undefined))&&<details className="ps-card ps-address-preview"><summary>查看地址检查样例（可选）</summary><p>以下为地址检查样例；发布摘要中可查看完整映射。请核对与实际装置一致。{dirty?'资料已修改，以下为上次检查结果，请重新检查。':''}</p>{plan.ready&&!readyForConfirmation&&<p>尚未取得完整的地址样例，请重新检查；不能生成草稿。</p>}{data.sources.flatMap(source=>source.files.filter(file=>file.ioaStart!==undefined).flatMap(file=>(plan.files.filter(item=>item.fileId===file.fileId).length?plan.files.filter(item=>item.fileId===file.fileId):[null]).map(evidence=>{const rows=evidence?.sampleRows?.filter(row=>Number.isInteger(row.plannedIoa))||[];return <div key={`${file.fileId}-${evidence?.sheetName||''}`}><h3>{source.name} · {file.name}{evidence?.sheetName?` · ${evidence.sheetName}`:''}</h3>{rows.length?<div className="ps-map-table"><table><thead><tr><th>行号</th><th>来源候选 IOA</th>{plan.ready&&<th>生成草稿 IOA</th>}<th>来源</th><th>原始行内容</th></tr></thead><tbody>{rows.map(row=><tr key={row.row}><td>{row.row}</td><td>{row.plannedIoa}</td>{plan.ready&&<td>{row.resultIoa??'未返回'}</td>}<td>{row.ioaSource==='sequence'?'顺序编号':'点表或默认值'}</td><td>{row.cells?.join(' / ')}</td></tr>)}</tbody></table></div>:<p>未返回可展示的地址样例，请重新检查点表。</p>}{Number.isInteger(evidence?.excludedRows)&&evidence.excludedRows>0&&<p>有 {evidence.excludedRows} 行因结束行设置或表尾识别未导入；请核对它们不是需要采集的点。</p>}</div>;})))}</details>}
-        {plan?.issues.length>0&&<section className="ps-issues" aria-label="需要补充的配置"><h2>补充这些信息后继续</h2><p>共发现 {plan.issueCount} 条检查记录。同一行可能涉及多项检查，不等于需要逐条修改的点位数量。{plan.issuesTruncated?`以下仅展示 ${plan.issues.length} 条记录；每组数量也仅为当前展示的记录数。`:''}</p>{dirty&&<p>资料已修改，以下仍是上次检查的结果；请重新检查以更新。</p>}{groupPlanIssues(plan.issues).map(({issue,items},n)=>{const source=data.sources.find(s=>s.channelId===issue.channelId),file=source?.files.find(f=>f.fileId===issue.fileId),label=`${source?.name||''}${file?` · ${file.name}`:''}`;return <div key={n}>{items.length===1?<p>{label}{issue.row>0?` · 第 ${issue.row} 行`:''}：{issueMessage(issue,business)}</p>:<details><summary>{label}：{issueMessage(issue,business)}（{items.length} 条，展开查看行号）</summary><ul>{items.map((item,i)=><li key={i}>{item.row>0?`第 ${item.row} 行`:'未指定行号'}</li>)}</ul></details>}{adviceForIssue(issue,business)&&<p className="ps-issue-advice">{adviceForIssue(issue,business)}</p>}{source&&<button type="button" onClick={()=>locateSource(source.channelId)}>定位到装置配置</button>}{issue.resolutionKey&&issue.code!=='AUTO_IDENTITY_REVIEW'&&<select aria-label={`处理差异 ${n+1}`} value={data.resolutions[issue.resolutionKey]||''} disabled={disabled} onChange={e=>resolve(issue.resolutionKey,e.target.value)}><option value="">请选择处理方式</option>{issue.code==='SOURCE_REMOVED'?<option value="retain">保留已有配置</option>:issue.code==='STATE_SEMANTICS_REVIEW'?<option value="keep_manual">已核对并保留状态含义</option>:<><option value="keep_manual">保留人工配置</option><option value="use_source">采用此次来源配置</option></>}</select>}</div>;})}{(plan.identityReviews||[]).map(review=><AutomaticIdentityReview key={review.resolutionKey} review={review} disabled={disabled||dirty} onConfirm={resolve}/>)}{plan.issuesTruncated&&<p>其余问题将在本批修正后继续显示。</p>}</section>}
+        {plan?.issues.length>0&&<section className="ps-issues" aria-label="需要补充的配置"><h2>补充这些信息后继续</h2><p>共发现 {plan.issueCount} 条检查记录。同一行可能涉及多项检查，不等于需要逐条修改的点位数量。{plan.issuesTruncated?`以下仅展示 ${plan.issues.length} 条记录；每组数量也仅为当前展示的记录数。`:''}</p>{dirty&&<p>资料已修改，以下仍是上次检查的结果；请重新检查以更新。</p>}{groupPlanIssues(plan.issues).map(({issue,items},n)=>{const source=data.sources.find(s=>s.channelId===issue.channelId),file=source?.files.find(f=>f.fileId===issue.fileId),label=`${source?.name||''}${file?` · ${file.name}`:''}`;return <div key={n}>{items.length===1?<p>{label}{issue.row>0?` · 第 ${issue.row} 行`:''}：{issueMessage(issue,business)}</p>:<details><summary>{label}：{issueMessage(issue,business)}（{items.length} 条，展开查看行号）</summary><ul>{items.map((item,i)=><li key={i}>{item.row>0?`第 ${item.row} 行`:'未指定行号'}</li>)}</ul></details>}{adviceForIssue(issue,business)&&<p className="ps-issue-advice">{adviceForIssue(issue,business)}</p>}{source&&<button type="button" onClick={()=>locateSource(source.channelId)}>定位到装置配置</button>}{issue.resolutionKey&&issue.code!=='AUTO_IDENTITY_REVIEW'&&<select aria-label={`处理差异 ${n+1}`} value={data.resolutions[issue.resolutionKey]||''} disabled={disabled} onChange={e=>resolve(issue.resolutionKey,e.target.value)}><option value="">请选择处理方式</option>{issue.code==='SOURCE_REMOVED'?<option value="retain">保留已有配置</option>:issue.code==='SOURCE_BASELINE_REQUIRED'?<option value="keep_manual">已核对，保留原点并建立来源基线</option>:issue.code==='STATE_SEMANTICS_REVIEW'?<option value="keep_manual">已核对并保留状态含义</option>:<><option value="keep_manual">保留人工配置</option><option value="use_source">采用此次来源配置</option></>}</select>}</div>;})}{(plan.identityReviews||[]).map(review=><AutomaticIdentityReview key={review.resolutionKey} review={review} disabled={disabled||(plan.localReimport?plan.inputSignature!==JSON.stringify({...data,resolutions:{}}):dirty)} onConfirm={resolve}/>)}{plan.issuesTruncated&&<p>其余问题将在本批修正后继续显示。</p>}</section>}
         {!sharedAcquisition&&<p className="ps-message">新接入点默认不留史；请在“留史点选择”中手动选择，保存并发布后生效。已有人工策略保持不变。</p>}
         {!sharedAcquisition&&<div className="ps-footer" role="group" aria-label="页面底部操作"><p>保存与生成只修改草稿。发布前可检查连接参数、点位和画面。</p><button className="ps-primary" type="submit" disabled={disabled||!data.sources.length||!name.trim()}>{busy?'处理中…':'检查并生成工程'}</button></div>}
       </form>}

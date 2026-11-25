@@ -45,7 +45,7 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool save, boo
         QJsonParseError error;const auto doc=QJsonDocument::fromJson(request.body,&error);if(error.error!=QJsonParseError::NoError||!doc.isObject())return {};
         const auto body=doc.object();
         const QSet<QString> required{"schemaVersion","projectId","revisionId","expectedRevisionRowVersion","pageNumber","pageSize","nodeId","channelId","pointType","q","acquiredOnly"};
-        for(auto it=body.begin();it!=body.end();++it)if(!required.contains(it.key())&&it.key()!=u"selectedPointIds"&&it.key()!=u"searchSelectionIndexes")return {};
+        for(auto it=body.begin();it!=body.end();++it)if(!required.contains(it.key())&&it.key()!=u"selectedPointIds"&&it.key()!=u"searchSelectionIndexes"&&it.key()!=u"includeOriginalOrder")return {};
         for(const auto &key:required)if(!body.contains(key))return {};
         if(body.value("schemaVersion")!=QJsonValue(1)||!version(body.value("expectedRevisionRowVersion"),&query.expectedRevision)||!query.expectedRevision)return {};
         query.projectId=body.value("projectId").toString();query.revisionId=body.value("revisionId").toString();
@@ -63,6 +63,8 @@ std::optional<Query> parse(const transport::HttpRequest &request, bool save, boo
         page.search=body.value("q").toString().trimmed().toCaseFolded();
         if(page.search.size()>128||page.search.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))||!body.value("acquiredOnly").isBool())return {};
         page.acquiredOnly=body.value("acquiredOnly").toBool();page.selectedOnly=body.contains("selectedPointIds");
+        page.includeOriginalOrder=body.contains("includeOriginalOrder");
+        if(page.includeOriginalOrder&&(body.value("includeOriginalOrder")!=QJsonValue(true)||page.pageNumber!=1||page.lastPage||page.nodeId.isEmpty()||page.channelId.isEmpty()||!page.pointType.isEmpty()||!page.search.isEmpty()||!page.acquiredOnly||page.selectedOnly))return {};
         const auto ids=[&](const char *key,QStringList *out,bool unique){if(!body.contains(key))return true;if(!body.value(key).isArray()||body.value(key).toArray().size()>project::MaximumForwardingMappings)return false;QSet<QString> seen;for(const auto &value:body.value(key).toArray()){if(!value.isString()||!project::isForwardingIdentifier(value.toString())||(unique&&seen.contains(value.toString())))return false;seen.insert(value.toString());out->append(value.toString());}return true;};
         if(!ids("selectedPointIds",&page.selectedPointIds,false))return {};
         if(body.contains("searchSelectionIndexes")){
@@ -394,6 +396,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                     if(snapshot.sourcePageNumber<1||snapshot.sourceTotalPages<1||snapshot.sourcePageNumber>snapshot.sourceTotalPages||snapshot.sourceTotalCount>200000||snapshot.sourceTotalPages!=qMax(1,int((snapshot.sourceTotalCount+query.limit-1)/query.limit))||rows.size()!=qMin<quint64>(query.limit,snapshot.sourceTotalCount-quint64(snapshot.sourcePageNumber-1)*query.limit))return unavailableResponse(context,false);
                     QJsonArray channelRows;for(const auto &channel:snapshot.channels)if(channel.role!=project::ChannelRole::Forward&&channel.protocolId==u"iec104"&&channel.iec104Client&&(query.nodeId.isEmpty()||channel.nodeId==query.nodeId))channelRows.append(QJsonObject{{"channelId",channel.channelId},{"nodeId",channel.nodeId},{"name",snapshot.sourceChannelNames.value(channel.channelId,channel.channelId)}});
                     result.insert("channels",channelRows);result.insert("totalCount",double(snapshot.sourceTotalCount));result.insert("pageNumber",snapshot.sourcePageNumber);result.insert("pageSize",query.limit);result.insert("totalPages",snapshot.sourceTotalPages);
+                    if(query.sourcePage.includeOriginalOrder)result.insert("originalOrder",snapshot.originalOrder);
                 }
                 return transport::HttpResponse::json(result);
             }

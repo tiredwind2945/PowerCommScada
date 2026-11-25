@@ -45,7 +45,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [pointKind,setPointKind]=useState('signal');
+  const [pointKind,setPointKind]=useState(context.localForward?'signal':'');
   const [verificationOpen, setVerificationOpen] = useState(false);
   const [unknownPoint,setUnknownPoint]=useState(null),[readback,setReadback]=useState(null);
   const focusAfterSave = useRef('');
@@ -106,7 +106,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     setMessage(reason.code==='DRAFT_POINT_REFERENCED' ? reason.message : reason.status === 409 ? editor?'草稿或点位已被修改，编辑内容已保留。请重新读取并核对后再保存。':'点表版本已变化，请重新读取后继续。' : reason.message || '结果未知，请重新读取点表核验。');
   }
   function readPoints(id,{pageNumber=1,afterPointId='',channelId='',text='',size=pageSize,kind=pointKind,expectedRevisionRowVersion}={},signal){
-    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(context.localForward&&drawer?{kind}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
+    return embedded?client.page(id,{pageNumber,pageSize:size,channelId,text,...(drawer?{kind}:{}),expectedRevisionRowVersion},signal):client.list(id,{afterPointId,channelId,text},signal);
   }
   useEffect(()=>{if(tableWrapRef.current)tableWrapRef.current.scrollTop=0;},[page?.pageNumber,page?.pageSize]);
   async function load(more = false, first = false, automatic = false,
@@ -138,10 +138,10 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     const requestScope = scope;
     const serial = begin(); let committed = false;
     try {
-      const stored = context.localForward&&insertReference&&!editing?await client.insert(effectiveRevisionId,page.revisionRowVersion,point,insertReference.id,controller.current.signal):await client.save(effectiveRevisionId, page.revisionRowVersion, point, editing, controller.current.signal);
+      const stored = context.localForward&&insertReference&&!editing?await client.insert(effectiveRevisionId,page.revisionRowVersion,point,insertReference.id,controller.current.signal):await client.save(effectiveRevisionId, page.revisionRowVersion, point, editing, controller.current.signal,insertReference&&!editing?insertReference:undefined);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
       committed = true; if (embedded) focusAfterSave.current = requestScope; setEditor(null);setUnknownPoint(null);setReadback(null); setSelected(stored.id);setInsertReference(null);setSearch(editing?search:'');setAppliedSearch(editing?appliedSearch:drawer?stored.id:'');if(drawer&&!editing)setCreatedPointView({name:stored.name,...previousView});setPage(null); context.onChanged(effectiveRevisionId);
-      const savedKind=context.localForward&&drawer&&!editing?(stored.type==='analog'?'measurement':'signal'):pointKind;
+      const savedKind=drawer&&!editing&&pointKind?(stored.type==='analog'?'measurement':['single_point','double_point'].includes(stored.type)?'signal':''):pointKind;
       if(savedKind!==pointKind)setPointKind(savedKind);
       const result = await readPoints(effectiveRevisionId,{afterPointId,pageNumber:editing?page.pageNumber||1:1,channelId:effectiveChannelId,text:editing?appliedSearch:drawer?stored.id:'',kind:savedKind},controller.current.signal);
       if (serial !== sequence.current || requestScope !== activeScope.current) return;
@@ -273,7 +273,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
     if (!canEdit || editor) return;
     let value,suggestions=null,requestScope,serial;
     try {
-      value=drawer?createPointEntry({reference,channelId:effectiveChannelId,channelOptions,automaticAddress:context.localForward,type:context.localForward&&pointKind==='measurement'?'analog':undefined}):defaultPoint();
+      value=drawer?createPointEntry({reference,channelId:effectiveChannelId,channelOptions,automaticAddress:context.localForward,type:pointKind==='measurement'?'analog':undefined}):defaultPoint();
       if(context.localForward&&drawer&&!reference){
         requestScope=scope;serial=begin();
         try {
@@ -285,7 +285,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       }
     } catch(reason){if(!serial||(serial===sequence.current&&requestScope===activeScope.current))error(reason);return;}
     if(!drawer&&effectiveChannelId)value.inputs[0].channelId=effectiveChannelId;
-    if(reference)setSelected(reference.id);setInsertReference(reference?{id:reference.id,name:reference.name}:null);
+    if(reference)setSelected(reference.id);setInsertReference(reference?{id:reference.id,name:reference.name,rowVersion:reference.rowVersion}:null);
     setAddressSuggestions(suggestions);setEditorAdvanced(false);setEditing(false);setVerificationOpen(false);setEditor(value);
   }
   function addUnboundPoint() {
@@ -316,7 +316,7 @@ export function ScadaPoints({context, embedded = false, fixedChannelId, onEditor
       <div className="eg-pane-heading">
         <div><h2>{effectiveChannelId ? '采集点表' : '工程总点表'} {drawer&&page&&!page.pageNumber&&<span className="ps-point-count">本页 {page.points.length} 点</span>} <button className="eg-icon-button" id="draft-point-check" ref={refreshButton} type="button" title="重新读取本页点表" aria-label="重新读取点表" disabled={!context.editable || busy || bulkHistoryOpen || bulkStateOpen} onClick={()=>load()}><Icon name="refresh" size={16}/></button></h2>{!drawer&&<p>{effectiveChannelId || '全部设备'} · {page ? `本页 ${page.points.length} 个逻辑点` : busy ? '正在读取' : '待读取'}</p>}</div>
         <div className="eg-toolbar eg-point-toolbar eg-data-toolbar">
-          {context.localForward&&drawer&&<select className="ps-point-kind-select" aria-label="采集点类型" value={pointKind} disabled={!context.editable||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen} onChange={event=>changePointKind(event.target.value)}><option value="signal">遥信</option><option value="measurement">遥测</option></select>}
+          {drawer&&<select className="ps-point-kind-select" aria-label="采集点类型" value={pointKind} disabled={!context.editable||busy||!!editor||!!deletion||bulkOpen||bulkHistoryOpen||bulkStateOpen} onChange={event=>changePointKind(event.target.value)}>{!context.localForward&&<option value="">全部类型</option>}<option value="signal">遥信</option><option value="measurement">遥测</option></select>}
           <label className="eg-search"><Icon name="search"/><input type="search" value={search} onChange={event=>setSearch(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();searchAllPoints();}}} aria-label="搜索完整点表" placeholder="搜索名称或点位 ID"/></label>
           <button className="eg-button" type="button" disabled={!context.editable||busy||!!editor||bulkOpen||bulkHistoryOpen||bulkStateOpen} onClick={searchAllPoints}>搜索</button>
           <button className="eg-button primary" id="draft-point-new" type="button" disabled={!canEdit || !!editor || bulkOpen || bulkHistoryOpen || bulkStateOpen} onClick={()=>addPoint()}><Icon name="plus"/>添加点</button>

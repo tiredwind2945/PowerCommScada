@@ -545,6 +545,16 @@ AppConfigLoadResult loadAppConfig(const QString &path)
             result.errors.append(QStringLiteral("businessSelection 必须指定绝对 directory 和有效 instanceId"));
         else result.config.businessSelection={directory,instanceId};
     }
+    if(root.contains("instanceControl")){
+        const auto control=root.value("instanceControl").toObject();
+        const auto directory=control.value("directory").toString(),id=control.value("instanceId").toString(),version=control.value("version").toString();
+        bool valid=false;const auto number=version.toLongLong(&valid);
+        if(control.size()!=3||!QFileInfo(directory).isAbsolute()||QDir::cleanPath(directory)!=directory
+            ||!QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$").match(id).hasMatch()
+            ||!valid||number<=0||QString::number(number)!=version||result.config.businessPresentation.isEmpty()||root.contains("businessSelection"))
+            result.errors.append(QStringLiteral("instanceControl 必须绑定实例目录、标识、业务及有效版本"));
+        else result.config.instanceControl={directory,id,version};
+    }
     readHttpSettings(root, &result.config, &result.errors);
     if(root.contains("auditJournal")){
         const auto value=root["auditJournal"];const auto j=value.toObject();

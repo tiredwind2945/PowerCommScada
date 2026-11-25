@@ -148,3 +148,19 @@ test('large acquisition catalogs request and retain only the requested last page
   assert.equal(calls.length,1);assert.equal(calls[0].searchParams.get('limit'),'50');assert.equal(result.totalCount,total);assert.equal(result.points.length,total-first);assert.equal(result.points.at(-1).id,`p-${String(total-1).padStart(6,'0')}`);
  }
 });
+
+
+test('平台参考插入绑定参考点版本且仅发送一次创建',async()=>{
+ let body,calls=0;const client=createScadaPointClient({projectId:'project-1'},async(url,options)=>{calls++;body=JSON.parse(options.body);return json({...point,schemaVersion:'1',projectId:'project-1',revisionId:'draft-1',rowVersion:'1'});});
+ await client.save('draft-1','8',{id:'point-a',type:point.type,name:point.name,unit:point.unit,inputs:[input],historyPolicy:null},false,undefined,{id:'reference',rowVersion:'7'});
+ assert.equal(body.referencePointId,'reference');assert.equal(body.expectedReferenceRowVersion,'7');assert.equal(calls,1);
+});
+
+test('点维护类型筛选绑定编号分页并拒绝返回错误类型',async()=>{
+ let url;const numbered={...page,pageNumber:1,pageSize:50,totalCount:1,totalPages:1,afterPointId:null};
+ const client=createScadaPointClient({projectId:'project-1'},async value=>{url=value;return json(numbered);});
+ const result=await client.page('draft-1',{kind:'signal'});assert.equal(result.points.length,1);assert.equal(new URL(url,'http://localhost').searchParams.get('kind'),'signal');
+ await assert.rejects(client.page('draft-1',{kind:'measurement'}),{status:502});
+ await assert.rejects(client.page('draft-1',{kind:'invalid'}),{status:400});
+ await assert.rejects(client.list('draft-1',{kind:'signal'}),{status:400});
+});

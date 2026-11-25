@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QStringList>
 #include <optional>
 
@@ -11,4 +12,8 @@ namespace powercommscada::project {
 // A null result means an existing workbook could not be inspected safely.
 std::optional<QStringList> engineeringSourceOrder(const QJsonObject &setup,
     const QJsonObject &origins, const QStringList &pointIds);
+// Reparse the saved originals using the common importer. Missing or ambiguous
+// provenance is omitted; callers must never invent order for those points.
+std::optional<QJsonArray> engineeringOriginalOrder(const QJsonObject &setup,
+    const QJsonObject &origins, QStringView channelId);
 }

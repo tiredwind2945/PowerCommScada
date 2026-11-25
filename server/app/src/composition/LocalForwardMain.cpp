@@ -1,4 +1,9 @@
 #include "powercommscada/app/LocalForwardMain.h"
+#include "powercommscada/app/BusinessSelectionHttpApi.h"
+#include "powercommscada/app/InstanceRequestFence.h"
+#include "../../../forward/infrastructure/repositories/LocalForwardConfigStore.h"
+#include <QFileInfo>
+#include <QCryptographicHash>
 #include "powercommscada/app/LocalForwardHttpApi.h"
 #include "powercommscada/app/LocalForwardRealtimeApi.h"
 #include "powercommscada/app/AuthenticationHttpApi.h"
@@ -30,7 +35,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     const QCommandLineOption listen("listen",QStringLiteral("内部 HTTP 监听地址（仅回环）"),"address","127.0.0.1");
     const QCommandLineOption port("port",QStringLiteral("内部 HTTP 监听端口"),"port","8000");
     const QCommandLineOption origin("origin",QStringLiteral("HTTPS 入口的精确 Origin"),"origin");
-    parser.addOptions({profile,data,listen,port,origin}); parser.process(application);
+    parser.addOptions({profile,data,listen,port,origin,{"instance-id","SQLite 实例标识","id"},{"instance-version","SQLite 业务版本","version"}}); parser.process(application);
     bool portOk=false; const auto number=parser.value(port).toUInt(&portOk);
     const QHostAddress address(parser.value(listen)); const QUrl url(parser.value(origin));
     const auto directory=parser.value(data);
@@ -49,8 +54,18 @@ int runLocalForwardMain(QCoreApplication &application) {
         || url.toString(QUrl::FullyEncoded)!=parser.value(origin)) {
         qCritical("invalid forward-local startup arguments"); return 2;
     }
+    const auto instanceId=parser.value("instance-id"),instanceVersion=parser.value("instance-version");
+    if(parser.isSet("instance-id")!=parser.isSet("instance-version"))return 2;
+    if(parser.isSet("instance-id")){
+        const auto s=InstanceConfigurationStore(directory).read();
+        if(s.isEmpty()||s.value("instanceId")!=instanceId||s.value("business")!="forward"||s.value("version")!=instanceVersion)return 2;
+    }
     PowerComm::ForwardWire::LocalMemoryLog::install();
     identity::BoundedAuthenticationWorker auth([](QString *) { return identity::createLocalForwardIdentityBackend(); });
+    auto commitGate=std::make_shared<std::mutex>();
+    auth.setAuthorizationMutationFence([commitGate]()->std::shared_ptr<void>{
+        auto lock=std::make_shared<std::unique_lock<std::mutex>>(*commitGate,std::try_to_lock);return lock->owns_lock()?lock:std::shared_ptr<void>{};
+    });
     QString error; if (!auth.start(&error)) { qCritical("local identity initialization failed"); return 3; }
     LocalForwardWorker worker(directory,QDir(directory).filePath("runtime.sock"));
     if (!worker.start(&error)) { qCritical("local configuration initialization failed"); auth.stop(); return 3; }
@@ -58,11 +73,27 @@ int runLocalForwardMain(QCoreApplication &application) {
     AuthenticationHttpApi identityApi(auth,policy);
     SystemInfoService systemInfo(directory,QString{}, {}, true);
     SystemInfoHttpApi systemInfoApi(auth,systemInfo);
-    LocalForwardHttpApi localApi(auth,worker,policy);
+    LocalForwardHttpApi localApi(auth,worker,policy,nullptr,instanceId.isEmpty()?"legacy-"+QString::fromLatin1(QCryptographicHash::hash(directory.toUtf8(),QCryptographicHash::Sha256).toHex()):instanceId);
     LocalForwardRealtimeApi realtime(localApi,policy);
     WebShellHttpApi web;
     if (!web.buildValid()) { qCritical("web resources unavailable"); worker.stop(); auth.stop(); return 3; }
     transport::QtHttpTransport http;
+    std::unique_ptr<BusinessSelectionHttpApi> selection;
+    if(!instanceId.isEmpty()){
+        installInstanceRequestFence(http,directory,instanceId,"forward",instanceVersion);
+        selection=std::make_unique<BusinessSelectionHttpApi>(auth,policy,directory,instanceId,commitGate,"forward",std::function<void(const QString &)>{},
+            [directory](const std::function<void()> &action)->persistence::DbResult<bool>{
+                // Never create a missing repository while proving it is empty.
+                const QFileInfo file(directory+"/forward-config.sqlite");
+                if(file.isFile()&&!file.isSymLink()){
+                    PowerCommForwarder::LocalForwardConfigStore store(directory);QString error;
+                    if(store.open(&error)){const auto empty=store.withUnconfiguredInstance(action);if(empty)return persistence::DbResult<bool>::success(*empty);}
+                }
+                return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("无法核验采集配置"),QStringLiteral("BUSINESS_LOCAL_STORE_UNAVAILABLE"),true});
+            },true,instanceVersion);
+        http.addAsyncRoute("POST","/api/v1/web/business/reselect",[&](const auto &r){return selection->reselect(r);});
+        http.addAsyncRoute("GET","/api/v1/web/business/operation",[&](const auto &r){return selection->operation(r);});
+    }
     const auto documentRoutes=web.documentRoutes();
     const auto localAsset=[&web](const QString &path) {
         auto response=web.asset(path);
@@ -76,7 +107,8 @@ int runLocalForwardMain(QCoreApplication &application) {
     for (auto i=assets.cbegin();i!=assets.cend();++i)
         if (!documents.contains(i.key())) http.addRoute("GET",i.key(),[localAsset,path=i.key()](const auto &) { return localAsset(path); });
     http.addRoute("GET","/api/v1/web/host",[](const auto &r) { return AuthenticationHttpApi::webHost(r); });
-    http.addRoute("GET","/api/v1/web/business",[](const auto &r) { return AuthenticationHttpApi::webBusiness(r,u"forward"); });
+    http.addAsyncRoute("GET","/api/v1/web/business",[&](const auto &r) { return selection?selection->read(r):QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(r,u"forward")); });
+    http.addRoute("GET","/api/v1/health",[](const auto &) { return transport::HttpResponse::json({{"schemaVersion","1"},{"status","ok"},{"business","forward"},{"mode","forward-local"}}); });
     http.addAsyncRoute("GET","/api/v1/web/context",[&identityApi](const auto &r) { return identityApi.webContext(r); });
     http.addAsyncRoute("POST","/api/v1/auth/login",[&identityApi](const auto &r) { return identityApi.login(r); });
     http.addAsyncRoute("GET","/api/v1/auth/me",[&identityApi](const auto &r) { return identityApi.currentSession(r); });
@@ -88,7 +120,7 @@ int runLocalForwardMain(QCoreApplication &application) {
         http.addAsyncRoute(method,"/api/forward-local/v1/"+path,[&localApi,action](const auto &r) { return localApi.handle(r,action); });
     };
     route("GET","configuration",Action::Read); route("GET","directory",Action::Directory); route("GET","selection",Action::Selection); route("GET","catalog",Action::Catalog); route("GET","status",Action::Status);
-    route("POST","draft",Action::SaveDraft); route("GET","draft",Action::ReadDraft); route("POST","publish",Action::PublishDraft);
+    route("POST","draft",Action::SaveDraft); route("GET","draft",Action::ReadDraft); route("POST","publish",Action::PublishDraft); route("GET","drafts",Action::ListDrafts); route("POST","draft/discard",Action::DiscardDraft);
     route("POST","apply",Action::Apply); route("POST","retry",Action::Retry);
     route("POST","point-table/parse",Action::Import); route("GET","backup",Action::Backup);
     route("POST","backup/preview",Action::Preview); route("POST","backup/restore",Action::Restore);
@@ -106,6 +138,6 @@ int runLocalForwardMain(QCoreApplication &application) {
     QTimer shutdown; shutdown.setInterval(200); QObject::connect(&shutdown,&QTimer::timeout,&application,[&application] {
         if (stopping.exchange(false)) application.quit();
     }); shutdown.start();
-    const auto result=application.exec(); http.stop(); systemInfo.stop(); worker.stop(); auth.stop(); return result;
+    const auto result=application.exec(); http.stop(); if(selection)selection->stop(); systemInfo.stop(); worker.stop(); auth.stop(); return result;
 }
 }

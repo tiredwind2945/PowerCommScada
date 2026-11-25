@@ -1,0 +1,18 @@
+{
+  "savedEmptyDraft": true,
+  "businessSetting": {
+    "business": "forward",
+    "instanceManaged": true,
+    "operationBusiness": "forward",
+    "operationCode": "",
+    "operationId": "fa0a4213-0efd-4637-b004-32abfbf6954b",
+    "operationStatus": "completed",
+    "operationVersion": "4",
+    "reselectable": false,
+    "runtimeReady": true,
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "4",
+    "writable": false
+  }
+}

@@ -1,5 +1,6 @@
 #include "powercommscada/integration/forward/LocalForwardRuntimeModel.h"
 #include "powercommscada/integration/forward/RuntimeModelBuilder.h"
+#include "powercommscada/integration/forward/LocalForwardPointImport.h"
 #include "infrastructure/repositories/LocalForwardConfigStore.h"
 
 #include <QCryptographicHash>
@@ -25,6 +26,9 @@ LocalForwardRuntimeModelResult buildLocalForwardRuntimeModel(const QJsonObject &
     QHash<QString, bool> channels;
     for (const auto &value : config.value("channels").toArray()) {
         const auto row = value.toObject();
+        if(row.contains("pointTable")){
+            QString error;if(!validateLocalForwardPointTable(row.value("id").toString(),row.value("pointTable").toObject(),&error))return fail(error);
+        }
         if (row.value("protocol") != "iec104" || !hasText(row,"name") || !hasText(row,"address")
             || !hasNumber(row,"port") || !hasNumber(row,"commonAddress")) return fail("LOCAL_CHANNEL_INVALID");
         RuntimeIec104ChannelSource channel;

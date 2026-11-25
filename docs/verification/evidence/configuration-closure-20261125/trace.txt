@@ -1,0 +1,25 @@
+********* Start testing of LocalForwardModelTests *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : LocalForwardModelTests::initTestCase()
+/tmp/configuration-trace.so + 0x11d1 
+/lib/x86_64-linux-gnu/libc.so.6 + 0x45330 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Core.so.6 + 0x238f93 _ZN18QJsonValueConstRef8concreteES_
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Core.so.6 + 0x23941c _ZNK13QJsonValueRef7toValueEv
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x4674e 
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x4685f 
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x4693b 
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x8ee68 
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x539be 
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x44009 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Core.so.6 + 0x199dd1 _ZN18QMetaMethodInvoker10invokeImplE11QMetaMethodPvN2Qt14ConnectionTypeExPKPKvPKPKcPKPKN9QtPrivate18QMetaTypeInterfaceE
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Core.so.6 + 0x19aea0 _ZN11QMetaMethod10invokeImplES_PvN2Qt14ConnectionTypeExPKPKvPKPKcPKPKN9QtPrivate18QMetaTypeInterfaceE
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x2d102 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x34ccc 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x35ac1 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x361a8 
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x36e22 _ZN5QTest4qRunEv
+/home/epacs/Qt/6.10.0/gcc_64/lib/libQt6Test.so.6 + 0x37090 _ZN5QTest5qExecEP7QObjectiPPc
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x43ece 
+/lib/x86_64-linux-gnu/libc.so.6 + 0x2a1ca 
+/lib/x86_64-linux-gnu/libc.so.6 + 0x2a28b __libc_start_main
+/tmp/powercomm-reuse-stage1-build/tests/forward/powercommforwarder_local_model_tests + 0x428e5 

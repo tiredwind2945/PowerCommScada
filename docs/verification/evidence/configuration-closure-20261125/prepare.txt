@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/tmp/update-configuration-closure.py", line 102, in <module>
+    if sys.argv[1]=='prepare':prepare()
+                              ^^^^^^^^^
+  File "/tmp/update-configuration-closure.py", line 62, in prepare
+    before=capture();assert before['instance']==['03325fc7-9468-4700-b991-318787f7558f','auxiliary',6]
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

@@ -1,0 +1,33 @@
+Page: https://127.0.0.1:36217/engineering P
+PowerComm
+采集 · 转发 · 监控
+采集转发
+admin
+修改密码
+退出登录
+当前业务
+采集转发
+运行监控
+实时数据
+工程配置
+
+请先完成采集配置并发布，再配置转发。
+
+采集配置
+转发配置
+系统维护
+用户与权限
+日志与事件
+系统信息
+北京时间 · UTC+8
+2026/11/25
+19:31:53
+
+正在读取授权工程…
+
+正在读取工程… HTTP errors: ["401 /api/v1/auth/me","404 /api/v1/projects"] legacy: ["/api/v1/projects","/api/v1/projects"] frames: []
+Error: original workspace did not load the local configuration API: 404 /api/v1/projects
+    at /home/epacs/Code/powercommscada/tests/forward/local_original_web_browser.cjs:108:108
+    at runNextTicks (node:internal/process/task_queues:64:5)
+    at process.processImmediate (node:internal/timers:452:9)
+    at process.callbackTrampoline (node:internal/async_hooks:130:17)

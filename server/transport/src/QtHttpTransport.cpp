@@ -1,4 +1,5 @@
 #include "powercommscada/transport/QtHttpTransport.h"
+#include <QFutureWatcher>
 #include "powercommscada/transport/QtWebSocketPeer.h"
 
 #include <QHostAddress>
@@ -186,8 +187,18 @@ QFuture<HttpResponse> QtHttpTransport::dispatch(
         }
 
         try {
+            std::optional<HttpResponse> rejection;
+            auto fence=m_requestFence?m_requestFence(request,&rejection):std::shared_ptr<void>{};
+            if(rejection)return QtFuture::makeReadyFuture(std::move(*rejection));
             if (route.asyncHandler) {
                 QFuture<HttpResponse> response = route.asyncHandler(request);
+                if(fence){
+                    // Keep the lock until the actual worker finishes, including
+                    // when the browser disconnects and its response is canceled.
+                    auto *watcher=new QFutureWatcher<HttpResponse>(this);
+                    connect(watcher,&QFutureWatcher<HttpResponse>::finished,watcher,[watcher,fence=std::move(fence)]{watcher->deleteLater();});
+                    watcher->setFuture(response);
+                }
                 // QFuture::then() 产生的合法待完成 continuation 在源任务结束前
                 // isValid() 可能为 false，不能把该状态误判成无效 future。
                 return response;

@@ -1,0 +1,453 @@
+{
+  "packageId": "0.1.0-69e03e35b848-20261125T102856Z",
+  "sha256": "908ef31b955ec80cc7a761391c74aad1f2d52aa691365e9973697ea49d28f432",
+  "releaseEligible": false,
+  "previousPackage": "0.1.0-69e03e35b848-20261125T084656Z",
+  "instanceBefore": [
+    "03325fc7-9468-4700-b991-318787f7558f",
+    "auxiliary",
+    6
+  ],
+  "instanceAfter": [
+    "03325fc7-9468-4700-b991-318787f7558f",
+    "auxiliary",
+    6
+  ],
+  "configurationHashesBefore": {
+    "config/forward/node.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/forward/node.key": "d4119adbd0793df5e64ba5c73dc3f126838afa579130a26f6254a35178daba8d",
+    "config/forward/runtime.json": "f26bf150237e0298248e74c734bb8afc913472d3d9dd90cc72cc5d88f78962da",
+    "config/forward/scada-ca.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/node-trust.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/scada/scada.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/scada.key": "50ccda21044f7aa7752d87f48138a6bd891e69abdd2863abd5acf4f92ac10191",
+    "config/scada/secrets.env": "9e2b50b480e672650f45f9362d359516b5c1a0baf6f7458bd72c9e8460d2784b",
+    "config/scada/server.json": "3f997bd6fb1b916024f3108d47eccaba395d94a19b30ee68dcc764a73da53ba5"
+  },
+  "configurationHashesAfter": {
+    "config/forward/node.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/forward/node.key": "d4119adbd0793df5e64ba5c73dc3f126838afa579130a26f6254a35178daba8d",
+    "config/forward/runtime.json": "f26bf150237e0298248e74c734bb8afc913472d3d9dd90cc72cc5d88f78962da",
+    "config/forward/scada-ca.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/node-trust.crt": "94502ceb2554d1a7b77d6388a5a83bc35a62a880deb523fec2c7568a10c1d8c6",
+    "config/scada/scada.crt": "fbe303793024cb298b5e014bc6dd67a386dd699c1e8990e595d564d0a05b58bb",
+    "config/scada/scada.key": "50ccda21044f7aa7752d87f48138a6bd891e69abdd2863abd5acf4f92ac10191",
+    "config/scada/secrets.env": "9e2b50b480e672650f45f9362d359516b5c1a0baf6f7458bd72c9e8460d2784b",
+    "config/scada/server.json": "3f997bd6fb1b916024f3108d47eccaba395d94a19b30ee68dcc764a73da53ba5"
+  },
+  "selectionHashesPreserved": true,
+  "forwardHashesBefore": {
+    "metadata": "276e1e70dc185438dbbf9a54cd954d8b90150408c5445a5cbd3ce6c4d5b78552",
+    "channels": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "points": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "destinations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "mappings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "configuration_drafts": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "forwardHashesAfter": {
+    "metadata": "276e1e70dc185438dbbf9a54cd954d8b90150408c5445a5cbd3ce6c4d5b78552",
+    "channels": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "points": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "destinations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "mappings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "configuration_drafts": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "staticTableHashesBefore": {
+    "iam_password_credentials": "f0e3f31db4e982816ba281378e174ffde5b4bcd50ae0045d9932d424f490f7cd",
+    "iam_project_roles": "ce74caf24ab42183dc17a115f94fea4efc0b45cbac7ebaed326f4854fee32107",
+    "iam_project_users": "532433428ff3f0020edaccc8f36783eb9b93acd56c7a4534073d88de0cfb5571",
+    "iam_role_delegable_permissions": "2195127d0ec96be3341fc72665855e2f1541f73290e5b4428cf8f40533ba492b",
+    "iam_role_permissions": "089cf32c66efa05dc3c86e7d0292e6eb08b3f073e37e7e2f0770247dc43d8ef3",
+    "iam_roles": "a88bebcd2eebe87f449be2d883949f4e45d71c74947e38f44c99e9edca76f35e",
+    "iam_subject_role_scope_bindings": "a8536c30aa6deafb3336a2b23973cb49eccf5b7bdad92ba906a382594dba9ba2",
+    "iam_system_subjects": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "iam_users": "7ddadfd5858d126e9be07320bb3da6b9327e60b51b99a136424923a0f4559020",
+    "logical_points": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "powercommscada_schema_migrations": "9abda946c70a287771fe2fe553a23be89bab588599765b2453b2cd351e4ac0aa",
+    "project_alarm_rules": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_calculation_configs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_calculation_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_channels": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_items": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_targets": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_inspections": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_point_baselines": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_setups": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_staged_rows": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_staging_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_equipment_directories": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_equipment_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_forwarding_configs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_forwarding_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_node_runtime_artifacts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_point_assignment_sets": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_point_assignments": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batch_nodes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batch_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_bundle_bindings": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_revisions": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_runtime_bundle_blocks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_runtime_bundles": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_graphs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_plans": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_security_heads": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_security_points": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_screen_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_screen_scenes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "projects": "31e19462b6f5149a066af258dea808a20482d3e3f7b7a4de0a4cb6ef37726f26"
+  },
+  "staticTableHashesAfter": {
+    "iam_password_credentials": "f0e3f31db4e982816ba281378e174ffde5b4bcd50ae0045d9932d424f490f7cd",
+    "iam_project_roles": "ce74caf24ab42183dc17a115f94fea4efc0b45cbac7ebaed326f4854fee32107",
+    "iam_project_users": "532433428ff3f0020edaccc8f36783eb9b93acd56c7a4534073d88de0cfb5571",
+    "iam_role_delegable_permissions": "2195127d0ec96be3341fc72665855e2f1541f73290e5b4428cf8f40533ba492b",
+    "iam_role_permissions": "089cf32c66efa05dc3c86e7d0292e6eb08b3f073e37e7e2f0770247dc43d8ef3",
+    "iam_roles": "a88bebcd2eebe87f449be2d883949f4e45d71c74947e38f44c99e9edca76f35e",
+    "iam_subject_role_scope_bindings": "a8536c30aa6deafb3336a2b23973cb49eccf5b7bdad92ba906a382594dba9ba2",
+    "iam_system_subjects": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "iam_users": "7ddadfd5858d126e9be07320bb3da6b9327e60b51b99a136424923a0f4559020",
+    "logical_points": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "powercommscada_schema_migrations": "9abda946c70a287771fe2fe553a23be89bab588599765b2453b2cd351e4ac0aa",
+    "project_alarm_rules": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_calculation_configs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_calculation_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_channels": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_items": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_control_targets": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_inspections": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_point_baselines": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_setups": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_staged_rows": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_engineering_staging_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_equipment_directories": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_equipment_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_forwarding_configs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_forwarding_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_node_runtime_artifacts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_point_assignment_sets": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_point_assignments": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batch_nodes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batch_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_bundle_bindings": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_revisions": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_runtime_bundle_blocks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_runtime_bundles": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_graphs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_plans": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_security_heads": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_scope_security_points": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_screen_operations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "project_screen_scenes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "projects": "31e19462b6f5149a066af258dea808a20482d3e3f7b7a4de0a4cb6ef37726f26"
+  },
+  "countsBefore": {
+    "projects": 1,
+    "project_revisions": 0,
+    "logical_points": 0,
+    "project_publication_tasks": 0
+  },
+  "countsAfter": {
+    "projects": 1,
+    "project_revisions": 0,
+    "logical_points": 0,
+    "project_publication_tasks": 0
+  },
+  "databaseUuid": "d56643da-e8ad-11f1-98e4-48ea624ba0e3",
+  "migration": 65,
+  "sharedMysqlProcessPreserved": true,
+  "newRelease": "/home/epacs/powercommscada-instance-20261125/install/releases/0.1.0-69e03e35b848-20261125T102856Z",
+  "rollbackControlSnapshot": "/home/epacs/powercommscada-instance-20261125/control/pre-reuse-stage1-20261125T102856Z-ordered-1795603245172312428",
+  "browser": {
+    "passed": true,
+    "origin": "http://127.0.0.1:18080",
+    "assetsVerified": 40,
+    "business": "auxiliary",
+    "viewports": [
+      1366,
+      390
+    ],
+    "loginAndLogout": true,
+    "configurationWrites": 0,
+    "pageErrors": []
+  },
+  "final": {
+    "passed": true,
+    "packageId": "0.1.0-69e03e35b848-20261125T102856Z",
+    "businessSetting": {
+      "business": "auxiliary",
+      "instanceManaged": true,
+      "operationBusiness": "auxiliary",
+      "operationCode": "",
+      "operationId": "1ac701e6-643a-451c-81e4-0201a2000ab8",
+      "operationStatus": "completed",
+      "operationVersion": "6",
+      "reselectable": true,
+      "runtimeReady": true,
+      "schemaVersion": "1",
+      "state": "fixed",
+      "version": "6",
+      "writable": false
+    },
+    "health": {
+      "business": "auxiliary",
+      "checks": [
+        {
+          "detail": "entries=0; chargedBytes=0; hits=0; misses=0; evictions=0",
+          "name": "input-binding-projections",
+          "status": "ok"
+        },
+        {
+          "detail": "{\"capacityRejected\":\"0\",\"committed\":\"0\",\"failed\":\"0\",\"pending\":0}",
+          "name": "protocol-events",
+          "status": "ok"
+        },
+        {
+          "detail": "business=auxiliary; modules=persistence,identity,project,equipment,integration.powercore,integration.forward,realtime,alarm,event,history,report,control,rules,screens,diagnostics",
+          "name": "business-runtime",
+          "status": "ok"
+        },
+        {
+          "detail": "模块边界已装配；不表示对应业务能力已经实现",
+          "name": "module-lifecycle",
+          "status": "ok"
+        },
+        {
+          "name": "transport",
+          "status": "ok"
+        },
+        {
+          "name": "forward-ingress",
+          "status": "ok"
+        },
+        {
+          "detail": "entries=0; encodedBytes=0; droppedBatches=0; probeTimeouts=0",
+          "name": "forward-channel-states",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0; scopes=0; channels=0; batches=0; invalid=0; capacityRejected=0; recordRejected=0; gapRecords=0; expired=0",
+          "name": "network-log",
+          "status": "ok"
+        },
+        {
+          "detail": "{\"committedFrames\":\"0\",\"committedGroups\":\"0\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":0,\"peakFrames\":0,\"pendingBytes\":0,\"pendingFrames\":0}",
+          "name": "raw-observation-transport",
+          "status": "ok"
+        },
+        {
+          "detail": "residentRoots=0; residentPages=0; copiedPages=0; capacityRejections=0; materializations=0",
+          "name": "realtime-storage",
+          "status": "ok"
+        },
+        {
+          "detail": "routes=0; unloadedRoutes=0; partitions=0; current=0; stale=0; missing=0; points=0; applied=0; rejected=0; resynchronizations=0",
+          "name": "realtime-partitions",
+          "status": "ok"
+        },
+        {
+          "detail": "saved=0; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64",
+          "name": "point-checkpoints",
+          "status": "ok"
+        },
+        {
+          "detail": "committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192",
+          "name": "history-batches",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; queued=0; processed=0; rejectedCapacity=0; rejectedShutdown=0",
+          "name": "draft-artifacts",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "performance-log",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=1; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "runtime-audit",
+          "status": "ok"
+        },
+        {
+          "detail": "capacity=4; workers=1; inFlight=0; rejected=0",
+          "name": "business-selection-worker",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; capacity=2; workers=1; inFlight=0; rejected=0",
+          "name": "audit-archive-read",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "point-diagnostics",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "runtime-catalog",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0",
+          "name": "derived-outputs",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; failed=0",
+          "name": "calculated-alarms",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}",
+          "name": "calculation-history",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0",
+          "name": "calculations",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "forwarding-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "rejected=0; protocolEnabled=0",
+          "name": "control-feedback",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; protocolEnabled=0; completed=0; rejected=0",
+          "name": "automatic-scenes",
+          "status": "ok"
+        },
+        {
+          "detail": "enabled=0; protocolEnabled=0; inFlight=0; rejected=0",
+          "name": "control-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0; summaryEntries=0; summaryChargedBytes=0; summaryHits=0; summaryMisses=0; summaryEvictions=0",
+          "name": "engineering-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "mode=durable; memoryCapacity=1024; memoryPending=0; durablePending=0; spoolBytes=0; committed=2; failed=0; rejected=0; retries=0; conflicts=0; oldestPendingMs=0; storageError=0; deliveryBlocked=0; spoolFull=0",
+          "name": "forward-connection-journal",
+          "status": "ok"
+        },
+        {
+          "detail": "trusted-scope runtime installed; per-project readiness is reported separately",
+          "name": "equipment-scope",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "equipment-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "pending=0; rejected=0; failed=0",
+          "name": "alarm-anchor-ingress",
+          "status": "ok"
+        },
+        {
+          "detail": "pending=0; committed=0; failures=0; rejected=0",
+          "name": "alarm-pipeline",
+          "status": "ok"
+        },
+        {
+          "detail": "processedEvents=0; recordedEvidence=0; failureCount=0",
+          "name": "alarm-event-recovery",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "screen-tasks",
+          "status": "ok"
+        },
+        {
+          "detail": "processedEvents=0; recordedSamples=0; failureCount=0",
+          "name": "event-history-recovery",
+          "status": "ok"
+        },
+        {
+          "detail": "inFlight=0; rejected=0",
+          "name": "history-queries",
+          "status": "ok"
+        },
+        {
+          "detail": "active=0; resyncRequired=0",
+          "name": "realtime-point-sets",
+          "status": "ok"
+        },
+        {
+          "detail": "active=0; resyncRequired=0",
+          "name": "realtime-subscriptions",
+          "status": "ok"
+        },
+        {
+          "detail": "attentionStages=none; forward-ingress=ok{} | forward-channel-states=ok{entries=0; encodedBytes=0; droppedBatches=0; probeTimeouts=0} | realtime-storage=ok{residentRoots=0; residentPages=0; copiedPages=0; capacityRejections=0; materializations=0} | raw-observation-transport=ok{{\"committedFrames\":\"0\",\"committedGroups\":\"0\",\"deferredFrames\":\"0\",\"deferredGroups\":\"0\",\"deferredStreams\":0,\"failures\":\"0\",\"overflows\":\"0\",\"peakBytes\":0,\"peakFrames\":0,\"pendingBytes\":0,\"pendingFrames\":0}} | point-checkpoints=ok{saved=0; pending=0; failures=0; rejected=0; coalesced=0; maxPendingStreams=64} | history-batches=ok{committedBatches=0; samples=0; pendingBatches=0; pendingUpdates=0; failures=0; rejected=0; maxPendingBatches=32; maxPendingUpdates=8192} | alarm-anchor-ingress=ok{pending=0; rejected=0; failed=0} | alarm-pipeline=ok{pending=0; committed=0; failures=0; rejected=0} | event-history-recovery=ok{processedEvents=0; recordedSamples=0; failureCount=0} | alarm-event-recovery=ok{processedEvents=0; recordedEvidence=0; failureCount=0} | calculations=ok{rejected=0} | calculation-history=ok{rejected=0; last=; stats={\"accepted\":\"0\",\"busy\":false,\"committed\":\"0\",\"durableBytes\":\"0\",\"durablePending\":\"0\",\"durableStatusKnown\":true,\"durablyAccepted\":\"0\",\"failedCycles\":\"0\",\"filtered\":\"0\",\"oldestPendingMilliseconds\":\"0\",\"ramBytes\":\"0\",\"ramPending\":\"0\",\"rejected\":\"0\",\"retired\":\"0\"}} | calculated-alarms=ok{rejected=0; failed=0} | derived-outputs=ok{rejected=0}",
+          "name": "data-pipeline",
+          "status": "ok"
+        }
+      ],
+      "service": "powercommscada-server",
+      "startedAt": "2026-11-25T10:42:22.060Z",
+      "status": "ok",
+      "uptimeSeconds": 5,
+      "version": "0.1.0"
+    },
+    "service": {
+      "TimeoutStopUSec": "1min 15s",
+      "MainPID": "47834",
+      "NRestarts": "0",
+      "KillMode": "mixed",
+      "ActiveState": "active",
+      "SubState": "running"
+    },
+    "enabled": "enabled",
+    "children": [
+      "47841",
+      "47897",
+      "47898"
+    ],
+    "dataPreserved": true,
+    "staticTablesPreserved": 47,
+    "counts": {
+      "projects": 1,
+      "project_revisions": 0,
+      "logical_points": 0,
+      "project_publication_tasks": 0
+    },
+    "existingSessionsPreserved": true,
+    "activeSessions": 1,
+    "calculationProducer": {
+      "state": "running",
+      "nextSequence": "1",
+      "pendingCount": "0",
+      "originalFailureCodeRetained": true
+    },
+    "instance": [
+      "03325fc7-9468-4700-b991-318787f7558f",
+      "auxiliary",
+      6
+    ],
+    "databaseUuid": "d56643da-e8ad-11f1-98e4-48ea624ba0e3",
+    "configAndForwardHashesPreserved": true,
+    "sharedMysqlProcessPreserved": true
+  }
+}

@@ -74,7 +74,8 @@ add_library(powercommscada_forward_local_model STATIC
     include/powercommscada/integration/forward/LocalForwardCoordinator.h
     include/powercommscada/integration/forward/LocalForwardPointImport.h
     src/LocalForwardRuntimeModel.cpp src/LocalRuntimeClient.cpp src/LocalForwardCoordinator.cpp
-    src/LocalForwardPointImport.cpp)
+    src/LocalForwardPointImport.cpp
+    src/LocalForwardPointReimport.cpp)
 target_include_directories(powercommscada_forward_local_model PUBLIC include)
 target_link_libraries(powercommscada_forward_local_model PUBLIC
     powercommscada_integration_forward powercommscada_project powercommforwarder_local_config powercomm_local_transport powercomm_pointtable Qt6::Core Qt6::Network)

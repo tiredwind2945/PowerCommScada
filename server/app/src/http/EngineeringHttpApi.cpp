@@ -379,28 +379,12 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(!parsed.isObject()||!fields(value,{"schemaVersion","projectId","channelId","file"})
                     ||value["schemaVersion"]!="1"||value["projectId"]!=projectId
                     ||!equipment::isEquipmentIdentifier(value["channelId"].toString())||!value["file"].isObject())return invalid();
-                // Stateless file-only validation: use the exact generation parser,
-                // with neutral connection parameters and no persisted model/baseline.
-                const auto file=value["file"].toObject();
-                QJsonObject source{{"channelId",value["channelId"]},{"name",QStringLiteral("点表检查")},{"vendor",""},{"protocolId","iec104"},
-                    {"nodeId","point-file-check"},{"remoteAddress","192.0.2.1"},{"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},
-                    {"equipmentCode",""},{"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName",""},{"files",QJsonArray{file}}};
-                const bool auxiliary=fixedBusiness=="auxiliary";
-                auto input=emptyEngineeringSetup(projectId,auxiliary?u"auxiliary":u"forward");input["sources"]=QJsonArray{source};
-                if(auxiliary)input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","point-file-check"},{"stationName",QStringLiteral("点表检查")},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};
-                EngineeringSnapshot snapshot;snapshot.project.projectId=projectId;snapshot.project.name=QStringLiteral("点表检查");
-                snapshot.revision.projectId=projectId;snapshot.revision.revisionId="point-file-check";snapshot.revision.rowVersion=1;
-                snapshot.setup={projectId,snapshot.revision.revisionId,1,QJsonDocument(input).toJson(QJsonDocument::Compact)};
-                QString validation;if(!validateEngineeringSetupRecord(snapshot.setup,&validation))
-                    return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
-                // Stateless file checks consume diagnostics and samples, not a generated model.
-                const auto plan=auxiliary?business::auxiliary::planAuxiliaryStructure(snapshot,{}, {"point-file-check"}):planEngineeringSetup(snapshot,{"point-file-check"},EngineeringPlanDetail::PointFileCheck);
-                QJsonArray issues;for(const auto &entry:plan.report["issues"].toArray()){
-                    if(issues.size()==20)break;auto issue=entry.toObject();issue["message"]=issue["message"].toString().left(512);issues.append(issue);
-                }
-                return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"channelId",value["channelId"]},
-                    {"fileId",file["fileId"]},{"sha256",file["sha256"]},{"valid",plan.ready},{"generationEligible",false},
-                    {"issueCount",plan.report["issueCount"].toInt(issues.size())},{"issues",issues},{"files",plan.report["files"].toArray()},{"warnings",plan.report["warnings"].toArray()}});
+                const auto file=value["file"].toObject();QString validation;
+                const auto plan=planEngineeringPointFile(file,value["channelId"].toString(),&validation);
+                if(!validation.isEmpty())return publicError(context,422,"ENGINEERING_POINT_FILE_INVALID",validation);
+                auto report=engineeringPointFileCheck(plan,file,value["channelId"].toString());
+                report["projectId"]=projectId;
+                return transport::HttpResponse::json(report);
             }
             if(mode==Mode::ConvertCad){
                 if(fixedBusiness=="central")return publicError(context,409,"ENGINEERING_CAD_UNSUPPORTED",QStringLiteral("集控业务不支持 CAD 导入"));

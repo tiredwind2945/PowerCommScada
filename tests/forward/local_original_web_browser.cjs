@@ -77,6 +77,28 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish
     proxy.listen(httpsPort,'127.0.0.1');await once(proxy,'listening');
     browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1366,height:850}});page=await context.newPage();
+    if(process.env.FORWARD_LOCAL_WEB_ASSETS){
+      // Exercise a separately built production Web against the isolated native
+      // service, without rebuilding or replacing a shared native output tree.
+      const staticRoot=fs.realpathSync(process.env.FORWARD_LOCAL_WEB_ASSETS);
+      const manifest=JSON.parse(fs.readFileSync(path.join(staticRoot,'web-build.json'),'utf8'));
+      const resources=new Map(manifest.assets.map(asset=>[asset.url,{file:path.join(staticRoot,asset.url.slice(1)),type:asset.mimeType}]));
+      resources.set('/web-build.json',{file:path.join(staticRoot,'web-build.json'),type:'application/json'});
+      for(const route of manifest.documentRoutes)resources.set(route,{file:path.join(staticRoot,'index.html'),type:'text/html; charset=utf-8',document:true});
+      await context.route(url=>url.origin===origin&&resources.has(url.pathname),async route=>{
+        const url=new URL(route.request().url()),asset=url.origin===origin&&resources.get(url.pathname);
+        if(!asset||route.request().method()!=='GET')return route.continue();
+        if(asset.document){
+          // Preserve the server-owned profile marker when replacing only its
+          // static bundle. A raw build's index intentionally has no profile.
+          const original=await route.fetch(),html=await original.text();
+          const profile=html.match(/<meta[^>]*name="powercomm-profile"[^>]*>/)?.[0];
+          if(!profile?.includes('forward-local'))throw Error('isolated service did not supply its local profile');
+          return route.fulfill({contentType:asset.type,body:fs.readFileSync(asset.file,'utf8').replace('</head>',profile+'</head>')});
+        }
+        return route.fulfill({path:asset.file,contentType:asset.type});
+      });
+    }
     await page.addInitScript(()=>{const NativeWebSocket=window.WebSocket;window.WebSocket=class extends NativeWebSocket{constructor(...args){super(...args);if(String(args[0]).includes('/api/forward-local/v1/realtime')){window.__testRealtimeSocket=this;this.addEventListener('message',event=>{try{const value=JSON.parse(event.data);if(value.type==='snapshot')window.__testRealtimeSnapshot=value;}catch{}});}}};});
     page.on('response',response=>{if(response.status()>=400 && response.url().includes('/api/'))failures.push(`${response.status()} ${new URL(response.url()).pathname}`);});
     page.on('request',request=>{const pathname=new URL(request.url()).pathname;if(/^\/api\/v1\/(projects|draft-points|engineering|forwarding|runtime|realtime)(\/|$)/.test(pathname))legacyBusiness.push(pathname);});
@@ -124,14 +146,24 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish
     await dialog.waitFor({state:'hidden'});
     const save=page.getByRole('button',{name:'保存并生效'});await save.waitFor();
     await assertActions(page,{...idleActions,'保存并生效':false});
-    let releaseApply,markApplyObserved,applyCount=0;
+    let releaseApply,markApplyObserved,applyCount=0,publishedDraftId;
+    const configurationWrites=[];
+    page.on('request',request=>{const name=new URL(request.url()).pathname.split('/').at(-1);if(request.method()==='POST'&&['draft','publish'].includes(name))configurationWrites.push(name);});
     const applyGate=new Promise(resolve=>{releaseApply=resolve;}),applyObserved=new Promise(resolve=>{markApplyObserved=resolve;});
     const applyPattern='**/api/forward-local/v1/publish';
-    const holdApply=async route=>{applyCount++;markApplyObserved();await applyGate;const response=await route.fetch();const result=await response.json();result.runtimeState='starting';await route.fulfill({response,json:result});};
+    const holdApply=async route=>{applyCount++;publishedDraftId=route.request().postDataJSON().draftId;markApplyObserved();await applyGate;const response=await route.fetch();const result=await response.json();result.runtimeState='starting';await route.fulfill({response,json:result});};
     await page.route(applyPattern,holdApply);
     const applied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
     void applied.catch(()=>{});
     await save.click();await applyObserved;
+    if(JSON.stringify(configurationWrites)!==JSON.stringify(['draft','publish']))throw Error(`configuration did not save its draft before publishing: ${configurationWrites}`);
+    const beforePublication=await page.evaluate(async draftId=>({
+      configuration:await fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(r=>r.json()),
+      draft:await fetch('/api/forward-local/v1/draft?'+new URLSearchParams({draftId}),{credentials:'same-origin'}).then(r=>r.json()),
+    }),publishedDraftId);
+    if(beforePublication.configuration.generation!=='0'||beforePublication.configuration.configuration.channels.length!==0
+      ||beforePublication.draft.draft?.state!=='draft'||beforePublication.draft.draft?.baseGeneration!=='0')
+      throw Error('saving the draft changed the running configuration before publication');
     const operation=page.getByRole('dialog',{name:'正在保存并生效'});await operation.waitFor({timeout:10000});
     await assertActions(page,{'处理中…':true,'高级配置':true,'批量导入':true,'添加采集通道':true});
     const logoutBox=await page.locator('#logout-button').boundingBox();
@@ -175,6 +207,14 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish
     await save.click();if(!(await editedApply).ok())throw Error('edited channel save failed');
     await page.waitForURL('**/ops',{timeout:15000});
     if(await page.locator('#ops-tab-realtime').getAttribute('aria-selected')!=='true')throw Error('running save did not open realtime data');
+    if(process.env.FORWARD_LOCAL_TEST_SCOPE==='configuration-lifecycle'){
+      const applied=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(r=>r.json()));
+      if(applied.generation!=='2'||applied.configuration.channels[0].name!=='fixture-edited')throw Error('successful retry did not publish the edited draft');
+      if(configurationWrites.filter(name=>name==='draft').length!==3||configurationWrites.filter(name=>name==='publish').length!==3)throw Error('one click dispatched duplicate draft or publication writes');
+      if(legacyBusiness.length)throw Error(`local lifecycle used another configuration authority: ${legacyBusiness}`);
+      console.log('PASS configuration-lifecycle scope: original login/page, one Save and Apply button, persisted draft leaves generation 0 unchanged, exact draft then publish, duplicate-click lock, runtime verification, rejected publication retains edits and explicit retry publishes once.');
+      return;
+    }
     await page.locator('#engineering-nav-setup').click();
     await assertActions(page,idleActions);
     device.kill('SIGTERM');await once(device,'exit');device=null;

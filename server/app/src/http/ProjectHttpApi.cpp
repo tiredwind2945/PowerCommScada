@@ -587,6 +587,10 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         if (update || object.value("sourceKind")!="unbound" || object.contains("inputProtocol")) return std::nullopt;
         allowed.insert("sourceKind");
     }
+    if (object.contains("referencePointId") || object.contains("expectedReferenceRowVersion")) {
+        if(update||!object.contains("referencePointId")||!object.contains("expectedReferenceRowVersion")||object.contains("sourceKind")||object.contains("inputProtocol"))return std::nullopt;
+        allowed.insert("referencePointId");allowed.insert("expectedReferenceRowVersion");
+    }
     if (object.size() != allowed.size()
         || object.value(QStringLiteral("schemaVersion"))
             != QJsonValue(QStringLiteral("1"))) return std::nullopt;
@@ -611,6 +615,13 @@ std::optional<project::DraftPointCreateRequest> parseDraftPointCreate(
         if (!okay || !result.expectedPointRowVersion
             || result.expectedPointRowVersion == std::numeric_limits<quint64>::max())
             return std::nullopt;
+    }
+    if(object.contains("referencePointId")) {
+        result.referencePointId=object.value("referencePointId").toString();
+        const auto refVersion=object.value("expectedReferenceRowVersion");
+        if(!project::isForwardingIdentifier(result.referencePointId)||!refVersion.isString()||!versionPattern.match(refVersion.toString()).hasMatch())return std::nullopt;
+        result.expectedReferenceRowVersion=refVersion.toString().toULongLong(&okay);
+        if(!okay||!result.expectedReferenceRowVersion||result.expectedReferenceRowVersion==std::numeric_limits<quint64>::max())return std::nullopt;
     }
     auto &point = result.point;
     result.stateSemanticsProvided = object.contains(QStringLiteral("stateSemantics"));
@@ -719,6 +730,9 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
             result.expectedRevisionRowVersion = field.second.toULongLong(&okay);
             if (!okay || !result.expectedRevisionRowVersion
                 || QString::number(result.expectedRevisionRowVersion) != field.second) return std::nullopt;
+        } else if (field.first == u"kind") {
+            if(field.second!=u"signal"&&field.second!=u"measurement")return std::nullopt;
+            result.pointKind=field.second;
         } else if (field.first == u"text") {
             for (const auto ch : field.second) if (ch.isNull() || ch.unicode() < 32) return std::nullopt;
             result.searchText = field.second.trimmed();
@@ -735,6 +749,7 @@ std::optional<project::DraftPointListRequest> parseDraftPointList(
     if (!idPattern.match(result.projectId).hasMatch()
         || !idPattern.match(result.revisionId).hasMatch()) return std::nullopt;
     if (result.pageNumber && !result.afterPointId.isEmpty()) return std::nullopt;
+    if(!result.pointKind.isEmpty()&&!result.pageNumber)return std::nullopt;
     return result;
 }
 

@@ -1,0 +1,2 @@
+original login and acquisition page rendered
+PASS configuration-lifecycle scope: original login/page, one Save and Apply button, persisted draft leaves generation 0 unchanged, exact draft then publish, duplicate-click lock, runtime verification, rejected publication retains edits and explicit retry publishes once.

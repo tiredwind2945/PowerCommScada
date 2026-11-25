@@ -1,5 +1,5 @@
 // Adapt the original acquisition-channel view to normalized local data.  File
-// names and uploaded bytes are deliberately not reconstructed or persisted.
+// names and uploaded bytes come from the server source baseline when available.
 import {newSource} from './setup-client.mjs';
 
 export function localChannelsForEngineering(configuration) {
@@ -12,7 +12,7 @@ export function localChannelsForEngineering(configuration) {
       remoteAddress:channel.address||'',port:channel.port||0,commonAddress:channel.commonAddress||0,
       stationTimeZone:channel.timeZone||'UTC',
       // This is only a presentation marker, never an uploaded file or stored configuration.
-      files:count?[{fileId:`local-${channel.id}`,name:`已保存点表（${count} 点）`,format:'normalized',
+      files:channel.sourceFile?[channel.sourceFile]:channel.pointTable?.file?[channel.pointTable.file]:count?[{fileId:`local-${channel.id}`,name:`已保存点表（${count} 点）`,format:'normalized',
         sha256:'',sheetName:'',headerRow:1,mapping:{},defaults:{},localNormalized:true}]:[]};
   });
 }

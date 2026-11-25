@@ -188,6 +188,40 @@ private slots:
         QVERIFY(order);QCOMPARE(*order,QStringList({"p-z","p-a","p-missing","p-other"}));
         QVERIFY(!engineeringSourceOrder(input,origins,{"p-z","p-z"}));
     }
+    void originalOrderReparsesRowsAndRejectsAmbiguousOrChangedSources() {
+        auto s=generated();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        const auto origins=input["generated"].toObject()["origins"].toObject();
+        const auto order=engineeringOriginalOrder(input,origins,u"channel-1");
+        QVERIFY(order);QCOMPARE(order->size(),2);
+        QMap<int,QJsonObject> rows;for(const auto &item:*order)rows.insert(item.toObject()["sourceOrder"].toInt(),item.toObject());
+        QCOMPARE(rows[1]["sourceRow"].toInt(),2);QCOMPARE(rows[2]["sourceRow"].toInt(),3);
+        QCOMPARE(rows[1]["fileName"].toString(),QStringLiteral("vendor.csv"));
+        QCOMPARE(rows[1]["sourceSheetOrder"].toInt(),1);
+        auto duplicate=origins;duplicate.insert("duplicate",origins.begin().value());
+        const auto partial=engineeringOriginalOrder(input,duplicate,u"channel-1");QVERIFY(partial);QCOMPARE(partial->size(),1);
+        input["resolutions"]=QJsonObject{{"changed","retain"}};
+        const auto changed=engineeringOriginalOrder(input,origins,u"channel-1");QVERIFY(changed);QVERIFY(changed->isEmpty());
+    }
+    void originalOrderPreservesFilesSheetsAndTenThousandRows() {
+        for(const auto &name:{QString("automatic-two-sheets.xlsx"),QString("automatic-multisheet-10000.xlsx")}) {
+            QFile file(QFINDTESTDATA(QStringLiteral("../fixtures/pointtables/")+name));QVERIFY(file.open(QIODevice::ReadOnly));
+            auto table=upload(file.readAll());table["name"]=name;table["format"]="xlsx";table["autoRecognize"]=true;table["ioaStart"]=1;
+            auto s=snapshot();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["scheme"]="forward";s.setup.setupJson=encoded(input);
+            QJsonArray files{table};const bool small=name==u"automatic-two-sheets.xlsx";
+            if(small)files.append(upload("sourcePointId,name,type,ioa,typeId\nextra,Extra,single_point,500,1\n","file-2"));
+            replaceFiles(s,files);const auto plan=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::LocalPointImport);QVERIFY(plan.ready);
+            input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;
+            QJsonObject origins;for(const auto &value:plan.report["candidates"].toArray()) {
+                auto row=value.toObject();row["channelId"]="channel-1";origins.insert(row["pointId"].toString(),row);
+            }
+            const auto order=engineeringOriginalOrder(input,origins,u"channel-1");QVERIFY(order);QCOMPARE(order->size(),small?5:10000);
+            QMap<int,QSet<int>> groups;QSet<QString> names;
+            for(const auto &value:*order){const auto row=value.toObject();groups[row["sourceSheetOrder"].toInt()].insert(row["sourceOrder"].toInt());names.insert(row["fileId"].toString());QVERIFY(row["sourceRow"].toInt()>=2);}
+            QCOMPARE(groups.size(),small?3:2);QCOMPARE(names.size(),small?2:1);
+            for(const auto &ordinals:groups)for(int i=1;i<=ordinals.size();++i)QVERIFY(ordinals.contains(i));
+            if(small)for(const auto &value:*order)if(value.toObject()["fileId"]=="file-2")QCOMPARE(value.toObject()["sourceSheetOrder"].toInt(),3);
+        }
+    }
     void historySwitchSurvivesSummaryBackupAndDoesNotOverwritePolicies() {
         QCOMPARE(history::MaximumHistoryPoints,qsizetype(10000));
         QVERIFY(history::historyRecordingSupported(0));

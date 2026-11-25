@@ -1,0 +1,501 @@
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,4 +1,7 @@
+ # AGENTS.md
++
++2026-11-25 用户再次明确统一工程草稿与发布，本机仍一个“保存并生效”：网页新增共用保存/准备/发布编排，本机采集适配拆出保存草稿和发布原草稿接口，平台采集保留检查/生成及原单节点/分区任务核验。12相关Web文件、28项生命周期/本机采集客户端专项、646模块40资源、三业务正式采集页/控制器隔离浏览器与本机真实SQLite/HTTP配置专项通过；本机完整回归WSS收值失败在修改前基线同位置复现，未计全绿。未改布局、更新18080/87.60或操作真实工程设备；页面能力分支、跨刷新原任务恢复等既有后续边界保留。见[记录](docs/verification/统一草稿发布网页用例接入-2026-11-25.md)。
++
+ 
+ 2026-11-25 点表检查复用补正：用户指出上一轮“第一阶段全部完成”遗漏。确认辅控普通上传仍走结构检查、本机适配丢弃诊断、集控改写工作表提示；现统一无状态文件规划/有界回执与网页校验，本机正式采集页直接传相同file，旧列映射API仅兼容。相同13组文件跨本机/三业务HTTP及生成规划、19专项/完整HTTP82.63秒、230 Web/1797子项及最终159项、30本机模型/完整HTTP、24契约和辅控/集控真实Qt HTTP/MySQL浏览器通过；三业务正式编辑器1366/390共6场景与线上两CSV检查通过，Release开发包0.1.0-69e03e35b848-20261125T110637Z已更新18080，646模块/40线上资源核验；辅控6/原ID、配置/SQLite/47静态表/原1会话及共享MySQL保持，健康ok、服务active/running/enabled/NRestarts0，本轮正常切换无回退或数据修复。失败与边界见[补正记录](docs/verification/三业务点表检查共用修复-2026-11-25.md)。
+ 
+--- a/contracts/configuration/v1/README.md
++++ b/contracts/configuration/v1/README.md
+@@ -13,3 +13,11 @@
+ 最多保存 16 个草稿/回执，配置载荷合计 128 MiB，单份仍为 64 MiB。达到预算时按创建顺序清理 published / failed 终态回执；不得清理 draft / publishing，无法释放预算时拒绝新草稿。已清理的旧身份返回 DRAFT_NOT_FOUND，不能作为重发依据。配置 ZIP 是当前发布配置的导出，不包含未发布编辑及操作回执；导入作为新草稿，须经发布才生效。
+ 
+ 兼容 apply、备份恢复入口在服务端组合保存草稿和发布，不保留直接写运行配置的第二条管理路径。工程服务沿用现有修订/工件/发布任务及授权；两适配遵循同一生命周期，但本机配置格式与完整工程格式尚不互换。
++
++## 共用网页配置用例（2026-11-25）
++
++正式采集页和本机配置客户端通过同一个配置编排边界执行：保存草稿 → 准备草稿 → 发布该草稿。准备允许工程检查与生成推进草稿行版本，发布只接收准备返回的草稿引用。准备失败不得下发；只保存时不得发布；同一个编排器拒绝重叠操作。每一步完成后复核当前工程/会话代次，写入结果未知由存储适配读取原任务，不由编排器重发。
++
++本机适配明确提供 `saveDraft(configuration, baseGeneration)` 与 `publishDraft(draft)`。前者仅持久保存不可变草稿，后者携带前者回执中的 UUID、基础版本和摘要；已发布回执只核验实际版本，发布中与失败回执不再次下发。“保存并生效”是两步的组合操作，不增加第二套直接改运行配置的模型。
++
++平台适配保留工程初始化、双版本保存、检查令牌、原子生成及单节点/分区发布。向原控制器交接发布表示已开始处理，不能作为发布完成或节点就绪回执。后续仍由原任务、当前授权与实际运行目录确认完成。本次不改变 HTTP URL、载荷、权限字典或 SQLite/工程包格式。
+--- a/docs/architecture/ADR-0010-统一配置生命周期与本机适配.md
++++ b/docs/architecture/ADR-0010-统一配置生命周期与本机适配.md
+@@ -1,6 +1,6 @@
+ # ADR-0010：统一配置生命周期与本机适配
+ 
+-日期：2026-11-19。用户决定采用工程草稿与发布作为统一配置模型，采集转发继续提供“保存并生效”。状态：已采纳，首批实现；页面及完整工程适配尚未全部收敛。
++日期：2026-11-19。用户决定采用工程草稿与发布作为统一配置模型，采集转发继续提供“保存并生效”。状态：已采纳；2026-11-25 采集配置接入共用网页用例，页面能力分支及原任务跨刷新恢复仍有待收敛。
+ 
+ ## 决定与边界
+ 
+@@ -13,14 +13,18 @@
+ - `LocalForwardConfigStore` 原位迁移 SQLite v1→v2，增加不可变草稿与发布状态。旧配置、摘要和代次保持。草稿归管理服务所有，运行进程不读取或改写草稿。
+ - 发布前以基础版本领取草稿；配置替换和 published 回执同事务提交。published 回执再次查询只检查实际运行；publishing 中断保持未知，禁止再次派发。
+ - 兼容 apply 与 ZIP 恢复内部都组合草稿保存和发布。正式网页的采集、点位维护、转发、清空直接调用新增 draft/publish 接口；ZIP 恢复保留传输接口，由服务端执行同一流程。
+-- `configuration-lifecycle.mjs` 隔离顺序、回执验证和只读恢复；本机客户端提供传输适配。完整工程发布尚未改接该编排器，不把现有两套状态机称为已合并。
++- `configuration-lifecycle.mjs` 隔离顺序、回执验证和只读恢复；本机客户端提供传输适配。2026-11-25 增加 `createConfigurationWorkflow`，平台采集页与本机客户端共用保存、准备与发布入口；具体工件/发布任务与实际核验仍由适配负责，不把前端编排复用称为两种持久化格式已经相同。
+ - 草稿/回执最多16项、载荷合计128 MiB、每份64 MiB；按创建顺序淘汰终态，未发布和未知记录不自动删除。预算不足明确拒绝。当前没有面向用户的草稿列表、继续编辑或清理入口。
+ 
+ ## 后续实施边界
+ 
+-1. 把完整工程修订与现有单节点/分区发布适配至相同用例接口，保持其工件、权限、CAS和actual_unknown语义。
++1. 采集配置已通过共用编排交接完整工程保存/检查/生成与原单节点/分区发布；继续逐个审视其他配置入口，保持工件、权限、CAS和actual_unknown语义。
+ 2. 从页面注入配置用例与能力描述，逐个收敛 ProjectSetup、点维护、转发与宿主控制器中的 localForward 分支；布局差异不通过简单改名冒充收敛。
+ 3. 补齐草稿列表、刷新后的原任务恢复、未发布草稿继续编辑和有界清理；基于明确状态解决中断发布，不能重新派发来代替核查。
+ 4. 以三业务完整浏览器流程、故障矩阵与代表容量验收后，再处理旧接口退出和安装升级。
+ 
+ 首批未修改已有安装，也没有执行现场配置迁移或发布。数据库 v2 不支持旧二进制直接打开；部署前须验证恢复路径，当前不能把源码完成当作安装升级完成。接口见[配置生命周期](../../contracts/configuration/v1/README.md)。
++
++## 2026-11-25 用户再次确认
++
++统一使用工程草稿与发布配置模型，本机采集转发继续只提供“保存并生效”一个主按钮。SQLite 与平台数据库是存储适配，草稿保存和实际生效始终是两个独立阶段。此次改动不增加页面模式选择，不改变现有界面布局，不要求本机采集转发安装 MySQL。
+--- a/docs/interfaces/统一配置生命周期.md
++++ b/docs/interfaces/统一配置生命周期.md
+@@ -9,3 +9,7 @@
+ 原 SQLite 配置库版本1迁移到版本2时仅新增 configuration_drafts，已有四类业务记录及 metadata 保持。导出 ZIP 仍表示当前已发布配置，未发布编辑和回执不是该配置文件的一部分；恢复经同一发布路径，不在预览时写库。
+ 
+ 已有完整工程服务的修订、工件、授权与单节点/分区发布接口继续有效，尚未统一 URL 和载荷。不得将本机配置载荷用于辅控或集控工程，亦不得用本机固定管理员范围替代完整工程授权。
++
++2026-11-25 网页用例适配：`createConfigurationWorkflow` 为本机与平台采集配置共用的保存、准备和发布编排器。平台的“保存草稿”以 `publish:false` 运行，仍保留检查、生成及预览，绝不进入发布回调；平台的发布回调交接原单节点/分区任务，完成状态仍从原任务和实际目录取得。本机一个“保存并生效”按钮在同一编排器内组合 `saveDraft` 和 `publishDraft`，不会在保存草稿后清除运行核验要求。
++
++本机采集适配的 `saveDraft(setup)` 继续在保存前核验原运行配置代次/摘要、点表解析证据和既有映射引用，仅返回草稿回执。`publishDraft(draft)` 拒绝无效 UUID、基础版本、摘要或回执状态；保存期间切换工程/会话会阻止后续发布。布局、按钮位置和正常按钮文案保留。页面上仍有存储适配与能力展示分支，草稿继续编辑/清理和刷新后原任务恢复没有因接入共用编排而自动完成。
+--- /dev/null
++++ b/docs/verification/统一草稿发布网页用例接入-2026-11-25.md
+@@ -0,0 +1,30 @@
++# 统一草稿发布网页用例接入（2026-11-25）
++
++用户再次确定：统一采用工程草稿与发布模型，本机采集转发只提供“保存并生效”一个主按钮。此次保留当前 SQLite/平台数据库及页面布局，接通共用网页配置用例。
++
++## 实现
++
++`createConfigurationWorkflow` 统一保存草稿、准备和发布顺序；工程检查/生成可以推进草稿行版本，发布只接收准备返回的引用。检查未就绪或仅保存时不执行发布回调；每步复核当前工程和会话，同一编排实例拒绝重叠操作，不自动重发任何写请求。
++
++本机客户端和采集适配明确提供 `saveDraft`、`publishDraft`，正式采集页不再调用含混的 `saveAndApply` 方法。保存只落不可变草稿，发布验证 UUID、基础版本、摘要及状态；已发布只核验实际运行，发布中或失败不再次下发。其他正式本机点维护、转发和清空原本已使用 `saveAndPublish`，本次也通过底层共用编排执行。
++
++平台采集页的保存、检查、生成和原发布控制器交接通过同一个编排器。保存草稿仍保留完整报告和预览且不下发；自动发布仍跳过可选全表预览，保留检查令牌、原子生成、原发布任务与逐次授权、CAS和实际就绪核验。交接控制器只记为 pending，不能当成发布完成。
++
++没有修改 CSS、页面 JSX 布局、按钮位置或正常按钮文案。HTTP 路由、载荷和数据库/工程包格式没有改动。原 `apply`、ZIP恢复及内部兼容方法继续由原服务端草稿发布链路承接；不增加可切换的页面模式。
++
++## 验证
++
++- 12个相关Web测试文件通过。生命周期18项、本机采集客户端10项全部通过，包含分开保存不生效、非法回执拒绝、准备失败、只保存、会话切换、重叠操作、写响应丢失只查原号和失败回执。
++- 最终正式Web构建646个生产模块、40项资源核验通过；构建目录在 `/tmp`，没有替换现有安装或共享原生构建目录。
++- 正式ProjectSetup、控制器及外壳的隔离浏览器通过采集转发、辅控和集控发布路径、保存不派发、检查失败、缺失地址样例、生成失败、临时读失败和授权范围恢复；单次保存/生成/派发计数保持。HTTP和发布器为隔离夹具，不作为真实平台数据库端到端验收。
++- 新生产Web经原登录与工程页连接独立临时原生服务、SQLite及本机模拟设备的配置生命周期专项通过：发布请求被测试暂缓时，草稿已持久化且当前配置仍为generation 0/0通道；放行后才发布；遮罩和重复点击保护、运行核验、拒绝发布后保留编辑及显式重试通过。成功重试后generation 2、名称与编辑一致，三次点击各只有一次草稿保存和一次发布请求。
++
++本轮未修改原生源文件，使用 `.build/blank-review-20261124` 的既有双程序与IEC104测试装置；未据此声明本轮重建后端或重跑全套CTest。
++
++## 失败与限制
++
++首次浏览器夹具在沙箱内监听127.0.0.1被拒绝，批准使用隔离回环环境后重跑。第一次单独替换静态Web遗漏服务端宿主标记而访问不存在的工程接口，修正为保留服务端实际profile后继续。完整本机浏览器在后续实时WSS收值处超时，frames为空；静态替换仅匹配资源URL后仍失败。导出修改前Web覆盖本轮文件的独立基线，保留相同原生程序与测试环境，在相同位置复现；本次不把该完整回归记为通过。基线导出首次缺少相对contracts目录导致构建失败，补齐只读契约目录后完成对照。
++
++本次完成共用网页配置用例的接入，不将不同持久化格式或所有页面能力分支称为已合并。原先登记的本机草稿继续编辑/清理、跨刷新原任务恢复及旧接口退出未在本轮扩展；实际发布中断仍须核查原任务。现有18080/87.60、真实工程、权限、设备和远程部署均未操作，无现场、Windows或长稳证明。
++
++源码摘要、命令和原始输出见[证据](evidence/configuration-workflow-20261125/verification.json)。架构边界见[ADR-0010](../architecture/ADR-0010-统一配置生命周期与本机适配.md)。
+--- a/tests/e2e/run_inplace_publication_browser.cjs
++++ b/tests/e2e/run_inplace_publication_browser.cjs
+@@ -19,7 +19,7 @@
+ const mode=new URLSearchParams(location.search).get('case');
+ const result=window.result={writes:[],plans:[],queries:0,navigations:[],target:null,contextReads:0,mounts:0,unmounts:0,screenReads:0};
+ const project={projectId:'fixture',name:'测试工程',status:'pending_activation',rowVersion:'1',activeRevisionId:null};
+-const business=mode.startsWith('central-')?'central':'forward';
++const business=mode.startsWith('central-')?'central':mode.startsWith('auxiliary-')?'auxiliary':'forward';
+ const contexts={business,modules:['configuration','monitoring'],workspaces:[{id:'engineering',name:'工程配置',entryPath:'/engineering'},{id:'ops',name:'运行监控',entryPath:'/ops'}]};
+ const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
+ if(mode==='authority'){
+@@ -84,6 +84,12 @@
+  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
+  assert.equal(await page.evaluate(()=>window.result.screenReads),0,'automatic publication must not wait for preview screens');
+  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
++ await page.goto(url+'/?case=auxiliary-publish');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
++ await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
++ assert.equal(await page.evaluate(()=>window.result.screenReads),0,'auxiliary publication also skips optional preview reads');
++ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
++ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/setup').length),1);
++ assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/generate').length),1);
+  await page.goto(url+'/?case=central-save');await page.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await page.waitForFunction(()=>window.result.screenReads===1,{timeout:12000});
+  assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false,'saving still loads the preview and never dispatches');assert.equal(await page.evaluate(()=>window.result.plans[0].detail),undefined,'saving retains the full plan');
+@@ -94,6 +100,6 @@
+  await page.goto(url+'/?case=authority');await page.getByRole('button',{name:'模拟发布范围变化'}).click();await page.getByRole('heading',{name:'正在同步配置与发布状态'}).waitFor();
+  await page.waitForFunction(()=>window.result.mounts>=2,{timeout:12000});assert.equal(new URL(page.url()).pathname,'/engineering');
+  const authority=await page.evaluate(()=>window.result);assert.ok(authority.contextReads>=4);assert.ok(authority.unmounts>=1);assert.ok(!authority.navigations.includes('/workspaces'));assert.equal(await page.getByRole('button',{name:'重新核验并刷新'}).count(),0);assert.deepEqual(errors,[]);
+- console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.');
++ console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; auxiliary/central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.');
+  }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
+ })().catch(error=>{console.error(error);process.exitCode=1;});
+--- a/tests/forward/local_original_web_browser.cjs
++++ b/tests/forward/local_original_web_browser.cjs
+@@ -77,6 +77,28 @@
+     proxy.listen(httpsPort,'127.0.0.1');await once(proxy,'listening');
+     browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1366,height:850}});page=await context.newPage();
++    if(process.env.FORWARD_LOCAL_WEB_ASSETS){
++      // Exercise a separately built production Web against the isolated native
++      // service, without rebuilding or replacing a shared native output tree.
++      const staticRoot=fs.realpathSync(process.env.FORWARD_LOCAL_WEB_ASSETS);
++      const manifest=JSON.parse(fs.readFileSync(path.join(staticRoot,'web-build.json'),'utf8'));
++      const resources=new Map(manifest.assets.map(asset=>[asset.url,{file:path.join(staticRoot,asset.url.slice(1)),type:asset.mimeType}]));
++      resources.set('/web-build.json',{file:path.join(staticRoot,'web-build.json'),type:'application/json'});
++      for(const route of manifest.documentRoutes)resources.set(route,{file:path.join(staticRoot,'index.html'),type:'text/html; charset=utf-8',document:true});
++      await context.route(url=>url.origin===origin&&resources.has(url.pathname),async route=>{
++        const url=new URL(route.request().url()),asset=url.origin===origin&&resources.get(url.pathname);
++        if(!asset||route.request().method()!=='GET')return route.continue();
++        if(asset.document){
++          // Preserve the server-owned profile marker when replacing only its
++          // static bundle. A raw build's index intentionally has no profile.
++          const original=await route.fetch(),html=await original.text();
++          const profile=html.match(/<meta[^>]*name="powercomm-profile"[^>]*>/)?.[0];
++          if(!profile?.includes('forward-local'))throw Error('isolated service did not supply its local profile');
++          return route.fulfill({contentType:asset.type,body:fs.readFileSync(asset.file,'utf8').replace('</head>',profile+'</head>')});
++        }
++        return route.fulfill({path:asset.file,contentType:asset.type});
++      });
++    }
+     await page.addInitScript(()=>{const NativeWebSocket=window.WebSocket;window.WebSocket=class extends NativeWebSocket{constructor(...args){super(...args);if(String(args[0]).includes('/api/forward-local/v1/realtime')){window.__testRealtimeSocket=this;this.addEventListener('message',event=>{try{const value=JSON.parse(event.data);if(value.type==='snapshot')window.__testRealtimeSnapshot=value;}catch{}});}}};});
+     page.on('response',response=>{if(response.status()>=400 && response.url().includes('/api/'))failures.push(`${response.status()} ${new URL(response.url()).pathname}`);});
+     page.on('request',request=>{const pathname=new URL(request.url()).pathname;if(/^\/api\/v1\/(projects|draft-points|engineering|forwarding|runtime|realtime)(\/|$)/.test(pathname))legacyBusiness.push(pathname);});
+@@ -124,14 +146,24 @@
+     await dialog.waitFor({state:'hidden'});
+     const save=page.getByRole('button',{name:'保存并生效'});await save.waitFor();
+     await assertActions(page,{...idleActions,'保存并生效':false});
+-    let releaseApply,markApplyObserved,applyCount=0;
++    let releaseApply,markApplyObserved,applyCount=0,publishedDraftId;
++    const configurationWrites=[];
++    page.on('request',request=>{const name=new URL(request.url()).pathname.split('/').at(-1);if(request.method()==='POST'&&['draft','publish'].includes(name))configurationWrites.push(name);});
+     const applyGate=new Promise(resolve=>{releaseApply=resolve;}),applyObserved=new Promise(resolve=>{markApplyObserved=resolve;});
+     const applyPattern='**/api/forward-local/v1/publish';
+-    const holdApply=async route=>{applyCount++;markApplyObserved();await applyGate;const response=await route.fetch();const result=await response.json();result.runtimeState='starting';await route.fulfill({response,json:result});};
++    const holdApply=async route=>{applyCount++;publishedDraftId=route.request().postDataJSON().draftId;markApplyObserved();await applyGate;const response=await route.fetch();const result=await response.json();result.runtimeState='starting';await route.fulfill({response,json:result});};
+     await page.route(applyPattern,holdApply);
+     const applied=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/forward-local/v1/publish',{timeout:30000});
+     void applied.catch(()=>{});
+     await save.click();await applyObserved;
++    if(JSON.stringify(configurationWrites)!==JSON.stringify(['draft','publish']))throw Error(`configuration did not save its draft before publishing: ${configurationWrites}`);
++    const beforePublication=await page.evaluate(async draftId=>({
++      configuration:await fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(r=>r.json()),
++      draft:await fetch('/api/forward-local/v1/draft?'+new URLSearchParams({draftId}),{credentials:'same-origin'}).then(r=>r.json()),
++    }),publishedDraftId);
++    if(beforePublication.configuration.generation!=='0'||beforePublication.configuration.configuration.channels.length!==0
++      ||beforePublication.draft.draft?.state!=='draft'||beforePublication.draft.draft?.baseGeneration!=='0')
++      throw Error('saving the draft changed the running configuration before publication');
+     const operation=page.getByRole('dialog',{name:'正在保存并生效'});await operation.waitFor({timeout:10000});
+     await assertActions(page,{'处理中…':true,'高级配置':true,'批量导入':true,'添加采集通道':true});
+     const logoutBox=await page.locator('#logout-button').boundingBox();
+@@ -175,6 +207,14 @@
+     await save.click();if(!(await editedApply).ok())throw Error('edited channel save failed');
+     await page.waitForURL('**/ops',{timeout:15000});
+     if(await page.locator('#ops-tab-realtime').getAttribute('aria-selected')!=='true')throw Error('running save did not open realtime data');
++    if(process.env.FORWARD_LOCAL_TEST_SCOPE==='configuration-lifecycle'){
++      const applied=await page.evaluate(()=>fetch('/api/forward-local/v1/configuration',{credentials:'same-origin'}).then(r=>r.json()));
++      if(applied.generation!=='2'||applied.configuration.channels[0].name!=='fixture-edited')throw Error('successful retry did not publish the edited draft');
++      if(configurationWrites.filter(name=>name==='draft').length!==3||configurationWrites.filter(name=>name==='publish').length!==3)throw Error('one click dispatched duplicate draft or publication writes');
++      if(legacyBusiness.length)throw Error(`local lifecycle used another configuration authority: ${legacyBusiness}`);
++      console.log('PASS configuration-lifecycle scope: original login/page, one Save and Apply button, persisted draft leaves generation 0 unchanged, exact draft then publish, duplicate-click lock, runtime verification, rejected publication retains edits and explicit retry publishes once.');
++      return;
++    }
+     await page.locator('#engineering-nav-setup').click();
+     await assertActions(page,idleActions);
+     device.kill('SIGTERM');await once(device,'exit');device=null;
+--- a/web/features/project/configuration-lifecycle.mjs
++++ b/web/features/project/configuration-lifecycle.mjs
+@@ -5,6 +5,28 @@
+     super(message); this.name='ConfigurationPublicationError';
+     Object.assign(this,{code,draftId,saved,unknown});
+   }
++}
++// Both storage adapters use this command boundary. Preparation may produce a
++// newer draft version (engineering generation), but publication always receives
++// the exact prepared reference. Recovery belongs to the adapter and is read-only.
++export function createConfigurationWorkflow({saveDraft,prepareDraft=async draft=>({ready:true,draft}),publishDraft,isCurrent=()=>true}) {
++  let pending=false;
++  const current=()=>{if(!isCurrent())throw new ConfigurationPublicationError('会话或页面已经切换。',{code:'CONTEXT_CHANGED',unknown:false});};
++  return {
++    async run(input,{publish=true}={}) {
++      current();
++      if(pending)throw new ConfigurationPublicationError('配置操作正在处理中。',{code:'CONFIGURATION_BUSY',unknown:false});
++      pending=true;
++      try {
++        const saved=await saveDraft(input);current();
++        const prepared=await prepareDraft(saved,{publish});current();
++        if(!prepared||typeof prepared.ready!=='boolean'||prepared.ready&&(!prepared.draft||typeof prepared.draft!=='object'))throw new ConfigurationPublicationError('草稿准备结果无法核验。',{code:'INVALID_DRAFT_PREPARATION'});
++        if(!prepared.ready||!publish)return {saved,prepared,publication:null};
++        const publication=await publishDraft(prepared.draft);current();
++        return {saved,prepared,publication};
++      } finally {pending=false;}
++    },
++  };
+ }
+ export function createConfigurationLifecycle({saveDraft,readDraft,publishDraft,readRuntime,
+   isCurrent=()=>true,onRecovery=()=>{},makeId=()=>crypto.randomUUID(),recoveryDelays=[1000,2000,5000]}) {
+@@ -35,26 +57,48 @@
+       throw new ConfigurationPublicationError('配置已发布，实际运行版本待核验。',{draftId:draft.draftId,saved:true});
+     return {...status,configurationSaved:true,draft,code:'RECOVERED'};
+   }
++  async function save(configuration,baseGeneration) {
++    current();
++    if(typeof baseGeneration!=='string'||!/^(0|[1-9][0-9]*)$/.test(baseGeneration)||BigInt(baseGeneration)>9223372036854775807n)
++      throw new ConfigurationPublicationError('草稿基础版本无效。',{code:'INVALID_DRAFT_BASELINE',unknown:false});
++    const id=makeId(); let draft;
++    try {const saved=await saveDraft(id,configuration,baseGeneration);current();draft=verify(saved.draft,id,baseGeneration);}
++    catch(error) {current();if(!temporary(error))throw error;draft=await recover(id,baseGeneration,false);}
++    if(draft.state==='failed')throw new ConfigurationPublicationError('草稿已失败，请核对原任务。',{code:'PUBLICATION_FAILED',draftId:id,unknown:false});
++    return draft;
++  }
++  async function publish(draft) {
++    current();
++    // A caller must carry the saved identity, baseline and digest into Publish.
++    // Validate locally before either a read or a write can leave the browser.
++    if(!draft||typeof draft.baseGeneration!=='string'||!/^(0|[1-9][0-9]*)$/.test(draft.baseGeneration)||BigInt(draft.baseGeneration)>9223372036854775807n
++      ||typeof draft.draftId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(draft.draftId))
++      throw new ConfigurationPublicationError('草稿身份或版本无效。',{code:'INVALID_DRAFT_RECEIPT',unknown:false});
++    verify(draft,draft.draftId,draft.baseGeneration);
++    const id=draft.draftId,baseGeneration=draft.baseGeneration;
++    if(draft.state==='published')return inspectPublished(draft);
++    if(draft.state==='failed')throw new ConfigurationPublicationError('配置发布失败，请核对原任务。',{code:'PUBLICATION_FAILED',draftId:id,unknown:false});
++    if(draft.state!=='draft')throw new ConfigurationPublicationError('原发布已开始，请核验原任务。',{draftId:id});
++    try {
++      current(); const receipt=await publishDraft(id);current();
++      const published=verify(receipt.draft,id,baseGeneration);
++      if(published.sha256!==draft.sha256 || published.state!=='published' || receipt.generation!==published.publishedGeneration || receipt.sha256!==published.sha256)
++        throw new ConfigurationPublicationError('发布回执无法核验。',{draftId:id});
++      return receipt;
++    } catch(error) {
++      current(); if(!temporary(error))throw error;
++      const result=await recover(id,baseGeneration,true);
++      if(result.sha256!==draft.sha256)throw new ConfigurationPublicationError('原发布摘要不一致。',{draftId:id});
++      if(result.state==='failed')throw new ConfigurationPublicationError('配置发布失败，当前运行配置未被本次发布替换。',{code:'PUBLICATION_FAILED',draftId:id,unknown:false});
++      return inspectPublished(result);
++    }
++  }
++  const workflow=createConfigurationWorkflow({isCurrent,
++    saveDraft:({configuration,baseGeneration})=>save(configuration,baseGeneration),publishDraft:publish});
+   return {
++    saveDraft:save,publishDraft:publish,
+     async saveAndPublish(configuration,baseGeneration) {
+-      current(); const id=makeId(); let draft;
+-      try {const saved=await saveDraft(id,configuration,baseGeneration);current();draft=verify(saved.draft,id,baseGeneration);}
+-      catch(error) {current();if(!temporary(error))throw error;draft=await recover(id,baseGeneration,false);}
+-      if(draft.state==='published')return inspectPublished(draft);
+-      if(draft.state!=='draft')throw new ConfigurationPublicationError('原发布已开始，请核验原任务。',{draftId:id});
+-      try {
+-        current(); const receipt=await publishDraft(id);current();
+-        const published=verify(receipt.draft,id,baseGeneration);
+-        if(published.sha256!==draft.sha256 || published.state!=='published' || receipt.generation!==published.publishedGeneration || receipt.sha256!==published.sha256)
+-          throw new ConfigurationPublicationError('发布回执无法核验。',{draftId:id});
+-        return receipt;
+-      } catch(error) {
+-        current(); if(!temporary(error))throw error;
+-        const result=await recover(id,baseGeneration,true);
+-        if(result.sha256!==draft.sha256)throw new ConfigurationPublicationError('原发布摘要不一致。',{draftId:id});
+-        if(result.state==='failed')throw new ConfigurationPublicationError('配置发布失败，当前运行配置未被本次发布替换。',{code:'PUBLICATION_FAILED',draftId:id,unknown:false});
+-        return inspectPublished(result);
+-      }
++      return (await workflow.run({configuration,baseGeneration})).publication;
+     },
+   };
+ }
+--- a/web/features/project/local-forward-client.mjs
++++ b/web/features/project/local-forward-client.mjs
+@@ -122,6 +122,11 @@
+   });
+   return {
+     read,apply,
++    async saveDraft(candidate,expectedGeneration) {
++      if(!configuration(candidate)||!generation(expectedGeneration))throw new LocalForwardError('配置或代次无效。',{code:'INVALID_INPUT'});
++      return lifecycle.saveDraft(candidate,expectedGeneration);
++    },
++    async publishDraft(draft) {return settleRuntime(await lifecycle.publishDraft(draft));},
+     async saveAndPublish(candidate,expectedGeneration) {
+       if(!configuration(candidate)||!generation(expectedGeneration))throw new LocalForwardError('配置或代次无效。',{code:'INVALID_INPUT'});
+       return settleRuntime(await lifecycle.saveAndPublish(candidate,expectedGeneration));
+--- a/web/features/project/local-forward-setup-client.mjs
++++ b/web/features/project/local-forward-setup-client.mjs
+@@ -1,3 +1,4 @@
++import {createConfigurationWorkflow} from './configuration-lifecycle.mjs';
+ import {validPointFileCheck} from './point-file-check.mjs';
+ import {createLocalForwardClient,LocalForwardError} from './local-forward-client.mjs';
+ import {localChannelsForEngineering} from './local-forward-projection.mjs';
+@@ -35,7 +36,7 @@
+       throw error;
+     }
+   }
+-  async function saveAndApply(setup) {
++  async function saveDraft(setup) {
+     if(!snapshot)throw Error('请先读取当前配置。');
+     if(!setup||!Array.isArray(setup.sources))throw Error('采集通道配置无效。');
+     const full=await local.read();
+@@ -74,7 +75,10 @@
+     if(original.mappings.some(mapping=>!retained.has(mapping.pointId)))
+       throw Error('操作会移除有关联转发映射的点位，请先处理映射。');
+     const candidate={...original,channels,points};
+-    return local.saveAndPublish(candidate,snapshot.generation);
++    return local.saveDraft(candidate,snapshot.generation);
+   }
+-  return {read,checkPointFile,saveAndApply,status:local.status,retry:local.retry};
++  // Compatibility callers still get one action, through the same draft model.
++  const workflow=createConfigurationWorkflow({saveDraft,publishDraft:local.publishDraft,isCurrent});
++  const saveAndApply=async setup=>(await workflow.run(setup)).publication;
++  return {read,checkPointFile,saveDraft,publishDraft:local.publishDraft,saveAndApply,status:local.status,retry:local.retry};
+ }
+--- a/web/tests/configuration-lifecycle.test.mjs
++++ b/web/tests/configuration-lifecycle.test.mjs
+@@ -1,6 +1,6 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import {createConfigurationLifecycle} from '../features/project/configuration-lifecycle.mjs';
++import {createConfigurationLifecycle,createConfigurationWorkflow} from '../features/project/configuration-lifecycle.mjs';
+ const id='5eaf792e-a562-4003-b058-7430e3a384d2', sha256='a'.repeat(64);
+ const saved={draftId:id,baseGeneration:'7',sha256,state:'draft',publishedGeneration:null};
+ const published={...saved,state:'published',publishedGeneration:'8'};
+@@ -61,3 +61,53 @@
+  const bad={...published,publishedGeneration:'9'};
+  await assert.rejects(fixture({publishDraft:async()=>({...receipt,draft:bad}),readDraft:async()=>({draft:bad})}).client.saveAndPublish({},'7'));
+ });
++
++test('saving a local draft has no publication or runtime side effect',async()=>{
++ const f=fixture();const draft=await f.client.saveDraft({},'7');
++ assert.deepEqual(draft,saved);assert.deepEqual(f.calls,['save']);
++ assert.deepEqual(await f.client.publishDraft(draft),receipt);assert.deepEqual(f.calls,['save','publish']);
++});
++test('explicit publication requires the original identity, version and digest',async()=>{
++ for(const wrong of [null,{}, {...saved,draftId:'other'}, {...saved,baseGeneration:'-1'}, {...saved,sha256:'bad'}]){
++  const f=fixture();await assert.rejects(f.client.publishDraft(wrong));assert.deepEqual(f.calls,[]);
++ }
++});
++test('invalid baselines cannot save a draft',async()=>{
++ for(const base of ['',7,'-1','01','9223372036854775808']){
++  const f=fixture();await assert.rejects(f.client.saveDraft({},base),e=>e.code==='INVALID_DRAFT_BASELINE');assert.deepEqual(f.calls,[]);
++ }
++});
++test('published or interrupted references can only be inspected, never dispatched',async()=>{
++ for(const draft of [published,{...saved,state:'publishing'},{...saved,state:'failed'}]){
++  const f=fixture();try{await f.client.publishDraft(draft);}catch{}
++  assert.equal(f.calls.includes('publish'),false);assert.equal(f.calls.includes('save'),false);
++ }
++});
++test('engineering and local adapters share save, preparation and explicit publication order',async()=>{
++ for(const provider of ['local','auxiliary','central']){
++  const calls=[],draft={provider,revisionId:'draft',rowVersion:'2'},generated={...draft,rowVersion:'3'};
++  const workflow=createConfigurationWorkflow({saveDraft:async input=>{calls.push(['save',input]);return draft;},
++   prepareDraft:async value=>{assert.equal(value,draft);calls.push(['prepare']);return {ready:true,draft:generated};},
++   publishDraft:async value=>{assert.equal(value,generated);calls.push(['publish']);return {state:'pending'};}});
++  const result=await workflow.run('input');assert.deepEqual(calls,[['save','input'],['prepare'],['publish']]);assert.equal(result.publication.state,'pending');
++ }
++});
++test('saving or rejected preparation never publishes a draft',async()=>{
++ for(const [publish,ready] of [[false,true],[true,false]]){
++  const calls=[];const workflow=createConfigurationWorkflow({saveDraft:async()=>{calls.push('save');return saved;},
++   prepareDraft:async draft=>{calls.push('prepare');return {ready,draft};},publishDraft:async()=>calls.push('publish')});
++  const result=await workflow.run({}, {publish});assert.equal(result.publication,null);assert.deepEqual(calls,['save','prepare']);
++ }
++});
++test('the shared command refuses overlapping saves and does not repeat unknown writes',async()=>{
++ let release,writes=0;const gate=new Promise(resolve=>release=resolve);
++ const workflow=createConfigurationWorkflow({saveDraft:async()=>{writes++;await gate;return saved;},publishDraft:async()=>{writes++;throw Error('lost');}});
++ const first=workflow.run({});await assert.rejects(workflow.run({}),e=>e.code==='CONFIGURATION_BUSY');release();await assert.rejects(first,/lost/);assert.equal(writes,2);
++});
++test('context change or invalid prepared evidence stops before publication',async()=>{
++ for(const scenario of ['context','invalid']){
++  let current=true,publishes=0;const workflow=createConfigurationWorkflow({isCurrent:()=>current,saveDraft:async()=>saved,
++   prepareDraft:async()=>{if(scenario==='context')current=false;return {ready:true};},publishDraft:async()=>publishes++});
++  await assert.rejects(workflow.run({}));assert.equal(publishes,0);
++ }
++});
+--- a/web/tests/local-forward-setup-client.test.mjs
++++ b/web/tests/local-forward-setup-client.test.mjs
+@@ -80,3 +80,12 @@
+  const configuration=JSON.parse(calls.find(x=>x.url.endsWith('/draft')).options.body).configuration;
+  assert.deepEqual(configuration.mappings,cfg.mappings);assert.equal(configuration.points[0].sourceOrder,7);assert.equal(configuration.points[0].sourceSheet,'遥信');assert.equal(configuration.points[0].sourceSheetOrder,1);
+ });
++
++test('the acquisition editor can persist its draft without applying configuration',async()=>{
++ const {client,calls}=fixture();const result=await client.read();
++ const draft=await client.saveDraft(result.setup);
++ assert.equal(draft.state,'draft');assert.equal(calls.filter(call=>call.url.endsWith('/draft')).length,1);
++ assert.equal(calls.some(call=>call.url.endsWith('/publish')||call.url.endsWith('/apply')||call.url.endsWith('/status')),false);
++ const receipt=await client.publishDraft(draft);assert.equal(receipt.generation,'8');
++ assert.equal(calls.filter(call=>call.url.endsWith('/publish')).length,1);
++});
+--- a/web/workspaces/engineering/ProjectSetup.jsx
++++ b/web/workspaces/engineering/ProjectSetup.jsx
+@@ -1,3 +1,4 @@
++import {createConfigurationWorkflow} from '../../features/project/configuration-lifecycle.mjs';
+ import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
+ import {TablePagination} from '../../shared/ui/TablePagination.jsx';
+ import {PublicationProgress} from '../../features/project/PublicationProgress.jsx';
+@@ -326,7 +327,11 @@
+       busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存并生效…');
+       let confirmedReceipt=null;
+       try {
+-        const receipt=await client.saveAndApply(structuredClone(inputRef.current));
++        const workflow=createConfigurationWorkflow({
++          isCurrent:()=>current.current&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project.projectId,
++          saveDraft:setup=>client.saveDraft(setup),publishDraft:draft=>client.publishDraft(draft),
++        });
++        const {publication:receipt}=await workflow.run(structuredClone(inputRef.current));
+         confirmedReceipt=receipt;
+         const info=await client.read();if(!current.current)return;
+         setLoaded(info);setInput(editable(info.setup));setDirty(false);setFailure(receipt.runtimeState==='degraded');
+@@ -366,23 +371,40 @@
+     if(invalidEnd){if(sharedAcquisition){revealCentralAdvanced(invalidEnd.channelId);setImportSheetOpen(previous=>new Set([...previous,...invalidEnd.files.map(file=>file.fileId)]));}setFailure(true);setMessage(business==='central'?'已有数据结束行须在表头行之后，且不超过 11000；请调整表头行，或更换点表文件。':'数据结束行须在表头行之后，且不超过 11000。');return;}
+     if(sources.some(source=>{const address=source.remoteAddress.trim();return !ipValid(address);})){setFailure(true);setMessage('请填写有效的装置 IP 地址。');return;}
+     busyRef.current=true;setBusy(true);setFailure(false);pipelinePublication.current=publish;publicationStage('saving','正在保存点表和装置地址…');
+-    let runRevision='';
+-    try{const fields=await initializeAndSave({quickDefaults:true});publicationStage('checking','正在检查点表和采集地址…');const automaticPlan=publish&&!inputRef.current?.auxiliaryDraft;if(automaticPlan)setPlan(null);const result=await client.plan(automaticPlan?{...fields,detail:'automatic'}:fields);if(!current.current)return;setPlan(result.planDetail==='automatic'?null:result);
+-      const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
+-        const source=inputRef.current?.sources?.find(item=>item.channelId===file.channelId);
+-        const inputFile=source?.files?.find(item=>item.fileId===file.fileId);
+-        const label=[inputFile?.name||'点表',file.sheetName].filter(Boolean).join(' · ');
+-        return {message:`${label}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对是否需要采集。`};
+-      });
+-      setQuickWarnings([...(result.warnings||[]),...excludedWarnings]);
+-      if(!result.ready){if(sharedAcquisition){const firstIssue=(result.issues||[]).find(issue=>issue.channelId||issue.fileId);const issueSource=sources.find(source=>source.channelId===firstIssue?.channelId||source.files.some(file=>file.fileId===firstIssue?.fileId));if(issueSource)revealCentralAdvanced(issueSource.channelId);}setDetails(true);setFailure(true);setMessage((result.issues||[]).some(issue=>issue.code==='ROW_LIMIT')?`采集资料已保存；点表数据行总数超过 ${scheme==='central'?100000:scheme==='forward'?200000:40000} 行，请减少数据后重试，本次未生成或发布。`:`点表和地址已保存，但有 ${result.issueCount} 项需要核对，尚未生成采集点。`);return;}
+-      if(inputRef.current?.auxiliaryDraft&&result.generationKind!=='auxiliary_runtime'){
+-        setFailure(true);setMessage('采集资料已保存；请在辅控组态中核对设备结构和采集映射，再发布。');return;
+-      }
+-      if(!inputRef.current?.auxiliaryDraft&&!completeAddressSamples(result,inputRef.current))throw Error('未取得完整的地址样例，请重新检查点表；尚未生成或发布。');
+-      runRevision=await completeQuickPlan(fields,result,publish);
+-    }
+-    catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);if(runRevision){callbacks.current.onPendingChange?.(false);const source=(inputRef.current?.sources||[]).find(item=>item.channelId===(pointChannel||publicationChannel.current))||(inputRef.current?.sources||[]).at(-1);callbacks.current.onGenerateAndRun?.(runRevision,{channelId:source?.channelId,nodeId:source?.nodeId});}else if(pipelinePublication.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}pipelinePublication.current=false;}}
++    const workflow=createConfigurationWorkflow({
++      isCurrent:()=>current.current&&callbacks.current.epoch===context.epoch&&callbacks.current.project?.projectId===context.project.projectId,
++      saveDraft:()=>initializeAndSave({quickDefaults:true}),
++      prepareDraft:async fields=>{
++        publicationStage('checking','正在检查点表和采集地址…');const automaticPlan=publish&&!inputRef.current?.auxiliaryDraft;if(automaticPlan)setPlan(null);const result=await client.plan(automaticPlan?{...fields,detail:'automatic'}:fields);if(!current.current)return {ready:false};setPlan(result.planDetail==='automatic'?null:result);
++        const excludedWarnings=(result.files||[]).filter(file=>Number.isInteger(file.excludedRows)&&file.excludedRows>0).map(file=>{
++          const source=inputRef.current?.sources?.find(item=>item.channelId===file.channelId);
++          const inputFile=source?.files?.find(item=>item.fileId===file.fileId);
++          const label=[inputFile?.name||'点表',file.sheetName].filter(Boolean).join(' · ');
++          return {message:`${label}有 ${file.excludedRows} 行因结束行设置或表尾识别未导入，请核对是否需要采集。`};
++        });
++        setQuickWarnings([...(result.warnings||[]),...excludedWarnings]);
++        if(!result.ready){if(sharedAcquisition){const firstIssue=(result.issues||[]).find(issue=>issue.channelId||issue.fileId);const issueSource=sources.find(source=>source.channelId===firstIssue?.channelId||source.files.some(file=>file.fileId===firstIssue?.fileId));if(issueSource)revealCentralAdvanced(issueSource.channelId);}setDetails(true);setFailure(true);setMessage((result.issues||[]).some(issue=>issue.code==='ROW_LIMIT')?`采集资料已保存；点表数据行总数超过 ${scheme==='central'?100000:scheme==='forward'?200000:40000} 行，请减少数据后重试，本次未生成或发布。`:`点表和地址已保存，但有 ${result.issueCount} 项需要核对，尚未生成采集点。`);return {ready:false};}
++        if(inputRef.current?.auxiliaryDraft&&result.generationKind!=='auxiliary_runtime'){
++          setFailure(true);setMessage('采集资料已保存；请在辅控组态中核对设备结构和采集映射，再发布。');return {ready:false};
++        }
++        if(!inputRef.current?.auxiliaryDraft&&!completeAddressSamples(result,inputRef.current))throw Error('未取得完整的地址样例，请重新检查点表；尚未生成或发布。');
++        await completeQuickPlan(fields,result,publish);
++        return {ready:true,draft:{revisionId:fields.revisionId}};
++      },
++      publishDraft:draft=>{
++        if(callbacks.current.publicationDenied)throw Object.assign(Error('当前无发布权限，请核对授权。'),{status:403});
++        if(typeof callbacks.current.onGenerateAndRun!=='function')throw Error('发布入口暂不可用，请重新读取工程。');
++        callbacks.current.onPendingChange?.(false);
++        const source=(inputRef.current?.sources||[]).find(item=>item.channelId===(pointChannel||publicationChannel.current))||(inputRef.current?.sources||[]).at(-1);
++        callbacks.current.onGenerateAndRun?.(draft.revisionId,{channelId:source?.channelId,nodeId:source?.nodeId});
++        // The controller owns the persisted single-node/partition task and its
++        // runtime verification. Starting it is never a completion receipt.
++        return {state:'pending',revisionId:draft.revisionId};
++      },
++    });
++    let publicationStarted=false;
++    try{const result=await workflow.run(undefined,{publish});publicationStarted=!!result.publication;}
++    catch(error){errorMessage(error);}finally{if(current.current){busyRef.current=false;setBusy(false);if(!publicationStarted&&pipelinePublication.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}pipelinePublication.current=false;}}
+   }
+   async function check(event){event?.preventDefault();if(sharedAcquisition){await saveQuickAndContinue({publish:false});return;}if(!client||!scheme||busyRef.current||uncertain||(business&&scheme!==business))return;
+     busyRef.current=true;setBusy(true);setFailure(false);setMessage('正在保存资料并检查点表…');

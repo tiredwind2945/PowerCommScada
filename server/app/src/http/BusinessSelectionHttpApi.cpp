@@ -22,12 +22,19 @@ bool id(const QString &s) { return QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:
 }
 BusinessSelectionHttpApi::BusinessSelectionHttpApi(identity::BoundedAuthenticationWorker &auth,AuthenticationHttpPolicy policy,
     QString directory,QString instanceId,std::shared_ptr<std::mutex> gate,
-    QString runtimeBusiness,std::function<void(const QString &)> activationRequested,UnconfiguredGuard unconfiguredGuard)
-    :m_auth(auth),m_policy(std::move(policy)),m_store(std::move(directory),instanceId),m_instanceId(std::move(instanceId)),m_commitGate(std::move(gate)),
-     m_runtimeBusiness(std::move(runtimeBusiness)),m_activationRequested(std::move(activationRequested)),m_unconfiguredGuard(std::move(unconfiguredGuard)) {m_pool.setMaxThreadCount(1);}
+    QString runtimeBusiness,std::function<void(const QString &)> activationRequested,UnconfiguredGuard unconfiguredGuard,bool sqliteInstance,QString runtimeVersion)
+    :m_auth(auth),m_policy(std::move(policy)),m_store(directory,instanceId),m_instanceId(std::move(instanceId)),m_commitGate(std::move(gate)),
+     m_runtimeBusiness(std::move(runtimeBusiness)),m_activationRequested(std::move(activationRequested)),m_unconfiguredGuard(std::move(unconfiguredGuard)) {
+    if(sqliteInstance)m_instance=std::make_unique<InstanceConfigurationStore>(directory);
+    m_runtimeVersion=std::move(runtimeVersion);m_pool.setMaxThreadCount(1);
+}
 BusinessSelectionHttpApi::~BusinessSelectionHttpApi(){stop();}
 void BusinessSelectionHttpApi::stop(){m_stopping=true;m_pool.waitForDone();}
-QString BusinessSelectionHttpApi::fixedBusiness()const{const auto s=m_store.read();return s.status==Store::Status::Ok ? (s.version ? s.business:QStringLiteral("unconfigured")):QStringLiteral("unavailable");}
+DeploymentBusinessStore::Result BusinessSelectionHttpApi::readStore()const{
+    if(!m_instance)return m_store.read();const auto s=m_instance->read();if(s.isEmpty()||s.value("instanceId")!=m_instanceId)return {};
+    return {Store::Status::Ok,s.value("business").toString(),s.value("version").toString().toULongLong(),{}};
+}
+QString BusinessSelectionHttpApi::fixedBusiness()const{const auto s=readStore();return s.status==Store::Status::Ok ? (s.version ? s.business:QStringLiteral("unconfigured")):QStringLiteral("unavailable");}
 QFuture<transport::HttpResponse> BusinessSelectionHttpApi::read(const transport::HttpRequest &r){return handle(r,0);}
 QFuture<transport::HttpResponse> BusinessSelectionHttpApi::initialize(const transport::HttpRequest &r){return handle(r,1);}
 QFuture<transport::HttpResponse> BusinessSelectionHttpApi::reselect(const transport::HttpRequest &r){return handle(r,3);}
@@ -74,7 +81,7 @@ QFuture<transport::HttpResponse> BusinessSelectionHttpApi::handle(const transpor
             if(m_stopping||deadline.hasExpired())return unavailable();
             auto session=mode ? current():identity::CurrentSessionResult{};
             const auto lease=m_auth.authorizationLeaseProof();const auto epoch=lease->stamp();
-            auto grantFor=[&](const auto &s){return authorizeDeploymentBusinessGrant(m_store.grants(),m_instanceId,s,QDateTime::currentDateTimeUtc());};
+            auto grantFor=[&](const auto &s){return authorizeDeploymentBusinessGrant(m_instance?QByteArray{}:m_store.grants(),m_instanceId,s,QDateTime::currentDateTimeUtc(),m_instance&&m_runtimeBusiness=="forward");};
             auto grant=mode ? grantFor(session):std::optional<QString>{};
             if(mode){
                 if(session.outcome==identity::CurrentSessionOutcome::InvalidSession)return publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录已失效"));
@@ -82,9 +89,9 @@ QFuture<transport::HttpResponse> BusinessSelectionHttpApi::handle(const transpor
                 if(!grant)return denied();
             }
             Store::Result result;
-            if(mode==0)result=m_store.read();
+            if(mode==0)result=readStore();
             else if(mode==2){
-                result=m_store.lookup(operationId);
+                result=m_instance?m_instance->lookup(operationId):m_store.lookup(operationId);
                 if(result.status==Store::Status::NotFound)return publicError(context,404,"WEB_BUSINESS_OPERATION_NOT_FOUND",QStringLiteral("未找到该业务选择操作，可重新登录读取当前设置"));
                 if(result.operation&&result.operation->actorId!=session.success->user.userId)return denied();
             }else{
@@ -93,19 +100,22 @@ QFuture<transport::HttpResponse> BusinessSelectionHttpApi::handle(const transpor
                 // rechecks under the store's cross-process lock cannot deadlock.
                 std::unique_lock<std::mutex> guard(*m_commitGate,std::try_to_lock);
                 if(!guard.owns_lock())return unavailable();
+                auto configuration=m_instance?m_instance->configurationLock(true):std::shared_ptr<void>{};
+                if(m_instance&&!configuration)return unavailable();
+                if(m_instance&&mode!=3)return publicError(context,400,"WEB_BUSINESS_INVALID",QStringLiteral("业务选择参数无效"));
                 if(mode==3){
-                    const auto currentState=m_store.read();
+                    const auto currentState=readStore();
                     if(currentState.status!=Store::Status::Ok)return unavailable();
-                    if(currentState.version==expectedVersion&&currentState.business!=m_runtimeBusiness)
+                    if(currentState.version==expectedVersion&&(currentState.business!=m_runtimeBusiness||(m_instance&&QString::number(currentState.version)!=m_runtimeVersion)))
                         return publicError(context,409,"WEB_BUSINESS_SWITCHING",QStringLiteral("业务正在切换，请稍后重新登录核验"));
                 }
                 Store::Operation op;op.operationId=operationId;op.business=business;op.actorId=session.success->user.userId;
                 op.expectedVersion=expectedVersion;
                 op.grantId=*grant;op.sessionId=session.success->session.sessionId;op.authzVersion=QString::number(session.success->user.authzVersion);
                 op.requestId=id(context.requestId)?context.requestId:QUuid::createUuid().toString(QUuid::WithoutBraces);op.timeUtc=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-                const auto write=[&]{result=m_store.write(op,[&]{const auto fresh=current();const auto g=grantFor(fresh);return !deadline.hasExpired()&&!m_stopping&&lease->usable(epoch)&&fresh.succeeded()
-                    &&fresh.success->user.userId==op.actorId&&fresh.success->session.sessionId==op.sessionId&&QString::number(fresh.success->user.authzVersion)==op.authzVersion&&g&&*g==op.grantId;});
-                };
+                const auto write=[&]{const auto authorize=[&]{const auto fresh=current();const auto g=grantFor(fresh);return !deadline.hasExpired()&&!m_stopping&&lease->usable(epoch)&&fresh.succeeded()
+                    &&fresh.success->user.userId==op.actorId&&fresh.success->session.sessionId==op.sessionId&&QString::number(fresh.success->user.authzVersion)==op.authzVersion&&g&&*g==op.grantId;};
+                result=m_instance?m_instance->reselect(op,authorize):m_store.write(op,authorize);};
                 if(mode==3){
                     if(!m_unconfiguredGuard)return unavailable();
                     const auto guarded=m_unconfiguredGuard(write);
@@ -116,13 +126,23 @@ QFuture<transport::HttpResponse> BusinessSelectionHttpApi::handle(const transpor
             if(result.status==Store::Status::Denied)return denied();
             if(result.status==Store::Status::Conflict||result.status==Store::Status::DuplicateMismatch)return publicError(context,409,"WEB_BUSINESS_FIXED",QStringLiteral("业务设置已变化，请重新核验后选择；本次未覆盖当前设置"));
             if(result.status!=Store::Status::Ok)return unavailable();
-            const bool runtimeReady=result.version && result.business==m_runtimeBusiness;
+            const auto instanceState=m_instance?m_instance->read():QJsonObject{};
+            const bool runtimeReady=result.version && result.business==m_runtimeBusiness&&(!m_instance||(QString::number(result.version)==m_runtimeVersion&&instanceState.value("operationStatus")!="pending"));
             if(result.version&&!runtimeReady&&m_activationRequested&&!m_stopping)m_activationRequested(result.business);
             auto body=setting(result);body.insert("runtimeReady",runtimeReady);
+            if(m_instance){
+                if(instanceState.isEmpty())return unavailable();
+                bool reselectable=false;
+                if(runtimeReady){auto configuration=m_instance->configurationLock(true);if(!configuration)return unavailable();
+                    if(!m_unconfiguredGuard)return unavailable();const auto empty=m_unconfiguredGuard([]{});if(!empty)return unavailable();reselectable=empty.value();}
+                body.insert("reselectable",reselectable);body.insert("instanceManaged",true);
+                for(const auto &key:{"operationId","operationBusiness","operationVersion","operationStatus","operationCode"})body.insert(key,instanceState.value(key));
+            }
             if(mode&&result.operation){
                 body.insert("operationId",result.operation->operationId);
                 body.insert("operationBusiness",result.operation->business);
                 body.insert("operationVersion",QString::number(result.operation->resultVersion));
+                if(m_instance){body.insert("operationStatus",result.operation->status);body.insert("operationCode",result.operation->code);}
             }
             auto response=transport::HttpResponse::json(body);disableCaching(&response);return response;
         };

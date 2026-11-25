@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-25",
+  "baselineCommit": "69e03e35b848b49fa8dc8c868bf190a0f7f51a2a",
+  "scope": "shared browser save/prepare/publish commands; local single Save and Apply action",
+  "workingTreeAlreadyDirty": true,
+  "pageRenderMarkupUnchanged": true,
+  "deploymentsModified": false,
+  "results": {
+    "webTestFiles": 12,
+    "lifecycleTests": 18,
+    "localAcquisitionClientTests": 10,
+    "productionModules": 646,
+    "verifiedResources": 40,
+    "platformBrowser": "passed; real components/controller, isolated HTTP and publication fixture",
+    "localLifecycleBrowser": "passed; real isolated native HTTP/SQLite and simulated local device",
+    "fullLocalBrowser": "failed at WSS first value; same failure reproduced with pre-change Web baseline"
+  },
+  "sourceSha256": {
+    "AGENTS.md": "012fe28d2bfbffca705daf739c1badd7a6a5515acaa048d952634ed7b07c0651",
+    "contracts/configuration/v1/README.md": "ec1cca6a34360cd3ce3fd2c70303b913f938076dbce15a9ad8d79eba1cebd656",
+    "docs/architecture/ADR-0010-统一配置生命周期与本机适配.md": "22e55def4322d97a9da437025075e803daba27cd389a419b69921c52fc30d8a6",
+    "docs/interfaces/统一配置生命周期.md": "baa1654ab3f42c9ba21860f7776706fed2ed049d92f915d5296e3e1827f29bdf",
+    "docs/verification/统一草稿发布网页用例接入-2026-11-25.md": "550bc3393c1323ee8256081ff9d27f65303ef028453cc33fd7df495b54683514",
+    "tests/e2e/run_inplace_publication_browser.cjs": "5c65ba33b581fe822c544d4ac5023d871ff1655a22ec378478961678066428c7",
+    "tests/forward/local_original_web_browser.cjs": "cd3e6515e0263231710756bdc659656f59c0dc03bdc5a9c9f1d95e8ab21ea1f2",
+    "web/features/project/configuration-lifecycle.mjs": "68dee158447d88b308dfb03c8924fe11fa863464cbecf8388ab545585ed5dbb6",
+    "web/features/project/local-forward-client.mjs": "79392dca3da55200ef0242cc93ae943f7dd3a256cb2b245414020a85beaa4d83",
+    "web/features/project/local-forward-setup-client.mjs": "0242147a69cd10046117d04d0669b3dcad00d317d2c5227ca197d9d27c78324d",
+    "web/tests/configuration-lifecycle.test.mjs": "ba539f1bb02459bb389433763cd72652f79bf114faa2c6992a897c42ac7dd273",
+    "web/tests/local-forward-setup-client.test.mjs": "97b2fea7acaa14b9c48d195a8efa856456d320caf8617a7fe34893f54864b5b4",
+    "web/workspaces/engineering/ProjectSetup.jsx": "6ec37a74efcf34578c4fc99678924c4d9b4eaa770a898054d47046e1bade908e"
+  },
+  "nativeBinariesSha256": {
+    "server/app/powercommscada-server": "97a10b92b734330c686bf7457a8d0a031d70cce661996f44b7c0b9732148bdcb",
+    "server/forward/powercomm-forwarderd": "44a8aff4a67d5c933aab0839d54ee9665de65b6e1042edcb001f52ec3767603a",
+    "tests/forward/powercommforwarder_local_iec104_fixture": "104cb07a5b07a58065e99280a1c075fc69e51d98dce3ac564eb9c2398fc2d8eb"
+  },
+  "logsSha256": {
+    "web-tests-final.txt": "113420523cf52c635150af9ab263f2df7785155c2dcbeaaca3f56ab59c624e83",
+    "lifecycle-tests.txt": "592cf3eb7dc118696cc5063dfdd19846d1f125af1fac0d8f74fc3921df1f6b25",
+    "setup-client-tests.txt": "c90ac63675c74591f9f6c905f610f489dd611357350a3cc2fb8d13b858f3ff49",
+    "build-final-source.txt": "e1b0941e1e95ebd8c95bca5434c155a981275b88c6b963633355bd0d16acc1a2",
+    "platform-browser-final.txt": "170e2c5c8ea5af8094fe04888e76b498ee62ab86a61feaa5407f62f02a2bd3fd",
+    "local-lifecycle-browser-final.txt": "9e73f0b598d4399df7d53d37d5067a42954fa121bc608ebb9272ccaa3a8ba5ef",
+    "platform-browser.txt": "e219251cc3d32ec65b10741847d66cc366bd9ed42f1423bb7bd1ff7835ec0246",
+    "local-browser.txt": "1021fd2d469fac07046c05d8e5010cdd74eb6ebd4204e2ebccf308d27983e1ed",
+    "local-browser-profile-fixed.txt": "94d466d65c9756426faaec9ee3659b5b147dade965f83f5cd1ef307381f3777d",
+    "local-browser-static-only.txt": "ef41955736fe6244a035947888005749451ae09136e282fc7aec9994308b2289",
+    "baseline-local-browser.txt": "f709982290a7a2d191294b9983f03e763f98dd99586324ea6b8c1f7ce7d085dc",
+    "baseline-build.txt": "2423b792814618a23771bdeafdbaea52dc936a658e1572f9f78161b1250b02a5",
+    "baseline-build-fixed.txt": "d0e630689e22179f16519271faaaa53d20b8b02fe321b0599b51c39255041d1a"
+  },
+  "taskPatchSha256": "51560616f6075d632f5b897f0069d7c89a7bd4ae46ee5ad975d54ac40519ec91",
+  "reproduction": {
+    "build": "cd web && node scripts/build-hosts.mjs --outDir /tmp/unified-configuration-20261125/web-dist",
+    "platform": "NODE_PATH=<workspace dependency runtime>/node_modules node tests/e2e/run_inplace_publication_browser.cjs",
+    "local": "FORWARD_LOCAL_TEST_SCOPE=configuration-lifecycle FORWARD_LOCAL_WEB_ASSETS=<production scada resources> FORWARD_LOCAL_PLATFORM=<isolated native server> FORWARD_LOCAL_FORWARD=<isolated native forward> FORWARD_LOCAL_DEVICE=<IEC104 fixture> NODE_PATH=<workspace dependency runtime>/node_modules node tests/forward/local_original_web_browser.cjs"
+  }
+}

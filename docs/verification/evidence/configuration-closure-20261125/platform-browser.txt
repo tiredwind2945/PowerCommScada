@@ -1,0 +1,1 @@
+PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; auxiliary/central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.

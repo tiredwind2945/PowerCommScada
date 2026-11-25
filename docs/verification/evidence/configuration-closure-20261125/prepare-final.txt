@@ -1,0 +1,1 @@
+{"prepared": true, "packageId": "0.1.0-69e03e35b848-20261125T125047Z", "instance": ["03325fc7-9468-4700-b991-318787f7558f", "auxiliary", 8], "counts": {"projects": 1, "project_revisions": 1, "logical_points": 2136, "project_publication_tasks": 1}, "staticTablesVerified": 47}

@@ -1,4 +1,12 @@
+## SQLite 用户模式的默认数据库准备
+
+新 v4 用户模式默认使用 `instanceDatabase: {"mode":"managed-local"}`。安装器只写延后策略；业务未选或选采集转发时不检查 MySQL、不创建数据库目录或凭据。第一次选择辅控/集控后，包内准备器使用本机已安装的 MySQL 程序，在本实例私有目录初始化独立 MySQL、随机生成账号/pepper 并迁移，使用者不需要数据库管理员密码或 defaults 文件。系统 MySQL 程序缺失时提示通过安装器补齐环境。现有共享 MySQL 保持，不尝试认证、重置或接管。
+
+数据库由实例监督，只监听回环地址；切回采集转发会正常停库，平台重启复用原数据和凭据。首次准备失败保留 `data/scada/mysql-control` 的阶段日志，不删除目录或日志强行重试。该路径目前适用于 Linux 非 root 的用户模式；通用系统级托管和 Windows 适配另行实现。下文 `--mysql-defaults` 仅属于显式旧平台/外部数据库部署流程，不是普通用户选择业务的要求。
+
 # Linux 一键部署使用说明
+
+2026-11-24：本文为旧 systemd 平台预初始化流程，须额外显式传入 `--legacy-platform-initialize` 才可执行。新的首次选择使用 `deploy.py install --scenario unconfigured --mode user`，见[SQLite 实例流程](../../../contracts/deployment/v4/README.md)；业务未选时无 MySQL 前置条件，采集转发全程不使用 MySQL。新的 SQLite systemd 托管尚未实现，不把本页旧流程作为其替代。
 
 本流程面向**新建、空白的 combined 评审实例**：同机安装 SCADA 平台、纳管 Forward 和独立 HTTPS 入口。部署后由管理员首次登录选择业务；部署不会填写采集或转发地址、导入点表，也不会发布工程。
 

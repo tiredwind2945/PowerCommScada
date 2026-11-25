@@ -1,3 +1,4 @@
+import {createConfigurationJournal} from './configuration-journal.mjs';
 import {recoverPublicationRead} from './publication-read.mjs';
 import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {readMappingReview} from '../forwarding/forward-mapping-review.mjs';
@@ -16,8 +17,10 @@ function requireValid(condition) {if (!condition) throw new EngineeringFlowError
 // This only orchestrates existing, separately authorized server operations.
 // A review never dispatches, and uncertain writes are never replayed.
 export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fetch, isCurrent = () => true,
-  makeId = prefix => prefix + '-' + crypto.randomUUID(), onProgress = () => {}, requestTimeoutMs = 120000, readAttempts = 8, recoveryWait}) {
+  makeId = prefix => prefix + '-' + crypto.randomUUID(), onProgress = () => {}, requestTimeoutMs = 120000, readAttempts = 8, recoveryWait,actorUserId='admin',journalOptions}) {
   requireValid(validId(projectId) && typeof csrfToken === 'string' && !!csrfToken);
+  const journal=createConfigurationJournal({key:`powercomm.configuration:publication:${actorUserId}:${projectId}`,scope:`publication:${actorUserId}:${projectId}`,...journalOptions});
+  const draftJournal=createConfigurationJournal({key:`powercomm.configuration:draft:${actorUserId}:${projectId}`,scope:`draft:${actorUserId}:${projectId}`,...journalOptions});
   const reviews = new WeakSet();
   const consumed = new WeakSet();
   function current() {if (!isCurrent()) throw new EngineeringFlowError('工程或会话已切换，本次操作已停止。', 0, {stale: true});}
@@ -55,6 +58,12 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
   }
   async function readDraft(revisionId) {requireValid(validId(revisionId)); return draftValid(await get('/api/v1/draft-revisions', {revisionId}), revisionId);}
   async function listDrafts(beforeRevisionNumber) {
+    const pending=draftJournal.read();
+    if(pending){
+      if(pending.action!=='create-draft'||!validId(pending.ref.revisionId)||!validBase(pending.ref.basedOnRevisionId))throw Error('原草稿创建记录无法核验。');
+      const original=await readDraft(pending.ref.revisionId);requireValid(original.basedOnRevisionId===pending.ref.basedOnRevisionId);
+      await draftJournal.lock(()=>draftJournal.clear(pending));
+    }
     if (beforeRevisionNumber) requireValid(validVersion(beforeRevisionNumber));
     const payload = await get('/api/v1/draft-revisions/list', {limit: '50', ...(beforeRevisionNumber ? {beforeRevisionNumber} : {})});
     requireValid(validBase(payload.activeRevisionId) && validVersion(payload.projectRowVersion)
@@ -79,15 +88,17 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       && validBase(project.activeRevisionId ?? null) && ['active', 'pending_activation'].includes(project.status));
     const revisionId = makeId('draft'); requireValid(validId(revisionId));
     const basedOnRevisionId = project.activeRevisionId ?? null;
-    let draft;
-    try {draft = draftValid(await post('/api/v1/draft-revisions', {revisionId, expectedActiveRevisionId: basedOnRevisionId,
-      expectedProjectRowVersion: project.rowVersion, changeNote: '工程配置修改'}), revisionId);}
-    catch (error) {
-      if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
-      try {draft = await readDraft(revisionId);} catch (lookup) {
-        throw new EngineeringFlowError('编辑版本创建结果待核验，请在高级草稿中按 ID 查询。', lookup.status, {revisionId, stale: lookup.stale});
+    const draft=await draftJournal.lock(async()=>{
+      current();const pending=draftJournal.begin('create-draft',{revisionId,basedOnRevisionId});let created;
+      try{created=draftValid(await post('/api/v1/draft-revisions',{revisionId,expectedActiveRevisionId:basedOnRevisionId,expectedProjectRowVersion:project.rowVersion,changeNote:'工程配置修改'}),revisionId);}
+      catch(error){
+        if(!error.stale&&error.status>=400&&error.status<500&&error.status!==408){draftJournal.clear(pending);throw error;}
+        if(error.stale)throw error;
+        try{created=await readDraft(revisionId);}
+        catch(lookup){throw new EngineeringFlowError('编辑版本创建结果待核验，请查询原草稿；不会重复创建。',lookup.status,{revisionId,stale:lookup.stale});}
       }
-    }
+      requireValid(created.basedOnRevisionId===basedOnRevisionId);draftJournal.clear(pending);return created;
+    });
     requireValid(draft.basedOnRevisionId === basedOnRevisionId);
     return draft;
   }
@@ -137,6 +148,11 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     return taskValid(task, task);
   }
   async function restoreTask(cached) {
+    const record=journal.read();
+    if(record){
+      if(record.action!=='create'||record.ref.projectId!==projectId||!validId(record.ref.publicationId)||!validId(record.ref.revisionId)||!validId(record.ref.nodeId))throw Error('原发布任务身份无法核验。');
+      const original=await query(record.ref);await journal.lock(()=>journal.clear(record));return original;
+    }
     const task = await currentTask();
     if (task || !cached?.publicationId) return task;
     // A replacement database can reuse the origin, user and default project ID.
@@ -200,13 +216,17 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       if (task.status !== 'pending_authorization' || task.rowVersion !== existingTask.rowVersion
           || task.sourceRowVersion !== source.sourceRowVersion || task.artifactRowVersion !== artifactRowVersion)
         throw new EngineeringFlowError('原任务状态或来源已变化，请查询原任务后重新核对。', 409);
-    } else try {task = taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
-    catch (error) {
-      if (error.stale || ![0, 502, 503].includes(error.status)) throw error;
-      try {task = await recoverPublicationRead(()=>query(identity),{current:isCurrent,missing:true,attempts:readAttempts,wait:recoveryWait,onRetry:()=>progress('正在自动核验原发布任务的创建回执…')});} catch (lookup) {
-        throw new EngineeringFlowError('发布任务创建结果待核验，请查询此任务；系统不会重复创建或下发。', lookup.status, {task: identity, stale: lookup.stale});
+    } else task=await journal.lock(async()=>{
+      current();const record=journal.begin('create',identity);let created;
+      try{created=taskValid(await post(source.activationRequired ? '/api/v1/activation-tasks' : '/api/v1/publication-tasks', fields), identity);}
+      catch(error){
+        if(!error.stale&&error.status>=400&&error.status<500){journal.clear(record);throw error;}
+        if(error.stale)throw error;
+        try{created=await recoverPublicationRead(()=>query(identity),{current:isCurrent,missing:true,attempts:readAttempts,wait:recoveryWait,onRetry:()=>progress('正在核验原发布任务的创建回执…')});}
+        catch(lookup){throw new EngineeringFlowError('发布任务创建结果待核验，请查询原任务；系统不会重复创建或下发。',lookup.status,{task:identity,stale:lookup.stale});}
       }
-    }
+      journal.clear(record);return created;
+    });
     requireValid(task.status === 'pending_authorization' && task.expectedActualRevision === source.expectedActualRevision);
     const review = Object.freeze({task: Object.freeze(task), source: Object.freeze(source), channels: Object.freeze(structuredClone(nodeChannels)),
       revisionRowVersion, artifactRowVersion, mappingReview, activationRequired: source.activationRequired});

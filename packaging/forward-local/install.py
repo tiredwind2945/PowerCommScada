@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 
 
 def absolute_new(value):
@@ -22,6 +23,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prefix',required=True,help='new program directory')
     parser.add_argument('--data-dir',required=True,help='new private data directory')
+    parser.add_argument('--origin',required=True,help='exact loopback entry Origin')
+    parser.add_argument('--port',type=int,default=8000,help='internal HTTP port')
     args=parser.parse_args()
     source=Path(__file__).resolve().parent
     prefix=absolute_new(args.prefix); data=absolute_new(args.data_dir)
@@ -57,8 +60,12 @@ def main():
     shutil.copy2(source/'manifest.json',prefix/'manifest.json')
     data.mkdir(mode=0o700)
     if stat.S_IMODE(data.stat().st_mode)!=0o700: raise ValueError('private data directory permissions invalid')
+    env=dict(os.environ,LD_LIBRARY_PATH=str(prefix/'lib'))
+    env.pop('QT_PLUGIN_PATH',None);env.pop('QT_QPA_PLATFORM_PLUGIN_PATH',None)
+    subprocess.run([str(prefix/'bin/powercommscada-server'),'--instance','--initialize-instance','--initialize-only',
+                    '--data-dir',str(data),'--origin',args.origin,'--port',str(args.port)],env=env,check=True)
     print(f'程序目录: {prefix}\n数据目录: {data}')
-    print(f'运行: {prefix}/run.sh {data} <HTTPS-Origin> <内部HTTP端口>')
+    print(f'运行: {prefix}/run.sh {data} {args.origin} {args.port}')
 
 
 if __name__=='__main__':

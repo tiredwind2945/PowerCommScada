@@ -11,6 +11,7 @@
 #include "powercommscada/persistence/ThreadBoundResource.h"
 #include "powercommscada/project/Project.h"
 #include "powercommscada/project/EngineeringSetup.h"
+#include "powercommscada/project/EngineeringSourceOrder.h"
 
 #include "powercommscada/persistence/mysql/MySqlAuditAppend.h"
 #include <QSqlDatabase>
@@ -711,6 +712,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             QStringLiteral("MODEL_SOURCE_QUERY_INVALID")));
     if(page){
         bool invalid=page->selectedOnly&&page->pageNumber<1;
+        invalid|=page->includeOriginalOrder&&(page->pageNumber!=1||page->lastPage||page->channelId.isEmpty()||page->nodeId.isEmpty()||!page->pointType.isEmpty()||!page->search.isEmpty()||!page->acquiredOnly||page->selectedOnly);
         for(const auto &id:page->selectedPointIds)invalid|=!project::isForwardingIdentifier(id);
         QSet<int> indexes;for(int index:page->searchSelectionIndexes){invalid|=!page->selectedOnly||index<0||index>=page->selectedPointIds.size()||indexes.contains(index);indexes.insert(index);}
         if(invalid)return Result::failure(simpleError(DbErrorCode::InvalidData,QStringLiteral("已选映射范围无效"),QStringLiteral("SOURCE_SELECTION_INVALID")));
@@ -729,6 +731,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
         return Result::failure(std::move(error));
     };
     project::DraftRuntimeModelSource source;
+    QJsonObject orderSetup;
     {
         QSqlQuery revision(m_impl->database);
         revision.prepare(kSelectRevision + QStringLiteral("WHERE revision_id=? LIMIT 1"));
@@ -845,7 +848,7 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             source.sourceTotalPages=qMax(1,int((source.sourceTotalCount+page->pageSize-1)/page->pageSize));source.sourcePageNumber=page->lastPage?source.sourceTotalPages:qMin(page->pageNumber,source.sourceTotalPages);offset=qint64(source.sourcePageNumber-1)*page->pageSize;
             QSqlQuery setup(m_impl->database);setup.prepare(QStringLiteral("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?"));setup.addBindValue(revisionId.toString());
             if(!setup.exec())return fail(sqlError(QStringLiteral("无法读取采集通道名称"),setup.lastError(),QStringLiteral("SOURCE_PAGE_SETUP_FAILED")));
-            if(setup.next()){QJsonObject value;if(!project::decodeEngineeringSetup(setup.value(0).toByteArray(),&value))return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("工程采集资料无效"),QStringLiteral("SOURCE_PAGE_SETUP_INVALID")));for(const auto &item:value.value("sources").toArray()){const auto object=item.toObject();source.sourceChannelNames.insert(object.value("channelId").toString(),object.value("name").toString());}}
+            if(setup.next()){QJsonObject value;if(!project::decodeEngineeringSetup(setup.value(0).toByteArray(),&value))return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("工程采集资料无效"),QStringLiteral("SOURCE_PAGE_SETUP_INVALID")));if(page->includeOriginalOrder)orderSetup=value;for(const auto &item:value.value("sources").toArray()){const auto object=item.toObject();source.sourceChannelNames.insert(object.value("channelId").toString(),object.value("name").toString());}}
         }
         // Null QStrings bind as SQL NULL; an initial cursor must be empty text.
         QString afterPoint=page&&!page->afterPointId.isEmpty()?page->afterPointId:QStringLiteral("");
@@ -978,6 +981,24 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("中心计算配置无效"),QStringLiteral("MODEL_CALCULATION_INVALID")));
             source.calculations=std::move(configuration);
         }
+    }
+    if (page && page->includeOriginalOrder) {
+        bool matchingChannel=false;for(const auto &channel:source.channels)matchingChannel|=channel.channelId==page->channelId&&channel.nodeId==page->nodeId&&channel.protocolId==u"iec104";
+        if(!matchingChannel)return fail(simpleError(DbErrorCode::Conflict,"采集通道节点已变化","SOURCE_ORDER_CHANNEL_CHANGED"));
+        auto origins=orderSetup.value("generated").toObject().value("origins").toObject();
+        QSqlQuery provenance(m_impl->database);
+        provenance.prepare("SELECT point_id,CASE WHEN OCTET_LENGTH(origin_json)<=16384 THEN origin_json END FROM project_engineering_point_baselines WHERE revision_id=? AND JSON_UNQUOTE(JSON_EXTRACT(origin_json,'$.channelId'))=? ORDER BY point_id LIMIT 200001");
+        provenance.addBindValue(revisionId.toString());provenance.addBindValue(page->channelId);
+        if(!provenance.exec())return fail(sqlError("无法读取点表来源",provenance.lastError(),"SOURCE_ORDER_READ_FAILED"));
+        int count=0;while(provenance.next()) {
+            if(++count>200000)return fail(simpleError(DbErrorCode::CapacityExceeded,"点表来源超过预算","SOURCE_ORDER_LIMIT"));
+            const auto doc=QJsonDocument::fromJson(provenance.value(1).toByteArray());const auto id=provenance.value(0).toString();
+            if(!doc.isObject()||(origins.contains(id)&&origins.value(id)!=doc.object()))return fail(simpleError(DbErrorCode::InvalidData,"点表来源无效","SOURCE_ORDER_INVALID"));
+            origins.insert(id,doc.object());
+        }
+        const auto order=project::engineeringOriginalOrder(orderSetup,origins,page->channelId);
+        if(!order)return fail(simpleError(DbErrorCode::InvalidData,"原始点表顺序无法核验，请核对点表资料","SOURCE_ORDER_INVALID"));
+        source.originalOrder=*order;
     }
     if (!m_impl->database.commit()) {
         const QSqlError error = m_impl->database.lastError();

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,25 @@ class RuntimeTests(unittest.TestCase):
                        {'checks':[{'name':'transport','status':'ok'}]},
                        {'checks':[{'name':'module-lifecycle','status':'failed'},{'name':'transport','status':'ok'}]}):
             self.assertFalse(runtime.validate_scada_health({**valid,**change},'0.1.0',False))
+
+    def test_sqlite_entry_start_ignores_mysql_config_and_secret_files(self):
+        record,release=install_fixture(self.directory,'unconfigured','combined')
+        with sqlite3.connect(Path(record['dataDir'])/'scada/instance.sqlite') as db:
+            settings=json.loads(db.execute('SELECT settings FROM instance').fetchone()[0])
+            settings.update(port=unused_port());settings['origin']='http://127.0.0.1:'+str(settings['port'])
+            db.execute('UPDATE instance SET settings=?',(json.dumps(settings).encode(),))
+        # Deliberately remove future platform inputs. Initial setup is wholly
+        # independent of them; this fixture checks supervision, not business.
+        Path(record['configRefs']['scada']).unlink()
+        Path(record['configRefs']['scadaSecrets']).unlink()
+        with (patch.object(runtime,'configuration',side_effect=AssertionError('platform configuration read')),
+              patch.object(runtime,'secrets_environment',side_effect=AssertionError('platform secrets read'))):
+            try:
+                report=runtime.start(record,release,timeout=5)
+                self.assertTrue(report['components']['Scada']['processReady'])
+                self.assertEqual(set(report['components']),{'Scada'})
+            finally:
+                runtime.stop(record)
 
     def test_retained_business_incident_does_not_block_process_readiness(self):
         checks=[{'name':name,'status':'ok'} for name in ('module-lifecycle','transport','forward-ingress')]

@@ -2,6 +2,10 @@ add_subdirectory(forward)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME powercommscada_instance_entry
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/acceptance/test_instance_entry.py"
+            --binary "$<TARGET_FILE:powercommscada-server>")
+    set_tests_properties(powercommscada_instance_entry PROPERTIES TIMEOUT 120 LABELS "deployment;sqlite;fault")
     foreach(_instance_check IN ITEMS host maintenance generation restore)
         add_test(NAME powercommscada_instance_${_instance_check}
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/packaging/product/tests/test_instance_${_instance_check}.py")
@@ -62,6 +66,8 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${POWERCOMMSCADA_ACCEPTANCE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/e2e/template-cross-project/test_driver.py")
     add_test(NAME powercommscada_contract_unbound_point
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_unbound_point.py")
+    add_test(NAME powercommscada_contract_forwarding_source_page
+        COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_forwarding_source_page.py")
     add_test(NAME powercommscada_contract_calculated_alarm
         COMMAND "${POWERCOMMSCADA_CONTRACT_PYTHON}" "${PROJECT_SOURCE_DIR}/tests/contracts/test_calculated_alarm.py")
     add_test(NAME powercommscada_contract_history_extensions
@@ -269,6 +275,9 @@ if(POWERCOMMSCADA_NODE_EXECUTABLE)
     add_test(NAME powercommscada_web_configuration_lifecycle
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/configuration-lifecycle.test.mjs")
+    add_test(NAME powercommscada_web_configuration_recovery
+        COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
+            "${PROJECT_SOURCE_DIR}/web/tests/configuration-recovery.test.mjs")
     add_test(NAME powercommscada_web_engineering_workflow
         COMMAND "${POWERCOMMSCADA_NODE_EXECUTABLE}" --test
             "${PROJECT_SOURCE_DIR}/web/tests/engineering-workflow.test.mjs")

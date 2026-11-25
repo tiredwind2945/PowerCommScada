@@ -11,17 +11,31 @@ import deploy
 
 
 DAEMON = r'''#!/usr/bin/python3
-import argparse, json, os, signal, socket, sys
+import argparse, json, os, signal, socket, sys, sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 if '--version' in sys.argv:
     print('powercommscada-server 0.1.0')
+    sys.exit(0)
+if '--instance' in sys.argv and '--initialize-only' in sys.argv:
+    def option(name): return sys.argv[sys.argv.index(name)+1]
+    settings = {'listen':'127.0.0.1','port':int(option('--port')),'origin':option('--origin'),
+                'scadaConfig':option('--scada-config'),'scadaSecrets':option('--scada-secrets'),
+                'managedForwardConfig':option('--managed-forward-config')}
+    file = option('--data-dir')+'/instance.sqlite'
+    fd = os.open(file, os.O_CREAT|os.O_EXCL|os.O_RDWR, 0o600);os.close(fd)
+    with sqlite3.connect(file) as db:
+        db.execute('PRAGMA user_version=1')
+        db.execute('CREATE TABLE instance(id INTEGER PRIMARY KEY, settings BLOB)')
+        db.execute('INSERT INTO instance VALUES(1,?)',(json.dumps(settings).encode(),))
     sys.exit(0)
 if '--managed-snapshot' in sys.argv:
     notification = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     notification.sendto(b'READY=1', os.environ['NOTIFY_SOCKET'])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     while True: signal.pause()
-if '-c' in sys.argv:
+if '--instance' in sys.argv:
+    port = int(sys.argv[sys.argv.index('--port')+1]);component = 'Instance'
+elif '-c' in sys.argv:
     config = json.load(open(sys.argv[sys.argv.index('-c')+1]))
     port = config['http']['port']
     component = 'Scada'
@@ -33,6 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         if component == 'Scada':
             report = {'service':'powercommscada-server','version':'0.1.0','status':'ok',
                       'checks':[{'name':n,'status':'ok'} for n in ('module-lifecycle','transport','forward-ingress')]}
+        elif component == 'Instance': report = {'schemaVersion':'1','phase':'unconfigured','business':None}
         else: report = {'data':{'status':'ready'}}
         body = json.dumps(report).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(body)))

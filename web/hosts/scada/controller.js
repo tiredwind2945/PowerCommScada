@@ -1,3 +1,5 @@
+import {readPublicationCache,rememberPublicationCache,clearPublicationCache,publicationCacheKey} from '../../features/project/publication-cache.mjs';
+import {withPendingWriteLock} from '../../features/project/pending-write.mjs';
 import {recoverPublicationRead} from '../../features/project/publication-read.mjs';
 import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {supportsReports} from '../../features/reports/client.mjs';
@@ -1469,7 +1471,7 @@ function simpleClient(onProgress = () => {}, generation) {
   const epoch = state.epoch;
   const selectionSerial = data.selectionSerial;
   if (!ui?.createEngineeringWorkflow) return null;
-  return ui.createEngineeringWorkflow({projectId, csrfToken: state.csrfToken,
+  return ui.createEngineeringWorkflow({actorUserId:state.session?.user?.userId,projectId, csrfToken: state.csrfToken,
     fetchImpl: fetch, isCurrent: () => data === state.engineering && epoch === state.epoch
       && projectId === data.selectedProjectId && selectionSerial === data.selectionSerial
       && (generation === undefined || generation === data.flow.generation),
@@ -1635,12 +1637,11 @@ function cancelSimpleReview(returnToEditing = true) {
 function rememberSimplePublication(task) {
   const userId = state.session?.user?.userId;
   if (!userId) return;
-  try {window.sessionStorage?.setItem(`powercomm-publication:${userId}:${task.projectId}`,
-    JSON.stringify({publicationId: task.publicationId, revisionId: task.revisionId, nodeId: task.nodeId,
+  rememberPublicationCache(userId,task.projectId,{publicationId: task.publicationId, revisionId: task.revisionId, nodeId: task.nodeId,
       dispatchAttempted: state.engineering.flow.task?.publicationId === task.publicationId && state.engineering.flow.dispatchAttempted === true,
       autoRuntime: state.engineering.flow.task?.publicationId === task.publicationId && state.engineering.flow.enterRuntimeOnComplete === true,
       runtimeTarget:state.engineering.flow.runtimeTarget, inline:state.engineering.flow.inline===true,
-      dispatchFailure:state.engineering.flow.dispatchFailure || '', dispatchRejection:state.engineering.flow.dispatchRejection || null}));} catch (_) {}
+      dispatchFailure:state.engineering.flow.dispatchFailure || '', dispatchRejection:state.engineering.flow.dispatchRejection || null});
 }
 
 async function restoreSimplePublication() {
@@ -1649,7 +1650,8 @@ async function restoreSimplePublication() {
   if(hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId})){flow.restored=true;flow.phase='idle';return;}
   let cached;
   const cacheKey = `powercomm-publication:${state.session.user.userId}:${data.selectedProjectId}`;
-  try {cached = JSON.parse(window.sessionStorage?.getItem(cacheKey) || 'null');} catch (_) {}
+  try {cached=readPublicationCache(state.session.user.userId,data.selectedProjectId);}
+  catch(error){flow.phase='restore_error';flow.message=error.message;renderEngineering();return;}
   const client = simpleClient(); if (!client) return;
   const generation = flow.generation;
   flow.phase = 'restoring'; flow.message = '正在读取原发布任务状态…'; renderEngineering();
@@ -1658,7 +1660,7 @@ async function restoreSimplePublication() {
     if (data !== state.engineering || generation !== flow.generation) return;
     flow.client = client; flow.restored = true; flow.publishDenied = false;
     if (!verified) {
-      try {window.sessionStorage?.removeItem(cacheKey);} catch (_) {}
+      clearPublicationCache(state.session.user.userId,data.selectedProjectId);
       flow.phase = 'idle'; flow.message = ''; renderEngineering(); return;
     }
     flow.dispatchAttempted = cached?.publicationId === verified.publicationId && cached.dispatchAttempted === true;
@@ -1884,10 +1886,17 @@ async function publishSimpleConfiguration(requestedRevision) {
 }
 
 async function confirmSimplePublication() {
+  const actor=state.session?.user?.userId,project=state.engineering.selectedProjectId;
+  try{return await withPendingWriteLock(publicationCacheKey(actor,project),()=>confirmSimplePublicationLocked());}
+  catch(error){state.engineering.flow.phase='restore_error';state.engineering.flow.message=error.message||'原任务需要核查，尚未发送新的下发请求。';renderEngineering();}
+}
+async function confirmSimplePublicationLocked() {
   const data = state.engineering;
   const flow = data.flow;
   if (flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId) return;
   const review = flow.review;
+  const cached=readPublicationCache(state.session.user.userId,data.selectedProjectId);
+  if(cached?.publicationId===review.task.publicationId&&cached.dispatchAttempted&&!cached.dispatchRejection)throw Error('原任务已经提交过下发，请查询原任务。');
   flow.dispatchFailure = ''; flow.dispatchRejection = null; flow.nodeOffline = false;
   flow.enterRuntimeOnComplete = true;
   data.showCompletedPublication = false;
@@ -1919,7 +1928,7 @@ function applySimpleTask(task) {
   if(task.status==='expired') {
     flow.task=null;flow.review=null;flow.phase='idle';flow.dispatchAttempted=false;flow.enterRuntimeOnComplete=false;
     flow.message='未发布任务已取消，已保存配置保持不变。';data.publication=null;data.showOriginalPublication=false;data.showCompletedPublication=false;
-    try {window.sessionStorage?.removeItem(`powercomm-publication:${state.session.user.userId}:${data.selectedProjectId}`);} catch (_) {}
+    clearPublicationCache(state.session.user.userId,data.selectedProjectId);
     data.editingMessage=flow.message;data.view='setup';renderEngineering();return;
   }
   flow.task = task; data.publication = task;

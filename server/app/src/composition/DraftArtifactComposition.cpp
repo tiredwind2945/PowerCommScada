@@ -254,6 +254,7 @@ public:
             return persistence::DbResult<project::LogicalPoint>::failure({
                 persistence::DbErrorCode::NotFound, QStringLiteral("草稿修订不存在"),
                 QStringLiteral("DRAFT_REVISION_NOT_FOUND"), false});
+        if(!request.referencePointId.isEmpty())return m_points->createReferencedInDraft(request.point,request.expectedRevisionRowVersion,request.referencePointId,request.expectedReferenceRowVersion);
         return m_points->createInDraft(request.point,
                                        request.expectedRevisionRowVersion);
     }
@@ -324,7 +325,7 @@ public:
                 return Result::failure({persistence::DbErrorCode::InvalidData,
                     QStringLiteral("不能混用页码与游标"), QStringLiteral("POINT_PAGE_INVALID"), false});
             const auto numbered = m_points->pageInChannel(request.revisionId, request.channelId,
-                request.searchText, request.pageNumber, request.limit, request.lastPage);
+                request.searchText, request.pageNumber, request.limit, request.lastPage,request.pointKind);
             if (!numbered) return Result::failure(numbered.error());
             page.points = numbered.value().points;
             page.pageNumber = numbered.value().pageNumber;

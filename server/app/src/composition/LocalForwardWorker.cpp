@@ -79,8 +79,26 @@ public:
         }
         return reply;
     }
-    Reply saveDraft(const QString &id,const QJsonObject &configuration,qint64 base) { return draftReply(m_store->saveDraft(id,configuration,base)); }
-    Reply readDraft(const QString &id) { return draftReply(m_store->readDraft(id)); }
+    Reply saveDraft(const QString &id,const QJsonObject &configuration,qint64 base) {
+        for(const auto &entry:configuration.value("channels").toArray()){
+            const auto channel=entry.toObject();QString error;
+            if(channel.contains("pointTable")&&!integration::forward_::validateLocalForwardPointTable(channel.value("id").toString(),channel.value("pointTable").toObject(),&error))
+                return {Coordinator::Status::Invalid,{}, {},"SOURCE_BASELINE_INVALID",error,false,{}};
+        }
+        return draftReply(m_store->saveDraft(id,configuration,base));
+    }
+    Reply readDraft(const QString &id,bool includeConfiguration=false) {
+        const auto value=m_store->readDraft(id);auto reply=draftReply(value);
+        if(value.ok()&&includeConfiguration)reply.snapshot=value.draft.candidate;
+        return reply;
+    }
+    Reply listDrafts() {
+        const auto value=m_store->listDrafts();Reply reply;
+        reply.status=value.ok()?Coordinator::Status::Ok:Coordinator::Status::StorageError;reply.code=value.ok()?"OK":value.error;
+        for(const auto &draft:value.drafts){Store::DraftResult entry;entry.status=Store::Status::Ok;entry.draft=draft;reply.drafts.append(draftReply(entry).draft);}
+        return reply;
+    }
+    Reply discardDraft(const QString &id,qint64 base,const QByteArray &sha) {return draftReply(m_store->discardDraft(id,base,sha));}
     Reply publishDraft(const QString &id) {
         const auto result=m_coordinator->publishDraft(id);
         m_needReconcile=result.status==Coordinator::Status::Unknown;
@@ -91,7 +109,7 @@ public:
         return value.ok() ? Reply{Coordinator::Status::Ok,value.snapshot,{},"OK",{},false,{}}
                           : Reply{Coordinator::Status::StorageError,{}, {},value.error,{},false,{}};
     }
-    Reply readDirectory() {
+    Reply readDirectory(bool includeSourceFiles) {
         auto snapshot=m_snapshot;
         const auto configuration=snapshot.configuration;
         QHash<QString,int> pointCounts, mappingCounts;
@@ -100,8 +118,14 @@ public:
         QJsonObject pointsByChannel, mappingsByDestination;
         for (auto it=pointCounts.cbegin();it!=pointCounts.cend();++it) pointsByChannel.insert(it.key(),it.value());
         for (auto it=mappingCounts.cbegin();it!=mappingCounts.cend();++it) mappingsByDestination.insert(it.key(),it.value());
+        QJsonArray channels;
+        for(const auto &entry:configuration.value("channels").toArray()){
+            auto channel=entry.toObject();const auto table=channel.take("pointTable").toObject();
+            if(includeSourceFiles&&!table.isEmpty()){channel["sourceFile"]=table.value("file");channel["sourceResolutions"]=table.value("resolutions");}
+            channels.append(channel);
+        }
         snapshot.configuration=QJsonObject{{"schemaVersion",1},
-            {"channels",configuration.value("channels")},
+            {"channels",channels},
             {"destinations",configuration.value("destinations")},
             {"pointCounts",pointsByChannel},{"mappingCounts",mappingsByDestination}};
         return {Coordinator::Status::Ok,snapshot,{},"OK",{},false,{}};
@@ -262,9 +286,12 @@ public:
     }
     Reply parsePointTable(const integration::forward_::LocalForwardPointImportRequest &request) {
         const auto parsed=integration::forward_::importLocalForwardPoints(request);
-        if (!parsed.ok()) return {Coordinator::Status::Invalid,{}, {},parsed.code,parsed.message,false,{}};
+        if (!parsed.ok()) {
+            Reply result{Coordinator::Status::Invalid,{}, {},parsed.code,parsed.message,false,{}};
+            result.pointFileCheck=parsed.check;result.reimportReport=parsed.reimportReport;return result;
+        }
         Reply result; result.status=Coordinator::Status::Ok; result.code="OK";
-        result.snapshot.configuration=parsed.configuration;
+        result.snapshot.configuration=parsed.configuration;result.pointFileCheck=parsed.check;result.reimportReport=parsed.reimportReport;
         return result;
     }
 private:
@@ -319,10 +346,12 @@ QFuture<Reply> LocalForwardWorker::submit(std::function<Reply(Worker &)> action)
     return future;
 }
 QFuture<Reply> LocalForwardWorker::saveDraft(QString id,QJsonObject configuration,qint64 base) { return submit([id=std::move(id),configuration=std::move(configuration),base](Worker &w){return w.saveDraft(id,configuration,base);}); }
-QFuture<Reply> LocalForwardWorker::readDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.readDraft(id);}); }
+QFuture<Reply> LocalForwardWorker::readDraft(QString id,bool includeConfiguration) { return submit([id=std::move(id),includeConfiguration](Worker &w){return w.readDraft(id,includeConfiguration);}); }
+QFuture<Reply> LocalForwardWorker::listDrafts() {return submit([](Worker &w){return w.listDrafts();});}
+QFuture<Reply> LocalForwardWorker::discardDraft(QString id,qint64 base,QByteArray sha) {return submit([id=std::move(id),base,sha=std::move(sha)](Worker &w){return w.discardDraft(id,base,sha);});}
 QFuture<Reply> LocalForwardWorker::publishDraft(QString id) { return submit([id=std::move(id)](Worker &w){return w.publishDraft(id);}); }
 QFuture<Reply> LocalForwardWorker::read() { return submit([](Worker &w){return w.read();}); }
-QFuture<Reply> LocalForwardWorker::readDirectory() { return submit([](Worker &w){return w.readDirectory();}); }
+QFuture<Reply> LocalForwardWorker::readDirectory(bool includeSourceFiles) { return submit([includeSourceFiles](Worker &w){return w.readDirectory(includeSourceFiles);}); }
 QFuture<Reply> LocalForwardWorker::readSelection(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readSelection(query);}); }
 QFuture<Reply> LocalForwardWorker::readCatalog(QJsonObject query) { return submit([query=std::move(query)](Worker &w){return w.readCatalog(query);}); }
 QFuture<Reply> LocalForwardWorker::inspect() { return submit([](Worker &w){return w.inspect();}); }

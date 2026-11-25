@@ -1,0 +1,68 @@
+{
+  "operationId": "cc31964e-2e80-4bb3-b9dc-cd1fbfee4969",
+  "beforeOffline": {
+    "payload": {
+      "lastFailureCode": "CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED",
+      "minimumAcceptedAt": {
+        "nanos": 849000000,
+        "seconds": "1795603092"
+      },
+      "nextSequence": "1",
+      "pendingBytes": "0",
+      "pendingCount": "0",
+      "protectedFrom": {
+        "nanos": 349000000,
+        "seconds": "1795602753"
+      },
+      "retiredThrough": "0",
+      "runId": "e3fe91c1-dbc6-4aad-a028-c959e28d792a",
+      "state": "interrupted",
+      "unclean": true
+    },
+    "recordId": "calculated-history",
+    "recordType": "producer",
+    "rowVersion": "12357",
+    "schemaVersion": 1,
+    "target": {
+      "kind": "producer",
+      "nodeId": "",
+      "pointId": "",
+      "projectId": "",
+      "streamId": ""
+    }
+  },
+  "after": {
+    "payload": {
+      "lastFailureCode": "CALCULATED_PRODUCER_PREVIOUS_RUN_UNSEALED",
+      "minimumAcceptedAt": {
+        "nanos": 849000000,
+        "seconds": "1795603092"
+      },
+      "nextSequence": "1",
+      "pendingBytes": "0",
+      "pendingCount": "0",
+      "protectedFrom": {
+        "nanos": 349000000,
+        "seconds": "1795602753"
+      },
+      "retiredThrough": "0",
+      "runId": "e3fe91c1-dbc6-4aad-a028-c959e28d792a",
+      "state": "sealed",
+      "unclean": false
+    },
+    "recordId": "calculated-history",
+    "recordType": "producer",
+    "rowVersion": "12358",
+    "schemaVersion": 1,
+    "target": {
+      "kind": "producer",
+      "nodeId": "",
+      "pointId": "",
+      "projectId": "",
+      "streamId": ""
+    }
+  },
+  "rowsChanged": 1,
+  "businessDataChanged": false,
+  "failureCodeRetained": true
+}

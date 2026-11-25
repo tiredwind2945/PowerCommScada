@@ -35,8 +35,9 @@ bool number(const QString &text,int maximum,int *out) {
 }
 }
 LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointImportRequest &request) {
-    if (request.content.isEmpty() || request.content.size()>Reader::MaximumBytes
-        || request.headerRow<1 || request.headerRow>1000)
+    if(request.reimport)return reimportLocalForwardPoints(request);
+    if (request.file.isEmpty() && (request.content.isEmpty() || request.content.size()>Reader::MaximumBytes
+        || request.headerRow<1 || request.headerRow>1000))
         return failure("IMPORT_LIMIT",QStringLiteral("点表文件或表头行超出限制"));
     const auto base=PowerCommForwarder::LocalForwardConfigStore::validate(request.configuration);
     if (!base.ok()) return failure("CONFIG_INVALID",QStringLiteral("当前配置无效"));
@@ -46,15 +47,15 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         if (channel.value("id").toString()==request.channelId && channel.value("protocol")=="iec104") channelFound=true;
     }
     if (!channelFound) return failure("CHANNEL_INVALID",QStringLiteral("采集通道不存在或协议不支持"));
-    if (request.autoRecognize) {
+    if (!request.file.isEmpty() || request.autoRecognize) {
         // Reuse the original engineering parser only as a bounded in-memory
         // projection. Its synthetic envelope, input bytes, report and generated
         // baseline never become a saved local configuration or a legacy API.
-        if (!request.columns.isEmpty() || request.generateIds || request.defaultTypeId
+        if (request.file.isEmpty() && (!request.columns.isEmpty() || request.generateIds || request.defaultTypeId
             || request.ioaStart<1 || request.ioaStart>16777215
-            || (request.dataEndRow && (request.dataEndRow<=request.headerRow || request.dataEndRow>11000)))
+            || (request.dataEndRow && (request.dataEndRow<=request.headerRow || request.dataEndRow>11000))))
             return failure("COLUMNS_INVALID",QStringLiteral("自动识别不能同时指定列、点位标识或固定类型"));
-        if (request.format!="csv" && request.format!="tsv" && request.format!="txt"
+        if (request.file.isEmpty() && request.format!="csv" && request.format!="tsv" && request.format!="txt"
             && request.format!="xls" && request.format!="xlsx")
             return failure("FORMAT_UNSUPPORTED",QStringLiteral("点表格式不支持"));
         using namespace powercommscada::project;
@@ -64,23 +65,17 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
             {"sha256",fileHash},{"sheetName",request.sheetName},{"headerRow",request.headerRow},
             {"mapping",QJsonObject{}},{"defaults",QJsonObject{}},{"autoRecognize",true},{"ioaStart",request.ioaStart}};
         if(request.dataEndRow)file.insert("dataEndRow",request.dataEndRow);
-        const QJsonObject source{{"channelId",request.channelId},{"name","source"},{"vendor",""},
-            {"protocolId","iec104"},{"nodeId","local-node"},{"remoteAddress","127.0.0.1"},
-            {"port",2404},{"commonAddress",1},{"stationTimeZone","UTC"},{"equipmentCode",""},
-            {"equipmentName",""},{"category","general"},{"stationCode","site"},{"stationName",""},
-            {"files",QJsonArray{file}}};
-        auto setup=emptyEngineeringSetup(u"local-project",u"forward");setup["sources"]=QJsonArray{source};
-        EngineeringSnapshot snapshot;snapshot.project.projectId="local-project";snapshot.project.name="local";
-        snapshot.revision.projectId="local-project";snapshot.revision.revisionId="local-input";
-        snapshot.setup={"local-project","local-input",1,QJsonDocument(setup).toJson(QJsonDocument::Compact)};
-        // The local importer needs point identity and source order, not the
-        // full engineering review cards or preview sample enrichment.
-        const auto plan=planEngineeringSetup(snapshot,{"local-node"},EngineeringPlanDetail::LocalPointImport);
+        if(!request.file.isEmpty())file=request.file;
+        QString validation;
+        const auto plan=planEngineeringPointFile(file,request.channelId,&validation);
+        if(!validation.isEmpty())return failure("ENGINEERING_POINT_FILE_INVALID",validation);
+        const auto check=engineeringPointFileCheck(plan,file,request.channelId);
         if (!plan.ready) {
             const auto issues=plan.report.value("issues").toArray();
             const auto issue=issues.isEmpty()?QJsonObject{}:issues.first().toObject();
-            return failure(issue.value("code").toString("IMPORT_INVALID"),
-                issue.value("message").toString(QStringLiteral("点表自动识别失败")),issue.value("row").toInt());
+            auto result=failure(issue.value("code").toString("IMPORT_INVALID"),
+                issue.value("message").toString(QStringLiteral("点表检查未通过")),issue.value("row").toInt());
+            result.check=check;return result;
         }
         if (plan.projection.points.isEmpty() || plan.projection.points.size()>Reader::MaximumRows)
             return failure("ROW_LIMIT",QStringLiteral("点表没有数据或超过 10000 条记录"));
@@ -118,7 +113,7 @@ LocalForwardPointImportResult importLocalForwardPoints(const LocalForwardPointIm
         config.insert("points",points);
         const auto checked=PowerCommForwarder::LocalForwardConfigStore::validate(config);
         if(!checked.ok())return failure("CONFIG_INVALID",checked.error);
-        return {checked.snapshot.configuration,{}, {},0,int(plan.projection.points.size())};
+        return {checked.snapshot.configuration,{}, {},0,int(plan.projection.points.size()),check};
     }
     if(request.ioaStart!=1 || request.dataEndRow)
         return failure("COLUMNS_INVALID",QStringLiteral("列映射模式不支持顺序地址或结束行"));

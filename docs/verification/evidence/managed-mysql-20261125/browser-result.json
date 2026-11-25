@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "temporaryInstance": {
+    "singleSubmitPlatformSelection": true,
+    "administratorDatabaseInput": false,
+    "automaticAuxiliaryLogin": true,
+    "logoutStillReselectable": true
+  },
+  "live18080": {
+    "singleSubmitAuxiliary": true,
+    "automaticDatabasePreparation": true,
+    "automaticPlatformLogin": true,
+    "noEngineeringConfigurationSaved": true,
+    "verificationSessionLoggedOut": true,
+    "logoutReselectable": true
+  }
+}
