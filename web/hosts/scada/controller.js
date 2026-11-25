@@ -333,7 +333,7 @@ function reportAuxiliaryFrame(){
  auxiliaryFrameQueued=true;queueMicrotask(()=>{
   auxiliaryFrameQueued=false;if(disposed)return;
   const navigation=Object.fromEntries(['setup',...engineeringViews].map(id=>{const button=dom.querySelector(`#engineering-nav-${id}`);return [id,{hidden:!!button?.hidden,disabled:!button||button.disabled}];}));
-  const next={engineeringView:state.engineering.view,opsView:state.opsView,pending:state.engineering.pendingEdits||simpleFlowLocked(),navigation};
+  const next={engineeringView:state.engineering.view,controlSection:state.engineering.controlSection||'actions',opsView:state.opsView,pending:state.engineering.pendingEdits||simpleFlowLocked(),navigation};
   const key=JSON.stringify(next);if(key===auxiliaryFrameKey)return;auxiliaryFrameKey=key;callbacks.onAuxiliaryState?.(next);
  });
 }
@@ -660,7 +660,7 @@ function renderEngineering() {
     refreshVersion: data.forwardingRefreshVersion, visible: data.view === "forwarding",
     onPublish: revisionId=>{if(current())window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);},
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
-  ui?.updateControl?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,
+  ui?.updateControl?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,controlSection:data.controlSection||'actions',
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
   ui?.updateEquipment?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
     openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: !data.browsingPublished&&data.view === "equipment"&&currentPath==='/engineering',
@@ -2881,8 +2881,9 @@ function openAuxiliaryEngineering(reference={}){
     else{stopSimplePolling();state.engineering=emptyEngineering();state.engineering.selectedProjectId=projectId;}
   }
   const next=state.engineering;next.openReference=reference.projectId?{...reference,nonce:++state.opsOpenNonce}:null;
-  next.targetView=reference.target==='placement'?'placement':reference.target==='equipment'?'equipment':'';
-  next.browsingPublished=true;next.editingRequested=false;next.view=next.targetView||'overview';state.opsReturnReference=next.openReference;
+  next.controlSection=reference.controlSection==='lighting'?'lighting':'actions';
+  next.targetView=['placement','equipment','control','alarms','screens','forwarding'].includes(reference.target)?reference.target:'';
+  next.browsingPublished=true;next.editingRequested=false;next.view=['control','alarms','screens','forwarding'].includes(next.targetView)?'overview':next.targetView||'overview';state.opsReturnReference=next.openReference;
   void navigate('/engineering');
 }
 
@@ -2920,7 +2921,7 @@ function renderRoute() {
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
     userName:state.session?.user?.displayName||state.session?.user?.username||'',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,
-    onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment"].includes(view)){state.opsView=view;renderRoute();}},
+    onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment","reports"].includes(view)){state.opsView=view;renderRoute();}},
     onOpenDiagnostics:activeModules.has('pointDiagnostics')?reference=>{if(!reference?.pointId)return;state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,diagnostics:true,history:false,nonce:++state.opsOpenNonce};state.opsView='realtime';renderRoute();}:undefined,
     onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? openAuxiliaryEngineering : undefined});
@@ -3270,6 +3271,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if(disposed||callbacks.context?.business!=='auxiliary')return;
     if(action.workspace==='engineering'){
       if(!workspaces().some(workspace=>workspace.entryPath==='/engineering'))return;
+      if(action.view==='control'&&canSelectEngineeringView('control'))state.engineering.controlSection=action.controlSection==='lighting'?'lighting':'actions';
       if(action.view==='setup')openSetupView();else if(action.view)selectEngineeringView(action.view);else navigate('/engineering');
     }else if(action.workspace==='ops'){
       if(!workspaces().some(workspace=>workspace.entryPath==='/ops'))return;

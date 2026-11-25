@@ -1,4 +1,9 @@
 /* Existing live-data, portal and device-detail adapters; v1 overview overrides excluded. */
+.aux-native .v2-published-scene-status{margin:4px 0 0;font-size:11px;color:var(--muted);line-height:1.45}
+.aux-native .v2-published-lighting details{position:relative}
+.aux-native .v2-published-lighting details[open]{display:flex;flex-wrap:wrap;gap:6px}
+.aux-native .v2-published-lighting .v2-control-button{white-space:nowrap}
+.aux-native .pc-control-intent{padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
 /* Host boundaries only. All page layout, themes, panels, markers, dialogs and
    navigation come directly from aux-control-review's original stylesheets. */
 .aux-native{position:relative;height:100dvh;min-width:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;isolation:isolate}

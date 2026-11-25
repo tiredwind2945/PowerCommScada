@@ -84,3 +84,14 @@ test('device-scoped runtime retains original command verification without projec
  assert.match(markup,/查询控制命令 ID/);assert.match(markup,/设备控制默认关闭/);
  assert.doesNotMatch(markup,/aria-label="控制工程 ID"|联动方案与执行记录/);
 });
+test('an auxiliary action intent is named explicitly while unavailable targets stay closed',()=>{
+ const intent={projectId:'project-1',revisionId:'revision-1',equipmentId:'light-1',action:'close',label:'开启'};
+ const markup=render(ControlRuntime,{equipmentId:'light-1',intent,context:{visible:true,projectId:'project-1',revisionId:'revision-1',actorUserId:'actor-1'}});
+ assert.match(markup,/所选操作：开启/);assert.match(markup,/仅列出此设备对应的已发布动作/);
+ assert.doesNotMatch(markup,/确认模拟控制申请|确认申请<|核对并申请模拟合闸/);
+});
+test('lighting-only configuration retains draft recovery and has a way to discard unsaved scene edits',()=>{
+ const markup=render(ControlEditor,{sceneOnly:true,context:{visible:true,editable:true,projectId:'project-1',revisionId:'draft-1',actorUserId:'actor-1'}});
+ assert.match(markup,/保存照明场景草稿/);assert.match(markup,/取消未保存改动/);assert.match(markup,/随工程版本发布/);
+ assert.match(markup,/hidden=""[^>]*>新增目标/);
+});

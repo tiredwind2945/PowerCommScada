@@ -19,6 +19,15 @@
 .aux-v2-frame .aux-prototype-host {height:calc(100dvh - 68px);}
 .aux-v2-frame .aux-v2-connected-runtime > .scada-workspace:not([data-workspace="ops"]) {padding:24px;}
 .aux-v2-frame .cfg-sidebar .cfg-nav-group button:disabled {opacity:.5;cursor:not-allowed;}
+.aux-v2-frame .cfg-lighting-editor {display:flex;flex-direction:column;gap:14px;min-width:0;}
+.aux-v2-frame .cfg-light-scene-picker {max-width:480px;}
+.aux-v2-frame .cfg-light-scene-form {border:0;padding:0;margin:0;min-width:0;}
+.aux-v2-frame .cfg-light-scene-form>legend {font-size:16px;font-weight:600;padding:0 0 14px;}
+.aux-v2-frame .cfg-light-scene-form>.cfg-remove {margin-top:16px;}
+.aux-v2-frame .cfg-light-scene-target {flex-wrap:wrap;}
+.aux-v2-frame .cfg-light-scene-target>label {flex:1 0 100%;}
+.aux-v2-frame .cfg-light-scene-target>label select {max-width:100%;}
+.aux-v2-frame .cfg-light-scene-target .cfg-scene-action-group {flex-shrink:0;}
 @media(max-width:760px){
  .aux-v2-frame .topbar {height:auto;min-height:68px;flex-wrap:wrap;gap:6px;padding:8px 12px;}
  .aux-v2-frame .brand {margin-right:auto;}

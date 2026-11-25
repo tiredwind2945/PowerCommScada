@@ -6,6 +6,7 @@ import {EquipmentPlacement} from '../../workspaces/engineering/EquipmentPlacemen
 import {ProjectSetup} from '../../workspaces/engineering/ProjectSetup.jsx';
 import {PublishedConfiguration} from '../../workspaces/engineering/PublishedConfiguration.jsx';
 import {ControlEditor} from '../../features/control/ControlEditor.jsx';
+import {AuxiliaryControlEditor} from '../../features/auxiliary/v2/AuxiliaryControlEditor.jsx';
 import {ControlRuntime} from '../../features/control/ControlRuntime.jsx';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
@@ -77,7 +78,7 @@ export function createScadaViews(container) {
     update(context) { render("channel-management-root", ScadaChannels, context, `${context.epoch}:${context.projectId}`); },
     updatePoints(context) { render("point-management-root", ScadaPoints, context, `${context.epoch}:${context.projectId}`); },
     updateBindings(context) { render("binding-management-root", ScadaBindings, context, `${context.epoch}:${context.projectId}`); },
-    updateControl(context) { render("control-management-root", ControlEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateControl(context) { render("control-management-root", context.business==='auxiliary'?AuxiliaryControlEditor:ControlEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateControlRuntime(context) { render("control-runtime-root", ControlRuntime, context, context.epoch); },
     updateWorkspaceAlarmReminder(context) { render("workspace-alarm-reminder-root", WorkspaceAlarmReminder, context, `${context.epoch}:${context.projectId||""}`); },
   };
