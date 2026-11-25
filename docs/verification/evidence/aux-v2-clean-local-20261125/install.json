@@ -1,0 +1,26 @@
+{
+  "oldInstanceId": "03325fc7-9468-4700-b991-318787f7558f",
+  "oldBusiness": "auxiliary",
+  "oldVersion": 8,
+  "oldPointCount": 2136,
+  "oldPrivateMysqlUuid": "d56643da-e8ad-11f1-98e4-48ea624ba0e3",
+  "oldPrivateMysqlDeleted": true,
+  "oldTreeDeletedBeforeInstall": true,
+  "newInstanceId": "fd2579ec-dac5-41c3-a4d1-beef107f0827",
+  "business": null,
+  "version": 0,
+  "phase": "unconfigured",
+  "packageId": "0.1.0-fd813390a190-20261125T142005Z",
+  "packageSha256": "48b4fa02821e2be5b40df6ad00296c394f39e5ed2f5fa716d9cc06db5bad3d8a",
+  "root": "/home/epacs/powercommscada-instance-20261125",
+  "tables": {
+    "instance": 1,
+    "operations": 0,
+    "audit": 0
+  },
+  "managedMysqlAbsent": true,
+  "localConfigAbsent": true,
+  "secretsTemplateOnly": true,
+  "sharedMysqlPid": 236639,
+  "sharedMysqlStartTicks": "113466593"
+}

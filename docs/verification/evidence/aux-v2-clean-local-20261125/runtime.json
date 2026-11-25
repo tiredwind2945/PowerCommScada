@@ -1,0 +1,30 @@
+{
+  "instance": {
+    "instanceId": "fd2579ec-dac5-41c3-a4d1-beef107f0827",
+    "business": null,
+    "version": "0",
+    "phase": "unconfigured",
+    "code": ""
+  },
+  "service": {
+    "MainPID": "238047",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "tables": {
+    "instance": 1,
+    "operations": 0,
+    "audit": 0
+  },
+  "quickCheck": "ok",
+  "noMysqlMapping": true,
+  "noBusinessChildren": true,
+  "noManagedMysqlOrLocalConfig": true,
+  "singleNewRelease": true,
+  "servedResources": 40,
+  "sharedMysqlUnchanged": true,
+  "oldInstanceDeleted": true
+}
