@@ -1,0 +1,5 @@
+{
+  "since": "2026-11-26 05:56:09 UTC",
+  "errorLines": 0,
+  "viteProxyShutdownErrors": "During normal 18080 stop/start, the temporary proxy lost the upstream briefly; no production errors."
+}

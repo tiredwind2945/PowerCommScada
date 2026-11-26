@@ -1,0 +1,24 @@
+{
+  "channelId": "aux-v2-sample-check",
+  "fileId": "aux-v2-all-devices-sample",
+  "files": [],
+  "generationEligible": false,
+  "issueCount": 1,
+  "issues": [
+    {
+      "channelId": "aux-v2-sample-check",
+      "code": "XLSX_WORKBOOK_UNSUPPORTED",
+      "field": "",
+      "fileId": "aux-v2-all-devices-sample",
+      "message": "仅支持无宏的 XLSX 工作簿",
+      "resolutionKey": "",
+      "row": 0,
+      "target": "mapping"
+    }
+  ],
+  "projectId": "default-project",
+  "schemaVersion": "1",
+  "sha256": "2881895049664486b86e88b2f56885bbfe7786ce4cc200717a2319ba794e5b71",
+  "valid": false,
+  "warnings": []
+}

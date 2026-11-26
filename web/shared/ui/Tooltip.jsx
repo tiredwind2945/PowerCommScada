@@ -1,13 +1,21 @@
-import React,{Children,cloneElement,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import React,{Children,cloneElement,useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Info} from '@phosphor-icons/react';
 import './tooltip.css';
 
 // One non-interactive description for mouse, keyboard and touch. Actions keep their native events.
-export function Tooltip({content,children,toggleOnClick=false,className='',placement='bottom'}){
+export function Tooltip({content,children,toggleOnClick=false,className='',placement='bottom',asChild=false,dismissOnPointerDown=false}){
  const child=Children.only(children),id=useId(),anchor=useRef(null),popup=useRef(null),pinned=useRef(false),timer=useRef(null);
  const [open,setOpen]=useState(false),[position,setPosition]=useState(null);
  const disabled=!!child.props.disabled;
+ const childRef=child.props.ref;
+ const setAnchor=useCallback(node=>{
+  anchor.current=node;
+  if(typeof childRef==='function'){
+   const cleanup=childRef(node);
+   if(typeof cleanup==='function')return()=>{anchor.current=null;cleanup();};
+  }else if(childRef)childRef.current=node;
+ },[childRef]);
  const cancelClose=()=>clearTimeout(timer.current);
  const close=()=>{cancelClose();pinned.current=false;setOpen(false);};
  const show=()=>{if(content){cancelClose();setOpen(true);}};
@@ -38,14 +46,21 @@ export function Tooltip({content,children,toggleOnClick=false,className='',place
   return()=>{window.removeEventListener('resize',update);window.removeEventListener('scroll',update,true);observer.disconnect();};
  },[open,content,placement]);
  const described=[child.props['aria-describedby'],open&&content?id:null].filter(Boolean).join(' ')||undefined;
+ const events={
+  onPointerEnter:e=>{if(e.pointerType!=='touch')show();},onPointerLeave:leave,
+  onFocusCapture:show,onBlurCapture:e=>{if(!e.currentTarget.contains(e.relatedTarget))close();},
+  onPointerDown:e=>{if(dismissOnPointerDown)close();else if(e.pointerType==='touch'&&!toggleOnClick)show();},
+  onClickCapture:()=>{if(toggleOnClick){cancelClose();pinned.current=!pinned.current;setOpen(pinned.current);}}
+ };
+ const tip=open&&content&&createPortal(<span ref={popup} id={id} role="tooltip" className="pc-tooltip" style={{left:position?.left||0,top:position?.top||0,visibility:position?'visible':'hidden'}} onPointerEnter={cancelClose} onPointerLeave={leave}>{content}</span>,anchor.current?.closest('dialog[open]')||document.body);
+ // Absolute map buttons must stay direct children of their coordinate surface.
+ // Preserve the child's handlers and ref; disabled controls keep the focusable wrapper.
+ if(asChild&&!disabled)return <>{cloneElement(child,{ref:setAnchor,'aria-describedby':described,
+  className:[child.props.className,className].filter(Boolean).join(' '),
+  ...Object.fromEntries(Object.entries(events).map(([name,handler])=>[name,e=>{child.props[name]?.(e);handler(e);}]))})}{tip}</>;
  return <span ref={anchor} className={`pc-tooltip-anchor ${className}`} data-disabled={disabled||undefined}
-  tabIndex={disabled&&content?0:undefined} role={disabled&&content?'group':undefined} aria-label={disabled?child.props['aria-label']:undefined} aria-describedby={disabled&&open&&content?id:undefined}
-  onPointerEnter={e=>{if(e.pointerType!=='touch')show();}} onPointerLeave={leave}
-  onFocusCapture={show} onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}}
-  onPointerDown={e=>{if(e.pointerType==='touch'&&!toggleOnClick)show();}}
-  onClickCapture={()=>{if(toggleOnClick){cancelClose();pinned.current=!pinned.current;setOpen(pinned.current);}}}>
-  {cloneElement(child,{'aria-describedby':described})}
-  {open&&content&&createPortal(<span ref={popup} id={id} role="tooltip" className="pc-tooltip" style={{left:position?.left||0,top:position?.top||0,visibility:position?'visible':'hidden'}} onPointerEnter={cancelClose} onPointerLeave={leave}>{content}</span>,anchor.current?.closest('dialog[open]')||document.body)}
+  tabIndex={disabled&&content?0:undefined} role={disabled&&content?'group':undefined} aria-label={disabled?child.props['aria-label']:undefined} aria-describedby={disabled&&open&&content?id:undefined} {...events}>
+  {cloneElement(child,{'aria-describedby':described})}{tip}
  </span>;
 }
 export function IconButton({label,icon,help,disabled=false,className='',...props}){

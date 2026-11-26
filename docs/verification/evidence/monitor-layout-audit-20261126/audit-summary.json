@@ -1,0 +1,17 @@
+{
+  "surface": "http://127.0.0.1:18080/ops",
+  "site": "辅控v2全设备试显站",
+  "devices": 44,
+  "steps": 7,
+  "screenshots": 10,
+  "viewports": [
+    "1280x720",
+    "1920x1080",
+    "390x844"
+  ],
+  "escapeClosesDetail": true,
+  "viewportRestored": true,
+  "browserErrors": [],
+  "engineeringWrites": 0,
+  "deviceOperations": 0
+}

@@ -95,7 +95,7 @@ Makefile
 __pycache__/
 
 # 依赖与虚拟环境
-node_modules/
+node_modules
 vendor/
 .venv/
 venv/

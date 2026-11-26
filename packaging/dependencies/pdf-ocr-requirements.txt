@@ -1,0 +1,6 @@
+# Optional offline PDF/CAD label recognition. Install into the explicitly
+# configured pdfImport.pythonEnvironmentPath before enabling PDF imports.
+# Models are packaged locally; the isolated worker has no network access.
+pymupdf==2.2
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.32.0

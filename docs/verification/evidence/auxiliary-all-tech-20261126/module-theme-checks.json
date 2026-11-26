@@ -1,0 +1,38 @@
+[
+  {
+    "name": "环境监测",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  },
+  {
+    "name": "在线监测",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  },
+  {
+    "name": "消防系统",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  },
+  {
+    "name": "安防系统",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  },
+  {
+    "name": "照明控制",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  },
+  {
+    "name": "设备监测",
+    "background": "rgb(6, 38, 80)",
+    "lightSurfaces": [],
+    "theme": "tech"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "adminLogin": true,
+  "menuEngineeringAndReturn": true,
+  "homeSearch": true,
+  "engineeringRegionRestoresDeviceFilter": true,
+  "realNativeFullscreen": true,
+  "escapeRestoresNormal": true,
+  "realDeviceCommandsSent": 0,
+  "projectSavedOrPublished": false,
+  "consoleErrors": 0,
+  "consoleWarnings": 0,
+  "serviceErrorLogEntriesSinceFinalUpdate": 0
+}

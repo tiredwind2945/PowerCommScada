@@ -1,15 +1,15 @@
 /* 集控页面共用的浅蓝语义色与控件尺度。业务画布内部保留专用尺寸。 */
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) {
-  --pc-canvas:#f1f5fa;
-  --pc-surface:#fff;
+  --pc-canvas:var(--pc-theme-surface-subtle,#f1f5fa);
+  --pc-surface:var(--pc-theme-surface,#fff);
   --pc-surface-subtle:#f6f8fc;
-  --pc-ink:#102e57;
-  --pc-muted:#60718a;
-  --pc-border:#d7e2f2;
-  --pc-control-border:#748aa7;
-  --pc-accent:#285fc5;
-  --pc-accent-soft:#e9f0ff;
-  --pc-focus:#4186f4;
+  --pc-ink:var(--pc-theme-ink,#102e57);
+  --pc-muted:var(--pc-theme-muted,#60718a);
+  --pc-border:var(--pc-theme-line,#d7e2f2);
+  --pc-control-border:var(--pc-theme-line,#748aa7);
+  --pc-accent:var(--pc-theme-link,#285fc5);
+  --pc-accent-soft:var(--pc-theme-surface-subtle,#e9f0ff);
+  --pc-focus:var(--pc-theme-link,#4186f4);
   --pc-control-size:40px;
   --pc-compact-size:34px;
   font-family:'Segoe UI','Microsoft YaHei',system-ui,sans-serif;
@@ -62,7 +62,7 @@
   border:1px solid var(--pc-control-border);
   border-radius:var(--pc-control-radius);
   color:var(--pc-ink);
-  background:#fff;
+  background:var(--pc-theme-surface,#fff);
   font:400 13px/20px var(--pc-font);
 }
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) :is(.ps-grid,.pc-alarm-fields,.pc-control-fields,.pc-equipment-fields,.pc-data-history-form,.hr-filter-grid,.sf-fields,.sf-central-edit-grid) button {
@@ -100,10 +100,10 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar {display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar .pc-equipment-actions {align-items:end;gap:8px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar .pc-equipment-actions label {display:grid;gap:4px;font-size:13px;color:var(--pc-muted)}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar :is(button,select) {box-sizing:border-box;height:var(--pc-compact-size);min-height:var(--pc-compact-size);padding:0 12px;border:1px solid var(--pc-control-border);border-radius:6px;background:#fff;color:var(--pc-ink);font-size:13px;line-height:20px}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar :is(button,select) {box-sizing:border-box;height:var(--pc-compact-size);min-height:var(--pc-compact-size);padding:0 12px;border:1px solid var(--pc-control-border);border-radius:6px;background:var(--pc-theme-surface,#fff);color:var(--pc-ink);font-size:13px;line-height:20px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-runtime-toolbar > button {margin-left:auto}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-layout {gap:16px;margin-top:12px}
-.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-layout aside {border-color:var(--pc-border);background:#fff}
+.pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-layout aside {border-color:var(--pc-border);background:var(--pc-theme-surface,#fff)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-search {margin:8px 0 12px}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-equipment-panel .pc-equipment-search input {height:var(--pc-control-size)}
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-reports .hr-report-head {margin:0 0 8px;justify-content:flex-end}

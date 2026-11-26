@@ -1,0 +1,1364 @@
+{
+  "fixture1920": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 414,
+        "clientHeight": 276,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 278,
+        "rows": "none",
+        "scrollHeight": 276,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 852,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 852,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 988,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 426,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 852,
+        "rows": "111.797px 40px 676.203px",
+        "scrollHeight": 852,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 852,
+        "rows": "subgrid",
+        "scrollHeight": 852,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": {
+        "bottom": 988,
+        "clientHeight": 676,
+        "clientWidth": 1160,
+        "display": "flex",
+        "height": 676.203125,
+        "rows": "none",
+        "scrollHeight": 676,
+        "scrollWidth": 1160,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1004,
+        "clientHeight": 936,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 936,
+        "rows": "none",
+        "scrollHeight": 936,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 676,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 426,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 988,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 688,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [
+      "v2-control-regions",
+      "v2-equipment-list"
+    ],
+    "size": [
+      1920,
+      1080
+    ]
+  },
+  "regression": {
+    "passed": "true",
+    "text": "通过：子系统树展开架构图和原理图且一次只展开一个分支 · 通过：架构图入口打开对应子系统图并保留固定设备面板 · 通过：实时更新保留当前图纸与节点 · 通过：原理图入口显示供电及回路且无设备控制动作 · 通过：未接入业务仅开放参考图且原业务入口仍禁用 · 通过：总览切换关闭图纸并保持原卡片入口 · 通过：新主页含八个入口且待接入功能禁用 · 通过：首页复用业务导航且未装配模拟事件 · 通过：主页子系统入口到现有监控页 · 通过：站区保留中央大图与两控制面板并移除室外分区入口 · 通过：100次更新保留底栏和概况节点 · 通过：设备控制宿主跨刷新保留 · 通过：关闭设备清理控制宿主 · 通过：未知告警不显示零条成功 · 通过：未知设备动作禁用 · 通过：在线监测保持独立导航 · 通过：过期位置图回执不切换设备列表 · 通过：成功读取空位置图目录后显示设备列表 · 通过：明确选择位置视图后保留空图提示 · 通过：所有测点保留可展开的采集来源 · 通过：点值更新保持已展开来源和历史入口 · 通过：卡片总览不再重复显示独立安防面板 · 通过：缺失温度不显示null或NaN · 通过：站区总览固定灯光空调 · 通过：未绑定照明显示真实设备并仅提供配置 · 通过：未绑定空调保留配置入口且不提供设备动作 · 通过：切换空站仍保留灯光空调 · 通过：空站卡片总览也保留两种面板 · 通过：目录和设备数保持"
+  },
+  "alarms1920": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 414,
+        "clientHeight": 276,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 278,
+        "rows": "none",
+        "scrollHeight": 276,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 852,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 852,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 988,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 426,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 852,
+        "rows": "111.797px 40px 676.203px",
+        "scrollHeight": 852,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 852,
+        "rows": "subgrid",
+        "scrollHeight": 852,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": {
+        "bottom": 988,
+        "clientHeight": 676,
+        "clientWidth": 1160,
+        "display": "flex",
+        "height": 676.203125,
+        "rows": "none",
+        "scrollHeight": 676,
+        "scrollWidth": 1160,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1004,
+        "clientHeight": 936,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 936,
+        "rows": "none",
+        "scrollHeight": 936,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 676,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 426,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 988,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 688,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [
+      "alarm-list",
+      "v2-control-regions"
+    ],
+    "size": [
+      1920,
+      1080
+    ]
+  },
+  "rowGeometry": {
+    ".alarm-list": {
+      "bottom": 374.3125,
+      "client": 192,
+      "count": 8,
+      "rows": "auto",
+      "scroll": 465,
+      "top": 182
+    },
+    ".v2-control-regions": {
+      "bottom": 603,
+      "client": 94,
+      "count": 6,
+      "rows": "44px",
+      "scroll": 294,
+      "top": 509
+    },
+    ".v2-equipment-body": {
+      "bottom": 959,
+      "client": 193,
+      "count": 2,
+      "rows": "auto",
+      "scroll": 193,
+      "top": 766.5
+    },
+    ".v2-equipment-list": {
+      "bottom": 864.5,
+      "client": 90,
+      "count": 4,
+      "rows": "42px",
+      "scroll": 90,
+      "top": 774.5
+    }
+  },
+  "scrollProof": {
+    ".alarm-list": {
+      "clientHeight": 192,
+      "scrollHeight": 465,
+      "scrollTop": 273
+    },
+    ".v2-control-regions": {
+      "clientHeight": 94,
+      "scrollHeight": 294,
+      "scrollTop": 200
+    }
+  },
+  "finalRegression": {
+    "passed": "true",
+    "text": "通过：子系统树展开架构图和原理图且一次只展开一个分支 · 通过：架构图入口打开对应子系统图并保留固定设备面板 · 通过：实时更新保留当前图纸与节点 · 通过：原理图入口显示供电及回路且无设备控制动作 · 通过：未接入业务仅开放参考图且原业务入口仍禁用 · 通过：总览切换关闭图纸并保持原卡片入口 · 通过：新主页含八个入口且待接入功能禁用 · 通过：首页复用业务导航且未装配模拟事件 · 通过：主页子系统入口到现有监控页 · 通过：站区保留中央大图与两控制面板并移除室外分区入口 · 通过：100次更新保留底栏和概况节点 · 通过：设备控制宿主跨刷新保留 · 通过：关闭设备清理控制宿主 · 通过：未知告警不显示零条成功 · 通过：未知设备动作禁用 · 通过：在线监测保持独立导航 · 通过：过期位置图回执不切换设备列表 · 通过：成功读取空位置图目录后显示设备列表 · 通过：明确选择位置视图后保留空图提示 · 通过：所有测点保留可展开的采集来源 · 通过：点值更新保持已展开来源和历史入口 · 通过：卡片总览不再重复显示独立安防面板 · 通过：缺失温度不显示null或NaN · 通过：站区总览固定灯光空调 · 通过：未绑定照明显示真实设备并仅提供配置 · 通过：未绑定空调保留配置入口且不提供设备动作 · 通过：切换空站仍保留灯光空调 · 通过：空站卡片总览也保留两种面板 · 通过：目录和设备数保持 · 通过：告警摘要保留超过两条记录并可滚动核查"
+  },
+  "fixture1366": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 520.5,
+        "clientHeight": 379,
+        "clientWidth": 312,
+        "display": "flex",
+        "height": 380.5,
+        "rows": "none",
+        "scrollHeight": 379,
+        "scrollWidth": 312,
+        "top": 140,
+        "width": 314.171875
+      },
+      ".aux-home-center": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 737,
+        "display": "grid",
+        "height": 954.5,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 955,
+        "scrollWidth": 737,
+        "top": 140,
+        "width": 736.9375
+      },
+      ".aux-home-controls": {
+        "bottom": 1094.5,
+        "clientHeight": 562,
+        "clientWidth": 314,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 314,
+        "top": 532.5,
+        "width": 314.171875
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 1288,
+        "display": "grid",
+        "height": 954.5,
+        "rows": "182.5px 40px 700px",
+        "scrollHeight": 955,
+        "scrollWidth": 1288,
+        "top": 140,
+        "width": 1288
+      },
+      ".aux-home-right": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 314,
+        "display": "flex",
+        "height": 954.5,
+        "rows": "subgrid",
+        "scrollHeight": 955,
+        "scrollWidth": 314,
+        "top": 140,
+        "width": 314.171875
+      },
+      ".aux-home-station": {
+        "bottom": 1094.5,
+        "clientHeight": 700,
+        "clientWidth": 737,
+        "display": "flex",
+        "height": 700,
+        "rows": "none",
+        "scrollHeight": 700,
+        "scrollWidth": 737,
+        "top": 394.5,
+        "width": 736.9375
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 378.5,
+        "clientHeight": 40,
+        "clientWidth": 737,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 737,
+        "top": 338.5,
+        "width": 736.9375
+      },
+      ".main": {
+        "bottom": 692,
+        "clientHeight": 624,
+        "clientWidth": 1336,
+        "display": "block",
+        "height": 624,
+        "rows": "none",
+        "scrollHeight": 1043,
+        "scrollWidth": 1336,
+        "top": 68,
+        "width": 1366
+      },
+      ".v2-control-panel": {
+        "bottom": 782.5,
+        "clientHeight": 248,
+        "clientWidth": 312,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 312,
+        "top": 532.5,
+        "width": 314.171875
+      },
+      ".v2-equipment-panel": {
+        "bottom": 1094.5,
+        "clientHeight": 298,
+        "clientWidth": 312,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 312,
+        "top": 794.5,
+        "width": 314.171875
+      },
+      ".v2-runtime-overview": {
+        "bottom": 322.5,
+        "clientHeight": 181,
+        "clientWidth": 735,
+        "display": "block",
+        "height": 182.5,
+        "rows": "none",
+        "scrollHeight": 181,
+        "scrollWidth": 735,
+        "top": 140,
+        "width": 736.9375
+      }
+    },
+    "scrollables": [
+      "main   ",
+      "v2-control-regions"
+    ],
+    "size": [
+      1366,
+      768
+    ]
+  },
+  "fixture390": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 1895.125,
+        "clientHeight": 238,
+        "clientWidth": 334,
+        "display": "flex",
+        "height": 240,
+        "rows": "none",
+        "scrollHeight": 238,
+        "scrollWidth": 334,
+        "top": 1655.125,
+        "width": 336
+      },
+      ".aux-home-center": {
+        "bottom": 1639.125,
+        "clientHeight": 887,
+        "clientWidth": 336,
+        "display": "flex",
+        "height": 887.28125,
+        "rows": "none",
+        "scrollHeight": 887,
+        "scrollWidth": 336,
+        "top": 751.84375,
+        "width": 336
+      },
+      ".aux-home-controls": {
+        "bottom": 2473.125,
+        "clientHeight": 562,
+        "clientWidth": 336,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 336,
+        "top": 1911.125,
+        "width": 336
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 2473.125,
+        "clientHeight": 2229,
+        "clientWidth": 336,
+        "display": "grid",
+        "height": 2228.84375,
+        "rows": "491.562px 887.281px 818px",
+        "scrollHeight": 2229,
+        "scrollWidth": 336,
+        "top": 244.28125,
+        "width": 336
+      },
+      ".aux-home-right": {
+        "bottom": 2473.125,
+        "clientHeight": 818,
+        "clientWidth": 336,
+        "display": "flex",
+        "height": 818,
+        "rows": "none",
+        "scrollHeight": 818,
+        "scrollWidth": 336,
+        "top": 1655.125,
+        "width": 336
+      },
+      ".aux-home-station": {
+        "bottom": 1639.125,
+        "clientHeight": 533,
+        "clientWidth": 336,
+        "display": "block",
+        "height": 533.28125,
+        "rows": "none",
+        "scrollHeight": 533,
+        "scrollWidth": 336,
+        "top": 1105.84375,
+        "width": 336
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 1089.84375,
+        "clientHeight": 46,
+        "clientWidth": 336,
+        "display": "block",
+        "height": 46,
+        "rows": "none",
+        "scrollHeight": 46,
+        "scrollWidth": 336,
+        "top": 1043.84375,
+        "width": 336
+      },
+      ".main": {
+        "bottom": 768,
+        "clientHeight": 673,
+        "clientWidth": 360,
+        "display": "block",
+        "height": 673,
+        "rows": "none",
+        "scrollHeight": 2394,
+        "scrollWidth": 360,
+        "top": 95,
+        "width": 390
+      },
+      ".v2-control-panel": {
+        "bottom": 2161.125,
+        "clientHeight": 248,
+        "clientWidth": 334,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 334,
+        "top": 1911.125,
+        "width": 336
+      },
+      ".v2-equipment-panel": {
+        "bottom": 2473.125,
+        "clientHeight": 298,
+        "clientWidth": 334,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 334,
+        "top": 2173.125,
+        "width": 336
+      },
+      ".v2-runtime-overview": {
+        "bottom": 1027.84375,
+        "clientHeight": 274,
+        "clientWidth": 334,
+        "display": "block",
+        "height": 276,
+        "rows": "none",
+        "scrollHeight": 274,
+        "scrollWidth": 334,
+        "top": 751.84375,
+        "width": 336
+      }
+    },
+    "scrollables": [
+      "main   ",
+      "v2-control-regions",
+      "bottom-navigation"
+    ],
+    "size": [
+      390,
+      844
+    ]
+  },
+  "errors": [],
+  "fixture1200": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 534,
+        "clientHeight": 396,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 398,
+        "rows": "none",
+        "scrollHeight": 396,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 1108,
+        "clientHeight": 972,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 972,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 972,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 1108,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 546,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 1108,
+        "clientHeight": 972,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 972,
+        "rows": "111.797px 40px 796.203px",
+        "scrollHeight": 972,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 1108,
+        "clientHeight": 972,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 972,
+        "rows": "subgrid",
+        "scrollHeight": 972,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": {
+        "bottom": 1108,
+        "clientHeight": 796,
+        "clientWidth": 1160,
+        "display": "flex",
+        "height": 796.203125,
+        "rows": "none",
+        "scrollHeight": 796,
+        "scrollWidth": 1160,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1124,
+        "clientHeight": 1056,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 1056,
+        "rows": "none",
+        "scrollHeight": 1056,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 796,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 546,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 1108,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 808,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [
+      "v2-control-regions"
+    ],
+    "size": [
+      1920,
+      1200
+    ]
+  },
+  "finalFixture1080": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 414,
+        "clientHeight": 276,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 278,
+        "rows": "none",
+        "scrollHeight": 276,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 852,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 852,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 988,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 426,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 852,
+        "rows": "111.797px 40px 676.203px",
+        "scrollHeight": 852,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 852,
+        "rows": "subgrid",
+        "scrollHeight": 852,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": {
+        "bottom": 988,
+        "clientHeight": 676,
+        "clientWidth": 1160,
+        "display": "flex",
+        "height": 676.203125,
+        "rows": "none",
+        "scrollHeight": 676,
+        "scrollWidth": 1160,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1004,
+        "clientHeight": 936,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 936,
+        "rows": "none",
+        "scrollHeight": 936,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 676,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 426,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 988,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 688,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [
+      "v2-control-regions"
+    ],
+    "size": [
+      1920,
+      1080
+    ]
+  },
+  "liveStation": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 414,
+        "clientHeight": 276,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 278,
+        "rows": "none",
+        "scrollHeight": 276,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 852,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 852,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 988,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 426,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 852,
+        "rows": "111.797px 40px 676.203px",
+        "scrollHeight": 852,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 852,
+        "rows": "subgrid",
+        "scrollHeight": 852,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": {
+        "bottom": 988,
+        "clientHeight": 676,
+        "clientWidth": 1160,
+        "display": "flex",
+        "height": 676.203125,
+        "rows": "none",
+        "scrollHeight": 676,
+        "scrollWidth": 1160,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1004,
+        "clientHeight": 936,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 936,
+        "rows": "none",
+        "scrollHeight": 936,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 676,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 426,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 988,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 688,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [],
+    "size": [
+      1920,
+      1080
+    ]
+  },
+  "liveCards": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 414,
+        "clientHeight": 276,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 278,
+        "rows": "none",
+        "scrollHeight": 276,
+        "scrollWidth": 378,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-center": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1160,
+        "display": "grid",
+        "height": 852,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 852,
+        "scrollWidth": 1160,
+        "top": 136,
+        "width": 1160
+      },
+      ".aux-home-controls": {
+        "bottom": 988,
+        "clientHeight": 562,
+        "clientWidth": 380,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 380,
+        "top": 426,
+        "width": 380
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 1842,
+        "display": "grid",
+        "height": 852,
+        "rows": "111.797px 40px 676.203px",
+        "scrollHeight": 852,
+        "scrollWidth": 1842,
+        "top": 136,
+        "width": 1842
+      },
+      ".aux-home-right": {
+        "bottom": 988,
+        "clientHeight": 852,
+        "clientWidth": 380,
+        "display": "flex",
+        "height": 852,
+        "rows": "subgrid",
+        "scrollHeight": 852,
+        "scrollWidth": 380,
+        "top": 136,
+        "width": 380
+      },
+      ".aux-home-station": null,
+      ".aux-home-systems": {
+        "bottom": 988,
+        "clientHeight": 674,
+        "clientWidth": 1158,
+        "display": "flex",
+        "height": 676.203125,
+        "rows": "none",
+        "scrollHeight": 674,
+        "scrollWidth": 1158,
+        "top": 311.796875,
+        "width": 1160
+      },
+      ".aux-home-view-switch": {
+        "bottom": 299.796875,
+        "clientHeight": 40,
+        "clientWidth": 1160,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 1160,
+        "top": 259.796875,
+        "width": 1160
+      },
+      ".main": {
+        "bottom": 1004,
+        "clientHeight": 936,
+        "clientWidth": 1890,
+        "display": "flex",
+        "height": 936,
+        "rows": "none",
+        "scrollHeight": 936,
+        "scrollWidth": 1890,
+        "top": 68,
+        "width": 1920
+      },
+      ".v2-control-panel": {
+        "bottom": 676,
+        "clientHeight": 248,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 378,
+        "top": 426,
+        "width": 380
+      },
+      ".v2-equipment-panel": {
+        "bottom": 988,
+        "clientHeight": 298,
+        "clientWidth": 378,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 378,
+        "top": 688,
+        "width": 380
+      },
+      ".v2-runtime-overview": {
+        "bottom": 247.796875,
+        "clientHeight": 110,
+        "clientWidth": 1158,
+        "display": "block",
+        "height": 111.796875,
+        "rows": "none",
+        "scrollHeight": 110,
+        "scrollWidth": 1158,
+        "top": 136,
+        "width": 1160
+      }
+    },
+    "scrollables": [],
+    "size": [
+      1920,
+      1080
+    ]
+  },
+  "liveErrors": [],
+  "liveNormal": {
+    "nodes": {
+      ".aux-home-alarms": {
+        "bottom": 520.5,
+        "clientHeight": 379,
+        "clientWidth": 298,
+        "display": "flex",
+        "height": 380.5,
+        "rows": "none",
+        "scrollHeight": 379,
+        "scrollWidth": 298,
+        "top": 140,
+        "width": 300
+      },
+      ".aux-home-center": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 670,
+        "display": "grid",
+        "height": 954.5,
+        "rows": "subgrid [] [] [] []",
+        "scrollHeight": 955,
+        "scrollWidth": 670,
+        "top": 140,
+        "width": 670
+      },
+      ".aux-home-controls": {
+        "bottom": 1094.5,
+        "clientHeight": 562,
+        "clientWidth": 300,
+        "display": "grid",
+        "height": 562,
+        "rows": "250px 300px",
+        "scrollHeight": 562,
+        "scrollWidth": 300,
+        "top": 532.5,
+        "width": 300
+      },
+      ".aux-home-diagram": null,
+      ".aux-home-overview": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 1202,
+        "display": "grid",
+        "height": 954.5,
+        "rows": "182.5px 40px 700px",
+        "scrollHeight": 955,
+        "scrollWidth": 1202,
+        "top": 140,
+        "width": 1202
+      },
+      ".aux-home-right": {
+        "bottom": 1094.5,
+        "clientHeight": 955,
+        "clientWidth": 300,
+        "display": "flex",
+        "height": 954.5,
+        "rows": "subgrid",
+        "scrollHeight": 955,
+        "scrollWidth": 300,
+        "top": 140,
+        "width": 300
+      },
+      ".aux-home-station": {
+        "bottom": 1094.5,
+        "clientHeight": 700,
+        "clientWidth": 670,
+        "display": "flex",
+        "height": 700,
+        "rows": "none",
+        "scrollHeight": 700,
+        "scrollWidth": 670,
+        "top": 394.5,
+        "width": 670
+      },
+      ".aux-home-systems": null,
+      ".aux-home-view-switch": {
+        "bottom": 378.5,
+        "clientHeight": 40,
+        "clientWidth": 670,
+        "display": "block",
+        "height": 40,
+        "rows": "none",
+        "scrollHeight": 40,
+        "scrollWidth": 670,
+        "top": 338.5,
+        "width": 670
+      },
+      ".main": {
+        "bottom": 644,
+        "clientHeight": 576,
+        "clientWidth": 1250,
+        "display": "block",
+        "height": 576,
+        "rows": "none",
+        "scrollHeight": 1043,
+        "scrollWidth": 1250,
+        "top": 68,
+        "width": 1280
+      },
+      ".v2-control-panel": {
+        "bottom": 782.5,
+        "clientHeight": 248,
+        "clientWidth": 298,
+        "display": "flex",
+        "height": 250,
+        "rows": "none",
+        "scrollHeight": 248,
+        "scrollWidth": 298,
+        "top": 532.5,
+        "width": 300
+      },
+      ".v2-equipment-panel": {
+        "bottom": 1094.5,
+        "clientHeight": 298,
+        "clientWidth": 298,
+        "display": "flex",
+        "height": 300,
+        "rows": "none",
+        "scrollHeight": 298,
+        "scrollWidth": 298,
+        "top": 794.5,
+        "width": 300
+      },
+      ".v2-runtime-overview": {
+        "bottom": 322.5,
+        "clientHeight": 181,
+        "clientWidth": 668,
+        "display": "block",
+        "height": 182.5,
+        "rows": "none",
+        "scrollHeight": 181,
+        "scrollWidth": 668,
+        "top": 140,
+        "width": 670
+      }
+    },
+    "scrollables": [
+      "main   "
+    ],
+    "size": [
+      1280,
+      720
+    ]
+  }
+}

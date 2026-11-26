@@ -46,3 +46,8 @@ test('imported generic measurements use the same readable values in location sum
  const device={id:'equipment-'+ 'a'.repeat(40),name:'温湿度',code:'equipment-'+ 'a'.repeat(40),room:'站 / 房间',sourceTime:'2026-10-17 00:00:00 UTC',readings:[],card:{type:{id:'generic',roles:[{id:'primary',name:'温度',type:'analog',bound:true,current:true,unit:''}]},sample:{unknown:false,tone:'normal',status:'数据有效',values:{primary:23.123456789}}}};
  const before=structuredClone(device),shown=locationDevicePresentation(device);assert.equal(shown.code,'ID AAAAAA');assert.equal(shown.summary,'23.12');assert.equal(shown.fields[0].label,'温度');assert.deepEqual(device,before);
 });
+
+test('unknown device status masks generic fallback readings even when a row still carries its last valid value',()=>{
+ const device={name:'设备',code:'S01',room:'控制室',sourceTime:'—',readings:[{label:'温度',current:true,value:'23.6',unit:'℃'}],card:{type:{id:'generic',roles:[]},sample:{unknown:true,tone:'unknown',status:'数据未知',values:{}}}};
+ const view=locationDevicePresentation(device);assert.equal(view.fields[0].value,'—');assert.equal(view.tone,'offline');assert.equal(view.status,'数据未知');
+});

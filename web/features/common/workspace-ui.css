@@ -1,17 +1,17 @@
 /* Common host UI. Auxiliary's isolated business surface retains its own theme. */
-.pc-app-shell .pc-channel-table,.pc-app-shell .pc-point-table,.pc-app-shell .pc-binding-table{background:#fff;color:#24415d;border-color:#dbe5ef}
-.pc-app-shell .pc-channel-table th,.pc-app-shell .pc-point-table th,.pc-app-shell .pc-binding-table th{background:#f0f5fa;color:#536d87;border-color:#dbe5ef}
-.pc-app-shell .pc-channel-table td,.pc-app-shell .pc-point-table td,.pc-app-shell .pc-binding-table td{border-color:#e3eaf2}
-.pc-app-shell .pc-channel-table tr.pc-selected,.pc-app-shell .pc-point-table tr.pc-point-selected{background:#eaf3fc}
-.pc-app-shell .pc-channel-table small,.pc-app-shell .pc-point-table small,.pc-app-shell .pc-binding-table small{color:#62778e}
-.pc-app-shell .pc-channel-detail,.pc-app-shell .pc-point-detail,.pc-app-shell .pc-channel-editor,.pc-app-shell .pc-point-editor{background:#fff;color:#24415d;border:1px solid #dbe5ef;box-shadow:none}
-.pc-app-shell .pc-channel-heading h3,.pc-app-shell .pc-point-heading h3,.pc-app-shell .pc-channel-detail dd,.pc-app-shell .pc-point-detail dd{color:#24415d}
-.pc-app-shell .pc-channel-detail dt,.pc-app-shell .pc-point-detail dt,.pc-app-shell .pc-channel-heading small,.pc-app-shell .pc-point-heading small,.pc-app-shell .pc-channel-fields label,.pc-app-shell .pc-point-fields label,.pc-app-shell .pc-channel-hint,.pc-app-shell .pc-point-hint{color:#60758b}
-.pc-app-shell .pc-channel-fields input,.pc-app-shell .pc-channel-fields select,.pc-app-shell .pc-channel-fields textarea,.pc-app-shell .pc-point-fields input,.pc-app-shell .pc-point-fields select,.pc-app-shell .pc-point-fields textarea{background:#fff;color:#24415d;border-color:#c8d6e6}
-.pc-app-shell .pc-channel-link,.pc-app-shell .pc-point-link{color:#1467ac}
-.pc-app-shell .pc-channel-button,.pc-app-shell .pc-point-button{color:#266ba2;background:#f4f9fd;border-color:#b9cee1}
-.pc-app-shell .pc-channel-button.pc-primary,.pc-app-shell .pc-point-button.pc-primary{color:#fff;background:#146fc0;border-color:#146fc0}
-.pc-app-shell .pc-channel-badge,.pc-app-shell .pc-point-badge{color:#526f8b;background:#eef3f8;border-color:#cddbe8}
-.pc-app-shell .pc-channel-badge.pc-enabled,.pc-app-shell .pc-point-badge.pc-point-enabled{color:#21674e;background:#edf7f1;border-color:#bddfcf}
-.pc-app-shell .pc-channel-error,.pc-app-shell .pc-point-error{color:#a52b3d}
-.pc-app-shell .pc-channel-empty,.pc-app-shell .pc-point-empty{color:#60758b}
+.pc-app-shell .pc-channel-table,.pc-app-shell .pc-point-table,.pc-app-shell .pc-binding-table{background:var(--pc-theme-surface,#fff);color:var(--pc-theme-ink,#24415d);border-color:var(--pc-theme-line,#dbe5ef)}
+.pc-app-shell .pc-channel-table th,.pc-app-shell .pc-point-table th,.pc-app-shell .pc-binding-table th{background:var(--pc-theme-surface-subtle,#f0f5fa);color:var(--pc-theme-muted,#536d87);border-color:var(--pc-theme-line,#dbe5ef)}
+.pc-app-shell .pc-channel-table td,.pc-app-shell .pc-point-table td,.pc-app-shell .pc-binding-table td{border-color:var(--pc-theme-line,#e3eaf2)}
+.pc-app-shell .pc-channel-table tr.pc-selected,.pc-app-shell .pc-point-table tr.pc-point-selected{background:var(--pc-theme-surface-subtle,#eaf3fc)}
+.pc-app-shell .pc-channel-table small,.pc-app-shell .pc-point-table small,.pc-app-shell .pc-binding-table small{color:var(--pc-theme-muted,#62778e)}
+.pc-app-shell .pc-channel-detail,.pc-app-shell .pc-point-detail,.pc-app-shell .pc-channel-editor,.pc-app-shell .pc-point-editor{background:var(--pc-theme-surface,#fff);color:var(--pc-theme-ink,#24415d);border:1px solid var(--pc-theme-line,#dbe5ef);box-shadow:none}
+.pc-app-shell .pc-channel-heading h3,.pc-app-shell .pc-point-heading h3,.pc-app-shell .pc-channel-detail dd,.pc-app-shell .pc-point-detail dd{color:var(--pc-theme-ink,#24415d)}
+.pc-app-shell .pc-channel-detail dt,.pc-app-shell .pc-point-detail dt,.pc-app-shell .pc-channel-heading small,.pc-app-shell .pc-point-heading small,.pc-app-shell .pc-channel-fields label,.pc-app-shell .pc-point-fields label,.pc-app-shell .pc-channel-hint,.pc-app-shell .pc-point-hint{color:var(--pc-theme-muted,#60758b)}
+.pc-app-shell .pc-channel-fields input,.pc-app-shell .pc-channel-fields select,.pc-app-shell .pc-channel-fields textarea,.pc-app-shell .pc-point-fields input,.pc-app-shell .pc-point-fields select,.pc-app-shell .pc-point-fields textarea{background:var(--pc-theme-surface,#fff);color:var(--pc-theme-ink,#24415d);border-color:var(--pc-theme-line,#c8d6e6)}
+.pc-app-shell .pc-channel-link,.pc-app-shell .pc-point-link{color:var(--pc-theme-link,#1467ac)}
+.pc-app-shell .pc-channel-button,.pc-app-shell .pc-point-button{color:var(--pc-theme-link,#266ba2);background:var(--pc-theme-surface-subtle,#f4f9fd);border-color:var(--pc-theme-line,#b9cee1)}
+.pc-app-shell .pc-channel-button.pc-primary,.pc-app-shell .pc-point-button.pc-primary{color:#fff;background:var(--pc-theme-accent,#146fc0);border-color:var(--pc-theme-line,#146fc0)}
+.pc-app-shell .pc-channel-badge,.pc-app-shell .pc-point-badge{color:var(--pc-theme-muted,#526f8b);background:var(--pc-theme-surface-subtle,#eef3f8);border-color:var(--pc-theme-line,#cddbe8)}
+.pc-app-shell .pc-channel-badge.pc-enabled,.pc-app-shell .pc-point-badge.pc-point-enabled{color:var(--pc-theme-success,#21674e);background:var(--pc-theme-success-soft,#edf7f1);border-color:var(--pc-theme-line,#bddfcf)}
+.pc-app-shell .pc-channel-error,.pc-app-shell .pc-point-error{color:var(--pc-theme-danger,#a52b3d)}
+.pc-app-shell .pc-channel-empty,.pc-app-shell .pc-point-empty{color:var(--pc-theme-muted,#60758b)}

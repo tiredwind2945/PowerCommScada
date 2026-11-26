@@ -1,0 +1,282 @@
+{
+  "channelId": "aux-v2-sample-check",
+  "fileId": "aux-v2-all-devices-sample",
+  "files": [
+    {
+      "channelId": "aux-v2-sample-check",
+      "excludedRows": 0,
+      "fileId": "aux-v2-all-devices-sample",
+      "headers": [
+        {
+          "index": 0,
+          "name": "序号"
+        },
+        {
+          "index": 1,
+          "name": "源点编码"
+        },
+        {
+          "index": 2,
+          "name": "点名称"
+        },
+        {
+          "index": 3,
+          "name": "点类型"
+        },
+        {
+          "index": 4,
+          "name": "信息体地址"
+        },
+        {
+          "index": 5,
+          "name": "类型标识"
+        },
+        {
+          "index": 6,
+          "name": "单位"
+        },
+        {
+          "index": 7,
+          "name": "设备编码"
+        },
+        {
+          "index": 8,
+          "name": "设备名称"
+        },
+        {
+          "index": 9,
+          "name": "设备类别"
+        },
+        {
+          "index": 10,
+          "name": "属性编码"
+        },
+        {
+          "index": 11,
+          "name": "站点编码"
+        },
+        {
+          "index": 12,
+          "name": "站点名称"
+        },
+        {
+          "index": 13,
+          "name": "公共地址"
+        },
+        {
+          "index": 14,
+          "name": "建议配置"
+        },
+        {
+          "index": 15,
+          "name": "角色编号"
+        },
+        {
+          "index": 16,
+          "name": "必选角色"
+        },
+        {
+          "index": 17,
+          "name": "有效原值"
+        },
+        {
+          "index": 18,
+          "name": "试显值A"
+        },
+        {
+          "index": 19,
+          "name": "试显值B"
+        },
+        {
+          "index": 20,
+          "name": "楼层建议"
+        },
+        {
+          "index": 21,
+          "name": "房间建议"
+        },
+        {
+          "index": 22,
+          "name": "含义说明"
+        }
+      ],
+      "mapping": {
+        "category": 9,
+        "commonAddress": 13,
+        "equipmentCode": 7,
+        "equipmentName": 8,
+        "ioa": 4,
+        "name": 2,
+        "propertyCode": 10,
+        "sourcePointId": 1,
+        "stationCode": 11,
+        "stationName": 12,
+        "type": 3,
+        "typeId": 5,
+        "unit": 6
+      },
+      "sampleRows": [
+        {
+          "cells": [
+            "1",
+            "T_AIR_01.running",
+            "控制室空调1号_运行反馈",
+            "single_point",
+            "1",
+            "1",
+            "",
+            "T_AIR_01",
+            "控制室空调1号",
+            "environment",
+            "running",
+            "AUXV2_TEST",
+            "辅控v2全设备试显站",
+            "1",
+            "air@v2",
+            "running",
+            "必选",
+            "1",
+            "1",
+            "0",
+            "1",
+            "控制室",
+            "0=已停止；1=运行中"
+          ],
+          "ioaSource": "explicit",
+          "plannedIoa": 1,
+          "row": 2
+        },
+        {
+          "cells": [
+            "2",
+            "T_AIR_01.setpoint",
+            "控制室空调1号_设定温度",
+            "analog",
+            "16385",
+            "13",
+            "℃",
+            "T_AIR_01",
+            "控制室空调1号",
+            "environment",
+            "setpoint",
+            "AUXV2_TEST",
+            "辅控v2全设备试显站",
+            "1",
+            "air@v2",
+            "setpoint",
+            "必选",
+            "",
+            "24",
+            "26",
+            "1",
+            "控制室",
+            "原始工程值，单位℃；比较值不自动形成告警"
+          ],
+          "ioaSource": "explicit",
+          "plannedIoa": 16385,
+          "row": 3
+        },
+        {
+          "cells": [
+            "3",
+            "T_AIR_01.current",
+            "控制室空调1号_工作电流",
+            "analog",
+            "16386",
+            "13",
+            "A",
+            "T_AIR_01",
+            "控制室空调1号",
+            "environment",
+            "current",
+            "AUXV2_TEST",
+            "辅控v2全设备试显站",
+            "1",
+            "air@v2",
+            "current",
+            "选配",
+            "",
+            "2.6",
+            "5.2",
+            "1",
+            "控制室",
+            "原始工程值，单位A；比较值不自动形成告警"
+          ],
+          "ioaSource": "explicit",
+          "plannedIoa": 16386,
+          "row": 4
+        },
+        {
+          "cells": [
+            "4",
+            "T_AIR_01.fault",
+            "控制室空调1号_设备故障",
+            "single_point",
+            "2",
+            "1",
+            "",
+            "T_AIR_01",
+            "控制室空调1号",
+            "environment",
+            "fault",
+            "AUXV2_TEST",
+            "辅控v2全设备试显站",
+            "1",
+            "air@v2",
+            "fault",
+            "必选",
+            "1",
+            "0",
+            "1",
+            "1",
+            "控制室",
+            "0=无故障；1=故障"
+          ],
+          "ioaSource": "explicit",
+          "plannedIoa": 2,
+          "row": 5
+        },
+        {
+          "cells": [
+            "5",
+            "T_AIR_01.roomTemperature",
+            "控制室空调1号_室温",
+            "analog",
+            "16387",
+            "13",
+            "℃",
+            "T_AIR_01",
+            "控制室空调1号",
+            "environment",
+            "roomTemperature",
+            "AUXV2_TEST",
+            "辅控v2全设备试显站",
+            "1",
+            "air@v2",
+            "roomTemperature",
+            "选配",
+            "",
+            "25.6",
+            "34.2",
+            "1",
+            "控制室",
+            "原始工程值，单位℃；比较值不自动形成告警"
+          ],
+          "ioaSource": "explicit",
+          "plannedIoa": 16387,
+          "row": 6
+        }
+      ],
+      "sheetName": "",
+      "sheets": []
+    }
+  ],
+  "generationEligible": false,
+  "issueCount": 0,
+  "issues": [],
+  "projectId": "default-project",
+  "schemaVersion": "1",
+  "sha256": "6bf0f9319bda820a7488b8965ee5afae400af7238ae004b8e6f08f12280a6e6b",
+  "valid": true,
+  "warnings": []
+}

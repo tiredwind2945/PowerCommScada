@@ -38,6 +38,16 @@ export function locationRooms(scene){
 }
 
 export function overviewRoomMarkers(scene,markers,models){
+  // Source-derived coordinates have label evidence, unlike the legacy random
+  // provisional layout. Keep each device at that coordinate even before an
+  // engineer confirms it; do not hide it in the unmatched-room bucket.
+  if(scene.cadBackground?.plan.layers?.some(layer=>layer.name==='pdf:source-v3'))return markers.flatMap(marker=>{
+    const device=models.get(marker.equipmentId);if(!device)return [];
+    const view=locationDevicePresentation(device);
+    return [{...marker,key:'source-'+marker.equipmentId,roomKey:'source-positions',roomName:'图纸位置',
+      members:[{marker,device,view}],memberCount:1,alarmCount:device.activeAlarm||view.tone==='danger'?1:0,
+      label:marker.label||view.code,groupLabel:device.name}];
+  });
   const rooms=locationRooms(scene);
   const labels=rooms.map(room=>room.sourceLabel||room.center);
   const groups=new Map();

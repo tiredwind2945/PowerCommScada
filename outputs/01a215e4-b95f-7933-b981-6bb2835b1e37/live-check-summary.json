@@ -1,0 +1,34 @@
+{
+  "passed": true,
+  "devices": 44,
+  "pointCount": 183,
+  "xlsxDataRows": [
+    124,
+    59
+  ],
+  "files": [
+    {
+      "file": "辅控v2全设备IEC104试显点表.xlsx",
+      "valid": true,
+      "issueCount": 0,
+      "generationEligible": false,
+      "warnings": [
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 使用与绑定 未自动识别，未导入；请核对是否需要单独选择。"
+        }
+      ],
+      "sha256": "0a430223bb8d26a08ef32c3badd9c0ab4ea0ee9f16eb29c1df5a1bb08090d44d"
+    },
+    {
+      "file": "辅控v2全设备IEC104试显点表.csv",
+      "valid": true,
+      "issueCount": 0,
+      "generationEligible": false,
+      "warnings": [],
+      "sha256": "6bf0f9319bda820a7488b8965ee5afae400af7238ae004b8e6f08f12280a6e6b"
+    }
+  ],
+  "projectListUnchanged": true,
+  "configurationWrites": 0
+}

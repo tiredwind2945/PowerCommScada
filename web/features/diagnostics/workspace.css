@@ -1,14 +1,14 @@
-.pc-maintenance {color:#20324b;min-width:0;margin:0;font-size:14px}
-.pc-maintenance button:focus-visible,.pc-maintenance select:focus-visible,.pc-maintenance input:focus-visible {outline:2px solid #2370df;outline-offset:2px}
-.pc-maintenance .pc-diag-panel,.pc-maintenance .pc-iam-audit-workspace {background:white;border:1px solid #e1e8f1;border-radius:12px;padding:24px;margin:0;min-width:0}
+.pc-maintenance {color:var(--pc-theme-ink,#20324b);min-width:0;margin:0;font-size:14px}
+.pc-maintenance button:focus-visible,.pc-maintenance select:focus-visible,.pc-maintenance input:focus-visible {outline:2px solid var(--pc-theme-line,#2370df);outline-offset:2px}
+.pc-maintenance .pc-diag-panel,.pc-maintenance .pc-iam-audit-workspace {background:var(--pc-theme-surface,white);border:1px solid var(--pc-theme-line,#e1e8f1);border-radius:12px;padding:24px;margin:0;min-width:0}
 .pc-maintenance h2 {font-size:18px;margin:0 0 8px}
-.pc-maintenance .pc-diag-panel label {margin:0!important;display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:400;color:#5e7088;min-width:0}
+.pc-maintenance .pc-diag-panel label {margin:0!important;display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:400;color:var(--pc-theme-muted,#5e7088);min-width:0}
 .pc-maintenance input,.pc-maintenance select {box-sizing:border-box;width:100%;min-width:0}
-.pc-maintenance .pc-diag-grid {gap:16px}.pc-maintenance .pc-diag-card {border-radius:9px;background:#fafcfe}
-.pc-maintenance .pc-diag-message {font-size:13px;color:#73839a}
+.pc-maintenance .pc-diag-grid {gap:16px}.pc-maintenance .pc-diag-card {border-radius:9px;background:var(--pc-theme-surface,#fafcfe)}
+.pc-maintenance .pc-diag-message {font-size:13px;color:var(--pc-theme-muted,#73839a)}
 .pc-diag-sources table {width:100%;border-collapse:collapse;font-size:13px}
-.pc-diag-sources :where(table th,table td) {padding:15px 12px;text-align:left;vertical-align:top;border-bottom:1px solid #edf1f6;line-height:1.65}
-.pc-diag-sources table th {background:#f8fafd;color:#64758c;font-weight:500;white-space:nowrap}.pc-diag-sources table td:first-child {white-space:nowrap;font-variant-numeric:tabular-nums}
-.pc-diag-sources table small {display:block;color:#7b8ba0;font-size:12px}.pc-diag-sources table summary {color:#4a74ac;cursor:pointer;font-size:12px}
+.pc-diag-sources :where(table th,table td) {padding:15px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--pc-theme-line,#edf1f6);line-height:1.65}
+.pc-diag-sources table th {background:var(--pc-theme-surface-subtle,#f8fafd);color:var(--pc-theme-muted,#64758c);font-weight:500;white-space:nowrap}.pc-diag-sources table td:first-child {white-space:nowrap;font-variant-numeric:tabular-nums}
+.pc-diag-sources table small {display:block;color:var(--pc-theme-muted,#7b8ba0);font-size:12px}.pc-diag-sources table summary {color:var(--pc-theme-muted,#4a74ac);cursor:pointer;font-size:12px}
 .pc-diag-sources table pre {max-width:450px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 @media(max-width:700px) {.pc-maintenance .pc-diag-panel,.pc-maintenance .pc-iam-audit-workspace {padding:16px}}

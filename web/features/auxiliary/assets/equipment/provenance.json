@@ -1,0 +1,209 @@
+{
+  "sourceRepository": "powercommassets",
+  "sourceCommit": "05375e67d35c85b4d1e9e658c343ac1c8e41dffe",
+  "usage": "用户指定复用的设备静态外观；来源状态与授权元数据原样记录，状态由业务提供。",
+  "assets": [
+    {
+      "visualId": "air",
+      "assetId": "icon.equipment.scada_common.wall_mounted_air_conditioner",
+      "name": "壁挂空调",
+      "sourcePath": "icons/equipment/scada-common/wall-mounted-air-conditioner/wall-mounted-air-conditioner.svg",
+      "file": "wall-mounted-air-conditioner.svg",
+      "sha256": "0a3a48f420acf1cf1502d49887e454daf9cceed0e4cffe44d5561518663fe20f",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "fan",
+      "assetId": "icon.equipment.scada_common.exhaust_fan",
+      "name": "排风机",
+      "sourcePath": "icons/equipment/scada-common/exhaust-fan/exhaust-fan.svg",
+      "file": "exhaust-fan.svg",
+      "sha256": "5f733d052807c020bb666f8903eda355d05ec36ce232585fe2cd8f772b5cccf7",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "sensor",
+      "assetId": "icon.equipment.scada_inventory.temperature_humidity_sensor",
+      "name": "温湿度传感器",
+      "sourcePath": "icons/equipment/scada-inventory/temperature-humidity-sensor/temperature-humidity-sensor.svg",
+      "file": "temperature-humidity-sensor.svg",
+      "sha256": "d5798461f945273f6ee58b157ba198c7ebc0fba68daddc4aeea6fde7673670da",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "inventory": "设备清单-2025918141000.xlsx",
+        "inventory_sha256": "618ec2d979243f7d2f1866059a4757e88cb1ebbbdaf29c87555f8a55ff896305",
+        "style_reference": "用户提供的微网协调管理系统截图；仅参考设备本体的等距视角和体块质感；本版按用户要求降低外壳亮度。"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "water",
+      "assetId": "icon.equipment.scada_inventory.water_leak_detector",
+      "name": "水浸探测器",
+      "sourcePath": "icons/equipment/scada-inventory/water-leak-detector/water-leak-detector.svg",
+      "file": "water-leak-detector.svg",
+      "sha256": "54c79ba85eec8a18b490b631cbb73cf0f526eb4fca3986f2bcef2066d13549fb",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "inventory": "设备清单-2025918141000.xlsx",
+        "inventory_sha256": "618ec2d979243f7d2f1866059a4757e88cb1ebbbdaf29c87555f8a55ff896305",
+        "style_reference": "用户提供的微网协调管理系统截图；仅参考设备本体的等距视角和体块质感；本版按用户要求降低外壳亮度。"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "smoke",
+      "assetId": "icon.equipment.scada_common.smoke_detector",
+      "name": "烟感探测器",
+      "sourcePath": "icons/equipment/scada-common/smoke-detector/smoke-detector.svg",
+      "file": "smoke-detector.svg",
+      "sha256": "35508a48b67ebc5ce47c86bd9bd12dfff75cfac4166cd5407b0c4afaa6d2e0e2",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "pump",
+      "assetId": "icon.equipment.scada_common.water_pump",
+      "name": "水泵",
+      "sourcePath": "icons/equipment/scada-common/water-pump/water-pump.svg",
+      "file": "water-pump.svg",
+      "sha256": "741a90a27162cf56e0905eb625c536f608adaa700af3b7161ce766ed88df338e",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "sf6",
+      "assetId": "icon.equipment.scada_inventory.sf6_detector",
+      "name": "SF6探测器",
+      "sourcePath": "icons/equipment/scada-inventory/sf6-detector/sf6-detector.svg",
+      "file": "sf6-detector.svg",
+      "sha256": "89d639150a3a033a9b3c420f3c6c8d0c995cd925f140bbe04aaab2e812b78ed0",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "inventory": "设备清单-2025918141000.xlsx",
+        "inventory_sha256": "618ec2d979243f7d2f1866059a4757e88cb1ebbbdaf29c87555f8a55ff896305",
+        "style_reference": "用户提供的微网协调管理系统截图；仅参考设备本体的等距视角和体块质感；本版按用户要求降低外壳亮度。"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "ups",
+      "assetId": "icon.equipment.scada_common.ups",
+      "name": "UPS",
+      "sourcePath": "icons/equipment/scada-common/ups/ups.svg",
+      "file": "ups.svg",
+      "sha256": "3a680996da3128f8110f5895c08becbe7d7bf524bb460b170252a1f5226af2e2",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "sounder",
+      "assetId": "icon.equipment.scada_common.audible_visual_alarm",
+      "name": "声光报警器",
+      "sourcePath": "icons/equipment/scada-common/audible-visual-alarm/audible-visual-alarm.svg",
+      "file": "audible-visual-alarm.svg",
+      "sha256": "2a482ac1106cefd530202304dd71958d784b85fb2471fc30c41805a2b4cfefc3",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "heat",
+      "assetId": "icon.equipment.scada_common.heat_detector",
+      "name": "温感探测器",
+      "sourcePath": "icons/equipment/scada-common/heat-detector/heat-detector.svg",
+      "file": "heat-detector.svg",
+      "sha256": "bd7b5d1576b32be886aef7625b799b3b885a8c8c947f68f12e47fbcae4f10a18",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "brief": "用户确认的六类常用设备列表",
+        "style_reference": "沿用用户提供的界面截图中设备本体的等距立体风格"
+      },
+      "license": "unknown"
+    },
+    {
+      "visualId": "fence",
+      "assetId": "icon.equipment.scada_inventory.electronic_fence",
+      "name": "电子围栏",
+      "sourcePath": "icons/equipment/scada-inventory/electronic-fence/electronic-fence.svg",
+      "file": "electronic-fence.svg",
+      "sha256": "3a9a7c05fccb3e73787feb76f6a2dede9a87939572c406ca4964dcb9fc6afb97",
+      "sourceVersion": "3.0.0",
+      "sourceStatus": "review",
+      "source": {
+        "kind": "original",
+        "author": "PowerCommAssets / Codex",
+        "url": null,
+        "inventory": "设备清单-2025918141000.xlsx",
+        "inventory_sha256": "618ec2d979243f7d2f1866059a4757e88cb1ebbbdaf29c87555f8a55ff896305",
+        "style_reference": "用户提供的微网协调管理系统截图；仅参考设备本体的等距视角和体块质感；本版按用户要求降低外壳亮度。"
+      },
+      "license": "unknown"
+    }
+  ]
+}

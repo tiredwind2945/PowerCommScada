@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/home-control-compact-20261126/artifacts/powercommscada-0.1.0-bf2beb333408-20261126T104600Z-x86_64.tar.gz",
+  "sha256": "1cf006011c6a4eec85681915071a80a712fb7a015b4624bb5d44a3fb537fb92f",
+  "installer": "/home/epacs/Code/powercommscada/.build/home-control-compact-20261126/artifacts/powercommscada-installer-0.1.0-bf2beb333408-20261126T104600Z-x86_64.pyz",
+  "installerSha256": "c1b9f5fae5ce2c4b24adf123eb661082a1383318c8474e0b3efe8451a3f50cc0",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

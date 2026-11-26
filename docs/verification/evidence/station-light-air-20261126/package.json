@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/station-controls-20261126/artifacts/powercommscada-0.1.0-bf2beb333408-20261126T055623Z-x86_64.tar.gz",
+  "sha256": "2e77c977cb0f30931a789dfe970acdbf548447c043d1601046dcea3f96556255",
+  "installer": "/home/epacs/Code/powercommscada/.build/station-controls-20261126/artifacts/powercommscada-installer-0.1.0-bf2beb333408-20261126T055623Z-x86_64.pyz",
+  "installerSha256": "da7e683558d80d93426d90bed48f52b3cf591b8a6495d4292df032f0b056a5c8",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

@@ -110,6 +110,8 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
 export function setupInputLimits(scheme){const large=scheme==='central'||scheme==='forward';return {sources:large?100:16,files:large?200:32,filesPerSource:32,rawBytes:(scheme==='forward'?40:8)*1024*1024};}
 export function validateSetupFiles(data){
   const limits=setupInputLimits(data.scheme);
+  if(data.drawings.length>(data.scheme==='auxiliary'?32:8))throw Error('图纸数量超过当前业务预算。');
+  if(data.drawings.filter(f=>f.format==='pdf').reduce((n,f)=>n+(f.size|| (f.contentBase64?f.contentBase64.length*3/4:0)),0)>128*1024*1024)throw Error('PDF 原件合计不得超过128 MiB。');
   if(data.sources.length>limits.sources||data.sources.reduce((n,s)=>n+s.files.length,0)>limits.files)throw Error(`最多 ${limits.sources} 个通道、${limits.files} 份点表；${data.scheme==='forward'?'每个采集装置只能使用一个点表。':'同一通道可以添加多份点表。'}`);
   if(data.scheme==='forward'&&data.sources.some(s=>s.files.length>1))throw Error('一个采集装置只能使用一个点表；其他点表请分别添加采集通道。');
   if(data.sources.some(s=>s.files.length>limits.filesPerSource))throw Error('每个通道最多 32 份点表。');

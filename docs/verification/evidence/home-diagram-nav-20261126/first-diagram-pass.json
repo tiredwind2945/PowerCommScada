@@ -1,0 +1,365 @@
+{
+  "failure": "Realtime snapshot update cleared the selected reference diagram after 15 checks; corrected scope reset before final verification.",
+  "checks": [
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "security",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "security",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "environment",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "environment",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "lighting",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "lighting",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "equipment",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "equipment",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "fire",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "fire",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "emergency",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "emergency",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "monitoring",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "monitoring",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "inspection",
+      "viewBounds": {
+        "height": 594.609375,
+        "width": 1134,
+        "x": 338,
+        "y": 380.390625
+      }
+    }
+  ]
+}

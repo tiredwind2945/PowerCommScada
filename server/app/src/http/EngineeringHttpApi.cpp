@@ -86,6 +86,7 @@ QJsonObject findFile(const QJsonObject &setup,const QString &id) {
 }
 bool materialize(QJsonObject *input,const QJsonObject &previous,const std::function<QByteArray(const QJsonObject &)> &uploaded={}) {
     auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");if(input&&input->contains("stateDefaults"))editableKeys.insert("stateDefaults");
+    if(input&&input->contains("stationInfo"))editableKeys.insert("stationInfo");
     if(input&&input->contains("historyRecordingEnabled"))editableKeys.insert("historyRecordingEnabled");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
     // The forwarding business is realtime only: a stored true is normalized to
@@ -474,10 +475,12 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(error.error!=QJsonParseError::NoError||!parsed.isObject())return invalid();body=parsed.object();
                 QSet<QString> required{"schemaVersion","projectId","revisionId"};
                 if(mode==Mode::Initialize)required.unite({"operationId","expectedProjectRowVersion","name","scheme"});
+                if(mode==Mode::Initialize&&body.contains("stationInfo")){required.insert("stationInfo");if(!body.value("stationInfo").isObject()||!validateStationInfo(body.value("stationInfo").toObject())||body.value("stationInfo").toObject().value("name")!=body.value("name"))return invalid();}
                 if(mode==Mode::Save)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","setup"});
                 if(mode==Mode::StateDefaultsPage)required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion","page","limit","channelId","category","text","expectedPreviewSha256"});
                 if(mode==Mode::Plan){required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});if(body.contains("detail")){required.insert("detail");if(body.value("detail")!="automatic")return invalid();}}
-                if((mode==Mode::Plan||mode==Mode::Generate)&&body.contains("stage")){required.insert("stage");if(!(mode==Mode::Plan?QSet<QString>{"structure","runtime","layout"}:QSet<QString>{"layout"}).contains(body.value("stage").toString()))return invalid();}
+                if((mode==Mode::Plan||mode==Mode::Generate)&&body.contains("stage")){required.insert("stage");if(!(mode==Mode::Plan?QSet<QString>{"structure","runtime","layout","locations"}:QSet<QString>{"layout","locations"}).contains(body.value("stage").toString()))return invalid();}
+                if((mode==Mode::Plan||mode==Mode::Generate)&&body.value("stage")=="locations"){required.insert("stationId");if(!equipment::isEquipmentIdentifier(body.value("stationId").toString())||body.contains("detail"))return invalid();}
                 if(mode==Mode::Generate)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","planSha256","planToken","planCreatedAtUtc"});
                 revisionId=body.value("revisionId").toString();operationId=body.value("operationId").toString();
                 if(!fields(body,required)||body.value("schemaVersion")!="1"||body.value("projectId")!=projectId||!equipment::isEquipmentIdentifier(revisionId))return invalid();
@@ -519,7 +522,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     return final(transport::HttpResponse::json(receipt(r,true)));}}
             const auto businessConflict=[&](){return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("工程业务类型与服务固定的业务不一致"));};
             if(mode==Mode::Initialize){if(!fixedBusiness.isEmpty()&&body.value("scheme").toString()!=fixedBusiness)return businessConflict();
-                auto result=backend->initialize(projectId,revisionId,expectedProject,body.value("name").toString(),body.value("scheme").toString(),writeContext);
+                auto result=backend->initialize(projectId,revisionId,expectedProject,body.value("name").toString(),body.value("scheme").toString(),writeContext,body.value("stationInfo").toObject());
                 return savedResponse(result,"initialize");}
             PublishedConfigurationQuery pageQuery;
             PublishedConfigurationPage page;
@@ -630,19 +633,22 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return savedResponse(result,"save");}
             if(!snapshot.setup.rowVersion)return publicError(context,409,"ENGINEERING_SETUP_REQUIRED",QStringLiteral("请先保存配置资料，再生成检查结果"));
             EngineeringPlan plan;
-            if(data.contains("auxiliaryDraft")){
+            if(data.contains("auxiliaryDraft")||body.value("stage")=="locations"){
+                if(body.value("stage")=="locations"&&(fixedBusiness!="auxiliary"||data["scheme"]!="auxiliary"))return denied(context);
                 QJsonArray documents;
-                const bool layoutStage=body.value("stage")=="layout";
+                const bool locationStage=body.value("stage")=="locations";
+                const bool layoutStage=body.value("stage")=="layout"||locationStage;
                 const bool runtimeStage=!layoutStage&&(data.value("auxiliaryDraft").toObject().contains("runtime")||body.value("stage")=="runtime");
                 for(const auto &drawing:runtimeStage?QJsonArray{}:data.value("drawings").toArray()) {
                     const auto file=drawing.toObject();if(file.value("format")!="pdf")continue;
                     if(!m_pdfReader)return publicError(context,503,"PDF_READER_UNAVAILABLE",QStringLiteral("PDF解析服务尚未启用，原始资料已保存"));
                     const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
                     auto result=m_pdfReader(raw,[&]{return allowed(current(),projectId,true,false);});
+                    if(deadline.hasExpired())return publicError(context,504,"PDF_READER_TIMEOUT",QStringLiteral("本次图纸解析超时，请减少选择的文件后重试；原件仍保留"));
                     if(result.status!=200)return publicError(context,result.status,result.code,QStringLiteral("PDF解析未完成：文件可能损坏、超限或当前解析服务不可用；原始资料仍保留"));
                     result.document["fileId"]=file.value("fileId");result.document["sourceSha256"]=file.value("sha256");documents.append(result.document);
                 }
-                plan=business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
+                plan=locationStage?business::auxiliary::planAuxiliaryLocations(snapshot,documents,body.value("stationId").toString()):business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
                 if(runtimeStage&&!data.value("auxiliaryDraft").toObject().contains("runtime")){
                     auto issues=plan.report.value("issues").toArray();issues.append(QJsonObject{{"code","RUNTIME_MAPPING_REQUIRED"},{"message",QStringLiteral("请补齐采集节点、连接和地址类型映射")},{"target","sources"},{"channelId",""},{"fileId",""},{"row",0},{"field","runtime"},{"resolutionKey",""}});
                     plan.ready=false;plan.report["ready"]=false;plan.report["issues"]=issues;plan.report["issueCount"]=issues.size();plan.report["generationKind"]="auxiliary_runtime";

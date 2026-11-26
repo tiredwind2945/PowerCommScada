@@ -9,7 +9,7 @@ export function locationDevicePresentation(device){
     :number(sample.values[role.id])+(role.unit||'');
   const readings=['sensor','level','sf6','pd','oil','generic'].includes(type.id)?roles.filter(role=>role.type==='analog').slice(0,2).map(role=>({label:role.name,value:sample.unknown||!role.current?'—':number(sample.values[role.id]),unit:role.unit||''})):[];
   const fields=roles.slice(0,4).map(role=>({label:role.name,value:display(role)}));
-  if(type.id==='generic'&&!roles.length)fields.splice(0,fields.length,...device.readings.slice(0,4).map(row=>({label:row.label,value:row.current?row.value+(row.unit||''):'—'})));
+  if(type.id==='generic'&&!roles.length)fields.splice(0,fields.length,...device.readings.slice(0,4).map(row=>({label:row.label,value:!sample.unknown&&row.current?row.value+(row.unit||''):'—'})));
   // This is a display abbreviation only; stable identities and classification
   // continue to come from equipmentId/category and persisted associations.
   const rawCode=device.name.match(/\b(?:S|M)\d+\b/)?.[0]||device.code?.split(':').at(-1)?.toUpperCase()||device.name;

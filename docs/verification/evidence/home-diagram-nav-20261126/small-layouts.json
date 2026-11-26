@@ -1,0 +1,299 @@
+{
+  "small1366": {
+    "cards": 0,
+    "controls": 2,
+    "env": 0,
+    "image": null,
+    "main": {
+      "bottom": 692,
+      "clientHeight": 624,
+      "clientWidth": 1336,
+      "height": 624,
+      "left": 0,
+      "right": 1366,
+      "scrollHeight": 825,
+      "scrollWidth": 1336,
+      "top": 68,
+      "width": 1366
+    },
+    "page": {
+      "bottom": 768,
+      "clientHeight": 768,
+      "clientWidth": 1366,
+      "height": 768,
+      "left": 0,
+      "right": 1366,
+      "scrollHeight": 768,
+      "scrollWidth": 1366,
+      "top": 0,
+      "width": 1366
+    },
+    "panels": [
+      {
+        "bottom": 841.03125,
+        "class": "panel aux-home-navigation",
+        "clientHeight": 735,
+        "clientWidth": 203,
+        "height": 737.03125,
+        "left": 39,
+        "right": 243.890625,
+        "scrollHeight": 735,
+        "scrollWidth": 203,
+        "top": 104,
+        "width": 204.890625
+      },
+      {
+        "bottom": 286.5,
+        "class": "panel v2-runtime-overview ",
+        "clientHeight": 181,
+        "clientWidth": 735,
+        "height": 182.5,
+        "left": 259.890625,
+        "right": 996.828125,
+        "scrollHeight": 181,
+        "scrollWidth": 735,
+        "top": 104,
+        "width": 736.9375
+      },
+      {
+        "bottom": 841.03125,
+        "class": "panel aux-home-diagram",
+        "clientHeight": 481,
+        "clientWidth": 735,
+        "height": 482.53125,
+        "left": 259.890625,
+        "right": 996.828125,
+        "scrollHeight": 481,
+        "scrollWidth": 735,
+        "top": 358.5,
+        "width": 736.9375
+      },
+      {
+        "bottom": 281.6875,
+        "class": "panel aux-home-alarms station-alarm-panel",
+        "clientHeight": 176,
+        "clientWidth": 312,
+        "height": 177.6875,
+        "left": 1012.828125,
+        "right": 1327,
+        "scrollHeight": 176,
+        "scrollWidth": 312,
+        "top": 104,
+        "width": 314.171875
+      },
+      {
+        "bottom": 596.515625,
+        "class": "panel v2-control-panel",
+        "clientHeight": 297,
+        "clientWidth": 312,
+        "height": 298.828125,
+        "left": 1012.828125,
+        "right": 1327,
+        "scrollHeight": 297,
+        "scrollWidth": 312,
+        "top": 297.6875,
+        "width": 314.171875
+      },
+      {
+        "bottom": 837,
+        "class": "panel v2-equipment-panel",
+        "clientHeight": 222,
+        "clientWidth": 312,
+        "height": 224.484375,
+        "left": 1012.828125,
+        "right": 1327,
+        "scrollHeight": 222,
+        "scrollWidth": 312,
+        "top": 612.515625,
+        "width": 314.171875
+      }
+    ],
+    "scrollables": [
+      {
+        "bottom": 692,
+        "class": "main   ",
+        "clientHeight": 624,
+        "clientWidth": 1336,
+        "height": 624,
+        "left": 0,
+        "right": 1366,
+        "scrollHeight": 825,
+        "scrollWidth": 1336,
+        "top": 68,
+        "width": 1366
+      },
+      {
+        "bottom": 840.03125,
+        "class": "aux-home-diagram-canvas",
+        "clientHeight": 410,
+        "clientWidth": 735,
+        "height": 424.9375,
+        "left": 260.890625,
+        "right": 995.828125,
+        "scrollHeight": 410,
+        "scrollWidth": 784,
+        "top": 415.09375,
+        "width": 734.9375
+      }
+    ],
+    "size": [
+      1366,
+      768
+    ]
+  },
+  "small390": {
+    "cards": 0,
+    "controls": 2,
+    "env": 0,
+    "image": null,
+    "main": {
+      "bottom": 768,
+      "clientHeight": 673,
+      "clientWidth": 360,
+      "height": 673,
+      "left": 0,
+      "right": 390,
+      "scrollHeight": 2260,
+      "scrollWidth": 360,
+      "top": 95,
+      "width": 390
+    },
+    "page": {
+      "bottom": 844,
+      "clientHeight": 844,
+      "clientWidth": 390,
+      "height": 844,
+      "left": 0,
+      "right": 390,
+      "scrollHeight": 844,
+      "scrollWidth": 390,
+      "top": 0,
+      "width": 390
+    },
+    "panels": [
+      {
+        "bottom": 699.84375,
+        "class": "panel aux-home-navigation",
+        "clientHeight": 490,
+        "clientWidth": 334,
+        "height": 491.5625,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 490,
+        "scrollWidth": 334,
+        "top": 208.28125,
+        "width": 336
+      },
+      {
+        "bottom": 991.84375,
+        "class": "panel v2-runtime-overview ",
+        "clientHeight": 274,
+        "clientWidth": 334,
+        "height": 276,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 274,
+        "scrollWidth": 334,
+        "top": 715.84375,
+        "width": 336
+      },
+      {
+        "bottom": 1552.375,
+        "class": "panel aux-home-diagram",
+        "clientHeight": 481,
+        "clientWidth": 334,
+        "height": 482.53125,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 481,
+        "scrollWidth": 334,
+        "top": 1069.84375,
+        "width": 336
+      },
+      {
+        "bottom": 1746.0625,
+        "class": "panel aux-home-alarms station-alarm-panel",
+        "clientHeight": 176,
+        "clientWidth": 334,
+        "height": 177.6875,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 176,
+        "scrollWidth": 334,
+        "top": 1568.375,
+        "width": 336
+      },
+      {
+        "bottom": 2062.09375,
+        "class": "panel v2-control-panel",
+        "clientHeight": 298,
+        "clientWidth": 334,
+        "height": 300.03125,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 298,
+        "scrollWidth": 334,
+        "top": 1762.0625,
+        "width": 336
+      },
+      {
+        "bottom": 2302.578125,
+        "class": "panel v2-equipment-panel",
+        "clientHeight": 222,
+        "clientWidth": 334,
+        "height": 224.484375,
+        "left": 27,
+        "right": 363,
+        "scrollHeight": 222,
+        "scrollWidth": 334,
+        "top": 2078.09375,
+        "width": 336
+      }
+    ],
+    "scrollables": [
+      {
+        "bottom": 768,
+        "class": "main   ",
+        "clientHeight": 673,
+        "clientWidth": 360,
+        "height": 673,
+        "left": 0,
+        "right": 390,
+        "scrollHeight": 2260,
+        "scrollWidth": 360,
+        "top": 95,
+        "width": 390
+      },
+      {
+        "bottom": 1551.375,
+        "class": "aux-home-diagram-canvas",
+        "clientHeight": 410,
+        "clientWidth": 334,
+        "height": 424.9375,
+        "left": 28,
+        "right": 362,
+        "scrollHeight": 410,
+        "scrollWidth": 784,
+        "top": 1126.4375,
+        "width": 334
+      },
+      {
+        "bottom": 844,
+        "class": "bottom-navigation",
+        "clientHeight": 60,
+        "clientWidth": 390,
+        "height": 76,
+        "left": 0,
+        "right": 390,
+        "scrollHeight": 60,
+        "scrollWidth": 640,
+        "top": 768,
+        "width": 390
+      }
+    ],
+    "size": [
+      390,
+      844
+    ]
+  }
+}

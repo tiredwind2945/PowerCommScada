@@ -1,6 +1,6 @@
-.point-file-warnings{flex-basis:100%;min-width:0;padding:8px 12px;border:1px solid #ead7aa;border-radius:6px;background:#fffbf2;color:#745018;font-size:13px;line-height:1.6}
+.point-file-warnings{flex-basis:100%;min-width:0;padding:8px 12px;border:1px solid var(--pc-theme-line,#ead7aa);border-radius:6px;background:var(--pc-theme-warning-soft,#fffbf2);color:var(--pc-theme-warning,#745018);font-size:13px;line-height:1.6}
 .point-file-warnings summary{cursor:pointer;color:inherit;font-weight:600}
-.point-file-warnings summary:focus-visible{outline:2px solid #4186f4;outline-offset:2px}
+.point-file-warnings summary:focus-visible{outline:2px solid var(--pc-theme-line,#4186f4);outline-offset:2px}
 .point-file-warnings ul{margin:8px 0 2px;padding-left:20px}
 .point-file-warnings li{overflow-wrap:anywhere}
 .np-file:has(.point-file-warnings){flex-wrap:wrap}

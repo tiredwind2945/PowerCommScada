@@ -13,7 +13,7 @@
 .ps-channel-table .ps-channel-name-link{display:block;max-width:100%;height:auto;min-height:0;padding:0;border:0;background:none;color:var(--pc-ink);font:600 13px/20px var(--pc-font);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ps-channel-table .ps-channel-name-link:hover{color:var(--pc-accent);text-decoration:underline}
 .ps-channel-address{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.ps-channel-file-name{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pc-muted)}.ps-channel-file-name svg{flex:none;color:#117d5c}
+.ps-channel-file-name{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pc-muted)}.ps-channel-file-name svg{flex:none;color:var(--pc-theme-success,#117d5c)}
 .ps-channel-table .ps-channel-status{display:inline-block;padding:2px 7px;border-radius:4px;background:var(--pc-surface-subtle);color:var(--pc-muted);font-size:12px;white-space:nowrap}
 .ps-channel-row-actions{display:flex;gap:4px;white-space:nowrap}
 .ps-channel-row-actions button{height:var(--pc-compact-size,34px);min-height:var(--pc-compact-size,34px);padding:0 6px;border:0;background:transparent;color:var(--pc-accent);font-size:13px}.ps-channel-row-actions button:hover{background:var(--pc-accent-soft)}

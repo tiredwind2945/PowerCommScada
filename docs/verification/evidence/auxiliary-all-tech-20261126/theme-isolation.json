@@ -1,0 +1,45 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "forward仍为原白底",
+      "pass": true
+    },
+    {
+      "name": "forward保持浅色原生控件",
+      "pass": true
+    },
+    {
+      "name": "central仍为原白底",
+      "pass": true
+    },
+    {
+      "name": "central保持浅色原生控件",
+      "pass": true
+    },
+    {
+      "name": "辅控卡片使用科技蓝",
+      "pass": true
+    },
+    {
+      "name": "辅控输入使用科技蓝",
+      "pass": true
+    },
+    {
+      "name": "辅控原生控件使用深色",
+      "pass": true
+    },
+    {
+      "name": "辅控主操作白字蓝底",
+      "pass": true
+    },
+    {
+      "name": "正常状态保持绿色",
+      "pass": true
+    },
+    {
+      "name": "错误状态保持红色",
+      "pass": true
+    }
+  ]
+}

@@ -8,14 +8,17 @@ export const DEVICE_CONTROL_TYPES = [
  {type:'heater',label:'采暖',icon:'environment'}
 ];
 
-export function deviceControlGroups(devices){
- return DEVICE_CONTROL_TYPES.map(group=>({...group,devices:devices.filter(device=>device.type===group.type)})).filter(group=>group.devices.length);
+export function deviceControlGroups(devices,{includeAir=false}={}){
+ return DEVICE_CONTROL_TYPES.map(group=>({...group,devices:devices.filter(device=>device.type===group.type)})).filter(group=>group.devices.length||includeAir&&group.type==='air');
 }
 
-export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,favorites=[],shortcuts,getStatus,getQuality,isBlocked=()=>false,production=false,canControl=false,esc,icon}){
+export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,favorites=[],shortcuts,getStatus,getQuality,isBlocked=()=>false,production=false,canControl=false,canConfigure=false,unconfiguredCount=0,esc,icon}){
  const group=groups.find(group=>group.type===activeType)||groups[0];
  if(!group)return '';
  const selected=group.devices.find(device=>device.id===selectedId)||group.devices[0];
+ const showTabs=groups.length>1,panelLabel=showTabs?'control-tab-'+group.type:'v2-equipment-title';
+ const header=`<div class="panel-head v2-panel-header"><h2 id="v2-equipment-title">${icon(production?'air-conditioner':'devices')} ${production&&groups.length===1&&group.type==='air'?'全站空调':'设备控制'}</h2>${showTabs?`<div class="v2-equipment-tabs" role="tablist" aria-label="设备控制分类">${groups.map(item=>`<button type="button" role="tab" id="control-tab-${item.type}" aria-selected="${item.type===group.type}" aria-controls="control-tabpanel" tabindex="${item.type===group.type?0:-1}" data-equipment-tab="${item.type}">${item.label}</button>`).join('')}</div>`:''}<div class="v2-header-meta"><button class="link-button" data-equipment-picker="${group.type}" aria-label="查看全部${group.label}设备" ${selected?'':'disabled'}>全部设备 ${icon('arrow')}</button>${production||!selected?'':renderControlMenu({label:'设备控制',scope:group.type,deviceId:selected.id,esc,icon})}</div></div>`;
+ if(!selected)return `<section class="panel v2-equipment-panel" data-station-control="air" aria-labelledby="v2-equipment-title">${header}<div class="v2-station-control-empty" id="control-tabpanel" role="${showTabs?'tabpanel':'group'}" aria-labelledby="${panelLabel}"><strong title="${esc((unconfiguredCount?`本站 ${unconfiguredCount} 台环境设备尚未选择专用模板。`:'本站尚无已绑定空调角色的设备。')+'绑定设备及运行、模式、设定温度等角色后，这里显示实时状态。')}">空调设备待配置</strong>${canConfigure?'<button type="button" class="button" data-configure-control="air">配置空调设备</button>':'<span class="small muted">请由有设备建模权限的人员完成配置。</span>'}</div></section>`;
  const quality=getQuality(selected),control=selected.control||{},known=quality.valid&&getStatus(selected)!=='offline';
  const writable=production?canControl&&known&&getStatus(selected)==='normal':known&&getStatus(selected)==='normal'&&control.writable===true;
  const on=['运行','开启'].includes(selected.value),manualRequired=selected.type==='pump'&&control.mode!=='手动';
@@ -24,9 +27,9 @@ export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,
  const feedbackText=blocked?'结果未知 · 操作已锁定':!known?'数据待同步，暂不可控制':getStatus(selected)!=='normal'?'设备异常，请先核查状态':feedback||(production?'核对设备动作后提交':control.writable!==true?'仅监视':manualRequired?'自动模式 · 调整为手动后可启停':'定时策略未接入');
  const status=device=>getStatus(device)==='offline'||!getQuality(device).valid?'状态未知':`${device.value||'待同步'}${getStatus(device)!=='normal'?' · 异常':''}`;
  const id=esc(selected.id);
- return `<section class="panel v2-equipment-panel" aria-labelledby="v2-equipment-title">
-  <div class="panel-head v2-panel-header"><h2 id="v2-equipment-title">${icon('devices')} 设备控制</h2><div class="v2-equipment-tabs" role="tablist" aria-label="设备控制分类">${groups.map(item=>`<button type="button" role="tab" id="control-tab-${item.type}" aria-selected="${item.type===group.type}" aria-controls="control-tabpanel" tabindex="${item.type===group.type?0:-1}" data-equipment-tab="${item.type}">${item.label}</button>`).join('')}</div><div class="v2-header-meta"><button class="link-button" data-equipment-picker="${group.type}" aria-label="查看全部${group.label}设备">全部设备 ${icon('arrow')}</button>${production?'':renderControlMenu({label:'设备控制',scope:group.type,deviceId:selected.id,esc,icon})}</div></div>
-  <div class="v2-equipment-body" id="control-tabpanel" role="tabpanel" aria-labelledby="control-tab-${group.type}">
+ return `<section class="panel v2-equipment-panel" data-station-control="air" aria-labelledby="v2-equipment-title">
+  ${header}
+  <div class="v2-equipment-body" id="control-tabpanel" role="${showTabs?'tabpanel':'group'}" aria-labelledby="${panelLabel}">
    <div class="v2-equipment-list" role="group" aria-label="${group.label}设备选择">${(shortcuts||controlShortlist(group.devices,[...favorites,...group.devices.map(device=>device.id)],selected.id,4)).map(device=>`<button type="button" class="v2-equipment-device ${device.id===selected.id?'is-selected':''}" data-equipment-select="${esc(device.id)}" aria-pressed="${device.id===selected.id}" aria-label="选择${esc(device.name)}" title="${esc(device.name)} · ${device.floor??"—"}F · ${esc(device.room)}"><span class="v2-equipment-icon">${icon(group.icon)}</span><span class="v2-equipment-copy"><strong>${esc(device.name)}</strong><small>${device.id===selected.id?'当前 · ':favorites.includes(device.id)?'常用 · ':''}${device.floor??"—"}F</small></span><span class="v2-equipment-state ${getStatus(device)==='offline'?'is-unknown':['运行','开启'].includes(device.value)?'is-running':''}">${esc(status(device))}</span></button>`).join('')}</div>
    <div class="v2-equipment-selected" aria-label="所选设备的当前参数">
     <div class="v2-equipment-snapshot"><div class="v2-equipment-object"><div class="v2-equipment-target-name"><span>当前控制</span><strong title="${esc(selected.name)}">${esc(selected.name)}</strong></div><div class="v2-equipment-target-params"><span>模式 ${known?esc(control.mode||'—'):'待同步'}</span>${Number.isFinite(control.target)?`<span>设定 ${known?esc(control.target)+' '+esc(control.targetUnit||'℃'):'—'}</span>`:''}${selected.type==='pump'?`<span>同区水位 ${known&&selected.waterLevel?.valid?esc(selected.waterLevel.value)+' '+esc(selected.waterLevel.unit):'—'}</span>`:''}</div></div><button type="button" class="link-button" data-device="${id}">设备详情 ${icon('arrow')}</button></div>

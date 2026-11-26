@@ -13,6 +13,22 @@ spec=importlib.util.spec_from_file_location('outline_worker',Path(__file__).reso
 worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
 
 class OutlineGeometryTest(unittest.TestCase):
+    def test_explicit_layers_preserve_rotation_and_reject_cad_glyphs(self):
+        if not hasattr(worker.pymupdf,'Matrix'):self.skipTest('PyMuPDF required for display-frame geometry')
+        class Page:
+            rect=worker.pymupdf.Rect(0,0,300,200)
+            rotation_matrix=worker.pymupdf.Matrix(0,1,-1,0,300,0)
+            def get_cdrawings(self,callback):
+                for x in range(20,141,10):
+                    callback({'layer':'A-Wall','type':'s','items':[('l',(x,30),(x,200))]})
+                callback({'layer':'A-WALL-PATT','type':'s','items':[('l',(0,0),(200,300))]})
+                callback({'layer':'tk','type':'s','items':[('l',(0,0),(200,300))]})
+        result=worker.layered_outline(Page())
+        self.assertEqual(len(result['plan']['segments']),13)
+        self.assertEqual(result['plan']['bounds'],[100,-140,270,-20])
+        self.assertIn('pdf:source-v3',[l['name'] for l in result['plan']['layers']])
+        self.assertEqual(result['rooms'],[])
+
     def test_schematic_merges_wall_skins_and_removes_internal_equipment_lines(self):
         segments=[]
         def line(a,b):segments.append({'a':a,'b':b,'layer':'pdf:wall'})

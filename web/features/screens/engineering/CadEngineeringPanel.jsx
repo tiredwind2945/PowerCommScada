@@ -7,9 +7,10 @@ import NumericField from '../NumericField.jsx';
 import {validateScene} from '../model.mjs';
 import {semanticEqual} from '../common-selection-value.mjs';
 import {fitCadTransform,refitCadScene,cadToScene} from '../cad-background.mjs';
-import {fetchEngineeringDrawing,makeCadScene,placeCadEquipment,removeCadEquipment,moveCadEquipment} from './cad-engineering.mjs';
+import {fetchEngineeringDrawing,makeCadScene,placeCadEquipment,placeAuxiliaryEquipment,removeCadEquipment,moveCadEquipment} from './cad-engineering.mjs';
 import {auxiliaryModules,moduleFor} from '../../auxiliary/model.mjs';
 import {projectAuxiliarySnapshot} from '../../auxiliary/projection.mjs';
+import {mapMarkerLayout} from '../../auxiliary/map-marker-layout.mjs';
 import {AuxiliaryMapMarker} from '../../auxiliary/AuxiliaryMapMarker.jsx';
 import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame} from '../../auxiliary/overview-room-markers.mjs';
 import {locationMarkers,locationDevicePresentation} from '../../auxiliary/location-presentation.mjs';
@@ -27,7 +28,9 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const worker=useRef(null),serial=useRef(0),controller=useRef(null),versions=useRef({screen:'0',revision:'0'}),drag=useRef(null),mounted=useRef(true),callbacks=useRef({context,onSaved,onPendingChange}),busyRef=useRef(false);
   callbacks.current={context,onSaved,onPendingChange};
   const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>(context.business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)(context),[context.business,context.projectId,context.revisionId,context.csrfToken]);
-  const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:schematic-v2');
+  const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>['pdf:schematic-v2','pdf:source-v3'].includes(layer.name));
+  useEffect(()=>{setShowLabels(!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:source-v3'));},[scene?.screenId]);
+  const sourcePreview=placement&&scene?.resources?.find(r=>r.id===scene.screenId+'-ref'&&r.mediaType==='image/jpeg');
   const markerModels=useMemo(()=>new Map(directory?projectAuxiliarySnapshot({directory,revisionId:context.revisionId,preview:true}).devices.map(d=>[d.id,d]):[]),[directory,context.revisionId]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||blocked);},[busy,dirty,blocked]);
   useEffect(()=>()=>{mounted.current=false;++serial.current;controller.current?.abort();worker.current?.close();callbacks.current.onPendingChange?.(false);},[]);
@@ -59,7 +62,9 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
         const selected=devices.directory.equipment.find(d=>d.equipmentId===context.openReference?.equipmentId),anchor=stored?.scene.elements.find(e=>e.equipmentId===selected?.equipmentId);
         setStation(selected?.stationId||stored?.scene.cadBackground?.stationId||devices.directory.stations[0]?.stationId||'');setArea('');setDevice(selected?.equipmentId||'');if(anchor)setPosition({x:anchor.x,y:anchor.y});
         setMessage(!stored?(list.screens.length?'此设备尚未关联位置，请选择目标画面；开始编辑后可放置整台设备。':'尚无位置图，请先从工程图纸生成位置底图；常规设备卡片无需定位也可使用。'):context.openReference?.equipmentId&&!selected?'原设备在当前目录中不存在，请核对工程与版本。':readOnly?'已定位到当前已发布画面。开始编辑后可移动设备，保存草稿并发布后生效。':'已读取设备位置草稿；可拖动设备或输入坐标，不需要逐图元编辑。');
-        if(readOnly)return;
+        // Placement references whole devices; their authoritative point bindings
+        // stay in the equipment directory and do not need a second point scan.
+        return;
       }
 
       if(!readOnly&&list.revisionRowVersion!==devices.revisionRowVersion)throw Error('工程读取期间发生变化，请重新读取。');
@@ -113,10 +118,11 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const visibleEditorMarkers=editorMarkers.filter(marker=>inRoom.has(marker.equipmentId));
   const editorFrame=scene?roomLocationFrame(scene,editorRoom?.room,visibleEditorMarkers):null;
   const displayZoom=scene?(zoom==='fit'?Math.max(.1,Math.min(editorRoom||scene.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:compact-v1')?2:1,fitZoom*scene.width/editorFrame.width,640/editorFrame.height)):Number(zoom)):1;
+  const iconOffsets=scene?mapMarkerLayout(visibleEditorMarkers,displayZoom,scene.width,scene.height):new Map();
   function selectEditorDevice(d){setDevice(d.equipmentId);const element=scene.elements.find(e=>e.equipmentId===d.equipmentId);if(element){setPosition({x:element.x,y:element.y});const room=editorRooms.find(r=>r.equipmentIds.includes(d.equipmentId));if(room)setEditorRoomKey(room.key);}}
   function directoryButton(d){return <button key={d.equipmentId} type="button" draggable={!locked} disabled={busy||blocked} aria-pressed={deviceId===d.equipmentId} onClick={()=>selectEditorDevice(d)} onDragStart={e=>{setDevice(d.equipmentId);e.dataTransfer.setData('application/x-powercomm-equipment',d.equipmentId);}}>{d.name}<small>{scene.elements.some(e=>e.equipmentId===d.equipmentId&&e.placementStatus==='provisional')?'临时位置 · 待调整':located.has(d.equipmentId)?'人工位置':'待定位'} · {d.pointBindings.length} 个绑定点</small></button>;}
   function place(id,p){if(locked||!scene)return;try{const selected=directory.equipment.find(d=>d.equipmentId===id);if(!selected)throw Error('请从当前工程设备目录选择设备。');setDevice(id);
-    const existing=scene.elements.find(e=>e.equipmentId===id);change(existing?moveCadEquipment(scene,id,p.x-existing.x,p.y-existing.y):placeCadEquipment(scene,selected,points,p));setPosition(p);
+    const existing=scene.elements.find(e=>e.equipmentId===id);change(existing?moveCadEquipment(scene,id,p.x-existing.x,p.y-existing.y):placement?placeAuxiliaryEquipment(scene,selected,p):placeCadEquipment(scene,selected,points,p));setPosition(p);
   }catch(e){error(e);}}
   function svgPoint(event){const svg=event.currentTarget.tagName.toLowerCase()==='svg'?event.currentTarget:event.currentTarget.querySelector('svg');const matrix=svg?.getScreenCTM();if(!matrix)throw Error('画布尚未就绪。');const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(matrix.inverse());return {x:Math.max(0,Math.min(scene.width-40,q.x)),y:Math.max(0,Math.min(scene.height-40,q.y))};}
   function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement||canvas.current?.querySelector('svg');if(!svg)return;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
@@ -141,11 +147,12 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
       <label>房间<select aria-label="布点房间" value={editorRoom?.key||''} onChange={e=>setEditorRoomKey(e.target.value)}><option value="">当前整层</option>{editorRooms.map((room,index)=><option key={room.key} value={room.key}>{room.name}{editorRooms.filter(r=>r.name===room.name).length>1?`（${index+1}）`:''} · {room.equipmentIds.length} 台</option>)}</select></label>
       <label className="cad-label-toggle"><input type="checkbox" checked={showLabels} onChange={e=>setShowLabels(e.target.checked)}/>显示编号</label></>}
       <label>底图缩放<select value={zoom} onChange={e=>setZoom(e.target.value)}><option value="fit">适应画布</option>{[.5,.75,1,1.5].map(n=><option key={n} value={String(n)}>{n*100}%</option>)}</select></label></div>
+      {sourcePreview&&<details className="cad-source-preview"><summary>PDF 原图对照</summary><img alt="当前楼层PDF原图" src={'data:image/jpeg;base64,'+sourcePreview.dataBase64} style={{display:'block',maxWidth:'100%',maxHeight:700,objectFit:'contain',margin:'12px auto'}}/></details>}
       <div className="cad-workbench"><aside aria-label="待定位设备"><h3>设备目录</h3><p>当前画面 {located.size} 台设备，{new Set(scene.elements.filter(e=>e.placementStatus==='provisional').map(e=>e.equipmentId)).size} 台为临时位置。拖动调整后保存到工程草稿。</p>{placement&&<p>当前范围 {devices.length} 台 · {editorRoom?.name||'当前整层'}</p>}{devices.map(directoryButton)}{!devices.length&&<p>当前范围尚无设备。</p>}{otherDevices.length>0&&<details className="cad-other-devices"><summary>其他画面及未定位设备（{otherDevices.length}）</summary>{otherDevices.map(directoryButton)}</details>}</aside>
       <div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
         {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
           <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
-          {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
+          {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} offset={iconOffsets.get(marker.key)} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
         </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
       </div></div>
       {outside&&<p role="alert">更新后的部分底图超出当前画布，可重新适配画布，或收窄图层 / 裁剪范围。</p>}

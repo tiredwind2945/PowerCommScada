@@ -26,8 +26,8 @@
 .ps-batch-name>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;line-height:20px}
 .ps-batch-table-wrap .pc-ip-field>input{box-sizing:border-box;height:40px;min-height:40px;margin:0}
 .ps-batch-table-wrap small{display:block;line-height:1.4;overflow-wrap:anywhere}
-.ps-batch-error{color:#ad3628}
-.ps-batch-warning{color:#785917}
+.ps-batch-error{color:var(--pc-theme-danger,#ad3628)}
+.ps-batch-warning{color:var(--pc-theme-warning,#785917)}
 .ps-batch-actions{display:flex;align-items:center;gap:4px;white-space:nowrap}
 .ps-batch-replace,.ps-batch-table-wrap td button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border:0;background:none;color:var(--pc-accent);padding:0 6px;font:inherit;white-space:nowrap}
 .ps-batch-actions .ps-batch-replace{display:inline-flex;margin:0}

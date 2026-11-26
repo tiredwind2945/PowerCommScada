@@ -39,13 +39,13 @@ html[data-theme="dark"]{
 }
 html[data-theme="tech"]{
   color-scheme:dark;
-  --bg:#061627;--surface:#0c233b;--surface-soft:#102e49;--surface-hover:#173e5d;
-  --ink:#e9f6ff;--muted:#a2bfd7;--subtle:#92b3cc;--line:#285775;--line-soft:#1a3d59;
-  --blue:#60cef6;--blue-soft:#143d5c;--primary:#137acb;--on-primary:#ffffff;--on-accent:#051c2c;--on-accent-icon-filter:brightness(0);
-  --green:#45dbb4;--green-soft:#113e38;--red:#ff8090;--red-soft:#422536;--on-red-status:#34141b;
-  --amber:#f2c36f;--amber-soft:#433826;--unknown:#a6b9ce;--unknown-soft:#233951;
+  --bg:#062650;--surface:#072b59;--surface-soft:#0a3264;--surface-hover:#10457c;
+  --ink:#edf7ff;--muted:#aacbe8;--subtle:#92b8d9;--line:#14619b;--line-soft:#164b7b;
+  --blue:#36dcff;--blue-soft:#064a7d;--primary:#087fc2;--on-primary:#ffffff;--on-accent:#051c2c;--on-accent-icon-filter:brightness(0);
+  --green:#55d9bd;--green-soft:#123f4d;--red:#ff8e9e;--red-soft:#51283c;--on-red-status:#34141b;
+  --amber:#ffd05b;--amber-soft:#4c3d28;--unknown:#becde1;--unknown-soft:#1d3d61;
   --red-line:#854552;--amber-line:#77613b;--green-line:#327160;
-  --nav-surface:#071d33;--nav-border:#316485;--nav-fill:#0c2a46;--nav-line:#337598;
+  --nav-surface:#05244b;--nav-border:#316485;--nav-fill:#072b59;--nav-line:#337598;
   --nav-active-fill:#134561;--nav-active-border:#66d3f7;--nav-overview-fill:#113b58;
   --nav-overview-border:#398eb4;--overlay:#000b18b8;--shadow:0 8px 30px #000a172e;
   --drawer-shadow:-12px 0 45px #00071460;--modal-shadow:0 20px 80px #00071475;

@@ -1,0 +1,10 @@
+.aux-drawing-import .pc-task-toolbar {display:flex;align-items:center;justify-content:flex-start;gap:12px;flex-wrap:wrap;}
+.aux-drawing-import .pc-task-toolbar h2 {font-size:16px;margin:0;}
+.aux-drawing-import > .ps-toolbar {display:flex;justify-content:flex-start;gap:12px;flex-wrap:wrap;align-items:flex-end;margin:16px 0;}
+.aux-drawing-import > .ps-toolbar > label {display:flex;flex-direction:column;gap:6px;max-width:100%;}
+.aux-drawing-import input[type=file] {max-width:270px;width:100%;}
+.aux-drawing-import > details {margin:12px 0;}
+.aux-drawing-import > details ul {max-height:180px;overflow:auto;overflow-wrap:anywhere;}
+.aux-drawing-import .pc-task-counts {display:flex;flex-wrap:wrap;gap:24px;padding:12px 0;}
+.aux-drawing-import .cad-workbench {min-height:420px;}
+@media(max-width:600px){.aux-drawing-import > .ps-toolbar > label {width:100%;}.aux-drawing-import > .ps-toolbar > button {max-width:100%;height:auto;min-height:40px;}}

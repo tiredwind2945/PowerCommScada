@@ -1,0 +1,9 @@
+{
+  "login": true,
+  "restartLogin": true,
+  "emptyChannel": true,
+  "saveButtons": 1,
+  "saveEnabled": false,
+  "monitorEmpty": true,
+  "errors": []
+}

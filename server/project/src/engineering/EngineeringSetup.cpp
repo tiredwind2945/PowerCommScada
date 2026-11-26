@@ -63,6 +63,19 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
 int engineeringSourceLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?100:16; }
 int engineeringPointFileLimit(QStringView scheme) { return scheme==u"central"||scheme==u"forward"?200:32; }
 
+bool validateStationInfo(const QJsonObject &info, QString *error) {
+    if (!fields(info,{"name","voltageLevel","city"})
+        ||!text(info.value("name"),128,false)||!text(info.value("city"),64,false)
+        ||!QSet<QString>{"0.4","6","10","20","35","66","110","220","330","500","750","1000"}.contains(info.value("voltageLevel").toString()))
+        return fail(QStringLiteral("请填写有效的变电站名称、电压等级和所在城市"),error);
+    for(const auto &key:{"name","city"}) {
+        const auto value=info.value(key).toString();
+        if(value!=value.trimmed())return fail(QStringLiteral("站点信息不得含首尾空白"),error);
+        for(const auto c:value)if(c.unicode()<32||c.unicode()==127)return fail(QStringLiteral("站点信息不得含控制字符"),error);
+    }
+    return true;
+}
+
 QJsonObject emptyEngineeringSetup(QStringView projectId,QStringView scheme) {
     return {{"schemaVersion",1},{"projectId",projectId.toString()},{"scheme",scheme.toString()},
         {"sources",QJsonArray{}},{"drawings",QJsonArray{}},{"resolutions",QJsonObject{}},{"generated",QJsonObject{}}};
@@ -77,14 +90,15 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
-        ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>8
+        ||!o.value("drawings").isArray()||o.value("drawings").toArray().size()>(o.value("scheme")=="auxiliary"?32:8)
         ||!o.value("resolutions").isObject()||o.value("resolutions").toObject().size()>2000
         ||!o.value("generated").isObject()
         ||(o.contains("historyRecordingEnabled")&&!o.value("historyRecordingEnabled").isBool())) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
+    if(o.contains("stationInfo")&&(!o.value("stationInfo").isObject()||!validateStationInfo(o.value("stationInfo").toObject(),error)))return false;
     if(o.contains("stateDefaults")) {
         const auto value=o.value("stateDefaults");const auto defaults=value.toObject();
         if(!value.isObject()||!fields(defaults,{"schemaVersion","rules"})||defaults.value("schemaVersion")!=1
@@ -176,7 +190,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         return fail(QStringLiteral("差异处理选择无效"),error);
     const auto generated=o.value("generated").toObject();
     if (!generated.isEmpty()) {
-        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"},{"structureInputSha256","pointStorage"})
+        if (!fields(generated,{"templateVersion","channels","points","equipment","screens","origins","screenKeys","inputSha256","revisionRowVersion"},{"structureInputSha256","pointStorage","locationInputSha256"})
             ||generated.value("templateVersion").toString()!=QLatin1String(EngineeringTemplateVersion))
             return fail(QStringLiteral("生成来源或模板版本无效"),error);
         for (const auto &key:{"channels","points","equipment","screens","origins","screenKeys"})

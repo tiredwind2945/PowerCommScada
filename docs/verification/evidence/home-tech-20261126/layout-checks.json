@@ -1,0 +1,907 @@
+[
+  {
+    "brandVisible": false,
+    "native": "false",
+    "panels": [
+      {
+        "client": [
+          1672,
+          804
+        ],
+        "rect": {
+          "bottom": 871.375,
+          "height": 803.625,
+          "left": 0,
+          "right": 1672,
+          "top": 67.75,
+          "width": 1672,
+          "x": 0,
+          "y": 67.75
+        },
+        "scroll": [
+          1672,
+          804
+        ],
+        "selector": ".main"
+      },
+      {
+        "client": [
+          1640,
+          768
+        ],
+        "rect": {
+          "bottom": 847.375,
+          "height": 767.625,
+          "left": 16,
+          "right": 1656,
+          "top": 79.75,
+          "width": 1640,
+          "x": 16,
+          "y": 79.75
+        },
+        "scroll": [
+          1640,
+          768
+        ],
+        "selector": ".aux-home-overview"
+      },
+      {
+        "client": [
+          983,
+          641
+        ],
+        "rect": {
+          "bottom": 720.34375,
+          "height": 640.59375,
+          "left": 277.078125,
+          "right": 1260.453125,
+          "top": 79.75,
+          "width": 983.375,
+          "x": 277.078125,
+          "y": 79.75
+        },
+        "scroll": [
+          983,
+          641
+        ],
+        "selector": ".aux-home-center"
+      },
+      {
+        "client": [
+          374,
+          766
+        ],
+        "rect": {
+          "bottom": 847.375,
+          "height": 767.625,
+          "left": 1280.453125,
+          "right": 1656,
+          "top": 79.75,
+          "width": 375.546875,
+          "x": 1280.453125,
+          "y": 79.75
+        },
+        "scroll": [
+          374,
+          766
+        ],
+        "selector": ".aux-home-right"
+      },
+      {
+        "client": [
+          981,
+          109
+        ],
+        "rect": {
+          "bottom": 847.375,
+          "height": 111.03125,
+          "left": 277.078125,
+          "right": 1260.453125,
+          "top": 736.34375,
+          "width": 983.375,
+          "x": 277.078125,
+          "y": 736.34375
+        },
+        "scroll": [
+          981,
+          109
+        ],
+        "selector": ".v2-runtime-overview"
+      },
+      {
+        "client": [
+          342,
+          199
+        ],
+        "rect": {
+          "bottom": 280.75,
+          "height": 200,
+          "left": 1297.453125,
+          "right": 1639,
+          "top": 80.75,
+          "width": 341.546875,
+          "x": 1297.453125,
+          "y": 80.75
+        },
+        "scroll": [
+          342,
+          199
+        ],
+        "selector": ".v2-control-panel"
+      },
+      {
+        "client": [
+          342,
+          219
+        ],
+        "rect": {
+          "bottom": 500.75,
+          "height": 220,
+          "left": 1297.453125,
+          "right": 1639,
+          "top": 280.75,
+          "width": 341.546875,
+          "x": 1297.453125,
+          "y": 280.75
+        },
+        "scroll": [
+          342,
+          219
+        ],
+        "selector": ".v2-equipment-panel"
+      },
+      {
+        "client": [
+          374,
+          346
+        ],
+        "rect": {
+          "bottom": 846.375,
+          "height": 345.625,
+          "left": 1281.453125,
+          "right": 1655,
+          "top": 500.75,
+          "width": 373.546875,
+          "x": 1281.453125,
+          "y": 500.75
+        },
+        "scroll": [
+          374,
+          346
+        ],
+        "selector": ".aux-home-alarms"
+      }
+    ],
+    "presentation": "false",
+    "synthesis": "weight",
+    "titleWeight": "700",
+    "viewport": [
+      1672,
+      941
+    ]
+  },
+  {
+    "brandVisible": false,
+    "native": "false",
+    "panels": [
+      {
+        "client": [
+          1920,
+          922
+        ],
+        "rect": {
+          "bottom": 1000.09375,
+          "height": 922.34375,
+          "left": 0,
+          "right": 1920,
+          "top": 77.75,
+          "width": 1920,
+          "x": 0,
+          "y": 77.75
+        },
+        "scroll": [
+          1920,
+          922
+        ],
+        "selector": ".main"
+      },
+      {
+        "client": [
+          1888,
+          886
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 886.34375,
+          "left": 16,
+          "right": 1904,
+          "top": 89.75,
+          "width": 1888,
+          "x": 16,
+          "y": 89.75
+        },
+        "scroll": [
+          1888,
+          886
+        ],
+        "selector": ".aux-home-overview"
+      },
+      {
+        "client": [
+          1138,
+          743
+        ],
+        "rect": {
+          "bottom": 832.65625,
+          "height": 742.90625,
+          "left": 313.53125,
+          "right": 1451.65625,
+          "top": 89.75,
+          "width": 1138.125,
+          "x": 313.53125,
+          "y": 89.75
+        },
+        "scroll": [
+          1138,
+          743
+        ],
+        "selector": ".aux-home-center"
+      },
+      {
+        "client": [
+          430,
+          884
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 886.34375,
+          "left": 1471.65625,
+          "right": 1904,
+          "top": 89.75,
+          "width": 432.34375,
+          "x": 1471.65625,
+          "y": 89.75
+        },
+        "scroll": [
+          430,
+          884
+        ],
+        "selector": ".aux-home-right"
+      },
+      {
+        "client": [
+          1136,
+          125
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 127.4375,
+          "left": 313.53125,
+          "right": 1451.65625,
+          "top": 848.65625,
+          "width": 1138.125,
+          "x": 313.53125,
+          "y": 848.65625
+        },
+        "scroll": [
+          1136,
+          125
+        ],
+        "selector": ".v2-runtime-overview"
+      },
+      {
+        "client": [
+          398,
+          199
+        ],
+        "rect": {
+          "bottom": 290.75,
+          "height": 200,
+          "left": 1488.65625,
+          "right": 1887,
+          "top": 90.75,
+          "width": 398.34375,
+          "x": 1488.65625,
+          "y": 90.75
+        },
+        "scroll": [
+          398,
+          199
+        ],
+        "selector": ".v2-control-panel"
+      },
+      {
+        "client": [
+          398,
+          219
+        ],
+        "rect": {
+          "bottom": 510.75,
+          "height": 220,
+          "left": 1488.65625,
+          "right": 1887,
+          "top": 290.75,
+          "width": 398.34375,
+          "x": 1488.65625,
+          "y": 290.75
+        },
+        "scroll": [
+          398,
+          219
+        ],
+        "selector": ".v2-equipment-panel"
+      },
+      {
+        "client": [
+          430,
+          464
+        ],
+        "rect": {
+          "bottom": 975.09375,
+          "height": 464.34375,
+          "left": 1472.65625,
+          "right": 1903,
+          "top": 510.75,
+          "width": 430.34375,
+          "x": 1472.65625,
+          "y": 510.75
+        },
+        "scroll": [
+          430,
+          464
+        ],
+        "selector": ".aux-home-alarms"
+      }
+    ],
+    "presentation": "false",
+    "synthesis": "weight",
+    "titleWeight": "700",
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "brandVisible": false,
+    "native": "true",
+    "panels": [
+      {
+        "client": [
+          1920,
+          922
+        ],
+        "rect": {
+          "bottom": 1000.09375,
+          "height": 922.34375,
+          "left": 0,
+          "right": 1920,
+          "top": 77.75,
+          "width": 1920,
+          "x": 0,
+          "y": 77.75
+        },
+        "scroll": [
+          1920,
+          922
+        ],
+        "selector": ".main"
+      },
+      {
+        "client": [
+          1888,
+          886
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 886.34375,
+          "left": 16,
+          "right": 1904,
+          "top": 89.75,
+          "width": 1888,
+          "x": 16,
+          "y": 89.75
+        },
+        "scroll": [
+          1888,
+          886
+        ],
+        "selector": ".aux-home-overview"
+      },
+      {
+        "client": [
+          1138,
+          743
+        ],
+        "rect": {
+          "bottom": 832.65625,
+          "height": 742.90625,
+          "left": 313.53125,
+          "right": 1451.65625,
+          "top": 89.75,
+          "width": 1138.125,
+          "x": 313.53125,
+          "y": 89.75
+        },
+        "scroll": [
+          1138,
+          743
+        ],
+        "selector": ".aux-home-center"
+      },
+      {
+        "client": [
+          430,
+          884
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 886.34375,
+          "left": 1471.65625,
+          "right": 1904,
+          "top": 89.75,
+          "width": 432.34375,
+          "x": 1471.65625,
+          "y": 89.75
+        },
+        "scroll": [
+          430,
+          884
+        ],
+        "selector": ".aux-home-right"
+      },
+      {
+        "client": [
+          1136,
+          125
+        ],
+        "rect": {
+          "bottom": 976.09375,
+          "height": 127.4375,
+          "left": 313.53125,
+          "right": 1451.65625,
+          "top": 848.65625,
+          "width": 1138.125,
+          "x": 313.53125,
+          "y": 848.65625
+        },
+        "scroll": [
+          1136,
+          125
+        ],
+        "selector": ".v2-runtime-overview"
+      },
+      {
+        "client": [
+          398,
+          199
+        ],
+        "rect": {
+          "bottom": 290.75,
+          "height": 200,
+          "left": 1488.65625,
+          "right": 1887,
+          "top": 90.75,
+          "width": 398.34375,
+          "x": 1488.65625,
+          "y": 90.75
+        },
+        "scroll": [
+          398,
+          199
+        ],
+        "selector": ".v2-control-panel"
+      },
+      {
+        "client": [
+          398,
+          219
+        ],
+        "rect": {
+          "bottom": 510.75,
+          "height": 220,
+          "left": 1488.65625,
+          "right": 1887,
+          "top": 290.75,
+          "width": 398.34375,
+          "x": 1488.65625,
+          "y": 290.75
+        },
+        "scroll": [
+          398,
+          219
+        ],
+        "selector": ".v2-equipment-panel"
+      },
+      {
+        "client": [
+          430,
+          464
+        ],
+        "rect": {
+          "bottom": 975.09375,
+          "height": 464.34375,
+          "left": 1472.65625,
+          "right": 1903,
+          "top": 510.75,
+          "width": 430.34375,
+          "x": 1472.65625,
+          "y": 510.75
+        },
+        "scroll": [
+          430,
+          464
+        ],
+        "selector": ".aux-home-alarms"
+      }
+    ],
+    "presentation": "true",
+    "synthesis": "weight",
+    "titleWeight": "700",
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "brandVisible": false,
+    "native": "false",
+    "panels": [
+      {
+        "client": [
+          1366,
+          638
+        ],
+        "rect": {
+          "bottom": 706,
+          "height": 638,
+          "left": 0,
+          "right": 1366,
+          "top": 68,
+          "width": 1366,
+          "x": 0,
+          "y": 68
+        },
+        "scroll": [
+          1366,
+          638
+        ],
+        "selector": ".main"
+      },
+      {
+        "client": [
+          1338,
+          616
+        ],
+        "rect": {
+          "bottom": 694,
+          "height": 616,
+          "left": 14,
+          "right": 1352,
+          "top": 78,
+          "width": 1338,
+          "x": 14,
+          "y": 78
+        },
+        "scroll": [
+          1338,
+          616
+        ],
+        "selector": ".aux-home-overview"
+      },
+      {
+        "client": [
+          734,
+          508
+        ],
+        "rect": {
+          "bottom": 586,
+          "height": 508,
+          "left": 256,
+          "right": 990,
+          "top": 78,
+          "width": 734,
+          "x": 256,
+          "y": 78
+        },
+        "scroll": [
+          734,
+          508
+        ],
+        "selector": ".aux-home-center"
+      },
+      {
+        "client": [
+          348,
+          614
+        ],
+        "rect": {
+          "bottom": 694,
+          "height": 616,
+          "left": 1002,
+          "right": 1352,
+          "top": 78,
+          "width": 350,
+          "x": 1002,
+          "y": 78
+        },
+        "scroll": [
+          348,
+          614
+        ],
+        "selector": ".aux-home-right"
+      },
+      {
+        "client": [
+          732,
+          94
+        ],
+        "rect": {
+          "bottom": 694,
+          "height": 96,
+          "left": 256,
+          "right": 990,
+          "top": 598,
+          "width": 734,
+          "x": 256,
+          "y": 598
+        },
+        "scroll": [
+          732,
+          94
+        ],
+        "selector": ".v2-runtime-overview"
+      },
+      {
+        "client": [
+          316,
+          199
+        ],
+        "rect": {
+          "bottom": 279,
+          "height": 200,
+          "left": 1019,
+          "right": 1335,
+          "top": 79,
+          "width": 316,
+          "x": 1019,
+          "y": 79
+        },
+        "scroll": [
+          316,
+          199
+        ],
+        "selector": ".v2-control-panel"
+      },
+      {
+        "client": [
+          316,
+          219
+        ],
+        "rect": {
+          "bottom": 499,
+          "height": 220,
+          "left": 1019,
+          "right": 1335,
+          "top": 279,
+          "width": 316,
+          "x": 1019,
+          "y": 279
+        },
+        "scroll": [
+          316,
+          219
+        ],
+        "selector": ".v2-equipment-panel"
+      },
+      {
+        "client": [
+          348,
+          194
+        ],
+        "rect": {
+          "bottom": 693,
+          "height": 194,
+          "left": 1003,
+          "right": 1351,
+          "top": 499,
+          "width": 348,
+          "x": 1003,
+          "y": 499
+        },
+        "scroll": [
+          348,
+          194
+        ],
+        "selector": ".aux-home-alarms"
+      }
+    ],
+    "presentation": "false",
+    "synthesis": "weight",
+    "titleWeight": "700",
+    "viewport": [
+      1366,
+      768
+    ]
+  },
+  {
+    "brandVisible": false,
+    "native": "false",
+    "panels": [
+      {
+        "client": [
+          375,
+          712
+        ],
+        "rect": {
+          "bottom": 780,
+          "height": 712,
+          "left": 0,
+          "right": 390,
+          "top": 68,
+          "width": 390,
+          "x": 0,
+          "y": 68
+        },
+        "scroll": [
+          375,
+          1712
+        ],
+        "selector": ".main"
+      },
+      {
+        "client": [
+          351,
+          1688
+        ],
+        "rect": {
+          "bottom": 1768,
+          "height": 1688,
+          "left": 12,
+          "right": 363,
+          "top": 80,
+          "width": 351,
+          "x": 12,
+          "y": 80
+        },
+        "scroll": [
+          351,
+          1688
+        ],
+        "selector": ".aux-home-overview"
+      },
+      {
+        "client": [
+          351,
+          430
+        ],
+        "rect": {
+          "bottom": 822,
+          "height": 430,
+          "left": 12,
+          "right": 363,
+          "top": 392,
+          "width": 351,
+          "x": 12,
+          "y": 392
+        },
+        "scroll": [
+          351,
+          430
+        ],
+        "selector": ".aux-home-center"
+      },
+      {
+        "client": [
+          349,
+          720
+        ],
+        "rect": {
+          "bottom": 1768,
+          "height": 722,
+          "left": 12,
+          "right": 363,
+          "top": 1046,
+          "width": 351,
+          "x": 12,
+          "y": 1046
+        },
+        "scroll": [
+          349,
+          720
+        ],
+        "selector": ".aux-home-right"
+      },
+      {
+        "client": [
+          349,
+          198
+        ],
+        "rect": {
+          "bottom": 1034,
+          "height": 200,
+          "left": 12,
+          "right": 363,
+          "top": 834,
+          "width": 351,
+          "x": 12,
+          "y": 834
+        },
+        "scroll": [
+          349,
+          198
+        ],
+        "selector": ".v2-runtime-overview"
+      },
+      {
+        "client": [
+          317,
+          199
+        ],
+        "rect": {
+          "bottom": 1247,
+          "height": 200,
+          "left": 29,
+          "right": 346,
+          "top": 1047,
+          "width": 317,
+          "x": 29,
+          "y": 1047
+        },
+        "scroll": [
+          317,
+          199
+        ],
+        "selector": ".v2-control-panel"
+      },
+      {
+        "client": [
+          317,
+          219
+        ],
+        "rect": {
+          "bottom": 1467,
+          "height": 220,
+          "left": 29,
+          "right": 346,
+          "top": 1247,
+          "width": 317,
+          "x": 29,
+          "y": 1247
+        },
+        "scroll": [
+          317,
+          219
+        ],
+        "selector": ".v2-equipment-panel"
+      },
+      {
+        "client": [
+          349,
+          300
+        ],
+        "rect": {
+          "bottom": 1767,
+          "height": 300,
+          "left": 13,
+          "right": 362,
+          "top": 1467,
+          "width": 349,
+          "x": 13,
+          "y": 1467
+        },
+        "scroll": [
+          349,
+          300
+        ],
+        "selector": ".aux-home-alarms"
+      }
+    ],
+    "presentation": "false",
+    "synthesis": "weight",
+    "titleWeight": "700",
+    "viewport": [
+      390,
+      844
+    ]
+  }
+]

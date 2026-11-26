@@ -313,4 +313,4 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-linked-roles small{display:block;color:var(--muted);overflow-wrap:anywhere}
 .aux-linked-pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 
-.aux-prototype-host[data-shell-embedded=true] {height:calc(100dvh - 160px); min-height:420px;}
+.aux-prototype-host[data-shell-embedded=true] {height:100%;min-height:0;}

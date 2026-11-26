@@ -69,7 +69,7 @@ public:
     virtual persistence::DbResult<EngineeringStagingTask> decideStaging(QStringView,QStringView,quint64,QStringView,QStringView,QStringView,const EngineeringWriteContext &) {return persistence::DbResult<EngineeringStagingTask>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("候选处理不可用"),QStringLiteral("ENGINEERING_REVIEW_UNAVAILABLE"),false});}
     virtual persistence::DbResult<QJsonArray> stagingOwners(QStringView,QStringView,quint64) {return persistence::DbResult<QJsonArray>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("设备目录不可用"),QStringLiteral("ENGINEERING_REVIEW_UNAVAILABLE"),false});}
     virtual persistence::DbResult<EngineeringWriteResult> initialize(QStringView projectId,QStringView revisionId,
-        quint64 expectedProjectRowVersion,QStringView name,QStringView scheme,const EngineeringWriteContext &)=0;
+        quint64 expectedProjectRowVersion,QStringView name,QStringView scheme,const EngineeringWriteContext &,const QJsonObject &stationInfo={})=0;
     virtual persistence::DbResult<EngineeringWriteResult> save(const EngineeringInputState &,quint64 expectedSetupRowVersion,
         const QByteArray &setupJson,const EngineeringWriteContext &)=0;
     virtual persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,

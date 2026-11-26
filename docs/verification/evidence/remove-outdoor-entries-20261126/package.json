@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/remove-outdoor-entries-20261126/artifacts/powercommscada-0.1.0-bf2beb333408-20261126T062039Z-x86_64.tar.gz",
+  "sha256": "936de7791d56b0326d663bd193f0bdc1902021e73d346474606997f8ae684eb2",
+  "installer": "/home/epacs/Code/powercommscada/.build/remove-outdoor-entries-20261126/artifacts/powercommscada-installer-0.1.0-bf2beb333408-20261126T062039Z-x86_64.pyz",
+  "installerSha256": "9956ba8f4f8efd67cac1cb76eb744ec944d19823db3a38a0b9e8c8c7ad5a1db3",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

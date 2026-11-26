@@ -76,6 +76,41 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void stationLocationsPreserveAcquisitionAndRoundTrip() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="location-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+        Project project;project.projectId="location-project";project.name="Location fixture";QVERIFY(projects.value()->create(project));
+        const QString revision="location-draft";QVERIFY(repository->initialize(project.projectId,revision,1,project.name,u"auxiliary",context("location-init")));
+        auto initial=repository->snapshot(project.projectId,revision);QVERIFY(initial);auto input=QJsonDocument::fromJson(inputs(project.projectId)).object();input["drawings"]=QJsonArray{};
+        QVERIFY(repository->save(initial.value(),initial.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("location-save")));
+        auto seed=repository->snapshot(project.projectId,revision);QVERIFY(seed);auto acquisition=planEngineeringSetup(seed.value(),{"node-1"});QVERIFY(acquisition.ready);QVERIFY(repository->generate(seed.value(),acquisition,context("location-acquisition")));
+        auto before=repository->snapshot(project.projectId,revision);QVERIFY(before);input=QJsonDocument::fromJson(before.value().setup.setupJson).object();
+        const QByteArray raw="%PDF-1.4\nlocation fixture\n%%EOF\n";const auto sha=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+        QJsonObject pdf{{"fileId","pdf-location"},{"name","floor.pdf"},{"format","pdf"},{"contentBase64",QString::fromLatin1(raw.toBase64())},{"sha256",sha},{"sheetName",""},{"headerRow",1},{"mapping",QJsonObject{}},{"defaults",QJsonObject{}}};input["drawings"]=QJsonArray{pdf};
+        QVERIFY(repository->save(before.value(),before.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("location-original")));
+        auto source=repository->snapshot(project.projectId,revision);QVERIFY(source);QVERIFY(QJsonDocument::fromJson(source.value().setup.setupJson).object()["generated"].toObject().contains("locationInputSha256"));
+        const QJsonObject geometry{{"schemaVersion",1},{"units","relative"},{"bounds",QJsonArray{0,-100,200,0}},{"layers",QJsonArray{QJsonObject{{"name","pdf:source-v3"},{"count",2}}}},
+            {"segments",QJsonArray{QJsonObject{{"a",QJsonArray{0,0}},{"b",QJsonArray{200,0}},{"layer","pdf:source-v3"}},QJsonObject{{"a",QJsonArray{0,-100}},{"b",QJsonArray{200,-100}},{"layer","pdf:source-v3"}}}},{"polygons",QJsonArray{}},{"texts",QJsonArray{}},{"warnings",QJsonArray{}}};
+        const QJsonArray docs{QJsonObject{{"fileId","pdf-location"},{"sourceSha256",sha},{"pageCount",1},{"pages",QJsonArray{QJsonObject{{"number",1},{"sourceOutlinePlan",geometry},{"words",QJsonArray{}}}}}}};
+        equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(source.value().directory.directoryJson,&directory));
+        const auto plan=business::auxiliary::planAuxiliaryLocations(source.value(),docs,directory.stations[0].stationId);QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
+        QVERIFY(repository->generate(source.value(),plan,context("location-generate")));auto after=repository->snapshot(project.projectId,revision);QVERIFY(after);
+        QCOMPARE(after.value().directory.directoryJson,before.value().directory.directoryJson);QCOMPARE(after.value().directory.rowVersion,before.value().directory.rowVersion);
+        QCOMPARE(after.value().channels.size(),before.value().channels.size());QCOMPARE(after.value().points.size(),before.value().points.size());
+        for(int i=0;i<before.value().channels.size();++i)QCOMPARE(after.value().channels[i].rowVersion,before.value().channels[i].rowVersion);
+        for(int i=0;i<before.value().points.size();++i){QCOMPARE(after.value().points[i].rowVersion,before.value().points[i].rowVersion);QCOMPARE(after.value().points[i].pointId,before.value().points[i].pointId);QCOMPARE(encodeIec104InputBindings(after.value().points[i].iec104Inputs),encodeIec104InputBindings(before.value().points[i].iec104Inputs));}
+        auto stored=QJsonDocument::fromJson(after.value().setup.setupJson).object();QCOMPARE(stored["generated"].toObject()["inputSha256"].toString().toLatin1(),engineeringDigest(engineeringEditableSetup(stored)));QVERIFY(!stored["generated"].toObject().contains("locationInputSha256"));
+        QCOMPARE(after.value().screens.size(),1);const auto repeat=business::auxiliary::planAuxiliaryLocations(after.value(),docs,directory.stations[0].stationId);QVERIFY(repeat.ready);QVERIFY(repository->generate(after.value(),repeat,context("location-repeat")));
+        auto reread=repository->snapshot(project.projectId,revision);QVERIFY(reread);QCOMPARE(reread.value().screens[0].rowVersion,after.value().screens[0].rowVersion);QCOMPARE(reread.value().screens[0].sceneJson,after.value().screens[0].sceneJson);QVERIFY(reread.value().project.activeRevisionId.isEmpty());
+        // A drawing import must never approve a simultaneous acquisition edit.
+        stored=QJsonDocument::fromJson(reread.value().setup.setupJson).object();auto sources=stored["sources"].toArray();auto sourceRow=sources[0].toObject();sourceRow["name"]="Changed acquisition";sources[0]=sourceRow;stored["sources"]=sources;
+        QVERIFY(repository->save(reread.value(),reread.value().setup.rowVersion,QJsonDocument(stored).toJson(QJsonDocument::Compact),context("location-changed-source")));
+        auto changed=repository->snapshot(project.projectId,revision);QVERIFY(changed);const auto unchanged=business::auxiliary::planAuxiliaryLocations(changed.value(),docs,directory.stations[0].stationId);QVERIFY(unchanged.ready);
+        QVERIFY(unchanged.projection.generated["inputSha256"].toString().toLatin1()!=engineeringDigest(engineeringEditableSetup(stored)));
+    }
     void sharedAcquisitionOrderAndReferencedInsertHttp() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");

@@ -614,11 +614,11 @@ DbResult<PublishedConfigurationPage> MySqlEngineeringSetupRepository::publishedP
     }catch(const Failure &e){return Result::failure(e.error);}
 }
 
-DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::initialize(QStringView projectId,QStringView revisionId,quint64 expectedProjectVersion,QStringView name,QStringView scheme,const EngineeringWriteContext &context) {
+DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::initialize(QStringView projectId,QStringView revisionId,quint64 expectedProjectVersion,QStringView name,QStringView scheme,const EngineeringWriteContext &context,const QJsonObject &stationInfo) {
     using Result=DbResult<EngineeringWriteResult>;
     try {
         m_impl->thread();validateContext(context);if(!equipment::isEquipmentIdentifier(projectId)||!equipment::isEquipmentIdentifier(revisionId)||!expectedProjectVersion)reject(DbErrorCode::InvalidData,QStringLiteral("初始化标识无效"),QStringLiteral("ENGINEERING_INITIALIZE_INVALID"));
-        const auto initial=emptyEngineeringSetup(projectId,scheme);QJsonObject checked;if(!decodeEngineeringSetup(QJsonDocument(initial).toJson(QJsonDocument::Compact),&checked))reject(DbErrorCode::InvalidData,QStringLiteral("工程用途无效"),QStringLiteral("ENGINEERING_SCHEME_INVALID"));
+        auto initial=emptyEngineeringSetup(projectId,scheme);if(!stationInfo.isEmpty()){if(!validateStationInfo(stationInfo)||stationInfo.value("name")!=name.toString())reject(DbErrorCode::InvalidData,QStringLiteral("站点信息无效"),QStringLiteral("ENGINEERING_STATION_INVALID"));initial.insert("stationInfo",stationInfo);}QJsonObject checked;if(!decodeEngineeringSetup(QJsonDocument(initial).toJson(QJsonDocument::Compact),&checked))reject(DbErrorCode::InvalidData,QStringLiteral("工程用途无效"),QStringLiteral("ENGINEERING_SCHEME_INVALID"));
         Transaction transaction(m_impl->db);auto p=m_impl->projectRecord(projectId,true);
         if(auto replay=m_impl->replay(projectId,context,u"initialize")){transaction.commit();return Result::success(*replay);}
         if(p.rowVersion!=expectedProjectVersion||p.status!=ProjectStatus::PendingActivation||!p.activeRevisionId.isEmpty())reject(DbErrorCode::Conflict,QStringLiteral("工程已配置或基线已变化，请继续当前工程"),QStringLiteral("ENGINEERING_INITIALIZE_CONFLICT"));
@@ -657,6 +657,19 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
             if(baseline.value("inputSha256").toString().toLatin1()!=engineeringDigest(engineeringEditableSetup(previous)))
                 reject(DbErrorCode::Conflict,QStringLiteral("旧结构来源已变化，请先核对原件"),QStringLiteral("ENGINEERING_STRUCTURE_PROVENANCE_REQUIRED"));
             baseline["structureInputSha256"]=QString::fromLatin1(engineeringStructureDigest(previous));input["generated"]=baseline;
+        }
+        // Remember server-verified drawing-only changes without marking the
+        // whole input generated before the location plan actually succeeds.
+        if(input.value("scheme")=="auxiliary"&&!baseline.isEmpty()){
+            auto before=engineeringEditableSetup(previous),after=engineeringEditableSetup(input);
+            const auto previousHash=engineeringDigest(before);
+            const bool current=baseline.value("inputSha256").toString().toLatin1()==previousHash
+                ||baseline.value("locationInputSha256").toString().toLatin1()==previousHash;
+            before.remove("drawings");after.remove("drawings");
+            baseline.remove("locationInputSha256");
+            const auto nextHash=engineeringDigest(engineeringEditableSetup(input));
+            if(current&&before==after&&nextHash!=baseline.value("inputSha256").toString().toLatin1())baseline["locationInputSha256"]=QString::fromLatin1(nextHash);
+            input["generated"]=baseline;
         }
         const auto storedData=QJsonDocument(input).toJson(QJsonDocument::Compact);
         Transaction transaction(m_impl->db);m_impl->projectRecord(snapshot.project.projectId,true);
@@ -761,7 +774,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         if(auto replay=m_impl->replay(snapshot.project.projectId,context,u"generate")){transaction.commit();return Result::success(*replay);}
         if(input["scheme"]=="central"||input["scheme"]=="forward"){auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{snapshot.project.projectId});QStringList ids;while(staged.next())ids.append(staged.value(0).toString());if(ids.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");for(const auto &id:ids){const auto task=m_impl->stagedTask(snapshot.project.projectId,id);if(task&&task->revisionId==snapshot.revision.revisionId)reject(DbErrorCode::Conflict,"已有候选审阅流程，请完成准备与核验后提交草稿","ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED");}}
         m_impl->verify(snapshot);
-        for(const auto &c:channels)m_impl->query(QStringLiteral("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),channel_role=VALUES(channel_role),protocol_id=VALUES(protocol_id),enabled=VALUES(enabled),protocol_config=VALUES(protocol_config),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)"),
+        if(!plan.projection.locationsOnly)for(const auto &c:channels)m_impl->query(QStringLiteral("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),channel_role=VALUES(channel_role),protocol_id=VALUES(protocol_id),enabled=VALUES(enabled),protocol_config=VALUES(protocol_config),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)"),
             {c.revisionId,c.channelId,c.nodeId,channelRoleName(c.role),c.protocolId,c.enabled,c.iec104Client?QVariant(QString::fromUtf8(encodeIec104ClientSettings(*c.iec104Client))):QVariant{}});
         // Keep the same all-or-nothing transaction and per-row UPSERT/version
         // semantics, with bounded statements rather than 30k prepare/exec pairs.
@@ -769,7 +782,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
         const auto pointUpdate=QStringLiteral(" ON DUPLICATE KEY UPDATE point_type=VALUES(point_type),point_name=VALUES(point_name),unit=VALUES(unit),iec104_inputs=VALUES(iec104_inputs),history_policy=VALUES(history_policy),state_semantics=VALUES(state_semantics),row_version=row_version+1,updated_at=UTC_TIMESTAMP(6)");
         QStringList pointRows;QList<QVariant> pointValues;qsizetype pointBytes=0;
         const auto flushPoints=[&](){if(pointRows.isEmpty())return;m_impl->query(pointInsert+pointRows.join(',')+pointUpdate,pointValues);pointRows.clear();pointValues.clear();pointBytes=0;};
-        for(const auto &p:points){
+        if(!plan.projection.locationsOnly)for(const auto &p:points){
             const QList<QVariant> values{p.revisionId,p.pointId,logicalPointTypeName(p.type),p.name,p.unit,QString::fromUtf8(encodeIec104InputBindings(p.iec104Inputs)),p.historyPolicy?QVariant(QString::fromUtf8(encodeHistoryRecordPolicy(*p.historyPolicy))):QVariant{},p.stateSemantics?QVariant(QString::fromUtf8(encodeSinglePointStateSemantics(*p.stateSemantics))):QVariant{}};
             qsizetype bytes=256;for(const auto &value:values)if(!value.isNull())bytes+=value.toString().toUtf8().size()*2+16;
             if(bytes>4*1024*1024)reject(DbErrorCode::CapacityExceeded,QStringLiteral("单点生成载荷超过批次预算"),QStringLiteral("ENGINEERING_POINT_BATCH_BUDGET"));
@@ -777,8 +790,10 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
             pointRows.append(QStringLiteral("(?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,?)"));pointValues.append(values);pointBytes+=bytes;
         }
         flushPoints();
-        m_impl->query(QStringLiteral("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,directory_json=VALUES(directory_json)"),{snapshot.revision.revisionId,directory});
-        for(const auto &scene:plan.projection.screens)m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});
+        if(!plan.projection.locationsOnly)m_impl->query(QStringLiteral("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,directory_json=VALUES(directory_json)"),{snapshot.revision.revisionId,directory});
+        for(const auto &scene:plan.projection.screens){
+            if(plan.projection.locationsOnly&&std::any_of(snapshot.screens.cbegin(),snapshot.screens.cend(),[&](const auto &old){return old.screenId==scene.screenId&&old.sceneJson==scene.sceneJson;}))continue;
+            m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});}
         m_impl->writeSetup(snapshot.revision.revisionId,snapshot.setup.rowVersion+1,data);m_impl->advanceRevision(snapshot.revision.revisionId);
         const auto result=m_impl->receipt(snapshot.project.projectId,snapshot.revision.revisionId,QStringLiteral("generate"),snapshot.setup.rowVersion+1,snapshot.revision.rowVersion+1,context);
         authorize(context);transaction.commit();return Result::success(result);

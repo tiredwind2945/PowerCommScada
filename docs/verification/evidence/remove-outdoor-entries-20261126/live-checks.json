@@ -1,0 +1,13 @@
+{
+  "errors": [],
+  "page": {
+    "active": "站区总览",
+    "building": true,
+    "central": true,
+    "controls": [
+      "light",
+      "air"
+    ],
+    "outdoorEntries": 0
+  }
+}

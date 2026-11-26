@@ -1,0 +1,296 @@
+{
+  "checks": [
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "security"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "security"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "environment"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "environment"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "lighting"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "lighting"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "equipment"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "equipment"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "fire"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "fire"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "emergency"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "emergency"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "monitoring"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "monitoring"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "architecture",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "inspection"
+    },
+    {
+      "actions": 0,
+      "controls": 2,
+      "figure": [
+        674,
+        674
+      ],
+      "kind": "schematic",
+      "main": [
+        936,
+        936
+      ],
+      "size": [
+        1920,
+        1080
+      ],
+      "system": "inspection"
+    }
+  ],
+  "afterRefresh": {
+    "kind": "schematic",
+    "system": "inspection"
+  }
+}

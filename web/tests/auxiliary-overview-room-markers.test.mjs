@@ -9,6 +9,15 @@ const scene={width:960,height:560,elements:[],cadBackground:{transform:{scale:1,
 const device=(id,name,module='fire',tone='normal')=>({id,name,module,code:id,room:'站点',sourceTime:'—',readings:[],card:{type:{id:'generic',name:'通用设备',roles:[]},sample:{tone,unknown:tone==='unknown',status:tone,values:{}}}});
 const marker=(id,x=80,y=90,status='provisional')=>({key:id,equipmentId:id,x,y,placementStatus:status});
 
+test('source-derived provisional locations remain individually visible at exact PDF coordinates',()=>{
+  const source={...scene,cadBackground:{...scene.cadBackground,plan:{layers:[{name:'pdf:source-v3'}],polygons:[],texts:[]}}};
+  const devices=[device('TT09','TT09'),device('HT09','HT09')],markers=[marker('TT09',65,470),marker('HT09',370,80,'manual')];
+  const groups=overviewRoomMarkers(source,markers,new Map(devices.map(d=>[d.id,d])));
+  assert.deepEqual(groups.map(g=>[g.equipmentId,g.x,g.y,g.memberCount]),markers.map(m=>[m.equipmentId,m.x,m.y,1]));
+  const shown=locationMarkerPresentation(groups,markers,null,true);assert.equal(shown.unmatchedCount,0);assert.equal(shown.displayed.length,2);
+  assert.deepEqual(locationRoomGroups(groups)[0].equipmentIds,['TT09','HT09']);
+});
+
 test('overview groups one icon per room and explicit device type, retaining all members and worst status',()=>{
   const devices=[device('a','控制室烟感1'),device('b','控制室烟感2','fire','danger'),device('c','控制室传感器','environment'),device('d','设备室烟感')];
   const markers=devices.map((d,i)=>marker(d.id,i===3?300:80));

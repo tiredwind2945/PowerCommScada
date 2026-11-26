@@ -21,15 +21,16 @@ for(const [typeId,count] of [['sensor',12],['air',4],['water',3],['smoke',4],['d
 }
 const directory={projectId:'fixture',stations:[{stationId:'s',name:'隔离核对站',code:'S'}],areas:[0,1,2].map(i=>({areaId:'area'+i,stationId:'s',parentAreaId:'',name:['主控室','设备室','电缆层'][i],code:'A'+i})),equipment};
 const snapshot=unknown=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings:unknown?{}:readings,alarms:unknown?null:[]});
+const alarmSnapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:Array.from({length:8},(_,i)=>({rule:{ruleId:'layout-alarm-'+i,pointId:points[i].pointId,kind:'analogHigh',severity:i%2?'warning':'critical'},state:{active:true,synchronized:true,indeterminate:false,acknowledged:false,occurrenceId:'layout-occurrence-'+i}}))});
 const context={business:'auxiliary',modules:['configuration','monitoring','screens','equipment','alarms','history','control'],workspaces:[{entryPath:'/ops'},{entryPath:'/engineering'},{entryPath:'/diagnostics'}]};
 function App(){
  const [checks,setChecks]=useState(null);
  const [appearance,setAppearance]=useState(null);
  const [path,setPath]=useState('/ops'),[view,setView]=useState('setup'),[unknown,setUnknown]=useState(false),[pending,setPending]=useState(false);
- const root=useRef(),page=useRef();
+ const root=useRef(),page=useRef(),locationContext=useRef();
  useEffect(()=>{
   if(path!=='/ops')return;const shadow=root.current.attachShadow({mode:'open'}),link=document.createElement('link'),host=document.createElement('section');link.rel='stylesheet';link.href=styles;host.className='aux-app aux-native';shadow.append(link,host);
-  link.onload=()=>{page.current=mountAuxiliarySurface(host,{embeddedShell:true,onAppearance:value=>setAppearance(previous=>JSON.stringify(previous)===JSON.stringify(value)?previous:value),snapshot:snapshot(unknown),asset:name=>new URL('../features/auxiliary/assets/'+name,import.meta.url).href,linkageRuntime:true,onOpenEngineering:()=>setPath('/engineering'),onRendered(host){const map=host.querySelector('[data-aux-overview-root]');if(map&&!map.childNodes.length){map.innerHTML='<p class="empty">隔离夹具 · 此处由正式工程位置组件装配底图</p>';}const control=host.querySelector('[data-aux-control-root]');if(control&&!control.childNodes.length)control.textContent='隔离夹具 · 正式 ControlRuntime 在这里核对已发布动作；不发送设备命令。';}});};
+  link.onload=()=>{page.current=mountAuxiliarySurface(host,{embeddedShell:true,onAppearance:value=>setAppearance(previous=>JSON.stringify(previous)===JSON.stringify(value)?previous:value),snapshot:snapshot(unknown),asset:name=>new URL('../features/auxiliary/assets/'+name,import.meta.url).href,linkageRuntime:true,onOpenEngineering:()=>setPath('/engineering'),onRendered(host,context){locationContext.current=context;const map=host.querySelector('[data-aux-overview-root]');if(map&&!map.childNodes.length){map.innerHTML='<p class="empty">隔离夹具 · 此处由正式工程位置组件装配底图</p>';}const control=host.querySelector('[data-aux-control-root]');if(control&&!control.childNodes.length)control.textContent='隔离夹具 · 正式 ControlRuntime 在这里核对已发布动作；不发送设备命令。';}});};
   return()=>{page.current?.destroy();page.current=null;};
  },[path]);
  useEffect(()=>{page.current?.update(snapshot(unknown));},[unknown]);
@@ -37,7 +38,29 @@ function App(){
   const host=root.current?.shadowRoot?.querySelector('.aux-app'),checks=[];if(!host||!page.current)return;
   const check=(label,pass)=>checks.push({label,pass:!!pass});
   page.current.update(snapshot(false));
+  host.querySelector('[data-view="overview"]').click();
+  host.querySelector('[data-overview-layout="cards"]').click();
+  host.querySelector('[data-home-expand="environment"]').click();
+  check('子系统树展开架构图和原理图且一次只展开一个分支',host.querySelectorAll('.aux-home-tree-children:not([hidden]) button').length===2&&!host.querySelector('#aux-home-children-environment').hidden);
+  host.querySelector('[data-home-diagram="architecture"][data-home-system="environment"]').click();
+  check('架构图入口打开对应子系统图并保留固定设备面板',host.querySelector('.aux-home-diagram')?.dataset.homeDiagramSystem==='environment'&&!!host.querySelector('svg[aria-label="环境监控 · 架构图 · 参考示意"]')&&host.querySelectorAll('[data-station-control]').length===2);
+  const diagram=host.querySelector('.aux-home-diagram');for(let i=0;i<100;i++)page.current.update(snapshot(false));
+  check('实时更新保留当前图纸与节点',diagram.isConnected&&host.querySelector('.aux-home-diagram')===diagram);
+  host.querySelector('[data-home-diagram="schematic"][data-home-system="environment"]').click();
+  check('原理图入口显示供电及回路且无设备控制动作',host.querySelector('.aux-home-diagram')?.dataset.homeDiagramKind==='schematic'&&host.querySelector('.aux-home-diagram').textContent.includes('供电')&&!host.querySelector('.aux-home-diagram [data-device-control]'));
+  host.querySelector('[data-home-expand="inspection"]').click();
+  host.querySelector('[data-home-diagram="architecture"][data-home-system="inspection"]').click();
+  check('未接入业务仅开放参考图且原业务入口仍禁用',host.querySelector('.aux-home-diagram')?.dataset.homeDiagramSystem==='inspection'&&host.querySelector('.aux-home-tree-group[aria-label="智能巡视图纸"] .aux-home-nav-item').disabled);
+  host.querySelector('[data-overview-layout="cards"]').click();
+  check('总览切换关闭图纸并保持原卡片入口',!host.querySelector('.aux-home-diagram')&&host.querySelectorAll('.aux-home-system-card').length===8);
+  check('新主页含八个入口且待接入功能禁用',host.querySelectorAll('.aux-home-system-card').length===8&&host.querySelectorAll('.aux-home-system-card:disabled').length===2);
+  check('首页复用业务导航且未装配模拟事件',!!host.querySelector('.aux-home-navigation [data-view="equipment"]')&&!host.textContent.includes('南河变电站')&&!host.textContent.includes('模拟记录'));
+  host.querySelector('.aux-home-system-card[data-view="security"]').click();
+  check('主页子系统入口到现有监控页',host.querySelector('h1').textContent==='安防系统'&&!!host.querySelector('[data-mode="map"]'));
+  host.querySelector('[data-view="overview"]').click();
+  host.querySelector('[data-overview-layout="station"]').click();
   const nav=host.querySelector('.bottom-navigation'),heading=host.querySelector('#v2-overview-title');
+  check('站区保留中央大图与两控制面板并移除室外分区入口',!!host.querySelector('.station-central .station-scene-bg')&&host.querySelectorAll('[data-station-control]').length===2&&!host.querySelector('.scene-zone-button'));
   for(let i=0;i<100;i++)page.current.update(snapshot(false));
   check('100次更新保留底栏和概况节点',nav.isConnected&&heading.isConnected);
   page.current.openDevice('light-0');const control=host.querySelector('[data-aux-control-root]'),content=control?.firstChild;
@@ -51,13 +74,81 @@ function App(){
   page.current.update(snapshot(false));
   host.querySelector('[data-view="monitoring"]').click();
   check('在线监测保持独立导航',host.querySelector('h1').textContent==='在线监测');
+  const reference={...locationContext.current,projectId:'fixture',revisionId:'r',empty:true};
+  page.current.setLocationAvailability({...reference,revisionId:'old'});
+  check('过期位置图回执不切换设备列表',!!host.querySelector('.map-layout'));
+  page.current.setLocationAvailability(reference);
+  check('成功读取空位置图目录后显示设备列表',!!host.querySelector('table'));
+  host.querySelector('[data-mode="map"]').click();
+  page.current.setLocationAvailability(reference);
+  check('明确选择位置视图后保留空图提示',!!host.querySelector('.map-layout'));
+  page.current.openDevice('air-0');
+  check('所有测点保留可展开的采集来源',host.querySelectorAll('.drawer-point').length===host.querySelectorAll('.drawer-point-source').length);
+  const point=host.querySelector('.drawer-point-source');point.open=true;
+  page.current.update(snapshot(false));
+  check('点值更新保持已展开来源和历史入口',point.isConnected&&point.open&&!!point.querySelector('[data-point-action="history"]'));
+  host.querySelector('[data-action="close"]').click();
   host.querySelector('[data-view="overview"]').click();
+  host.querySelector('[data-overview-layout="cards"]').click();
+  check('卡片总览不再重复显示独立安防面板',!!host.querySelector('.v2-card-controls')&&!host.querySelector('.v2-access-panel'));
+  page.current.update(snapshot(true));
+  check('缺失温度不显示null或NaN',!/(?:null|NaN)\s*℃/.test(host.textContent));
+  page.current.update(snapshot(false));
+  host.querySelector('[data-overview-layout="station"]').click();
+  check('站区总览固定灯光空调',host.querySelectorAll('[data-station-control]').length===2&&!!host.querySelector('[data-equipment-tab="air"]'));
+  const generic={...directory,equipment:equipment.map(item=>({...item,category:snapshot(false).devices.find(device=>device.id===item.equipmentId).module,cardTemplate:undefined}))};
+  page.current.update(projectAuxiliarySnapshot({directory:generic,revisionId:'r',points,readings,alarms:[]}));
+  check('未绑定照明显示真实设备并仅提供配置',host.querySelectorAll('[data-unconfigured-light]').length===6&&!host.querySelector('[data-unconfigured-light] [data-device-control]'));
+  check('未绑定空调保留配置入口且不提供设备动作',!!host.querySelector('[data-configure-control="air"]')&&!host.querySelector('.v2-equipment-panel [data-device-control]')&&!host.querySelector('.v2-equipment-panel [role="tab"]'));
+  const empty={projectId:'fixture',stations:[{stationId:'empty',name:'空白站',code:'E'}],areas:[],equipment:[]};
+  page.current.update(projectAuxiliarySnapshot({directory:empty,revisionId:'r',points:[],readings:{},alarms:[]}));
+  check('切换空站仍保留灯光空调',host.querySelectorAll('[data-station-control]').length===2&&!!host.querySelector('[data-configure-control="light"]')&&!!host.querySelector('[data-configure-control="air"]'));
+  host.querySelector('[data-overview-layout="cards"]').click();
+  check('空站卡片总览也保留两种面板',host.querySelectorAll('.v2-card-controls [data-station-control]').length===2);
+  page.current.update(snapshot(false));
+  host.querySelector('[data-overview-layout="station"]').click();
+  check('科技蓝标题与底部指标保留',!!host.querySelector('.aux-home-masthead h1')&&host.dataset.homeOverview==='true'&&getComputedStyle(host.querySelector('#app')).display==='grid');
+  check('主页不再显示PowerComm品牌文字',!host.textContent.includes('PowerComm'));
+  check('首页告警位于固定控制面板之后',host.querySelector('.aux-home-right').firstElementChild.classList.contains('aux-home-controls'));
   check('目录和设备数保持',host.querySelector('.v2-overview-metrics').textContent.includes('42'));
+  page.current.update(alarmSnapshot());
+  check('告警摘要保留超过两条记录并可滚动核查',host.querySelectorAll('.aux-home-alarms .alarm-item').length===8);
+  page.current.update(snapshot(false));
   setChecks(checks);
+ }
+ async function verifyPresentation(){
+  const host=root.current?.shadowRoot?.querySelector('.aux-app'),results=[];if(!host||!page.current)return;
+  const check=(label,pass)=>results.push({label,pass:!!pass});
+  const settle=async condition=>{const limit=performance.now()+4000;while(!condition()&&performance.now()<limit)await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);return condition();};
+  const descriptor=Object.getOwnPropertyDescriptor(host,'requestFullscreen');
+  try{
+   for(const fallback of [false,true]){
+    if(fallback)Object.defineProperty(host,'requestFullscreen',{configurable:true,value:()=>Promise.reject(new Error('fixture fullscreen denied'))});
+    page.current.update(snapshot(false));host.querySelector('[data-view="overview"]').click();
+    host.querySelector('[data-action="enter-presentation"]').click();
+    await settle(()=>host.dataset.presentation==='true'&&!host.querySelector('.aux-home-masthead .presentation-trigger').disabled);
+    const prefix=fallback?'窗口内全屏回退':'全屏展示';
+    check(prefix+'确实进入展示状态',host.dataset.presentation==='true'&&(!fallback||host.dataset.nativeFullscreen==='false'));
+    check(prefix+'进入后保留主页网格',getComputedStyle(host.querySelector('.aux-home-overview')).display==='grid');
+    check(prefix+'导航图标维持24px',host.querySelector('.aux-home-system-icon').getBoundingClientRect().width===24);
+    host.querySelector('[data-overview-layout="cards"]').click();
+    check(prefix+'八子系统和固定控制面板保持',host.querySelectorAll('.aux-home-system-card').length===8&&host.querySelector('.v2-control-panel').getBoundingClientRect().height===280&&host.querySelector('.v2-equipment-panel').getBoundingClientRect().height===220);
+    host.querySelector('[data-overview-layout="station"]').click();
+    for(let i=0;i<100;i++)page.current.update(snapshot(false));
+    const center=host.querySelector('.aux-home-center').getBoundingClientRect(),summary=host.querySelector('.v2-runtime-overview').getBoundingClientRect(),right=host.querySelector('.aux-home-right').getBoundingClientRect();
+    check(prefix+'实时更新后鸟瞰与右列保持对齐',!!host.querySelector('.station-scene-bg')&&Math.abs(center.top-right.top)<1&&Math.abs(summary.bottom-right.bottom)<1);
+    if(innerWidth>=1200&&innerHeight>=900){const main=host.querySelector('.main');check(prefix+'大屏完整显示且无整页滚动',main.scrollHeight===main.clientHeight&&main.scrollWidth===main.clientWidth);}
+    host.querySelector('.aux-home-masthead .presentation-trigger').click();
+    await settle(()=>host.dataset.presentation==='false'&&!host.querySelector('.aux-home-masthead .presentation-trigger').disabled);
+    check(prefix+'退出后网格和卡片尺寸恢复',getComputedStyle(host.querySelector('.aux-home-overview')).display==='grid'&&host.querySelector('.v2-control-panel').getBoundingClientRect().height===280&&host.querySelector('.v2-equipment-panel').getBoundingClientRect().height===220);
+   }
+  }catch(error){results.push({label:'全屏回归异常：'+error.message,pass:false});}
+  finally{if(descriptor)Object.defineProperty(host,'requestFullscreen',descriptor);else delete host.requestFullscreen;}
+  setChecks(results);
  }
  const navigation=Object.fromEntries(['setup','overview','equipment','placement','screens','alarms','control','forwarding','publication','users'].map(id=>[id,{disabled:pending&&id!==view,hidden:false}]));
  return <div className="pc-app-shell" data-auxiliary-v2="true"><AuxiliaryBusinessFrame context={context} path={path} session={{user:{username:'隔离核对员'}}} appearance={appearance} onRuntimeAction={action=>root.current?.shadowRoot?.querySelector(`[data-action="${action}"]`)?.click()} state={{engineeringView:view,pending,navigation}} onAction={action=>{if(pending&&action.view!==view)return;setPath('/'+action.workspace);if(action.view)setView(action.view);}}>
   {path==='/ops'?<div ref={root} className="aux-prototype-host"/>:<section className="scada-workspace"><div className="cfg-heading"><div className="cfg-breadcrumb">工程配置 / 隔离核对</div><h1>{view}</h1></div><div className="cfg-versionbar"><div><span>工程草稿</span><strong>隔离夹具</strong></div><div><span>已发布</span><strong>未连接服务</strong></div><div><span>实际生效</span><strong>待核验</strong></div></div><p>此页核对复制的 v2 配置布局；实际工程由同位置的正式控制器装配。</p><button className="button" onClick={()=>setPending(value=>!value)}>切换未保存编辑</button></section>}
- </AuxiliaryBusinessFrame><button id="fixture-checks" onClick={verify} style={{position:'fixed',bottom:0,left:220,zIndex:1000}}>运行界面回归</button>{checks&&<output id="fixture-result" data-passed={String(checks.every(item=>item.pass))} style={{position:'fixed',top:72,left:12,zIndex:1000,background:'white'}}>{checks.map(item=>(item.pass?'通过：':'失败：')+item.label).join(' · ')}</output>}<button id="fixture-unknown" onClick={()=>setUnknown(value=>!value)} style={{position:'fixed',bottom:0,left:0,zIndex:1000}}>隔离夹具：切换未知数据</button></div>;
+ </AuxiliaryBusinessFrame><button id="fixture-fullscreen-checks" onClick={verifyPresentation} style={{position:'fixed',bottom:0,left:560,zIndex:1000}}>运行全屏布局回归</button><button id="fixture-checks" onClick={verify} style={{position:'fixed',bottom:0,left:220,zIndex:1000}}>运行界面回归</button>{checks&&<output id="fixture-result" data-passed={String(checks.every(item=>item.pass))} style={{position:'fixed',top:72,left:12,zIndex:1000,background:'white'}}>{checks.map(item=>(item.pass?'通过：':'失败：')+item.label).join(' · ')}</output>}<button id="fixture-alarm-layout" onClick={()=>page.current?.update(alarmSnapshot())} style={{position:'fixed',bottom:0,left:350,zIndex:1000}}>隔离夹具：加载8条告警</button><button id="fixture-unknown" onClick={()=>setUnknown(value=>!value)} style={{position:'fixed',bottom:0,left:0,zIndex:1000}}>隔离夹具：切换未知数据</button></div>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

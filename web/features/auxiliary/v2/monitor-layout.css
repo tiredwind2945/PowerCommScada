@@ -1,0 +1,146 @@
+/* Live monitoring owns one scrolling content area. Presentation keeps its own layout. */
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .main {
+  display:block;overflow:auto;padding:20px 24px 16px;margin:0;min-width:0;
+}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-navigation {position:static;height:auto;min-height:76px;padding:8px 16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .context-row {margin-bottom:16px;gap:14px;align-items:center;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .context-row .breadcrumb {display:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .page-heading h1 {font-size:24px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .page-heading p {font-size:13px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .heading-actions {flex-wrap:wrap;gap:8px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .heading-actions>.toolbar {flex-wrap:wrap;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-runtime-overview {margin-bottom:16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-note {margin:16px 0 0;padding:8px 0 0;min-height:0;gap:8px;flex-wrap:wrap;font-size:12px;}
+
+/* Subsystem cards flow in normal rows; empty alarms do not reserve a full column. */
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.card-dashboard,.card-dashboard>.overview-grid,.overview-modules-panel,.overview-alarms-panel,.module-grid) {height:auto;max-height:none;min-height:0;overflow:visible;flex:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .card-dashboard>.overview-grid {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-items:start;gap:16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-modules-panel {grid-column:auto;grid-row:auto;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:auto;gap:12px;padding:0 16px 16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-grid .module-card {height:auto;min-height:150px;max-height:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-card :is(.module-description,.module-insight>span,.module-insight>strong) {font-size:12px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-alarms-panel {display:block;grid-column:auto;grid-row:auto;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-alarms-panel .alarm-list {display:block;height:auto;min-height:0;max-height:none;overflow:visible;flex:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-alarms-panel .alarm-list-footer {padding:10px 16px;border-top:1px solid var(--line-soft);}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-alarms-panel .empty {min-height:0;padding:20px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-trend-summary {height:auto;min-height:72px;margin:0;}
+
+/* Let side summaries size to their content and put the floor directory below the artwork. */
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard {display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,2.3fr) minmax(250px,1fr);grid-template-rows:auto;gap:16px;height:auto;min-height:0;max-height:none;overflow:visible;align-items:start;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard>.station-column {display:flex;flex-direction:column;gap:16px;grid-row:auto;grid-column:auto;height:auto;max-height:none;min-height:0;overflow:visible;order:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column>.panel {container-type:normal;height:auto;max-height:none;min-height:0;flex:none;overflow:visible;display:block;grid-row:auto;grid-column:auto;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column .panel-head {padding:12px 16px;min-height:44px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column .panel-head h2 {font-size:15px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column :is(.environment-facts,.monitoring-summary-body,.monitoring-summary-items,.ups-overview) {overflow:visible;max-height:none;height:auto;flex:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column .environment-facts button {min-height:64px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column :is(.environment-facts button>span,.summary-counts span,.summary-alert,.summary-alert small,.utility-meta,.monitoring-quality-note) {font-size:12px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column .summary-counts {padding:12px 16px;min-height:72px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-column .summary-alert {padding:12px 16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-central .station-view-body {display:block;flex:none;height:auto;min-height:0;margin:0 12px;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-scene.station-scene-enriched {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative;width:100%;height:auto;min-height:0;max-height:none;aspect-ratio:auto;overflow:visible;padding:0;background:transparent;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-scene-bg {position:static;grid-column:1/-1;width:100%;height:clamp(220px,30vh,360px);aspect-ratio:auto;object-fit:contain;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .scene-zone-label.scene-zone-button {position:static;transform:none;inset:auto;min-width:0;max-width:none;min-height:44px;width:100%;font-size:12px;padding:8px;white-space:normal;display:flex;flex-wrap:wrap;justify-content:center;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-building-summary {position:static;transform:none;grid-column:1/-1;width:100%;max-width:none;box-shadow:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-floor-entry {min-height:52px;padding:10px 12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .scene-foot-label {position:static;grid-column:1/-1;padding:4px 0;font-size:12px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-central .station-focus {height:auto;min-height:0;flex-wrap:wrap;padding:10px 12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-strip-note {white-space:normal;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-alarm-panel .empty {min-height:0;padding:18px;font-size:13px;}
+
+/* Lighting and air conditioning remain available for every station, including empty ones. */
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-card-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px;margin-bottom:16px;height:auto;min-height:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.v2-card-controls,.station-column.right)>.panel {display:block;flex:none;height:auto;min-height:0;max-height:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.v2-control-panel,.v2-equipment-panel) .panel-head {height:auto;min-height:44px;flex:none;flex-wrap:wrap;gap:8px;padding:12px 14px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.v2-control-panel,.v2-equipment-panel) .panel-head h2 {font-size:15px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel .panel-head>.v2-equipment-tabs {order:2;flex:1 0 100%;min-height:32px;flex-wrap:wrap;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-control-panel .v2-control-content {height:auto;min-height:0;max-height:none;flex:none;padding:12px;gap:10px;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-control-panel .v2-control-regions {height:auto;min-height:0;max-height:none;flex:none;grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;overflow:visible;gap:8px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-control-panel .v2-control-region {display:flex;min-height:48px;padding:8px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-control-panel .v2-region-copy small {display:block;white-space:normal;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-control-panel .v2-region-name {white-space:normal;overflow-wrap:anywhere;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel :is(.v2-equipment-body,.v2-equipment-list,.v2-equipment-selected) {height:auto;min-height:0;max-height:none;flex:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel .v2-equipment-list {grid-auto-rows:minmax(46px,auto);}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel .v2-equipment-body {padding:12px;gap:12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel .v2-equipment-feedback {flex-wrap:wrap;gap:8px;height:auto;min-height:0;padding:10px 12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-equipment-panel .v2-equipment-target-params {flex-wrap:wrap;gap:6px 12px;line-height:1.5;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-station-control-empty {padding:16px;font-size:13px;line-height:1.6;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-station-control-empty strong {font-size:14px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-station-control-empty p {margin:8px 0 12px;color:var(--muted);}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-station-control-empty>.button {margin-top:12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .v2-station-control-actions {display:flex;flex-wrap:wrap;gap:8px;}
+
+/* Tables can scroll horizontally; the surrounding screen and cards never scroll inside themselves. */
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace>.panel {flex:none;min-height:0;height:auto;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace .table-wrap {max-height:none;overflow-x:auto;overflow-y:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace table td {padding-block:14px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout {height:auto;min-height:480px;max-height:none;flex:none;overflow:visible;grid-template-columns:minmax(0,1fr) 320px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-sidebar {max-height:none;height:auto;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout .map-sidebar .map-device-panel {height:auto;min-height:0;max-height:none;flex:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-selected-panel {height:auto;min-height:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-body {height:auto;min-height:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-fields:empty {display:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-body>.button {margin-top:12px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-device-panel .device-side-list {height:auto;max-height:400px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) {display:block;height:auto;min-height:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-canvas-panel {display:block;height:auto;min-height:0;overflow:visible;margin-bottom:16px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) [data-aux-location-root] {display:block;height:auto;flex:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] {display:block;height:auto;min-height:0;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-body {display:block;height:auto;flex:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .plan-top-note {display:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-device-panel {display:block;height:auto;max-height:none;min-height:0;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .device-side-list {height:auto;max-height:none;overflow:visible;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-sidebar {display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px;align-items:start;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-canvas {display:block;flex:none;min-height:0;height:auto;overflow:visible;padding:20px;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty]>.panel-head {display:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .aux-location-empty {text-align:center;line-height:1.6;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) .aux-location-empty p {color:var(--muted);margin:6px 0 12px;}
+
+/* Scan all readings first; expand exact point identity, timestamps and actions on demand. */
+.aux-app.aux-native[data-theme] .drawer {width:min(620px,100%);max-width:100%;}
+.aux-app.aux-native[data-theme] .drawer-head {align-items:flex-start;gap:12px;}
+.aux-app.aux-native[data-theme] .drawer-head>div {min-width:0;flex:1;}
+.aux-app.aux-native[data-theme] .drawer-head h2 {font-size:20px;overflow-wrap:anywhere;}
+.aux-app.aux-native[data-theme] .drawer-body {padding:16px 22px;}
+.aux-app.aux-native[data-theme] .drawer-status {margin-bottom:12px;}
+.aux-app.aux-native[data-theme] .drawer-readings {padding:0;background:transparent;border:0;}
+.aux-app.aux-native[data-theme] .drawer-point {padding:12px 0;}
+.aux-app.aux-native[data-theme] .drawer-point+.drawer-point {margin:0;padding:12px 0;}
+.aux-app.aux-native[data-theme] .drawer-point-heading {grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;}
+.aux-app.aux-native[data-theme] .drawer-point-heading h3 {font-size:14px;line-height:1.5;overflow-wrap:anywhere;}
+.aux-app.aux-native[data-theme] .drawer-point-heading .reading-value {font-size:20px;white-space:nowrap;}
+.aux-app.aux-native[data-theme] .drawer-point-meta {display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-top:6px;color:var(--muted);font-size:12px;}
+.aux-app.aux-native[data-theme] .drawer-point-source {margin-top:8px;font-size:12px;}
+.aux-app.aux-native[data-theme] .drawer-point-source summary {cursor:pointer;color:var(--blue);padding:4px 0;}
+.aux-app.aux-native[data-theme] .drawer .facts dd {overflow-wrap:anywhere;}
+
+@media(min-width:1500px){
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-grid {grid-template-columns:repeat(4,minmax(0,1fr));}
+}
+@media(max-width:1199px){
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard {grid-template-columns:minmax(260px,1fr) minmax(0,2fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard>.station-column.right {grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;}
+}
+@media(max-width:1000px){
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard>.station-column.left {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout {grid-template-columns:minmax(0,1fr);}
+}
+@media(max-width:760px){
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main {padding:16px 12px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .context-row {display:flex;flex-direction:column;align-items:stretch;gap:12px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .heading-actions {display:flex;flex-direction:row;justify-content:flex-start;align-items:center;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-viewbar {width:auto;flex:none;margin:0;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-viewbar>span {display:none;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard>.station-column:is(.left,.right) {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.module-grid,.v2-card-controls) {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .overview-trend-summary {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-sidebar {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-navigation {padding:6px 8px;min-height:64px;overflow-x:auto;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-nav-shell {display:flex;width:max-content;min-width:100%;gap:6px;justify-content:flex-start;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-nav-group {display:flex;width:max-content;flex:none;gap:4px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-module {flex:none;width:84px;min-width:84px;min-height:48px;font-size:13px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-item-label {font-size:13px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .bottom-overview {flex:none;min-width:100px;min-height:48px;}
+ .aux-app.aux-native[data-theme] .drawer-body {padding:12px 16px;}
+}

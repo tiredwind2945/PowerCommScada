@@ -140,7 +140,7 @@ public:
         if(cancel){t.state="cancelled";++t.rowVersion;}else{auto next=advanceEngineeringInspection(t,s->snapshot);if(!next)return failure<EngineeringInspectionTask>(persistence::DbErrorCode::Conflict);t=*next;}
         s->inspections[t.taskId]=t;return okay(t);
     }
-    persistence::DbResult<EngineeringWriteResult> initialize(QStringView,QStringView,quint64,QStringView,QStringView,const EngineeringWriteContext &c)override{return commit("initialize",c);}
+    persistence::DbResult<EngineeringWriteResult> initialize(QStringView,QStringView,quint64,QStringView,QStringView,const EngineeringWriteContext &c,const QJsonObject &stationInfo={})override{if(!stationInfo.isEmpty()){auto input=QJsonDocument::fromJson(s->snapshot.setup.setupJson).object();input["stationInfo"]=stationInfo;s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);}return commit("initialize",c);}
     persistence::DbResult<EngineeringWriteResult> save(const EngineeringInputState &,quint64,const QByteArray &data,const EngineeringWriteContext &c)override{auto result=commit("save",c);if(result){QMutexLocker lock(&s->mutex);s->snapshot.setup.setupJson=data;}return result;}
     persistence::DbResult<EngineeringWriteResult> generate(const EngineeringSnapshot &,const EngineeringPlan &,const EngineeringWriteContext &c)override{if(s->generationBlocked)return persistence::DbResult<EngineeringWriteResult>::failure({persistence::DbErrorCode::Conflict,"private reason","ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED",false});return commit("generate",c);}
     persistence::DbResult<std::optional<EngineeringOperationRecord>> operation(QStringView,QStringView id)override{QMutexLocker lock(&s->mutex);return okay(s->operations.contains(id.toString())?std::optional{s->operations.value(id.toString())}:std::nullopt);}
@@ -166,6 +166,21 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void locationStageRequiresAuxiliaryStationAndExistingEngineeringGrant() {
+        Harness h({}, {}, "auxiliary");auto request=h.planRequest();auto body=h.base();body["stage"]="locations";
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,400);
+        body["stationId"]="unknown-station";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto response=wait(h.api.plan(request));QCOMPARE(response.status,200);auto report=json(response);
+        QCOMPARE(report["generationKind"].toString(),QString("auxiliary_locations"));QVERIFY(!report["ready"].toBool());QCOMPARE(h.s->writes.load(),0);
+        auto generate=h.generateRequest(report);auto generateBody=QJsonDocument::fromJson(generate.body).object();generateBody["stage"]="locations";generateBody["stationId"]="unknown-station";generate.body=QJsonDocument(generateBody).toJson(QJsonDocument::Compact);
+        QVERIFY(wait(h.api.generate(generate)).status>=400);QCOMPARE(h.s->writes.load(),0);
+        body["detail"]="automatic";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,400);body.remove("detail");
+        request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        h.s->authorization.bindings={binding({"project.read","point.read","equipment.read"})};QCOMPARE(wait(h.api.plan(request)).status,403);
+        QCOMPARE(h.s->writes.load(),0);
+        Harness central({}, {}, "central");auto foreign=central.planRequest();foreign.body=request.body;QVERIFY(wait(central.api.plan(foreign)).status>=400);QCOMPARE(central.s->writes.load(),0);
+    }
+
  void auxiliaryEngineeringDoesNotDependOnGraphicalEditPermission(){
     Harness h({}, {}, "auxiliary");
     for(auto &grant:h.s->authorization.bindings)grant.permissions.remove("screen.edit");

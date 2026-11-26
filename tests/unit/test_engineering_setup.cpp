@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QBuffer>
 #include <QFile>
+#include <QDir>
 #include <QImage>
 #include <QTest>
 #include <QSet>
@@ -71,6 +72,63 @@ EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void realStationPdfEvidenceWhenProvided() {
+        const auto evidence=qEnvironmentVariable("POWERCOMM_TEST_PDF_EVIDENCE"),originals=qEnvironmentVariable("POWERCOMM_TEST_PDF_ORIGINALS");
+        if(evidence.isEmpty()||originals.isEmpty())QSKIP("Explicit real PDF evidence directory required");
+        auto s=generated();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();QJsonArray files,documents;int n=0;
+        for(const auto &name:QDir(originals).entryList({"*.pdf"},QDir::Files,QDir::Name)){
+            QFile raw(QDir(originals).filePath(name));QVERIFY(raw.open(QIODevice::ReadOnly));auto f=upload(raw.readAll(),QString("pdf-%1").arg(++n));f["format"]="pdf";f["name"]=name;files.append(f);
+            QFile file(QDir(evidence).filePath(name+".json"));QVERIFY(file.open(QIODevice::ReadOnly));auto d=QJsonDocument::fromJson(file.readAll()).object();d["fileId"]=f["fileId"];d["sourceSha256"]=f["sha256"];documents.append(d);
+        }
+        input["drawings"]=files;s.setup.setupJson=encoded(input);equipment::EquipmentDirectory directory;
+        QVERIFY(equipment::decodeEquipmentDirectory(s.directory.directoryJson,&directory));QCOMPARE(directory.equipment.size(),2);
+        directory.equipment[0].code="TT09";directory.equipment[0].name=QStringLiteral("温度传感器 TT09");
+        directory.equipment[1].code="HT09";directory.equipment[1].name=QStringLiteral("湿度传感器 HT09");s.directory.directoryJson=equipment::encodeEquipmentDirectory(directory);
+        const auto plan=business::auxiliary::planAuxiliaryLocations(s,documents,directory.stations[0].stationId);
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QCOMPARE(plan.report["locationAnalysis"].toObject()["pages"].toArray().size(),4);
+        QCOMPARE(plan.report["locationAnalysis"].toObject()["matched"].toInt(),2);
+        QFile report(QDir(evidence).filePath("real-plan.json"));QVERIFY(report.open(QIODevice::WriteOnly));report.write(encoded(plan.report));
+        QJsonArray scenes;for(const auto &scene:plan.projection.screens)scenes.append(QJsonDocument::fromJson(scene.sceneJson).object());
+        QFile output(QDir(evidence).filePath("real-scenes.json"));QVERIFY(output.open(QIODevice::WriteOnly));output.write(QJsonDocument(scenes).toJson());
+    }
+
+    void existingStationDrawingGenerationPreservesSourcesAndManualPositions() {
+        auto s=generated();auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        auto pdf=upload("%PDF-1.4\noriginal source\n%%EOF\n","pdf-1");pdf["format"]="pdf";pdf["name"]="floor.pdf";input["drawings"]=QJsonArray{pdf};s.setup.setupJson=encoded(input);
+        equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(s.directory.directoryJson,&directory));
+        const auto station=directory.stations[0].stationId;
+        const QJsonObject geometry{{"schemaVersion",1},{"units","relative"},{"bounds",QJsonArray{100,-300,500,-100}},
+            {"layers",QJsonArray{QJsonObject{{"name","pdf:source-v3"},{"count",0}},QJsonObject{{"name","pdf:wall"},{"count",4}}}},
+            {"segments",QJsonArray{QJsonObject{{"a",QJsonArray{100,-300}},{"b",QJsonArray{500,-300}},{"layer","pdf:wall"}},QJsonObject{{"a",QJsonArray{500,-300}},{"b",QJsonArray{500,-100}},{"layer","pdf:wall"}},QJsonObject{{"a",QJsonArray{500,-100}},{"b",QJsonArray{100,-100}},{"layer","pdf:wall"}},QJsonObject{{"a",QJsonArray{100,-100}},{"b",QJsonArray{100,-300}},{"layer","pdf:wall"}}}},
+            {"polygons",QJsonArray{}},{"texts",QJsonArray{}},{"warnings",QJsonArray{}}};
+        const auto device=directory.equipment[0];
+        QJsonObject word{{"text",device.code},{"bbox",QJsonArray{190,190,210,210}},{"anchorEligible",true}};
+        QJsonObject page{{"number",1},{"sourceOutlinePlan",geometry},{"words",QJsonArray{word}},{"textMethod","recognized"}};
+        QJsonObject document{{"fileId","pdf-1"},{"sourceSha256",pdf["sha256"]},{"pageCount",1},{"pages",QJsonArray{page}}};
+        using business::auxiliary::planAuxiliaryLocations;
+        auto plan=planAuxiliaryLocations(s,{document},station);
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QVERIFY(plan.projection.locationsOnly);
+        QCOMPARE(equipment::encodeEquipmentDirectory(plan.projection.directory),s.directory.directoryJson);
+        QCOMPARE(plan.projection.points.size(),s.points.size());QCOMPARE(plan.projection.channels.size(),s.channels.size());
+        QCOMPARE(plan.projection.generated["inputSha256"],input["generated"].toObject()["inputSha256"]);
+        QCOMPARE(plan.report["locationAnalysis"].toObject()["matched"].toInt(),1);
+        QCOMPARE(plan.report["locationAnalysis"].toObject()["pending"].toInt(),1);
+        auto scene=QJsonDocument::fromJson(plan.projection.screens[0].sceneJson).object();auto elements=scene["elements"].toArray();
+        QCOMPARE(elements.size(),1);QCOMPARE(elements[0].toObject()["equipmentId"].toString(),device.equipmentId);
+        auto marker=elements[0].toObject();marker["x"]=123;marker["placementStatus"]="manual";elements[0]=marker;scene["elements"]=elements;
+        s.screens=plan.projection.screens;s.screens[0].sceneJson=encoded(scene);input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
+        const auto repeat=planAuxiliaryLocations(s,{document},station);QVERIFY(repeat.ready);QCOMPARE(repeat.projection.screens[0].sceneJson,s.screens[0].sceneJson);
+        QCOMPARE(repeat.report["locationAnalysis"].toObject()["preserved"].toInt(),1);
+        QVERIFY(has(planAuxiliaryLocations(s,{document},"other-station"),"LOCATION_STATION_INVALID"));
+        document["sourceSha256"]=QString(64,'f');QVERIFY(has(planAuxiliaryLocations(s,{document},station),"LOCATION_SOURCE_INVALID"));document["sourceSha256"]=pdf["sha256"];
+        s.screens.clear();page["words"]=QJsonArray{word,word};document["pages"]=QJsonArray{page};
+        const auto ambiguous=planAuxiliaryLocations(s,{document},station);QVERIFY(ambiguous.ready);QCOMPARE(ambiguous.report["locationAnalysis"].toObject()["matched"].toInt(),0);
+        word["anchorEligible"]=false;page["words"]=QJsonArray{word};document["pages"]=QJsonArray{page};
+        QCOMPARE(planAuxiliaryLocations(s,{document},station).report["locationAnalysis"].toObject()["matched"].toInt(),0);
+        word["anchorEligible"]=true;word["bbox"]=QJsonArray{900,900,920,920};page["words"]=QJsonArray{word};document["pages"]=QJsonArray{page};
+        QCOMPARE(planAuxiliaryLocations(s,{document},station).report["locationAnalysis"].toObject()["matched"].toInt(),0);
+    }
+
     void localPointImportKeepsFullPlanDecisionsAndSourceOrder() {
         const QList<QByteArray> inputs{goodCsv, QByteArray("sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\np1,First,single_point,1,1,,,,\np2,Broken,single_point,2,255,,,,\n"),
             QByteArray("name,typeId,ioa\nSwitch,1,1\nVoltage,13,2\n"),QByteArray("name,typeId,ioa\nSwitch,1,1\nBroken,255,2\n"),

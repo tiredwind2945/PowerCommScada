@@ -12,6 +12,99 @@ import math
 import pymupdf
 
 
+def layered_outline(page):
+    """Trace explicit architectural CAD layers in displayed-page coordinates.
+
+    CAD glyph strokes, hatches, dimension lines and electrical wiring are not
+    walls. Rotation is applied exactly once, also to the later text anchors.
+    """
+    segments=[];seen=set();count=0
+    matrix=page.rotation_matrix
+    def point(p):
+        p=pymupdf.Point(p)*matrix
+        return [round(p.x,3),round(-p.y,3)]
+    def add(a,b,layer):
+        a,b=point(a),point(b)
+        if not all(0<=p[0]<=page.rect.width and -page.rect.height<=p[1]<=0 for p in (a,b)):return
+        if math.dist(a,b)<.5:return
+        key=(layer,*sorted((tuple(a),tuple(b))))
+        if key not in seen:seen.add(key);segments.append({'a':a,'b':b,'layer':layer})
+        if len(segments)>8000:raise ValueError('architectural geometry limit')
+    def accept(path):
+        nonlocal count
+        count+=1
+        if count>200000:raise ValueError('vector path limit')
+        name=path.get('layer','').upper()
+        layer=('pdf:wall' if name in ('A-WALL','I-WALL','WALL','墙','墙体') else
+               'pdf:door' if name in ('A-DOOR','DOOR','门') else
+               'pdf:window' if name in ('A-GLAZ','A-GLAZ-CURT','WINDOW','窗') else None)
+        if not layer or path.get('type') not in ('s','fs'):return
+        for item in path['items']:
+            if item[0]=='l':add(item[1],item[2],layer)
+            elif item[0]=='re':
+                r=pymupdf.Rect(item[1]);corners=[r.tl,r.tr,r.br,r.bl]
+                for a,b in zip(corners,corners[1:]+corners[:1]):add(a,b,layer)
+            elif item[0]=='qu':
+                q=pymupdf.Quad(item[1]);corners=[q.ul,q.ur,q.lr,q.ll]
+                for a,b in zip(corners,corners[1:]+corners[:1]):add(a,b,layer)
+            elif item[0]=='c':
+                a,b,c,d=item[1:];points=[]
+                for i in range(13):
+                    t=i/12;u=1-t
+                    points.append([u**3*a[j]+3*u*u*t*b[j]+3*u*t*t*c[j]+t**3*d[j] for j in (0,1)])
+                for a,b in zip(points,points[1:]):add(a,b,layer)
+    errors=[]
+    def guarded(path):
+        if errors:return
+        try:accept(path)
+        except Exception as error:errors.append(error)
+    page.get_cdrawings(callback=guarded)
+    if errors:raise errors[0]
+    walls=[s for s in segments if s['layer']=='pdf:wall']
+    if len(walls)<12:return None
+    pts=[p for s in walls for p in (s['a'],s['b'])]
+    bounds=[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]
+    if (bounds[2]-bounds[0])*(bounds[3]-bounds[1])<page.rect.width*page.rect.height*.02:return None
+    # Keep door swings/windows within the architectural envelope, allowing a
+    # small margin for exterior openings, without changing any relative scale.
+    margin=8
+    segments=[s for s in segments if all(bounds[0]-margin<=p[0]<=bounds[2]+margin and bounds[1]-margin<=p[1]<=bounds[3]+margin for p in (s['a'],s['b']))]
+    pts=[p for s in segments for p in (s['a'],s['b'])]
+    bounds=[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]
+    return {'plan':{'schemaVersion':1,'units':'relative','bounds':bounds,
+        'layers':[{'name':'pdf:source-v3','count':0}]+[{'name':l,'count':sum(s['layer']==l for s in segments)} for l in ('pdf:wall','pdf:door','pdf:window')],
+        'segments':segments,'polygons':[],'texts':[],
+        'warnings':['按原PDF建筑图层提取轮廓，保留相对比例；未核验现场尺寸。']},'rooms':[]}
+
+
+_ocr_engine=None
+def ocr_words(page, bounds):
+    """Optional, offline-only OCR. Models must already be installed locally."""
+    global _ocr_engine
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+        import numpy as np
+    except ImportError:return [],'unavailable'
+    if _ocr_engine is None:_ocr_engine=RapidOCR(intra_op_num_threads=1,inter_op_num_threads=1)
+    rect=pymupdf.Rect(bounds[0],-bounds[3],bounds[2],-bounds[1])
+    scale=min(3,4000/max(rect.width,rect.height))
+    pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),clip=rect,alpha=False)
+    array=np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width,3)
+    words=[]
+    for top in range(0,pix.height,1400):
+        for left in range(0,pix.width,1400):
+            result,_=_ocr_engine(array[max(0,top-80):top+1480,max(0,left-80):left+1480,::-1],text_score=.8)
+            for box,text,confidence in result or []:
+                if confidence<.8:continue
+                x0=min(p[0] for p in box)+max(0,left-80);x1=max(p[0] for p in box)+max(0,left-80)
+                y0=min(p[1] for p in box)+max(0,top-80);y1=max(p[1] for p in box)+max(0,top-80)
+                b=[rect.x0+x0/scale,rect.y0+y0/scale,rect.x0+x1/scale,rect.y0+y1/scale]
+                if any(w[4]==text and abs(w[0]-b[0])+abs(w[1]-b[1])<8 for w in words):continue
+                words.append((*b,text,0,0,0))
+                if len(words)>4000:raise ValueError('OCR word budget')
+    return words,'recognized'
+
+
 def regularize_rooms(rooms):
     """Resolve nested inferred rectangles into simple source-ordered cells.
 
@@ -362,6 +455,13 @@ def read_document(path):
             if not re.search(r'平面|布置|预埋|户外|说明|材料表|大样|系统图|总览|总图',titles.get(number,'')):
                 words=page.get_text('words')
         else:words = page.get_text("words")
+        architecture=layered_outline(page)
+        text_method='embedded'
+        if architecture:
+            # Native PDF text uses unrotated coordinates, raster OCR uses the
+            # displayed page. Export one coordinate frame for both consumers.
+            words=[(*list(pymupdf.Rect(w[:4])*page.rotation_matrix),*w[4:]) for w in words]
+            if len(words)<8:words,text_method=ocr_words(page,architecture['plan']['bounds'])
         text_budget += sum(len(w[4]) for w in words)
         if text_budget > 2_000_000 or len(words) > 20000:
             raise ValueError("text limit")
@@ -372,6 +472,7 @@ def read_document(path):
         title_score = bool(re.search(r"平面|布置|预埋|户外", title))
         negative = bool(re.search(r"说明|材料表|大样|系统图|总览|总图", title))
         score = 5 * title_score + 2 * bool(title_hits) - 8 * negative
+        if architecture and not negative:score=max(score,3)
         rooms = []
         for word in words:
             value = re.sub(r"\s+", "", word[4]).strip("（）()")
@@ -398,7 +499,7 @@ def read_document(path):
         evidence.append({"number": number, "title": title, "score": score,
                          "widthPt": page.rect.width, "heightPt": page.rect.height,
                          "rooms": rooms[:256], "words": [{"text": w[4], "bbox": list(w[:4]), "anchorEligible": anchor_eligible(w)} for w in words],
-                         "detectedTitles": title_hits[:8]})
+                         "detectedTitles": title_hits[:8],"textMethod":text_method,"architecture":architecture})
     # Selection is automatic and records the actual evidence. Never silently
     # pick a page just because it is the first page of the file.
     selected = sorted((p for p in evidence if p["score"] >= 3), key=lambda p: (-p["score"], p["number"]))[:8]
@@ -413,13 +514,24 @@ def read_document(path):
         raw = pix.tobytes("jpeg", jpg_quality=82)
         if len(raw) > 750000:
             raise ValueError("preview size limit")
-        pages.append({**item, "width": pix.width, "height": pix.height,
+        pages.append({**{k:v for k,v in item.items() if k!='architecture'}, "width": pix.width, "height": pix.height,
                       "imageBase64": base64.b64encode(raw).decode("ascii"),
                       "imageSha256": hashlib.sha256(raw).hexdigest()})
         outline=outlines[index] if index in outlines else extract_outline(page,item['rooms'])
+        if outline and not page.rotation and not item['architecture']:
+            pages[-1]['sourceOutlinePlan']=outline['plan']
         outline=schematic_outline(outline)
         if outline:
             pages[-1]['outlinePlan']=outline['plan'];pages[-1]['outlineRooms']=outline['rooms']
+        if item['architecture']:
+            source=item['architecture']['plan'];b=source['bounds']
+            labels=[]
+            for room in item['rooms']:
+                r=room['bbox'];x=(r[0]+r[2])/2;y=-(r[1]+r[3])/2
+                if b[0]<=x<=b[2] and b[1]<=y<=b[3]:labels.append({'x':x,'y':y,'text':room['text'],'layer':'pdf:room'})
+            source['texts']=labels;source['layers'].append({'name':'pdf:room','count':len(labels)})
+            if item['textMethod']=='unavailable':source['warnings'].append('本机未配置OCR，转曲文字无法识别；设备保留待定位。')
+            pages[-1]['sourceOutlinePlan']=source
     result = {"schemaVersion": 1, "pageCount": count, "pages": pages,
               "pageEvidence": [{k: p[k] for k in ("number", "title", "score", "detectedTitles")} for p in evidence]}
     document.close()

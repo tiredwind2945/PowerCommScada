@@ -1,0 +1,41 @@
+{
+  "packageId": "0.1.0-bf2beb333408-20261126T045856Z",
+  "preserved": {
+    "instance": true,
+    "mysql": true,
+    "counts": true,
+    "definitionSha256": true,
+    "configSha256": true,
+    "adminSha256": true,
+    "sharedMysql": true,
+    "preview": true
+  },
+  "counts": {
+    "projects": 1,
+    "revisions": 1,
+    "channels": 1,
+    "points": 183,
+    "published": 1
+  },
+  "resources": 40,
+  "health": "ok",
+  "checks": 40,
+  "service": {
+    "MainPID": "693870",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "browserErrors": 0,
+  "webTests": 1833,
+  "browserRegression": 14,
+  "acceptedScreenshots": [
+    "live-cards-1920.jpg",
+    "live-station-1280.jpg",
+    "live-detail-1280.jpg",
+    "live-mobile-final.jpg"
+  ],
+  "developmentPackage": true
+}

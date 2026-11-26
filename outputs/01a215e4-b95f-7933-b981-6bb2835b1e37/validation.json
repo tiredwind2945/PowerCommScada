@@ -1,0 +1,21 @@
+{
+  "deviceCount": 44,
+  "templateTypes": 15,
+  "monitoringTypes": 14,
+  "pointCount": 183,
+  "singlePoints": 124,
+  "analogPoints": 57,
+  "counterPoints": 2,
+  "omissions": [
+    {
+      "config": "patrol",
+      "role": "result",
+      "label": "巡视结果原值",
+      "reason": "当前IEC104自动运行模型不直接导入枚举/文本；该角色保持未配置，不能用模拟量替代。"
+    }
+  ],
+  "files": [
+    "辅控v2全设备IEC104试显点表.xlsx",
+    "辅控v2全设备IEC104试显点表.csv"
+  ]
+}

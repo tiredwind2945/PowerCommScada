@@ -1,0 +1,23 @@
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker{width:48px;height:48px;border-radius:8px;transition:box-shadow .15s;touch-action:none}
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker>.equipment-map-symbol{width:24px;height:24px;pointer-events:none}
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker>.icon{width:22px;height:22px;pointer-events:none}
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker:focus-visible{z-index:6;outline:3px solid var(--blue,#1768e8);outline-offset:3px}
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.marker-leader{position:absolute;height:1px;background:var(--muted,#718096);transform-origin:0 0;pointer-events:none;z-index:1}
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.marker-leader::before{content:'';position:absolute;width:4px;height:4px;left:-2px;top:-2px;border-radius:50%;background:currentColor}
+
+/* Keep the original silver/blue artwork: status belongs to the button border. */
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker>.equipment-map-artwork{display:block;width:44px;height:44px;object-fit:contain;filter:none;opacity:1;pointer-events:none;user-select:none}
+
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan>.plan-marker:hover::after{display:none}
+/* Portal content uses shared UI tokens outside the clipped map viewport. */
+.aux-map-status{display:grid;gap:7px;min-width:min(230px,calc(100vw - 56px));white-space:normal}
+.aux-map-status-name{font-size:14px;line-height:1.45}
+.aux-map-status-code,.aux-map-status small{color:var(--pc-muted,#60718a);font-size:12px}
+.aux-map-status-fields{display:grid;gap:6px;border-top:1px solid var(--pc-border,#d7e2f2);padding-top:7px}
+.aux-map-status-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+.aux-map-status-row>span{min-width:0;overflow-wrap:anywhere}
+.aux-map-status-row>b{text-align:right;font-variant-numeric:tabular-nums}
+.aux-map-status [data-tone=normal]{color:var(--pc-success,#168568)}
+.aux-map-status [data-tone=warning]{color:var(--pc-warning,#af6a05)}
+.aux-map-status [data-tone=danger]{color:var(--pc-danger,#ca354b)}
+.aux-map-status [data-tone=offline]{color:var(--pc-muted,#60718a)}

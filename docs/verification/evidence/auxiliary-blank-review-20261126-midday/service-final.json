@@ -1,0 +1,11 @@
+{
+  "serviceErrorEntries": 0,
+  "linger": "Linger=yes",
+  "oldMysqlPortClosed": true,
+  "sharedMysqlUnchanged": true,
+  "previewUnchanged": true,
+  "finalSessions": {
+    "total": 2,
+    "unrevoked": 0
+  }
+}

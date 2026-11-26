@@ -1,0 +1,23 @@
+/* Shared colour contract. Other businesses retain each component's original fallback.
+   Define on portal roots too, so floating menus inherit the same palette. */
+.pc-app-shell[data-business=auxiliary],
+.aux-app[data-theme=tech],
+body:has(.pc-app-shell[data-business=auxiliary]) > :is(.pc-tooltip,.pc-runtime-tree-menu,.pc-runtime-tree-tooltip) {
+ --pc-theme-surface:#072b59;
+ --pc-theme-surface-subtle:#0a3264;
+ --pc-theme-surface-strong:#062650;
+ --pc-theme-ink:#edf7ff;
+ --pc-theme-muted:#aacbe8;
+ --pc-theme-line:#24618f;
+ --pc-theme-accent:#0875b3;
+ --pc-theme-accent-soft:#064a7d;
+ --pc-theme-link:#53d8ff;
+ --pc-theme-success:#55d9bd;
+ --pc-theme-success-soft:#123f4d;
+ --pc-theme-danger:#ff8e9e;
+ --pc-theme-danger-soft:#51283c;
+ --pc-theme-warning:#ffd05b;
+ --pc-theme-warning-soft:#4c3d28;
+ color-scheme:dark;
+ font-synthesis:weight;
+}

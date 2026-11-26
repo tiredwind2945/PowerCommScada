@@ -1,8 +1,8 @@
 .pc-configuration-navigation { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; min-width: 0; }
-.pc-configuration-navigation button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #cfdae8; border-radius: 6px; padding: 10px 14px; color: #405a76; background: #fff; font: inherit; cursor: pointer; max-width: 100%; }
-.pc-configuration-navigation button[aria-current="page"] { color: #155cd0; background: #edf4ff; border-color: #81b2fa; font-weight: 600; }
-.pc-configuration-navigation button:disabled { color: #697d91; background: #e9eef5; border-color: #d2dce8; cursor: default; }
-.pc-configuration-navigation button:focus-visible { outline: 2px solid #1765ef; outline-offset: 2px; }
+.pc-configuration-navigation button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--pc-theme-line,#cfdae8); border-radius: 6px; padding: 10px 14px; color: var(--pc-theme-muted,#405a76); background: var(--pc-theme-surface,#fff); font: inherit; cursor: pointer; max-width: 100%; }
+.pc-configuration-navigation button[aria-current="page"] { color: var(--pc-theme-link,#155cd0); background: var(--pc-theme-surface-subtle,#edf4ff); border-color: var(--pc-theme-line,#81b2fa); font-weight: 600; }
+.pc-configuration-navigation button:disabled { color: var(--pc-theme-muted,#697d91); background: var(--pc-theme-surface-subtle,#e9eef5); border-color: var(--pc-theme-line,#d2dce8); cursor: default; }
+.pc-configuration-navigation button:focus-visible { outline: 2px solid var(--pc-theme-line,#1765ef); outline-offset: 2px; }
 .pc-configuration-section[hidden], .pc-configuration-navigation [hidden] { display: none !important; }
 .engineering-navigation.pc-configuration-navigation { flex-direction: column; }
 @media(max-width:850px) { .engineering-navigation.pc-configuration-navigation { flex-direction: row; } }

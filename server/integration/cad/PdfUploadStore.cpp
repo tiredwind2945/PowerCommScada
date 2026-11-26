@@ -35,7 +35,7 @@ PdfUploadReply PdfUploadStore::append(const QString &owner,const QJsonObject &bo
  auto item=m_impl->uploads.value(uploadId);
  if(!item){
   if(offset!=0||!bytes.startsWith("%PDF-"))return fail("PDF_UPLOAD_REQUIRED",409);
-  qsizetype reserved=0;for(const auto &u:m_impl->uploads)reserved+=u->total;if(m_impl->uploads.size()>=16||reserved>totalLimit-total)return fail("PDF_UPLOAD_CAPACITY",429);
+  qsizetype reserved=0;for(const auto &u:m_impl->uploads)reserved+=u->total;if(m_impl->uploads.size()>=32||reserved>totalLimit-total)return fail("PDF_UPLOAD_CAPACITY",429);
   item=std::make_shared<Impl::Upload>();if(!item->directory.isValid())return fail("PDF_UPLOAD_UNAVAILABLE",503);
   item->owner=owner;item->fileId=body.value("fileId").toString();item->sha256=sha;item->total=total;
   m_impl->uploads.insert(uploadId,item);

@@ -1,0 +1,272 @@
+{
+  "cards1280": {
+    "duplicateSecurity": false,
+    "footerBottom": 720,
+    "invalidTemperature": false,
+    "mainHeight": 576,
+    "modules": 7,
+    "pageWidth": 1280,
+    "scrollAreas": [
+      {
+        "client": 720,
+        "name": "overview-grid",
+        "overflow": "visible",
+        "scroll": 720
+      },
+      {
+        "client": 531,
+        "name": "module-grid",
+        "overflow": "visible",
+        "scroll": 531
+      },
+      {
+        "client": 131,
+        "name": "panel overview-alarms-panel",
+        "overflow": "visible",
+        "scroll": 131
+      }
+    ],
+    "temperature": "环境温度点击量测查看趋势继保室温湿度传感器1号—未绑定温度角色 · 缺失继保室温湿度传感器2号—未绑定温度角色 · 缺失",
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "station1280": {
+    "art": {
+      "bottom": 483.84375,
+      "height": 220,
+      "left": 341.078125,
+      "right": 938.890625,
+      "top": 263.84375,
+      "width": 597.8125,
+      "x": 341.078125,
+      "y": 263.84375
+    },
+    "columns": [
+      {
+        "name": "station-column left",
+        "overflow": "visible",
+        "width": 272
+      },
+      {
+        "name": "station-column center",
+        "overflow": "visible",
+        "width": 626
+      },
+      {
+        "name": "station-column right",
+        "overflow": "visible",
+        "width": 272
+      }
+    ],
+    "footer": {
+      "bottom": 720,
+      "height": 76,
+      "left": 0,
+      "right": 1280,
+      "top": 644,
+      "width": 1280,
+      "x": 0,
+      "y": 644
+    },
+    "labelsOutsideArtwork": true,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "environment1280": {
+    "map": false,
+    "pager": false,
+    "rows": 8,
+    "scrollingTable": "auto"
+  },
+  "detail1280": {
+    "drawer": {
+      "bottom": 656,
+      "height": 588,
+      "left": 660,
+      "right": 1280,
+      "top": 68,
+      "width": 620,
+      "x": 660,
+      "y": 68
+    },
+    "expanded": 0,
+    "labels": [
+      "运行反馈",
+      "设备故障",
+      "远方状态",
+      "检修状态",
+      "设定温度",
+      "工作电流",
+      "室温"
+    ],
+    "points": 7,
+    "visiblePoints": 4
+  },
+  "expandedSource": {
+    "history": "历史趋势",
+    "node": true,
+    "pointId": "p-91868246815d5a18814158605b22188f06b84785",
+    "source": true
+  },
+  "escape": {
+    "closed": true,
+    "focus": "详情"
+  },
+  "monitoringPage2": {
+    "pager": "上一页设备第 2 / 2 页 · 每页至多 8 台设备下一页设备",
+    "rows": 5
+  },
+  "lighting": {
+    "pager": false,
+    "rows": 2,
+    "scrollHeight": 173,
+    "tableHeight": 173
+  },
+  "mobile": {
+    "buttons": [
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      }
+    ],
+    "headerBottom": 95,
+    "main": {
+      "bottom": 768,
+      "height": 673,
+      "left": 0,
+      "right": 390,
+      "top": 95,
+      "width": 390,
+      "x": 0,
+      "y": 95
+    },
+    "nav": {
+      "bottom": 844,
+      "height": 76,
+      "left": 0,
+      "right": 390,
+      "top": 768,
+      "width": 390,
+      "x": 0,
+      "y": 768
+    },
+    "navScrollWidth": 640,
+    "pageWidth": 390,
+    "viewport": [
+      390,
+      844
+    ],
+    "workspaceBottom": 86
+  },
+  "wide": {
+    "alarms": {
+      "client": 144,
+      "scroll": 144
+    },
+    "columns": "443px 443px 443px 443px",
+    "main": {
+      "client": 936,
+      "scroll": 936
+    },
+    "modules": 7,
+    "pageWidth": 1920,
+    "temperature": "环境温度点击量测查看趋势继保室温湿度传感器1号—未绑定温度角色 · 缺失继保室温湿度传感器2号—未绑定温度角色 · 缺失",
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  "errors": [],
+  "mobileFinal": {
+    "metrics": "设备总数44台采集数据可用率95.4%异常设备0台数据未知2台待确认告警 0条启用模块7个",
+    "navHeight": 60,
+    "pageWidth": 390,
+    "viewport": [
+      390,
+      844
+    ]
+  },
+  "finalErrors": [],
+  "mobileStable": {
+    "buttons": [
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      },
+      {
+        "font": "13px",
+        "height": 48,
+        "width": 84
+      }
+    ],
+    "header": 95,
+    "metrics": "设备总数44台采集数据可用率95.4%异常设备0台数据未知2台待确认告警 0条启用模块7个",
+    "nav": {
+      "bottom": 844,
+      "height": 76,
+      "left": 0,
+      "right": 390,
+      "top": 768,
+      "width": 390,
+      "x": 0,
+      "y": 768
+    },
+    "pageWidth": 390,
+    "viewport": [
+      390,
+      844
+    ],
+    "workspace": 86
+  }
+}

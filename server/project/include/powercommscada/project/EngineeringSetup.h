@@ -54,6 +54,9 @@ struct EngineeringSnapshot : EngineeringInputState {
     QList<screens::ScreenSceneRecord> screens;
 };
 struct EngineeringProjection {
+    // Internal-only: location generation persists scenes/setup, never rewrites
+    // acquisition rows or the device directory. Not accepted from HTTP input.
+    bool locationsOnly = false;
     QList<Channel> channels;
     QList<LogicalPoint> points;
     equipment::EquipmentDirectory directory;
@@ -73,6 +76,7 @@ struct EngineeringPlan {
 EngineeringPlan planEngineeringPointFile(const QJsonObject &file, QStringView channelId, QString *error = nullptr);
 QJsonObject engineeringPointFileCheck(const EngineeringPlan &, const QJsonObject &file, QStringView channelId);
 
+bool validateStationInfo(const QJsonObject &, QString *error = nullptr);
 QJsonObject emptyEngineeringSetup(QStringView projectId, QStringView scheme);
 bool decodeEngineeringSetup(QByteArrayView, QJsonObject *, QString *error = nullptr);
 bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const QJsonObject &,QString *error = nullptr);

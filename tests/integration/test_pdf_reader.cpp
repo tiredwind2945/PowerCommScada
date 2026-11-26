@@ -14,6 +14,18 @@ QString worker(const QTemporaryDir &dir,const QByteArray &body){const auto path=
 class PdfReaderTest:public QObject {
  Q_OBJECT
 private slots:
+ void realLayeredPdfInIsolationWhenProvided(){
+  const auto path=qEnvironmentVariable("POWERCOMMSCADA_TEST_REAL_PDF");if(path.isEmpty())QSKIP("Optional real CAD-exported PDF");
+  QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));auto reader=createPdfReader({qEnvironmentVariable("POWERCOMMSCADA_TEST_PDF_ENV"),QStringLiteral(POWERCOMM_SOURCE_DIR "/server/integration/cad/pdf_structure_worker.py"),qEnvironmentVariable("POWERCOMMSCADA_TEST_BWRAP"),180000});
+  const auto result=reader(file.readAll(),[]{return true;});QCOMPARE(result.status,200);const auto pages=result.document["pages"].toArray();QVERIFY(!pages.isEmpty());
+  const auto page=pages[0].toObject();QCOMPARE(page["textMethod"].toString(),QString("recognized"));QVERIFY(!page["sourceOutlinePlan"].toObject().isEmpty());
+  bool found=false;for(const auto &word:page["words"].toArray())found|=word.toObject()["text"].toString()=="TT09";QVERIFY(found);
+ }
+ void folderUploadCapacity(){
+  PdfUploadStore store;const auto sha=QString::fromLatin1(QCryptographicHash::hash(minimalPdf,QCryptographicHash::Sha256).toHex());
+  for(int i=0;i<33;++i){QJsonObject chunk{{"schemaVersion","1"},{"projectId","p1"},{"uploadId",QString("upload-%1").arg(i)},{"fileId",QString("file-%1").arg(i)},{"sha256",sha},{"totalBytes",minimalPdf.size()},{"offset",0},{"contentBase64",QString::fromLatin1(minimalPdf.toBase64())}};
+   QCOMPARE(store.append("owner",chunk).status,i<32?200:429);}
+ }
  void chunksAreBoundToOwnerOrderedReplayableAndHashed(){
   PdfUploadStore store;QByteArray data="%PDF-1.7\n";data.append(QByteArray(1024*1024,'x'));data.append("\n%%EOF\n");
   const auto sha=QString::fromLatin1(QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex());

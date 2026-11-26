@@ -5,19 +5,19 @@
   --pc-control-size:40px;
   --pc-compact-size:34px;
   --pc-action-size:42px;
-  --pc-canvas:#f1f5fa;
-  --pc-success:#117d5c;
-  --pc-danger:#bd414c;
+  --pc-canvas:var(--pc-theme-surface-subtle,#f1f5fa);
+  --pc-success:var(--pc-theme-success,#117d5c);
+  --pc-danger:var(--pc-theme-danger,#bd414c);
   --pc-control-radius:6px;
-  --pc-control-border:#748aa7;
-  --pc-focus:#4186f4;
-  --pc-ink:#102e57;
-  --pc-muted:#60718a;
-  --pc-border:#d7e2f2;
-  --pc-surface:#fff;
+  --pc-control-border:var(--pc-theme-line,#748aa7);
+  --pc-focus:var(--pc-theme-link,#4186f4);
+  --pc-ink:var(--pc-theme-ink,#102e57);
+  --pc-muted:var(--pc-theme-muted,#60718a);
+  --pc-border:var(--pc-theme-line,#d7e2f2);
+  --pc-surface:var(--pc-theme-surface,#fff);
   --pc-surface-subtle:#f6f8fc;
-  --pc-accent:#285fc5;
-  --pc-accent-soft:#e9f0ff;
+  --pc-accent:var(--pc-theme-link,#285fc5);
+  --pc-accent-soft:var(--pc-theme-surface-subtle,#e9f0ff);
 }
 .pc-control,
 .pc-field :where(input:not([type=checkbox]):not([type=radio]):not([type=file]),select),
@@ -47,7 +47,7 @@ button.pc-control,
 .pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea) {width:100%}
 .pc-field textarea,
 .pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) textarea {box-sizing:border-box;min-height:80px;padding:8px 12px;border:1px solid var(--pc-control-border);border-radius:var(--pc-control-radius);background:var(--pc-surface);color:var(--pc-ink);font:400 13px/20px var(--pc-font);resize:vertical}
-button.pc-control--primary {background:var(--pc-accent);border-color:var(--pc-accent);color:#fff}
+button.pc-control--primary {background:var(--pc-theme-accent,var(--pc-accent));border-color:var(--pc-accent);color:#fff}
 .pc-control--compact {--pc-field-size:var(--pc-compact-size)}
 .pc-control--action {--pc-field-size:var(--pc-action-size)}
 .pc-control--icon {width:var(--pc-field-size,var(--pc-control-size));padding:0}
@@ -109,7 +109,7 @@ button.pc-control--text {padding:0 8px;border-color:transparent;background:trans
   font-weight:600;
 }
 .pc-tabs>.pc-tab:focus-visible {outline:2px solid var(--pc-focus);outline-offset:1px;z-index:1}
-.pc-tabs>.pc-tab:disabled {opacity:1;color:#7c8798;cursor:default}
+.pc-tabs>.pc-tab:disabled {opacity:1;color:var(--pc-theme-muted,#7c8798);cursor:default}
 .pc-tabs>.pc-tab::after {content:none}
 .pc-tabs>.pc-tab>svg {width:16px;height:16px;flex:none}
 .pc-tabs>.pc-tab>span {font-size:12px;font-variant-numeric:tabular-nums}

@@ -13,7 +13,7 @@ bool validateEngineeringGenerated(QStringView projectId,QStringView scheme,const
     auto invalid=[&](){if(error)*error=QStringLiteral("生成基线、来源身份或引用闭包无效");return false;};
     const auto channels=g.value("channels").toObject(),points=g.value("points").toObject(),devices=g.value("equipment").toObject(),scenes=g.value("screens").toObject(),origins=g.value("origins").toObject(),screenKeys=g.value("screenKeys").toObject();
     const auto inputHash=g.value("inputSha256").toString().toLatin1();bool validVersion=false;const auto version=g.value("revisionRowVersion").toString().toULongLong(&validVersion);
-    if(g.contains("structureInputSha256")){const auto hash=g.value("structureInputSha256").toString().toLatin1();if(hash.size()!=64||QByteArray::fromHex(hash).toHex()!=hash)return invalid();}
+    for(const auto &key:{"structureInputSha256","locationInputSha256"})if(g.contains(key)){const auto hash=g.value(key).toString().toLatin1();if(hash.size()!=64||QByteArray::fromHex(hash).toHex()!=hash)return invalid();}
     if(inputHash.size()!=64||QByteArray::fromHex(inputHash).toHex()!=inputHash||!validVersion||!version||g.value("revisionRowVersion").toString()!=QString::number(version))return invalid();
     if(channels.size()>256||scenes.size()>screens::MaximumRevisionScreens||screenKeys.size()>screens::MaximumRevisionScreens||origins.size()!=points.size())return invalid();
     for(auto i=channels.begin();i!=channels.end();++i){if(!equipment::isEquipmentIdentifier(i.key())||!i.value().isObject())return invalid();const auto o=i.value().toObject();

@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/monitor-layout-20261126/final-package/powercommscada-0.1.0-bf2beb333408-20261126T045856Z-x86_64.tar.gz",
+  "sha256": "97f31324196e6c02d7f3541738033013a83a099ea225fa252d2de1812d4531af",
+  "installer": "/home/epacs/Code/powercommscada/.build/monitor-layout-20261126/final-package/powercommscada-installer-0.1.0-bf2beb333408-20261126T045856Z-x86_64.pyz",
+  "installerSha256": "918ee8d4b4b2d8bec169974ff3793c145e7edb6ac1f14055ffe2b88067d32f3d",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

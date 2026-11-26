@@ -1,0 +1,89 @@
+{
+  "containers": [
+    {
+      "className": "main   ",
+      "clientHeight": 496,
+      "fontSize": "14px",
+      "height": 496,
+      "overflowY": "hidden",
+      "scrollHeight": 496,
+      "width": 1233,
+      "x": 16,
+      "y": 80
+    },
+    {
+      "className": "station-dashboard ",
+      "clientHeight": 366,
+      "fontSize": "14px",
+      "height": 366,
+      "overflowY": "visible",
+      "scrollHeight": 366,
+      "width": 1151,
+      "x": 57,
+      "y": 198
+    },
+    {
+      "className": "station-column left",
+      "clientHeight": 366,
+      "fontSize": "14px",
+      "height": 366,
+      "overflowY": "auto",
+      "scrollHeight": 664,
+      "width": 234.15625,
+      "x": 57,
+      "y": 198
+    },
+    {
+      "className": "station-column center",
+      "clientHeight": 366,
+      "fontSize": "14px",
+      "height": 366,
+      "overflowY": "hidden",
+      "scrollHeight": 366,
+      "width": 592.296875,
+      "x": 299.15625,
+      "y": 198
+    },
+    {
+      "className": "panel station-central",
+      "clientHeight": 308,
+      "fontSize": "14px",
+      "height": 310,
+      "overflowY": "hidden",
+      "scrollHeight": 308,
+      "width": 592.296875,
+      "x": 299.15625,
+      "y": 198
+    },
+    {
+      "className": "station-scene station-scene-enriched",
+      "clientHeight": 172,
+      "fontSize": "14px",
+      "height": 172,
+      "overflowY": "visible",
+      "scrollHeight": 216,
+      "width": 258,
+      "x": 466.296875,
+      "y": 257.921875
+    },
+    {
+      "className": "station-column right",
+      "clientHeight": 366,
+      "fontSize": "14px",
+      "height": 366,
+      "overflowY": "auto",
+      "scrollHeight": 366,
+      "width": 308.546875,
+      "x": 899.453125,
+      "y": 198
+    }
+  ],
+  "document": {
+    "height": 744,
+    "width": 1265
+  },
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  }
+}

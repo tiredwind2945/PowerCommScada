@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/home-tech-20261126/package/powercommscada-0.1.0-bf2beb333408-20261126T132348Z-x86_64.tar.gz",
+  "sha256": "a5d033ad73c749c7fd108de6133ea2145798586515e16f5c190a96c0bc933171",
+  "installer": "/home/epacs/Code/powercommscada/.build/home-tech-20261126/package/powercommscada-installer-0.1.0-bf2beb333408-20261126T132348Z-x86_64.pyz",
+  "installerSha256": "7b81fa9668dbca02dc76d37ae9446660d49549358c525fcea869f3fbc34f8787",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

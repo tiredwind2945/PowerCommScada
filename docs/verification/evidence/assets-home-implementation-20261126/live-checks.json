@@ -1,0 +1,94 @@
+{
+  "activeLayout": [
+    {
+      "class": "active",
+      "text": "分系统总览"
+    },
+    {
+      "class": "",
+      "text": "站区鸟瞰"
+    }
+  ],
+  "cards": 8,
+  "colors": {
+    "blue": "#1768e8",
+    "ink": "#142238",
+    "surface": "#ffffff"
+  },
+  "controls": 2,
+  "disabled": 2,
+  "images": [
+    {
+      "loaded": true,
+      "src": "/assets/home-security-CK6pU0OG.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-environment-Ddb3Nnev.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-lighting-Bd76MgTz.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-equipment-o-NDghHh.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-fire-C0JGzbUP.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-lighting-Bd76MgTz.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-monitoring-CWjcGKSB.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-inspection-DZ0JrsYT.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-security-CK6pU0OG.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-environment-Ddb3Nnev.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-lighting-Bd76MgTz.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-equipment-o-NDghHh.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-fire-C0JGzbUP.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-lighting-Bd76MgTz.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-monitoring-CWjcGKSB.png"
+    },
+    {
+      "loaded": true,
+      "src": "/assets/home-inspection-DZ0JrsYT.png"
+    }
+  ],
+  "overflow": false,
+  "size": [
+    1920,
+    1080
+  ],
+  "theme": "light",
+  "url": "http://127.0.0.1:18080/ops",
+  "errors": []
+}

@@ -1,0 +1,20 @@
+{
+  "afterReload": {
+    "center": {
+      "bottom": 922.78125,
+      "height": 706.78125,
+      "left": 475.921875,
+      "right": 1444.0625,
+      "top": 216,
+      "width": 968.140625,
+      "x": 475.921875,
+      "y": 216
+    },
+    "controls": [
+      "light",
+      "air"
+    ],
+    "layout": "站区总览"
+  },
+  "errors": []
+}

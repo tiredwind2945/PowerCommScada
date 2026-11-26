@@ -17,6 +17,6 @@
 .pc-data-detail-drawer .pc-diag-identity label {display:flex;flex:1;flex-direction:column;gap:6px;min-width:0}
 .pc-data-detail-drawer .pc-diag-identity input {width:100%;min-width:0}
 .pc-data-detail-drawer .pc-diag-panel :is(h3,dt,dd,summary,p) {font-size:13px}
-.pc-data-detail-drawer .pc-diag-panel .pc-diag-message[data-error=true] {color:#aa293d}
+.pc-data-detail-drawer .pc-diag-panel .pc-diag-message[data-error=true] {color:var(--pc-theme-danger,#aa293d)}
 .pc-data-detail-drawer .pc-diag-sources table {min-width:600px}
 @media(max-width:480px) {.pc-data-detail-drawer {padding:16px}.pc-data-detail-drawer .pc-diag-readings>div {grid-template-columns:minmax(0,1fr)}}

@@ -1,0 +1,44 @@
+{
+  "devices": 44,
+  "areas": 0,
+  "fields": [
+    "areaId",
+    "attributeDefinitions",
+    "attributeValues",
+    "category",
+    "code",
+    "configurationStatus",
+    "description",
+    "equipmentId",
+    "name",
+    "pointBindings",
+    "slots",
+    "stationId"
+  ],
+  "templates": {
+    "(未配置)": 44
+  },
+  "categories": {
+    "environment": 8,
+    "monitoring": 13,
+    "security": 7,
+    "fire": 7,
+    "power": 3,
+    "water": 4,
+    "lighting": 2
+  },
+  "boundSlots": 183,
+  "sampleConfiguration": [
+    {
+      "code": "channel-31a007ca-667d-4b12-96be-d61ce22c5fde:T_FAN_01",
+      "configurationStatus": "ready",
+      "areaId": ""
+    },
+    {
+      "code": "channel-31a007ca-667d-4b12-96be-d61ce22c5fde:M_GIS_01",
+      "configurationStatus": "ready",
+      "areaId": ""
+    }
+  ],
+  "publishedLocationCount": 0
+}

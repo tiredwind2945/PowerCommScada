@@ -33,7 +33,7 @@
 .pc-task-summary dd {margin:0;font-size:14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .pc-task-feedback {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin:12px 0;padding:12px 16px;border:1px solid var(--pc-border);border-radius:6px;background:var(--pc-surface-subtle);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .pc-task-feedback>p {flex:1;min-width:160px;margin:0}
-.pc-task-feedback--error {color:var(--pc-danger);border-color:#edc3c9;background:#fff3f4}
+.pc-task-feedback--error {color:var(--pc-danger);border-color:var(--pc-theme-line,#edc3c9);background:var(--pc-theme-danger-soft,#fff3f4)}
 .pc-task-actions {--pc-field-size:var(--pc-action-size);position:sticky;bottom:0;z-index:3;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-top:16px;padding:12px 0;border-top:1px solid var(--pc-border);background:var(--pc-canvas);font-size:13px;color:var(--pc-muted)}
 .pc-task-actions>div,.pc-task-inline-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 .pc-task-actions>div:last-child {margin-left:auto}

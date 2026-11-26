@@ -1,0 +1,12 @@
+{
+  "since": "2026-11-26T08:32:33.115006+00:00",
+  "errorLines": 0,
+  "ownedViteStopped": true,
+  "images": {
+    "live-home-nav.jpg": "JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 1920x1080, components 3",
+    "live-architecture.jpg": "JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 1920x1080, components 3",
+    "live-schematic.jpg": "JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 1920x1080, components 3",
+    "preview-1366.jpg": "JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 1366x768, components 3",
+    "preview-mobile.jpg": "JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 390x844, components 3"
+  }
+}

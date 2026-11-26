@@ -1,0 +1,11 @@
+{
+  "result": "通过：100次更新保留底栏和概况节点 · 通过：设备控制宿主跨刷新保留 · 通过：关闭设备清理控制宿主 · 通过：未知告警不显示零条成功 · 通过：未知设备动作禁用 · 通过：在线监测保持独立导航 · 通过：过期位置图回执不切换设备列表 · 通过：成功读取空位置图目录后显示设备列表 · 通过：明确选择位置视图后保留空图提示 · 通过：所有测点保留可展开的采集来源 · 通过：点值更新保持已展开来源和历史入口 · 通过：卡片总览不再重复显示独立安防面板 · 通过：缺失温度不显示null或NaN · 通过：站区总览固定灯光空调 · 通过：未绑定照明显示真实设备并仅提供配置 · 通过：未绑定空调保留面板和禁用动作 · 通过：切换空站仍保留灯光空调 · 通过：空站卡片总览也保留两种面板 · 通过：目录和设备数保持",
+  "errors": [
+    {
+      "level": "error",
+      "message": "You are calling ReactDOMClient.createRoot() on a container that has already been passed to createRoot() before. Instead, call root.render() on the existing root instead if you want to update it.",
+      "timestamp": "2026-11-26T05:53:14.723Z",
+      "url": "http://127.0.0.1:18086/node_modules/.vite/deps/react-dom_client.js?v=6e45da44"
+    }
+  ]
+}

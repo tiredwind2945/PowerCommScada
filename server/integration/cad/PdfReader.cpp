@@ -55,7 +55,11 @@ PdfReader createPdfReader(PdfReaderSettings settings) {
   // A venv may point to an interpreter outside /usr. Expose only that Python
   // distribution at its canonical path, never its user's home directory.
   if(!interpreter.startsWith("/usr/")){const auto boundary=args.indexOf("--");args.insert(boundary,"--ro-bind");args.insert(boundary+1,QDir::cleanPath(pythonBase));args.insert(boundary+2,QDir::cleanPath(pythonBase));}
-  QProcess process;QProcessEnvironment env;env.insert("PATH","/usr/bin:/bin");env.insert("LANG","C.UTF-8");env.insert("HOME","/work");process.setProcessEnvironment(env);
+  QProcess process;QProcessEnvironment env;env.insert("PATH","/usr/bin:/bin");env.insert("LANG","C.UTF-8");env.insert("HOME","/work");
+  // Numerical runtimes otherwise reserve a stack per host CPU before OCR starts,
+  // exhausting the worker's address-space budget on large machines.
+  for(const auto &key:{"OPENBLAS_NUM_THREADS","OMP_NUM_THREADS","MKL_NUM_THREADS"})env.insert(key,"1");
+  process.setProcessEnvironment(env);
   process.setWorkingDirectory(temp.path());process.setStandardOutputFile(QProcess::nullDevice());process.setStandardErrorFile(QProcess::nullDevice());
   process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession|QProcess::UnixProcessFlag::ResetSignalHandlers);
   process.setChildProcessModifier([]{const rlimit memory{3ULL*1024*1024*1024,3ULL*1024*1024*1024},cpu{180,180},fileSize{8ULL*1024*1024,8ULL*1024*1024},fds{64,64},core{0,0};
