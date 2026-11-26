@@ -1,0 +1,13 @@
+{
+  "engineering": true,
+  "monitoring": true,
+  "monitoringRoundTrip": true,
+  "controlAndLightingTabs": true,
+  "systemInfo": true,
+  "diagnostics": true,
+  "historyUsesUnifiedShell": true,
+  "monitoringHasPrototypeFrame": true,
+  "returnUsesUnifiedShell": true,
+  "consoleErrors": [],
+  "logout": true
+}

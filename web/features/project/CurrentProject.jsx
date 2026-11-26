@@ -34,9 +34,9 @@ export function CurrentProjectState({state, context, diagnostic = false}) {
   if (state.loading) return <section className="pc-project-empty" aria-label="当前工程"><p role="status">正在核验当前工程…</p></section>;
   if (state.error) return <section className="pc-project-empty" aria-label="当前工程"><p role="alert">{state.error}</p><button type="button" onClick={state.retry}>重新读取工程状态</button></section>;
   return <section className="pc-project-empty" aria-label={diagnostic ? '点位诊断准备' : '运行准备'}>
-    <h2>{state.project ? '工程尚未发布' : '尚未建立工程'}</h2>
-    <p>{state.project ? '草稿尚未发布。' : '请先创建并发布工程。'}</p>
-    {context.onOpenConfiguration ? <button type="button" onClick={context.onOpenConfiguration}>前往工程配置</button> : <p>请联系有工程配置权限的管理员完成发布。</p>}
+    <h2>{state.emptyTitle || (state.project ? '工程尚未发布' : '尚未建立工程')}</h2>
+    <p>{state.emptyMessage || (state.project ? '草稿尚未发布。' : '请先创建并发布工程。')}</p>
+    {context.onOpenConfiguration ? <button type="button" onClick={context.onOpenConfiguration}>{context.configurationLabel||'前往工程配置'}</button> : <p>请联系有工程配置权限的管理员完成发布。</p>}
     <button type="button" onClick={state.retry}>重新读取工程状态</button>
   </section>;
 }

@@ -301,8 +301,8 @@ struct Harness
         return std::make_unique<IdentityBackend>(state);
     }};
     app::AuthenticationHttpPolicy policy{{QStringLiteral("https://scada.example.com")}};
-    app::ScreenHttpApi api{auth, policy, [state = state] { return std::make_unique<ScreenBackend>(state); }};
-    Harness() { if (!auth.start()) qFatal("authentication worker failed to start"); }
+    app::ScreenHttpApi api;
+    Harness(bool graphicalScreens=true) : api(auth, policy, [state = state] { return std::make_unique<ScreenBackend>(state); },graphicalScreens) { if (!auth.start()) qFatal("authentication worker failed to start"); }
     ~Harness() { api.stop(); auth.stop(); }
     transport::HttpRequest request(bool save = false, bool published = false, QString screenId = {})
     {
@@ -348,6 +348,63 @@ class ScreenHttpApiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void auxiliaryDisablesEveryGenericGraphicsOperationBeforeOpeningStorage() {
+        Harness h(false);
+        const auto request=h.request();
+        QCOMPARE(wait(h.api.draft(request)).status,404);
+        QCOMPARE(wait(h.api.published(request)).status,404);
+        QCOMPARE(wait(h.api.saveDraft(h.saveRequest())).status,404);
+        QCOMPARE(wait(h.api.pointOptions(request)).status,404);
+        QCOMPARE(wait(h.api.batch(request)).status,404);
+        QCOMPARE(h.state->factories.load(),0);
+        Harness central;
+        QCOMPARE(wait(central.api.locationDraft(request)).status,404);
+    }
+    void auxiliaryLocationsUseEquipmentPermissionAndHideGenericScenes() {
+        Harness h(false);
+        h.state->authorization.bindings={binding("equipment.read",identity::ScopeType::Project,"project-1")};
+        auto location=scene("location-1");auto marker=element();marker["equipmentId"]="device-1";
+        location["elements"]=QJsonArray{marker};
+        h.addRecord("revision-draft",location);h.addRecord("revision-draft",scene());
+        h.addRecord("revision-live",location);
+        auto list=wait(h.api.locationDraft(h.request()));QCOMPARE(list.status,200);
+        QCOMPARE(json(list)["screens"].toArray().size(),1);
+        QCOMPARE(wait(h.api.locationDraft(h.request(false,false,"screen-1"))).status,404);
+        QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-1"))).status,200);
+        QCOMPARE(wait(h.api.locationPoints(h.request())).status,403);
+        h.state->authorization.bindings.clear();
+        QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-1"))).status,403);
+    }
+    void auxiliaryLocationSavePreservesGraphicsAndRequiresBothVersions() {
+        Harness h(false);
+        auto grant=binding("equipment.edit",identity::ScopeType::Project,"project-1");grant.permissions.insert("equipment.read");
+        h.state->authorization.bindings={grant};
+        auto location=scene("location-1");auto marker=element();marker["equipmentId"]="device-1";
+        location["elements"]=QJsonArray{marker};h.addRecord("revision-draft",location);
+        auto moved=location;marker["x"]=35;marker["placementStatus"]="manual";moved["elements"]=QJsonArray{marker};
+        h.state->authorization.bindings[0].permissions.remove("equipment.read");
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(moved,"4","1"))).status,403);
+        h.state->authorization.bindings[0].permissions.insert("equipment.read");
+        auto changed=moved;auto altered=marker;altered["kind"]="breaker";changed["elements"]=QJsonArray{altered};
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(changed,"4","1"))).status,422);
+        changed=moved;changed["background"]="#ffffff";
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(changed,"4","1"))).status,422);
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(scene(),"4","0"))).status,422);
+        auto noCsrf=h.saveRequest(moved,"4","1");noCsrf.headers.remove("x-csrf-token");
+        QCOMPARE(wait(h.api.saveLocation(noCsrf)).status,403);
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(moved,"3","1"))).status,409);
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(moved,"4","0"))).status,409);
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(moved,"4","1"))).status,200);
+        QCOMPARE(h.state->saves.load(),1);
+    }
+    void auxiliaryHistorySelectionDoesNotRequireGraphicalEditing() {
+        Harness h(false);
+        auto grant=binding("project.edit",identity::ScopeType::Project,"project-1");grant.permissions.unite({"point.edit","point.read"});
+        h.state->authorization.bindings={grant};
+        QCOMPARE(wait(h.api.historySelection(h.request())).status,200);
+        h.state->authorization.bindings[0].permissions.remove("point.edit");
+        QCOMPARE(wait(h.api.historySelection(h.request())).status,403);
+    }
     void historySelectionRequiresProjectWideGrantAndExplicitChanges() {
         Harness h;
         h.state->historyReferences.insert("point-1",{"screen-1"});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {floorBackgroundKey,floorElementsFromSvg} from '../features/auxiliary/floor-geometry.mjs';
-import {locationDevicePresentation,locationMarkers} from '../features/auxiliary/native/location-presentation.mjs';
+import {locationDevicePresentation,locationMarkers} from '../features/auxiliary/location-presentation.mjs';
 import {locationPointIds} from '../features/auxiliary/location-model.mjs';
 
 test('source artwork requires the complete persisted background, independent of object key order or element IDs',()=>{

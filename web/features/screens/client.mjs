@@ -3,7 +3,7 @@ import { createScadaRequester, ScadaApiError } from '../../shared/http/scada-htt
 import { validateScene } from './model.mjs';
 const version = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 18446744073709551615n;
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
-export function createScreenClient(context, fetcher = globalThis.fetch) {
+function createSceneClient(context, fetcher, basePath) {
   const request = createScadaRequester(fetcher);
   const path = (published, screenId = '') => {
     const query = new URLSearchParams({
@@ -11,7 +11,7 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
     });
     if (!published) query.set('revisionId', context.revisionId);
     if (screenId) query.set('screenId', screenId);
-    return `/api/v1/screens/${published ? 'published' : 'draft'}?${query}`;
+    return `${basePath}/${published ? 'published' : 'draft'}?${query}`;
   };
   function check(body, screenId, published) {
     if (body.schemaVersion !== 1 || body.projectId !== context.projectId || !published && body.revisionId !== context.revisionId || !published && !version(body.revisionRowVersion)) throw new ScadaApiError(502, '画面返回范围或版本不匹配。');
@@ -29,7 +29,7 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
       return request('/api/v1/screens/batch',{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':context.csrfToken},body});
     },
     async batchOperation(operationId,signal) {
-      return request(`/api/v1/screens/batch?${new URLSearchParams({projectId:context.projectId,operationId})}`,{signal});
+      return request(`${basePath}/batch?${new URLSearchParams({projectId:context.projectId,operationId})}`,{signal});
     },
     async list(published = false, signal) {
       return check(await request(path(published), {
@@ -48,7 +48,7 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
       const query = new URLSearchParams({ projectId: context.projectId, revisionId: context.revisionId, limit: '50' });
       if (text) query.set('search', text);
       if (afterPointId) query.set('afterPointId', afterPointId);
-      const body = await request(`/api/v1/screens/points?${query}`, { signal });
+      const body = await request(`${basePath}/points?${query}`, { signal });
       if (!body || body.schemaVersion !== 1 || body.projectId !== context.projectId
           || body.revisionId !== context.revisionId || !version(body.revisionRowVersion)
           || body.revisionRowVersion === '0' || !Array.isArray(body.points) || body.points.length > 50)
@@ -72,7 +72,7 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
     async save(scene, expectedScreenRowVersion, expectedRevisionRowVersion, signal) {
       const errors = validateScene(scene);
       if (errors.length) throw new Error(errors[0]);
-      const body = await request('/api/v1/screens/draft', {
+      const body = await request(`${basePath}/draft`, {
         method: 'PUT',
         signal,
         headers: {
@@ -91,4 +91,12 @@ export function createScreenClient(context, fetcher = globalThis.fetch) {
       return check(body, scene.screenId, false);
     }
   };
+}
+
+export function createScreenClient(context, fetcher = globalThis.fetch) {
+  return createSceneClient(context, fetcher, '/api/v1/screens');
+}
+export function createAuxiliaryLocationClient(context, fetcher = globalThis.fetch) {
+  const {list, get, points, save} = createSceneClient(context, fetcher, '/api/v1/auxiliary/locations');
+  return {list, get, points, save};
 }

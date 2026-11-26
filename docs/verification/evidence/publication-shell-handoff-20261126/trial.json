@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "business": "auxiliary",
+  "phase": "ready",
+  "instanceId": "9cf3c2fc-3c3c-4331-9ef4-b88351197066",
+  "url": "http://127.0.0.1:37073/login",
+  "root": "/tmp/pc-post-publication-efm4s_lk/instance",
+  "service": "process",
+  "packageId": "0.1.0-de99f2e82d4f-20261126T011843Z",
+  "port": 37073,
+  "devicePort": 59605,
+  "devicePid": 554557
+}

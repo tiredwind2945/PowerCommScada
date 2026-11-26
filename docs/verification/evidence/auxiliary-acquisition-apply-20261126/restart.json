@@ -1,0 +1,6 @@
+{
+  "systemctlSucceeded": true,
+  "commandSeconds": 2.467,
+  "readySeconds": 6.369,
+  "healthChecks": 40
+}

@@ -11,7 +11,8 @@ import {acknowledgementCandidates,prepareAcknowledgements,acknowledgeSequentiall
 import {alarmConditionSummary} from './summary.mjs';
 import {createCurrentReminder} from './reminder.mjs';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {MagnifyingGlass} from '@phosphor-icons/react';
+import {MagnifyingGlass,ArrowClockwise,Bell,BellSlash,ClockCounterClockwise,CheckCircle,PauseCircle,Wrench} from '@phosphor-icons/react';
+import {Tooltip,IconButton,HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 import {createAlarmClient} from './client.mjs';
 import {createDataClient} from '../data/client.mjs';
 import {severityNames,severityLabel,stateLabel,recoveryLabel,anchorInputNames,replayConditionNames,replayComparisonNames,checkpointReplayGapNames,compatibleReplayAnchors,validId,conditionNames,filterCurrentAlarmStates,normalizeAlarmHistoryQuery} from './model.mjs';
@@ -50,8 +51,8 @@ function ConnectionProof({evidence}){
 }
 const connectionText=e=>e.channel?channelStateNames[e.channel.channel.state]:e.connected?'节点重新连接':'节点连接中断';
 const transitionReceived=transition=>transition.calculationEvidence?.calculatedAt||(transition.composite?transition.composite.inputs.find(input=>input.rule.ruleId===transition.composite.triggerRuleId)?.state.lastPoint?.receivedTime:transition.connection?.observedTime||transition.point?.receivedTime);
-function AdvancedAlarmTools({central,title,children}) {
-  return central ? <details className="pc-alarm-advanced"><summary>{title}</summary>{children}</details> : <>{children}</>;
+function AdvancedAlarmTools({title,children}) {
+  return <details className="pc-alarm-advanced"><summary>{title}</summary>{children}</details>;
 }
 export function AlarmRuntime({context}) {
   const [input,setInput]=useState(context.projectId || ''),[projectId,setProjectId]=useState(context.projectId || '');
@@ -75,7 +76,7 @@ export function AlarmRuntime({context}) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('正在核验工程状态并读取告警…');
   const callbacks=useRef(context),serial=useRef(0),controller=useRef(null),acknowledgements=useRef(new Map());callbacks.current=context;
   const client=useMemo(()=>createAlarmClient({...context,projectId}),[projectId,context.csrfToken,context.epoch]);
-  const visibleStates=useMemo(()=>{const states=filterCurrentAlarmStates(page?.states || [],currentFilters),query=currentSearch.trim().toLocaleLowerCase();return central&&query?states.filter(item=>[item.rule.ruleId,item.rule.pointId,item.rule.nodeId].some(value=>String(value||'').toLocaleLowerCase().includes(query))):states;},[page,currentFilters,currentSearch,central]);
+  const visibleStates=useMemo(()=>{const states=filterCurrentAlarmStates(page?.states || [],currentFilters),query=currentSearch.trim().toLocaleLowerCase();return query?states.filter(item=>[item.rule.ruleId,item.rule.pointId,item.rule.nodeId].some(value=>String(value||'').toLocaleLowerCase().includes(query))):states;},[page,currentFilters,currentSearch]);
   const statePage=useListPage(visibleStates,JSON.stringify([projectId,page?.configRevision,currentFilters,currentSearch]));
   const batchCandidates=useMemo(()=>acknowledgementCandidates(visibleStates),[visibleStates]);
   const anchorOptions=useMemo(()=>{
@@ -93,7 +94,7 @@ export function AlarmRuntime({context}) {
   useEffect(()=>()=>{void audio.current?.close();},[]);
   async function toggleReminder(){
     if(monitoring){setMonitoring(false);reminder.current.reset();setReminderCount(0);return;}
-    try{const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Audio)throw new Error('浏览器不支持声音');audio.current??=new Audio();await audio.current.resume();setMessage('站内提示已开启：每 5 秒刷新，连续两次有效观察后，每 30 秒最多提示一次当前未确认活动告警。');}
+    try{const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;if(!Audio)throw new Error('浏览器不支持声音');audio.current??=new Audio();await audio.current.resume();setMessage('');}
     catch{setMessage('声音不可用，已开启站内文字提示。');}
     if(!callbacks.current.visible)return;reminder.current.reset();setMonitoring(true);void refresh(true);
   }
@@ -117,7 +118,7 @@ export function AlarmRuntime({context}) {
   function clearReplay(){setAnchorStart(null);setAnchorEnd(null);setReplay(null);}
   async function refresh(monitor=false){
     const n=begin();
-    try{const body=await client.states(controller.current.signal);if(n!==serial.current)return;setPage(body);setBatchNeedsRefresh(false);if(monitor){remind(body.states);}else{setEvents(null);setSelected('');setMessage('当前状态已读取。陈旧记录需等待节点与告警消费者重新同步。');}}
+    try{const body=await client.states(controller.current.signal);if(n!==serial.current)return;setPage(body);setBatchNeedsRefresh(false);if(monitor){remind(body.states);}else{setEvents(null);setSelected('');setMessage('');}}
     catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
   }
   async function history(ruleId,next=false){
@@ -250,24 +251,28 @@ export function AlarmRuntime({context}) {
     setShelving(null);setPage(null);setEvents(null);setSelected('');setHistoryPage(null);setHistoryQuery(null);setRecovery(null);setRecoveryPointId('');setAnchors(null);setAnchorPointId('');clearReplay();
     if(input===projectId)void refresh();else{setPointInput('');setAnchorInput('');acknowledgements.current.clear();setProjectId(input);callbacks.current.onProjectChanged?.(input);}
   }
-  return <section className={`pc-alarm-panel${central && !projectId ? ' pc-alarm-panel--awaiting' : ''}`} aria-label="告警监视">
+  return <section className={`pc-alarm-panel${!projectId ? ' pc-alarm-panel--awaiting' : ''}`} aria-label="告警监视">
     {central && !projectId && projectCatalog && !projectCatalog.projects.length && !projectCatalog.nextAfterProjectId && <div className="pc-alarm-start"><p>当前账号没有可查看的工程，请检查工程配置和访问权限。</p>{context.onOpenConfiguration && <button type="button" onClick={context.onOpenConfiguration}>前往采集配置</button>}</div>}
-    {!central&&<div className="pc-alarm-heading"><div><h2>告警</h2><p>查询已发布规则的当前状态、转换记录与隔离历史。</p></div></div>}
-    <div className="pc-alarm-query"><button type="button" disabled={busy || !projectId} onClick={()=>void refresh()}>刷新状态</button></div>
+    <h2 className="pc-alarm-page-name">告警</h2>
+    <div className="pc-alarm-query">
+      <IconButton label="刷新状态" icon={<ArrowClockwise size={18}/>} help={busy?'正在读取告警，请稍候':!projectId?'工程上下文尚未就绪':`刷新当前告警${page?' · 已发布修订 '+page.configRevision:''}。陈旧记录需等待节点和告警消费者重新同步。`} disabled={busy||!projectId} onClick={()=>void refresh()}/>
+      {projectId&&!context.workspaceReminder&&<><IconButton label={monitoring?'关闭站内提示':'开启站内提示'} icon={monitoring?<BellSlash size={18}/>:<Bell size={18}/>} help="每5秒刷新；连续两次有效观察后，每30秒最多提示一次当前未确认活动告警。搁置、陈旧和不确定状态不响铃，历史查询不触发提示。" aria-pressed={monitoring} disabled={!projectId||busy} onClick={()=>void toggleReminder()}/>{monitoring&&<span role="status">当前提醒 {reminderCount} 条</span>}</>}
+    </div>
     {message && <p role="status">{message}</p>}
-    {(!central || projectId) && <><div className="pc-alarm-actions" style={context.workspaceReminder?{display:'none'}:undefined}><button type="button" disabled={!projectId||busy} onClick={()=>void toggleReminder()}>{monitoring?'关闭站内提示':'开启站内提示'}</button>{monitoring&&<span role="status">当前未确认活动告警提醒：{reminderCount} 条；搁置、陈旧和不确定状态不响铃。历史查询不触发提示。</span>}</div>
-    {central && page && <section className="alarm-overview pc-alarm-overview" aria-label="告警总览"><div className="alarm-overview-heading pc-alarm-overview-head"><div><h3><button className="alarm-overview-toggle" type="button" aria-expanded={overviewOpen} aria-controls="alarm-overview-cards" onClick={()=>setOverviewOpen(value=>!value)}>总览 <span aria-hidden="true">{overviewOpen?'⌄':'›'}</span></button></h3><span>当前读取的获授权状态，不随筛选变化</span></div></div><div id="alarm-overview-cards" className="alarm-summary oc-summary" hidden={!overviewOpen}><div><span>已读取规则</span><strong>{page.states.length}</strong></div><div><span>活动状态（含待同步）</span><strong>{page.states.filter(item=>item.state.active).length}</strong></div><div><span>有发生且未确认</span><strong>{page.states.filter(item=>item.state.occurrenceId&&!item.state.acknowledged).length}</strong></div><div><span>有发生且已确认</span><strong>{page.states.filter(item=>item.state.occurrenceId&&item.state.acknowledged).length}</strong></div><div><span>待同步 / 判定不确定</span><strong>{page.states.filter(item=>!item.state.synchronized||item.state.indeterminate).length}</strong></div><div><span>无发生记录</span><strong>{page.states.filter(item=>!item.state.occurrenceId).length}</strong></div></div></section>}
-    {central && <div className="pc-alarm-list-heading"><h3>当前告警</h3>{page&&<span>筛选结果 {visibleStates.length} 条</span>}</div>}
-    {page && <><p className="pc-alarm-muted">已发布修订 {page.configRevision} · {visibleStates.length} / {page.states.length} 条获授权状态</p>
-      <div id="alarm-current-filters" className="pc-alarm-query oc-filters" aria-label="当前告警显示筛选">{central&&<label className="alarm-filter-search"><MagnifyingGlass size={17} aria-hidden="true"/><input aria-label="搜索告警规则或点位" placeholder="搜索规则或点位" value={currentSearch} onChange={event=>setCurrentSearch(event.target.value)}/></label>}<label>告警等级<select value={currentFilters.severity||'all'} onChange={event=>setCurrentFilters(value=>({...value,severity:event.target.value}))}><option value="all">全部</option><option value="unclassified">未分级</option>{Object.entries(severityNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+    {projectId && <>
+    {page && <section className="alarm-overview pc-alarm-overview" aria-label="告警总览"><div className="alarm-overview-heading pc-alarm-overview-head"><div><h3><Tooltip content="当前读取的获授权状态，不随筛选变化。"><button className="alarm-overview-toggle" type="button" aria-expanded={overviewOpen} aria-controls="alarm-overview-cards" onClick={()=>setOverviewOpen(value=>!value)}>总览 <span aria-hidden="true">{overviewOpen?'⌄':'›'}</span></button></Tooltip></h3></div></div><div id="alarm-overview-cards" className="alarm-summary oc-summary" hidden={!overviewOpen}><div><span>已读取规则</span><strong>{page.states.length}</strong></div><div><span>活动状态（含待同步）</span><strong>{page.states.filter(item=>item.state.active).length}</strong></div><div><span>有发生且未确认</span><strong>{page.states.filter(item=>item.state.occurrenceId&&!item.state.acknowledged).length}</strong></div><div><span>有发生且已确认</span><strong>{page.states.filter(item=>item.state.occurrenceId&&item.state.acknowledged).length}</strong></div><div><span>待同步 / 判定不确定</span><strong>{page.states.filter(item=>!item.state.synchronized||item.state.indeterminate).length}</strong></div><div><span>无发生记录</span><strong>{page.states.filter(item=>!item.state.occurrenceId).length}</strong></div></div></section>}
+    {<div className="pc-alarm-list-heading"><h3>当前告警</h3>{page&&<span>筛选结果 {visibleStates.length} 条</span>}</div>}
+    {page && <>
+      <div id="alarm-current-filters" className="pc-alarm-query oc-filters" aria-label="当前告警显示筛选">{<label className="alarm-filter-search"><MagnifyingGlass size={17} aria-hidden="true"/><input aria-label="搜索告警规则或点位" placeholder="搜索规则或点位" value={currentSearch} onChange={event=>setCurrentSearch(event.target.value)}/></label>}<label>告警等级<select value={currentFilters.severity||'all'} onChange={event=>setCurrentFilters(value=>({...value,severity:event.target.value}))}><option value="all">全部</option><option value="unclassified">未分级</option>{Object.entries(severityNames).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
         <label><span>活动状态</span><select aria-label="活动状态筛选" value={currentFilters.activity} onChange={event=>setCurrentFilters(previous=>({...previous,activity:event.target.value}))}><option value="all">全部</option><option value="true">活动</option><option value="false">非活动</option></select></label>
         <label><span>确认状态</span><select aria-label="确认状态筛选" value={currentFilters.confirmation} onChange={event=>setCurrentFilters(previous=>({...previous,confirmation:event.target.value}))}><option value="all">全部</option><option value="true">已确认</option><option value="false">未确认（含正常无发生）</option></select></label>
         <label><span>判定状态</span><select aria-label="判定状态筛选" value={currentFilters.certainty} onChange={event=>setCurrentFilters(previous=>({...previous,certainty:event.target.value}))}><option value="all">全部</option><option value="true">确定</option><option value="false">不确定 / 待同步</option></select></label>
       </div></>}
-    <AdvancedAlarmTools central={central} title="批量确认与检修">
-    {page&&<div className="pc-alarm-actions"><button type="button" disabled={busy||batchNeedsRefresh||!batchCandidates.length||batchCandidates.length>maximumAcknowledgements} onClick={previewBatch}>批量确认当前筛选（{batchCandidates.length}）</button><span>仅包含有发生且未确认的记录，每批最多50条；请先核对清单。{batchNeedsRefresh&&'本批存在未成功项，请先刷新状态。'}</span></div>}
-    {page&&<div className="pc-alarm-actions"><button type="button" disabled={busy||batchNeedsRefresh||!visibleStates.length||visibleStates.length>maximumMaintenanceRules} onClick={()=>previewMaintenance()}>批量检修当前筛选（{visibleStates.length}）</button><button type="button" disabled={busy||batchNeedsRefresh||!maintenanceReleaseCandidates(visibleStates).length||maintenanceReleaseCandidates(visibleStates).length>maximumMaintenanceRules} onClick={()=>previewMaintenance(true)}>批量解除检修（{maintenanceReleaseCandidates(visibleStates).length}）</button><span>每批最多50条规则，正常无发生规则也可设置检修；解除仅包含规则检修。</span></div>}
+    <AdvancedAlarmTools title="批量确认与检修">
+    {page&&<div className="pc-alarm-actions"><Tooltip content={batchNeedsRefresh?'本批存在未成功项，请先刷新状态。':'仅包含有发生且未确认的记录，每批最多50条；先核对清单，再明确确认。'}><button type="button" disabled={busy||batchNeedsRefresh||!batchCandidates.length||batchCandidates.length>maximumAcknowledgements} onClick={previewBatch}>批量确认当前筛选（{batchCandidates.length}）</button></Tooltip></div>}
+    {page&&<div className="pc-alarm-actions"><Tooltip content="每批最多50条规则，正常无发生规则也可设置检修；先核对清单再提交。"><button type="button" disabled={busy||batchNeedsRefresh||!visibleStates.length||visibleStates.length>maximumMaintenanceRules} onClick={()=>previewMaintenance()}>批量检修当前筛选（{visibleStates.length}）</button></Tooltip><Tooltip content="解除仅包含规则检修，每批最多50条规则。"><button type="button" disabled={busy||batchNeedsRefresh||!maintenanceReleaseCandidates(visibleStates).length||maintenanceReleaseCandidates(visibleStates).length>maximumMaintenanceRules} onClick={()=>previewMaintenance(true)}>批量解除检修（{maintenanceReleaseCandidates(visibleStates).length}）</button></Tooltip></div>}
     </AdvancedAlarmTools>
+    {batchNeedsRefresh&&<p role="status">本批存在未成功项，请先刷新状态。</p>}
     {maintenance&&<section aria-label="批量检修清单"><h3>{maintenance.duration==='0'?'批量解除检修':'批量规则检修'} · {maintenance.records.length} 条</h3><p>修订 {maintenance.configRevision}。逐条授权、版本核验和审计，首错停止，已生效项不回滚。检修继续判定、记录和确认；会替换每条规则的原抑制设置，解除后不补发历史联动。</p>
       <ul>{maintenance.records.map(item=><li key={item.rule.ruleId}>{item.rule.ruleId} / {item.rule.pointId} · {stateLabel(item.state)} · 版本 {item.state.rowVersion}{item.state.shelving&&` · 原设置：${item.state.shelving.scope==='rule'?'规则检修':'发生搁置'} / ${item.state.shelving.reason}`}</li>)}</ul>
       {!maintenance.prepared?<form onSubmit={reviewMaintenance}><label>批量检修期限<select value={maintenance.duration} disabled={maintenance.duration==='0'} onChange={event=>setMaintenance(value=>({...value,duration:event.target.value}))}>{maintenance.duration==='0'?<option value="0">解除</option>:<><option value="900">15分钟</option><option value="3600">1小时</option><option value="28800">8小时</option><option value="86400">24小时</option></>}</select></label><label>批量检修原因<textarea required maxLength={512} value={maintenance.reason} onChange={event=>setMaintenance(value=>({...value,reason:event.target.value}))}/></label><button disabled={!maintenance.reason.trim()}>核对检修清单</button></form>:<><p>操作原因：{maintenance.prepared.reason} · {maintenance.prepared.durationSeconds?`期限 ${maintenance.prepared.durationSeconds} 秒`:'提前解除'}</p><button type="button" disabled={busy} onClick={()=>void confirmMaintenance()}>执行检修清单</button><button type="button" disabled={busy} onClick={()=>setMaintenance(value=>({...value,prepared:null}))}>修改检修参数</button></>}
@@ -281,18 +286,18 @@ export function AlarmRuntime({context}) {
       <thead><tr>{['规则 / 点位','条件','状态','发生实例','确认记录','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody id="alarm-current-state-rows">{statePage.rows.map(record=><React.Fragment key={record.rule.ruleId}><tr data-rule-id={record.rule.ruleId}>
         <td>{record.rule.ruleId}<small>{record.rule.kind==='crossPoint'?'组合查询锚点：':''}{record.rule.pointId} / {record.rule.sourceKind==='calculated'?'中心计算':record.rule.nodeId}</small><small>{nodeConnectionLabel(record.nodeConnection)}</small>{record.nodeConnection?.observedTime&&<small>中心观测 {time(record.nodeConnection.observedTime)}</small>}<ChannelStateEvidence value={record.channelState} time={time}/></td><td><b>{severityLabel(record.rule)}</b> · {conditionNames[record.rule.kind]}<small className="pc-alarm-guidance">{record.rule.guidance||'无处置提示'}</small>{record.state.connection&&<small>告警判定证据：{connectionText(record.state.connection)}<br/>中心观测 {time(record.state.connection.observedTime)}</small>}{record.state.connection?.channel&&<ConnectionProof evidence={record.state.connection}/>}</td><td>{stateLabel(record.state)}<CalculatedAlarmEvidence evidence={record.state.calculationEvidence}/><ObservationMonoEvidence evidence={record.state.observationEvidence}/><small>{inhibitionLabel(record)}</small>{record.state.shelving&&<small className="pc-alarm-guidance">最近{record.state.shelving.scope==='rule'?'规则检修':'发生搁置'}操作：{record.state.shelving.operatorId} · {record.state.shelving.reason}<br/>期限 {time(record.state.shelving.until)}（以刷新结果为准）</small>}</td><td>{record.state.occurrenceId || '—'}</td><td>{record.state.acknowledgedBy || '—'}<small>{time(record.state.acknowledgedTime)}</small></td>
-        <td><button type="button" disabled={busy} onClick={()=>void history(record.rule.ruleId)}>记录</button><button type="button" disabled={busy || !record.state.occurrenceId || record.state.acknowledged} onClick={()=>void acknowledge(record)}>确认</button><button type="button" disabled={busy||record.rule.sourceKind==='calculated'||!record.state.occurrenceId} onClick={()=>{setMaintenance(null);setBatch(null);setShelving({record,id:crypto.randomUUID(),reason:'',duration:record.state.shelvingActive?'0':'900'});}}>搁置 / 解除</button><button type="button" disabled={busy||record.rule.sourceKind==='calculated'} onClick={()=>{setMaintenance(null);setBatch(null);setShelving({record,id:crypto.randomUUID(),reason:'',duration:record.state.shelving?.scope==='rule'&&record.state.shelvingActive?'0':'900',scope:'rule'});}}>规则检修 / 解除</button></td>
+        <td><div className="pc-alarm-row-actions"><IconButton label="记录" icon={<ClockCounterClockwise size={18}/>} help={`查看 ${record.rule.ruleId} 的转换记录`} disabled={busy} onClick={()=>void history(record.rule.ruleId)}/><IconButton label="确认" icon={<CheckCircle size={18}/>} help={record.state.acknowledged?'本次发生已确认':!record.state.occurrenceId?'当前没有可确认的发生':'确认本次发生，设备是否恢复以活动状态为准'} disabled={busy||!record.state.occurrenceId||record.state.acknowledged} onClick={()=>void acknowledge(record)}/><IconButton label="搁置 / 解除" icon={<PauseCircle size={18}/>} disabled={busy||record.rule.sourceKind==='calculated'||!record.state.occurrenceId} onClick={()=>{setMaintenance(null);setBatch(null);setShelving({record,id:crypto.randomUUID(),reason:'',duration:record.state.shelvingActive?'0':'900'});}}/><IconButton label="规则检修 / 解除" icon={<Wrench size={18}/>} disabled={busy||record.rule.sourceKind==='calculated'} onClick={()=>{setMaintenance(null);setBatch(null);setShelving({record,id:crypto.randomUUID(),reason:'',duration:record.state.shelving?.scope==='rule'&&record.state.shelvingActive?'0':'900',scope:'rule'});}}/></div></td>
       </tr>{record.state.composite&&<tr className="pc-alarm-composite-row"><td colSpan={6}><CompositeEvidence evidence={record.state.composite}/></td></tr>}</React.Fragment>)}</tbody>
-    </table><ListPager value={statePage} label="当前告警分页" disabled={busy}/>{central && page && !visibleStates.length && <p className="pc-alarm-empty">当前筛选范围内没有告警状态。</p>}</div>
+    </table><ListPager value={statePage} label="当前告警分页" disabled={busy}/>{page && !visibleStates.length && <p className="pc-alarm-empty">当前筛选范围内没有告警状态。</p>}</div>
     {shelving&&<form className="pc-alarm-editor" onSubmit={saveShelving}><h3>{shelving.scope==='rule'?'规则检修抑制':'搁置本次发生'} · {shelving.record.rule.ruleId}</h3><p>{shelving.scope==='rule'?'期限内覆盖本规则的新发生，抑制站内提醒与本规则告警触发的自动联动；不停止判定、记录和确认，不影响点位直接触发场景或人工控制。要求来源同步。':'仅针对本次发生，不停止判定和记录，不自动确认；新搁置要求活动且同步。'} 同一规则只保留一个当前抑制设置，提交会替换原设置，全部操作仍留审计。到期或解除不补发历史联动。</p><label>期限<select value={shelving.duration} disabled={busy} onChange={event=>setShelving(value=>({...value,id:crypto.randomUUID(),duration:event.target.value}))}><option value="0">提前解除</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="28800">8 小时</option><option value="86400">24 小时</option></select></label><label>操作原因<textarea required maxLength={512} value={shelving.reason} disabled={busy} onChange={event=>setShelving(value=>({...value,id:crypto.randomUUID(),reason:event.target.value}))}/></label><button disabled={busy||!shelving.reason.trim()}>提交搁置操作</button><button type="button" disabled={busy} onClick={()=>setShelving(null)}>取消</button></form>}
     {events && <div className="pc-alarm-events"><h3>{selected} 当前规则转换记录</h3><div className="pc-alarm-table"><table>
       <thead><tr>{['序号','转换','发生实例','操作者','值 / 类型','质量','源时间','接收 / 中心观测时间','处理时间','输入标识'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{events.events.map(event=><React.Fragment key={event.ordinal}><tr><td>{event.ordinal}</td><td>{({activated:'激活',recovered:'恢复',acknowledged:'确认'})[event.transition.kind] || event.transition.kind}</td><td>{event.transition.occurrenceId}</td><td>{event.transition.operatorId || '—'}</td><td>{event.transition.composite&&<><small>查询锚点原值</small></>}{event.transition.connection?(connectionText(event.transition.connection)):pointValue(event.transition.calculationEvidence?.value??event.transition.point?.value)}<small>{event.transition.point?.value?.kind}</small><CalculatedAlarmEvidence evidence={event.transition.calculationEvidence}/><ObservationMonoEvidence evidence={event.transition.observationEvidence}/><ConnectionProof evidence={event.transition.connection}/></td><td>{quality(event.transition.calculationEvidence?.quality??event.transition.point?.quality)}</td><td>{time(event.transition.point?.sourceTime)}</td><td>{time(transitionReceived(event.transition))}</td><td>{time(event.transition.processedTime)}</td><td>{event.transition.inputId || '—'}</td></tr>{event.transition.composite&&<tr className="pc-alarm-composite-row"><td colSpan={10}><CompositeEvidence evidence={event.transition.composite}/></td></tr>}</React.Fragment>)}</tbody>
-    </table></div><button type="button" disabled={busy || !events.nextAfterOrdinal} onClick={()=>void history(selected,true)}>{central?'下一页':'下一页记录'}</button></div>}
-    <AdvancedAlarmTools central={central} title="更多告警工具">
-    <AdvancedAlarmTools central={central} title="保留告警历史">
+    </table></div><button type="button" disabled={busy || !events.nextAfterOrdinal} onClick={()=>void history(selected,true)}>下一页</button></div>}
+    <AdvancedAlarmTools title="更多告警工具">
+    <AdvancedAlarmTools title="保留告警历史">
     <div id="alarm-history-root" className="pc-alarm-events">
-      <h3>保留告警历史</h3><p className="pc-alarm-muted">按稳定逻辑点查询已保留的真实转换，保留原修订和规则；时间窗起始包含、结束不包含，最多 31 天。每页按序号扫描，筛选后空页仍可继续。分页查询随读取时间变化；需要固定结果时使用“导出完整查询”。</p>
+      <div className="pc-heading-with-help"><h3>保留告警历史</h3><HelpTooltip label="保留告警历史说明" content="按稳定逻辑点查询，保留原修订和规则；UTC时间窗起始包含、结束不包含，最多31天。每页按序号扫描，筛选后空页仍可继续；需要固定结果时使用导出完整查询。"/></div>
       <form className="pc-alarm-query" onSubmit={event=>{event.preventDefault();void retainedHistory();}}>
         <label><span>历史点 ID</span><input aria-label="历史点 ID" value={historyPoint} maxLength="64" required disabled={busy || !projectId} onChange={event=>editHistory(setHistoryPoint,event.target.value.trim())}/></label>
         <label><span>历史开始时间（UTC）</span><input aria-label="历史开始时间（UTC）" type="datetime-local" step="0.001" value={historyFrom} required disabled={busy || !projectId} onChange={event=>editHistory(setHistoryFrom,event.target.value)}/></label>
@@ -313,7 +318,7 @@ export function AlarmRuntime({context}) {
       </>}
     </div>
     </AdvancedAlarmTools>
-    <AdvancedAlarmTools central={central} title="隔离历史重建">
+    <AdvancedAlarmTools title="隔离历史重建">
     <div id="alarm-recovery-root" className="pc-alarm-events" data-complete="false">
       <h3>隔离历史重建</h3><p className="pc-alarm-muted">资料不完整：缺少初始基线或完整恢复边界。重建记录用于核对历史，不改变当前状态和确认记录。</p>
       <form className="pc-alarm-query" onSubmit={event=>{event.preventDefault();void recovered();}}>
@@ -330,7 +335,7 @@ export function AlarmRuntime({context}) {
       </>}
     </div>
     </AdvancedAlarmTools>
-    <AdvancedAlarmTools central={central} title="恢复边界">
+    <AdvancedAlarmTools title="恢复边界">
     <div id="alarm-anchor-root" className="pc-alarm-events" data-complete="false">
       <h3>恢复边界</h3><p className="pc-alarm-muted">资料不完整：边界保存原修订的可信快照与 SOE 捕获顺序，覆盖仅限 SOE。输入已保留和告警消费者完成是不同进度，快照不能补齐缺失事件。</p>
       <form className="pc-alarm-query" onSubmit={event=>{event.preventDefault();void recoveryAnchors();}}>
@@ -371,7 +376,7 @@ export function AlarmRuntime({context}) {
       </div>}
     </div>
     </AdvancedAlarmTools>
-    <AdvancedAlarmTools central={central} title="观测恢复核对">
+    <AdvancedAlarmTools title="观测恢复核对">
     <ObservationRecoveryPanel context={context} projectId={projectId} nodes={[...new Set((page?.states||[]).map(record=>record.rule.nodeId).filter(Boolean))]}/>
     </AdvancedAlarmTools>
     </AdvancedAlarmTools></>}

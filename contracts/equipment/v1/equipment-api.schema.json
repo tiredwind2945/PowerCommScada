@@ -157,7 +157,7 @@
             "forward",
             "custom"
           ],
-          "description": "仅 published 返回；来自同一已发布修订的工程方案。旧工程无方案返回 custom；不读取草稿，不改变授权。auxiliary 默认固定业务页面，其余保持图元画面。"
+          "description": "仅 published 返回；来自同一已发布修订的工程方案。旧工程无方案返回 custom；不读取草稿，不改变授权。工程方案不决定画面方式；安装业务 auxiliary 仅业务监控页，central 仅图形组态，forward 无监控画面。"
         }
       },
       "required": [

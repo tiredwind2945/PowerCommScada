@@ -1,0 +1,9 @@
+{
+  "message": "locator.isEnabled: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: '编辑采集配置', exact: true })\u001b[22m\n",
+  "checks": [
+    {
+      "name": "建模按当前用户恢复，读回失败保持原号，核验成功后可再次保存"
+    }
+  ],
+  "errors": []
+}

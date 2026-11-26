@@ -1230,7 +1230,6 @@ void Application::registerRoutes()
 
     m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/web/business"),
         [this](const transport::HttpRequest &request) {
-            if(m_businessSelectionHttpApi)return m_businessSelectionHttpApi->read(request);
             return QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(request, m_config.businessPresentation));
         });
 
@@ -1428,40 +1427,7 @@ void Application::registerRoutes()
             *m_authentication, policy, TrustedRequestSource{}, m_config.patrolUdpSimulation.projectId,
             m_config.patrolUdpSimulation.nodeId, m_config.patrolUdpSimulation.remotePort,
             m_config.patrolUdpSimulation.simulatedInputDeclared,runtimeAudit,m_businessProfile.webModules());
-        if((m_config.businessPresentation.isEmpty()&&!m_config.businessSelection.directory.isEmpty())||!m_config.instanceControl.directory.isEmpty()) {
-            const bool instance=!m_config.instanceControl.directory.isEmpty();
-            m_businessSelectionHttpApi=std::make_unique<BusinessSelectionHttpApi>(*m_authentication,policy,instance?m_config.instanceControl.directory:m_config.businessSelection.directory,instance?m_config.instanceControl.instanceId:m_config.businessSelection.instanceId,m_businessCommitGate,m_businessProfile.business,
-                [this](const QString &business) {
-                    if(!m_config.instanceControl.directory.isEmpty())return; // SQLite supervisor owns the process transition.
-                    QMetaObject::invokeMethod(this, [this,business] {
-                        if (!m_started || m_businessProfile.business==business || m_businessRestartRequested) return;
-                        m_businessRestartRequested = true;
-                        emit businessRuntimeRestartRequested();
-                    }, Qt::QueuedConnection);
-                }, [settings=m_config.identity,secrets=m_secrets](const std::function<void()> &action)->persistence::DbResult<bool>{
-                    QString password;
-                    if(!settings.mysql.allowEmptyPassword){
-                        const auto secret=secrets->resolve(settings.mysql.passwordSecretRef);
-                        if(!secret.succeeded())return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,
-                            QStringLiteral("无法核验工程状态"),QStringLiteral("BUSINESS_PROJECT_SECRET_UNAVAILABLE"),true});
-                        password=QString::fromUtf8(secret.value->bytes());
-                    }
-                    persistence::mysql::MySqlProbeConfig connection;
-                    connection.host=settings.mysql.host;connection.port=settings.mysql.port;
-                    connection.databaseName=settings.mysql.databaseName;connection.username=settings.mysql.username;
-                    connection.connectOptions=settings.mysql.connectOptions;
-                    auto repository=persistence::mysql::MySqlProjectRepository::connect(connection,password);
-                    password.fill(QChar{});password.clear();
-                    if(!repository)return persistence::DbResult<bool>::failure(repository.error());
-                    return repository.value()->withUnconfiguredInstance(action);
-                },instance,m_config.instanceControl.version);
-            m_health.addCheck(QStringLiteral("business-selection-worker"),[this]{return HealthCheckResult{
-                m_businessSelectionHttpApi->rejectedCount()?QStringLiteral("degraded"):QStringLiteral("ok"),
-                QStringLiteral("capacity=4; workers=1; inFlight=%1; rejected=%2").arg(m_businessSelectionHttpApi->inFlight()).arg(m_businessSelectionHttpApi->rejectedCount())};});
-            m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->initialize(r);});
-            m_transport->addAsyncRoute(QStringLiteral("POST"),QStringLiteral("/api/v1/web/business/reselect"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->reselect(r);});
-            m_transport->addAsyncRoute(QStringLiteral("GET"),QStringLiteral("/api/v1/web/business/operation"),[this](const transport::HttpRequest &r){return m_businessSelectionHttpApi->operation(r);});
-        }
+
         m_identityAdministrationHttpApi = std::make_unique<IdentityAdministrationHttpApi>(*m_authentication, policy,!m_config.auditArchiveRead.manifestFile.isEmpty());
         const auto systemDataDirectory = !m_config.businessSelection.directory.isEmpty()
             ? QFileInfo(m_config.businessSelection.directory).absolutePath()
@@ -1537,7 +1503,7 @@ void Application::registerRoutes()
         });
         if (m_businessProfile.fullScada())
             m_screenHttpApi = std::make_unique<ScreenHttpApi>(*m_authentication, policy,
-                createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets));
+                createMySqlScreenHttpBackendFactory(m_config.identity, m_secrets), m_businessProfile.graphicalScreens());
         m_forwardingHttpApi = std::make_unique<ForwardingHttpApi>(*m_authentication, policy,
             createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets),
             [this](QStringView node,QStringView project,QStringView revision){if(m_forwardIngress)return m_forwardIngress->forwardingState(node,project,revision);auto value=ForwardChannelStateMonitor::unknown();value["runtimeStatistics"]=QJsonArray{};return value;});
@@ -1835,6 +1801,7 @@ void Application::registerRoutes()
                     .arg(m_alarmEventRecovery->recordedSamples())
                     .arg(m_alarmEventRecovery->failureCount())};
         });
+        if (m_businessProfile.graphicalScreens()) {
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/draft"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->draft(request); });
         m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/screens/draft"),
@@ -1845,10 +1812,20 @@ void Application::registerRoutes()
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->published(request); });
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/points"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->pointOptions(request); });
+        } else {
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/locations/draft",
+                [this](const auto &request) { return m_screenHttpApi->locationDraft(request); });
+            m_transport->addAsyncRoute("PUT", "/api/v1/auxiliary/locations/draft",
+                [this](const auto &request) { return m_screenHttpApi->saveLocation(request); });
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/locations/published",
+                [this](const auto &request) { return m_screenHttpApi->locationPublished(request); });
+            m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/locations/points",
+                [this](const auto &request) { return m_screenHttpApi->locationPoints(request); });
+        }
         for (const auto &method : {QStringLiteral("GET"), QStringLiteral("PUT")})
             m_transport->addAsyncRoute(method, QStringLiteral("/api/v1/history/selection"),
                 [this](const transport::HttpRequest &request) { return m_screenHttpApi->historySelection(request); });
-        m_health.addCheck(QStringLiteral("screen-tasks"), [this] {
+        m_health.addCheck(m_businessProfile.graphicalScreens() ? QStringLiteral("screen-tasks") : QStringLiteral("auxiliary-location-tasks"), [this] {
             return HealthCheckResult{m_screenHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};
         });
@@ -1959,7 +1936,7 @@ void Application::registerRoutes()
                 return m_forwardIngress ? m_forwardIngress->partitionedPointRoute(node, project)
                     : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
             });
-        if (m_businessProfile.fullScada()) {
+        if (m_businessProfile.graphicalScreens()) {
             m_screenWebSocketApi=std::make_unique<ScreenWebSocketApi>(*m_screenHttpApi,*m_realtimePointSetHttpApi,allowedOrigins);
             m_transport->addWebSocketRoute(QStringLiteral("/api/v1/screens/subscribe"),
                 [this](const transport::HttpRequest &r){return m_screenWebSocketApi->canAccept(r);},

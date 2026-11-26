@@ -18,6 +18,10 @@ foreach(_component IN ITEMS Forward Scada)
         "${CMAKE_CURRENT_LIST_DIR}/instance_generation.py" "${CMAKE_CURRENT_LIST_DIR}/instance_restore.py"
         DESTINATION share/powercomm/product COMPONENT ${_component})
 endforeach()
+install(PROGRAMS "${PROJECT_SOURCE_DIR}/install/bin/install.py"
+    DESTINATION install/bin COMPONENT Scada)
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/installer.py" "${CMAKE_CURRENT_LIST_DIR}/database_permissions.py"
+    DESTINATION share/powercomm/product COMPONENT Scada)
 install(PROGRAMS "${CMAKE_CURRENT_LIST_DIR}/one_click.py"
     DESTINATION share/powercomm/product COMPONENT Scada)
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/ONE-CLICK.md"

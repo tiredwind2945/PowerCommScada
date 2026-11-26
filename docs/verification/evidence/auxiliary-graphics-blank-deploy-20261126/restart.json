@@ -1,0 +1,8 @@
+{
+  "timestamp": "2026-11-26T02:50:19.018309+00:00",
+  "returncode": 0,
+  "commandSeconds": 2.808,
+  "verifiedReadySeconds": 6.696,
+  "health": "ok",
+  "healthChecks": 40
+}

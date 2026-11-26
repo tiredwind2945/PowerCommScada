@@ -72,10 +72,14 @@ const server = http.createServer((req, res) => {
         await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
       });
       await page.goto(`http://127.0.0.1:${server.address().port}/ops`);
-      await Promise.race([page.locator('#workspace-list').waitFor({state:'visible'}), page.locator('#central-runtime-navigation .ops-tabs').waitFor({state:'visible'})]);
+      await Promise.race([page.locator('#workspace-list').waitFor({state:'visible'}), page.locator('#realtime-navigation-group #ops-tab-realtime').waitFor({state:'visible'})]);
       if (await page.locator('#workspace-list').isVisible()) await page.locator('#workspace-list a[href="/ops"]').click();
       const nav = page.locator('#central-runtime-navigation');
       await nav.waitFor({state:'visible'});
+      assert.equal(await page.locator('#realtime-navigation-group #ops-tab-realtime').count(),1);
+      assert.equal(await page.locator('#realtime-navigation-group #forward-runtime-navigation').count(),1);
+      assert.equal(await page.locator('#realtime-navigation-group #ops-tab-alarms').count(),0);
+      assert.equal(await page.locator('#realtime-navigation-group').evaluate(node=>node.nextElementSibling?.classList.contains('ops-tabs')),true);
       if (new URL(page.url()).pathname !== '/ops') await page.locator('#ops-tab-realtime').click();
       await page.waitForURL(url=>url.pathname==='/ops');
       const full = modules.includes('screens');
@@ -113,14 +117,11 @@ const server = http.createServer((req, res) => {
         await page.locator('#engineering-nav-setup').click();
         await page.waitForURL(url=>url.pathname==='/engineering');
         assert.equal(await page.locator('#engineering-nav-setup').getAttribute('aria-current'), 'page');
-        await page.getByRole('link',{name:'日志与诊断'}).click();
+        await page.getByRole('link',{name:'日志与事件'}).click();
         await page.waitForURL(url=>url.pathname==='/diagnostics');
-        assert.equal(await page.getByRole('link',{name:'日志与诊断'}).getAttribute('aria-current'), 'page');
-        assert.equal(await page.getByRole('tab',{name:'点位诊断'}).isVisible(), true);
-        if (captureDir) await page.screenshot({path:path.join(captureDir, 'maintenance-point-1440.png'),fullPage:true});
-        await page.getByRole('tab',{name:'操作与事件'}).click();
-        assert.equal(await page.getByRole('tab',{name:'操作与事件'}).getAttribute('aria-selected'), 'true');
-        if (captureDir) await page.screenshot({path:path.join(captureDir, 'maintenance-audit-1440.png'),fullPage:true});
+        assert.equal(await page.getByRole('link',{name:'日志与事件'}).getAttribute('aria-current'), 'page');
+        assert.equal(await page.locator('#diagnostics-panel').isVisible(), true);
+        if (captureDir) await page.screenshot({path:path.join(captureDir, 'maintenance-logs-1440.png'),fullPage:true});
         await page.locator('#ops-tab-realtime').click();
         await page.waitForURL(url=>url.pathname==='/ops');
         await page.locator('#engineering-nav-users').click();
@@ -182,12 +183,10 @@ const server = http.createServer((req, res) => {
           await page.screenshot({path:path.join(captureDir, `engineering-${view}-390.png`),fullPage:true});
         }
         await page.getByRole('button',{name:'打开导航'}).click();
-        await page.getByRole('link',{name:'日志与诊断'}).click();
+        await page.getByRole('link',{name:'日志与事件'}).click();
         const maintenanceOverflow = await page.evaluate(() => ({width:document.documentElement.scrollWidth,viewport:innerWidth}));
         assert.ok(maintenanceOverflow.width <= maintenanceOverflow.viewport, `maintenance must fit 390px viewport: ${JSON.stringify(maintenanceOverflow)}`);
-        await page.screenshot({path:path.join(captureDir, 'maintenance-point-390.png'),fullPage:true});
-        await page.getByRole('tab',{name:'操作与事件'}).click();
-        await page.screenshot({path:path.join(captureDir, 'maintenance-audit-390.png'),fullPage:true});
+        await page.screenshot({path:path.join(captureDir, 'maintenance-logs-390.png'),fullPage:true});
       }
       assert.deepEqual(errors, []);
       await page.close();

@@ -1,0 +1,56 @@
+{
+  "timestamp": "2026-11-25T16:09:45.517986+00:00",
+  "deployment": {
+    "schemaVersion": 5,
+    "scenario": "auxiliary",
+    "role": "combined",
+    "components": [
+      "Forward",
+      "Scada"
+    ],
+    "packageId": "0.1.0-de99f2e82d4f-20261125T154726Z",
+    "productVersion": "0.1.0",
+    "mode": "user",
+    "prefix": "/home/epacs/powercommscada-instance-20261125/install",
+    "configDir": "/home/epacs/powercommscada-instance-20261125/config",
+    "dataDir": "/home/epacs/powercommscada-instance-20261125/data",
+    "configRefs": {
+      "forward": "/home/epacs/powercommscada-instance-20261125/config/forward/runtime.json",
+      "scada": "/home/epacs/powercommscada-instance-20261125/config/scada/server.json",
+      "scadaSecrets": "/home/epacs/powercommscada-instance-20261125/config/scada/secrets.env"
+    },
+    "services": {
+      "Forward": "powercomm-forwarder-managed.service",
+      "Scada": "powercomm-scada.service"
+    },
+    "sourceManifestSha256": "de547016f07df290a859fa28d9fad606af2f08a92013af9e537c04e8a75fed36",
+    "installedAt": "2026-11-25T15:34:09.187970+00:00",
+    "entryPort": 18080
+  },
+  "instance": [
+    "00f10139-4b1c-4e0a-8058-cc7453a11cd3",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "mysql": {
+    "instanceId": "00f10139-4b1c-4e0a-8058-cc7453a11cd3",
+    "serverUuid": "a83bd054-e8e5-11f1-ad24-48ea624ba0e3",
+    "port": 50293,
+    "schema": 65
+  },
+  "configRefSha256": {
+    "forward": "c1f63d3efdbda6a90bb1aa8ecf3534aad335fbef3c2f2724d229a2b8d1a6879d",
+    "scada": "c6eae44fe9ff88d028ef00bb4d0135043ed2a714a14ae16c7ae1ec640abb405d",
+    "scadaSecrets": "ea26f15954e497aa762357b45082deb1cf1a669844b18e31d83cb237cb384f8d"
+  },
+  "counts": {
+    "points": 0,
+    "channels": 0,
+    "projects": 1,
+    "published": 0,
+    "revisions": 0
+  },
+  "sharedMysqlStartTicks": "113466593",
+  "unsavedChannelDiscardAuthorized": true
+}

@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "originalTab": true,
+  "url": "http://127.0.0.1:18080/engineering",
+  "emptyChannels": true,
+  "applyButtons": 1,
+  "draftButtons": 0,
+  "consoleErrors": [],
+  "scripts": [
+    "http://127.0.0.1:18080/assets/index-AfERG6sS.js"
+  ],
+  "loggedOut": true,
+  "restartLoginVisible": true
+}

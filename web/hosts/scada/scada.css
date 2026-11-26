@@ -28,7 +28,7 @@
 .scada-workspace .card-heading h2 { margin: 0; font-size: 28px; letter-spacing: -0.025em; }
 .scada-workspace .card-heading p { margin: 9px 0 30px; color: var(--muted); font-size: 14px; }
 
-.scada-workspace :where(form label) { display: block; margin: 18px 0 9px; color: #c8d8d3; font-size: 13px; }
+.scada-workspace :where(form label:not(.pc-task-page *)) { display: block; margin: 18px 0 9px; color: #c8d8d3; font-size: 13px; }
 .scada-workspace .input-icon { position: absolute; left: 16px; color: var(--accent); font-size: 10px; font-weight: 800; letter-spacing: 0.08em; }
 .scada-workspace .text-button { position: absolute; right: 13px; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .scada-workspace .text-button:hover { color: var(--accent); }
@@ -167,7 +167,7 @@
 }
 
 /* Keep the existing login and workspace forms readable on the light shell. */
-.scada-workspace :where(form label) { color: var(--muted); }
+.scada-workspace :where(form label:not(.pc-task-page *)) { color: var(--muted); }
 .scada-workspace .primary-button { color: #ffffff; border-radius: 6px; background: var(--accent); box-shadow: none; font-weight: 600; }
 .scada-workspace .primary-button:hover { background: var(--accent-deep); transform: none; }
 .scada-workspace .secondary-button { color: #34445b; border-radius: 6px; background: var(--surface); }
@@ -245,7 +245,7 @@
 }
 .scada-workspace #engineering-panel { min-width: 0; min-height: 0; }
 /* Clip the setup surface without creating a second scroll container for its sticky actions. */
-.scada-workspace .workspace-panel:not([hidden]):has(> #engineering-panel:not([hidden]) :is(.project-setup--local-forward,.sf-page--local-forward)) { overflow: clip; }
+.scada-workspace .workspace-panel:not([hidden]):has(> #engineering-panel:not([hidden]) :is(.project-setup--central,.sf-page--workspace)) { overflow: clip; }
 .scada-workspace #engineering-panel[hidden], .scada-workspace #engineering-panel [hidden], .scada-workspace #engineering-panel input[type="hidden"] { display: none !important; }
 .scada-workspace #engineering-panel > .eg-layout { flex: 1 1 auto; min-height: 0; }
 .scada-workspace #engineering-panel .eg-config-main {

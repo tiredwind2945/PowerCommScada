@@ -2,9 +2,15 @@
 
 2026-11-25 按用户要求，直接从 `web/dev/prototypes/aux-control-review-v2` 复制 101 份界面源码及资源，在本目录修改接入。复制基线是 `fdc99f9c`；`source.json` 保存原路径和复制前 SHA-256。27 份样式的导入顺序直接取原型 `index.html`，原型目录没有修改。
 
-正式 `AuxiliaryView` 使用 `runtime.mjs` 和 `live-surface.css`；`AuxiliaryBusinessFrame` 由 SCADA 宿主装配原型顶栏、工作区按钮和配置侧栏。认证、路由和未保存保护仍由 AppShell / SCADA 控制器处理，原型的模拟数据、演示工程本地保存和假发布版本不作为业务状态。没有增加旧工程迁移或兼容分支。
+正式 `AuxiliaryView` 使用 `runtime.mjs` 和 `live-surface.css`；`AuxiliaryBusinessFrame` 仅在 `/ops` 的 screen 监控视图装配原型顶栏和工作区按钮。工程、维护、系统信息及其他运行视图使用统一后台，不装配原型配置侧栏。认证、路由和未保存保护仍由 AppShell / SCADA 控制器处理，原型的模拟数据、演示工程本地保存和假发布版本不作为业务状态。没有增加旧工程迁移或兼容分支。
 
 `project-snapshot.mjs` 只适配已发布投影中的明确设备类型、类型化角色、有效值及阈值。真实设备身份、点位、位置、告警、记录和中央命令核查继续复用原服务。示意站区不把演示对象 ID、房间或坐标套在真实设备上；工程底图仍由现有位置组件加载。顶栏外观按钮使用同一个运行表面，主题同步到外层。
+
+2026-11-26 页面复用收敛：监控表面保留告警摘要、设备定位和状态展示，完整告警入口转交现有 `AlarmRuntime`；不再拥有独立告警列表、筛选、批选或确认执行器。批量预览、50 条上限、逐条回执和未知结果停止继续由公共告警模块处理。草稿预览不进入运行告警处理。
+
+`alarm-summary.mjs`、`location-presentation.mjs`、`summary-presentation.mjs` 的唯一实现归 `features/auxiliary/` 根目录；v2、位置组件、投影及旧原生验证入口共同引用。`web/dev` 原型来源和复制前指纹保留历史用途，不把它们作为第二处正式工具维护。
+
+工程建模与采集映射通过 `features/project/engineering-setup-commands.mjs` 和 `createConfigurationWorkflow` 共用写入、读回及原号恢复。实际宿主注入同一个 setup 客户端及当前用户范围；恢复先核对原回执、成功读回当前草稿，再确认并清除日志。刷新、读回失败和原回执缺失均不自动重发或继续生成；保存与发布的原有区别保持。
 
 保存和发布使用原工程配置控制器。2026-11-25 续作中，首页动作按设备、工程、修订和语义动作精确筛选正式控制目标：开灯 close / 关灯 open，开门 open / 关门 close，设备 start / stop，参数 setpoint。不从点名、状态或遥信 IOA 推断命令地址；多个匹配目标必须明确选择，不回退到第一个目标。确认、授权、审批和原命令核查继续复用正式控制服务。
 
@@ -15,3 +21,5 @@
 开发验证入口：`web/tests/auxiliary-v2-connected.html`。这是内存夹具，不连接生产服务，也不能用来发布工程或操作设备。完整记录见 `docs/verification/辅控原型v2直接复制接入-2026-11-25.md`。
 
 功能验证入口：`web/tests/auxiliary-v2-functions.html`，使用正式 React 组件和明确的内存 HTTP，任何请求都不能到达业务后端。动作/参数、场景、保存回执和剩余边界见 `docs/verification/辅控原型v2动作与照明场景接入-2026-11-25.md`。
+
+建模、采集映射等后台页面使用 `shared/ui/controls.css` 和 `engineering-task.css`，运行告警使用原公共组件的同一布局和样式。监控原型样式只负责画布和监控外壳，不扩展为工程后台主题。外观验证见 `docs/verification/辅控建模映射与告警外观统一-2026-11-26.md`。

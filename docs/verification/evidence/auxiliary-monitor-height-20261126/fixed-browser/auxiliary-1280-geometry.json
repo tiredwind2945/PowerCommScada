@@ -1,0 +1,22 @@
+{
+  "app": {
+    "top": 68,
+    "bottom": 628,
+    "height": 560
+  },
+  "main": {
+    "top": 68,
+    "bottom": 564,
+    "height": 496
+  },
+  "dashboard": {
+    "top": 186,
+    "bottom": 552,
+    "height": 366
+  },
+  "canvas": {
+    "top": 186,
+    "bottom": 309,
+    "height": 123
+  }
+}

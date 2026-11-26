@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createScreenClient} from '../client.mjs';
+import {createScreenClient,createAuxiliaryLocationClient} from '../client.mjs';
 import {createEquipmentClient} from '../../equipment/client.mjs';
 import {createCadWorkerClient} from '../cad-worker-client.mjs';
 import {SceneSvg} from '../SceneSvg.jsx';
@@ -12,7 +12,7 @@ import {auxiliaryModules,moduleFor} from '../../auxiliary/model.mjs';
 import {projectAuxiliarySnapshot} from '../../auxiliary/projection.mjs';
 import {AuxiliaryMapMarker} from '../../auxiliary/AuxiliaryMapMarker.jsx';
 import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame} from '../../auxiliary/overview-room-markers.mjs';
-import {locationMarkers,locationDevicePresentation} from '../../auxiliary/native/location-presentation.mjs';
+import {locationMarkers,locationDevicePresentation} from '../../auxiliary/location-presentation.mjs';
 import './cad-engineering.css';
 
 export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange}) {
@@ -26,7 +26,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const [zoom,setZoom]=useState('fit'),[fitZoom,setFitZoom]=useState(.5);const canvas=useRef(null);
   const worker=useRef(null),serial=useRef(0),controller=useRef(null),versions=useRef({screen:'0',revision:'0'}),drag=useRef(null),mounted=useRef(true),callbacks=useRef({context,onSaved,onPendingChange}),busyRef=useRef(false);
   callbacks.current={context,onSaved,onPendingChange};
-  const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>createScreenClient(context),[context.projectId,context.revisionId,context.csrfToken]);
+  const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>(context.business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)(context),[context.business,context.projectId,context.revisionId,context.csrfToken]);
   const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:schematic-v2');
   const markerModels=useMemo(()=>new Map(directory?projectAuxiliarySnapshot({directory,revisionId:context.revisionId,preview:true}).devices.map(d=>[d.id,d]):[]),[directory,context.revisionId]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||blocked);},[busy,dirty,blocked]);
@@ -58,7 +58,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
         setScreenChoices(list.screens);setDirectory(devices.directory);setScene(stored?.scene||null);versions.current={screen:stored?.rowVersion||'0',revision:list.revisionRowVersion};
         const selected=devices.directory.equipment.find(d=>d.equipmentId===context.openReference?.equipmentId),anchor=stored?.scene.elements.find(e=>e.equipmentId===selected?.equipmentId);
         setStation(selected?.stationId||stored?.scene.cadBackground?.stationId||devices.directory.stations[0]?.stationId||'');setArea('');setDevice(selected?.equipmentId||'');if(anchor)setPosition({x:anchor.x,y:anchor.y});
-        setMessage(!stored?(list.screens.length?'此设备尚未关联位置，请选择目标画面；开始编辑后可放置整台设备。':'尚无位置图，请先在监控图中建立画面；常规设备卡片无需定位也可使用。'):context.openReference?.equipmentId&&!selected?'原设备在当前目录中不存在，请核对工程与版本。':readOnly?'已定位到当前已发布画面。开始编辑后可移动设备，保存草稿并发布后生效。':'已读取设备位置草稿；可拖动设备或输入坐标，不需要逐图元编辑。');
+        setMessage(!stored?(list.screens.length?'此设备尚未关联位置，请选择目标画面；开始编辑后可放置整台设备。':'尚无位置图，请先从工程图纸生成位置底图；常规设备卡片无需定位也可使用。'):context.openReference?.equipmentId&&!selected?'原设备在当前目录中不存在，请核对工程与版本。':readOnly?'已定位到当前已发布画面。开始编辑后可移动设备，保存草稿并发布后生效。':'已读取设备位置草稿；可拖动设备或输入坐标，不需要逐图元编辑。');
         if(readOnly)return;
       }
 

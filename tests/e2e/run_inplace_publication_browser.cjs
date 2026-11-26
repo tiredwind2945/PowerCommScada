@@ -72,7 +72,7 @@ if(mode==='authority'){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));browser=await chromium.launch({headless:true,executablePath:'/usr/bin/google-chrome'});
  const url=`http://127.0.0.1:${server.address().port}`,errors=[];
  const page=await browser.newPage({viewport:{width:1366,height:900}});page.on('pageerror',error=>errors.push(error.message));
- await page.goto(url+'/?case=setup');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
+ await page.goto(url+'/?case=setup');await page.getByRole('button',{name:'保存并生效',exact:true}).click();
  const progress=page.getByRole('region',{name:'本次发布进度'});await progress.waitFor();await page.waitForFunction(()=>window.result.queries>=3);
  assert.equal(await page.locator('#engineering-setup-root').isVisible(),true);assert.equal(await page.locator('#engineering-publication-view').isVisible(),false);assert.deepEqual(await page.evaluate(()=>window.result.navigations),[]);
  await page.screenshot({path:'/tmp/powercomm-inplace-publication-progress.png',fullPage:true});
@@ -80,26 +80,38 @@ if(mode==='authority'){
  await page.evaluate(()=>{window.completePublication=true;});await page.waitForFunction(()=>window.result.target?.channelId==='channel-new',{timeout:15000});
  const result=await page.evaluate(()=>window.result);assert.equal(result.plans[0].detail,'automatic');assert.deepEqual(result.navigations,['/ops']);assert.equal(result.target.projectId,'fixture');assert.equal(result.target.revisionId,'draft');assert.equal(result.target.nodeId,'node-1');
  assert.equal(result.writes.filter(x=>x==='dispatch').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/generate').length,1);assert.equal(result.writes.filter(x=>x==='/api/v1/engineering/setup').length,1);
- await page.goto(url+'/?case=central-publish');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
+ await page.goto(url+'/?case=central-publish');await page.getByRole('button',{name:'保存并生效',exact:true}).click();
  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
  assert.equal(await page.evaluate(()=>window.result.screenReads),0,'automatic publication must not wait for preview screens');
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
- await page.goto(url+'/?case=auxiliary-publish');await page.getByRole('button',{name:'检查与发布',exact:true}).click();
+ await page.goto(url+'/?case=auxiliary-publish');await page.getByRole('button',{name:'保存并生效',exact:true}).click();
  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
  assert.equal(await page.evaluate(()=>window.result.screenReads),0,'auxiliary publication also skips optional preview reads');
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/setup').length),1);
  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='/api/v1/engineering/generate').length),1);
- await page.goto(url+'/?case=central-save');await page.getByRole('button',{name:'保存草稿',exact:true}).click();
- await page.waitForFunction(()=>window.result.screenReads===1,{timeout:12000});
- assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false,'saving still loads the preview and never dispatches');assert.equal(await page.evaluate(()=>window.result.plans[0].detail),undefined,'saving retains the full plan');
- await page.goto(url+'/?case=blocked');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('点表和地址已保存，但有 1 项需要核对，尚未生成采集点。').waitFor();assert.equal(await page.evaluate(()=>window.result.plans[0].detail),'automatic');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);
- await page.goto(url+'/?case=missing-samples');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('未取得完整的地址样例，请重新检查点表；尚未生成或发布。',{exact:true}).waitFor();await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
- await page.goto(url+'/?case=generate-failure');await page.getByRole('button',{name:'检查与发布',exact:true}).click();await page.getByText('生成冲突',{exact:false}).waitFor();assert.equal(await page.getByText('点表检查结果',{exact:false}).count(),0,'a successful compact report is never displayed as an empty full preview');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
- await page.getByRole('button',{name:'保存草稿',exact:true}).click();await page.waitForFunction(()=>window.result.plans.length===2);await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.plans[1].detail),undefined,'manual save obtains a full report');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ await page.evaluate(()=>{window.completePublication=true;});
+ await page.waitForFunction(()=>window.result.target?.channelId==='channel-new',{timeout:15000});
+ assert.deepEqual(await page.evaluate(()=>window.result.navigations),['/ops']);
+ for(const business of ['forward','auxiliary','central']){
+  await page.goto(url+'/?case='+business+'-publish');
+  assert.equal(await page.getByRole('button',{name:'保存草稿',exact:true}).count(),0);
+  await page.getByRole('button',{name:'保存并生效',exact:true}).click();
+  await page.waitForFunction(()=>window.result.writes.includes('dispatch'),{timeout:12000});
+  await page.evaluate(()=>{window.completePublication=true;});
+  await page.waitForFunction(()=>window.result.target?.channelId==='channel-new',{timeout:15000});
+  assert.deepEqual(await page.evaluate(()=>window.result.navigations),['/ops']);
+  assert.equal(await page.evaluate(()=>window.result.screenReads),0);
+  assert.equal(await page.evaluate(()=>window.result.writes.filter(x=>x==='dispatch').length),1);
+ }
+
+ await page.goto(url+'/?case=blocked');await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.getByText('点表和地址已保存，但有 1 项需要核对，尚未生成采集点。').waitFor();assert.equal(await page.evaluate(()=>window.result.plans[0].detail),'automatic');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);
+ await page.goto(url+'/?case=missing-samples');await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.getByText('未取得完整的地址样例，请重新检查点表；尚未生成或发布。',{exact:true}).waitFor();await page.getByText('点表检查结果',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.result.writes.includes('/api/v1/engineering/generate')),false);assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ await page.goto(url+'/?case=generate-failure');await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.getByText('生成冲突',{exact:false}).waitFor();assert.equal(await page.getByText('点表检查结果',{exact:false}).count(),0,'a successful compact report is never displayed as an empty full preview');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
+ await page.getByRole('button',{name:'保存并生效',exact:true}).click();await page.waitForFunction(()=>window.result.plans.length===2);assert.equal(await page.evaluate(()=>window.result.plans[1].detail),'automatic');assert.equal(await page.evaluate(()=>window.result.writes.includes('dispatch')),false);
  await page.goto(url+'/?case=authority');await page.getByRole('button',{name:'模拟发布范围变化'}).click();await page.getByRole('heading',{name:'正在同步配置与发布状态'}).waitFor();
  await page.waitForFunction(()=>window.result.mounts>=2,{timeout:12000});assert.equal(new URL(page.url()).pathname,'/engineering');
  const authority=await page.evaluate(()=>window.result);assert.ok(authority.contextReads>=4);assert.ok(authority.unmounts>=1);assert.ok(!authority.navigations.includes('/workspaces'));assert.equal(await page.getByRole('button',{name:'重新核验并刷新'}).count(),0);assert.deepEqual(errors,[]);
- console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; auxiliary/central automatic publication skips preview reads while save still loads the preview; shell scope change clears old views and automatically recovers on the same authorized page.');
+ console.log('PASS production setup stays inline through save/check/generate/transient reads; exactly one dispatch, fresh catalog retry, exact new channel; auxiliary/central automatic publication skips preview reads with one shared save-and-apply action; shell scope change clears old views and automatically recovers on the same authorized page.');
  }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

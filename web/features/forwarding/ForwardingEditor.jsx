@@ -212,7 +212,7 @@ export function ForwardingEditor({context}) {
         const issues=[...validateConfiguration(result.configuration),...configurationRuntimeIssues(result.configuration),...describeIoaConflicts(result.configuration,pointNames)];
         if(issues.length){setMessage(`已加入转发点，但配置尚未保存：${issues.join(' ')}`);return '';}
         await saveLocal(result.configuration);
-      }else setMessage(`已加入 ${result.plan.rows.length} 个转发点；请检查后保存草稿并发布。`);
+      }else setMessage(`已加入 ${result.plan.rows.length} 个转发点；请检查后在转发配置中保存并生效。`);
       return '';
     } catch (error) { return error.message || '无法应用选点，请重新预览。'; }
   }
@@ -224,7 +224,7 @@ export function ForwardingEditor({context}) {
       const issues=[...validateConfiguration(result.configuration),...configurationRuntimeIssues(result.configuration),...describeIoaConflicts(result.configuration,pointNames)];
       if(issues.length)return issues[0];
       if(context.localForward){const saved=await saveLocal(result.configuration,{verifyTargetId:selectedId});if(!saved)return '插入结果未确认，请查看页面提示并核对配置。';}
-      else {setConfiguration(result.configuration);setMessage(`已插入转发点，${result.shifted} 个后续输出地址已顺延；请保存草稿并发布。`);}
+      else {setConfiguration(result.configuration);setMessage(`已插入转发点，${result.shifted} 个后续输出地址已顺延；请在转发配置中保存并生效。`);}
       setKnownPoints(previous=>[...new Map([...previous,point].map(item=>[item.id,item])).values()]);
       return '';
     } catch(error){return error.message||'插入失败，请重新读取后重试。';}
@@ -369,7 +369,7 @@ export function ForwardingEditor({context}) {
       const preview=previewIec104Numbering(configuration.mappings,selectedId,ids,start,configuration.iec104Ranges);
       const addresses=new Map(preview.map(item=>[item.mappingId,item.ioa]));
       update(next=>({...next,mappings:next.mappings.map(item=>addresses.has(item.mappingId)?{...item,iec104Address:{...item.iec104Address,ioa:addresses.get(item.mappingId)}}:item)}));
-      setMessage(context.localForward?`已重新编号 ${preview.length} 个转发点；请在转发配置中保存并生效。`:`已重新编号 ${preview.length} 个转发点；保存草稿并发布后生效。`);return '';
+      setMessage(`已重新编号 ${preview.length} 个转发点；请在转发配置中保存并生效。`);return '';
     } catch(error) {return error.message;}
   }
   function applyMapping(candidate){
@@ -387,10 +387,10 @@ export function ForwardingEditor({context}) {
     nodes={nodes} sourceReady={sourceReady} editable={editable} busy={busy} conflict={conflict} unknown={unknown} rcdPending={rcdPending} accessBlocked={accessBlocked}
     dirty={dirty} errors={[...errors,...conflictDetails]} message={message} runtimeTarget={runtimeTarget} selectionView={selectionView} batchView={batchView}
     onEditorPending={setEditorPending} editorPending={editorPending} editorReset={editorReset}
-    onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
+    onView={value=>{setNewSelectionId('');value?void selectPoints():setSelectionView(false);}} onSelect={id=>{setNewSelectionId('');setSelectedId(id);}} onAdvanced={context.localForward?undefined:()=>{setNewSelectionId('');setSelectionView(false);setDetailed(true);}}
     onCommitTarget={(candidate,creating)=>{update(next=>({...next,destinations:creating?[...next.destinations,candidate]:next.destinations.map(item=>item.destinationId===candidate.destinationId?candidate:item)}));setSelectedId(candidate.destinationId);setMessage('');if(creating){setNewSelectionId(candidate.destinationId);setPendingSelectId(candidate.destinationId);}}}
     onRemove={id=>{update(next=>withIec104Ranges({...next,destinations:next.destinations.filter(item=>item.destinationId!==id),mappings:next.mappings.filter(item=>item.destinationId!==id)},(next.iec104Ranges||[]).filter(item=>item.destinationId!==id)));if(selectedId===id)setSelectedId(configuration.destinations.find(item=>item.destinationId!==id)?.destinationId||'');}}
-    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onSave={()=>void save()} onPublish={()=>void save(true)} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
+    onLoad={()=>void load()} onSources={()=>void loadSources(false,{nodeId:'',q:''})} onApply={()=>void save(true)} applyDisabled={!editable||!page||context.localForward&&!dirty||rcdPending||accessBlocked||editorPending||context.publicationDenied||!!errors.length||!!conflictDetails.length} onSelectPoints={id=>{setNewSelectionId('');void selectPoints(id);}} onExport={target=>void exportTarget(target)}
     onVerify={()=>void verify()} onCopy={()=>{const clipboard=globalThis.navigator?.clipboard;if(!clipboard?.writeText){setMessage('请选中操作 ID 复制后保留。');return;}void clipboard.writeText(unknown.operationId).then(()=>setMessage('原操作 ID 已复制。')).catch(()=>setMessage('请选中操作 ID 复制后保留。'));}}
     onDiscardBlocked={()=>{suspended.current=null;setAccessBlocked(false);setEditorPending(false);setEditorReset(value=>value+1);setMessage('已放弃受限的本地未保存配置。可重新读取，服务端仍将核验当前授权。');}}
   >{selected&&configuration?<ForwardPointSelection key={selectedId} initialTab={selectedId===newSelectionId?'sources':'selected'} selected={selected} mappings={mappings} client={client} page={page} visible={context.visible&&selectionView} editable={editable} busy={busy} rcdPending={rcdPending}

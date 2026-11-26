@@ -1,0 +1,29 @@
+{
+  "passed": true,
+  "scope": "source implementation; production React components/common host; isolated in-memory HTTP",
+  "unitTests": {
+    "passed": 1828,
+    "failed": 0,
+    "skipped": 0
+  },
+  "build": {
+    "productionModules": 667,
+    "verifiedResources": 40
+  },
+  "browser": {
+    "workflowGroups": 8,
+    "appearanceGroups": 6,
+    "touchChecks": 3,
+    "pageErrors": [],
+    "viewports": [
+      "1920x1080",
+      "1366x768",
+      "390x844"
+    ],
+    "zoom": "CSS 200%; no native browser zoom claim"
+  },
+  "deployed": false,
+  "realProjectWrites": false,
+  "realAlarmAcknowledgements": false,
+  "realDeviceCommands": false
+}

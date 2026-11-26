@@ -1,0 +1,37 @@
+[
+  {
+    "height": 584,
+    "overflow": "hidden",
+    "selector": "aux-app aux-native"
+  },
+  {
+    "height": 130,
+    "overflow": "visible",
+    "selector": "app"
+  },
+  {
+    "height": 130,
+    "overflow": "hidden",
+    "selector": "main   "
+  },
+  {
+    "height": 0,
+    "overflow": "visible",
+    "selector": "station-dashboard "
+  },
+  {
+    "height": 0,
+    "overflow": "auto",
+    "selector": "station-column left"
+  },
+  {
+    "height": 0,
+    "overflow": "hidden",
+    "selector": "station-column center"
+  },
+  {
+    "height": 0,
+    "overflow": "auto",
+    "selector": "station-column right"
+  }
+]

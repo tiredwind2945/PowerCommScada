@@ -9,7 +9,8 @@ export function businessForLogin(setting, choice) {
 }
 const forwardModules = new Set(['acquisition', 'points', 'forwarding', 'configuration', 'communication', 'monitoring', 'pointDiagnostics', 'identity']);
 export function businessModules(modules, business) {
-  return business === 'forward' ? modules.filter(id => forwardModules.has(id)) : [...modules];
+  return business === 'forward' ? modules.filter(id => forwardModules.has(id))
+    : business === 'auxiliary' ? modules.filter(id => id !== 'screens') : [...modules];
 }
 export function businessAvailable(context, business) {
   return Object.hasOwn(businessNames, business) && !!context?.workspaces?.length

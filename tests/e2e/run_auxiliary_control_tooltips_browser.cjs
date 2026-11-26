@@ -1,0 +1,42 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+(async()=>{
+ const root=path.resolve(__dirname,'../..'),out=path.resolve(process.argv[2]||'runtime/auxiliary-control-tooltips');fs.mkdirSync(out,{recursive:true});
+ const {createServer}=await import(root+'/web/node_modules/vite/dist/node/index.js');const server=await createServer({root:root+'/web',configFile:root+'/web/vite.config.mjs',server:{host:'127.0.0.1',port:0}});
+ let browser,page;const checks=[],errors=[];
+ const check=name=>{checks.push(name);console.log(name);};
+ const tip=()=>page.getByRole('tooltip');
+ async function open(mode,touch=false){if(page)await page.context().close();page=await(await browser.newContext({viewport:touch?{width:390,height:844}:{width:1366,height:768},hasTouch:touch,isMobile:touch})).newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/auxiliary-shared-workflows.html?mode=${mode}`);}
+ async function bounds(){const b=await tip().boundingBox(),v=page.viewportSize();assert.ok(b.x>=7&&b.y>=7&&b.x+b.width<=v.width-7&&b.y+b.height<=v.height-7,JSON.stringify({b,v}));}
+ async function screenshot(name){await page.screenshot({path:path.join(out,name+'.png'),fullPage:true});}
+ try{
+  await server.listen();browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+  await open('alarms');await page.locator('[data-rule-id="rule-1"]').waitFor();
+  const refresh=page.getByRole('button',{name:'刷新状态',exact:true});assert.equal(await refresh.innerText(),'');assert.equal(await refresh.locator('svg').count(),1);
+  await refresh.focus();await tip().waitFor();assert.match(await tip().innerText(),/刷新当前告警/);const id=await tip().getAttribute('id');assert.ok((await refresh.getAttribute('aria-describedby')).split(' ').includes(id));await page.keyboard.press('Escape');await tip().waitFor({state:'detached'});assert.equal(await refresh.evaluate(el=>el===document.activeElement),true);
+  await refresh.hover();await tip().waitFor();const b=await tip().boundingBox();await page.mouse.move(b.x+10,b.y+10);await page.waitForTimeout(200);assert.equal(await tip().isVisible(),true);await page.mouse.click(2,2);await tip().waitFor({state:'detached'});
+  for(const label of ['记录','确认','搁置 / 解除','规则检修 / 解除'])assert.equal(await page.locator('[data-rule-id="rule-1"]').getByRole('button',{name:label,exact:true}).innerText(),'');
+  await screenshot('alarms-icons');check('刷新及行内操作为有名称的图标；tooltip支持聚焦、悬浮停留、Escape及外部点击关闭');
+
+  await page.evaluate(()=>{window.fixture.pauseStates=true;});await refresh.click();await page.waitForFunction(()=>typeof window.fixture.resumeStates==='function');assert.equal(await refresh.isDisabled(),true);
+  const group=page.getByRole('group',{name:'刷新状态',exact:true});await group.focus();await tip().waitFor();assert.match(await tip().innerText(),/正在读取/);await bounds();const reads=await page.evaluate(()=>window.fixture.calls.filter(c=>c.path==='/api/v1/alarms/states').length);await group.click();assert.equal(await page.evaluate(()=>window.fixture.calls.filter(c=>c.path==='/api/v1/alarms/states').length),reads);await screenshot('disabled-reason');await page.evaluate(()=>{window.fixture.pauseStates=false;window.fixture.resumeStates();});await page.waitForFunction(()=>!document.querySelector('button[aria-label="刷新状态"]').disabled);await page.keyboard.press('Escape');check('禁用刷新仍可聚焦查看原因，操作保持禁用且不重复请求');
+
+  await open('creation');await page.getByRole('button',{name:'下一步：工程信息',exact:false}).waitFor();
+  assert.equal(await page.locator('.np-upload').first().innerText(),'选择 照明装置 的点表');await page.locator('input[type=file]').first().focus();await tip().waitFor();assert.match(await tip().innerText(),/UTF-8/);await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:/下一步：工程信息/}).click();await page.getByRole('button',{name:/下一步：采集与检查/}).click();const protocol=page.getByLabel('采集协议 · 必选',{exact:true});await protocol.focus();await tip().waitFor();assert.match(await tip().innerText(),/IEC104/);await protocol.evaluate(el=>window.fixture.protocolElement=el);await protocol.selectOption('');await tip().waitFor({state:'detached'});await protocol.selectOption('iec104');await tip().waitFor();assert.equal(await protocol.evaluate(el=>window.fixture.protocolElement===el),true);await page.keyboard.press('Escape');
+  await page.locator('summary').filter({hasText:/^高级参数$/}).click();const address=page.getByLabel('地址对应规则',{exact:true});await address.focus();await tip().waitFor();assert.match(await tip().innerText(),/RTU/);assert.equal(await page.locator('.pc-field>small').filter({hasText:'不把 RTU'}).count(),0);await page.keyboard.press('Escape');
+  await screenshot('modelling-field-hint');check('上传格式与标准字段说明移入对应控件tooltip，原字段标签仍正确关联');
+
+  await page.setViewportSize({width:390,height:844});const help=page.getByRole('button',{name:'建模保存与生成说明',exact:true});await help.focus();await tip().waitFor();await bounds();await screenshot('tooltip-390');await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>document.body.style.zoom='2');await help.focus();await page.mouse.move(0,0);await help.click();await tip().waitFor();await bounds();await screenshot('tooltip-css200');await page.keyboard.press('Escape');await page.evaluate(()=>document.body.style.zoom='1');check('390px与CSS200%提示限制在视口内，随相关控件定位');
+
+  await open('creation',true);const touchHelp=page.getByRole('button',{name:'建模保存与生成说明',exact:true});await touchHelp.tap();await tip().waitFor();assert.match(await tip().innerText(),/不会连接现场/);await touchHelp.tap();await tip().waitFor({state:'detached'});await touchHelp.tap();await tip().waitFor();await page.touchscreen.tap(2,2);await tip().waitFor({state:'detached'});check('触屏帮助图标可点击打开、再次点击和外部点击关闭');
+
+  await open('mapping');await page.getByRole('button',{name:'编辑采集配置',exact:true}).click();assert.equal(await page.getByRole('button',{name:'下载地址映射模板',exact:true}).innerText(),'');await page.getByRole('button',{name:'采集地址映射说明',exact:true}).focus();await tip().waitFor();assert.match(await tip().innerText(),/ASDU/);await page.keyboard.press('Escape');await page.getByRole('button',{name:'点位名称识别说明',exact:true}).focus();await tip().waitFor();assert.match(await tip().innerText(),/正式绑定仍需确认/);await page.keyboard.press('Escape');await page.mouse.move(0,0);await screenshot('mapping-icons');check('采集映射编辑、下载与导入为图标，填写规则依附映射控件');
+
+  await open('creation');await page.evaluate(()=>{window.fixture.loseNext=true;});await page.getByRole('button',{name:'保存工程草稿',exact:true}).click();await page.getByRole('button',{name:'重新读取核验',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'保存工程草稿',exact:true}).isDisabled(),true);assert.match(await page.locator('[role=status]').first().innerText(),/待核验/);await screenshot('unknown-status');check('未知结果和核验入口仍直接可见，保存闭锁保持');
+
+  await open('tooltip');await page.getByRole('button',{name:'打开校验弹窗',exact:true}).click();const dialog=page.getByRole('dialog',{name:'字段核验'});await dialog.waitFor();const field=page.getByRole('textbox',{name:'校验字段',exact:true});await field.focus();await tip().waitFor();assert.equal(await tip().evaluate(el=>!!el.closest('dialog[open]')),true);const described=(await field.getAttribute('aria-describedby')).split(' ');assert.equal(described.length,2);assert.ok(await field.evaluate((el,ids)=>ids.every(id=>document.getElementById(id)),described));assert.equal(await field.getAttribute('aria-invalid'),'true');await screenshot('dialog-tooltip');await page.keyboard.press('Escape');await tip().waitFor({state:'detached'});assert.equal(await dialog.isVisible(),true);assert.equal(await page.getByText('字段不能为空',{exact:true}).isVisible(),true);await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});check('弹窗内提示位于顶层，错误关联保留；Escape先关提示再关闭弹窗');
+  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,'tooltips.json'),JSON.stringify({passed:true,scope:'production components/common Tooltip; isolated HTTP; Chrome touch emulation; CSS200%',checks,errors},null,2)+'\n');
+ }catch(error){if(page){await screenshot('failure');fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({error:error.message,checks,errors,text:await page.locator('body').innerText()},null,2));}throw error;}
+ finally{if(browser)await browser.close();await server.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

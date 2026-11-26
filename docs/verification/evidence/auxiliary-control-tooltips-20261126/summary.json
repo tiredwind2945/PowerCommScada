@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "unitTests": {
+    "passed": 1828,
+    "failed": 0,
+    "skipped": 0
+  },
+  "build": {
+    "productionModules": 681,
+    "verifiedResources": 40
+  },
+  "browserGroups": {
+    "tooltips": 8,
+    "workflows": 8,
+    "appearance": 6
+  },
+  "pageErrors": [],
+  "scope": "production React components, shared Tooltip and common host; isolated in-memory HTTP; Chrome touch emulation and CSS200%",
+  "deployed": false,
+  "realProjectWrites": false,
+  "realAlarmAcknowledgements": false,
+  "realDeviceCommands": false,
+  "sourceSha256": {
+    "web/shared/ui/Tooltip.jsx": "e61da99d69ef436dc09909fb38f9499464e5e44301feed80d577a130b4aafbd5",
+    "web/shared/ui/tooltip.css": "8512259bd6553ce591fceeb69d1084441f18db0b42a4cf93bb203fc4518b2667",
+    "web/shared/ui/engineering-ui.jsx": "26e229233d98f8e57b1d802aaf80940f0eafa3149190631b9e2065dbafe34d9b",
+    "web/features/auxiliary/engineering/NewProjectWizard.jsx": "eef7db8794678cec1be414306e21a0ba519a7c287cb74e861505ef62e731d189",
+    "web/features/auxiliary/engineering/AuxiliaryRuntime.jsx": "b1928dddf172e8b3da5b6e7df69c69443dcfcc2242a3adced3ec010ae26c32ac",
+    "web/features/alarms/AlarmRuntime.jsx": "f2a5ffa763acc6d44c1665438d4a9ab3a2c8ef6add62e9ecb18609aa6bf193a8"
+  }
+}

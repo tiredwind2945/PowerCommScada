@@ -1,0 +1,9 @@
+{
+  "passed": true,
+  "packageId": "0.1.0-de99f2e82d4f-20261125T152737Z",
+  "installerSha256": "a93c02ddce3e3cbdba0ecbb2f969816216c9223bc573697406512fe6897288f9",
+  "business": "forward",
+  "fixedBusinessReady": true,
+  "mysqlCreated": false,
+  "temporaryInstanceCleaned": true
+}

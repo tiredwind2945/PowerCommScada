@@ -1,0 +1,11 @@
+{
+  "since": "2026-11-26 02:48:08 UTC",
+  "errorJournalEntries": 0,
+  "linger": "Linger=yes",
+  "listeners": [
+    "LISTEN 0      151    127.0.0.1:13317 0.0.0.0:*                                    ",
+    "LISTEN 0      151    127.0.0.1:36775 0.0.0.0:* users:((\"mysqld\",pid=627110,fd=12))",
+    "LISTEN 0      5        0.0.0.0:8012  0.0.0.0:* users:((\"python3\",pid=93097,fd=3)) ",
+    "LISTEN 0      50     127.0.0.1:18080 0.0.0.0:* users:((\"powercommscada-\",pid=627157,fd=36))"
+  ]
+}

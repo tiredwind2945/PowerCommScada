@@ -1,0 +1,239 @@
+{
+  "url": "http://127.0.0.1:37073/ops",
+  "view": [
+    "ops-tab-realtime"
+  ],
+  "message": "",
+  "pointText": "全部\n遥信\n遥测\n其他\n统计\n⌄\n历史对比\n刷新\n序号\n↑\n\t点位名称\n↕\n\t类型\t当前值\t质量\t接收时间\n↕\n\t采集状态\t操作\n1\t开关状态\t遥信 · 单点\t0\t良好\t09:21:18.120\t当前有效\t详情查看历史\n共 1 点\n1–1\n首页\n第 1 / 1 页\n末页\n跳至\n页\n跳转",
+  "scopeFault": false,
+  "errors": [],
+  "contexts": [
+    {
+      "status": 200,
+      "authzVersion": "2",
+      "modules": [
+        "acquisition",
+        "alarms",
+        "communication",
+        "configuration",
+        "control",
+        "equipment",
+        "forwarding",
+        "history",
+        "identity",
+        "monitoring",
+        "pointDiagnostics",
+        "points",
+        "screens"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "status": 200,
+      "task": "completed",
+      "projectId": "default-project",
+      "revisionId": "draft-26a4eec5-3d7e-47c1-be4a-effc5bdccbcd"
+    },
+    {
+      "status": 201,
+      "task": "pending_authorization",
+      "projectId": "default-project",
+      "revisionId": "draft-cc5215fd-5532-4063-a2f0-841fdac555ea"
+    },
+    {
+      "status": 200,
+      "task": "preparing",
+      "projectId": "default-project",
+      "revisionId": "draft-cc5215fd-5532-4063-a2f0-841fdac555ea"
+    },
+    {
+      "status": 200,
+      "task": "completed",
+      "projectId": "default-project",
+      "revisionId": "draft-cc5215fd-5532-4063-a2f0-841fdac555ea"
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/v1/web/host",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/login",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/web/context",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/setup",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/setup",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/screens/draft",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-channels/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-artifacts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-artifacts",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-sources",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-tasks/dispatch",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/published",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/runtime",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/points",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/channels",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/realtime/points/set",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/points",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/points",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/points",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/realtime/points/set",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/runtime",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/runtime",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/runtime",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/runtime",
+      "method": "GET"
+    }
+  ]
+}

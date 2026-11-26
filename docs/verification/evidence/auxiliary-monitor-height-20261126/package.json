@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/auxiliary-monitor-height-20261126-artifacts/powercommscada-0.1.0-de99f2e82d4f-20261126T030011Z-x86_64.tar.gz",
+  "sha256": "b1e54ff1ffa7d85fbb79f4cca89f6329c4a139e7f82078215b0ade9d838c8b0a",
+  "installer": "/home/epacs/Code/powercommscada/.build/auxiliary-monitor-height-20261126-artifacts/powercommscada-installer-0.1.0-de99f2e82d4f-20261126T030011Z-x86_64.pyz",
+  "installerSha256": "5103413cb6c3f04511e48ff9abaa65b31dc77a0f293c288d8aaadc6871264187",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

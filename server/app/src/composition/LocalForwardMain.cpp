@@ -78,22 +78,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     WebShellHttpApi web;
     if (!web.buildValid()) { qCritical("web resources unavailable"); worker.stop(); auth.stop(); return 3; }
     transport::QtHttpTransport http;
-    std::unique_ptr<BusinessSelectionHttpApi> selection;
-    if(!instanceId.isEmpty()){
-        installInstanceRequestFence(http,directory,instanceId,"forward",instanceVersion);
-        selection=std::make_unique<BusinessSelectionHttpApi>(auth,policy,directory,instanceId,commitGate,"forward",std::function<void(const QString &)>{},
-            [directory](const std::function<void()> &action)->persistence::DbResult<bool>{
-                // Never create a missing repository while proving it is empty.
-                const QFileInfo file(directory+"/forward-config.sqlite");
-                if(file.isFile()&&!file.isSymLink()){
-                    PowerCommForwarder::LocalForwardConfigStore store(directory);QString error;
-                    if(store.open(&error)){const auto empty=store.withUnconfiguredInstance(action);if(empty)return persistence::DbResult<bool>::success(*empty);}
-                }
-                return persistence::DbResult<bool>::failure({persistence::DbErrorCode::Unavailable,QStringLiteral("无法核验采集配置"),QStringLiteral("BUSINESS_LOCAL_STORE_UNAVAILABLE"),true});
-            },true,instanceVersion);
-        http.addAsyncRoute("POST","/api/v1/web/business/reselect",[&](const auto &r){return selection->reselect(r);});
-        http.addAsyncRoute("GET","/api/v1/web/business/operation",[&](const auto &r){return selection->operation(r);});
-    }
+    if(!instanceId.isEmpty())installInstanceRequestFence(http,directory,instanceId,"forward",instanceVersion);
     const auto documentRoutes=web.documentRoutes();
     const auto localAsset=[&web](const QString &path) {
         auto response=web.asset(path);
@@ -107,7 +92,7 @@ int runLocalForwardMain(QCoreApplication &application) {
     for (auto i=assets.cbegin();i!=assets.cend();++i)
         if (!documents.contains(i.key())) http.addRoute("GET",i.key(),[localAsset,path=i.key()](const auto &) { return localAsset(path); });
     http.addRoute("GET","/api/v1/web/host",[](const auto &r) { return AuthenticationHttpApi::webHost(r); });
-    http.addAsyncRoute("GET","/api/v1/web/business",[&](const auto &r) { return selection?selection->read(r):QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(r,u"forward")); });
+    http.addAsyncRoute("GET","/api/v1/web/business",[&](const auto &r) { return QtFuture::makeReadyValueFuture(AuthenticationHttpApi::webBusiness(r,u"forward")); });
     http.addRoute("GET","/api/v1/health",[](const auto &) { return transport::HttpResponse::json({{"schemaVersion","1"},{"status","ok"},{"business","forward"},{"mode","forward-local"}}); });
     http.addAsyncRoute("GET","/api/v1/web/context",[&identityApi](const auto &r) { return identityApi.webContext(r); });
     http.addAsyncRoute("POST","/api/v1/auth/login",[&identityApi](const auto &r) { return identityApi.login(r); });
@@ -138,6 +123,6 @@ int runLocalForwardMain(QCoreApplication &application) {
     QTimer shutdown; shutdown.setInterval(200); QObject::connect(&shutdown,&QTimer::timeout,&application,[&application] {
         if (stopping.exchange(false)) application.quit();
     }); shutdown.start();
-    const auto result=application.exec(); http.stop(); if(selection)selection->stop(); systemInfo.stop(); worker.stop(); auth.stop(); return result;
+    const auto result=application.exec(); http.stop(); systemInfo.stop(); worker.stop(); auth.stop(); return result;
 }
 }

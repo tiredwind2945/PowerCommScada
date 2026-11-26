@@ -1,11 +1,11 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {createScreenClient} from '../screens/client.mjs';
+import {createAuxiliaryLocationClient} from '../screens/client.mjs';
 import {SceneSvg} from '../screens/SceneSvg.jsx';
 import {sceneCanvasHeight} from '../screens/scene-viewport.mjs';
 import {chooseLocation,loadLocationCatalog,locationEntry,locationZoom,locationPointIds,scopedLocations,scopedLocationModels} from './location-model.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
-import {locationDevicePresentation,locationMarkers} from './native/location-presentation.mjs';
+import {locationDevicePresentation,locationMarkers} from './location-presentation.mjs';
 import {authorizeOverviewLocation} from './overview-locations.mjs';
 import {auxiliaryPointBudget} from './point-budget.mjs';
 import {AuxiliaryMapMarker} from './AuxiliaryMapMarker.jsx';
@@ -24,12 +24,12 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   useEffect(()=>{
     let stopped=false;const controller=new AbortController();setCatalog([]);setSelected('');setScene(null);callbacks.current.onPoints?.([]);setMessage('正在读取工程位置图目录…');
     if(overviewGroup){
-      void authorizeOverviewLocation(overviewGroup,createScreenClient({projectId,revisionId}),revisionId,controller.signal,{published:!preview}).then(()=>{
+      void authorizeOverviewLocation(overviewGroup,createAuxiliaryLocationClient({projectId,revisionId}),revisionId,controller.signal,{published:!preview}).then(()=>{
         if(!stopped){setScene(overviewGroup.scene);callbacks.current.onPoints?.(overviewGroup.pointIds);}
       }).catch(error=>{if(!stopped){setScene(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
       return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
     }
-    void loadLocationCatalog(createScreenClient({projectId,revisionId}),revisionId,controller.signal,{published:!preview}).then(entries=>{
+    void loadLocationCatalog(createAuxiliaryLocationClient({projectId,revisionId}),revisionId,controller.signal,{published:!preview}).then(entries=>{
       if(stopped)return;setCatalog(entries);setMessage(entries.length?'当前筛选没有可用的设备位置图。':'尚未配置工程位置图，可在工程配置中生成或导入平面图并定位设备。');
     }).catch(error=>{if(!stopped){controller.abort();setCatalog([]);setScene(null);callbacks.current.onPoints?.([]);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onPoints?.([]);};
@@ -43,7 +43,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
     if(overviewGroup)return;
     setScene(null);callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}
     let stopped=false;const controller=new AbortController();setMessage(preview?'正在读取草稿平面图…':'正在读取已发布平面图…');
-    void createScreenClient({projectId,revisionId}).get(selected,!preview,controller.signal).then(body=>{
+    void createAuxiliaryLocationClient({projectId,revisionId}).get(selected,!preview,controller.signal).then(body=>{
       if(stopped)return;
       if(body.revisionId!==revisionId)throw new Error('位置图版本已变化，请重新读取工程。');
       const entry=locationEntry(body.scene,body.rowVersion);

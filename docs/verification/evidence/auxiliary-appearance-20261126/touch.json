@@ -1,0 +1,9 @@
+{
+  "passed": true,
+  "scope": "Chrome touch emulation, isolated HTTP",
+  "checks": [
+    "390px触屏展开/关闭资料说明及聚焦表单",
+    "触屏采集核对勾选与生成入口可达",
+    "触屏打开并取消告警清单，无确认请求"
+  ]
+}

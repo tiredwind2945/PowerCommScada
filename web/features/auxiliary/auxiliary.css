@@ -122,12 +122,6 @@
 .aux-native .station-scope-picker .station-drawing-select{width:220px;max-width:100%;min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:11px;text-overflow:ellipsis}
 .aux-native .station-scopes:has(.station-drawing-select){min-width:0;flex:1}
 .aux-native .aux-monitor-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
-.aux-monitor-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
-.aux-monitor-switch button{border:1px solid #e2e8f0;border-radius:5px;background:#fff;padding:8px 12px;color:#526278;font-size:12px;cursor:pointer}
-.aux-monitor-switch button[aria-pressed=true]{background:#edf4ff;color:#1768e8}
-.aux-monitor-switch button:disabled{opacity:.45;cursor:default}
-.aux-native .aux-monitor-switch button{color:var(--ink);border-color:var(--line);background:var(--surface)}
-.aux-native .aux-monitor-switch button[aria-pressed=true]{color:var(--blue);background:var(--blue-soft)}
 /* A mounted native page uses its own original topbar. Other workspaces retain
    the same shell and all its actions remain reachable through native callbacks. */
 body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-embedded=true]))>.brand-bar{display:none}

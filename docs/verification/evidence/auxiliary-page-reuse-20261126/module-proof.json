@@ -1,0 +1,11 @@
+{
+  "modules": 666,
+  "helpers": [
+    "features/auxiliary/alarm-summary.mjs",
+    "features/auxiliary/location-presentation.mjs",
+    "features/auxiliary/summary-presentation.mjs"
+  ],
+  "engineeringCommands": true,
+  "oldNativeRenderer": false,
+  "prototypeConfigurationWorkbench": false
+}

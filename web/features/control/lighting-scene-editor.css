@@ -1,0 +1,16 @@
+.pc-lighting-scene-editor {display:flex;flex-direction:column;gap:14px;min-width:0;}
+.pc-lighting-scene-editor label {display:flex;flex-direction:column;gap:6px;min-width:0;}
+.pc-lighting-scene-editor .cfg-light-scene-picker {max-width:480px;}
+.pc-lighting-scene-editor .cfg-light-scene-form {border:0;padding:0;margin:0;min-width:0;}
+.pc-lighting-scene-editor legend {font-size:16px;font-weight:600;padding:0 0 14px;}
+.pc-lighting-scene-editor .cfg-form {display:grid;gap:14px;}
+.pc-lighting-scene-editor .cfg-check {flex-direction:row;align-items:center;}
+.pc-lighting-scene-editor .cfg-light-scene-intro {display:flex;flex-wrap:wrap;gap:10px;}
+.pc-lighting-scene-editor .cfg-light-scene-intro span,.pc-lighting-scene-editor small {color:var(--pc-muted,#60718a);}
+.pc-lighting-scene-editor .cfg-light-scene-targets {display:grid;gap:10px;}
+.pc-lighting-scene-editor .cfg-light-scene-target {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px;border:1px solid var(--pc-border,#dce5f0);background:var(--pc-surface,#fff);}
+.pc-lighting-scene-editor .cfg-light-scene-target>div:first-child {flex:1;min-width:150px;overflow-wrap:anywhere;}
+.pc-lighting-scene-editor small {display:block;}
+.pc-lighting-scene-editor .cfg-scene-action-group {display:flex;flex-wrap:wrap;gap:6px;}
+.pc-lighting-scene-editor .cfg-scene-action-group button[aria-pressed=true] {color:var(--pc-accent,#2563eb);border-color:currentColor;background:var(--pc-canvas,#f2f6fc);}
+.pc-lighting-scene-editor .cfg-remove {margin-top:16px;}

@@ -1,0 +1,22 @@
+[
+  {
+    "height": 560,
+    "selector": "aux-app aux-native"
+  },
+  {
+    "height": 560,
+    "selector": "app"
+  },
+  {
+    "height": 496,
+    "selector": "main   "
+  },
+  {
+    "height": 366,
+    "selector": "station-dashboard "
+  },
+  {
+    "height": 310,
+    "selector": "panel station-central"
+  }
+]

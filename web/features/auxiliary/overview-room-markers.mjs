@@ -1,4 +1,4 @@
-import {locationDevicePresentation} from './native/location-presentation.mjs';
+import {locationDevicePresentation} from './location-presentation.mjs';
 import {auxiliaryModules} from './model.mjs';
 
 const compact=value=>String(value||'').replace(/\s+/g,'').toLowerCase();

@@ -5,14 +5,14 @@ import json
 import os
 from pathlib import Path
 import stat
-import subprocess
 import sys
 import tempfile
 import zipfile
 
 FILES = (
-    'ONE-CLICK.md', 'one_click.py', 'business_init.py', 'deploy.py', 'https_proxy.py', 'https_verify.py', 'package.py',
-    'preflight.py', 'prepare_mysql.py', 'runtime.py', 'instance.py',
+    'ONE-CLICK.md', 'installer.py', 'managed_mysql.py', 'database_permissions.py', 'deploy.py', 'package.py',
+    'prepare_mysql.py', 'runtime.py', 'instance.py', 'instance_generation.py', 'instance_backup.py',
+    'instance_storage.py', 'instance_tasks.py', 'instance_host.py', 'instance_maintenance.py', 'instance_restore.py',
     'templates/powercomm-forwarder.service.in', 'templates/powercomm-scada.service.in',
     'product.tar.gz',
 )
@@ -90,8 +90,12 @@ def main():
             if arguments == ['--guide']:
                 sys.stdout.write((Path(tmp) / 'ONE-CLICK.md').read_text(encoding='utf-8'))
                 return 0
-            return subprocess.run([sys.executable, '-E', '-s', str(Path(tmp) / 'one_click.py'),
-                                   '--package', str(Path(tmp) / 'product.tar.gz'), *arguments], check=False).returncode
+            sys.path.insert(0, tmp)
+            try:
+                from installer import main as install_main
+                return install_main(arguments, embedded_package=Path(tmp) / 'product.tar.gz')
+            finally:
+                sys.path.remove(tmp)
     except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError):
         print('交付文件无法安全解包或完整性检查失败。', file=sys.stderr)
         return 1

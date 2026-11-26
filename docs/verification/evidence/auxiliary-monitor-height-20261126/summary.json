@@ -1,0 +1,41 @@
+{
+  "passed": true,
+  "packageId": "0.1.0-de99f2e82d4f-20261126T030011Z",
+  "instance": [
+    "2895aedd-1dc1-40eb-b09c-063e7e7cab83",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "mysql": {
+    "serverUuid": "d353ecdd-e943-11f1-9ab0-48ea624ba0e3",
+    "port": 36775,
+    "schema": 65
+  },
+  "counts": {
+    "projects": 1,
+    "revisions": 2,
+    "channels": 2,
+    "points": 4272,
+    "published": 1
+  },
+  "definitionHashesUnchanged": true,
+  "configurationAndCredentialsUnchanged": true,
+  "healthChecks": 40,
+  "servedResources": 40,
+  "service": {
+    "MainPID": "634476",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "errorJournalEntries": 0,
+  "journalSince": "2026-11-26 03:00:51 UTC",
+  "installerChecksumMatched": true,
+  "projectWriteAttempted": false,
+  "deviceCommandAttempted": false,
+  "beforeDashboardHeight": 0,
+  "afterDashboardHeight": 366
+}

@@ -1,0 +1,36 @@
+{
+  "passed": true,
+  "webTests": 1828,
+  "controllerScenarios": 10,
+  "candidateRealHttpMysql": true,
+  "postPublicationScopeLossPassed": true,
+  "normalPublicationPassed": true,
+  "ownedDeviceScopeLossPassed": true,
+  "sourceSha256": {
+    "web/app/AppShell.jsx": "88218f8b2523a01d42b75a6eb4c8a3b6ff6e7dd80642de90c7a8700fc9848d8d",
+    "web/hosts/scada/controller.js": "f27b1c5d6f5456ba21ee38ff06d9bf0dec182e2e4a61e952d74ea942918ee786"
+  },
+  "instance": [
+    "f5f9d07d-8481-401c-8075-8dd7a3a56ce3",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "counts": {
+    "points": 0,
+    "channels": 0,
+    "projects": 1,
+    "published": 0,
+    "revisions": 0,
+    "migration": 65
+  },
+  "serviceJournalErrorEntries": 0,
+  "linger": "yes",
+  "sharedMysqlUnchanged": true,
+  "previewUnchanged": true,
+  "cleanup": {
+    "temporaryInstanceDeleted": true,
+    "ownedProcessesRemaining": 0,
+    "ownedDeviceStopped": true
+  }
+}

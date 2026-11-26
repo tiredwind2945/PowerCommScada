@@ -1,0 +1,1 @@
+{"error":"Package requires plain files with safe modes","stage":"before stop","serviceChanged":false,"cause":"new release directory inherited group-write umask","correction":"set owned staging root to 0755 and re-verify"}

@@ -16,7 +16,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPromise>
-#include <QRandomGenerator>
+#include <QUuid>
 #include <QRegularExpression>
 #include <QRunnable>
 #include <QSaveFile>
@@ -37,7 +37,6 @@ namespace {
 volatile std::sig_atomic_t stopRequested=0;
 extern "C" void stopInstance(int){stopRequested=1;}
 bool localHost(const QString &host){return host=="localhost"||QHostAddress(host).isLoopback();}
-bool sameToken(const QByteArray &a,const QByteArray &b){if(a.size()!=b.size())return false;unsigned char d=0;for(int i=0;i<a.size();++i)d|=a[i]^b[i];return d==0;}
 transport::HttpResponse errorResponse(int status,const QString &code){return transport::HttpResponse::json({{"code",code}},status);}
 bool jsonFile(const QString &path,QJsonObject *out){
     QFile f(path);const QFileInfo info(f);
@@ -87,6 +86,7 @@ int runInstanceMain(QCoreApplication &app){
     QCommandLineParser parser;parser.setApplicationDescription(QStringLiteral("SQLite 实例引导与业务启动"));parser.addHelpOption();
     parser.addOptions({{"instance","使用 SQLite 实例配置"},{"initialize-instance","显式创建新实例，拒绝覆盖已有实例"},
         {"initialize-only","仅创建新实例后退出，须与 initialize-instance 一起使用"},
+        {"business","安装时确定的业务：forward/auxiliary/central","business"},
         {"data-dir","已存在的本机私有目录","path"},{"origin","本机入口的精确 Origin","origin"},
         {"listen","HTTP 回环地址","address","127.0.0.1"},{"port","HTTP 端口","port","8000"},
         {"scada-config","辅控/集控选定后才读取的平台配置","path"},
@@ -95,7 +95,7 @@ int runInstanceMain(QCoreApplication &app){
         {"managed-mysql-helper","选定平台后才调用的安装器数据库准备程序","path"}});parser.process(app);
     bool portOk=false;const auto port=parser.value("port").toUInt(&portOk);const QUrl origin(parser.value("origin"));
     const auto directory=parser.value("data-dir");const QHostAddress address(parser.value("listen"));
-    if(!parser.isSet("instance")||!parser.positionalArguments().isEmpty()||!parser.isSet("data-dir")
+    if(!parser.isSet("instance")||!QSet<QString>{"forward","auxiliary","central"}.contains(parser.value("business"))||!parser.positionalArguments().isEmpty()||!parser.isSet("data-dir")
         ||!QDir::isAbsolutePath(directory)||QDir::cleanPath(directory)!=directory||!portOk||port==0||port>65535
         ||!address.isLoopback()||!origin.isValid()||!localHost(origin.host())||!origin.userInfo().isEmpty()
         ||!origin.path().isEmpty()||origin.hasQuery()||origin.hasFragment()
@@ -107,11 +107,17 @@ int runInstanceMain(QCoreApplication &app){
         {"managedForwardConfig",parser.value("managed-forward-config")}};
     InstanceConfigurationStore store(directory);QString error;
     if(!store.open(parser.isSet("initialize-instance"),settings,&error)){qCritical().noquote()<<error;return 2;}
+    if(parser.isSet("initialize-instance")&&store.select(parser.value("business"),"install-"+QUuid::createUuid().toString(QUuid::WithoutBraces),&error).isEmpty()){
+        qCritical("fixed business initialization failed; rerun the installer to create a fresh instance");return 2;
+    }
+    const auto installed=store.read();
+    if(installed.value("business")!=parser.value("business")||installed.value("version")!="1"){
+        qCritical("instance business does not match installation; rerun the installer to create a fresh instance");return 2;
+    }
     if(parser.isSet("initialize-only"))return parser.isSet("initialize-instance")?0:2;
     QLockFile lock(directory+"/instance.lock");lock.setStaleLockTime(0);
     if(!lock.tryLock(0)){qCritical("instance is already running or its lock cannot be verified");return 3;}
     WebShellHttpApi web;if(!web.buildValid()){qCritical("instance Web resources unavailable");return 3;}
-    QByteArray token;for(int i=0;i<8;++i)token+=QByteArray::number(QRandomGenerator::system()->generate(),16).rightJustified(8,'0');
     transport::QtHttpTransport http;QProcess platform,node,database,preparation;platform.setProcessChannelMode(QProcess::ForwardedChannels);node.setProcessChannelMode(QProcess::ForwardedChannels);
     QThreadPool pool;pool.setMaxThreadCount(1);std::atomic_int pending{0};bool stopping=false,transitioning=false,failed=false,controlledStop=false,healthInFlight=false,ready=false;
     QString launchedVersion,preparedVersion,preparationVersion;QElapsedTimer startup;QNetworkAccessManager network;
@@ -138,50 +144,19 @@ int runInstanceMain(QCoreApplication &app){
         // acquisition runtime. Only an explicit instance shutdown stops both.
         controlledStop=true;stopProcess(platform);
         const auto current=store.read();
-        if(current.value("operationStatus")=="pending"){
-            stopProcess(node);
-            if(!stopDatabase()){qCritical("managed database shutdown pending; refusing business rollback");app.exit(4);return;}
-            if(!store.rollback(current.value("version").toString(),code)){qCritical("instance rollback could not be persisted");app.exit(4);return;}
-            controlledStop=false;launchedVersion.clear();ready=false;
-            QTimer::singleShot(0,&app,launch);return;
-        }
         controlledStop=false;
         if(!store.phase("failed",code,current.value("version").toString())){qCritical("instance failure could not be persisted");app.exit(4);return;}
         if(!http.listen(address.toString(),quint16(port),&error)){qCritical("instance failure listener unavailable");app.exit(3);}
     };
     auto publicState=[&](QJsonObject state){state.remove("settings");return state;};
-    const auto dispatch=[&](const transport::HttpRequest &request,bool mutation,bool retry){
-        auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
-        const auto reject=[&](int status,const QString &code){promise->addResult(errorResponse(status,code));promise->finish();return future;};
-        if(stopping)return reject(503,"INSTANCE_STOPPING");
-        if(!request.query.isEmpty()||(!mutation&&!request.body.isEmpty()))return reject(400,"INSTANCE_INVALID_REQUEST");
-        if(mutation&&(request.headers.value("origin")!=parser.value("origin")
-            ||!sameToken(request.headers.value("x-instance-token").toLatin1(),token)))return reject(403,"INSTANCE_SETUP_DENIED");
-        QJsonObject body;if(mutation){QJsonParseError e;auto doc=QJsonDocument::fromJson(request.body,&e);body=doc.object();
-            if(request.body.size()>1024||e.error!=QJsonParseError::NoError||!doc.isObject()
-                ||!request.headers.value("content-type").startsWith("application/json")
-                ||(retry?body!=QJsonObject{{"schemaVersion","1"}}:body.size()!=4||body.value("schemaVersion")!="1"||body.value("expectedVersion")!="0"))return reject(400,"INSTANCE_INVALID_REQUEST");}
-        if(mutation&&!retry&&(!QSet<QString>{"forward","auxiliary","central"}.contains(body.value("business").toString())
-            ||!QRegularExpression("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$").match(body.value("operationId").toString()).hasMatch()))
-            return reject(400,"INSTANCE_INVALID_REQUEST");
-        if(pending.fetch_add(1)>=4){--pending;return reject(503,"INSTANCE_BUSY");}
-        pool.start(QRunnable::create([&,promise,body,mutation,retry]{
-            QString problem;auto state=mutation&&!retry?store.select(body.value("business").toString(),body.value("operationId").toString(),&problem):store.read(&problem);
-            auto response=state.isEmpty()?errorResponse(problem=="INSTANCE_SELECTION_CONFLICT"?409:503,problem=="INSTANCE_SELECTION_CONFLICT"?problem:"INSTANCE_SETTINGS_UNAVAILABLE")
-                :transport::HttpResponse::json(publicState(state));
-            response.headers.push_back(QPair<QByteArray,QByteArray>{"Cache-Control","no-store"});promise->addResult(response);promise->finish();--pending;
-            if(mutation&&!state.isEmpty()&&state.value("version")!="0")QMetaObject::invokeMethod(&app,[&]{
-                if(!stopping&&!transitioning&&platform.state()==QProcess::NotRunning){transitioning=true;QTimer::singleShot(250,&app,launch);}
-            },Qt::QueuedConnection);
-        }));return future;
-    };
-    http.addAsyncRoute("GET","/api/v1/instance",[&](const auto &r){return dispatch(r,false,false);});
-    http.addAsyncRoute("POST","/api/v1/instance/business",[&](const auto &r){return dispatch(r,true,false);});
-    http.addAsyncRoute("POST","/api/v1/instance/start",[&](const auto &r){return dispatch(r,true,true);});
+    http.addRoute("GET","/api/v1/instance",[&](const auto &request){
+        if(!request.query.isEmpty()||!request.body.isEmpty())return errorResponse(400,"INSTANCE_INVALID_REQUEST");
+        auto response=transport::HttpResponse::json(publicState(store.read()));
+        response.headers.push_back({"Cache-Control","no-store"});return response;
+    });
     http.addRoute("GET","/api/v1/web/business",[&](const auto &request){
         const auto state=store.read();
         if(!request.query.isEmpty()||!request.body.isEmpty())return errorResponse(400,"INSTANCE_INVALID_REQUEST");
-        if(state.value("phase")!="preparing")return errorResponse(503,"INSTANCE_RUNTIME_STARTING");
         QJsonObject body{{"schemaVersion","1"},{"state","fixed"},{"business",state.value("business")},{"version",state.value("version")},
             {"writable",false},{"reselectable",false},{"runtimeReady",false},{"instanceManaged",true}};
         for(const auto &key:{"operationId","operationBusiness","operationVersion","operationStatus","operationCode"})body.insert(key,state.value(key));
@@ -190,9 +165,9 @@ int runInstanceMain(QCoreApplication &app){
     const auto assets=web.assets();
     for(auto i=assets.cbegin();i!=assets.cend();++i){const auto path=i.key();http.addRoute("GET",path,[&,path](const auto &){
         auto response=web.asset(path);if(response.contentType.startsWith("text/html"))response.body.replace("<head>",
-            "<head><meta name=\"powercomm-profile\" content=\"instance-setup\"><meta name=\"powercomm-instance-token\" content=\""+token+"\">");return response;});}
+            "<head><meta name=\"powercomm-profile\" content=\"instance-status\">");return response;});}
     for(const auto &path:web.documentRoutes())if(!assets.contains(path))http.addRoute("GET",path,[&](const auto &){
-        auto response=web.index();response.body.replace("<head>","<head><meta name=\"powercomm-profile\" content=\"instance-setup\"><meta name=\"powercomm-instance-token\" content=\""+token+"\">");return response;});
+        auto response=web.index();response.body.replace("<head>","<head><meta name=\"powercomm-profile\" content=\"instance-status\">");return response;});
     launch=[&]{
         if(stopping)return;failed=false;transitioning=true;
         const auto state=store.read();const auto business=state.value("business").toString();
@@ -219,7 +194,7 @@ int runInstanceMain(QCoreApplication &app){
                     if(!http.boundPort()&&!http.listen(address.toString(),quint16(port),&error)){fail("INSTANCE_RUNTIME_CONFIGURATION_FAILED");return;}
                     preparationVersion=launchedVersion;
                     preparation.start("/usr/bin/python3",{helper,"--instance-dir",directory,"--instance-id",state.value("instanceId").toString(),
-                        "--version",launchedVersion,"--scada-config",settings.value("scadaConfig").toString(),"--scada-secrets",settings.value("scadaSecrets").toString(),
+                        "--version",launchedVersion,"--verify-only","--scada-config",settings.value("scadaConfig").toString(),"--scada-secrets",settings.value("scadaSecrets").toString(),
                         "--release-dir",QDir(info.absolutePath()).absoluteFilePath("../../..")});
                     if(!preparation.waitForStarted(3000)){fail("MANAGED_MYSQL_PREPARATION_FAILED");return;}
                     const auto version=preparationVersion;QTimer::singleShot(180000,&app,[&,version]{
@@ -327,12 +302,8 @@ int runInstanceMain(QCoreApplication &app){
     QObject::connect(&supervisor,&QTimer::timeout,&app,[&]{
         if(stopping||transitioning)return;
         const auto state=store.read();if(state.isEmpty()){fail("INSTANCE_SETTINGS_UNAVAILABLE");return;}
-        if(state.value("version")!="0"&&state.value("version")!=launchedVersion){
-            // A committed authenticated reselection is the only reason to stop
-            // the empty acquisition executor as part of a business transition.
-            controlledStop=true;http.stop();stopProcess(platform);stopProcess(node);
-            if(!stopDatabase()){qCritical("managed database shutdown pending; refusing business transition");app.exit(4);return;}
-            controlledStop=false;launch();return;
+        if(state.value("version")!="1"||state.value("business")!=parser.value("business")){
+            fail("INSTANCE_BUSINESS_CHANGED");return;
         }
         if(failed||ready||launchedVersion.isEmpty())return;
         if(startup.elapsed()>25000){fail("INSTANCE_RUNTIME_NOT_READY");return;}
@@ -353,8 +324,14 @@ int runInstanceMain(QCoreApplication &app){
     QObject::connect(&poll,&QTimer::timeout,&app,[&]{if(stopRequested)app.quit();});poll.start();
     const int result=app.exec();stopping=true;http.stop();pool.waitForDone();
     preparation.terminate();if(preparation.state()!=QProcess::NotRunning)preparation.waitForFinished(25000);
-    platform.terminate();node.terminate();
-    for(auto *process:{&platform,&node})if(process->state()!=QProcess::NotRunning&&!process->waitForFinished(5000)){process->kill();process->waitForFinished(1000);}
+    controlledStop=true;
+    // Let the platform finish its SQL transactions before stopping its database.
+    for(auto *process:{&platform,&node}){
+        process->terminate();
+        if(process->state()!=QProcess::NotRunning&&!process->waitForFinished(60000)){
+            process->kill();process->waitForFinished(1000);
+        }
+    }
     if(!stopDatabase()){qCritical("managed database shutdown pending");return 4;}
     return result;
 }

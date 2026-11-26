@@ -1,0 +1,10 @@
+{
+  "oldPackageId": "0.1.0-de99f2e82d4f-20261125T152737Z",
+  "newPackageId": "0.1.0-de99f2e82d4f-20261125T154726Z",
+  "release": "/home/epacs/powercommscada-instance-20261125/install/releases/0.1.0-de99f2e82d4f-20261125T154726Z",
+  "changedFiles": [
+    "bin/powercommscada-server"
+  ],
+  "sourceManifestSha256": "de547016f07df290a859fa28d9fad606af2f08a92013af9e537c04e8a75fed36",
+  "productVersion": "0.1.0"
+}

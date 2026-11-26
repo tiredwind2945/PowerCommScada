@@ -1,0 +1,249 @@
+{
+  "forwardGeometry": [
+    {
+      "display": "block",
+      "height": 632,
+      "position": "static",
+      "selector": "project-setup project-setup--central project-setup--local-forward",
+      "width": 1016,
+      "x": 248,
+      "y": 72
+    },
+    {
+      "display": "flex",
+      "height": 66,
+      "position": "sticky",
+      "selector": "ps-acquisition-header",
+      "width": 1016,
+      "x": 248,
+      "y": 72
+    },
+    {
+      "display": "flex",
+      "height": 554,
+      "position": "static",
+      "selector": "quick-forward quick-forward--central",
+      "width": 1016,
+      "x": 248,
+      "y": 150
+    },
+    {
+      "display": "flex",
+      "height": 474,
+      "position": "static",
+      "selector": "ps-channel-empty",
+      "width": 1016,
+      "x": 248,
+      "y": 150
+    },
+    {
+      "display": "flex",
+      "height": 64,
+      "position": "sticky",
+      "selector": "ps-acquisition-actions",
+      "width": 1016,
+      "x": 248,
+      "y": 640
+    }
+  ],
+  "auxGeometry": [
+    {
+      "display": "block",
+      "height": 632,
+      "position": "static",
+      "selector": "project-setup project-setup--central",
+      "width": 1001,
+      "x": 248,
+      "y": 72
+    },
+    {
+      "display": "flex",
+      "height": 66,
+      "position": "sticky",
+      "selector": "ps-acquisition-header",
+      "width": 1001,
+      "x": 248,
+      "y": 72
+    },
+    {
+      "display": "flex",
+      "height": 554,
+      "position": "static",
+      "selector": "quick-forward quick-forward--central",
+      "width": 1001,
+      "x": 248,
+      "y": 150
+    },
+    {
+      "display": "flex",
+      "height": 474,
+      "position": "static",
+      "selector": "ps-channel-empty",
+      "width": 1001,
+      "x": 248,
+      "y": 150
+    },
+    {
+      "display": "flex",
+      "height": 64,
+      "position": "sticky",
+      "selector": "ps-acquisition-actions",
+      "width": 1001,
+      "x": 248,
+      "y": 640
+    }
+  ],
+  "comparison": {
+    "sameHeaderAndContentYAndHeight": true,
+    "widthDelta": 15,
+    "widthDeltaReason": "辅控导航更长，文档产生 15px 滚动条；共用内容区域布局相同",
+    "editorDimensionsSame": true,
+    "commonEditorFieldsSame": true,
+    "platformExtraMappingFieldsInCollapsedAdvanced": true
+  },
+  "forwardEditor": {
+    "fields": [
+      {
+        "aria": "装置 1 的点表",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "file"
+      },
+      {
+        "aria": "采集通道装置 IP 地址",
+        "placeholder": "例如 192.168.1.10",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": "自动使用文件名",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": "选择点表后设置表头行",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "选择点表后设置信息体起始地址",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "采集通道端口",
+        "placeholder": "例如 2404",
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "采集通道公共地址",
+        "placeholder": "例如 1",
+        "tag": "INPUT",
+        "type": "number"
+      }
+    ],
+    "height": 252,
+    "width": 570
+  },
+  "auxiliaryEditor": {
+    "fields": [
+      {
+        "aria": "装置 1 的点表",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "file"
+      },
+      {
+        "aria": "采集通道装置 IP 地址",
+        "placeholder": "例如 192.168.1.10",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": "自动使用文件名",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": "选择点表后设置表头行",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "选择点表后设置信息体起始地址",
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "采集通道端口",
+        "placeholder": "例如 2404",
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": "采集通道公共地址",
+        "placeholder": "例如 1",
+        "tag": "INPUT",
+        "type": "number"
+      },
+      {
+        "aria": null,
+        "placeholder": null,
+        "tag": "SELECT",
+        "type": "select-one"
+      },
+      {
+        "aria": null,
+        "placeholder": "例如 Asia/Shanghai",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": "点表没有设备列时填写",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": null,
+        "tag": "SELECT",
+        "type": "select-one"
+      },
+      {
+        "aria": null,
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "aria": null,
+        "placeholder": null,
+        "tag": "INPUT",
+        "type": "text"
+      }
+    ],
+    "height": 252,
+    "width": 570
+  },
+  "auxiliaryAdvanced": {
+    "stateDefaultsDisabled": true,
+    "equipmentDisabled": true,
+    "modellingEnabled": true
+  },
+  "forwardErrors": [],
+  "auxiliaryErrors": []
+}

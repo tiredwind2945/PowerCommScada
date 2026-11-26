@@ -16,18 +16,22 @@ const {chromium}=require('playwright');
    page.setDefaultTimeout(6000);console.log('Checking',mode);
    if(cached) await page.addInitScript(({mode,cached})=>sessionStorage.setItem(`powercomm-publication:fixture-user-${mode}:fixture`,JSON.stringify(cached)),{mode,cached});
    await page.goto(`${origin}/?case=${mode}`);
-   if(['central-click','central-race','forward-click'].includes(mode)){await page.locator('#engineering-setup-root button').waitFor();await page.locator('#engineering-setup-root button').click();}
+   if(['central-click','central-race','forward-click','auxiliary-click','auxiliary-race','auxiliary-guard'].includes(mode)){await page.locator('#engineering-setup-root button').waitFor();await page.locator('#engineering-setup-root button').click();}
    else await page.waitForFunction(()=>JSON.parse(document.querySelector('#fixture-result').textContent).phase==='completed');
+   if(mode==='auxiliary-guard'){await page.getByRole('button',{name:'允许进入实时数据'}).waitFor();assert.equal(JSON.parse(await page.locator('#fixture-result').innerText()).navigation,'');const held=await page.evaluate(mode=>JSON.parse(localStorage.getItem(`powercomm-publication:fixture-user-${mode}:fixture`)),mode);assert.equal(held.autoRuntime,true,'a rejected route must not consume the publication intent');await page.getByRole('button',{name:'允许进入实时数据'}).click();}
    if(expected) try {await page.waitForFunction(()=>JSON.parse(document.querySelector('#fixture-result').textContent).navigation==='/ops');}catch(error){console.error('State',await page.locator('#fixture-result').innerText(),'Errors',errors,'Status',await page.locator('#publication-flow-status').textContent());throw error;}
    else {await page.waitForTimeout(300);assert.equal(JSON.parse(await page.locator('#fixture-result').innerText()).navigation,'');}
    const result=JSON.parse(await page.locator('#fixture-result').innerText());
-   if(['central-click','central-race','forward-click'].includes(mode))assert.equal(result.dispatched,1);
+   if(['central-click','central-race','forward-click','auxiliary-click','auxiliary-race','auxiliary-guard'].includes(mode))assert.equal(result.dispatched,1);
    else assert.equal(result.dispatched,0,'restoring completion must never dispatch again');
    if(mode==='forward-click')assert.equal(result.mappingReviewRequested,false,'one-click publication must not scan every point for the optional mapping browser');
-   if(expected){const stored=await page.evaluate(mode=>JSON.parse(sessionStorage.getItem(`powercomm-publication:fixture-user-${mode}:fixture`)),mode);assert.equal(stored.autoRuntime,false,'navigation consumes the one-shot intent');}
+   if(expected){const stored=await page.evaluate(mode=>JSON.parse(localStorage.getItem(`powercomm-publication:fixture-user-${mode}:fixture`)),mode);assert.equal(stored.autoRuntime,false,'navigation consumes the one-shot intent');}
    await context.close();
   }
   const saved={publicationId:'publish-fixture',revisionId:'draft-fixture',nodeId:'node-fixture',dispatchAttempted:true,autoRuntime:true};
+  await run('auxiliary-guard',{expected:true});
+  await run('auxiliary-race',{expected:true});
+  await run('auxiliary-click',{expected:true});
   await run('central-click',{expected:true});
   await run('forward-click',{expected:true});
   await run('central-race',{expected:true});

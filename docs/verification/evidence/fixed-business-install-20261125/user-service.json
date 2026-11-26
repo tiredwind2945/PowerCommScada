@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "unit": "powercommscada-f8c82e7340c83d52.service",
+  "enabledAndRestartIdentityAssertionsPassed": true,
+  "temporaryRootsRemoved": true,
+  "temporaryUnitRemoved": true,
+  "additionalInstanceRead": {
+    "path": "/api/v1/instance",
+    "status": 404,
+    "result": "unsupported on the existing business runtime; not counted as passed"
+  },
+  "existing18080BusinessRead": {
+    "business": "auxiliary",
+    "instanceManaged": true,
+    "operationBusiness": "auxiliary",
+    "operationCode": "",
+    "operationId": "dbcf3a5c-25fd-4b68-81f0-98081b1aa443",
+    "operationStatus": "completed",
+    "operationVersion": "1",
+    "reselectable": true,
+    "runtimeReady": true,
+    "schemaVersion": "1",
+    "state": "fixed",
+    "version": "1",
+    "writable": false
+  }
+}

@@ -28,15 +28,12 @@ test('集控等待内部工程上下文，不展示工程选择或未读取的�
   assert.doesNotMatch(html,/选择工程后查看告警/);
   assert.doesNotMatch(html,/<summary>选择工程<\/summary>|工程 ID|查询告警/);
   assert.match(html,/正在核验工程状态并读取告警/);
-  assert.match(html,/<button type="button" disabled="">刷新状态<\/button>/);
+  assert.match(html,/aria-label="刷新状态" disabled=""/);
   assert.doesNotMatch(html,/当前筛选范围内没有告警状态/);
   assert.doesNotMatch(html,/id="alarm-current-state-rows"/);
 });
 
-test('其他业务不套用集控折叠结构',()=>{
-  const html=render('auxiliary');
-  assert.doesNotMatch(html,/<summary>批量确认与检修<\/summary>/);
-  assert.doesNotMatch(html,/<summary>隔离历史重建<\/summary>/);
-  assert.match(html,/id="alarm-history-root"/);
-  assert.match(html,/id="alarm-anchor-root"/);
+test('辅控与集控使用相同的公共告警结构',t=>{
+  t.mock.method(Date,'now',()=>1700000000000);
+  assert.equal(render('auxiliary'),render('central'));
 });

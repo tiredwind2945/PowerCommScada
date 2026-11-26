@@ -26,6 +26,9 @@ test('all businesses mount the shared runtime navigation', () => {
   assert.match(render('central'), /id="central-runtime-navigation"/);
   assert.match(render('auxiliary'), /id="central-runtime-navigation"/);
   assert.match(render('forward'), /id="central-runtime-navigation"/);
+  for(const business of ['forward','auxiliary','central']){
+    assert.match(render(business), /id="central-runtime-navigation"[^>]*><div id="realtime-navigation-group" role="group" aria-labelledby="ops-tab-realtime"><div id="realtime-navigation-tab-slot"><\/div><div id="forward-runtime-navigation"/);
+  }
 });
 
 test('central child navigation is not offered when runtime workspace is unavailable', () => {

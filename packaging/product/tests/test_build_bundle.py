@@ -53,7 +53,8 @@ class BundleTests(unittest.TestCase):
         self.assertEqual((destination / 'deploy.py').stat().st_mode & 0o777, 0o600)
         result = subprocess.run([sys.executable, str(self.output), '--help'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('--access-host', result.stdout)
+        self.assertIn('--business', result.stdout)
+        self.assertIn('--directory', result.stdout)
 
     def test_guide_displays_verified_embedded_document_without_install(self):
         result = subprocess.run([sys.executable, str(self.output), '--guide'], capture_output=True, text=True)

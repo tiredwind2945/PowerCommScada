@@ -1,0 +1,15 @@
+{
+  "origin": "http://127.0.0.1:18080",
+  "business": "auxiliary",
+  "login": true,
+  "engineeringEmptyChannels": true,
+  "logout": true,
+  "businessSelectionControls": false,
+  "consoleErrors": [],
+  "afterServiceRestart": {
+    "loginVisible": true,
+    "business": "auxiliary",
+    "selectionControls": 0,
+    "reselectButtons": 0
+  }
+}

@@ -1,9 +1,9 @@
 @import './surface.css';
 /* Host adapters for the copied v2 surface, scoped to the auxiliary business. */
-.pc-app-shell[data-auxiliary-v2="true"] > .pc-brand-bar {display:none;}
-.pc-app-shell[data-auxiliary-v2="true"] > .pc-workspace-layout {display:block; min-height:100dvh;}
-.pc-app-shell[data-auxiliary-v2="true"] > .pc-workspace-layout > #workspace-navigation {display:none;}
-.pc-app-shell[data-auxiliary-v2="true"] .pc-workspace-main {padding:0; overflow:visible;}
+.pc-app-shell:has(.aux-v2-frame) > .pc-brand-bar {display:none;}
+.pc-app-shell:has(.aux-v2-frame) > .pc-workspace-layout {display:block; min-height:100dvh;}
+.pc-app-shell:has(.aux-v2-frame) > .pc-workspace-layout > #workspace-navigation {display:none;}
+.pc-app-shell:has(.aux-v2-frame) .pc-workspace-main {padding:0; overflow:visible;}
 .aux-v2-frame {min-height:100dvh; background:var(--bg);}
 .aux-v2-frame > .topbar {z-index:60;}
 .aux-v2-frame .top-right {position:relative;}

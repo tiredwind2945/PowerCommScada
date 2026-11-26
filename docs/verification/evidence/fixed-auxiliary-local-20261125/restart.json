@@ -1,0 +1,13 @@
+{
+  "service": "powercommscada-2b28a43a8f5da623.service",
+  "exitCode": 0,
+  "elapsedSeconds": 6.44,
+  "sameInstanceId": true,
+  "sameMysqlUuid": true,
+  "identity": [
+    "00f10139-4b1c-4e0a-8058-cc7453a11cd3",
+    "auxiliary",
+    1,
+    "running"
+  ]
+}

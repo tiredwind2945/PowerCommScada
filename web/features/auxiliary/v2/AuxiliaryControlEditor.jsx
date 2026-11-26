@@ -3,11 +3,13 @@ import {ControlEditor} from '../../control/ControlEditor.jsx';
 import {createEquipmentClient} from '../../equipment/client.mjs';
 import {publishedLightingScenes} from '../../control/intent.mjs';
 import {actionLabels,initialParameter} from '../../control/model.mjs';
+import '../../control/lighting-scene-editor.css';
 
 // The copied prototype's lighting rows edit the shared control scene model.
 // Saving, CAS, original-operation recovery and publication remain in ControlEditor.
 export function AuxiliaryControlEditor({context}){
- return <ControlEditor context={context} sceneOnly={context.controlSection==='lighting'} SceneEditorComponent={context.controlSection==='lighting'?LightingSceneEditor:undefined}/>;
+ const lighting=context.controlSection==='lighting';
+ return <><div className="pc-tabs" role="tablist" aria-label="控制配置内容">{[['actions','动作与联动'],['lighting','照明场景']].map(([id,label])=><button key={id} type="button" className="pc-tab" role="tab" aria-selected={lighting===(id==='lighting')} disabled={!!context.controlSectionLocked} onClick={()=>context.onControlSectionChanged?.(id)}>{label}</button>)}</div><ControlEditor context={context} sceneOnly={lighting} SceneEditorComponent={lighting?LightingSceneEditor:undefined}/></>;
 }
 
 export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,onChange,editable}){
@@ -35,7 +37,7 @@ export function LightingSceneEditor({context,revisionRowVersion,scenes,targets,o
   patch({steps:target?[...other,{targetId:target.targetId,parameter:initialParameter(target)}]:other});
  }
  function add(){const scene={sceneId:`light-${crypto.randomUUID().slice(0,8)}`,name:'新照明场景',enabled:false,steps:[]};onChange([...scenes,scene]);setSelected(scene.sceneId);}
- return <section className="cfg-lighting-editor" aria-label="照明场景草稿">
+ return <section className="cfg-lighting-editor pc-lighting-scene-editor" aria-label="照明场景草稿">
   <p>按回路指定开启、关闭或保持现状。保存为工程草稿，发布后才会出现在运行首页；新回路和未指定回路保持现状。</p>
   <div className="pc-control-actions"><button type="button" className="button" disabled={!editable||!directory||!lights.length||scenes.length>=16} onClick={add}>新增照明场景</button><button type="button" className="button" disabled={!context.visible||context.preview} onClick={()=>setRefresh(value=>value+1)}>刷新照明目录</button></div>
   {message&&<p role="status">{message}</p>}{directory&&!lights.length&&<p>当前草稿没有照明回路，请先配置照明设备及其控制目标。</p>}

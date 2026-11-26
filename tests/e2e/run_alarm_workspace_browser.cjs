@@ -1,11 +1,20 @@
 const {chromium}=require('playwright');const assert=require('node:assert/strict');
 (async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1280,height:800}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('http://127.0.0.1:5183/tests/alarm-workspace-reminder.html');
+ const business=process.env.ALARM_BUSINESS||'central';
+ await page.goto(`${process.env.ALARM_BASE_URL||'http://127.0.0.1:5183'}/tests/alarm-workspace-reminder.html?business=${business}`);
  const settings=page.locator('#alarm-settings'),badge=page.locator('#alarm-badge');
  assert.equal(await page.getByRole('complementary',{name:'工作区告警提醒'}).isVisible(),false);
  assert.equal(await badge.innerText(),'');
  await page.getByRole('button',{name:'告警',exact:true}).click();
+ await settings.getByRole('complementary',{name:'工作区告警提醒'}).waitFor();
+ assert.equal(await page.locator('main > .pc-alarm-workspace-reminder').count(),0);
+ assert.equal(await settings.locator('small').count(),0);
+ assert.equal(await page.getByRole('tooltip').count(),0);
+ await settings.getByRole('button',{name:'告警提醒说明',exact:true}).focus();
+ await page.getByRole('tooltip').filter({hasText:'开启后在本工程运行页面间持续提醒'}).waitFor();
+ await page.keyboard.press('Escape');
+ assert.equal(await page.getByRole('tooltip').count(),0);
  await settings.getByRole('button',{name:'开启工作区提醒',exact:true}).click();
  await settings.getByText('当前可见未确认活动告警：1 条',{exact:true}).waitFor();
  await badge.getByText('可见未确认 1 条',{exact:true}).waitFor();
@@ -23,7 +32,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await page.mouse.click(badgeBounds.x+badgeBounds.width/2,badgeBounds.y+badgeBounds.height/2);
  await settings.getByRole('button',{name:'停止工作区提醒',exact:true}).waitFor();
  await page.getByRole('button',{name:'切换工程',exact:true}).click();
- await settings.getByText('告警提醒 · q',{exact:true}).waitFor();
+ await settings.getByText('告警提醒',{exact:true}).waitFor();
  await settings.getByRole('button',{name:'开启工作区提醒',exact:true}).waitFor();
  assert.equal(await badge.innerText(),'');
  await settings.getByRole('button',{name:'开启工作区提醒',exact:true}).click();
@@ -37,5 +46,5 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  await badge.getByText('授权失效',{exact:true}).waitFor({timeout:10000});
  assert.equal(await settings.getByRole('button',{name:'开启提醒声音',exact:true}).isEnabled(),false);
  assert.deepEqual(errors,[]);
- console.log('PASS: alarm settings placement, sidebar status, tab persistence, failure recovery, project reset, workspace exit and permission revoke');
+ console.log(`PASS ${business}: alarm settings placement, sidebar status, tab persistence, failure recovery, project reset, workspace exit and permission revoke`);
  }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1);});

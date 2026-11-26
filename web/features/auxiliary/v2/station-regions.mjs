@@ -2,7 +2,7 @@
 // illustrations; it is not surveyed geometry or a second engineering authority.
 import {dataQuality,measurementInsight,sourceTimeText} from './measurement-presentation.mjs';
 import {rankIncidentAlarms} from './incident-workflow.mjs';
-import {isPendingAlarm} from './alarm-summary.mjs';
+import {isPendingAlarm} from '../alarm-summary.mjs';
 
 const FLOOR_ROOMS={
  1:[['控制室',70,64,330,250],['继保室',330,64,612,250],['通信室',612,64,890,250],['走廊',70,250,890,310],['蓄电池室',70,310,330,488],['消防泵房',330,310,612,488],['门厅',612,310,890,488]],

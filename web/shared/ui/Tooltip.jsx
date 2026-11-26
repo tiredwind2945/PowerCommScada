@@ -1,0 +1,56 @@
+import React,{Children,cloneElement,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {Info} from '@phosphor-icons/react';
+import './tooltip.css';
+
+// One non-interactive description for mouse, keyboard and touch. Actions keep their native events.
+export function Tooltip({content,children,toggleOnClick=false,className='',placement='bottom'}){
+ const child=Children.only(children),id=useId(),anchor=useRef(null),popup=useRef(null),pinned=useRef(false),timer=useRef(null);
+ const [open,setOpen]=useState(false),[position,setPosition]=useState(null);
+ const disabled=!!child.props.disabled;
+ const cancelClose=()=>clearTimeout(timer.current);
+ const close=()=>{cancelClose();pinned.current=false;setOpen(false);};
+ const show=()=>{if(content){cancelClose();setOpen(true);}};
+ const leave=()=>{if(!content)return;cancelClose();timer.current=setTimeout(()=>{if(!pinned.current&&!anchor.current?.contains(document.activeElement))setOpen(false);},120);};
+ useEffect(()=>()=>clearTimeout(timer.current),[]);
+ useEffect(()=>{
+  if(!open||!content)return;
+  const outside=event=>{if(!anchor.current?.contains(event.target)&&!popup.current?.contains(event.target))close();};
+  const escape=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}};
+  document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',escape,true);
+  return()=>{document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
+ },[open,content]);
+ useLayoutEffect(()=>{
+  if(!open||!content)return;
+  const update=()=>{
+   if(!anchor.current||!popup.current)return;
+   const a=anchor.current.getBoundingClientRect(),tip=popup.current,view=anchor.current.ownerDocument.defaultView;
+   const scale=tip.currentCSSZoom||tip.getBoundingClientRect().width/tip.offsetWidth||1;
+   tip.style.maxWidth=Math.min(320,(view.innerWidth-16)/scale)+'px';
+   tip.style.maxHeight=(view.innerHeight-16)/scale+'px';
+   const b=tip.getBoundingClientRect(),left=Math.max(8,Math.min(a.left+(a.width-b.width)/2,view.innerWidth-b.width-8));
+   const below=a.bottom+8,above=a.top-b.height-8;
+   const top=placement==='top'&&above>=8?above:below+b.height<=view.innerHeight-8?below:Math.max(8,above);
+   const next={left:left/scale,top:top/scale};setPosition(old=>old?.left===next.left&&old?.top===next.top?old:next);
+  };
+  update();window.addEventListener('resize',update);window.addEventListener('scroll',update,true);
+  const observer=new ResizeObserver(update);observer.observe(anchor.current);observer.observe(popup.current);
+  return()=>{window.removeEventListener('resize',update);window.removeEventListener('scroll',update,true);observer.disconnect();};
+ },[open,content,placement]);
+ const described=[child.props['aria-describedby'],open&&content?id:null].filter(Boolean).join(' ')||undefined;
+ return <span ref={anchor} className={`pc-tooltip-anchor ${className}`} data-disabled={disabled||undefined}
+  tabIndex={disabled&&content?0:undefined} role={disabled&&content?'group':undefined} aria-label={disabled?child.props['aria-label']:undefined} aria-describedby={disabled&&open&&content?id:undefined}
+  onPointerEnter={e=>{if(e.pointerType!=='touch')show();}} onPointerLeave={leave}
+  onFocusCapture={show} onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}}
+  onPointerDown={e=>{if(e.pointerType==='touch'&&!toggleOnClick)show();}}
+  onClickCapture={()=>{if(toggleOnClick){cancelClose();pinned.current=!pinned.current;setOpen(pinned.current);}}}>
+  {cloneElement(child,{'aria-describedby':described})}
+  {open&&content&&createPortal(<span ref={popup} id={id} role="tooltip" className="pc-tooltip" style={{left:position?.left||0,top:position?.top||0,visibility:position?'visible':'hidden'}} onPointerEnter={cancelClose} onPointerLeave={leave}>{content}</span>,anchor.current?.closest('dialog[open]')||document.body)}
+ </span>;
+}
+export function IconButton({label,icon,help,disabled=false,className='',...props}){
+ return <Tooltip content={help||label}><button {...props} type={props.type||'button'} className={`pc-control pc-control--icon ${className}`} aria-label={label} disabled={disabled}>{icon}</button></Tooltip>;
+}
+export function HelpTooltip({label='帮助',content}){
+ return <Tooltip content={content} toggleOnClick><button type="button" className="pc-control pc-control--icon pc-tooltip-help" aria-label={label}><Info size={18} aria-hidden="true"/></button></Tooltip>;
+}

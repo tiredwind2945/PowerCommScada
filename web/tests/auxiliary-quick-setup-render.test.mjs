@@ -16,7 +16,7 @@ try{const file=join(dir,'wizard.mjs');await writeFile(file,output.outputFiles[0]
 test('辅控快捷设置首先可选点表和图纸，保存及生成仍需明确操作',()=>{
  const html=renderToStaticMarkup(React.createElement(NewProjectWizard,{service:{},initialDraft:newAuxiliaryProject(),onBack(){}}));
  assert.match(html,/辅控工程快捷设置/);assert.match(html,/选择 采集来源 1 的点表/);assert.match(html,/选择 CAD 或 PDF 图纸/);
- assert.match(html,/下一步：工程信息/);assert.match(html,/不会连接现场/);assert.match(html,/DWG 需要服务端启用转换/);
+ assert.match(html,/下一步：工程信息/);assert.match(html,/aria-label="建模保存与生成说明"/);assert.match(html,/accept=".pdf,.dwg,.dxf"/);assert.doesNotMatch(html,/class="np-safety-note"|<p>按采集来源选择/);
  assert.doesNotMatch(html,/识别平面页、楼层、房间和设备位置/);
  assert.doesNotMatch(html,/aria-label="选择 采集来源 1 的点表"[^>]*disabled/);
 });

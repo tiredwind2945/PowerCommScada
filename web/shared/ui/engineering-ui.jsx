@@ -1,4 +1,5 @@
 import React, {useEffect, useId, useRef} from 'react';
+import {Tooltip} from './Tooltip.jsx';
 import devicesIcon from './icons/devices.svg';
 import pointsIcon from './icons/points.svg';
 import forwardIcon from './icons/forward.svg';
@@ -20,8 +21,14 @@ export function Icon({name, size = 18}) {
   return <img className={`eg-icon eg-icon-${name}`} src={engineeringIcons[name]} width={size} height={size} alt="" aria-hidden="true"/>;
 }
 export function Badge({children, tone = 'neutral'}) {return <span className={`eg-badge eg-badge-${tone}`}>{children}</span>;}
-export function Field({label, children, hint, error, className = ''}) {
-  return <label className={`eg-field ${className}`}><span>{label}</span>{children}{hint && <small>{hint}</small>}{error && <small className="eg-inline-error">{error}</small>}</label>;
+export function Field({label, children, hint, error, className = '', standard = false}) {
+  const id=useId(),errorId=useId();
+  if(standard){
+    const input=React.Children.only(children),controlId=input.props.id||id;
+    const control=React.cloneElement(input,{id:controlId,'aria-invalid':error?true:input.props['aria-invalid'],'aria-describedby':[input.props['aria-describedby'],error?errorId:null].filter(Boolean).join(' ')||undefined});
+    return <div className={`pc-field ${className}`}><label htmlFor={controlId}>{label}</label><Tooltip content={hint} placement={error?'top':'bottom'}>{control}</Tooltip>{error&&<small id={errorId} className="eg-inline-error">{error}</small>}</div>;
+  }
+  return <label className={`${standard ? 'pc-field' : 'eg-field'} ${className}`}><span>{label}</span>{children}{hint && <small>{hint}</small>}{error && <small className="eg-inline-error">{error}</small>}</label>;
 }
 export function EmptyState({title, children}) {return <div className="eg-empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>;}
 export function Dialog({title, titleAside, onClose, children, footer, wide = false, busy = false, drawer = false, showClose = true, className = ''}) {

@@ -1,0 +1,28 @@
+{
+  "scope": "Web source only; no deployment or real project/device/alarm writes",
+  "webTests": {
+    "passed": 1828,
+    "failed": 0,
+    "skipped": 0
+  },
+  "browser": {
+    "passed": true,
+    "scenarios": 8,
+    "errors": [],
+    "viewports": [
+      1920,
+      1366,
+      390
+    ],
+    "zoom": "CSS 200%, not native browser zoom"
+  },
+  "build": {
+    "modules": 666,
+    "resources": 40
+  },
+  "helpers": {
+    "alarm-summary.mjs": "b416c5d2018cf76e4ace709d1aae532032bbcfb4cdab3c5f6391b79ad2855704",
+    "location-presentation.mjs": "763d1687ae6af414a012ece6535ecaac397b4cc60422f6603138d8a4b08d5a1c",
+    "summary-presentation.mjs": "4e816e318abd54fd5ec7f76d3f04b359ee4ee9265d3c5d2ab9680245c5a3ffa9"
+  }
+}

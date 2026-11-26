@@ -5,13 +5,13 @@
 .quick-forward-heading p{margin:0;color:#68798d;font-size:13px;line-height:1.6}
 .quick-forward-step{color:#28726a;font-size:11px;font-weight:700;letter-spacing:.08em}
 .quick-forward-sources{border:0}
-.project-setup--local-forward .quick-forward{display:flex;flex-direction:column;box-sizing:border-box;height:max(400px,calc(100dvh - 166px));min-height:0}
-.project-setup--local-forward .quick-forward-sources{display:flex;flex:1 1 auto;min-height:0;min-width:0}
-.project-setup--local-forward .ps-acquisition-channels{display:flex;flex:1 1 auto;flex-direction:column;min-height:0}
-.project-setup--local-forward .ps-channel-table-wrap{flex:1 1 auto;min-height:0}
-.project-setup--local-forward .ps-channel-table th{position:sticky;top:0;z-index:1}
-.project-setup--local-forward .ps-channel-empty{display:flex;flex:1 1 auto;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;min-height:0}
-.project-setup--local-forward .ps-acquisition-actions{flex:none}
+.project-setup--central .quick-forward{display:flex;flex-direction:column;box-sizing:border-box;height:max(400px,calc(100dvh - 166px));min-height:0}
+.project-setup--central .quick-forward-sources{display:flex;flex:1 1 auto;min-height:0;min-width:0}
+.project-setup--central .ps-acquisition-channels{display:flex;flex:1 1 auto;flex-direction:column;min-height:0}
+.project-setup--central .ps-channel-table-wrap{flex:1 1 auto;min-height:0}
+.project-setup--central .ps-channel-table th{position:sticky;top:0;z-index:1}
+.project-setup--central .ps-channel-empty{display:flex;flex:1 1 auto;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;min-height:0}
+.project-setup--central .ps-acquisition-actions{flex:none}
 .project-setup .ps-acquisition-actions{position:sticky;bottom:0;z-index:1;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px;padding:12px 0;background:var(--pc-canvas,#f3f6fa)}
 .project-setup .ps-acquisition-actions>button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;font-size:13px;white-space:nowrap}
 .project-setup .ps-acquisition-actions>button.ps-primary{min-height:40px;padding:0 22px}

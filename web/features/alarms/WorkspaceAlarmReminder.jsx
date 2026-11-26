@@ -1,5 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {Bell,BellSlash,SpeakerHigh,SpeakerSlash} from '@phosphor-icons/react';
+import {HelpTooltip,IconButton} from '../../shared/ui/Tooltip.jsx';
 import {createAlarmClient} from './client.mjs';
 import {createWorkspaceReminder} from './workspace-reminder.mjs';
 import {validId} from './model.mjs';
@@ -32,14 +34,13 @@ export function WorkspaceAlarmReminder({context}){
   }catch{void created?.close().catch(()=>{});if(token===lifetime.current)setSoundMessage('声音不可用，文字提醒仍有效。');}
  }
  if(!context.visible||!validId(context.projectId))return null;
- const settings=<aside className="pc-alarm-workspace-reminder" aria-label="工作区告警提醒"><strong>告警提醒 · {context.projectId}</strong>
+ const settings=<aside className="pc-alarm-workspace-reminder" aria-label="工作区告警提醒"><strong>告警提醒</strong>
   <span role="status">{view.status==='current'?`当前可见未确认活动告警：${view.count} 条`:labels[view.status]}</span>
-  <button type="button" onClick={()=>{if(view.enabled){lifetime.current++;monitor.stop();void audio.current?.close().catch(()=>{});audio.current=null;setSound(false);}else monitor.start();}}>{view.enabled?'停止工作区提醒':'开启工作区提醒'}</button>
-  <button type="button" disabled={!view.enabled} onClick={()=>void toggleSound()}>{sound?'关闭提醒声音':'开启提醒声音'}</button>
-  {!context.central&&<button type="button" onClick={()=>callbacks.current.onOpenAlarms?.()}>查看告警</button>}
-  <small>在本工程运行页面间持续提醒；搁置、陈旧和不确定状态不响铃。{soundMessage}</small>
+  <IconButton label={view.enabled?'停止工作区提醒':'开启工作区提醒'} icon={view.enabled?<BellSlash size={18}/>:<Bell size={18}/>} aria-pressed={view.enabled} onClick={()=>{if(view.enabled){lifetime.current++;monitor.stop();void audio.current?.close().catch(()=>{});audio.current=null;setSound(false);}else monitor.start();}}/>
+  <IconButton label={sound?'关闭提醒声音':'开启提醒声音'} icon={sound?<SpeakerHigh size={18}/>:<SpeakerSlash size={18}/>} help={!view.enabled?'请先开启工作区提醒':sound?'关闭提醒声音':'开启提醒声音'} aria-pressed={sound} disabled={!view.enabled} onClick={()=>void toggleSound()}/>
+  <HelpTooltip label="告警提醒说明" content="开启后在本工程运行页面间持续提醒；搁置、陈旧和不确定状态不响铃。声音需单独开启。"/>
+  {soundMessage&&<span role="status">{soundMessage}</span>}
  </aside>;
- if(!context.central)return settings;
  const status=view.status==='current'?`可见未确认 ${view.count} 条`:({loading:'核对中',paused:'提醒暂停',unavailable:'读取失败',denied:'授权失效'})[view.status];
  const statusDetail=view.status==='current'?`当前可见未确认活动告警：${view.count} 条`:(labels[view.status]||'');
  return <>{context.settingsTarget&&createPortal(settings,context.settingsTarget)}{context.badgeTarget&&status&&createPortal(<span className="pc-alarm-navigation-status" title={statusDetail} aria-label={statusDetail}>{status}</span>,context.badgeTarget)}</>;

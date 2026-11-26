@@ -1,3 +1,4 @@
+import {businessModules} from '../../app/business-context.mjs';
 import {readPublicationCache,rememberPublicationCache,clearPublicationCache,publicationCacheKey} from '../../features/project/publication-cache.mjs';
 import {withPendingWriteLock} from '../../features/project/pending-write.mjs';
 import {recoverPublicationRead} from '../../features/project/publication-read.mjs';
@@ -25,6 +26,9 @@ export function mountScadaController({container, views: ui, ...initial}) {
   const opsTabs = container.querySelector('.ops-tabs');
   const opsPanel = container.querySelector('#ops-panel');
   const centralRuntimeSlot = container.closest?.('.pc-workspace-layout')?.querySelector('#central-runtime-navigation');
+  const realtimeNavigationGroup = centralRuntimeSlot?.querySelector('#realtime-navigation-group');
+  const realtimeTabSlot = realtimeNavigationGroup?.querySelector('#realtime-navigation-tab-slot');
+  let realtimeTabs;
   const unifiedNavigation = ['forward','auxiliary','central'].includes(initial.context?.business);
   const originalOpsTabOrder = opsTabs ? [...opsTabs.children] : [];
   const centralLabels = {realtime:'实时数据', screen:initial.context?.business==='central'?'接线图':'监控画面', history:'历史数据'};
@@ -42,6 +46,16 @@ export function mountScadaController({container, views: ui, ...initial}) {
     centralRuntimeSlot.append(opsTabs);
     opsTabs.setAttribute('aria-orientation', 'vertical');
     opsTabs.setAttribute('aria-label', '运行中心视图');
+    if (realtimeTabSlot) {
+      realtimeTabs = document.createElement('nav');
+      realtimeTabs.className = 'ops-tabs';
+      realtimeTabs.setAttribute('role', 'tablist');
+      realtimeTabs.setAttribute('aria-orientation', 'vertical');
+      realtimeTabs.setAttribute('aria-label', '实时数据视图');
+      const realtimeTab = opsTabs.querySelector('#ops-tab-realtime');
+      if (realtimeTab) realtimeTabs.append(realtimeTab);
+      realtimeTabSlot.append(realtimeTabs);
+    }
   }
   const engineeringLayout = container.querySelector('#engineering-layout');
   const forwardingNavigation = engineeringSidebar?.querySelector('#engineering-nav-forwarding');
@@ -85,7 +99,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
     navigationSlot.append(engineeringSidebar);
     container.dataset.engineeringNavigation = 'embedded';
   }
-  const dom = {querySelector: selector => container.querySelector(selector) || engineeringSidebar?.querySelector(selector) || opsTabs?.matches(selector) && opsTabs || opsTabs?.querySelector(selector) || centralMoreRuntime?.querySelector(selector) || engineeringMore?.matches(selector) && engineeringMore || engineeringMore?.querySelector(selector) || engineeringUsers?.matches(selector) && engineeringUsers};
+  const dom = {querySelector: selector => container.querySelector(selector) || engineeringSidebar?.querySelector(selector) || opsTabs?.matches(selector) && opsTabs || opsTabs?.querySelector(selector) || realtimeTabs?.querySelector(selector) || centralMoreRuntime?.querySelector(selector) || engineeringMore?.matches(selector) && engineeringMore || engineeringMore?.querySelector(selector) || engineeringUsers?.matches(selector) && engineeringUsers};
   function restoreEngineeringSidebar() {
     for (const item of originalEngineeringOrder) engineeringNavigation.append(item);
     if (engineeringMore && engineeringUsers && engineeringUsers.parentNode !== engineeringMore) engineeringMore.prepend(engineeringUsers);
@@ -96,6 +110,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
       opsTabs.setAttribute('aria-label', '运行监控视图');
       for (const [tab, label] of originalOpsTabLabels) tab.firstChild.nodeValue = label;
       for (const tab of originalOpsTabOrder) opsTabs.append(tab);
+      realtimeTabs?.remove();
       centralMoreRuntime?.remove();
     }
     if (forwardingNavigation && engineeringNavigation && forwardingNavigation.parentNode !== engineeringNavigation)
@@ -124,7 +139,8 @@ export function mountScadaController({container, views: ui, ...initial}) {
     updateAcquisition:'acquisition', update:'acquisition', updatePoints:'points', updateBindings:'points',
     updateControl:'control', updateControlRuntime:'control', updateWorkspaceAlarmReminder:'alarms'};
   ui = new Proxy(rawViews, {get(target, name) {
-    if (viewModules[name] && !activeModules.has(viewModules[name])) return () => {};
+    const module = name==='updateScreenRuntime'&&callbacks.context?.business==='auxiliary'?'equipment':viewModules[name];
+    if (module && !activeModules.has(module)) return () => {};
     return target[name];
   }});
   const requests = new Set();
@@ -253,12 +269,29 @@ function firstSetupLocked() {
 function navigate(path, afterNavigate) {
   if (disposed || !canNavigate(path, () => navigate(path, afterNavigate))) return false;
   if (path === "/password") { callbacks.onPassword?.(); return true; }
-  if (currentPath === '/engineering' && path !== '/engineering' && state.engineering.flow.enterRuntimeOnComplete) {
-    state.engineering.flow.enterRuntimeOnComplete = false;
-    if (state.engineering.flow.task) rememberSimplePublication(state.engineering.flow.task);
-  }
-  if (currentPath === '/engineering' && path !== '/engineering') state.engineering.runtimeAfterPublication = null;
-  callbacks.onNavigate?.(path, afterNavigate); return true;
+  const leavingEngineering = currentPath === '/engineering' && path !== '/engineering';
+  let committed = false;
+  const complete = () => {
+    if (committed) return;
+    committed = true;
+    if (leavingEngineering && state.engineering.flow.enterRuntimeOnComplete) {
+      state.engineering.flow.enterRuntimeOnComplete = false;
+      if (state.engineering.flow.task) rememberSimplePublication(state.engineering.flow.task);
+    }
+    if (leavingEngineering) state.engineering.runtimeAfterPublication = null;
+    afterNavigate?.();
+  };
+  if (callbacks.onNavigate?.(path, complete) === false) return false;
+  complete();
+  return true;
+}
+function rememberRuntimeSelection() {
+  const holder = callbacks.context?.runtimeSelection;
+  if (!holder) return;
+  holder.current = state.opsView === 'realtime' ? {
+    actorUserId:state.session?.user?.userId, business:callbacks.context?.business,
+    projectId:state.opsProjectId, publicationTarget:state.opsPublicationTarget || null,
+  } : null;
 }
 function availableRuntimeEntry() {
   return workspaces().some(workspace=>workspace.entryPath==='/ops')
@@ -273,7 +306,7 @@ function openProjectRuntime(projectId, {realtime = false, overview = false, publ
   state.opsAutoSelectScreen=view==='screen';state.opsView=view;
   if(overview)state.opsRealtimeOverviewRequest=(state.opsRealtimeOverviewRequest||0)+1;
   if(realtime){state.opsRuntimeRefreshVersion=(state.opsRuntimeRefreshVersion||0)+1;state.opsRealtimeOverviewRequest=0;}
-  void navigate('/ops');
+  void navigate('/ops', rememberRuntimeSelection);
 }
 function enterPublishedRuntime() {
   const data=state.engineering, intent=data.runtimeAfterPublication;
@@ -488,7 +521,7 @@ function renderEngineering() {
   data.pendingSources.screenBatch=screenOperations.length>0;
   data.pendingSources.equipmentOperation=equipmentOperations.length>0;
   data.pendingEdits=Object.values(data.pendingSources).some(Boolean);
-  if(screenOperations.length){data.screenRevisionId=screenOperations[0].revisionId;data.view='screens';data.browsingPublished=false;}
+  if(screenOperations.length){data.screenRevisionId=screenOperations[0].revisionId;data.view=callbacks.context?.business==='central'?'screens':'setup';data.browsingPublished=false;}
   else if(equipmentOperations.length){
     const revision=equipmentOperations[0].revisionId;
     if(data.view==='screens')data.screenRevisionId=revision;
@@ -661,6 +694,10 @@ function renderEngineering() {
     onPublish: revisionId=>{if(current())window.setTimeout(()=>{if(current())void publishSimpleConfiguration(revisionId);},0);},
     onPendingChange: pending => engineeringPendingChanged(pending, "forwarding"), onChanged: revisionId => changed("forwarding", revisionId)});
   ui?.updateControl?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId:data.controlRevisionId,controlSection:data.controlSection||'actions',
+    controlSectionLocked:data.pendingEdits||simpleFlowLocked(),onControlSectionChanged:section=>{
+      if(!current()||callbacks.context?.business!=='auxiliary'||data.pendingEdits||simpleFlowLocked()||!['actions','lighting'].includes(section))return;
+      data.controlSection=section;renderEngineering();
+    },
     refreshVersion:data.controlRefreshVersion, visible:data.view==="control", onPendingChange:pending=>engineeringPendingChanged(pending,"control"),onChanged:revisionId=>changed("control",revisionId)});
   ui?.updateEquipment?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId: data.equipmentRevisionId,
     openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: !data.browsingPublished&&data.view === "equipment"&&currentPath==='/engineering',
@@ -670,7 +707,7 @@ function renderEngineering() {
   ui?.updateIdentity?.({business:callbacks.context?.business,projectId, csrfToken: state.csrfToken, epoch: state.epoch, actorId: state.session?.user?.userId, activeRevisionId: selectedProject?.activeRevisionId,
     visible: currentPath === "/engineering" && data.view === "users", onSessionExpired: () => {if (current()) expireSession();},
     onPendingChange: pending => engineeringPendingChanged(pending, "identity")});
-  ui?.updateEquipmentPlacement?.({...commonContext,project:selectedProject,revisionId:callbacks.context?.business==='central'?'':data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
+  ui?.updateEquipmentPlacement?.({...commonContext,business:callbacks.context?.business,project:selectedProject,revisionId:callbacks.context?.business==='central'?'':data.screenRevisionId,readOnly:data.browsingPublished,canStartEditing:!!canEditProject,
     pending:!!data.pendingSources.placement,openReference:data.openReference,visible:callbacks.context?.business!=='central'&&data.view==='placement'&&currentPath==='/engineering',locked:flowLocked||data.creatingDraft||data.discoveringDrafts||Object.entries(data.pendingSources).some(([key,value])=>key!=='placement'&&value),
     onStartEditing:()=>{data.targetView='placement';void startSimpleEditing();},onReturn:()=>{if(!data.pendingEdits&&!simpleFlowLocked())returnToAuxiliaryDevice(data.openReference);},
     onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'placement');},onSaved:()=>{if(current()){draftChanged('screen',data.screenRevisionId);renderEngineering();}}});
@@ -740,6 +777,9 @@ function renderEngineering() {
       data.publication.updatedAt;
   }
   renderSimpleEngineering();
+  // Directory reads and legacy task checks can finish after the publication
+  // intent is ready. Recheck it when those gates render their settled state.
+  if (data.runtimeAfterPublication) void Promise.resolve().then(enterPublishedRuntime);
 }
 
 async function loadProjects(append = false, discoverDrafts = true) {
@@ -2889,6 +2929,7 @@ function openAuxiliaryEngineering(reference={}){
 
 function renderRoute() {
   if (disposed) return;
+  if (currentPath === '/ops') rememberRuntimeSelection();
   reportAuxiliaryFrame();
   for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
     dom.querySelector(`#ops-tab-${view}`)?.setAttribute("aria-selected", String(currentPath === "/ops" && !!state.session && state.opsView === view));
@@ -2908,8 +2949,7 @@ function renderRoute() {
   renderOpsViews();
   ui?.updateWorkspaceAlarmReminder?.({epoch:state.epoch,projectId:state.opsProjectId,
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
-    central:callbacks.context?.business==='central', settingsTarget:dom.querySelector('#ops-alarm-reminder-settings'), badgeTarget:dom.querySelector('#ops-alarm-reminder-status'),
-    onOpenAlarms:()=>{state.opsView='alarms';renderRoute();}});
+    settingsTarget:dom.querySelector('#ops-alarm-reminder-settings'), badgeTarget:dom.querySelector('#ops-alarm-reminder-status')});
   ui?.updateControlRuntime?.({business:callbacks.context?.business,epoch:state.epoch,visible:currentPath==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
     actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
   ui?.updateEquipmentRuntime?.({business:callbacks.context?.business,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
@@ -3182,7 +3222,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     const nextPath = next.visible === false ? "" : "/" + (next.workspace || "ops");
     const changedWorkspace = nextPath !== currentPath;
     callbacks = next;
-    const nextModules = new Set(Array.isArray(next.context?.modules) ? next.context.modules : []);
+    const nextModules = new Set(businessModules(Array.isArray(next.context?.modules) ? next.context.modules : [],next.context?.business));
     const changedModules = [...nextModules].sort().join(',') !== [...activeModules].sort().join(',');
     activeModules = nextModules;
     if (sessionIdentity !== identity || sessionBusiness !== next.context?.business) {
@@ -3200,6 +3240,15 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
         state.engineering.browsingPublished = false;
       }
       state.opsProjectId = ""; state.opsReturnReference = null; ++state.epoch;
+      const remembered = next.context?.runtimeSelection?.current;
+      if (nextPath === '/ops' && nextModules.has('monitoring')
+          && remembered?.actorUserId === next.session?.user?.userId
+          && remembered.business === next.context?.business) {
+        state.opsView = 'realtime'; state.opsProjectId = remembered.projectId || '';
+        // This reference selects a channel only after the new workspace reads
+        // its authorized published directory; it carries no data or grant.
+        state.opsPublicationTarget = remembered.publicationTarget || null;
+      }
       sessionIdentity = identity;
       sessionBusiness = next.context?.business;
     } else if (changedWorkspace || changedModules) {
@@ -3224,12 +3273,13 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
       state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
     }
-    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(callbacks.context?.business)?{reports:'monitoring'}:{})};
+    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:callbacks.context?.business==='auxiliary'?'equipment':'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(callbacks.context?.business)?{reports:'monitoring'}:{})};
     if (!activeModules.has(opsCapabilities[state.opsView]))
       state.opsView = (callbacks.context?.business === 'central' ? centralRuntimeDefault(activeModules) : runtimeEntry(callbacks.context?.business, activeModules)?.view)
         || Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
     for (const [view, capability] of Object.entries(opsCapabilities))
       dom.querySelector(`#ops-tab-${view}`).hidden = !activeModules.has(capability);
+    if (realtimeNavigationGroup) realtimeNavigationGroup.hidden = !activeModules.has('monitoring');
     if (centralMoreRuntime) centralMoreRuntime.hidden = !activeModules.has('control') && !activeModules.has('equipment');
     dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < (unifiedNavigation ? 1 : 2);
     if (unifiedNavigation && nextPath !== '/engineering') renderEngineeringView();

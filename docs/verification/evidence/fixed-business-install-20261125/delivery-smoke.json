@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "installer": "install/bin/powercommscada-installer.pyz",
+  "results": [
+    {
+      "business": "auxiliary",
+      "service": "process",
+      "instanceId": "e12d5497-c092-4a93-ab71-a21dda792896",
+      "ready": true
+    },
+    {
+      "business": "forward",
+      "service": "user",
+      "instanceId": "836c4e40-ecf3-4468-95f4-6a1af30edb7f",
+      "ready": true
+    }
+  ],
+  "userServiceRestart": true,
+  "temporaryInstanceCleaned": true
+}

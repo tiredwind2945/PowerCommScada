@@ -55,7 +55,6 @@
   .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #engineering-publication-view .publication-flow-actions {position:static;padding:0;border:0}
   @media(max-width:850px) {
     .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) .pc-workspace-main {padding:12px}
-    .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) #ops-panel .pc-alarm-panel {padding:12px}
   }
 }
 

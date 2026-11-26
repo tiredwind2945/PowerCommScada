@@ -45,7 +45,7 @@ async function assertStickyToolbar(page,selector){
     await page.evaluate(selector=>{window.scrollTo(0,0);const toolbar=document.querySelector(selector);if(!toolbar)throw Error('missing toolbar '+selector);const spacer=document.createElement('div');spacer.id='test-sticky-spacer';spacer.style.height='1400px';spacer.style.flexShrink='0';toolbar.parentElement.appendChild(spacer);},selector);
     await page.evaluate(()=>window.scrollTo(0,500));
     const position=await page.evaluate(async selector=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const header=document.querySelector('.pc-brand-bar'),bar=document.querySelector(selector),h=header.getBoundingClientRect(),b=bar.getBoundingClientRect();const hit=document.elementFromPoint(b.left+Math.min(40,b.width/2),b.top+Math.min(15,b.height/2));return {scroll:window.scrollY,headerTop:h.top,headerBottom:h.bottom,barTop:b.top,barBottom:b.bottom,headerPosition:getComputedStyle(header).position,barPosition:getComputedStyle(bar).position,barReachable:bar.contains(hit)};},selector);
-    const boundedForward=selector==='.sf-page--local-forward .sf-workspace-bar'&&position.scroll===0;
+    const boundedForward=selector==='.sf-page--workspace .sf-workspace-bar'&&position.scroll===0;
     if((position.scroll<100&&!boundedForward)||Math.abs(position.headerTop)>1||position.headerPosition!=='sticky'||position.barPosition!=='sticky'||(boundedForward?position.barTop<position.headerBottom:Math.abs(position.barTop-position.headerBottom)>2)||position.barBottom>800||!position.barReachable)throw Error(`sticky ${selector} ${width}px: ${JSON.stringify(position)}`);
     await page.evaluate(()=>{document.getElementById('test-sticky-spacer')?.remove();window.scrollTo(0,0);});
   }
@@ -275,9 +275,9 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish
     if(JSON.stringify(acquisitionTabStyle)!==JSON.stringify(forwardingTabStyle))throw Error(`top tab styles differ: ${JSON.stringify({acquisitionTabStyle,forwardingTabStyle})}`);
     page.off('request',observeForwarding);
     if(!forwardingReads.includes('/api/forward-local/v1/directory')||forwardingReads.includes('/api/forward-local/v1/configuration'))throw Error(`forwarding initial requests were not bounded: ${forwardingReads}`);
-    await assertStickyToolbar(page,'.sf-page--local-forward .sf-workspace-bar');
+    await assertStickyToolbar(page,'.sf-page--workspace .sf-workspace-bar');
     await page.setViewportSize({width:1280,height:720});
-    await assertViewportFill(page,'.sf-page--local-forward .sf-empty--targets','.sf-page--local-forward .sf-local-actions');
+    await assertViewportFill(page,'.sf-page--workspace .sf-empty--targets','.sf-page--workspace .sf-apply-actions');
     if(await page.getByRole('group',{name:'转发配置操作'}).getByText(/\d+ 个转发目标/).count())throw Error('forwarding footer still shows the target count');
     if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forwarding.png')});
     await page.getByRole('button',{name:'添加转发目标'}).click({timeout:15000});
@@ -404,13 +404,13 @@ async function guardedApply(page,button,pattern='**/api/forward-local/v1/publish
       console.log('forward insert and resizable column passed');return;
     }
     await page.getByRole('navigation',{name:'转发配置内容'}).getByRole('button',{name:'转发配置',exact:true}).click();
-    await assertViewportFill(page,'.sf-page--local-forward .sf-target-table-wrap','.sf-page--local-forward .sf-local-actions');
+    await assertViewportFill(page,'.sf-page--workspace .sf-target-table-wrap','.sf-page--workspace .sf-apply-actions');
     await assertRowBorders(page,'.sf-target-table');
     const forwardingTableStyle=await tableVisualStyle(page,'.sf-target-table');
     if(JSON.stringify(acquisitionTableStyle)!==JSON.stringify(forwardingTableStyle))throw Error(`table styles differ: ${JSON.stringify({acquisitionTableStyle,forwardingTableStyle})}`);
     if(!await page.locator('.sf-target-table tbody tr').first().evaluate(row=>{const cell=row.cells[2],main=cell.querySelector('.sf-target-address'),meta=cell.querySelector('.sf-target-address-meta');return !!main&&!!meta&&cell.querySelectorAll('small').length===1&&meta.textContent.includes('公共地址')&&meta.textContent.includes('允许接收方')&&meta.title.includes('127.0.0.1')&&getComputedStyle(meta).whiteSpace==='nowrap'&&main.getBoundingClientRect().bottom<=meta.getBoundingClientRect().top+4;}))throw Error('connection information should occupy two lines');
     if(process.env.FORWARD_HEIGHT_EVIDENCE)await page.screenshot({path:path.join(process.env.FORWARD_HEIGHT_EVIDENCE,'forward-targets.png')});
-    await assertLongTableScroll(page,'.sf-page--local-forward .sf-target-table-wrap');
+    await assertLongTableScroll(page,'.sf-page--workspace .sf-target-table-wrap');
     await page.getByRole('region',{name:'转发配置',exact:true}).getByRole('button',{name:'刷新',exact:true}).click();
     await page.getByRole('button',{name:'添加转发目标'}).click();
     const second=page.getByRole('dialog',{name:'添加转发目标'});

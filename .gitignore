@@ -50,6 +50,9 @@ build/
 Build/
 out/
 bin/
+!/install/bin/
+/install/bin/*
+!/install/bin/install.py
 obj/
 lib/
 libs/

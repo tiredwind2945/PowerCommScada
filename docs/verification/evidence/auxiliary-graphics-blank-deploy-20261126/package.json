@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/auxiliary-graphics-blank-20261126-artifacts/powercommscada-0.1.0-de99f2e82d4f-20261126T024741Z-x86_64.tar.gz",
+  "sha256": "b0c0c88b215703011c5f0784f7c68c296123cef29503f5a9a4df73b46b4d883b",
+  "installer": "/home/epacs/Code/powercommscada/.build/auxiliary-graphics-blank-20261126-artifacts/powercommscada-installer-0.1.0-de99f2e82d4f-20261126T024741Z-x86_64.pyz",
+  "installerSha256": "7ded6bce38460115684299ded3f9a24f16c021d2790e7c6cbbf393423338e105",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

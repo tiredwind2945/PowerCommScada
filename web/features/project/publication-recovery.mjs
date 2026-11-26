@@ -1,5 +1,5 @@
 // UI recovery never grants a server permission or retries a write.
-export const publicationDeniedMessage = '当前账号没有查询或执行发布任务的权限。仍可按已有权限编辑和保存草稿；发布请联系有权限的人员。';
+export const publicationDeniedMessage = '当前账号没有查询或执行发布任务的权限。仍可按已有权限编辑配置；保存并生效请联系有权限的人员。';
 export function publicationRestoreDenied(error, {dispatchAttempted = false} = {}) {
   return !dispatchAttempted && error?.status === 403 && error.code === 'PUBLICATION_ACCESS_DENIED';
 }
@@ -32,7 +32,7 @@ export function pendingPublicationState({dispatchAttempted, dispatchRejection, d
   };
   return {phase:dispatchAttempted ? 'publishing' : 'pending', dispatchAttempted:!!dispatchAttempted,
     message:dispatchAttempted ? '发布请求已受理，正在查询任务进度；系统不会重复下发。'
-      : '原任务尚未下发。点击“检查与发布”即可继续，完成后自动进入实时数据。'};
+      : '原任务尚未下发。点击“保存并生效”即可继续，完成后自动进入实时数据。'};
 }
 
 function configurationFailure(error) {

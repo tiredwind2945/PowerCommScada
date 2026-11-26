@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');const assert=require('node:assert/strict');const fs=require('node:fs/promises');
 (async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1400,height:1000},acceptDownloads:true});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(process.argv[2]);
+ await page.goto(process.argv[2]);await page.getByText('更多告警工具',{exact:true}).click();await page.locator('details.pc-alarm-advanced > summary').filter({hasText:/^保留告警历史$/}).click();
  await page.getByRole('textbox',{name:'历史点 ID',exact:true}).fill('point');
  await page.getByRole('button',{name:'查询历史告警',exact:true}).click();
  const downloadPromise=page.waitForEvent('download');

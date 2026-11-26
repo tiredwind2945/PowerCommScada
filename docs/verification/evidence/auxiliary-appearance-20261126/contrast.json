@@ -1,0 +1,32 @@
+[
+  {
+    "name": "正文",
+    "foreground": "#102e57",
+    "background": "#ffffff",
+    "contrast": 13.54
+  },
+  {
+    "name": "辅助文字",
+    "foreground": "#60718a",
+    "background": "#ffffff",
+    "contrast": 4.97
+  },
+  {
+    "name": "主按钮",
+    "foreground": "#ffffff",
+    "background": "#285fc5",
+    "contrast": 5.94
+  },
+  {
+    "name": "输入边界",
+    "foreground": "#748aa7",
+    "background": "#ffffff",
+    "contrast": 3.54
+  },
+  {
+    "name": "错误",
+    "foreground": "#bd414c",
+    "background": "#fff3f4",
+    "contrast": 4.82
+  }
+]

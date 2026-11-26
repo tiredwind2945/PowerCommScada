@@ -1238,8 +1238,13 @@ private slots:
     }
     void centralAcquisitionPreservesExistingScreensAndBaselines() {
         auto s=generated();
-        QVERIFY(!s.screens.isEmpty());
+        // Explicitly seed an existing diagram, independent of acquisition.
+        QJsonObject existing{{"schemaVersion",1},{"projectId",s.project.projectId},{"screenId","existing-screen"},{"name","Existing diagram"},
+            {"width",1200},{"height",720},{"background","#ffffff"},{"gridSize",20},{"elements",QJsonArray{}},{"resources",QJsonArray{}}};
+        s.screens.append({s.project.projectId,s.revision.revisionId,"existing-screen",1,encoded(existing)});
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        auto storedBaseline=input["generated"].toObject();storedBaseline["screens"]=QJsonObject{{"existing-screen",existing}};
+        input["generated"]=storedBaseline;
         const auto baseline=input["generated"].toObject();
         auto edited=QJsonDocument::fromJson(s.screens[0].sceneJson).object();
         edited["name"]="Operator edited screen";s.screens[0].sceneJson=encoded(edited);
@@ -1263,26 +1268,19 @@ private slots:
         QCOMPARE(repeated.projection.generated["screenKeys"],baseline["screenKeys"]);
         QCOMPARE(repeated.projection.screens.size(),original.size());
     }
-    void generatedOverviewSplitsAtSourceBudget_data(){
+    void auxiliaryAcquisitionDoesNotGenerateCategoryScreens_data(){
         QTest::addColumn<int>("count");
         for(int count:{31,32,33,117})QTest::newRow(qPrintable(QString::number(count)))<<count;
     }
-    void generatedOverviewSplitsAtSourceBudget(){
+    void auxiliaryAcquisitionDoesNotGenerateCategoryScreens(){
         QFETCH(int,count);auto s=snapshot();
         QByteArray csv="sourcePointId,name,type,ioa,typeId,unit,equipmentCode,equipmentName,category\n";
         for(int i=0;i<count;++i)csv+=QString("s%1,Fire %1,single_point,%2,30,,e%1,Device %1,fire\n").arg(i).arg(10000+i).toUtf8();
         replaceFiles(s,{upload(csv)});
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
-        QCOMPARE(plan.projection.screens.size(),(count+31)/32);QSet<QString> references;
-        for(const auto &screen:plan.projection.screens){
-            QVERIFY(screens::validateScreenSceneRecord(screen));int bindings=0;
-            for(const auto &v:QJsonDocument::fromJson(screen.sceneJson).object()["elements"].toArray()){
-                const auto binding=v.toObject()["binding"].toObject();if(binding.isEmpty())continue;
-                const auto id=binding["pointId"].toString();QVERIFY(!references.contains(id));references.insert(id);++bindings;
-            }
-            QVERIFY(bindings>0&&bindings<=32);
-        }
-        QCOMPARE(references.size(),count);
+        QCOMPARE(plan.projection.points.size(),count);
+        QVERIFY(plan.projection.screens.isEmpty());
+        QVERIFY(plan.projection.generated["screens"].toObject().isEmpty());
         s.channels=plan.projection.channels;s.points=plan.projection.points;s.screens=plan.projection.screens;
         s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(plan.projection.directory)};
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
@@ -1516,10 +1514,8 @@ private slots:
         const auto s=snapshot();QString error;QVERIFY2(validateEngineeringSetupRecord(s.setup,&error),qPrintable(error));
         const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
         QCOMPARE(plan.projection.channels.size(),1);QCOMPARE(plan.projection.points.size(),2);
-        QCOMPARE(plan.projection.directory.equipment.size(),2);QCOMPARE(plan.projection.screens.size(),2);
+        QCOMPARE(plan.projection.directory.equipment.size(),2);QVERIFY(plan.projection.screens.isEmpty());
         QVERIFY(plan.report.value("siteConnected")==false);QCOMPARE(s.project.activeRevisionId,QString{});
-        for(const auto &scene:plan.projection.screens)QVERIFY2(screens::validateScreenSceneRecord(scene,&error),qPrintable(error));
-        for(const auto &record:plan.projection.screens){const auto scene=QJsonDocument::fromJson(record.sceneJson).object();QVERIFY(scene["height"].toInt()<800);for(const auto &v:scene["elements"].toArray()){const auto element=v.toObject();if(element["kind"]=="value"&&element["text"]=="Smoke"){const auto states=element["binding"].toObject()["states"].toArray();QCOMPARE(states.size(),2);QCOMPARE(states[1].toObject()["label"].toString(),QString("1"));}}}
 
     }
     void filesFromSameAndDifferentManufacturersReserveUniqueSources() {
@@ -1541,7 +1537,7 @@ private slots:
     }
     void existingManualObjectsRequireAndHonorAnExplicitChoice_data() {
         QTest::addColumn<QString>("kind");QTest::addColumn<QString>("choice");
-        for(const auto &kind:QStringList{"channel","point","equipment","screen"})
+        for(const auto &kind:QStringList{"channel","point","equipment"})
             for(const auto &choice:QStringList{"keep_manual","use_source"})
                 QTest::newRow(qPrintable(kind+"-"+choice))<<kind<<choice;
     }
@@ -1561,10 +1557,6 @@ private slots:
             auto directory=initial.projection.directory;auto device=directory.equipment.first();id=device.equipmentId;field="name";sourceValue=device.name;
             device.name="Manual equipment label";manualValue=device.name;directory.equipment={device};
             s.directory={s.project.projectId,s.revision.revisionId,1,equipment::encodeEquipmentDirectory(directory)};
-        } else {
-            auto screen=initial.projection.screens.first();id=screen.screenId;field="name";
-            auto scene=QJsonDocument::fromJson(screen.sceneJson).object();sourceValue=scene[field];
-            scene[field]="Manual screen label";manualValue=scene[field];screen.sceneJson=encoded(scene);s.screens.append(screen);
         }
         const auto key=kind+"."+id;
         const auto blocked=planEngineeringSetup(s,{"node-1"});QVERIFY(!blocked.ready);QVERIFY(has(blocked,"UNOWNED_COLLISION"));
@@ -1580,7 +1572,6 @@ private slots:
             if(kind=="channel")return QJsonDocument::fromJson(encodeIec104ClientSettings(*plan.projection.channels.first().iec104Client)).object();
             if(kind=="point"){for(const auto &point:plan.projection.points)if(point.pointId==id)return point.name;}
             if(kind=="equipment"){for(const auto &device:plan.projection.directory.equipment)if(device.equipmentId==id)return device.name;}
-            if(kind=="screen"){for(const auto &screen:plan.projection.screens)if(screen.screenId==id)return QJsonDocument::fromJson(screen.sceneJson).object()[field];}
             return {};
         };
         QCOMPARE(selected(resolved),expected);
@@ -1682,7 +1673,7 @@ private slots:
     }
     void explicitIgnoredColumnAllowsConfirmedDefaultsWithoutChangingRawBytes() {
         auto s=snapshot();auto csv=goodCsv;csv.replace("environment\n","vendor-private-category\n");auto f=upload(csv);f["mapping"]=QJsonObject{{"category",-1}};f["defaults"]=QJsonObject{{"category","fire"}};replaceFiles(s,{f});
-        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QCOMPARE(plan.projection.screens.size(),1);
+        const auto plan=planEngineeringSetup(s,{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QVERIFY(plan.projection.screens.isEmpty());
         auto input=QJsonDocument::fromJson(s.setup.setupJson).object();QCOMPARE(input["sources"].toArray()[0].toObject()["files"].toArray()[0].toObject()["contentBase64"],f["contentBase64"]);
     }
     void explicitChannelCorrectionsOverrideFileConnectionColumns() {

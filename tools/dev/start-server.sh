@@ -9,10 +9,10 @@ cd -- "$repo_dir"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     cat <<'HELP'
 Usage: tools/dev/start-server.sh [--initialize-instance | --prepare-local | --version | server arguments]
-  --initialize-instance  Explicitly create a new SQLite instance; no MySQL checks.
+  --initialize-instance  Retired: use install/bin/install.py to choose and initialize a business.
   --prepare-local  Explicitly prepare the local development database and migrations; do not start.
   --version        Print the server version without preparing configuration or a database.
-  (default)        Start the SQLite instance, unless POWERCOMMSCADA_CONFIG selects a legacy platform.
+  (default)        Run the fixed instance selected by POWERCOMMSCADA_DEPLOYMENT.
 Use POWERCOMMSCADA_CONFIG for an existing custom configuration and
 POWERCOMMSCADA_SERVER_BIN to select a built or installed server executable.
 HELP
@@ -28,31 +28,12 @@ if [[ ${1:-} == --version || ${1:-} == -v ]]; then
     exec "$server_bin" --version
 fi
 
-# New instances choose their business before any platform configuration or
-# secret file is read. Existing platform installations remain explicit.
+if [[ -n ${POWERCOMMSCADA_DEPLOYMENT:-} ]]; then
+    exec python3 "$repo_dir/packaging/product/runtime.py" run --deployment "$POWERCOMMSCADA_DEPLOYMENT" --component Scada
+fi
 if [[ -z ${POWERCOMMSCADA_CONFIG:-} && ${1:-} != --prepare-local ]]; then
-    instance_dir="${POWERCOMMSCADA_INSTANCE_DIR:-$repo_dir/data/instance}"
-    instance_port="${POWERCOMMSCADA_INSTANCE_PORT:-8000}"
-    instance_origin="${POWERCOMMSCADA_INSTANCE_ORIGIN:-http://127.0.0.1:$instance_port}"
-    instance_args=(--binary "$server_bin" --data-dir "$instance_dir" --origin "$instance_origin" --port "$instance_port")
-    if [[ -n ${POWERCOMMSCADA_INSTANCE_SCADA_CONFIG:-} ]]; then
-        instance_args+=(--scada-config "$POWERCOMMSCADA_INSTANCE_SCADA_CONFIG")
-    fi
-    if [[ -n ${POWERCOMMSCADA_INSTANCE_SCADA_SECRETS:-} ]]; then
-        instance_args+=(--scada-secrets "$POWERCOMMSCADA_INSTANCE_SCADA_SECRETS")
-    fi
-    if [[ -n ${POWERCOMMSCADA_INSTANCE_NODE_CONFIG:-} ]]; then
-        instance_args+=(--managed-forward-config "$POWERCOMMSCADA_INSTANCE_NODE_CONFIG")
-    fi
-    if [[ ${1:-} == --initialize-instance ]]; then
-        if (( $# != 1 )); then exit 2; fi
-        exec python3 "$repo_dir/packaging/product/instance.py" init "${instance_args[@]}"
-    fi
-    if (( $# != 0 )); then
-        printf '[PowerCommSCADA] Select POWERCOMMSCADA_CONFIG for legacy server arguments.\n' >&2
-        exit 2
-    fi
-    exec python3 "$repo_dir/packaging/product/instance.py" run "${instance_args[@]}"
+    printf '[PowerCommSCADA] Run install/bin/install.py first and set POWERCOMMSCADA_DEPLOYMENT. Development SQL preparation remains --prepare-local; custom config requires POWERCOMMSCADA_CONFIG.\n' >&2
+    exit 2
 fi
 
 # Never silently replace a previous user-owned configuration with the default.

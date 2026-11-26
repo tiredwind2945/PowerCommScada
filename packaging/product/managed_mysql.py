@@ -129,7 +129,7 @@ def stop(process, client, directory, defaults):
             raise ManagedDatabaseError('managed MySQL shutdown was forced; inspect original journal')
 
 
-def ensure(directory, instance, version, config_path, credentials_path, release):
+def ensure(directory, instance, version, config_path, credentials_path, release, *, allow_initialize=True):
     directory=private(directory,True);config_path=private(config_path);credentials_path=private(credentials_path)
     selected(directory,instance,version,config_path,credentials_path)
     config=json.loads(config_path.read_text())
@@ -144,6 +144,8 @@ def ensure(directory, instance, version, config_path, credentials_path, release)
         # Existing state is never reinitialized, even when its files are missing.
         if not (data/'auto.cnf').is_file() or not (data/'mysql.ibd').is_file():raise ManagedDatabaseError('managed database state missing')
         return value
+    if not allow_initialize:
+        raise ManagedDatabaseError('managed database is not initialized; rerun the installer')
     executable=tools()
     if data.exists() or control.exists():raise ManagedDatabaseError('managed preparation journal exists; inspect original state')
     if credentials_path.read_text()!=prepare_mysql.TEMPLATE:raise ManagedDatabaseError('existing credentials cannot be replaced')
@@ -197,13 +199,14 @@ def shutdown(directory, instance):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stop',action='store_true')
+    parser.add_argument('--verify-only',action='store_true')
     for name in ('instance-dir','instance-id','version','scada-config','scada-secrets','release-dir'):parser.add_argument('--'+name,required=True)
     args=parser.parse_args()
     signal.signal(signal.SIGTERM,lambda *_: (_ for _ in ()).throw(InterruptedError('preparation stopped')))
     try:
         if args.stop:
             shutdown(Path(args.instance_dir),args.instance_id);return 0
-        value=ensure(Path(args.instance_dir),args.instance_id,args.version,Path(args.scada_config),Path(args.scada_secrets),Path(args.release_dir))
+        value=ensure(Path(args.instance_dir),args.instance_id,args.version,Path(args.scada_config),Path(args.scada_secrets),Path(args.release_dir),allow_initialize=not args.verify_only)
         print(json.dumps({'status':'ready','port':value['port'],'schema':value['schema']}))
     except Exception as error:
         # Report only stable categories, never commands, credentials or SQL.

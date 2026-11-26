@@ -1,6 +1,7 @@
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import {captureReceiveTimes} from './time-sort.mjs';
-import {publishedRuntimeChannel} from '../project/runtime-entry.mjs';
+import {initialRealtimeOverview, publishedRuntimeChannel} from '../project/runtime-entry.mjs';
+import {CurrentProjectState} from '../project/CurrentProject.jsx';
 import {runtimeSelectedPoints} from '../forwarding/runtime-selection.mjs';
 import {RuntimeStatus} from '../forwarding/RuntimeStatus.jsx';
 import {PointDetailsContent} from './PointDetailsContent.jsx';
@@ -212,7 +213,7 @@ export function DataBrowser({context}) {
   const [channels, setChannels] = useState(null), [channelKey, setChannelKey] = useState(''), [channelAfter, setChannelAfter] = useState(''), [channelTrail, setChannelTrail] = useState([]);
   const [channelError,setChannelError]=useState('');
   const [pointPage, setPointPage] = useState(null), [queryInput, setQueryInput] = useState(''), [query, setQuery] = useState(''), [pointKind, setPointKind] = useState(''), [exactPointId, setExactPointId] = useState(''), [readings, setReadings] = useState({});
-  const [runtimeOverview,setRuntimeOverview]=useState(()=>context.localForward?!context.refreshVersion&&!context.openPoint:!!context.overviewRequest);
+  const [runtimeOverview,setRuntimeOverview]=useState(()=>initialRealtimeOverview(context));
   const [compareMode, setCompareMode] = useState(false), [directoryOpen, setDirectoryOpen] = useState(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [selected, setSelected] = useState([]), [details, setDetails] = useState(null), [history, setHistory] = useState(null), [menu, setMenu] = useState(null), [refresh, setRefresh] = useState(0), [note, setNote] = useState(''), [failure, setFailure] = useState(false), [busy, setBusy] = useState(false), [projectBusy, setProjectBusy] = useState(false), [channelBusy, setChannelBusy] = useState(false);
@@ -419,7 +420,7 @@ export function DataBrowser({context}) {
     setTargetFilter(next);setDirectoryOpen(false);setDetails(null);setChannelKey(key||'');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');
   }
   function showOverview(){setRuntimeOverview(true);try {globalThis.sessionStorage?.removeItem(`forward-runtime:${projectId}:${currentRevisionId}`);} catch {}setTargetFilter(null);setChannelKey('');setQuery('');setQueryInput('');setExactPointId('');setPointKind('');setDetails(null);}
-  useEffect(()=>{if(context.localForward&&context.refreshVersion)setRuntimeOverview(false);},[context.localForward,context.refreshVersion]);
+  useEffect(()=>{if(['forward','auxiliary'].includes(context.business)&&context.refreshVersion)setRuntimeOverview(false);},[context.business,context.refreshVersion]);
   useEffect(()=>{if(sharedRealtime&&visible&&context.overviewRequest){restoredSelection.current=`forward-runtime:${projectId}:${currentRevisionId}`;showOverview();}},[context.overviewRequest,sharedRealtime,visible,projectId,currentRevisionId]);
   useEffect(()=>{if(!sharedRealtime||!visible)return;const overview=()=>showOverview();globalThis.addEventListener('powercomm:forward-runtime-overview',overview);return()=>globalThis.removeEventListener('powercomm:forward-runtime-overview',overview);},[sharedRealtime,visible,projectId,currentRevisionId]);
   useEffect(()=>{
@@ -504,6 +505,10 @@ export function DataBrowser({context}) {
       {projectId&&visible&&<RetentionTaskPanel key={`retention:${context.actorUserId||''}:${projectId}`} projectId={projectId} actorUserId={context.actorUserId} csrfToken={context.csrfToken} points={pointRows} onAccessLost={accessLost}/>}
     </section>;
   }
+  if (['forward','auxiliary'].includes(context.business) && sharedRealtime && (centralEmpty || projectError)) return <CurrentProjectState
+    state={{error:projectError?.message,retry:()=>setRefresh(value=>value+1),project:knownUnpublished?{projectId}:null,
+      emptyTitle:knownUnpublished?'工程尚未发布':'还没有可查看的点位',emptyMessage:knownUnpublished?'完成采集配置并生效后，即可查看实时点位。':'当前账号暂无可浏览实时数据的工程，请核验配置与访问权限。'}}
+    context={{...context,configurationLabel:'前往采集配置'}}/>;
   if (sharedRealtime && !centralEmpty && !projectError) return <section className="pc-data-app pc-central-realtime oc-page oc-realtime-page" aria-label="实时数据浏览">
     {sharedRealtime && visible && globalThis.document.getElementById('forward-runtime-navigation') && createPortal(<ForwardChannelTree channels={activeRevisionId?channels?.channels||[]:[]} configuration={activeRevisionId&&publishedForwarding?.projectId===projectId&&publishedForwarding?.revisionId===activeRevisionId?publishedForwarding.configuration:null} runtime={activeRevisionId&&runtimeSnapshot?.result?.projectId===projectId&&runtimeSnapshot?.result?.revisionId===activeRevisionId?runtimeSnapshot:null} inputs={activeRevisionId&&inputConfiguration?.projectId===projectId&&inputConfiguration?.revisionId===activeRevisionId?inputConfiguration:null} localChannelStates={context.localForward?localChannelStates:undefined} selection={targetFilter} loading={channelBusy} onSelect={showRuntimePoints} onDetails={target=>setRuntimeDetailRequest({...target,projectId,revisionId:activeRevisionId})}/>,globalThis.document.getElementById('forward-runtime-navigation'))}
     {sharedRealtime && !context.localForward && <RuntimeStatus projectId={projectId} activeRevisionId={currentRevisionId} visible={visible} onSessionExpired={context.onSessionExpired} onPoints={showRuntimePoints} detailRequest={runtimeDetailRequest} onConfigure={context.onConfigureRuntime} openReference={context.runtimeReference} onPublishedConfiguration={setPublishedForwarding} onRuntimeSnapshot={setRuntimeSnapshot} onInputConfiguration={setInputConfiguration}/>}

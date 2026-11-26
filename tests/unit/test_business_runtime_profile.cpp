@@ -24,6 +24,10 @@ private slots:
             config.businessPresentation=business;profile=loadBusinessRuntimeProfile(config,&error);
             QVERIFY(profile);QVERIFY(profile->fullScada());QVERIFY(profile->includesModule(u"alarm"));
             QVERIFY(profile->webModules().contains("alarms"));
+            QCOMPARE(profile->graphicalScreens(),QString(business)==u"central");
+            QCOMPARE(profile->includesModule(u"screens"),profile->graphicalScreens());
+            QCOMPARE(profile->webModules().contains("screens"),profile->graphicalScreens());
+            QVERIFY(profile->webModules().contains("equipment"));
         }
         config.businessPresentation="unexpected";QVERIFY(!loadBusinessRuntimeProfile(config,&error));
     }

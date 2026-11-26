@@ -9,13 +9,14 @@ import {tmpdir} from 'node:os';
 import {join, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: [new URL('../features/reports/Reports.jsx', import.meta.url).pathname, new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty', '.svg':'text'}, logLevel: 'silent',
-  plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true}));}}]});
-const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let Reports, LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation;
+const compiled = await build({entryPoints: [new URL('../features/reports/Reports.jsx', import.meta.url).pathname, new URL('../features/identity/LogWorkspace.jsx', import.meta.url).pathname, new URL('../app/AppShell.jsx', import.meta.url).pathname, new URL('../app/WorkspaceNavigation.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionWorkbench.jsx', import.meta.url).pathname, new URL('../features/common/AcquisitionPage.jsx', import.meta.url).pathname, new URL('../features/common/ForwardingWorkflow.jsx', import.meta.url).pathname, new URL('../features/common/ConfigurationNavigation.jsx', import.meta.url).pathname], bundle: true, write: false, outdir: 'unused-app-shell', format: 'esm', platform: 'node', loader: {'.css': 'empty', '.svg':'text'}, logLevel: 'silent',
+  plugins: [{name: 'shared-react', setup(builder) {builder.onResolve({filter: /^react(?:-dom)?(?:\/.*)?$/}, args => ({path: pathToFileURL(require.resolve(args.path)).href, external: true}));}}]});
+const temporary = await mkdtemp(join(tmpdir(), 'powercomm-app-shell-')); let Reports, LoginForm, PasswordForm, AcquisitionWorkbench, AcquisitionPage, ForwardingWorkflow, ConfigurationNavigation, WorkspaceNavigation, LogWorkspace;
 try {
   for (const file of compiled.outputFiles) await writeFile(join(temporary, basename(file.path).replace(/\.js$/, '.mjs')), file.text);
   ({Reports} = await import(pathToFileURL(join(temporary, 'Reports.mjs')).href));
   ({LoginForm, PasswordForm} = await import(pathToFileURL(join(temporary, 'AppShell.mjs')).href));
+  ({LogWorkspace} = await import(pathToFileURL(join(temporary, 'LogWorkspace.mjs')).href));
   ({WorkspaceNavigation} = await import(pathToFileURL(join(temporary, 'WorkspaceNavigation.mjs')).href));
   ({AcquisitionWorkbench} = await import(pathToFileURL(join(temporary, 'AcquisitionWorkbench.mjs')).href));
   ({ConfigurationNavigation} = await import(pathToFileURL(join(temporary, 'ConfigurationNavigation.mjs')).href));
@@ -32,7 +33,7 @@ test('workspace links cannot be followed during initial setup', () => {
 });
 
 test('one common login form keeps credentials in inputs and exposes no demo or node-address switch', () => {
-  const scada = render(LoginForm, {busy: false, onSubmit() {}});
+  const scada = render(LoginForm, {busy: false, onSubmit() {}, businessSetting:{state:'fixed',business:'forward'}});
   assert.match(scada, /id="username"/); assert.match(scada, /id="login-button"/); assert.doesNotMatch(scada, /管理令牌|name="token"/);
 });
 
@@ -84,10 +85,10 @@ test('configuration navigation keeps the editing section available and disables 
 test('fixed deployment business is shown read-only on login without offering other business choices', () => {
  const html=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary'}});
  const editable=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'fixed',business:'auxiliary',reselectable:true,version:'1'}});
- assert.match(editable,/重新选择/);assert.doesNotMatch(html,/重新选择/);
+ assert.doesNotMatch(editable,/重新选择|name="business"/);assert.doesNotMatch(html,/重新选择/);
  assert.match(html,/当前业务/);assert.match(html,/辅控系统/);assert.doesNotMatch(html,/name="business"/);
  const unset=render(LoginForm,{busy:false,onSubmit(){},businessSetting:{state:'unconfigured',business:null}});
- assert.doesNotMatch(unset,/首次登录选择业务后固定/);assert.match(unset,/name="business"/);
+ assert.doesNotMatch(unset,/首次登录选择业务后固定/);assert.doesNotMatch(unset,/name="business"|id="login-button"/);assert.match(unset,/执行安装器/);
 });
 
 
@@ -114,4 +115,24 @@ test('system information remains reachable before publishing while navigation gu
   }
   for (const business of ['forward',null,'unexpected'])
     assert.equal(render(Reports,{context:{business,visible:true}}),'');
+});
+
+test('forward and auxiliary use the same scrollable navigation and clock without changing central',()=>{
+  const props={id:'workspace-navigation',items:[{id:'systemInfo',label:'系统信息',path:'/system-info',group:'maintenance'}],modules:[],path:'/engineering',onNavigate(){}};
+  for(const business of ['forward','auxiliary']){
+    const html=render(WorkspaceNavigation,{...props,business});
+    assert.match(html,/pc-app-navigation--shared/);assert.match(html,/pc-navigation-scroll/);
+    assert.equal((html.match(/aria-label="当前时间与时区"/g)||[]).length,1);
+  }
+  const central=render(WorkspaceNavigation,{...props,business:'central'});
+  assert.doesNotMatch(central,/pc-app-navigation--shared|pc-navigation-clock|pc-navigation-scroll/);
+});
+
+test('common logs retain source notice and details without a second records table',()=>{
+  const props={toolbar:React.createElement('button',null,'刷新'),records:[{id:'1',time:'2026-11-26 11:00:00',level:'信息',source:'采集',content:'连接已建立',details:React.createElement('details',null,React.createElement('summary',null,'查看详情'),'原记录')}],loaded:true};
+  for(const notice of ['本次进程内存记录，重启后清空','持久审计记录']){
+    const markup=render(LogWorkspace,{...props,notice});
+    assert.equal((markup.match(/<table>/g)||[]).length,1);assert.match(markup,/时间（北京）/);assert.match(markup,/来源 \/ 动作/);
+    assert.match(markup,/连接已建立/);assert.match(markup,/原记录/);assert.match(markup,new RegExp(notice));
+  }
 });

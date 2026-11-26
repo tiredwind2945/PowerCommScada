@@ -13,16 +13,18 @@ QSet<QString> BusinessRuntimeProfile::webModules() const {
     if (!selected()) return result;
     result.unite({"acquisition", "points", "forwarding", "configuration", "communication",
                   "monitoring", "pointDiagnostics"});
-    if (fullScada()) result.unite({"equipment", "screens", "alarms", "control", "history"});
+    if (fullScada()) result.unite({"equipment", "alarms", "control", "history"});
+    if (graphicalScreens()) result.insert("screens");
     return result;
 }
 
 bool BusinessRuntimeProfile::includesModule(QStringView id) const {
     if (id == u"persistence" || id == u"identity") return true;
     if (!selected()) return false;
+    if (id == u"screens") return graphicalScreens();
     static const QSet<QString> shared{"project", "integration.powercore", "integration.forward",
         "realtime", "event", "history", "diagnostics"};
-    static const QSet<QString> scada{"equipment", "alarm", "report", "control", "rules", "screens"};
+    static const QSet<QString> scada{"equipment", "alarm", "report", "control", "rules"};
     return shared.contains(id.toString()) || (fullScada() && scada.contains(id.toString()));
 }
 

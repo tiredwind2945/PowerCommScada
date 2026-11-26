@@ -13,6 +13,7 @@ struct BusinessRuntimeProfile {
     QString business;
     bool selected() const { return !business.isEmpty(); }
     bool fullScada() const { return business == u"auxiliary" || business == u"central"; }
+    bool graphicalScreens() const { return business == u"central"; }
     QSet<QString> webModules() const;
     bool includesModule(QStringView id) const;
 };

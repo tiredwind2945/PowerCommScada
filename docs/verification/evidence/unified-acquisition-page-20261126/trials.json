@@ -1,0 +1,30 @@
+{
+  "forward": {
+    "root": "/tmp/pc-acquisition-reference-r7b0ud3k/instance",
+    "port": 58825,
+    "installation": {
+      "schemaVersion": 1,
+      "business": "forward",
+      "phase": "ready",
+      "instanceId": "d6ff34a3-4d03-4580-b99b-8f02908d9635",
+      "url": "http://127.0.0.1:58825/login",
+      "root": "/tmp/pc-acquisition-reference-r7b0ud3k/instance",
+      "service": "process",
+      "packageId": "0.1.0-de99f2e82d4f-20261125T160926Z"
+    }
+  },
+  "auxiliary": {
+    "root": "/tmp/pc-acquisition-aux-kxyu4m5h/instance",
+    "port": 55901,
+    "installation": {
+      "schemaVersion": 1,
+      "business": "auxiliary",
+      "phase": "ready",
+      "instanceId": "47bb3812-1330-4ff9-a2b7-96f43ed9b18d",
+      "url": "http://127.0.0.1:55901/login",
+      "root": "/tmp/pc-acquisition-aux-kxyu4m5h/instance",
+      "service": "process",
+      "packageId": "0.1.0-de99f2e82d4f-20261125T160926Z"
+    }
+  }
+}

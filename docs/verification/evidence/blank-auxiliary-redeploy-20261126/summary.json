@@ -1,0 +1,28 @@
+{
+  "serviceJournalErrorEntries": 0,
+  "linger": "yes",
+  "browser": {
+    "passed": true,
+    "url": "http://127.0.0.1:18080/engineering",
+    "fixedAuxiliary": true,
+    "emptyChannels": true,
+    "saveDisabled": true,
+    "publishDisabled": true,
+    "geometry": {
+      "documentWidth": 1265,
+      "height": 720,
+      "width": 1280
+    },
+    "errors": [],
+    "restartLoginVisible": true,
+    "loggedOut": true
+  },
+  "restart": {
+    "systemctlSucceeded": true,
+    "elapsedSeconds": 2.234
+  },
+  "oldIdentityDiscarded": true,
+  "oldPrivateMysqlDiscarded": true,
+  "oldCredentialsDiscarded": true,
+  "backupOrMigration": false
+}

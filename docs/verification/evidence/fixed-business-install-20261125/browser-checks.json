@@ -1,0 +1,23 @@
+{
+  "forward": {
+    "login": true,
+    "logout": true
+  },
+  "auxiliary": {
+    "wrongPassword": true,
+    "login": true,
+    "logout": true
+  },
+  "central": {
+    "login": true,
+    "logout": true
+  },
+  "widths": [
+    1920,
+    1366,
+    390
+  ],
+  "businessRadios": 0,
+  "reselectButtons": 0,
+  "native200PercentVerified": false
+}

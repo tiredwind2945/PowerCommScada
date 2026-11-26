@@ -1,0 +1,10 @@
+.pc-tooltip-anchor {position:relative;display:inline-flex;vertical-align:middle;min-width:0;max-width:100%}
+.pc-tooltip-anchor[data-disabled] {border-radius:var(--pc-control-radius,6px)}
+.pc-tooltip-anchor[data-disabled]>:disabled {pointer-events:none}
+.pc-tooltip-anchor:focus-visible {outline:2px solid var(--pc-focus,#4186f4);outline-offset:2px}
+.pc-tooltip {position:fixed;z-index:10000;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:8px 12px;border:1px solid var(--pc-border,#d7e2f2);border-radius:6px;background:var(--pc-surface,#fff);color:var(--pc-ink,#102e57);box-shadow:0 3px 12px #102e571f;font:400 13px/1.5 var(--pc-font,'Segoe UI','Microsoft YaHei',system-ui,sans-serif);white-space:pre-line;overflow-wrap:anywhere}
+button.pc-tooltip-help {--pc-field-size:var(--pc-compact-size,34px);flex:none;padding:0;border-color:transparent;background:transparent;color:var(--pc-muted,#60718a)}
+.pc-field>.pc-tooltip-anchor {display:flex;width:100%}
+.pc-field>.pc-tooltip-anchor>:is(input,select,textarea) {width:100%;font-weight:400}
+.pc-control--icon>svg {width:18px;height:18px;flex:none}
+.pc-heading-with-help {display:flex;align-items:center;gap:4px;min-width:0}

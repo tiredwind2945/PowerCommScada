@@ -1,0 +1,31 @@
+{
+  "url": "http://127.0.0.1:18080/ops",
+  "publicationRecords": [
+    {
+      "key": "powercomm-publication:builtin-admin:default-project",
+      "value": {
+        "publicationId": "publish-92dff0bf-a015-47bc-90f5-dff7b884180d",
+        "revisionId": "draft-5c073dae-fa7a-4aa7-b500-21ca9a73146c",
+        "nodeId": "node-1",
+        "dispatchAttempted": true,
+        "autoRuntime": false,
+        "runtimeTarget": {
+          "channelId": "channel-ccfae863-4a5d-4930-9fe5-5b04149b92f4",
+          "nodeId": ""
+        },
+        "inline": true,
+        "dispatchFailure": "",
+        "dispatchRejection": null
+      }
+    }
+  ],
+  "dom": {
+    "message": "",
+    "scripts": [
+      "http://127.0.0.1:18080/assets/index-B8a2r5uk.js"
+    ],
+    "selectedTabs": [
+      "ops-tab-screen"
+    ]
+  }
+}

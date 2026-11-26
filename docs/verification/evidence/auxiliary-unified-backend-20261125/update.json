@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-11-25T15:52:57.429682+00:00",
+  "service": "powercommscada-2b28a43a8f5da623.service",
+  "oldPackageId": "0.1.0-de99f2e82d4f-20261125T152737Z",
+  "newPackageId": "0.1.0-de99f2e82d4f-20261125T154726Z",
+  "elapsedSeconds": 6.813,
+  "instance": [
+    "00f10139-4b1c-4e0a-8058-cc7453a11cd3",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "sameMysqlUuid": true,
+  "sameConfigurationAndSecrets": true,
+  "sharedMysqlUnchanged": true,
+  "changedFiles": [
+    "bin/powercommscada-server"
+  ],
+  "rollbackUsed": false
+}

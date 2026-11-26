@@ -1,0 +1,210 @@
+{
+  "url": "http://127.0.0.1:37073/ops",
+  "view": [
+    "ops-tab-screen"
+  ],
+  "message": "设备业务页面\n图元画面\n重新读取\n\n当前没有可用工程，请在配置与维护中建立工程。",
+  "pointText": "",
+  "scopeFault": true,
+  "errors": [],
+  "contexts": [
+    {
+      "status": 200,
+      "authzVersion": "2",
+      "modules": [
+        "acquisition",
+        "alarms",
+        "communication",
+        "configuration",
+        "control",
+        "equipment",
+        "forwarding",
+        "history",
+        "identity",
+        "monitoring",
+        "pointDiagnostics",
+        "points",
+        "screens"
+      ]
+    },
+    {
+      "status": 200,
+      "authzVersion": "2",
+      "modules": [
+        "acquisition",
+        "alarms",
+        "communication",
+        "configuration",
+        "control",
+        "equipment",
+        "forwarding",
+        "history",
+        "identity",
+        "monitoring",
+        "pointDiagnostics",
+        "points",
+        "screens"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "status": 200,
+      "task": "completed",
+      "projectId": "default-project",
+      "revisionId": "draft-f49783ce-71c5-4645-995f-f52ae37e41e0"
+    },
+    {
+      "status": 201,
+      "task": "pending_authorization",
+      "projectId": "default-project",
+      "revisionId": "draft-e2f79ab8-de65-4418-ba60-2a2ad3c2f4c2"
+    },
+    {
+      "status": 200,
+      "task": "preparing",
+      "projectId": "default-project",
+      "revisionId": "draft-e2f79ab8-de65-4418-ba60-2a2ad3c2f4c2"
+    },
+    {
+      "status": 200,
+      "task": "completed",
+      "projectId": "default-project",
+      "revisionId": "draft-e2f79ab8-de65-4418-ba60-2a2ad3c2f4c2"
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/v1/web/host",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/login",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/web/context",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/setup",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/setup",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/screens/draft",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-channels/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-artifacts",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-artifacts",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-sources",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-tasks/dispatch",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/context",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    }
+  ]
+}

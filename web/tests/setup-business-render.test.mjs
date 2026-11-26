@@ -8,6 +8,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {publicationDeniedMessage} from '../features/project/publication-recovery.mjs';
 const require=createRequire(import.meta.url);
 const output=await build({entryPoints:['web/workspaces/engineering/ProjectSetup.jsx','web/workspaces/engineering/PublishedConfiguration.jsx','web/workspaces/engineering/AcquisitionChannels.jsx','web/features/points/CompactPointEditor.jsx','web/shared/ui/TablePagination.jsx'].map(p=>new URL('../../'+p,import.meta.url).pathname),bundle:true,write:false,define:{'import.meta.glob':'testAssets'},banner:{js:'const testAssets=()=>({});'},outdir:'unused',format:'esm',platform:'node',loader:{'.css':'empty','.svg':'text','.html':'text','.png':'dataurl'},logLevel:'silent',plugins:[{name:'react',setup(b){b.onResolve({filter:/^react(?:-dom)?(?:\/.*)?$/},args=>({path:pathToFileURL(require.resolve(args.path)).href,external:true}));}}]});
 const dir=await mkdtemp(join(tmpdir(),'setup-business-'));let ProjectSetup,PublishedConfigurationContent,AcquisitionChannels,CompactPointEditor,TablePagination;
@@ -28,7 +29,7 @@ test('forward backup entry supports an empty project and a saved draft',()=>{
 });
 test('forward setup starts in the selected business without choices, CAD or other business labels',()=>{
  const html=render(ProjectSetup,{context:{business:'forward',visible:true,revisionId:'draft',onRuntime:()=>{},project:{projectId:'p',name:'采集工程',status:'active',activeRevisionId:'published'}}});
- assert.doesNotMatch(html,/<h1>采集配置<\/h1>|填写点表和采集地址|转发可在采集运行后单独配置/);assert.match(html,/点表/);assert.match(html,/保存草稿/);assert.match(html,/发布/);assert.doesNotMatch(html,/进入转发配置/);
+ assert.doesNotMatch(html,/<h1>采集配置<\/h1>|填写点表和采集地址|转发可在采集运行后单独配置/);assert.match(html,/点表/);assert.doesNotMatch(html,/>保存草稿<\/button>/);assert.match(html,/>保存并生效<\/button>/);assert.doesNotMatch(html,/进入转发配置/);
  assert.doesNotMatch(html,/转发协议|接收端 IP 地址|本机监听 IP/);
  assert.match(html,/还没有采集通道/);assert.match(html,/添加采集通道/);
  assert.match(html,/aria-label="采集通道"/);assert.doesNotMatch(html,/转发区域/);
@@ -52,15 +53,15 @@ test('an unresolved publication explains why setup is locked and offers task rev
  assert.match(html,/原发布任务状态/);assert.match(html,/修改和发布暂时不可用/);
  assert.match(html,/<button type="button" class="eg-button primary" disabled="">.*添加采集通道<\/button>/);
  assert.match(html,/<button type="button">查看发布进度<\/button>/);
-  assert.match(html,/disabled=""[^>]*>检查与发布/);
+  assert.match(html,/disabled=""[^>]*>保存并生效/);
   assert.doesNotMatch(html,/存储历史数据/);
 });
 test('publication permission denial leaves configuration editing available and offers permission recheck',()=>{
- const html=render(ProjectSetup,{context:{business:'forward',visible:true,publicationDenied:true,publicationRecovery:{phase:'read_denied',message:'仍可编辑和保存草稿；发布请联系有权限的人员。'},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
+ const html=render(ProjectSetup,{context:{business:'forward',visible:true,publicationDenied:true,publicationRecovery:{phase:'read_denied',message:publicationDeniedMessage},project:{projectId:'p',name:'采集工程',status:'pending_activation'}}});
  assert.match(html,/<button type="button" class="eg-button primary">.*添加采集通道<\/button>/);
- assert.match(html,/仍可编辑和保存草稿/);
+ assert.match(html,/仍可按已有权限编辑配置/);
  assert.match(html,/<button type="button">重新核验发布权限<\/button>/);
- assert.match(html,/disabled=""[^>]*>检查与发布/);
+ assert.match(html,/disabled=""[^>]*>保存并生效/);
 });
 test('central setup explains the shared draft workflow without a second business selection',()=>{
  const html=render(ProjectSetup,{context:{business:'central',visible:true,project:{projectId:'p',name:'集控工程',status:'pending_activation'}}});
@@ -71,8 +72,8 @@ test('central setup explains the shared draft workflow without a second business
  assert.doesNotMatch(html,/大批量点表检查与候选提交|ps-central-batch|分批检查/);
  assert.doesNotMatch(html,/CAD|DXF|DWG|ps-cad|ps-central-drawings/);
  assert.doesNotMatch(html,/通道参数与点表映射|<label>通道名称<input|<label>采集协议<select><option/);
- assert.match(html,/保存草稿/);
- assert.match(html,/>检查与发布<\/button>/);
+ assert.doesNotMatch(html,/>保存草稿<\/button>/);
+ assert.match(html,/>保存并生效<\/button>/);
  assert.doesNotMatch(html,/选择业务类型|更换业务类型/);
 });
 test('every business draft exposes shared point maintenance within acquisition setup',()=>{
@@ -80,7 +81,8 @@ test('every business draft exposes shared point maintenance within acquisition s
  const html=render(ProjectSetup,{context:{business,visible:true,revisionId:'draft',project:{projectId:'p',name:'工程',status:'active',activeRevisionId:'published'}}});
  assert.match(html,/aria-label="采集配置内容"/);
  assert.match(html,/>采集点维护<\/button>/);
- assert.match(html,/>状态含义预设<\/button>/);
+ assert.match(html,/aria-label="高级配置"/);
+ assert.doesNotMatch(html,/>状态含义预设<\/button>/);
  assert.doesNotMatch(html,/设置状态含义预设|engineering-state-defaults-action/);
  assert.doesNotMatch(html,/aria-label="采集点维护"/);
  }
@@ -97,17 +99,18 @@ test('three businesses default to the same acquisition surface and auxiliary mod
   const html=render(ProjectSetup,{context:{business,visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});
   assert.match(html,/aria-label="采集配置"/);assert.match(html,/还没有采集通道/);
   assert.doesNotMatch(html,/辅控工程快捷设置|选择 CAD 或 PDF 图纸/);
-  assert.equal(html.includes('资料辅助建模'),business==='auxiliary');
+  assert.doesNotMatch(html,/资料辅助建模/);
+  assert.match(html,/aria-label="高级配置"/);
  }
  const extension=render(ProjectSetup,{context:{business:'auxiliary',auxiliarySetup:true,visible:true,project:{projectId:'p',name:'工程',status:'pending_activation'}}});
  assert.match(extension,/辅控工程快捷设置/);
 });
 
-test('auxiliary binding entry uses existing equipment workspace and requires its capability',()=>{
+test('auxiliary specialist settings do not add tabs to the shared acquisition page',()=>{
  const context={business:'auxiliary',visible:true,revisionId:'draft',project:{projectId:'p',name:'工程',status:'active'}};
- assert.match(render(ProjectSetup,{context:{...context,canOpenEquipment:true}}),/>设备与点位绑定<\/button>/);
+ assert.doesNotMatch(render(ProjectSetup,{context:{...context,canOpenEquipment:true}}),/>设备与点位绑定<\/button>/);
  assert.doesNotMatch(render(ProjectSetup,{context}),/>设备与点位绑定<\/button>/);
- assert.match(render(ProjectSetup,{context:{...context,canOpenEquipment:true,locked:true}}),/disabled=""[^>]*>设备与点位绑定/);
+ assert.match(render(ProjectSetup,{context:{...context,canOpenEquipment:true,locked:true}}),/aria-label="高级配置" disabled/);
 });
 
 
@@ -137,10 +140,10 @@ test('table pagination exposes total, first/previous/next/last, page size and a 
 });
 
 
-test('single-project configuration omits the project name while preserving draft and publication actions',()=>{
- for(const business of ['forward','auxiliary','central']){
-  const html=render(ProjectSetup,{context:{business,visible:true,revisionId:'draft',project:{projectId:'p',name:'工程名称不应成为页面标题',status:'active',activeRevisionId:'published'}}});
+test('single-project acquisition shares one save-and-apply action across all businesses',()=>{
+ for(const [business,localForward] of [['forward',true],['forward',false],['auxiliary',false],['central',false]]){
+  const html=render(ProjectSetup,{context:{business,localForward,visible:true,revisionId:'draft',project:{projectId:'p',name:'工程名称不应成为页面标题',status:'active',activeRevisionId:'published'}}});
   assert.doesNotMatch(html,/工程名称不应成为页面标题|ps-project-name|选择工程/);
-  assert.match(html,/保存草稿/);assert.match(html,/检查与发布/);
+  assert.doesNotMatch(html,/>保存草稿<\/button>|>检查与发布<\/button>/);assert.equal((html.match(/>保存并生效<\/button>/g)||[]).length,1);
  }
 });

@@ -1,0 +1,19 @@
+{
+  "tool": "cua_repl",
+  "origin": "http://127.0.0.1:18080",
+  "login": true,
+  "engineeringEmptyChannelText": "还没有采集通道",
+  "applyButtonCount": 1,
+  "applyDisabled": true,
+  "genericScreenEditorInPrimaryNav": false,
+  "monitoringText": "当前没有可用工程，请在配置与维护中建立工程。",
+  "monitoringIsAuxiliaryWeb": true,
+  "consoleErrors": [],
+  "validationLogout": true,
+  "postRestartBrowser": "After reload, browser subsequently entered Add acquisition channel editor with a point-table file and partial IP. This was not entered by the verification actions. Left current page and unsaved contents untouched; no further reload/logout.",
+  "screenshots": [
+    "engineering.jpg",
+    "monitor.jpg",
+    "restart-initial-engineering.jpg"
+  ]
+}

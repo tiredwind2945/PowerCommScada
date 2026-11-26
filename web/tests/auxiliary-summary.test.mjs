@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compactSignalLabel,binarySignalPresentation,compactPointTime} from '../features/auxiliary/native/summary-presentation.mjs';
+import {compactSignalLabel,binarySignalPresentation,compactPointTime} from '../features/auxiliary/summary-presentation.mjs';
 const bit=(value,current=true)=>({valueKind:'singlePoint',value:String(value),current});
 test('approved signal vocabulary separates operating state, mode and faults',()=>{
   assert.deepEqual(binarySignalPresentation(bit(true),'运行状态'),{role:'operation',active:true,text:'运行中'});

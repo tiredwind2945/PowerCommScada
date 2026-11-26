@@ -1,5 +1,7 @@
 # PowerCommSCADA
 
+当前普通安装入口为 `install/bin/install.py`：安装时确定业务并完成数据库初始化，重新安装会提示并删除指定实例目录的全部旧数据。日常登录只认证；使用方法见[安装说明](packaging/product/ONE-CLICK.md)及[ADR-0012](docs/architecture/ADR-0012-安装确定业务与全量重装.md)。
+
 采集转发、电力辅控和集控共用的模块化产品仓库。C++17 / Qt6 服务端统一构建 **Forward + SCADA Server** 两个独立进程，平台提供唯一 Web 管理入口；协议与采集编排复用外部 `PowerCommFramework`。
 
 转发、辅控、集控均默认 `combined`，也可按 `center` / `node` 分机部署。平台持有正式工程和发布权威，Forward 保存已应用运行子集；草稿、已发布版本与节点实际版本分别呈现。见 [ADR-0009](docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md)。

@@ -1,0 +1,45 @@
+{
+  "passed": true,
+  "url": "http://127.0.0.1:18080/login",
+  "packageId": "0.1.0-de99f2e82d4f-20261126T024741Z",
+  "releaseEligible": false,
+  "instance": [
+    "2895aedd-1dc1-40eb-b09c-063e7e7cab83",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "mysql": {
+    "serverUuid": "d353ecdd-e943-11f1-9ab0-48ea624ba0e3",
+    "port": 36775,
+    "schema": 65
+  },
+  "countsAtDeploymentAcceptance": {
+    "points": 0,
+    "channels": 0,
+    "projects": 1,
+    "published": 0,
+    "revisions": 0,
+    "migration": 65
+  },
+  "health": "ok",
+  "healthChecks": 40,
+  "servedResources": 40,
+  "service": {
+    "TimeoutStopUSec": "3min",
+    "MainPID": "627106",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "KillMode": "mixed",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "serviceErrors": 0,
+  "sharedMysqlUnchanged": true,
+  "previewUnchanged": true,
+  "oldDataMigrated": false,
+  "installerUpdated": true,
+  "projectWrittenByVerification": false,
+  "userEditorPreservedAfterAcceptance": true
+}

@@ -1,0 +1,41 @@
+{
+  "passed": true,
+  "webTests": 1828,
+  "finalFocusedTests": 41,
+  "controllerBrowserScenarios": 9,
+  "inplaceBrowserPassed": true,
+  "baselineRaceReproduced": true,
+  "packageId": "0.1.0-de99f2e82d4f-20261126T010134Z",
+  "instance": [
+    "642cdd8d-e2d7-4fa9-9d26-1e641c59b87b",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "oldCounts": {
+    "points": 2136,
+    "channels": 1,
+    "projects": 1,
+    "published": 1,
+    "revisions": 1,
+    "migration": 65
+  },
+  "newCounts": {
+    "points": 0,
+    "channels": 0,
+    "projects": 1,
+    "published": 0,
+    "revisions": 0,
+    "migration": 65
+  },
+  "serviceJournalErrorEntries": 0,
+  "linger": "yes",
+  "sharedMysqlUnchanged": true,
+  "previewUnchanged": true,
+  "sourceSha256": {
+    "web/hosts/scada/controller.js": "0e2ab9656457f431d6519fea98c0dbad82cc341ed12efc25dc02a736f597ee42",
+    "web/workspaces/engineering/ProjectSetup.jsx": "24288042b9675eb0d25dd142ecdf2b4ff107aed1fabedcf0214ea66477353aec",
+    "web/workspaces/engineering/AcquisitionChannels.jsx": "fd8e533fc44d5817726253a193e0778dbf3a82ed4b18784c33e8d0c98b40c44c",
+    "web/features/project/publication-recovery.mjs": "148794de08ace9fd7f7c66151442239cf3eda1874219901afcfea0275fca24d0"
+  }
+}

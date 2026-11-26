@@ -36,7 +36,7 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
     if(locked||loading||!sourcePoints)return;
     if(!selectedIds.length){setError('请先选择采集通道。');return;}
     const startIoa=Number(start);
-    if(!start.trim()||!Number.isInteger(startIoa)||startIoa<1||startIoa>0xffffff){setError(localForward?'转发起始点号须为 1–16777215 的整数。':'输出起始 IOA 须为 1–16777215 的整数。');return;}
+    if(!start.trim()||!Number.isInteger(startIoa)||startIoa<1||startIoa>0xffffff){setError('转发起始点号须为 1–16777215 的整数。');return;}
     const first=Number(firstPoint), last=lastPoint.trim()?Number(lastPoint):Infinity;
     if((!Number.isSafeInteger(first)||first<1||(last!==Infinity&&(!Number.isSafeInteger(last)||last<first)))){setError('请输入有效的点号范围，结束点号不能小于起始点号。');return;}
     if(!sourcePoints.every(point=>Number.isSafeInteger(point.sourceOrder)&&point.sourceOrder>0&&Number.isSafeInteger(point.sourceSheetOrder)&&point.sourceSheetOrder>0&&typeof point.sourceSheet==='string')){setError('所选通道未完整保存点表原始顺序，请重新导入并核对原点表。');return;}
@@ -45,7 +45,7 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
       const options={channelIds:selectedIds,points:selectedPoints,pointType,startIoa,useSourceOrder:true,revisionRowVersion:page.revisionRowVersion,baseline:JSON.stringify({destination:selected,mappings,ranges})};
       const plan=planIec104ChannelBatch({destination:selected,mappings,ranges,...options});
       setPreview({options,plan});setPreviewPage(1);setError('');
-    }catch(e){setPreview(null);setError(localForward?(e.message||'无法生成编号预览，请重试。').replaceAll('输出 IOA','转发点号').replaceAll('起始 IOA','起始点号'):(e.message||'无法生成编号预览，请重试。'));}
+    }catch(e){setPreview(null);setError((e.message||'无法生成编号预览，请重试。').replaceAll('输出 IOA','转发点号').replaceAll('起始 IOA','起始点号'));}
   }
   async function apply(){
     if(locked||loading||applying.current||!preview?.plan.rows.length)return;
@@ -64,7 +64,7 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
     const available=point.sourceKind!=='calculated'&&sourceEligibility(point,selected.nodeId).eligible&&sourceCanRun(point,selected)&&Number.isInteger(input?.ioa)&&input.ioa>=1&&input.ioa<=0xffffff;
     return {point,input,existing,candidate,status:existing?'已加入':(point.sourceOrder<Number(firstPoint)||(lastPoint.trim()&&point.sourceOrder>Number(lastPoint)))?'范围外':available?'可新增':'不可转发'};
    }).sort((a,b)=>(order.get(a.input?.channelId)??Infinity)-(order.get(b.input?.channelId)??Infinity)||((a.point.sourceSheetOrder??Infinity)-(b.point.sourceSheetOrder??Infinity)||(a.point.sourceOrder??Infinity)-(b.point.sourceOrder??Infinity))||(a.point.id<b.point.id?-1:a.point.id>b.point.id?1:0));
-  },[sourcePoints,mappings,preview,selectedKey,selected,localForward,pointType,firstPoint,lastPoint]);
+  },[sourcePoints,mappings,preview,selectedKey,selected,pointType,firstPoint,lastPoint]);
   const pages=Math.max(1,Math.ceil(rows.length/previewPageSize));
   return <div className="fps-bulk" aria-label="按通道选择转发点">
     <aside className="fps-bulk-channels" aria-label="采集通道">
@@ -87,12 +87,12 @@ export function Iec104ChannelSelection({selected, mappings, ranges, channels, cl
       {sourcePoints?.some(point=>!Number.isSafeInteger(point.sourceOrder)||point.sourceOrder<1||!Number.isSafeInteger(point.sourceSheetOrder)||point.sourceSheetOrder<1||typeof point.sourceSheet!=='string')&&<p className="sf-error" role="status">所选通道未完整保存点表原始顺序，请重新导入并核对原点表后按点号选择。</p>}
       {error&&<p className="sf-error" role="alert">{error}{!sourcePoints&&selectedIds.length>0&&!loading&&<button type="button" disabled={locked} onClick={()=>setRetry(value=>value+1)}>重试读取</button>}</p>}
       {loading&&<p role="status">正在读取所选通道的采集点，请稍候…</p>}
-      <div className="fps-bulk-preview-title"><strong>采集点位</strong>{preview?<span>新增 {preview.plan.rows.length} 点，已加入 {preview.plan.alreadySelected} 点，不可转发 {preview.plan.skipped} 点</span>:sourcePoints&&<span>共 {rows.length} 点，生成预览后显示新增点的{localForward?'转发点号':'输出 IOA'}</span>}</div>
+      <div className="fps-bulk-preview-title"><strong>采集点位</strong>{preview?<span>新增 {preview.plan.rows.length} 点，已加入 {preview.plan.alreadySelected} 点，不可转发 {preview.plan.skipped} 点</span>:sourcePoints&&<span>共 {rows.length} 点，生成预览后显示新增点的转发点号</span>}</div>
       <div className="fps-table-wrap fps-bulk-preview" role="region" aria-label="采集点位及编号预览" tabIndex={0}>
-        <table className="fps-table"><thead><tr><th>采集通道</th><th>工作表</th><th>点表序号</th><th>点名称</th><th>类型</th>{!localForward&&<th>采集 IOA</th>}<th>{localForward?'转发点号':'输出 IOA'}</th><th>状态</th></tr></thead><tbody>{rows.slice((previewPage-1)*previewPageSize,previewPage*previewPageSize).map(row=><tr key={row.point.id}><td>{names.get(row.input?.channelId)||row.input?.channelId||'—'}</td><td>{[row.point.sourceFileName,row.point.sourceSheet].filter(Boolean).join(' / ')||'点表'}</td><td>{row.point.sourceOrder??'—'}</td><td>{row.point.name}</td><td>{row.point.type==='analog'?'遥测':'遥信'}</td>{!localForward&&<td>{row.input?.ioa??'—'}</td>}<td>{row.existing?.iec104Address?.ioa??row.candidate?.outputIoa??'—'}</td><td>{row.status}</td></tr>)}{!rows.length&&<tr><td className="fps-empty" colSpan={localForward?7:8}>{loading?'正在读取采集点…':!selectedIds.length?'请选择采集通道。':sourcePoints?'所选通道没有该类型的采集点。':'采集点尚未读取。'}</td></tr>}</tbody></table>
+        <table className="fps-table"><thead><tr><th>采集通道</th><th>工作表</th><th>点表序号</th><th>点名称</th><th>类型</th><th>转发点号</th><th>状态</th></tr></thead><tbody>{rows.slice((previewPage-1)*previewPageSize,previewPage*previewPageSize).map(row=><tr key={row.point.id}><td>{names.get(row.input?.channelId)||row.input?.channelId||'—'}</td><td>{[row.point.sourceFileName,row.point.sourceSheet].filter(Boolean).join(' / ')||'点表'}</td><td>{row.point.sourceOrder??'—'}</td><td>{row.point.name}</td><td>{row.point.type==='analog'?'遥测':'遥信'}</td><td>{row.existing?.iec104Address?.ioa??row.candidate?.outputIoa??'—'}</td><td>{row.status}</td></tr>)}{!rows.length&&<tr><td className="fps-empty" colSpan={7}>{loading?'正在读取采集点…':!selectedIds.length?'请选择采集通道。':sourcePoints?'所选通道没有该类型的采集点。':'采集点尚未读取。'}</td></tr>}</tbody></table>
       </div>
       {rows.length>0&&<TablePagination pageNumber={previewPage} pageSize={previewPageSize} totalCount={rows.length} totalPages={pages} loading={loading} disabled={locked} onPage={setPreviewPage} onPageSize={value=>{setPreviewPageSize(value);setPreviewPage(1);}}/>}
-      <div className="fps-bulk-footer"><span>已选 {selectedIds.length} 个通道{preview?.plan.rows.length?` · 新增${localForward?'转发点号':'输出 IOA'} ${preview.plan.rows[0].outputIoa}–${preview.plan.rows.at(-1).outputIoa}`:''}{localForward&&' · 应用后保存当前转发配置并生效'}</span><button type="button" className="sf-primary" disabled={locked||loading||!preview?.plan.rows.length} onClick={()=>void apply()}>应用到转发点表</button></div>
+      <div className="fps-bulk-footer"><span>已选 {selectedIds.length} 个通道{preview?.plan.rows.length?` · 新增转发点号 ${preview.plan.rows[0].outputIoa}–${preview.plan.rows.at(-1).outputIoa}`:''}{localForward&&' · 应用后保存当前转发配置并生效'}</span><button type="button" className="sf-primary" disabled={locked||loading||!preview?.plan.rows.length} onClick={()=>void apply()}>应用到转发点表</button></div>
     </section>
   </div>;
 }

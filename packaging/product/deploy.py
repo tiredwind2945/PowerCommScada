@@ -104,6 +104,21 @@ def plan_package(plan: dict, package: Path) -> dict:
     return {**plan, "package": summary}
 
 
+def instance_plan(business: str, root: Path, port: int = 18080) -> dict:
+    """Fresh, fixed-business instance. No previous installation is an input."""
+    if business not in {"forward", "auxiliary", "central"} or type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Choose a business and a valid HTTP port before installation")
+    root = checked_directory(root)
+    plan = scenario_plan("unconfigured", prefix=root / "install", config_dir=root / "config", data_dir=root / "data")
+    plan.update(schemaVersion=5, scenario=business, entryPort=port)
+    plan["requirements"]["Scada"] = ["qt-tls-openssl3", "sqlite-driver", "private-state-directory"]
+    if business != "forward":
+        plan["requirements"]["Scada"] += ["local-mysql-server", "qmysql-driver", "instance-owned-mysql"]
+    plan["operations"] += ["initialize-fixed-business", "prepare-business-storage", "verify-runtime-ready"]
+    plan["modifiesDatabase"] = True
+    return plan
+
+
 def write_private(path: Path, content: str) -> None:
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
@@ -185,12 +200,14 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
                                                                            "protocolReleaseEnabled": False}}
             if plan["scenario"] != "unconfigured":
                 settings["businessPresentation"] = plan["scenario"]
-            if plan["schemaVersion"] == 4:
+            if plan["schemaVersion"] in {4, 5} and plan["scenario"] != "forward":
                 # This is only a deferred policy. No MySQL program, state,
                 # credential or connection is touched before a platform choice.
                 settings["instanceDatabase"] = {"mode": "managed-local"}
+            if plan["schemaVersion"] == 5 and plan["scenario"] == "forward":
+                settings = {"schemaVersion": 1, "businessPresentation": "forward"}
             write_private(Path(refs["scada"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
-            write_private(Path(refs["scadaSecrets"]),
+            write_private(Path(refs["scadaSecrets"]), "" if plan["schemaVersion"] == 5 and plan["scenario"] == "forward" else
                           "# Provision the database/schema and administrator explicitly before startup.\n"
                           "# POWERCOMMSCADA_MYSQL_PASSWORD='...'\n"
                           "# POWERCOMMSCADA_IDENTITY_PEPPER_V1='...'\n"
@@ -205,7 +222,7 @@ def create_configuration(plan: dict) -> tuple[dict, dict]:
                                   "certificateFile": str(config / name / "scada-client.crt"),
                                   "privateKeyFile": str(config / name / "scada-client.key")}}
             write_private(Path(refs["forward"]), json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
-    if plan["role"] == "combined":
+    if plan["role"] == "combined" and not (plan["schemaVersion"] == 5 and plan["scenario"] == "forward"):
         provision_local_node(refs)
     return refs, runtime.services_for(plan["components"], plan["scenario"])
 
@@ -301,12 +318,14 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                     allow_unconfigured: bool = False,
                     unit_dir: Path = Path("/etc/systemd/system")) -> dict:
     prefix, config_dir, data_dir = [Path(plan["directories"][key]) for key in ("prefix", "config", "data")]
-    if plan != scenario_plan(plan["scenario"], plan["role"], mode=plan["mode"], prefix=prefix,
-                             config_dir=config_dir, data_dir=data_dir):
+    expected = (instance_plan(plan["scenario"], prefix.parent, plan["entryPort"]) if plan["schemaVersion"] == 5 else
+                scenario_plan(plan["scenario"], plan["role"], mode=plan["mode"], prefix=prefix,
+                              config_dir=config_dir, data_dir=data_dir))
+    if plan != expected:
         raise ValueError("Deployment plan was modified")
     if plan['schemaVersion'] == 3 and allow_unconfigured is not True:
         raise ValueError('Legacy systemd unconfigured installation requires the explicit legacy one-click workflow')
-    if plan["schemaVersion"] == 4:
+    if plan["schemaVersion"] in {4, 5}:
         # Runtime probes for the full SCADA component load QMYSQL. The instance
         # entry validates SQLite itself; MySQL is checked only after selection.
         check_runtime = False
@@ -351,7 +370,9 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                       "configRefs": refs, "services": services,
                       "sourceManifestSha256": installed["sourceManifestSha256"],
                       "installedAt": datetime.now(timezone.utc).isoformat()}
-            if record['schemaVersion'] == 4:
+            if record['schemaVersion'] == 5:
+                record['entryPort'] = plan['entryPort']
+            if record['schemaVersion'] in {4, 5}:
                 arguments = runtime.instance_arguments(record, initializing=True)
                 subprocess.run([str(release/'bin/powercommscada-server'), *arguments,
                                 '--initialize-instance', '--initialize-only'],

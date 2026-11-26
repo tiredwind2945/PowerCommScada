@@ -146,7 +146,7 @@ test('deployment business selection is validated, read anonymously, and cannot i
   assert.equal((await client.businessSetting()).business,'auxiliary');
   assert.equal(observed.url,'/api/v1/web/business');assert.equal(observed.options.headers.Authorization,undefined);
   const old=createHostClient(scada,{transport:async()=>json({message:'not found'},404)});
-  assert.equal((await old.businessSetting()).state,'unconfigured');
+  await assert.rejects(old.businessSetting(),{status:404});
   const failed=createHostClient(scada,{transport:async()=>json({message:'unavailable'},503)});
   await assert.rejects(failed.businessSetting(),{status:503});
   let called=false;const local=createHostClient(forward,{transport:async()=>{called=true;throw Error('unexpected');}});
@@ -163,142 +163,34 @@ test('authority recovery returns success only for a current verified context', a
   checker.close();
 });
 
-test('first business selection submits once and resolves an uncertain reply by original operation',async()=>{
-  const calls=[],fixed={schemaVersion:'1',state:'fixed',business:'forward',writable:false,version:'1'};
+test('installed business discovery never exposes browser selection or reselection', async()=>{
+  const calls=[];
   const client=createHostClient(scada,{transport:async(url,options)=>{
     calls.push({url,options});
-    if(options.method==='POST')throw Error('response lost');
-    return json({...fixed,operationId:'op-first'});
+    return json({schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false});
   }});
-  assert.equal((await client.initializeBusiness(session,'forward','op-first')).business,'forward');
-  assert.equal(calls.length,2);assert.equal(calls[0].options.method,'POST');
-  assert.deepEqual(JSON.parse(calls[0].options.body),{schemaVersion:'1',business:'forward',expectedVersion:'0',operationId:'op-first'});
-  assert.equal(calls[1].url,'/api/v1/web/business/operation?operationId=op-first');
-  assert.equal(calls[1].options.method,'GET');
+  assert.equal((await client.businessSetting()).business,'auxiliary');
+  assert.equal(client.initializeBusiness,undefined);
+  assert.equal(client.reselectBusiness,undefined);
+  assert.ok(calls.every(call=>call.options.method==='GET'));
 });
-test('concurrent first selections adopt the authoritative fixed setting without another mutation',async()=>{
-  const calls=[];
-  const client=createHostClient(scada,{transport:async(url,options)=>{calls.push(options.method);return options.method==='POST'?json({code:'WEB_BUSINESS_FIXED'},409):json({schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false});}});
-  assert.equal((await client.initializeBusiness(session,'forward','op-later')).business,'auxiliary');
-  assert.deepEqual(calls,['POST','GET']);
+test('an unset service requires installation and cannot offer login-time initialization', async()=>{
+  const client=createHostClient(scada,{transport:async()=>json({schemaVersion:'1',state:'unconfigured',business:null,writable:false})});
+  await assert.rejects(client.businessSetting(),{code:'instance_not_installed'});
 });
-
-test('committed business waits through runtime replacement without repeating the mutation',async()=>{
-  const calls=[],fixed={schemaVersion:'1',state:'fixed',business:'forward',writable:false,version:'1'};
-  let reads=0;
-  const client=createHostClient(scada,{runtimeRetryMs:0,transport:async(url,options)=>{
-    calls.push({url,method:options.method});
-    if(options.method==='POST')return json({...fixed,runtimeReady:false});
-    if(++reads===1)throw Error('runtime replacing transport');
-    return json({...fixed,runtimeReady:reads>=3});
-  }});
-  assert.equal((await client.initializeBusiness(session,'forward','op-committed')).runtimeReady,true);
-  assert.equal(calls.filter(c=>c.method==='POST').length,1);
-  assert.equal(reads,3);assert.ok(calls.slice(1).every(c=>c.url==='/api/v1/web/business'));
-});
-
-test('runtime readiness polling is cancelled when its session context changes',async()=>{
-  const scope=createRequestScope();let observed;
-  const pendingRead=new Promise(resolve=>{observed=resolve;});
-  const client=createHostClient(scada,{scope,runtimeRetryMs:0,transport:async()=>{
-    observed();return json({schemaVersion:'1',state:'fixed',business:'forward',writable:false,runtimeReady:false});
-  }});
-  const pending=client.businessSetting();await pendingRead;scope.advance();
+test('runtime readiness polling is cancelled when its request scope changes', async()=>{
+  const scope=createRequestScope();
+  const client=createHostClient(scada,{scope,runtimeRetryMs:1,transport:async()=>json({schemaVersion:'1',state:'fixed',business:'forward',writable:false,runtimeReady:false})});
+  const pending=client.businessSetting();
+  await new Promise(resolve=>setTimeout(resolve,5));scope.advance();
   await assert.rejects(pending,{name:'AbortError'});
 });
-
-test('runtime selection mismatch fails without another mutation or operation lookup',async()=>{
-  const calls=[];
-  const client=createHostClient(scada,{runtimeRetryMs:0,transport:async(url,options)=>{
-    calls.push({url,method:options.method});
-    return json({schemaVersion:'1',state:'fixed',business:options.method==='POST'?'forward':'central',writable:false,runtimeReady:false});
-  }});
-  await assert.rejects(client.initializeBusiness(session,'forward','op-mismatch'),{code:'business_runtime_mismatch'});
-  assert.deepEqual(calls.map(c=>c.method),['POST','GET']);
-});
-
-test('business reselection binds the displayed version and recovers only its original receipt',async()=>{
-  const calls=[],fixed={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false,reselectable:true,version:'2',operationId:'op-change',operationBusiness:'auxiliary',operationVersion:'2',runtimeReady:true};
-  const client=createHostClient(scada,{transport:async(url,options)=>{
-    calls.push({url,options});if(options.method==='POST')throw Error('response lost');return json(fixed);
-  }});
-  assert.equal((await client.reselectBusiness(session,'auxiliary','1','op-change')).business,'auxiliary');
-  assert.equal(calls.length,2);assert.equal(calls[0].url,'/api/v1/web/business/reselect');
-  assert.deepEqual(JSON.parse(calls[0].options.body),{schemaVersion:'1',business:'auxiliary',expectedVersion:'1',operationId:'op-change'});
-  assert.equal(calls[1].url,'/api/v1/web/business/operation?operationId=op-change');
-});
-test('business reselection rejects configured, forbidden and stale requests without another mutation',async()=>{
-  for(const status of [401,403,409]){
-    const calls=[];const client=createHostClient(scada,{transport:async(url,options)=>{calls.push({url,options});return json({message:'refused'},status);}});
-    await assert.rejects(client.reselectBusiness(session,'central','1','op-change'),{status});assert.equal(calls.length,1);
-  }
-});
-test('business reselection cannot mistake an old or superseded operation for success',async()=>{
-  const fixed={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false,reselectable:true,version:'2',operationId:'op-change',operationBusiness:'auxiliary',operationVersion:'2',runtimeReady:true};
-  for(const wrong of [{...fixed,operationId:'other'},{...fixed,operationBusiness:'central'},{...fixed,operationVersion:'3'},{...fixed,version:'4'},{...fixed,business:'central'}]){
-    const client=createHostClient(scada,{transport:async()=>json(wrong)});
-    await assert.rejects(client.reselectBusiness(session,'auxiliary','1','op-change'),{code:'business_runtime_mismatch'});
-  }
-  const client=createHostClient(scada,{transport:async()=>{throw Error('must not request');}});
-  for(const version of ['0','01','-1','18446744073709551615','18446744073709551616',undefined])
-    await assert.rejects(client.reselectBusiness(session,'auxiliary',version,'op-change'),{code:'invalid_business_setting'});
-});
-test('reselection waits for the same committed version through a backend rebuild',async()=>{
-  const fixed={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false,reselectable:true,version:'2',operationId:'op-change',operationBusiness:'auxiliary',operationVersion:'2'};
-  let reads=0,posts=0;
-  const client=createHostClient(scada,{runtimeRetryMs:0,transport:async(url,options)=>{
-    if(options.method==='POST'){posts++;return json({...fixed,runtimeReady:false});}
-    if(++reads===1)throw Error('rebuilding');return json({...fixed,runtimeReady:true});
-  }});
-  assert.equal((await client.reselectBusiness(session,'auxiliary','1','op-change')).runtimeReady,true);
-  assert.equal(posts,1);assert.equal(reads,2);
-});
-
-test('SQLite reselection recovers a lost reply from the exact public receipt after old session expires', async () => {
-  const calls=[], setting={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:true,version:'4',runtimeReady:true,
-    instanceManaged:true,operationId:'switch-4',operationBusiness:'central',operationVersion:'4',operationStatus:'completed'};
+test('readiness refuses a different business without making a write request', async()=>{
+  let reads=0;const calls=[];
   const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>{
-    calls.push([url,options.method]);
-    if(options.method==='POST')throw Error('connection closed');
-    if(url.includes('/operation?'))return json({code:'AUTH_SESSION_INVALID'},401);
-    return json(setting);
+    calls.push({url,options});
+    return json({schemaVersion:'1',state:'fixed',business:++reads===1?'forward':'auxiliary',writable:false,runtimeReady:reads!==1});
   }});
-  assert.equal((await client.reselectBusiness(session,'central','3','switch-4')).version,'4');
-  assert.equal(calls.filter(x=>x[1]==='POST').length,1);
-  assert.equal(calls.length,3);
-});
-
-test('SQLite reselection refuses another public receipt and reports automatic rollback', async () => {
-  for (const change of [{operationId:'another'}, {business:'forward',version:'5',operationStatus:'failed'}]) {
-    let mutations=0;
-    const setting={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:true,version:'4',runtimeReady:true,
-      instanceManaged:true,operationId:'switch-4',operationBusiness:'central',operationVersion:'4',operationStatus:'completed',...change};
-    const client=createHostClient(scada,{transport:async(url,options)=>{
-      if(options.method==='POST'){mutations++;throw Error('connection closed');}
-      if(url.includes('/operation?'))return json({code:'AUTH_SESSION_INVALID'},401);
-      return json(setting);
-    }});
-    await assert.rejects(client.reselectBusiness(session,'central','3','switch-4'),{code:change.operationStatus==='failed'?'business_switch_failed':'business_runtime_mismatch'});
-    assert.equal(mutations,1);
-  }
-});
-
-test('SQLite pending switch observes rollback during readiness polling without resubmission', async () => {
-  let mutations=0;
-  const pending={schemaVersion:'1',state:'fixed',business:'central',writable:false,reselectable:false,version:'2',runtimeReady:false,
-    instanceManaged:true,operationId:'switch-2',operationBusiness:'central',operationVersion:'2',operationStatus:'pending'};
-  const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>{
-    if(options.method==='POST'){mutations++;return json(pending);}
-    return json({...pending,business:'forward',version:'3',runtimeReady:true,reselectable:true,operationStatus:'failed'});
-  }});
-  await assert.rejects(client.reselectBusiness(session,'central','1','switch-2'),{code:'business_switch_failed'});
-  assert.equal(mutations,1);
-});
-
-test('SQLite rollback reports missing platform credentials without disclosing environment names or secrets',async()=>{
-  const pending={schemaVersion:'1',state:'fixed',business:'auxiliary',writable:false,reselectable:false,version:'2',runtimeReady:false,
-    instanceManaged:true,operationId:'switch-2',operationBusiness:'auxiliary',operationVersion:'2',operationStatus:'pending'};
-  const client=createHostClient(scada,{runtimeRetryMs:1,transport:async(url,options)=>json(options.method==='POST'?pending:
-    {...pending,business:'forward',version:'3',runtimeReady:true,reselectable:true,operationStatus:'failed',operationCode:'MYSQL_CREDENTIALS_REQUIRED'})});
-  await assert.rejects(client.reselectBusiness(session,'auxiliary','1','switch-2'),error=>error.code==='business_switch_failed'&&/尚未配置数据库账号凭据/.test(error.message)&&/已恢复原业务/.test(error.message)&&!error.message.includes('POWERCOMM'));
+  await assert.rejects(client.businessSetting(),{code:'business_runtime_mismatch'});
+  assert.ok(calls.every(call=>call.options.method==='GET'));
 });

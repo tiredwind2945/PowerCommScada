@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/alarm-reminder-navigation-20261126-artifacts/powercommscada-0.1.0-de99f2e82d4f-20261126T014153Z-x86_64.tar.gz",
+  "sha256": "ae99ee4232e5a3033bf7b27c1364096fc03d2e54542f812bef523167886e184e",
+  "installer": "/home/epacs/Code/powercommscada/.build/alarm-reminder-navigation-20261126-artifacts/powercommscada-installer-0.1.0-de99f2e82d4f-20261126T014153Z-x86_64.pyz",
+  "installerSha256": "9676a4f1eba974274b76e23bfb08ecb48c66e67579f4fbc644119d5636c5ea22",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

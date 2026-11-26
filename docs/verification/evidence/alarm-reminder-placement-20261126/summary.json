@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "focusedTests": 18,
+  "reminderBrowserBusinesses": [
+    "auxiliary",
+    "central"
+  ],
+  "productionNavigationBrowserPassed": true,
+  "liveBrowserPassed": true,
+  "packageId": "0.1.0-de99f2e82d4f-20261126T014153Z",
+  "dataPreserved": true,
+  "counts": {
+    "projects": 1,
+    "revisions": 2,
+    "channels": 2,
+    "points": 4272,
+    "published": 1
+  },
+  "healthChecks": 40,
+  "serviceErrorEntries": 0,
+  "sourceSha256": {
+    "web/app/WorkspaceNavigation.jsx": "72f5e056087425ab45ae398187082f01dabdee991d3f14c01fe4617587caff64",
+    "web/hosts/scada/controller.js": "1eaaff645dc8895cf3d305f984e0743e9ec1a7ee166bd62e10396352ab376a61",
+    "web/features/alarms/WorkspaceAlarmReminder.jsx": "dc23870b244c5b3193c0d57ced1d34abd067291107a903fecae1e8ca5324eb2f",
+    "web/features/alarms/alarms.css": "b62799917434b33b36132cfb9abd1c41833465b069558d2ff7ea78eb85b6ffe9"
+  },
+  "previewAndSharedMysqlPreserved": true
+}

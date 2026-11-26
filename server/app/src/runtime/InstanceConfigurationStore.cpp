@@ -19,7 +19,7 @@
 
 namespace powercommscada::app {
 namespace {
-const QString Failure = QStringLiteral("实例设置无法核验，请检查本机配置或恢复实例备份");
+const QString Failure = QStringLiteral("实例设置无法核验，请检查本机配置；重新安装将清空旧实例");
 struct Connection {
     QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSqlDatabase db;
@@ -98,25 +98,7 @@ bool InstanceConfigurationStore::open(bool initialize,const QJsonObject &setting
         q.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));q.addBindValue(QJsonDocument(settings).toJson(QJsonDocument::Compact));
         if(!q.exec()||!c.db.commit())return false;
     }
-    // Upgrade only this instance's small control repository. Business data is untouched.
     if(!privateFile(file))return false;
-    {Connection c;if(!c.open(file))return false;QSqlQuery q(c.db);
-     if(!q.exec("PRAGMA user_version")||!q.next())return false;const int schema=q.value(0).toInt();q.finish();
-     if(schema==1){
-        if(!q.exec("SELECT settings FROM instance WHERE id=1")||!q.next()||QJsonDocument::fromJson(q.value(0).toByteArray()).object()!=settings)return false;q.finish();
-        if(!q.exec("BEGIN IMMEDIATE"))return false;
-        const QStringList migration{
-            "ALTER TABLE instance RENAME TO instance_v1",
-            "CREATE TABLE instance(id INTEGER PRIMARY KEY CHECK(id=1),instance_id TEXT NOT NULL,settings BLOB NOT NULL,business TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),phase TEXT NOT NULL,operation_id TEXT NOT NULL DEFAULT '',code TEXT NOT NULL DEFAULT '')",
-            "INSERT INTO instance SELECT * FROM instance_v1", "DROP TABLE instance_v1",
-            "ALTER TABLE operations ADD COLUMN evidence BLOB NOT NULL DEFAULT ''",
-            "ALTER TABLE operations ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'",
-            "ALTER TABLE operations ADD COLUMN previous_business TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE operations ADD COLUMN code TEXT NOT NULL DEFAULT ''", "PRAGMA user_version=2"};
-        for(const auto &sql:migration)if(!q.exec(sql))return false;
-        if(state(c.db).isEmpty()||!c.db.commit())return false;
-     }else if(schema!=2)return false;
-    }
     QString detail;const auto current=read(&detail);
     if(current.isEmpty()||current.value("settings").toObject()!=settings)return false;
     if(error)error->clear();return true;

@@ -1,11 +1,4 @@
 import {sameOriginApiPath} from '../features/common/same-origin.mjs';
-import {instanceMessages} from './instance-entry.mjs';
-
-function businessSwitchFailure(setting) {
-  const reason=instanceMessages[setting.operationCode];
-  return new HostError(reason ? `${reason} 已恢复原业务，可重新登录或重选。`
-    : '所选业务启动失败，已恢复原业务，请核验当前业务后重新登录。', {code:'business_switch_failed'});
-}
 
 export class HostError extends Error {
   constructor(message, {status = 0, code = 'host_error'} = {}) {
@@ -137,8 +130,6 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
       if (!scope.current(generation)) throw new DOMException('请求上下文已经切换', 'AbortError');
       try {
         const current = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
-        if (current.instanceManaged && current.operationStatus === 'failed' && current.operationId === setting.operationId)
-          throw businessSwitchFailure(current);
         if (current.state !== 'fixed' || current.business !== setting.business || (setting.version !== undefined && current.version !== setting.version))
           throw new HostError('已提交业务与服务运行配置不一致，请重新登录核验。', {code:'business_runtime_mismatch'});
         if (current.runtimeReady !== false) return current;
@@ -146,58 +137,14 @@ export function createHostClient(registry, {transport = globalThis.fetch, scope 
         if (error.name === 'AbortError' || error.status && error.status < 500 || ['business_runtime_mismatch','business_switch_failed'].includes(error.code)) throw error;
       }
     }
-    throw new HostError('业务已保存，后台服务暂未就绪，请重新登录核验；不会重复提交。', {code:'business_runtime_unavailable'});
+    throw new HostError('服务暂未就绪，请检查实例运行状态。', {code:'business_runtime_unavailable'});
   }
   return {
     discover: async () => validateHost(await request('/api/v1/web/host', {anonymous: true}), registry),
     businessSetting: async () => {
       if (registry.hostKind === 'forwardLocal') return {schemaVersion:'1',state:'fixed',business:'forward',writable:false};
-      try {return await waitForBusinessRuntime(validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true})));}
-      catch (error) {if (error.status === 404) return registry.hostKind === 'forwardLocal' ? {schemaVersion:'1',state:'fixed',business:'forward',writable:false} : {schemaVersion:'1',state:'unconfigured',business:null,writable:false}; throw error;}
-    },
-    initializeBusiness: async (session, business, operationId) => {
-      const generation=scope.generation;
-      let setting;
-      try {
-        setting = validateBusinessSetting(await request('/api/v1/web/business', {method:'POST', session,
-          body:{schemaVersion:'1',business,expectedVersion:'0',operationId}}));
-      } catch (error) {
-        if (!scope.current(generation)) throw error;
-        // Never repeat an uncertain mutation. Resolve only the original operation.
-        if (error.status === 409) setting = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
-        else if (!error.status || error.status >= 500) {
-          try {setting = validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
-          catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
-        } else throw error;
-      }
-      return waitForBusinessRuntime(setting);
-    },
-    reselectBusiness: async (session, business, expectedVersion, operationId) => {
-      if (typeof expectedVersion !== 'string' || !/^[1-9][0-9]{0,19}$/.test(expectedVersion) || BigInt(expectedVersion) >= 18446744073709551615n)
-        throw new HostError('业务版本无法核验，请刷新登录页。', {code:'invalid_business_setting'});
-      const generation=scope.generation;
-      let setting;
-      try {
-        setting=validateBusinessSetting(await request('/api/v1/web/business/reselect', {method:'POST',session,
-          body:{schemaVersion:'1',business,expectedVersion,operationId}}));
-      } catch (error) {
-        if (!scope.current(generation)) throw error;
-        if (error.status && error.status < 500) throw error;
-        try {setting=validateBusinessSetting(await request(`/api/v1/web/business/operation?${new URLSearchParams({operationId})}`, {session}));}
-        catch {
-          // A successful process switch invalidates the old runtime's session.
-          // Public state may confirm only this exact durable operation receipt.
-          try {setting=validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
-            if (!setting.instanceManaged) throw Error();}
-          catch {throw new HostError('业务选择结果暂时无法核验，请重新登录读取服务设置；不会重复提交。', {code:'business_selection_unknown'});}
-        }
-      }
-      const version=String(BigInt(expectedVersion)+1n);
-      if (setting.instanceManaged && setting.operationId === operationId && setting.operationStatus === 'failed')
-        throw businessSwitchFailure(setting);
-      if (setting.operationId !== operationId || setting.operationBusiness !== business || setting.operationVersion !== version
-          || setting.state !== 'fixed' || setting.business !== business || setting.version !== version)
-        throw new HostError('业务设置已变化，请重新核验后选择；不会重复提交。', {code:'business_runtime_mismatch'});
+      const setting = validateBusinessSetting(await request('/api/v1/web/business', {anonymous:true}));
+      if (setting.state !== 'fixed') throw new HostError('实例尚未完成安装，请执行安装器。', {code:'instance_not_installed'});
       return waitForBusinessRuntime(setting);
     },
     context: async (session, projectId) => validateContext(await request('/api/v1/web/context' + (projectId ? `?${new URLSearchParams({projectId})}` : ''), {session}), registry),

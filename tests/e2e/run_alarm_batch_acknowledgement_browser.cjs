@@ -16,7 +16,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
   record.state={...record.state,rowVersion:String(Number(record.state.rowVersion)+1),acknowledged:true,acknowledgementId:body.acknowledgementId,acknowledgedBy:'fixture-user'};
   await route.fulfill({json:{schemaVersion:1,projectId:'p',configRevision:'r',record}});
  });
- await page.goto(process.argv[2]);
+ await page.goto(process.argv[2]);await page.getByText('批量确认与检修',{exact:true}).click();
  await page.getByRole('button',{name:'批量确认当前筛选（3）',exact:true}).click();
  await page.getByRole('region',{name:'批量确认清单'}).waitFor();assert.equal(calls.length,0);
  await page.getByRole('button',{name:'取消批量确认',exact:true}).click();assert.equal(calls.length,0);

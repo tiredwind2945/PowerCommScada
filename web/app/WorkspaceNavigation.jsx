@@ -11,6 +11,7 @@ function NavigationClock(){
 export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, id, children, business, locked = false, mobileOpen = false, onMobileNavigate, centralCanOpenUsers = false}) {
   const visible = items.filter(item => !item.module || modules.includes(item.module))
     .map(item => ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops' ? {...item, group:'runtime'} : item);
+  const commonNavigation = ['forward','auxiliary'].includes(business) && id !== 'workspace-list';
   const central = ['forward','auxiliary','central'].includes(business) && id !== 'workspace-list';
   const groupOrder = central ? ['runtime', 'configuration', 'maintenance', 'workspaces'] : Object.keys(groupNames);
   const groups = groupOrder.filter(group => visible.some(item => (item.group || 'workspaces') === group) || (central && group === 'maintenance' && centralCanOpenUsers));
@@ -19,7 +20,7 @@ export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, i
         const Icon = navigationIcons[item.id] || ChartLine;
         const disabled = locked && item.path !== path && item.path !== '/system-info';
         if (['forward','auxiliary','central'].includes(business) && id !== 'workspace-list' && item.path === '/ops')
-          return <div key={item.id}><div id="central-runtime-navigation" inert={disabled || undefined}/><div id="forward-runtime-navigation" inert={disabled || undefined}/></div>;
+          return <div key={item.id}><div id="central-runtime-navigation" inert={disabled || undefined}><div id="realtime-navigation-group" role="group" aria-labelledby="ops-tab-realtime"><div id="realtime-navigation-tab-slot"/><div id="forward-runtime-navigation" inert={disabled || undefined}/></div></div></div>;
         return <React.Fragment key={item.id}><a href={disabled ? undefined : item.path} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined} title={disabled ? '请先完成并生成工程' : undefined} aria-current={(item.active ?? path === item.path) ? 'page' : undefined} onClick={event => {event.preventDefault(); if (!disabled) {if (business==='forward' && item.path==='/ops' && path==='/ops') globalThis.dispatchEvent(new Event('powercomm:forward-runtime-overview'));onNavigate(item.path, item.afterNavigate || (business==='central' && item.path==='/ops' ? () => globalThis.dispatchEvent(new Event('powercomm:central-runtime-overview')) : undefined));}}}><Icon size={19} aria-hidden="true"/><span>{item.label}</span></a>{business==='forward'&&item.path==='/ops'&&<div id="forward-runtime-navigation"/>}{business==='central'&&item.path==='/ops'&&<div id="central-runtime-navigation"/>}</React.Fragment>;
       })}
     </section>;
@@ -28,8 +29,8 @@ export function WorkspaceNavigation({items, modules, path, onNavigate, onBack, i
     {onBack && <button id="back-to-workspaces" className="pc-workspace-back" onClick={onBack}>← 返回工作区</button>}
     {central ? <>{groups.filter(group => group !== 'maintenance').map(renderGroup)}{children}{groups.filter(group => group === 'maintenance').map(renderGroup)}<div id="central-extra-navigation" inert={locked || undefined}/></> : <>{groups.map(renderGroup)}{children}</>}
   </>;
-  return <nav id={id} className={`pc-app-navigation${business==='forward'?' pc-app-navigation--forward':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
-    {business==='forward'?<div className="pc-navigation-scroll">{navigationContent}</div>:navigationContent}
-    {business==='forward'&&<NavigationClock/>}
+  return <nav id={id} className={`pc-app-navigation${commonNavigation?' pc-app-navigation--shared':''}${central && mobileOpen?' pc-app-navigation--mobile-open':''}`} aria-label="工作导航" onKeyDown={central ? event => {if(event.key==='Escape' && mobileOpen){event.preventDefault();onMobileNavigate?.();}} : undefined} onClick={central ? event => {if (event.target.closest('a[href],button:not(:disabled)')) onMobileNavigate?.();} : undefined}>
+    {commonNavigation?<div className="pc-navigation-scroll">{navigationContent}</div>:navigationContent}
+    {commonNavigation&&<NavigationClock/>}
   </nav>;
 }

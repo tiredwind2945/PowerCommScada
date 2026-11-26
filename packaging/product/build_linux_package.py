@@ -76,7 +76,7 @@ def validate_committed_sources(root: Path) -> None:
     # to the reviewed commit, including host registries, workers and build tools.
     inputs = subprocess.check_output(["git", "-C", str(root), "ls-files", "--cached",
         "--others", "--exclude-standard", "-z", "--", "server", "web", "contracts",
-        "packaging", "tools", "config"])
+        "packaging", "tools", "config", "install/bin/install.py"])
     required.extend(name for name in inputs.decode().split("\0") if name)
     for name in required:
         result = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"HEAD:{name}"],
@@ -240,7 +240,8 @@ def main(argv=None) -> int:
                 "instance_host.py", "instance_maintenance.py", "instance_generation.py", "instance_restore.py"))
         required["Scada"].extend("share/powercomm/product/" + name for name in
                                  ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
-                                  "preflight.py", "prepare_mysql.py"))
+                                  "preflight.py", "prepare_mysql.py", "managed_mysql.py", "installer.py", "database_permissions.py"))
+        required["Scada"].append("install/bin/install.py")
         required["Scada"].extend("share/powercomm/ops/" + name for name in
                                  ("audit_archive.py", "audit_spool.py", "audit_maintenance.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md",
                                   "audit-maintenance.schema.json", "audit-maintenance.example.json", "audit-archive-query-response.schema.json", "audit-archive-set.schema.json", "audit-archive-set-query-response.schema.json", "powercomm-audit-maintenance.service.example", "powercomm-audit-maintenance.timer.example"))

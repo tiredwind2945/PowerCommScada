@@ -1,0 +1,50 @@
+{
+  "passed": true,
+  "results": [
+    {
+      "business": "forward",
+      "instanceId": "42384876-7310-404d-888e-4eb74a50e844",
+      "mysqlUuid": null,
+      "login": true,
+      "restart": true,
+      "oldDataDeleted": true,
+      "selectionWritesRejected": true
+    },
+    {
+      "business": "auxiliary",
+      "instanceId": "f6e54274-d967-4f5b-bd16-c1976b8294b1",
+      "mysqlUuid": "109f61a9-e8e3-11f1-8850-48ea624ba0e3",
+      "login": true,
+      "restart": true,
+      "oldDataDeleted": true,
+      "selectionWritesRejected": true
+    },
+    {
+      "business": "central",
+      "instanceId": "4da83304-1441-493c-bd54-cf71837657dc",
+      "mysqlUuid": "2eec3ae2-e8e3-11f1-8135-48ea624ba0e3",
+      "login": true,
+      "restart": true,
+      "oldDataDeleted": true,
+      "selectionWritesRejected": true
+    },
+    {
+      "business": "central",
+      "instanceId": "2e8faf66-a6c2-4111-a0d0-2bef943bdfb7",
+      "mysqlUuid": "4b2e2add-e8e3-11f1-a82a-48ea624ba0e3",
+      "login": true,
+      "restart": true,
+      "oldDataDeleted": true,
+      "selectionWritesRejected": true
+    },
+    {
+      "business": "forward",
+      "instanceId": "8c7af9fb-99ac-4989-a656-961a80f60ded",
+      "mysqlUuid": null,
+      "login": true,
+      "restart": true,
+      "oldDataDeleted": true,
+      "selectionWritesRejected": true
+    }
+  ]
+}

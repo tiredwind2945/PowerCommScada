@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {createScreenClient} from '../screens/client.mjs';
+import {createAuxiliaryLocationClient} from '../screens/client.mjs';
 import {loadLocationCatalog} from './location-model.mjs';
 import {overviewLocations} from './overview-locations.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
@@ -12,7 +12,7 @@ export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,mod
   const scope=JSON.stringify([projectId,revisionId,preview,context?.reload||0]);
   useEffect(()=>{
     let stopped=false;const controller=new AbortController();setLoaded(null);setMessage(preview?'正在读取草稿楼层…':'正在读取已发布楼层…');
-    void loadLocationCatalog(createScreenClient({projectId,revisionId}),revisionId,controller.signal,{retainScenes:true,published:!preview}).then(entries=>{
+    void loadLocationCatalog(createAuxiliaryLocationClient({projectId,revisionId}),revisionId,controller.signal,{retainScenes:true,published:!preview}).then(entries=>{
       if(!stopped){setLoaded({scope,entries});setMessage(preview?'尚未配置当前草稿的位置图。':'尚未配置当前站点的已发布位置图。');}
     }).catch(error=>{if(!stopped){setLoaded(null);setMessage(error.message);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();};

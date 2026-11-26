@@ -36,10 +36,11 @@ bool validSession(const identity::CurrentSessionResult &s) {
         &&s.success->authorization.authzVersion==s.success->user.authzVersion&&s.success->user.authzVersion>0
         &&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,s.evaluatedAtUtc)==identity::SessionState::Active;
 }
-bool allowed(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
+bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false,bool graphicalScreens=true) {
     if(!validSession(s))return false;
     QStringList permissions{"project.read","project.edit"};
-    if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit"});
+    if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit"});
+    if(change&&graphicalScreens)permissions.append("screen.edit");
     if(download)permissions.append("project.export");
     if(forwardRead)permissions.append("forwarding.read");
     if(forwardWrite)permissions.append("forwarding.edit");
@@ -256,8 +257,11 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             auto submitted=m_auth.submit(identity::CurrentSessionRequest{token,{},false});if(!submitted.accepted())return identity::CurrentSessionResult{};
             while(!submitted.result.isFinished()&&!deadline.hasExpired())QThread::msleep(2);
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
+        const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
+        const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
+            return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central");
+        };
         auto execute=[&]()->transport::HttpResponse{
-            const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation||inspecting,download=mode==Mode::File||mode==Mode::ForwardBackup;
             const bool backupRead=mode==Mode::ForwardBackup,backupWrite=mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
             auto authorization=current();

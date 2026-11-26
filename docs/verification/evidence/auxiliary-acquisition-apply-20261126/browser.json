@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "url": "http://127.0.0.1:18080/engineering",
+  "emptyChannels": true,
+  "saveAndApplyButtons": 1,
+  "draftButtons": 0,
+  "separatePublishButtons": 0,
+  "applyDisabled": true,
+  "consoleErrors": [],
+  "loggedOut": true,
+  "restartLoginVisible": true
+}

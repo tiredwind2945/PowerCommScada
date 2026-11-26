@@ -4,6 +4,10 @@
   --pc-font:'Segoe UI','Microsoft YaHei',system-ui,sans-serif;
   --pc-control-size:40px;
   --pc-compact-size:34px;
+  --pc-action-size:42px;
+  --pc-canvas:#f1f5fa;
+  --pc-success:#117d5c;
+  --pc-danger:#bd414c;
   --pc-control-radius:6px;
   --pc-control-border:#748aa7;
   --pc-focus:#4186f4;
@@ -16,7 +20,8 @@
   --pc-accent-soft:#e9f0ff;
 }
 .pc-control,
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(button,input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select) {
+.pc-field :where(input:not([type=checkbox]):not([type=radio]):not([type=file]),select),
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(button,input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select) {
   box-sizing:border-box;
   height:var(--pc-field-size,var(--pc-control-size));
   min-height:var(--pc-field-size,var(--pc-control-size));
@@ -29,20 +34,32 @@
   font:400 13px/20px var(--pc-font);
 }
 button.pc-control,
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) button {height:var(--pc-field-size,var(--pc-control-size));display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) button {height:var(--pc-field-size,var(--pc-control-size));display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
 .pc-control:hover:not(:disabled):not([readonly]) {border-color:var(--pc-accent)}
 .pc-control:focus-visible,
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(button,input,select,textarea):focus-visible {outline:2px solid var(--pc-focus);outline-offset:2px}
+.pc-field :where(input,select,textarea):focus-visible,
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(button,input,select,textarea):focus-visible {outline:2px solid var(--pc-focus);outline-offset:2px}
 .pc-control:disabled,.pc-control[readonly],
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(input,select):is(:disabled,[readonly]) {background:var(--pc-surface-subtle);color:var(--pc-muted)}
+.pc-field :where(input,select):is(:disabled,[readonly]),
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(input,select):is(:disabled,[readonly]) {background:var(--pc-surface-subtle);color:var(--pc-muted)}
 .pc-control:disabled,
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) button:disabled {cursor:default}
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea) {width:100%}
-.pc-app-shell :where(.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) textarea {box-sizing:border-box;min-height:80px;padding:8px 12px;border:1px solid var(--pc-control-border);border-radius:var(--pc-control-radius);background:var(--pc-surface);color:var(--pc-ink);font:400 13px/20px var(--pc-font);resize:vertical}
-.pc-control--primary {background:var(--pc-accent);border-color:var(--pc-accent);color:#fff}
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) button:disabled {cursor:default}
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea) {width:100%}
+.pc-field textarea,
+.pc-app-shell :where(.pc-task-page,.project-setup,.sf-page,.pc-data-app,.pc-alarm-panel,.pc-control-panel,.pc-equipment-panel,.pc-reports,.pc-maintenance,.pc-iam-panel,.pc-iam-audit-workspace,.pc-iam-project-form) textarea {box-sizing:border-box;min-height:80px;padding:8px 12px;border:1px solid var(--pc-control-border);border-radius:var(--pc-control-radius);background:var(--pc-surface);color:var(--pc-ink);font:400 13px/20px var(--pc-font);resize:vertical}
+button.pc-control--primary {background:var(--pc-accent);border-color:var(--pc-accent);color:#fff}
 .pc-control--compact {--pc-field-size:var(--pc-compact-size)}
+.pc-control--action {--pc-field-size:var(--pc-action-size)}
+.pc-control--icon {width:var(--pc-field-size,var(--pc-control-size));padding:0}
+button.pc-control--text {padding:0 8px;border-color:transparent;background:transparent;color:var(--pc-accent)}
+.pc-control--primary .eg-icon {filter:brightness(0) invert(1)}
+.pc-control:disabled {opacity:.55}
+.pc-field small {color:var(--pc-muted);font-size:13px;font-weight:400;line-height:1.5}
+.pc-field .eg-inline-error {color:var(--pc-danger)}
+.pc-field :is(input,select,textarea)[aria-invalid=true] {border-color:var(--pc-danger)}
 .pc-field {display:grid;align-content:start;gap:6px;min-width:0;margin:0;color:var(--pc-ink);font:600 13px/20px var(--pc-font)}
-.pc-field>.pc-control {width:100%;font-weight:400}
+.pc-field>:is(input,select,textarea,.pc-control) {width:100%;font-weight:400}
+.pc-field>label {margin:0;color:inherit;font:inherit}
 
 /* A quiet segmented strip: identical text size, spacing and selected state in every workspace. */
 .pc-tabs {

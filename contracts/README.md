@@ -1,5 +1,7 @@
 # contracts
 
+2026-11-26 画面接口业务范围：`/api/v1/screens/*` HTTP及图形订阅仅集控装配；辅控和采集转发的HTTP画面请求返回404，WebSocket不接受升级；辅控位置图见[专用契约](auxiliary/locations/v1/README.md)。历史选点不随图形接口裁剪。
+
 2026-11-19 [普通 ZIP 实例备份 v1](instance-backup/v1/README.md)：新增不加密的独立容器契约；当前接入数据库快照导出/类型与引用校验、SQLite 快照及存储代次原语。完整主机维护、恢复安装和页面尚未接通。
 
 2026-11-19 [辅控点及依赖隔离约束](forward/v1/point-dependency-isolation.md)：已接入计算依赖/逐输出执行资格、独立快照/范围证据、TLS 显式消费门禁、[告警不可判定与覆盖归档](alarm/v8/point-coverage.md)、控制/场景局部失效接口及[逐点读取 v2](http/v2/point-coverage.md)；生产节点生命周期、消费者装配、持久恢复流水与发布解耦尚未贯通，`pointDependencyIsolationV1` 未开放生产协商。

@@ -1,27 +1,13 @@
-# SQLite 实例引导（2026-11-24）
+# 固定业务实例启动状态（2026-11-25）
 
-新实例使用 `powercommscada-server --instance --data-dir <私有目录> --origin <本机Origin> --port <端口>`，首次创建额外显式传入 `--initialize-instance`。`instance.sqlite` 是实例身份、入口设置、业务选择、操作回执及初始化状态的唯一权威。已有实例文件缺失、损坏、版本未知或启动设置不一致时拒绝启动，不能回退首次设置。旧部署不自动转换或覆盖。
+按 [ADR-0012](../../../docs/architecture/ADR-0012-安装确定业务与全量重装.md)，业务在 `install/bin` 安装器中确定并完成存储初始化，替代此前网页选择和空白重选。原生 `--instance` 必须传入安装业务 `--business forward|auxiliary|central`，创建使用显式 `--initialize-instance --initialize-only`。
 
-未选择业务只装配内嵌统一 Web、SQLite 设置和引导 HTTP，不读取平台配置、解析 MySQL SecretRef、检查 QMYSQL、探测数据库、运行迁移或启动认证。引导只允许本机回环入口；修改要求精确 Origin 和页面本次引导令牌。令牌不授予平台或设备权限。
+`instance.sqlite` 记录实例 ID、设置、固定业务、版本 1、安装操作回执和运行阶段。启动核对当前业务、版本和参数；旧控制 schema、不一致业务或未配置状态拒绝启动，无升级或迁移。全新安装不得覆盖已有目录；删除由安装器在明确提示和正常停机后完成。
 
-页面复用既有统一入口的业务介绍、三个业务选项和登录表单，不另设首次设置页面。打开页面只读取实例 SQLite；切换业务选项只改变当前表单。点击“登录平台”后，先提交所选业务并等待对应服务就绪，再发送认证请求。账号和密码只用于该次表单提交，不写入业务选择请求、SQLite 或浏览器存储。启动失败留在原页面；错误密码重试直接使用已启动的所选业务，不重新选择或重启业务。刷新只查询原状态。
+启动及失败监听器仅提供 GET `/api/v1/instance`、GET `/api/v1/web/business` 和只读状态页面。实例状态返回 `schemaVersion:"1"`、instanceId、business、version、phase、operationId、code；业务状态为 fixed，writable/reselectable/runtimeReady 均为 false，直到业务运行时接管监听器。状态接口不授予认证或设备权限。
 
-`GET /api/v1/instance` 返回 `schemaVersion:"1"`、`instanceId`、`business`（初始 null）、`version`（规范字符串）、`phase`、`operationId`、`code`。`POST /api/v1/instance/business` 正文严格为 `{schemaVersion:"1",business,expectedVersion:"0",operationId}`，业务仅 forward/auxiliary/central。业务、版本、操作和审计同 SQLite 事务提交；相同操作相同内容返回原回执，冲突不覆盖。提交后启动异步切换，网络未知只读查询原状态，禁止用新操作重发。初始选择完成后该入口不再修改业务。
+不再注册 POST `/api/v1/instance/business`、POST `/api/v1/instance/start`、POST `/api/v1/web/business`、POST `/api/v1/web/business/reselect` 或 GET `/api/v1/web/business/operation`。旧网页或直接请求不能修改实例业务。登录页面只显示固定业务并提交用户名、密码；缺少固定业务时提示执行安装器。
 
-forward 启动现有 SQLite 本机配置与发布、独立本机 Forward 执行器及本机身份，不要求 MySQL 服务、客户端命令、驱动、账号、配置或凭据。auxiliary/central 才读取 `--scada-config` 指定的配置，校验本机数据库及实际平台认证启动；缺少本机数据库或有效配置时保持已选业务并显示失败。没有自动安装数据库、清库、创建或覆盖已有工程。可选 `--managed-forward-config` 只在这两个业务选定后读取并启动对应纳管节点。
+forward 不读取平台 MySQL 配置或凭据，继续启动本机 SQLite 管理和独立执行进程。auxiliary/central 的独立数据库由安装阶段准备；启动只核验 UUID/端口/凭据绑定和实际服务就绪。数据库缺失不会自动新建。管理故障继续保留已应用的采集执行器；正常停止整个实例才停止相应执行进程和专属数据库。
 
-运行子配置由 SQLite 权威设置生成，绑定所选业务和版本，关闭匿名业务选择写入口。状态和运行就绪分开；进程存活不等于工程已发布、设备在线或正式验收。实例 SQLite 和原配置/凭据须一致备份；未接入既有普通 ZIP 的新实例编排前，该工具明确拒绝按旧部署路径处理新实例。
-
-
-2026-11-25 补充：未配置时可认证重选。运行态复用 `GET /api/v1/web/business`、`POST /api/v1/web/business/reselect` 和认证的原操作查询接口；正文沿用 `{schemaVersion:"1",business,expectedVersion,operationId}`。读状态增加 `instanceManaged:true`、`reselectable`、`runtimeReady`、当前版本及原操作业务/版本/状态/错误码。未保存过工程草稿或配置时，退出后原登录页显示“重新选择”和三业务选项；仅登录、退出或解析点表不锁定。任何草稿（含空草稿）、发布代次或工程修订均阻止重选，页面隐藏入口，直接请求也返回 `WEB_BUSINESS_CONFIGURED`。
-
-重选先验证当前业务账号、精确 Origin、CSRF、当前授权租约及本实例管理员绑定，提交前和事务内重新核验；用户名本身不构成授权。平台复用内建管理员 deployment.manage 授权，本机采集转发仅接受 local-admin 的准确角色与 local-project 范围。操作回执绑定原 actor，跨认证仓储的新 actor 无权读取它。响应丢失且旧会话随进程切换失效时，客户端只能按公开状态的同一 operationId、目标业务、期望结果版本核验，不能重发或把另一次操作当成功。
-
-SQLite 内部控制格式升级为 v2，业务版本递增，以版本 CAS、原操作去重和最多 512 条操作保护写入。配置请求持共享文件锁至后台请求真正结束（包括响应连接断开）；重选持独占锁，覆盖实际仓储空白检查和选择提交。旧运行进程绑定实例/业务/版本，选择提交后拒绝其配置写入；目标未就绪时也拒绝配置写入。MySQL 工程/修订范围锁与本机 SQLite 写事务继续保护实际空白检查。
-
-监督入口只在已认证且空白的切换中停止旧业务与执行器，启动目标并核验其 HTTP 健康业务后完成原回执。目标启动失败时以新的递增版本恢复原业务，原操作保留 failed 与原因；已完成切换后的普通进程故障不触发业务回退。未选业务没有回退至旧业务的含义，仍保留首次选择失败状态。原有管理进程故障保留采集执行的策略继续适用。两类身份仓储之间重新认证；目标密码不同则回到目标业务原登录页。实例控制 v1→v2 只升级小型控制仓储，不迁移或清空业务工程，不自动转换旧 v2/v3 部署。
-
-
-2026-11-25 后续修正：普通使用者不提供 MySQL 管理员凭据。新 v4 用户模式默认 `instanceDatabase:{mode:"managed-local"}`，只表示延后准备策略；安装及未选/forward 阶段不检查 MySQL 程序、不建库或生成数据库凭据。首次明确选择 auxiliary/central 后，由实例所有者调用已安装包内的准备器，使用本机 `mysqld` 建立私有数据目录与仅回环数据库，自动生成全新的管理/服务凭据、身份 pepper，完成空库迁移并绑定本实例。首次无口令引导只开放私有目录内 socket，不开放 TCP；已有共享 MySQL 不认证、不接管、不重置。管理凭据不进入普通选择/登录流程，应用账号仅授权产品自己的库。
-
-准备阶段持久为 `preparing`，公开业务读接口维持同一版本/操作的 `runtimeReady:false`，登录流程等待准备完成；错误及原操作未知处理保持。失败准备保留日志和原状态，不删除目录强行重试，不覆盖已有数据库或凭据。准备完成后绑定端口、实例 ID 与凭据摘要，正常启动只复用原目录。Qt 私有库环境与系统 MySQL 环境隔离。监督入口只在平台业务启动专属数据库；切回 forward 或停止实例时正常停止它，普通管理故障仍保留采集执行。用户只选择业务并使用平台账号登录。已有显式外部数据库配置继续属于部署人员的高级配置，不将管理员文件作为默认用户输入。
+三业务新实例的一致备份恢复、远程引导、Windows 及系统级服务未由本接口声明完成。工程发布、节点实际运行、现场控制与实例启动就绪分别核验。

@@ -1,0 +1,25 @@
+{
+  "timestamp": "2026-11-25T15:33:55.845436+00:00",
+  "root": "/home/epacs/powercommscada-instance-20261125",
+  "instance": [
+    "fd2579ec-dac5-41c3-a4d1-beef107f0827",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "privateMysql": {
+    "instanceId": "fd2579ec-dac5-41c3-a4d1-beef107f0827",
+    "serverUuid": "64e63a5d-e8dd-11f1-9ead-48ea624ba0e3",
+    "port": 58817,
+    "schema": 65
+  },
+  "credentialSha256": "c2bf25062bb7b0fb55c206b7338221a5136bce56310b5ddef00332b29cfa69ae",
+  "sharedMysql": {
+    "pid": 236639,
+    "startTicks": "113466593"
+  },
+  "oldService": "TimeoutStopUSec=1min 15s\nMainPID=238047\nNRestarts=0\nKillMode=mixed\nActiveState=active\nSubState=running\nDropInPaths=/home/epacs/.config/systemd/user/powercommscada-preview.service.d/ordered-stop.conf\nUnitFileState=enabled\n",
+  "newService": "powercommscada-2b28a43a8f5da623.service",
+  "apparmorGrantRequired": false,
+  "installerSha256": "a93c02ddce3e3cbdba0ecbb2f969816216c9223bc573697406512fe6897288f9"
+}

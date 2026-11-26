@@ -166,6 +166,19 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+ void auxiliaryEngineeringDoesNotDependOnGraphicalEditPermission(){
+    Harness h({}, {}, "auxiliary");
+    for(auto &grant:h.s->authorization.bindings)grant.permissions.remove("screen.edit");
+    const auto response=wait(h.api.plan(h.planRequest()));QCOMPARE(response.status,200);
+    QVERIFY(json(response)["ready"].toBool());
+    QCOMPARE(json(response)["screenCount"].toInt(),0);
+    const auto plan=json(response);
+    QCOMPARE(wait(h.api.generate(h.generateRequest(plan))).status,200);
+    QCOMPARE(h.s->writes.load(),1);
+    Harness central({}, {}, "central");
+    for(auto &grant:central.s->authorization.bindings)grant.permissions.remove("screen.edit");
+    QCOMPARE(wait(central.api.plan(central.planRequest())).status,403);
+ }
  void forwardBackupEndpointsEnforceScopeAndBindImport(){
     Harness h({}, {}, "forward");const auto now=QDateTime::currentDateTimeUtc();
     h.s->authorization.bindings={binding(permissions()+QStringList{"forwarding.read","forwarding.edit"})};

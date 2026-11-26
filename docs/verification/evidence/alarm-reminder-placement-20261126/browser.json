@@ -1,0 +1,49 @@
+{
+  "realtime": {
+    "groupBottom": 313,
+    "nextViewTop": 313,
+    "reminderVisible": 0,
+    "runtimeGroup": "实时数据\n采集通道\n1\n采集通道\n运行中\n转发通道\n0\n\n暂无转发通道",
+    "scripts": [
+      "http://127.0.0.1:18080/assets/index-LNCSs1rn.js"
+    ],
+    "selected": [
+      "ops-tab-realtime"
+    ]
+  },
+  "history": {
+    "reminderVisible": 0,
+    "selected": "true"
+  },
+  "reports": {
+    "reminderVisible": 0,
+    "selected": "true"
+  },
+  "alarms": {
+    "alwaysVisibleHelp": "",
+    "iconButtons": [
+      {
+        "label": "开启工作区提醒",
+        "text": ""
+      },
+      {
+        "label": "开启提醒声音",
+        "text": ""
+      },
+      {
+        "label": "告警提醒说明",
+        "text": ""
+      }
+    ],
+    "reminderVisible": 1,
+    "selected": "true",
+    "settingsInAlarmPane": 1
+  },
+  "final": {
+    "reminderVisible": 0,
+    "selected": "true",
+    "treeInRealtimeGroup": 1,
+    "url": "http://127.0.0.1:18080/ops"
+  },
+  "consoleErrors": []
+}

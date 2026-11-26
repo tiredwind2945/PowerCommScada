@@ -1,0 +1,116 @@
+{
+  "error": "TimeoutError: locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: '保存并生效', exact: true })\u001b[22m\n",
+  "url": "http://127.0.0.1:37073/engineering",
+  "text": "P\nPowerComm\n采集 · 转发 · 监控\n辅控系统\n系统管理员\n修改密码\n退出登录\n当前业务\n辅控系统\n运行监控\n实时数据\n监控画面\n历史数据\n报表\n告警\n工程配置\n采集配置\n转发配置\n站点与设备\n系统维护\n用户与权限\n日志与事件\n系统信息\n更多运行功能\n其他工程设置\n采集配置\n采集点维护\n批量导入\n添加采集通道\n当前配置\n已发布\n点表文件\nisolated-publication.csv\n已发布点位\n1 点\n采集装置\n127.0.0.1:2404\nIEC104\n转发目标\n未配置\n\n以上为已发布配置；实际通信状态请查看运行监控。\n\n修改工程配置\n查看发布详情",
+  "errors": [],
+  "contexts": [
+    {
+      "status": 200,
+      "authzVersion": "2",
+      "modules": [
+        "acquisition",
+        "alarms",
+        "communication",
+        "configuration",
+        "control",
+        "equipment",
+        "forwarding",
+        "history",
+        "identity",
+        "monitoring",
+        "pointDiagnostics",
+        "points",
+        "screens"
+      ]
+    },
+    {
+      "status": 200,
+      "authzVersion": "2",
+      "modules": [
+        "acquisition",
+        "alarms",
+        "communication",
+        "configuration",
+        "control",
+        "equipment",
+        "forwarding",
+        "history",
+        "identity",
+        "monitoring",
+        "pointDiagnostics",
+        "points",
+        "screens"
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "status": 200,
+      "task": "completed",
+      "projectId": "default-project",
+      "revisionId": "draft-f49783ce-71c5-4645-995f-f52ae37e41e0"
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/v1/web/host",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/me",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/business",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/auth/login",
+      "method": "POST"
+    },
+    {
+      "path": "/api/v1/web/context",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/runtime/catalog/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/projects",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/draft-revisions/list",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/publication-tasks",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/published/page",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/engineering/setup",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/forwarding/published",
+      "method": "GET"
+    },
+    {
+      "path": "/api/v1/web/context",
+      "method": "GET"
+    }
+  ]
+}

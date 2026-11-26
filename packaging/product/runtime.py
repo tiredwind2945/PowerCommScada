@@ -90,14 +90,20 @@ def services_for(components, scenario: str) -> dict[str, str]:
 
 def instance_settings(record: dict) -> dict:
     """Read local entry settings without touching platform config or secrets."""
-    if record.get('schemaVersion') != 4 or record.get('mode') != 'user':
+    if record.get('schemaVersion') not in {4, 5} or record.get('mode') != 'user':
         raise ValueError('Unsupported SQLite instance deployment')
     file = private_file(Path(record['dataDir'])/'scada/instance.sqlite', secret=True)
     with sqlite3.connect(file.as_uri()+'?mode=ro', uri=True) as database:
         if database.execute('PRAGMA user_version').fetchone() not in ((1,), (2,)):
             raise ValueError('Unsupported SQLite instance version')
         row = database.execute('SELECT settings FROM instance WHERE id=1').fetchone()
+        if record['schemaVersion'] == 5:
+            identity = database.execute('SELECT business,version FROM instance WHERE id=1').fetchone()
+            if identity != (record['scenario'], 1):
+                raise ValueError('Instance business differs from its installation; reinstall explicitly')
     settings = json.loads(row[0]) if row else None
+    if record['schemaVersion'] == 5 and (not isinstance(settings, dict) or settings.get('port') != record['entryPort']):
+        raise ValueError('Instance entry port differs from its installation')
     if (not isinstance(settings, dict) or set(settings) != {'listen','port','origin','scadaConfig','scadaSecrets','managedForwardConfig'}
             or settings['listen'] != '127.0.0.1' or type(settings['port']) is not int or not 1 <= settings['port'] <= 65535
             or settings['origin'] != 'http://127.0.0.1:'+str(settings['port'])
@@ -109,12 +115,16 @@ def instance_settings(record: dict) -> dict:
 
 
 def instance_arguments(record: dict, *, initializing=False) -> list[str]:
-    settings = ({'origin':'http://127.0.0.1:8000','port':8000} if initializing else instance_settings(record))
-    return ['--instance','--data-dir',str(Path(record['dataDir'])/'scada'),
+    port = record.get('entryPort', 8000)
+    settings = ({'origin':'http://127.0.0.1:'+str(port),'port':port} if initializing else instance_settings(record))
+    arguments = ['--instance','--data-dir',str(Path(record['dataDir'])/'scada'),
             '--origin',settings['origin'],'--port',str(settings['port']),
             '--scada-config',record['configRefs']['scada'],'--scada-secrets',record['configRefs']['scadaSecrets'],
             '--managed-forward-config',record['configRefs']['forward'],
             '--managed-mysql-helper',str(Path(record['prefix'])/'current/share/powercomm/product/managed_mysql.py')]
+    if record.get('schemaVersion') == 5:
+        arguments += ['--business', record['scenario']]
+    return arguments
 
 
 def load_deployment(path: Path) -> tuple[dict, Path, dict]:
@@ -122,9 +132,11 @@ def load_deployment(path: Path) -> tuple[dict, Path, dict]:
     record = load_json_object(path)
     required = {"schemaVersion", "scenario", "role", "components", "packageId", "productVersion", "mode",
                 "prefix", "configDir", "dataDir", "configRefs", "services", "sourceManifestSha256", "installedAt"}
+    if record.get('schemaVersion') == 5:
+        required.add('entryPort')
     if set(record) != required:
         raise ValueError("Invalid deployment record fields")
-    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] not in {2, 3, 4}
+    if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] not in {2, 3, 4, 5}
             or record.get("mode") not in {"user", "systemd"}):
         raise ValueError("Unsupported deployment record")
     for key in ("scenario", "role", "packageId", "productVersion", "prefix", "configDir", "dataDir", "installedAt"):
@@ -133,16 +145,20 @@ def load_deployment(path: Path) -> tuple[dict, Path, dict]:
             or not isinstance(record["sourceManifestSha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", record["sourceManifestSha256"])):
         raise ValueError("Invalid deployment package identity")
-    from deploy import scenario_plan
+    from deploy import scenario_plan, instance_plan
     # Historical v3 installations are read through their existing path; they
     # are never reclassified as a fresh SQLite instance.
-    expected = scenario_plan(record["scenario"] if record['schemaVersion'] != 3 else 'auxiliary', record["role"], mode=record["mode"],
+    expected = instance_plan(record['scenario'], Path(record['prefix']).parent, record['entryPort']) if record['schemaVersion'] == 5 else scenario_plan(record["scenario"] if record['schemaVersion'] != 3 else 'auxiliary', record["role"], mode=record["mode"],
                              prefix=Path(record["prefix"]), config_dir=Path(record["configDir"]),
                              data_dir=Path(record["dataDir"]))
     if record["schemaVersion"] != expected["schemaVersion"] and not (record['schemaVersion'] == 3 and record['scenario'] == 'unconfigured'):
         raise ValueError("Deployment record version does not match its initial scenario")
     if record["components"] != expected["components"]:
         raise ValueError("Deployment components do not match its scenario")
+    if record['schemaVersion'] == 5 and (record['mode'] != 'user' or record['role'] != 'combined'
+            or any(record[key] != expected['directories'][name] for key, name in
+                   (('prefix','prefix'), ('configDir','config'), ('dataDir','data')))):
+        raise ValueError('Fixed instance directories and role must match the installation')
     if record["services"] != services_for(record["components"], record["scenario"]):
         raise ValueError("Invalid installed service inventory")
     refs = {}
@@ -272,7 +288,7 @@ def iec104_batch_environment(values=None) -> dict[str, str]:
 
 
 def command_environment(record: dict, release: Path, component: str) -> tuple[list[str], dict]:
-    if record.get('schemaVersion') == 4:
+    if record.get('schemaVersion') in {4, 5}:
         if component != 'Scada':
             raise ValueError('The SQLite instance supervises its selected execution component')
         return [str(release/'bin/powercommscada-server'), *instance_arguments(record)], runtime_environment(release)
@@ -330,7 +346,7 @@ def command_environment(record: dict, release: Path, component: str) -> tuple[li
 
 def maintenance_startup_binding(record: dict, component: str) -> str:
     """Pin deployment config/credentials loaded for this process incarnation."""
-    if record.get('schemaVersion') == 4:
+    if record.get('schemaVersion') in {4, 5}:
         return hashlib.sha256(json.dumps(instance_settings(record),sort_keys=True).encode()).hexdigest()
     config = configuration(record, component)
     paths = [Path(record['configRefs']['scada' if component == 'Scada' else 'forward'])]
@@ -406,9 +422,20 @@ def validate_scada_health(report: dict, version: str, ingress_enabled: bool,
 
 
 def probe_http(record: dict, component: str) -> bool:
-    if record.get('schemaVersion') == 4:
+    if record.get('schemaVersion') in {4, 5}:
         settings = instance_settings(record)
         base = 'http://'+settings['listen']+':'+str(settings['port'])
+        if record['schemaVersion'] == 5:
+            try:
+                business = http_json(base+'/api/v1/web/business')
+                with sqlite3.connect((Path(record['dataDir'])/'scada/instance.sqlite').as_uri()+'?mode=ro', uri=True) as database:
+                    state = database.execute('SELECT business,version,phase FROM instance WHERE id=1').fetchone()
+                return (business.get('state') == 'fixed' and business.get('business') == record['scenario']
+                        and business.get('runtimeReady') is not False
+                        and business.get('writable') is False and business.get('reselectable') is not True
+                        and state == (record['scenario'], 1, 'running'))
+            except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
+                return False
         try:
             state = http_json(base+'/api/v1/instance')
             return state.get('schemaVersion') == '1' and state.get('phase') in {'unconfigured','selected','starting','failed'}
@@ -485,7 +512,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
     with runtime_lock(record) as directory:
         assert_maintenance_released(record)
         from instance_generation import resolve
-        selected = record if record.get('schemaVersion') == 4 else resolve(record)
+        selected = record if record.get('schemaVersion') in {4, 5} else resolve(record)
         pending = directory / "pending-start.json"
         if pending.exists():
             raise ValueError("Interrupted start requires stop before another start")
@@ -493,7 +520,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
         if any(process_running(item, record["packageId"]) for item in state["processes"].values()):
             raise ValueError("Deployment is already running; stop before starting again")
         state = {'schemaVersion': 1, 'processes': {}}
-        order = ['Scada'] if record.get('schemaVersion') == 4 else [name for name in ("Scada", "Forward") if name in selected["components"]]
+        order = ['Scada'] if record.get('schemaVersion') in {4, 5} else [name for name in ("Scada", "Forward") if name in selected["components"]]
         startup_bindings = {name: maintenance_startup_binding(selected, name) for name in order}
         commands = {name: command_environment(selected, release, name) for name in order}
         atomic_json(pending, {"schemaVersion": 1, "packageId": record["packageId"]})
@@ -512,7 +539,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
                 private_directory(component_maintenance)
                 env["POWERCOMM_MAINTENANCE_DIRECTORY"] = str(component_maintenance)
                 env["POWERCOMM_MAINTENANCE_BINDING"] = startup_bindings[component]
-                config = {} if record.get('schemaVersion') == 4 else configuration(selected, component)
+                config = {} if record.get('schemaVersion') in {4, 5} else configuration(selected, component)
                 managed = component == "Forward" and config["mode"] == "managed"
                 notify = None
                 notify_path = directory / "notify-forward.sock"
@@ -552,7 +579,7 @@ def start_user(record: dict, release: Path, timeout: float = 25) -> dict:
         except BaseException:
             for item in reversed(started):
                 try:
-                    stop_process(item, record["packageId"], timeout=5)
+                    stop_process(item, record["packageId"], timeout=75 if record.get("schemaVersion") == 5 else 5)
                 except (OSError, RuntimeError):
                     pass
             # Preserve the journal and state for an explicit, repeatable stop.
@@ -601,7 +628,7 @@ def stop(record: dict) -> dict:
             if component not in state["processes"]:
                 continue
             try:
-                stop_process(state["processes"][component], record["packageId"])
+                stop_process(state["processes"][component], record["packageId"], timeout=75 if record.get("schemaVersion") == 5 else 15)
             except (OSError, RuntimeError):
                 failures.append(component)
         if failures:
@@ -613,7 +640,7 @@ def stop(record: dict) -> dict:
 
 def status(record: dict) -> dict:
     from instance_generation import resolve
-    selected = record if record.get('schemaVersion') == 4 else resolve(record)
+    selected = record if record.get('schemaVersion') in {4, 5} else resolve(record)
     review = selected != record
     state = {"processes": {}}
     if record["mode"] == "user":
@@ -622,7 +649,7 @@ def status(record: dict) -> dict:
             state = load_state(directory)
     result = {"schemaVersion": 1, "scenario": record["scenario"], "role": record["role"],
               "mode": record["mode"], "packageId": record["packageId"], "components": {}}
-    for component in (['Scada'] if record.get('schemaVersion') == 4 else record["components"]):
+    for component in (['Scada'] if record.get('schemaVersion') in {4, 5} else record["components"]):
         if record["mode"] == "user":
             item = state["processes"].get(component, {})
             running = process_running(item, record["packageId"])
@@ -658,7 +685,7 @@ def main() -> int:
         if args.component != "Scada" or "Scada" not in record["components"]:
             raise ValueError("HTTP readiness requires installed Scada")
         from instance_generation import resolve
-        selected = record if record.get('schemaVersion') == 4 else resolve(record)
+        selected = record if record.get('schemaVersion') in {4, 5} else resolve(record)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if probe_http(selected, "Scada"):
@@ -668,8 +695,9 @@ def main() -> int:
     if args.action == "run":
         assert_maintenance_released(record)
         from instance_generation import resolve
-        resolve(record)
-        if args.component not in record["components"] or record["mode"] != "systemd":
+        if record.get("schemaVersion") not in {4, 5}:
+            resolve(record)
+        if args.component not in record["components"] or (record["mode"] != "systemd" and record.get("schemaVersion") != 5):
             raise ValueError("Component is not installed for systemd")
         command, env = command_environment(record, release, args.component)
         for name in ("NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID"):

@@ -9,7 +9,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 const require = createRequire(import.meta.url);
-const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding', 'ForwardPointSelection', 'Iec104ChannelSelection'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react$/}, () => ({path: pathToFileURL(require.resolve('react')).href, external: true})); }}]});
+const compiled = await build({entryPoints: ['ForwardingEditor', 'ForwardingUI', 'SimpleForwarding', 'ForwardPointSelection', 'Iec104ChannelSelection'].map(name => new URL(`../features/forwarding/${name}.jsx`, import.meta.url).pathname), outdir: 'unused-forwarding-render', bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', loader: {'.css': 'empty', '.svg':'dataurl'}, plugins: [{name: 'shared-react', setup(builder) { builder.onResolve({filter: /^react(?:-dom)?(?:\/.*)?$/}, args => ({path: pathToFileURL(require.resolve(args.path)).href, external: true})); }}]});
 const temporary = await mkdtemp(join(tmpdir(), 'powercomm-forwarding-render-'));
 let ForwardingEditor, ForwardingAddressFields, ForwardingUnknownSave, SimpleForwarding, ForwardPointSelection, Iec104ChannelSelection;
 try {
@@ -36,7 +36,7 @@ test('simple forwarding hides routine status and duplicate metadata but retains 
   assert.doesNotMatch(clean, /<h1>/);
   assert.match(clean, /aria-label="转发配置"/);
   assert.doesNotMatch(clean, /转发草稿|采集点已读取，可以配置转发目标。|>0 个目标<|role="status"/);
-  assert.match(clean, /0 个转发目标/);
+  assert.match(clean, /还没有转发目标/);
   const changed = render(SimpleForwarding, {...simpleProps, dirty: true, conflict: true, accessBlocked: true, message: '采集点读取失败，请重试。', errors: ['输出地址冲突']});
   assert.doesNotMatch(changed, /有未保存改动|填写转发目标，选择要发送的采集点。/);
   assert.match(changed, /采集点读取失败，请重试。/);
@@ -65,7 +65,7 @@ test('central compact view retains forwarding errors and publication warning', (
   assert.match(forward, /sf-page--central/);
   assert.doesNotMatch(forward, /每个目标单独设置连接和转发点/);
 });
-test('local point maintenance has no save button and directs unsaved edits to forwarding configuration', () => {
+test('all business point maintenance directs edits to the single shared apply entry', () => {
   const context = {business:'forward', revisionId:'draft-1', localForward:true};
   for (const batchView of [false, true]) {
     const markup = render(SimpleForwarding, {...simpleProps, context, selectionView:true, batchView, dirty:true});
@@ -75,8 +75,20 @@ test('local point maintenance has no save button and directs unsaved edits to fo
   const configuration = render(SimpleForwarding, {...simpleProps, context, dirty:true});
   assert.match(configuration, /<button[^>]*>保存并生效<\/button>/);
   const central = render(SimpleForwarding, {...simpleProps, context:{business:'central', revisionId:'draft-1'}, selectionView:true, dirty:true});
-  assert.match(central, />保存草稿<\/button>/);
-  assert.match(central, />检查与发布<\/button>/);
+  assert.doesNotMatch(central, /<button[^>]*>(保存并生效|保存草稿|检查与发布)<\/button>/);
+  assert.match(central, /修改尚未生效，请在转发配置中保存并生效。/);
+});
+test('forward, auxiliary and central use the same workspace markup with one apply button', () => {
+  const views = ['forward','auxiliary','central'].map(business => render(SimpleForwarding, {...simpleProps, dirty:true, context:{business, revisionId:'draft-1', localForward:business==='forward'}}));
+  for (const markup of views) {
+    assert.match(markup, /sf-page--workspace/);
+    assert.equal((markup.match(/>保存并生效<\/button>/g)||[]).length, 1);
+    assert.equal((markup.match(/>添加转发目标<\/button>/g)||[]).length, 1);
+    assert.doesNotMatch(markup, /sf-target-toolbar|sf-page--local-forward|>保存草稿<|>检查与发布</);
+  }
+  const withoutPublicationNotice = markup => markup.replace(/<p class="sf-publication-note">.*?<\/p>/, '');
+  assert.equal(withoutPublicationNotice(views[0]), withoutPublicationNotice(views[1]));
+  assert.equal(views[1], views[2]);
 });
 test('unknown write exposes original lookup without generating a new write', () => {
   const markup = render(ForwardingUnknownSave, {operationId: 'operation-original', busy: false, onVerify() {}, onCopy() {}});

@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/alarm-reminder-placement-20261126-artifacts/powercommscada-0.1.0-de99f2e82d4f-20261126T013724Z-x86_64.tar.gz",
+  "sha256": "5516d5bfabc261341bd0fec71e5bcd2e328c0327177e4d65141e73f3f786b6ea",
+  "installer": "/home/epacs/Code/powercommscada/.build/alarm-reminder-placement-20261126-artifacts/powercommscada-installer-0.1.0-de99f2e82d4f-20261126T013724Z-x86_64.pyz",
+  "installerSha256": "b190edd8393e7c46965b4445da7e744ebf39b72d20509cf451b53e607c29621f",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

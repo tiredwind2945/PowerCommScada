@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createScreenClient } from '../features/screens/client.mjs';
+import { createScreenClient, createAuxiliaryLocationClient } from '../features/screens/client.mjs';
 
 const context = { projectId: 'project', revisionId: 'draft', csrfToken: 'token' };
 const point = (n = 1) => ({ pointId: `point-${String(n).padStart(3, '0')}`, name: `主变温度 ${n}`, type: 'analog', unit: '℃', nodes: ['node-1'] });
@@ -8,6 +8,16 @@ const page = () => ({ schemaVersion: 1, projectId: 'project', revisionId: 'draft
 const clientFor = (body, inspect = () => {}) => createScreenClient(context, async (url, options) => {
   inspect(url, options);
   return { ok: true, status: 200, json: async () => body };
+});
+
+test('auxiliary location client has no batch API and uses the separate bounded point route', async()=>{
+  const calls=[];
+  const client=createAuxiliaryLocationClient(context,async(url,options)=>{
+    calls.push(new URL(url,'http://localhost').pathname);
+    return {ok:true,status:200,json:async()=>page()};
+  });
+  assert.equal(client.saveBatch,undefined);assert.equal(client.batchOperation,undefined);
+  await client.points();assert.deepEqual(calls,['/api/v1/auxiliary/locations/points']);
 });
 
 test('screen point search trims and encodes literal name/ID search with an independent cursor', async () => {

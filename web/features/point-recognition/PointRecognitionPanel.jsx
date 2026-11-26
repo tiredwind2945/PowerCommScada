@@ -1,5 +1,6 @@
 import {TablePagination} from '../../shared/ui/TablePagination.jsx';
 import React,{useMemo,useState} from 'react';
+import {HelpTooltip} from '../../shared/ui/Tooltip.jsx';
 import {recognizePointSet} from '../../shared/point-recognition/index.mjs';
 import './point-recognition.css';
 const labels={matched:'设备与信号已识别',partial:'部分识别',ambiguous:'多候选，待核对',unmatched:'未识别',reserved:'备用／预留',system:'系统标志',invalid:'输入无效'};
@@ -11,11 +12,11 @@ export function PointRecognitionPanel({records=[],sourceLabel='未指定表'}){
  const applied=records.filter(row=>row.structure?.application==='generated').length,preserved=records.filter(row=>row.structure?.application==='preserved').length,hasStructure=records.some(row=>row.structure);
  const rows=report.rows.filter(row=>filter==='all'||filter==='review'&&needsReview(row,records[row.index]?.structure)||filter==='output'&&row.recognition.direction==='output'||filter==='reserved'&&row.recognition.status==='reserved');
  const pageCount=Math.max(1,Math.ceil(rows.length/25)),current=Math.min(page,pageCount-1);
- return <section className="pr-panel" aria-label="点位名称识别"><div className="pr-heading"><h3>点位名称识别</h3><span>{report.total} 条原始记录</span></div>
-  <p>{hasStructure?`已默认应用名称识别：${applied} 条自动生成设备分组，${preserved} 条沿用原设备归属。待核对项保留原始点槽，发布沿现有流程。`:'按点名与来源识别设备和信号，保留前缀及匹配依据。识别建议供工程核对，正式绑定沿原配置流程确认。'}</p>
+ return <section className="pr-panel" aria-label="点位名称识别"><div className="pr-heading"><div className="pc-heading-with-help"><h3>点位名称识别</h3><HelpTooltip label="点位名称识别说明" content={`按点名与来源识别设备和信号，保留前缀及匹配依据；识别建议供工程核对，正式绑定仍需确认。规则版本 ${report.ruleVersion}。`}/></div><span>{report.total} 条原始记录</span></div>
+  {hasStructure&&<p>自动生成分组 {applied} 条 · 沿用原设备 {preserved} 条</p>}
   <div className="pr-counts"><span>完整识别 <b>{report.counts.matched}</b></span><span>部分识别 <b>{report.counts.partial}</b></span><span>多候选 <b>{report.counts.ambiguous}</b></span><span>未识别 <b>{report.counts.unmatched+report.counts.invalid}</b></span><span>备用／系统 <b>{report.counts.reserved+report.counts.system}</b></span><span>输出资料 <b>{report.counts.output}</b></span></div>
   <label className="pr-filter">查看范围<select aria-label="筛选点名识别结果" value={filter} onChange={event=>{setFilter(event.target.value);setPage(0);}}><option value="review">待核对</option><option value="all">全部记录</option><option value="output">遥控／遥调资料</option><option value="reserved">备用／预留</option></select></label>
   <div className="pr-table"><table><thead><tr><th>来源</th><th>原始点名</th><th>设备建议</th><th>信号建议</th><th>识别结果</th>{hasStructure&&<th>导入应用</th>}<th>匹配依据</th></tr></thead><tbody>{rows.slice(current*25,current*25+25).map(row=>{const result=row.recognition,structure=records[row.index]?.structure;return <tr key={row.source.recordId||row.index}><td title={row.source.fileId||row.source.pointId}>{row.source.sheet||sourceLabel}{row.source.row!==undefined?` · 第${row.source.row}行`:''}</td><td>{result.originalName}</td><td>{suggestion(result.device)}</td><td>{suggestion(result.signal)}</td><td>{labels[result.status]}{result.direction==='output'&&<small>遥控／遥调资料</small>}</td>{hasStructure&&<td>{({generated:'自动分组',preserved:'沿用原设备',separate:'保留独立点槽',output_preserved:'保留输出资料',reserved:'保留备用资料'})[structure?.application]||'—'}<small>{structure?.groupName}</small></td>}<td>{explanation(result)}</td></tr>;})}</tbody></table>{!rows.length&&<p className="pr-empty">当前范围没有记录。</p>}</div>
-  <TablePagination label="点位名称识别分页" itemLabel="条" pageNumber={current+1} pageSize={25} totalCount={rows.length} totalPages={pageCount} onPage={value=>setPage((value==='last'?pageCount:value)-1)}/><small title="本次匹配使用的规则版本">规则 {report.ruleVersion}</small>
+  <TablePagination label="点位名称识别分页" itemLabel="条" pageNumber={current+1} pageSize={25} totalCount={rows.length} totalPages={pageCount} onPage={value=>setPage((value==='last'?pageCount:value)-1)}/>
  </section>;
 }

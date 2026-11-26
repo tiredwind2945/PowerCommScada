@@ -1,0 +1,1 @@
+First attempt: KeyError business. The verifier assumed /api/v1/web/context contained business, but the API contract exposes it at /api/v1/web/business. Fixed verifier only; finally logout succeeded; no product or data repair.

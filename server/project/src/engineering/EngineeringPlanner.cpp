@@ -134,15 +134,7 @@ QString category(const QString &value) {
         {"lighting","lighting"},{"照明","lighting"}};
     return names.value(value.trimmed().toCaseFolded());
 }
-QString categoryName(const QString &value) {
-    return QMap<QString,QString>{{"general","设备监视"},{"fire","消防监视"},{"security","安防监视"},
-        {"monitoring","在线监测"},{"environment","环境监测"},{"power","电源监视"},{"water","给排水监视"},{"lighting","照明监视"}}.value(value,value);
-}
-QJsonObject element(QString id,QString kind,int x,int y,int width,int height,QString text) {
-    return {{"id",id},{"kind",kind},{"x",x},{"y",y},{"width",width},{"height",height},
-        {"rotation",0},{"layer",1},{"templateVersion",1},{"stroke","#33465f"},
-        {"fill","none"},{"strokeWidth",0},{"text",text}};
-}
+
 void enrichFileSamples(QJsonArray &files,const QJsonArray &rows,const QMap<QString,LogicalPoint> &existingPoints) {
     // Each file has only a few preview samples. Index the rows once rather
     // than rescanning the full 100k-point result for every sample.
@@ -761,40 +753,8 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
         if(!equipment::decodeEquipmentDirectory(QJsonDocument(directoryJson).toJson(QJsonDocument::Compact),&directory,&validation))p.issue("DIRECTORY_INVALID",validation,"equipment");
     }
     QMap<QString,screens::ScreenSceneRecord> scenes;for(const auto &scene:snapshot.screens)scenes.insert(scene.screenId,scene);
-    QMap<QString,QStringList> categories;for(auto i=p.pointCategories.begin();i!=p.pointCategories.end();++i)if(existingPoints.contains(i.key()))categories[i.value()].append(i.key());
-    // Every generated value has a distinct logical source. Match Scene v1's
-    // 32-source validation budget; element capacity alone is not sufficient.
-    constexpr int pointsPerScreen=32;
-    // Central users configure acquisition first and create diagrams separately.
-    // Keep snapshot scenes and existing generation baselines intact; only the
-    // auxiliary workflow continues to generate these per-category overviews.
-    if(p.data.value("scheme")=="auxiliary")for(auto group=categories.begin();group!=categories.end();++group){const auto ids=group.value();for(int start=0;start<ids.size();start+=pointsPerScreen){
-        const auto screenKey=group.key()+":"+QString::number(start/pointsPerScreen+1);
-        const int count=qMin(pointsPerScreen,int(ids.size())-start);const int screenWidth=qMin(3,count)*400+56;
-        const auto screenId=p.screenKeys.contains(screenKey)?p.screenKeys.value(screenKey).toString():"auto-"+group.key()+"-"+QString::number(start/pointsPerScreen+1);
-        p.screenKeys.insert(screenKey,screenId);QJsonArray elements;
-        const auto previousElements=p.old.value("screens").toObject().value(screenId).toObject().value("elements").toArray();
-        elements.append(element("heading","text",28,20,screenWidth-56,36,categoryName(group.key())));
-        for(int offset=0;offset<pointsPerScreen&&start+offset<ids.size();++offset){const auto point=existingPoints.value(ids[start+offset]);const int x=28+(offset%3)*400,y=82+(offset/3)*94;
-            const auto input=std::find_if(point.iec104Inputs.begin(),point.iec104Inputs.end(),[](const auto &v){return v.enabled;});
-            if(input==point.iec104Inputs.end())continue;
-            auto labelId="label-"+point.pointId,valueId="value-"+point.pointId;
-            for(const auto &v:previousElements){const auto previous=v.toObject();const auto id=previous.value("id").toString();
-                if(previous.value("binding").toObject().value("pointId")==point.pointId&&id.startsWith("value-")){valueId=id;labelId="label-"+id.mid(6);break;}}
-            elements.append(element(labelId,"text",x,y,374,30,p.pointEquipment.value(point.pointId)+" / "+point.name));
-            auto value=element(valueId,"value",x,y+34,374,32,point.name);
-            QJsonArray states;const auto addState=[&](QString key,QString label){states.append(QJsonObject{{"value",key},{"label",label},{"color","#33465f"}});};
-            if(point.type==LogicalPointType::SinglePoint){addState("false","0");addState("true","1");}
-            if(point.type==LogicalPointType::DoublePoint){addState("off","off");addState("on","on");addState("intermediate",QStringLiteral("中间态"));addState("indeterminate",QStringLiteral("不确定"));}
-            const auto c=existingChannels.value(input->channelId);
-            value.insert("binding",QJsonObject{{"pointId",point.pointId},{"nodeId",c.nodeId},{"property","value"},{"unit",point.unit},{"decimals",2},{"states",states}});elements.append(value);}
-        QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",categoryName(group.key())+(start?QStringLiteral(" %1").arg(start/pointsPerScreen+1):QString{})},
-            {"width",screenWidth},{"height",qMax(260,140+((count+2)/3)*94)},{"background","#f4f6f9"},{"gridSize",10},{"elements",elements},{"resources",QJsonArray{}}};
-        const auto current=scenes.contains(screenId)?object(scenes.value(screenId).sceneJson):QJsonObject{};
-        const auto merged=p.merge("screen",screenId,p.old.value("screens").toObject().value(screenId).toObject(),current,scene);p.baselineScreens.insert(screenId,scene);
-        if(!merged.isEmpty()){screens::ScreenSceneRecord record{snapshot.project.projectId,snapshot.revision.revisionId,screenId,1,QJsonDocument(merged).toJson(QJsonDocument::Compact)};
-            if(!screens::validateScreenSceneRecord(record,&validation))p.issue("SCREEN_INVALID",validation,"screens");else scenes.insert(screenId,record);}
-    }}
+    // Monitoring pages are fixed business pages in auxiliary. Central diagrams
+    // are configured explicitly. Existing location data and baselines survive.
     if(!p.rowCount&&!p.inputReadIncomplete)p.issue("POINTS_EMPTY",QStringLiteral("点表中没有可导入的数据行"));
     if(p.unassignedCount)p.warnings.append(QJsonObject{{"code","POINTS_UNASSIGNED"},
         {"message",QStringLiteral("%1 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。").arg(p.unassignedCount)}});

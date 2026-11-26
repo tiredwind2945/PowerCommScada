@@ -48,7 +48,8 @@ test('SCADA collection presentation excludes screens, controls and auxiliary mod
   const selected=businessModules(modules,'forward');
   assert.deepEqual(modules,original);
   for(const module of ['screens','equipment','alarms','history','control']) assert.ok(!selected.includes(module));
-  assert.deepEqual(businessModules(modules,'auxiliary'),original);
+  assert.deepEqual(businessModules(modules,'auxiliary'),original.filter(id=>id!=='screens'));
+  assert.equal(businessAvailable({modules:['screens'],workspaces:[workspace('ops')]},'auxiliary'),false);
   assert.deepEqual(businessModules(modules,'central'),original);
 });
 test('Forward device point scope includes disabled bindings and output references; writes preserve the full project', () => {

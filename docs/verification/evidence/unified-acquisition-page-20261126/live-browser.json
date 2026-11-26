@@ -1,0 +1,19 @@
+{
+  "channelEmpty": "还没有采集通道选择点表，填写装置 IP 即可添加。",
+  "header": "采集配置采集点维护批量导入添加采集通道",
+  "headerTabs": [
+    "采集配置",
+    "采集点维护"
+  ],
+  "prototypeFrameCount": 0,
+  "url": "http://127.0.0.1:18080/engineering",
+  "errors": [],
+  "oldTabRefreshBlocked": true,
+  "oldTabRetained": true,
+  "newTabVerified": true,
+  "bodyOverflow": "visible",
+  "documentHeight": 1285,
+  "documentWidth": 2102,
+  "viewportHeight": 1265,
+  "viewportWidth": 2117
+}

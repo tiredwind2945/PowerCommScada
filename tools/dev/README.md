@@ -1,3 +1,5 @@
+2026-11-25：普通实例通过 `install/bin/install.py` 安装并确定业务。开发启动器使用 `POWERCOMMSCADA_DEPLOYMENT=/绝对路径/instance/install/deployment.json` 启动该固定实例；默认不再创建网页选业务实例。`--prepare-local` 仅用于显式开发库。
+
 # 本机开发工具
 
 软件交付、安装与启停的唯一入口见 [packaging](../../packaging/README.md)。本目录仅供源码开发，不作为产品安装目录；运行数据继续放在 `data/`，本机配置与凭据继续放在 `config/local/`。

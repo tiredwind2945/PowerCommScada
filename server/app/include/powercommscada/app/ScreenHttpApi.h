@@ -64,7 +64,7 @@ public:
     static constexpr qsizetype MaximumInFlight = 16;
     static constexpr qsizetype MaximumBodyBytes = 2 * 1024 * 1024 + 4096;
     ScreenHttpApi(identity::BoundedAuthenticationWorker &auth, AuthenticationHttpPolicy policy,
-                  ScreenHttpBackendFactory backend);
+                  ScreenHttpBackendFactory backend, bool graphicalScreensEnabled = true);
     ~ScreenHttpApi();
     QFuture<transport::HttpResponse> draft(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> published(const transport::HttpRequest &request);
@@ -72,16 +72,21 @@ public:
     QFuture<transport::HttpResponse> pointOptions(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> batch(const transport::HttpRequest &request);
     QFuture<transport::HttpResponse> historySelection(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> locationDraft(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> locationPublished(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> saveLocation(const transport::HttpRequest &request);
+    QFuture<transport::HttpResponse> locationPoints(const transport::HttpRequest &request);
     void resume();
     void stop();
     qsizetype inFlight() const;
     quint64 rejectedCount() const;
 
 private:
-    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false, bool historySelection = false);
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &, bool published, bool save, bool pointList = false, bool batch = false, bool historySelection = false, bool location = false);
     identity::BoundedAuthenticationWorker &m_auth;
     AuthenticationHttpPolicy m_policy;
     ScreenHttpBackendFactory m_backend;
+    const bool m_graphicalScreensEnabled;
     mutable QMutex m_mutex;
     QThreadPool m_pool;
     qsizetype m_inFlight = 0;

@@ -1,0 +1,9 @@
+{
+  "timestamp": "2026-11-25T15:38:31.892177+00:00",
+  "sessions": {
+    "sessions": 1,
+    "validSessions": 0,
+    "revokedSessions": 1
+  },
+  "serviceJournalErrorEntries": 0
+}
