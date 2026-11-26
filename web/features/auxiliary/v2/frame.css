@@ -50,5 +50,5 @@
  .aux-v2-frame .cfg-main {padding:12px;}
 }
 
-/* The selected homepage has its own masthead, including workspace and fullscreen actions. */
-.aux-v2-frame:has(.aux-prototype-host[data-home-overview="true"]) > .topbar {display:none;}
+/* Monitoring pages share one masthead with workspace and fullscreen actions. */
+.aux-v2-frame:has(.aux-prototype-host[data-monitor-masthead="true"]) > .topbar {display:none;}

@@ -2,7 +2,7 @@
 .pc-app-shell:is([data-business='forward'],[data-business='auxiliary'],[data-business='central']) {
   --pc-canvas:var(--pc-theme-surface-subtle,#f1f5fa);
   --pc-surface:var(--pc-theme-surface,#fff);
-  --pc-surface-subtle:#f6f8fc;
+  --pc-surface-subtle:var(--pc-theme-surface-subtle,#f6f8fc);
   --pc-ink:var(--pc-theme-ink,#102e57);
   --pc-muted:var(--pc-theme-muted,#60718a);
   --pc-border:var(--pc-theme-line,#d7e2f2);

@@ -20,9 +20,11 @@ for(const [typeId,count] of [['sensor',12],['air',4],['water',3],['smoke',4],['d
  }
 }
 const directory={projectId:'fixture',stations:[{stationId:'s',name:'隔离核对站',code:'S'}],areas:[0,1,2].map(i=>({areaId:'area'+i,stationId:'s',parentAreaId:'',name:['主控室','设备室','电缆层'][i],code:'A'+i})),equipment};
-const snapshot=unknown=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings:unknown?{}:readings,alarms:unknown?null:[]});
+const stationName=new URLSearchParams(location.search).get('stationName')||'育仁变电站';
+const snapshot=unknown=>projectAuxiliarySnapshot({directory,projectName:stationName,revisionId:'r',points,readings:unknown?{}:readings,alarms:unknown?null:[]});
 const alarmSnapshot=()=>projectAuxiliarySnapshot({directory,revisionId:'r',points,readings,alarms:Array.from({length:8},(_,i)=>({rule:{ruleId:'layout-alarm-'+i,pointId:points[i].pointId,kind:'analogHigh',severity:i%2?'warning':'critical'},state:{active:true,synchronized:true,indeterminate:false,acknowledged:false,occurrenceId:'layout-occurrence-'+i}}))});
 const context={business:'auxiliary',modules:['configuration','monitoring','screens','equipment','alarms','history','control'],workspaces:[{entryPath:'/ops'},{entryPath:'/engineering'},{entryPath:'/diagnostics'}]};
+const readNavigationStyle=host=>JSON.stringify([...host.querySelectorAll('.bottom-navigation,.bottom-nav-shell,.bottom-module,.bottom-overview')].map(element=>{const css=getComputedStyle(element),rect=element.getBoundingClientRect();return [rect.width,rect.height,css.clipPath,css.borderRadius,css.fontSize,css.fontFamily,css.padding,css.display,css.gridTemplateColumns]}));
 function App(){
  const [checks,setChecks]=useState(null);
  const [appearance,setAppearance]=useState(null);
@@ -39,6 +41,11 @@ function App(){
   const check=(label,pass)=>checks.push({label,pass:!!pass});
   page.current.update(snapshot(false));
   host.querySelector('[data-view="overview"]').click();
+  const stationHeading=host.querySelector('.aux-home-masthead h1');
+  check('首页使用已保存站名而非设备目录名称',stationHeading.textContent===stationName&&stationHeading.title===stationName);
+  page.current.update({...snapshot(false),projectName:'育仁变电站（新站名）'});
+  check('站名更新后同步标题并保留标题节点',host.querySelector('.aux-home-masthead h1')===stationHeading&&stationHeading.textContent==='育仁变电站（新站名）');
+  page.current.update(snapshot(false));
   host.querySelector('[data-overview-layout="cards"]').click();
   host.querySelector('[data-home-expand="environment"]').click();
   check('子系统树展开架构图和原理图且一次只展开一个分支',host.querySelectorAll('.aux-home-tree-children:not([hidden]) button').length===2&&!host.querySelector('#aux-home-children-environment').hidden);
@@ -54,11 +61,29 @@ function App(){
   host.querySelector('[data-overview-layout="cards"]').click();
   check('总览切换关闭图纸并保持原卡片入口',!host.querySelector('.aux-home-diagram')&&host.querySelectorAll('.aux-home-system-card').length===8);
   check('新主页含八个入口且待接入功能禁用',host.querySelectorAll('.aux-home-system-card').length===8&&host.querySelectorAll('.aux-home-system-card:disabled').length===2);
-  check('首页复用业务导航且未装配模拟事件',!!host.querySelector('.aux-home-navigation [data-view="equipment"]')&&!host.textContent.includes('南河变电站')&&!host.textContent.includes('模拟记录'));
+  check('首页复用业务导航且未装配模拟事件',!!host.querySelector('.aux-home-navigation [data-view="water"]')&&!host.textContent.includes('南河变电站')&&!host.textContent.includes('模拟记录'));
+  const fixedLabels=['环境监控','在线监测','安全防卫','火灾消防','给排水监控','灯光控制','应急照明','智能巡视'];
+  check('底栏和导航树固定为同序八个子模块',JSON.stringify([...host.querySelectorAll('.bottom-module')].map(el=>el.getAttribute('aria-label')))===JSON.stringify(fixedLabels)&&JSON.stringify([...host.querySelectorAll('.aux-home-nav-item span:not([class])')].map(el=>el.textContent))===JSON.stringify(fixedLabels));
+  check('两项未接入模块在底栏和导航树均保持禁用且参考图可看',host.querySelectorAll('.bottom-module:disabled').length===2&&host.querySelectorAll('.aux-home-nav-item:disabled').length===2&&host.querySelector('.aux-home-navigation [data-home-expand="inspection"]'));
   host.querySelector('.aux-home-system-card[data-view="security"]').click();
-  check('主页子系统入口到现有监控页',host.querySelector('h1').textContent==='安防系统'&&!!host.querySelector('[data-mode="map"]'));
+  check('主页子系统入口到现有监控页',host.querySelector('h1').textContent==='安全防卫'&&!!host.querySelector('[data-mode="map"]'));
+  const navigationStyle=()=>readNavigationStyle(host);
+  const baselineNavigation=navigationStyle();
+  const masthead=host.querySelector('.aux-home-masthead');
+  for(const [id,label] of [['environment','环境监控'],['monitoring','在线监测'],['security','安全防卫'],['fire','火灾消防'],['water','给排水监控'],['lighting','灯光控制']]){
+   host.querySelector(`[data-view="${id}"]`).click();
+   const header=host.querySelector('.aux-home-masthead'),title=header?.querySelector('h1'),main=host.querySelector('main');
+   check(label+'共用首页标题栏且只有一个页面标题',header===masthead&&title?.textContent===label&&host.querySelectorAll('h1').length===1&&host.dataset.monitorMasthead==='true');
+   const settings=header.querySelector('[data-action="home-menu"]');
+   check(label+'去除工程名并将设置放在刷新左侧',!header.querySelector('[data-action="project-picker"]')&&settings.closest('.aux-home-header-end')&&settings.nextElementSibling?.dataset.action==='refresh'&&settings.getBoundingClientRect().left>host.getBoundingClientRect().width/2);
+   check(label+'菜单刷新全屏入口保持且正文位于标题下方',!!header?.querySelector('[data-action="home-menu"]')&&!!header?.querySelector('[data-action="refresh"]')&&!!header?.querySelector('.presentation-trigger')&&main.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1);
+   check(label+'底部按钮组与首页布局一致且只选中当前页',navigationStyle()===baselineNavigation&&host.querySelectorAll('.bottom-navigation [aria-current="page"]').length===1&&host.querySelector('.bottom-navigation [aria-current="page"]').dataset.view===id&&getComputedStyle(host.querySelector('.bottom-navigation [aria-current="page"]')).borderBottomColor==='rgb(54, 220, 255)');
+   page.current.update(snapshot(false));
+   check(label+'量测更新不重建标题栏',header.isConnected&&host.querySelector('.aux-home-masthead')===header&&title.textContent===label);
+  }
   host.querySelector('[data-view="overview"]').click();
   host.querySelector('[data-overview-layout="station"]').click();
+  check('返回首页底栏形状尺寸保持且只选中总览',navigationStyle()===baselineNavigation&&host.querySelectorAll('.bottom-navigation [aria-current="page"]').length===1&&host.querySelector('.bottom-navigation [aria-current="page"]').dataset.view==='overview');
   const nav=host.querySelector('.bottom-navigation'),heading=host.querySelector('#v2-overview-title');
   check('站区保留中央大图与两控制面板并移除室外分区入口',!!host.querySelector('.station-central .station-scene-bg')&&host.querySelectorAll('[data-station-control]').length===2&&!host.querySelector('.scene-zone-button'));
   for(let i=0;i<100;i++)page.current.update(snapshot(false));
@@ -127,7 +152,7 @@ function App(){
     page.current.update(snapshot(false));host.querySelector('[data-view="overview"]').click();
     host.querySelector('[data-action="enter-presentation"]').click();
     await settle(()=>host.dataset.presentation==='true'&&!host.querySelector('.aux-home-masthead .presentation-trigger').disabled);
-    const prefix=fallback?'窗口内全屏回退':'全屏展示';
+    const prefix=fallback?'窗口内全屏回退':'全屏展示',baselineNavigation=readNavigationStyle(host);
     check(prefix+'确实进入展示状态',host.dataset.presentation==='true'&&(!fallback||host.dataset.nativeFullscreen==='false'));
     check(prefix+'进入后保留主页网格',getComputedStyle(host.querySelector('.aux-home-overview')).display==='grid');
     check(prefix+'导航图标维持24px',host.querySelector('.aux-home-system-icon').getBoundingClientRect().width===24);
@@ -138,6 +163,12 @@ function App(){
     const center=host.querySelector('.aux-home-center').getBoundingClientRect(),summary=host.querySelector('.v2-runtime-overview').getBoundingClientRect(),right=host.querySelector('.aux-home-right').getBoundingClientRect();
     check(prefix+'实时更新后鸟瞰与右列保持对齐',!!host.querySelector('.station-scene-bg')&&Math.abs(center.top-right.top)<1&&Math.abs(summary.bottom-right.bottom)<1);
     if(innerWidth>=1200&&innerHeight>=900){const main=host.querySelector('.main');check(prefix+'大屏完整显示且无整页滚动',main.scrollHeight===main.clientHeight&&main.scrollWidth===main.clientWidth);}
+    for(const [id,label] of [['environment','环境监控'],['monitoring','在线监测'],['security','安全防卫'],['fire','火灾消防'],['water','给排水监控'],['lighting','灯光控制']]){
+     host.querySelector(`[data-view="${id}"]`).click();
+     const header=host.querySelector('.aux-home-masthead'),main=host.querySelector('main');
+     check(prefix+label+'标题底栏与退出按钮保持且不遮挡正文',readNavigationStyle(host)===baselineNavigation&&header?.querySelector('h1')?.textContent===label&&header.querySelector('.presentation-trigger').getAttribute('aria-label')==='退出全屏'&&main.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1);
+    }
+    host.querySelector('[data-view="overview"]').click();
     host.querySelector('.aux-home-masthead .presentation-trigger').click();
     await settle(()=>host.dataset.presentation==='false'&&!host.querySelector('.aux-home-masthead .presentation-trigger').disabled);
     check(prefix+'退出后网格和卡片尺寸恢复',getComputedStyle(host.querySelector('.aux-home-overview')).display==='grid'&&host.querySelector('.v2-control-panel').getBoundingClientRect().height===280&&host.querySelector('.v2-equipment-panel').getBoundingClientRect().height===220);

@@ -65,5 +65,5 @@ export function AuxiliaryCreation({context,initialState,onPreview,onBack}){
   };
  },[client,context.project.projectId,context.project.rowVersion,onPreview]);
  if(auxiliaryQuickSetupUnsupported(initialState?.setup))return <section className="np-wizard"><h1>辅控工程快捷设置</h1><p role="alert">当前草稿包含非 IEC104 采集或转发配置，快捷设置无法修改。原配置已保留，请返回工程配置继续处理。</p><button type="button" className="eg-button eg-button-secondary" onClick={onBack}>返回工程配置</button></section>;
- return <NewProjectWizard service={service} locked={context.locked} recoveryPending={!!pending} recoveryMessage={pending?.error} initialDraft={draftFromAuxiliarySetup(initialState?.setup,initialState?.projectName||(context.project.name==='默认工程'?'':context.project.name))} nodeIds={info?.nodeIds} onPendingChange={context.onPendingChange} onBack={onBack}/>;
+ return <NewProjectWizard stationInitialized={!!initialState?.setup?.stationInfo} service={service} locked={context.locked} recoveryPending={!!pending} recoveryMessage={pending?.error} initialDraft={draftFromAuxiliarySetup(initialState?.setup,initialState?.projectName||(context.project.name==='默认工程'?'':context.project.name))} nodeIds={info?.nodeIds} onPendingChange={context.onPendingChange} onBack={onBack}/>;
 }

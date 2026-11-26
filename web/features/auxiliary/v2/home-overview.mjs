@@ -1,18 +1,9 @@
-import {sectionDevices} from './navigation.mjs';
+import {auxiliarySections,sectionDevices} from './navigation.mjs';
 import {overviewInventory} from '../overview-v2.mjs';
 import {homeDiagramKinds} from './home-diagrams.mjs';
 
 // Layout follows powercommassets/auxiliary-control-center. Data and routes remain owned here.
-export const homeSystemDefinitions=Object.freeze([
- {id:'security',label:'安全防卫',description:'门禁、入侵与防区状态',image:'security',icon:'security'},
- {id:'environment',label:'环境监控',description:'温湿度、空调与水位水浸',image:'environment',icon:'environment'},
- {id:'lighting',label:'灯光控制',description:'照明回路与开关反馈',image:'lighting',icon:'lighting'},
- {id:'equipment',label:'设备监控',description:'给排水泵阀、电源与其他设备',image:'equipment',icon:'devices'},
- {id:'fire',label:'火灾消防',description:'探测器、手报与分区状态',image:'fire',icon:'fire'},
- {id:'emergency',label:'应急照明',description:'独立应急照明业务尚未接入',image:'lighting',icon:'lighting',deferred:true},
- {id:'monitoring',label:'在线监测',description:'设备量测与数据质量',image:'monitoring',icon:'chart'},
- {id:'inspection',label:'智能巡视',description:'巡视任务与执行记录尚未接入',image:'inspection',icon:'eye',deferred:true},
-].map(Object.freeze));
+export const homeSystemDefinitions=Object.freeze(auxiliarySections.map(section=>Object.freeze({...section,description:section.desc})));
 
 export function homeSystems(devices,snapshot,enabledModules){
  return homeSystemDefinitions.map(definition=>{

@@ -76,6 +76,34 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void stationInitializationIsAtomicAndSurvivesReconnect() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="station-test";options.backupConfirmed=true;
+        QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project p;p.projectId="station-init-project";p.name="Reserved";QVERIFY(projects.value()->create(p));
+        const QJsonObject station{{"name","Station"},{"voltageLevel","110"},{"city","Hangzhou"}};
+        {
+            auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+            auto denied=context("station-denied");denied.authorize=[] {return false;};
+            QVERIFY(!repository->initialize(p.projectId,u"station-draft",1,u"Station",u"auxiliary",denied,station));
+            auto absent=repository->operation(p.projectId,denied.operationId);QVERIFY(absent&&!absent.value());
+            const auto init=context("station-init");QVERIFY(repository->initialize(p.projectId,u"station-draft",1,u"Station",u"auxiliary",init,station));
+            auto replay=repository->initialize(p.projectId,u"station-draft",1,u"Station",u"auxiliary",init,station);QVERIFY(replay&&replay.value().replayed);
+        }
+        auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
+        auto persisted=repository->inputState(p.projectId,u"station-draft");QVERIFY(persisted);
+        QCOMPARE(persisted.value().project.name,QString("Station"));QCOMPARE(persisted.value().channelCount,qsizetype(0));QVERIFY(persisted.value().project.activeRevisionId.isEmpty());
+        auto input=QJsonDocument::fromJson(persisted.value().setup.setupJson).object();QCOMPARE(input["stationInfo"].toObject(),station);
+        auto removed=input;removed.remove("stationInfo");
+        QVERIFY(!repository->save(persisted.value(),persisted.value().setup.rowVersion,QJsonDocument(removed).toJson(QJsonDocument::Compact),context("station-remove")));
+        auto changed=station;changed["name"]="Renamed";input["stationInfo"]=changed;
+        QVERIFY(repository->save(persisted.value(),persisted.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("station-edit")));
+        auto updated=repository->inputState(p.projectId,u"station-draft");QVERIFY(updated);QCOMPARE(updated.value().project.name,QString("Renamed"));
+        const auto archive=EngineeringSetupPackageCodec::encode(updated.value().setup);EngineeringSetupRecord restored;
+        QVERIFY(EngineeringSetupPackageCodec::decode(archive,ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.setupJson,updated.value().setup.setupJson);
+    }
     void stationLocationsPreserveAcquisitionAndRoundTrip() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");

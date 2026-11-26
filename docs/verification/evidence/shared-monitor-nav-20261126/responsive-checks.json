@@ -1,0 +1,1073 @@
+[
+  {
+    "size": {
+      "width": 1920,
+      "height": 1080
+    },
+    "checks": [
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "overview"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 79.90625,
+        "size": [
+          1920,
+          1080
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "23px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 260
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 268.65625
+          }
+        ],
+        "title": "全站辅助监控"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "environment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 79.90625,
+        "size": [
+          1920,
+          1080
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "23px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 260
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 268.65625
+          }
+        ],
+        "title": "环境监测"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "lighting"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 79.90625,
+        "size": [
+          1920,
+          1080
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "23px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 260
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 268.65625
+          }
+        ],
+        "title": "照明控制"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "equipment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 79.90625,
+        "size": [
+          1920,
+          1080
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "23px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 260
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 268.65625
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 268.671875
+          },
+          {
+            "clip": "none",
+            "font": "18px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 54,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 268.65625
+          }
+        ],
+        "title": "设备监测"
+      }
+    ],
+    "sameStyles": true
+  },
+  {
+    "size": {
+      "width": 1366,
+      "height": 768
+    },
+    "checks": [
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "overview"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 62,
+        "size": [
+          1366,
+          768
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "19px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 180
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 189.671875
+          }
+        ],
+        "title": "全站辅助监控"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "environment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 62,
+        "size": [
+          1366,
+          768
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "19px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 180
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 189.671875
+          }
+        ],
+        "title": "环境监测"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "lighting"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 62,
+        "size": [
+          1366,
+          768
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "19px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 180
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 189.671875
+          }
+        ],
+        "title": "照明控制"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "equipment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 62,
+        "size": [
+          1366,
+          768
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "19px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 180
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "security",
+            "w": 189.65625
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 189.671875
+          },
+          {
+            "clip": "none",
+            "font": "15px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 44,
+            "padding": "6px 16px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 189.671875
+          }
+        ],
+        "title": "设备监测"
+      }
+    ],
+    "sameStyles": true
+  },
+  {
+    "size": {
+      "width": 390,
+      "height": 844
+    },
+    "checks": [
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "overview"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 64,
+        "size": [
+          390,
+          844
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "security",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 94
+          }
+        ],
+        "title": "全站辅助监控"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "environment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 64,
+        "size": [
+          390,
+          844
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "security",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 94
+          }
+        ],
+        "title": "环境监测"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "lighting"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 64,
+        "size": [
+          390,
+          844
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "security",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 94
+          }
+        ],
+        "title": "照明控制"
+      },
+      {
+        "background": "rgb(5, 37, 76)",
+        "current": [
+          "equipment"
+        ],
+        "currentUnderline": [
+          "rgb(54, 220, 255)"
+        ],
+        "height": 64,
+        "size": [
+          390,
+          844
+        ],
+        "styles": [
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "environment",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "monitoring",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "fire",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "overview",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "security",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "lighting",
+            "w": 94
+          },
+          {
+            "clip": "none",
+            "font": "13px",
+            "fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", sans-serif",
+            "h": 48,
+            "padding": "5px 8px",
+            "radius": "0px",
+            "view": "equipment",
+            "w": 94
+          }
+        ],
+        "title": "设备监测"
+      }
+    ],
+    "sameStyles": true
+  }
+]

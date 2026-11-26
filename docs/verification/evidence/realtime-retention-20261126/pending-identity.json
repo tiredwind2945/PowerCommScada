@@ -1,0 +1,34 @@
+[
+  {
+    "step": "初次恢复",
+    "originalCommand": "原 start 命令 original-command 待查证。禁止创建替代命令或重发删除。查询原保留命令",
+    "point": "point-original",
+    "pointLocked": true,
+    "task": "original-task",
+    "traffic": "{\"requests\":0,\"writes\":0}"
+  },
+  {
+    "step": "重新挂载",
+    "originalCommand": "原 start 命令 original-command 待查证。禁止创建替代命令或重发删除。查询原保留命令",
+    "point": "point-original",
+    "pointLocked": true,
+    "task": "original-task",
+    "traffic": "{\"requests\":0,\"writes\":0}"
+  },
+  {
+    "step": "其他账户",
+    "originalCommand": "",
+    "point": "",
+    "pointLocked": false,
+    "task": "",
+    "traffic": "{\"requests\":0,\"writes\":0}"
+  },
+  {
+    "step": "原账户恢复",
+    "originalCommand": "原 start 命令 original-command 待查证。禁止创建替代命令或重发删除。查询原保留命令",
+    "point": "point-original",
+    "pointLocked": true,
+    "task": "original-task",
+    "traffic": "{\"requests\":0,\"writes\":0}"
+  }
+]

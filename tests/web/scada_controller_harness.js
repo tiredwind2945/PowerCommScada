@@ -8,7 +8,7 @@ function controllerSource() {
   const source = fs.readFileSync(path.join(__dirname, '../../web/hosts/scada/controller.js'), 'utf8');
   const opening = 'export function mountScadaController({container, views: ui, ...initial}) {';
   const start = source.indexOf(opening);
-  const end = source.lastIndexOf('  return {update, canNavigate, deactivate, dispose};');
+  const end = source.lastIndexOf('  return {update, canNavigate, deactivate, dispose');
   if (start < 0 || end < start) throw Error('SCADA controller factory contract changed');
   // Flatten only the factory boundary for its existing white-box VM assertions;
   // production still has a scoped mount with no exported application state.

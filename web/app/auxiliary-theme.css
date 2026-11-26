@@ -40,3 +40,11 @@ html:has(.pc-app-shell[data-business=auxiliary]) {background:#062650;color-schem
 .pc-app-shell[data-business=auxiliary] .pc-data-app {color-scheme:dark}
 .pc-app-shell[data-business=auxiliary] :is(.pc-data-virtual,.pc-runtime-tree-list,.pc-log-table-scroll) {scrollbar-color:#3878a8 #062650}
 .pc-app-shell[data-business=auxiliary] :is(input,select,textarea):is(:disabled,[readonly]) {background:var(--pc-theme-surface-subtle);color:var(--pc-theme-muted)}
+
+/* Shared segmented tabs and search fields inherit the auxiliary palette. */
+.pc-app-shell[data-business=auxiliary] .pc-tabs>.pc-tab:is([aria-selected=true],[aria-pressed=true],[aria-current=page]) {
+ background:var(--pc-theme-accent-soft);border-color:var(--pc-theme-link);color:var(--pc-theme-link);box-shadow:none;
+}
+.pc-app-shell[data-business=auxiliary] :is(.oc-search,.pc-data-search):focus-within {
+ border-color:var(--pc-theme-link);outline:2px solid var(--pc-theme-link);outline-offset:2px;
+}

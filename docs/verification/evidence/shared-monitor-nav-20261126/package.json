@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/shared-monitor-nav-20261126/package/powercommscada-0.1.0-43bbda9c017d-20261126T150909Z-x86_64.tar.gz",
+  "sha256": "f5378bc4c2ec613c08e468a966c228ae7282c0305043eb3648e7f76abee50353",
+  "installer": "/home/epacs/Code/powercommscada/.build/shared-monitor-nav-20261126/package/powercommscada-installer-0.1.0-43bbda9c017d-20261126T150909Z-x86_64.pyz",
+  "installerSha256": "eacbf1c64623b105f338a1df632d7f8f49487094cfde0a93e867c6073a92061b",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

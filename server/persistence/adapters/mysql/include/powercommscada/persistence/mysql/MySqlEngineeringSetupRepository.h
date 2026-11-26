@@ -18,14 +18,14 @@ public:
     DbResult<project::EngineeringInspectionTask> startInspection(const project::EngineeringInputState &,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringInspectionTask> stepInspection(QStringView,QStringView,quint64,bool,const project::EngineeringWriteContext &) override;
     DbResult<std::optional<project::EngineeringStagingTask>> staging(QStringView,QStringView) override;
-    DbResult<project::EngineeringStagingTask> startStaging(QStringView,QStringView,const project::EngineeringWriteContext &,const QJsonObject &stationInfo={}) override;
+    DbResult<project::EngineeringStagingTask> startStaging(QStringView,QStringView,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringStagingTask> stepStaging(QStringView,QStringView,quint64,QStringView,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringStagingPage> stagingPage(QStringView,QStringView,const project::EngineeringStagingPageQuery &) override;
     DbResult<project::EngineeringStagingTask> reviewStaging(QStringView,QStringView,quint64,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringStagingTask> prepareStaging(QStringView,QStringView,quint64,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringStagingTask> commitStaging(QStringView,QStringView,quint64,const project::EngineeringWriteContext &) override;
     DbResult<project::EngineeringStagingTask> verifyStaging(QStringView,QStringView,quint64,const project::EngineeringWriteContext &) override;
-    DbResult<project::EngineeringStagingTask> decideStaging(QStringView,QStringView,quint64,QStringView,QStringView,QStringView,const project::EngineeringWriteContext &,const QJsonObject &stationInfo={}) override;
+    DbResult<project::EngineeringStagingTask> decideStaging(QStringView,QStringView,quint64,QStringView,QStringView,QStringView,const project::EngineeringWriteContext &) override;
     DbResult<QJsonArray> stagingOwners(QStringView,QStringView,quint64) override;
     /// Minimal presentation metadata; never returns input files or source parameters.
     DbResult<QString> projectScheme(QStringView projectId,QStringView revisionId);

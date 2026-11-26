@@ -1,3 +1,4 @@
+import {StationInitialization} from '../features/project/StationInformation.jsx';
 import {subscribeAuthorityInvalidation} from '../shared/lifecycle/authority-events.mjs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Broadcast, Database, Fan, Thermometer, WarningCircle, Buildings, ChartLineUp, Desktop, Bell, Lightbulb, List, User, LockKey} from '@phosphor-icons/react';
@@ -182,6 +183,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   // it across authorization-driven workspace remounts, never across login.
   const runtimeSelection = useRef(null);
   const [selectedBusiness, setSelectedBusiness] = useState(null);
+  const [stationChecked,setStationChecked]=useState('');
   const [businessSetting, setBusinessSetting] = useState(null);
   const [contextNotice, setContextNotice] = useState('');
   const [authorityPaused,setAuthorityPaused]=useState(false);
@@ -208,6 +210,7 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     scope.advance(); guards.current.clear(); setSelectedWorkspaceId(null); setLastWorkspace(null);
     setSelectedBusiness(null);
     setContextNotice(''); setAuthorityPaused(false);setWorkspaceNavigationLock(false);
+    setStationChecked('');
     setState(current => ({...current, phase: 'ready', session: null, context: null, message: typeof message === 'string' ? message : '登录已失效，请重新登录。', busy: false}));
     router.current?.navigate('/login', {replace: true, force: true});
   }, [scope]);
@@ -396,6 +399,16 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
   const contentVisible = route.page === 'workspace';
   const title = registry.productName || 'PowerComm';
   const closeCentralMenu = () => {if(centralMenuOpen){setCentralMenuOpen(false);centralMenuToggle.current?.focus();}};
+  const stationKey=state.session&&`${state.session.user.userId}:${state.session.csrfToken}:${selectedBusiness}`;
+  if(state.phase==='ready'&&state.session&&selectedBusiness&&!localForward&&registry.hostKind==='scada'&&stationChecked!==stationKey) {
+    return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind} data-business={selectedBusiness}>
+      <header className="pc-brand-bar"><span className="pc-business-fixed">{businessNames[selectedBusiness]}</span><div className="pc-session-tools"><span>{state.session.user.username}</span><button id="logout-button" onClick={logout}>退出登录</button></div></header>
+      <StationInitialization key={stationKey} business={selectedBusiness} session={state.session} fetchImpl={transport} onSessionExpired={expire} onComplete={created=>{
+        if(created){setSelectedWorkspaceId('engineering');setLastWorkspace(null);router.current?.navigate('/engineering',{replace:true,force:true});}
+        setStationChecked(stationKey);
+      }}/>
+    </div>;
+  }
   return <div className="pc-app-shell host-scada" data-host-kind={registry.hostKind} data-business={selectedBusiness || undefined}>
     <header className="pc-brand-bar">{centralNavigation && state.session && contentVisible && <button ref={centralMenuToggle} type="button" className="pc-central-menu-toggle" aria-label={centralMenuOpen?'关闭导航':'打开导航'} aria-expanded={centralMenuOpen} aria-controls="workspace-navigation" onClick={()=>setCentralMenuOpen(open=>!open)}><List size={22} aria-hidden="true"/></button>}<a className="pc-brand" href="/workspaces" onClick={event => {event.preventDefault(); navigate('/workspaces');}}>{selectedBusiness === 'central' ? <img className="pc-brand-mark pc-central-brand-mark" src="/assets/home/central-brand-mark.png" alt=""/> : <span className="pc-brand-mark" aria-hidden="true">P</span>}<strong>{title}</strong><span>采集 · 转发 · 监控</span></a>
       {centralNavigation && state.session && contentVisible && <div id="central-project-header-slot"/>}

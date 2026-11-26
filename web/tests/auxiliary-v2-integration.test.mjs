@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {v2Snapshot} from '../features/auxiliary/v2/project-snapshot.mjs';
-import {sectionForModule,auxiliarySections} from '../features/auxiliary/v2/navigation.mjs';
+import {sectionForModule,sectionForDevice,sectionDevices,auxiliarySections} from '../features/auxiliary/v2/navigation.mjs';
 import {monitoringItem} from '../features/auxiliary/v2/monitoring-presentation.mjs';
 import {buildStationRegions} from '../features/auxiliary/v2/station-regions.mjs';
 const device=(overrides={})=>({id:'door1',name:'空调01',module:'security',status:'normal',readings:[],card:{type:{id:'door',roles:[{id:'open',current:true,type:'singlePoint'}]},sample:{values:{open:false},thresholds:{}}},...overrides});
@@ -23,8 +23,16 @@ test('coincidental legacy demo IDs cannot assign a real device to the example tr
  assert.equal(monitoringItem(d).object,'独立油温仪');
  const regions=buildStationRegions([d],[],{production:true});assert.equal(regions.outdoor.find(r=>r.key==='transformers').total,0);assert.equal(regions.building.total,1);
 });
-test('v2 retains online monitoring as a dedicated bottom-nav module',()=>{
- assert.equal(sectionForModule('monitoring'),'monitoring');assert.equal(sectionForModule('water'),'equipment');assert.deepEqual(auxiliarySections.map(s=>s.id),['environment','monitoring','fire','security','lighting','equipment']);
+test('v2 fixes eight business modules and keeps legacy categories reachable in their actual sections',()=>{
+ assert.deepEqual(auxiliarySections.map(s=>[s.id,s.label]),[['environment','环境监控'],['monitoring','在线监测'],['security','安全防卫'],['fire','火灾消防'],['water','给排水监控'],['lighting','灯光控制'],['emergency','应急照明'],['inspection','智能巡视']]);
+ assert.equal(sectionForModule('monitoring'),'monitoring');assert.equal(sectionForModule('equipment'),'monitoring');
+ assert.equal(sectionForDevice({module:'water',type:'level'}),'water');
+ const devices=['environment','monitoring','security','fire','water','lighting','power','general'].map((module,id)=>({id,module}));
+ const enabled=devices.map(d=>d.module),members=auxiliarySections.flatMap(s=>sectionDevices(devices,s.id,enabled));
+ assert.deepEqual(members.map(d=>d.id).sort(),devices.map(d=>d.id).sort());
+ assert.deepEqual(sectionDevices(devices,'water',enabled).map(d=>d.module),['water']);
+ assert.deepEqual(sectionDevices(devices,'monitoring',enabled).map(d=>d.module),['monitoring','power','general']);
+ assert.deepEqual(auxiliarySections.filter(s=>s.deferred).map(s=>s.id),['emergency','inspection']);
 });
 
 test('UPS voltage and load never assert a supply mode without an explicit published role',()=>{

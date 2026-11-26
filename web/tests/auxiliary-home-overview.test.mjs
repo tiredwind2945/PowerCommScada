@@ -8,9 +8,10 @@ test('homepage groups preserve every authorized device in existing sections',()=
  const devices=[device('a','security'),device('b','environment'),device('c','lighting'),device('d','water'),device('e','power'),device('f','general'),device('g','fire'),device('h','monitoring'),device('i','water',{type:'level'})];
  const groups=homeSystems(devices,known,[...new Set(devices.map(item=>item.module))]);
  assert.equal(groups.length,8);
+ assert.equal(groups.find(group=>group.id==='monitoring').total,3);
  assert.equal(groups.reduce((total,group)=>total+group.total,0),devices.length);
- assert.equal(groups.find(group=>group.id==='equipment').total,3);
- assert.equal(groups.find(group=>group.id==='environment').total,2);
+ assert.equal(groups.find(group=>group.id==='water').total,2);
+ assert.equal(groups.find(group=>group.id==='environment').total,1);
  for(const deferred of groups.filter(group=>group.deferred)){assert.equal(deferred.total,0);assert.equal(deferred.status,'尚未接入');}
  assert.equal(homeSystems(devices,known,['security']).reduce((n,g)=>n+g.total,0),1);
 });

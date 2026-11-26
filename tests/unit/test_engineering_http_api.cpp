@@ -166,6 +166,19 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void stationInitializationValidatesAndPersistsOnlyThreeFields() {
+        Harness h;auto request=h.request("initialize",true);
+        QJsonObject station{{"name","Station"},{"voltageLevel","110"},{"city","Hangzhou"}};
+        QJsonObject body{{"schemaVersion","1"},{"projectId","project-1"},{"revisionId","draft-1"},{"operationId","station-init"},{"expectedProjectRowVersion","1"},{"name","Station"},{"scheme","auxiliary"},{"stationInfo",station}};
+        auto bad=station;bad["city"]="";body["stationInfo"]=bad;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.initialize(request)).status,400);QCOMPARE(h.s->writes.load(),0);
+        bad=station;bad["address"]="unwanted";body["stationInfo"]=bad;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.initialize(request)).status,400);QCOMPARE(h.s->writes.load(),0);
+        body["stationInfo"]=station;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        QCOMPARE(wait(h.api.initialize(request)).status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(wait(h.api.initialize(request)).status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(json(wait(h.api.setup(h.request())))["setup"].toObject()["stationInfo"].toObject(),station);
+    }
     void locationStageRequiresAuxiliaryStationAndExistingEngineeringGrant() {
         Harness h({}, {}, "auxiliary");auto request=h.planRequest();auto body=h.base();body["stage"]="locations";
         request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,400);

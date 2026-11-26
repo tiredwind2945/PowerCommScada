@@ -1,0 +1,121 @@
+[
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "环境监测",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "在线监测",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "消防系统",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "安防系统",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "照明控制",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "设备监测",
+    "titleCentered": true,
+    "titleInHeader": true
+  },
+  {
+    "background": "url(\"http://127.0.0.1:5180/features/auxiliary/assets/home-tech-masthead.png\")",
+    "bodyOverflow": false,
+    "h1Count": 1,
+    "headerBottom": 68,
+    "headerHeight": 68,
+    "mainTop": 68,
+    "noOverlap": true,
+    "presentation": "false",
+    "size": [
+      1280,
+      720
+    ],
+    "title": "全站辅助监控",
+    "titleCentered": true,
+    "titleInHeader": true
+  }
+]

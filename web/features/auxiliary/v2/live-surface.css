@@ -7,10 +7,12 @@
 @import './monitor-layout.css';
 @import './home-overview.css';
 @import './home-tech.css';
+@import './monitor-masthead.css';
+@import './monitor-navigation.css';
 
 /* The copied host frame owns the one v2 topbar in embedded mode. */
 .aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .topbar.embedded-business-toolbar {display:none;}
 .aux-app[data-shell-embedded="true"] .main {margin-top:0;}
 .aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) {height:100%;}
-.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]):not([data-home-overview="true"]) > #app {height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;}
+.aux-app[data-shell-embedded="true"]:not([data-presentation="true"]):not([data-monitor-masthead="true"]) > #app {height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;}
 .aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .main {height:auto;min-height:0;}

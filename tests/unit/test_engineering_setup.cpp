@@ -72,6 +72,20 @@ EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void stationInformationValidationAndPackageRoundTrip() {
+        const QJsonObject station{{"name",QStringLiteral("育仁变电站")},{"voltageLevel","110"},{"city",QStringLiteral("杭州市")}};
+        QVERIFY(validateStationInfo(station));
+        for(const auto key:{"name","voltageLevel","city"}){auto bad=station;bad[key]="";QVERIFY(!validateStationInfo(bad));}
+        auto bad=station;bad["address"]="extra";QVERIFY(!validateStationInfo(bad));
+        bad=station;bad["city"]="bad\ncity";QVERIFY(!validateStationInfo(bad));
+        auto record=snapshot().setup;auto input=emptyEngineeringSetup(record.projectId,u"auxiliary");input["stationInfo"]=station;record.setupJson=encoded(input);
+        QJsonObject decoded;QVERIFY(decodeEngineeringSetup(record.setupJson,&decoded));
+        QCOMPARE(engineeringSetupSummary(record)["stationInfo"].toObject(),station);
+        const auto payload=EngineeringSetupPackageCodec::encode(record);QVERIFY(!payload.isEmpty());
+        EngineeringSetupRecord restored;QString error;
+        QVERIFY2(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,{},&restored,&error),qPrintable(error));
+        QCOMPARE(restored.setupJson,record.setupJson);
+    }
     void realStationPdfEvidenceWhenProvided() {
         const auto evidence=qEnvironmentVariable("POWERCOMM_TEST_PDF_EVIDENCE"),originals=qEnvironmentVariable("POWERCOMM_TEST_PDF_ORIGINALS");
         if(evidence.isEmpty()||originals.isEmpty())QSKIP("Explicit real PDF evidence directory required");

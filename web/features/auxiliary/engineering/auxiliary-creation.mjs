@@ -2,7 +2,7 @@ import {emptySetup,newSource,readSetupFile} from './../../project/setup-client.m
 import {newAuxiliaryProject,newAcquisitionSource,newForwardingTarget,activeForwardingTargets,auxiliaryQuickSetupUnsupported} from './new-project-model.mjs';
 
 export function draftFromAuxiliarySetup(summary,projectName=''){
- const draft=newAuxiliaryProject();draft.name=projectName;draft.stationName=summary?.auxiliaryDraft?.stationName||'';draft.acquisitionMode=summary?.auxiliaryDraft?.acquisitionMode||'collect';
+ const draft=newAuxiliaryProject();draft.name=projectName;draft.stationName=summary?.stationInfo?.name||summary?.auxiliaryDraft?.stationName||'';draft.acquisitionMode=summary?.auxiliaryDraft?.acquisitionMode||'collect';
  if(!summary)return draft;
  const metadata=f=>({id:f.fileId,name:f.name,format:f.format,size:f.size,needsReselect:false,sheetName:f.sheetName||'',headerRow:f.headerRow||1,autoRecognize:f.autoRecognize??true,mapping:{...(f.mapping||{})}});
  draft.sources=summary.sources.map((s,i)=>{const source=newAcquisitionSource(i+1),c=source.connections[s.protocolId];source.id=s.channelId;source.name=s.name;source.protocolId=s.protocolId;source.nodeId=s.nodeId;Object.assign(source,{matchKey:s.importHints?.matchKey||'',addressingNote:s.importHints?.addressingNote||'',encodingNote:s.importHints?.encodingNote||''});

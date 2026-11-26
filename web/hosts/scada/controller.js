@@ -83,11 +83,11 @@ export function mountScadaController({container, views: ui, ...initial}) {
       centralMoreRuntime.append(extraTabs);
       (centralExtraSlot || opsTabs).append(centralMoreRuntime);
     }
-    for (const id of ['setup','forwarding','equipment','screens','alarms','control','publication']) {
+    for (const id of ['setup','forwarding','equipment','placement','screens','alarms','control','publication']) {
       const item = engineeringNavigation?.querySelector(`#engineering-nav-${id}`);
       if (item) engineeringNavigation.append(item);
     }
-    for (const id of ['overview','acquisition','placement']) {
+    for (const id of ['overview','acquisition']) {
       const item = engineeringNavigation?.querySelector(`#engineering-nav-${id}`);
       if (item && engineeringMore) engineeringMore.append(item);
     }
@@ -2929,6 +2929,8 @@ function openAuxiliaryEngineering(reference={}){
 
 function renderRoute() {
   if (disposed) return;
+  // Auxiliary history opens in the realtime point browser, preserving the exact reference.
+  if (callbacks.context?.business === 'auxiliary' && state.opsView === 'history') state.opsView = 'realtime';
   if (currentPath === '/ops') rememberRuntimeSelection();
   reportAuxiliaryFrame();
   for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"])
@@ -3278,7 +3280,7 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
       state.opsView = (callbacks.context?.business === 'central' ? centralRuntimeDefault(activeModules) : runtimeEntry(callbacks.context?.business, activeModules)?.view)
         || Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
     for (const [view, capability] of Object.entries(opsCapabilities))
-      dom.querySelector(`#ops-tab-${view}`).hidden = !activeModules.has(capability);
+      dom.querySelector(`#ops-tab-${view}`).hidden = callbacks.context?.business === 'auxiliary' && view === 'history' || !activeModules.has(capability);
     if (realtimeNavigationGroup) realtimeNavigationGroup.hidden = !activeModules.has('monitoring');
     if (centralMoreRuntime) centralMoreRuntime.hidden = !activeModules.has('control') && !activeModules.has('equipment');
     dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < (unifiedNavigation ? 1 : 2);

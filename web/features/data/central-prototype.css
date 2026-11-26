@@ -50,7 +50,7 @@
   --pc-border:var(--pc-theme-line,#d7e2f2);
   --pc-accent:var(--pc-theme-link,#285fc5);
   --pc-surface:var(--pc-theme-surface,#fff);
-  --pc-surface-subtle:#f6f8fc;
+  --pc-surface-subtle:var(--pc-theme-surface-subtle,#f6f8fc);
   --pc-accent-soft:var(--pc-theme-surface-subtle,#e9f0ff);
   --data-border:var(--pc-border);
   --data-muted:var(--pc-muted);
@@ -187,3 +187,13 @@
 .pc-realtime-views button[aria-pressed=true]{border-color:var(--pc-accent,#285fc5);background:var(--pc-accent-soft,#e9f0ff);color:var(--pc-accent,#285fc5)}
 .pc-realtime-views button:focus-visible,.pc-realtime-target>button:focus-visible{outline:2px solid var(--pc-focus,#4186f4);outline-offset:2px}
 .pc-realtime-target .pc-channel-summary{flex:1;min-width:0}
+
+/* Project retention stays available from both the realtime overview and point table. */
+.pc-central-realtime>.pc-realtime-retention {margin:0 0 10px;padding:8px 12px;border-color:var(--pc-border);background:var(--pc-surface);}
+.pc-central-realtime>.pc-realtime-retention>summary {padding:2px 0;color:var(--pc-ink);font-size:14px;line-height:24px;}
+.pc-central-realtime>.pc-realtime-retention[open]>summary {padding-bottom:10px;border-bottom:1px solid var(--pc-border);}
+
+.pc-realtime-retention .pc-retention-task-lookup {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-top:12px;}
+.pc-realtime-retention .pc-retention-task-lookup>label {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin:0;white-space:nowrap;}
+.pc-realtime-retention .pc-retention-task-lookup input {width:100%;min-width:0;}
+@media(max-width:600px){.pc-realtime-retention .pc-retention-task-lookup {grid-template-columns:minmax(0,1fr);}.pc-realtime-retention .pc-retention-task-lookup>button {justify-self:start;}}

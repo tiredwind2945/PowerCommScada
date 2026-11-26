@@ -1,0 +1,138 @@
+[
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 1812,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 1766,
+    "title": "全站辅助监控",
+    "titleCentered": true,
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 1812,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 1766,
+    "title": "环境监测",
+    "titleCentered": true,
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 1172,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 1126,
+    "title": "全站辅助监控",
+    "titleCentered": true,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 1172,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 1126,
+    "title": "环境监测",
+    "titleCentered": true,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 308,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 270,
+    "title": "全站辅助监控",
+    "titleCentered": true,
+    "viewport": [
+      390,
+      844
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 308,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 270,
+    "title": "环境监测",
+    "titleCentered": true,
+    "viewport": [
+      390,
+      844
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 255,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 226,
+    "title": "全站辅助监控",
+    "titleCentered": true,
+    "viewport": [
+      320,
+      740
+    ]
+  },
+  {
+    "buttonsInViewport": true,
+    "noOverlap": true,
+    "noProjectLabel": true,
+    "refreshVisible": true,
+    "refreshX": 255,
+    "settingsNextToRefresh": true,
+    "settingsRight": true,
+    "settingsVisible": true,
+    "settingsX": 226,
+    "title": "环境监测",
+    "titleCentered": true,
+    "viewport": [
+      320,
+      740
+    ]
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/monitor-header-actions-20261126/package/powercommscada-0.1.0-43bbda9c017d-20261126T151312Z-x86_64.tar.gz",
+  "sha256": "91f901dc72c96ca2cd1467e1507c5c82abdcafedb66d10e49fd609ba67f5c043",
+  "installer": "/home/epacs/Code/powercommscada/.build/monitor-header-actions-20261126/package/powercommscada-installer-0.1.0-43bbda9c017d-20261126T151312Z-x86_64.pyz",
+  "installerSha256": "4bf44fd2a664911dd1ce679c633d99867419e5d54c7664578c503b8b1215674b",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

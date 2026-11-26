@@ -1,13 +1,16 @@
-// The v2 bottom bar keeps online monitoring separate from equipment controls.
+// One fixed business taxonomy drives the bottom bar, homepage tree and page titles.
 export const auxiliarySections=Object.freeze([
- {id:'environment',label:'环境监测',icon:'environment',desc:'温湿度 · 空调 · 水位水浸'},
- {id:'monitoring',label:'在线监测',icon:'chart',desc:'SF₆ · 局放 · 设备量测'},
- {id:'fire',label:'消防系统',icon:'fire',desc:'探测器 · 手报 · 分区状态'},
- {id:'security',label:'安防系统',icon:'security',desc:'门禁 · 入侵 · 防区状态'},
- {id:'lighting',label:'照明控制',icon:'lighting',desc:'照明回路 · 开关状态'},
- {id:'equipment',label:'设备监测',icon:'devices',desc:'电源 · 泵阀 · 其他设备'},
+ {id:'environment',label:'环境监控',icon:'environment',image:'environment',desc:'温湿度 · 空调 · 水浸'},
+ {id:'monitoring',label:'在线监测',icon:'chart',image:'monitoring',desc:'设备量测 · 电源 · 其他设备'},
+ {id:'security',label:'安全防卫',icon:'security',image:'security',desc:'门禁 · 入侵 · 防区状态'},
+ {id:'fire',label:'火灾消防',icon:'fire',image:'fire',desc:'探测器 · 手报 · 分区状态'},
+ {id:'water',label:'给排水监控',icon:'drop',image:'equipment',desc:'水位 · 水泵 · 阀门状态'},
+ {id:'lighting',label:'灯光控制',icon:'lighting',image:'lighting',desc:'照明回路 · 开关状态'},
+ {id:'emergency',label:'应急照明',icon:'lighting',image:'lighting',desc:'独立应急照明业务尚未接入',deferred:true},
+ {id:'inspection',label:'智能巡视',icon:'eye',image:'inspection',desc:'巡视任务与执行记录尚未接入',deferred:true},
 ].map(Object.freeze));
 export const equipmentCategories=Object.freeze(['power','water','general']);
-export const sectionForModule=module=>equipmentCategories.includes(module)?'equipment':module;
-export const sectionForDevice=device=>device.module==='water'&&(device.card?.type.id==='level'||device.type==='level')?'environment':sectionForModule(device.module);
+// Legacy equipment categories stay reachable without becoming a ninth business module.
+export const sectionForModule=module=>['power','general','equipment'].includes(module)?'monitoring':module;
+export const sectionForDevice=device=>sectionForModule(device.module);
 export const sectionDevices=(devices,section,enabledModules)=>devices.filter(device=>enabledModules.includes(device.module)&&sectionForDevice(device)===section);

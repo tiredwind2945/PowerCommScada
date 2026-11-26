@@ -1,0 +1,15 @@
+{
+  "package": "/home/epacs/Code/powercommscada/.build/realtime-controls-theme-20261126/package/powercommscada-0.1.0-43bbda9c017d-20261126T153611Z-x86_64.tar.gz",
+  "sha256": "a113a5641df570405e9ea32e83ac616eb3a1d7a9f881dc916155a83a2445d5ca",
+  "installer": "/home/epacs/Code/powercommscada/.build/realtime-controls-theme-20261126/package/powercommscada-installer-0.1.0-43bbda9c017d-20261126T153611Z-x86_64.pyz",
+  "installerSha256": "bedad54d7e004780e6889e8fd5aa097f3f9e69ea7a711f9ec8253c7cdcc98a9d",
+  "releaseEligible": false,
+  "components": [
+    "Forward",
+    "Scada"
+  ],
+  "runtime": {
+    "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+    "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl"
+  }
+}

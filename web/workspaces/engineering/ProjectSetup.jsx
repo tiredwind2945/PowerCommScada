@@ -1,3 +1,4 @@
+import {StationInformationEditor} from '../../features/project/StationInformation.jsx';
 import {createConfigurationWorkflow} from '../../features/project/configuration-lifecycle.mjs';
 import {createEngineeringSetupCommands} from '../../features/project/engineering-setup-commands.mjs';
 import {randomUuid} from '../../shared/crypto/browser-crypto.mjs';
@@ -141,6 +142,7 @@ export function ProjectSetup({context}) {
   },[importProgress,importNotice,context.visible]);
   const quickForwardPending=false,receiverPending=false;
   const [statePage,setStatePage]=useState(false),[statePageDirty,setStatePageDirty]=useState(false),[stateSaveUnknown,setStateSaveUnknown]=useState(null),[stateApplyPending,setStateApplyPending]=useState(false),[stateExternalPending,setStateExternalPending]=useState(false),[stateStorageVersion,setStateStorageVersion]=useState(0);
+  const [stationEditing,setStationEditing]=useState(false),[stationPending,setStationPending]=useState(false);
   const [auxiliaryPage,setAuxiliaryPage]=useState(false),[auxiliaryPending,setAuxiliaryPending]=useState(false);
   const [pointPage,setPointPage]=useState(false),[pointEditing,setPointEditing]=useState(false),[pointChannel,setPointChannel]=useState('');
   const pointSources=loaded?.setup?.sources||[];
@@ -152,7 +154,7 @@ export function ProjectSetup({context}) {
   callbacks.current=context;snapshot.current=loaded;inputRef.current=input;
   useEffect(()=>()=>{current.current=false;serial.current++;},[]);
   const client=useMemo(()=>context.project?(context.localForward?createLocalForwardSetupClient({csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(current.current)setMessage('正在核对本次保存结果，请稍候…');}}):createSetupClient({actorUserId:context.actorUserId,projectId:context.project.projectId,csrfToken:context.csrfToken,isCurrent:()=>current.current&&callbacks.current.project?.projectId===context.project.projectId&&callbacks.current.epoch===context.epoch,onRecovery:()=>{if(pipelinePublication.current)publicationStage(pipelinePhase.current,'服务暂时繁忙，正在自动核验本次配置回执…');}})):null,[context.project?.projectId,context.csrfToken,context.epoch,context.actorUserId,context.localForward]);
-  useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
+  useEffect(()=>{callbacks.current.onPendingChange?.(stationPending||busy||dirty||uncertain||cadPending||runtimePending||quickForwardPending||receiverPending||statePageDirty||!!stateSaveUnknown||stateApplyPending||stateExternalPending||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||backupPending||backupOpen);},[stationPending,busy,dirty,uncertain,cadPending,runtimePending,quickForwardPending,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,channelEditor,channelRemoval,batchImport,backupPending,backupOpen]);
   useEffect(()=>{setPointPage(false);setPointEditing(false);setPointChannel('');setStatePage(false);setStatePageDirty(false);setAuxiliaryPage(false);setChannelEditor(null);setChannelRemoval(null);setBatchImport(false);},[context.revisionId,context.project?.projectId,context.epoch]);
   useEffect(()=>{if(!dirty&&!importProgress&&!receiverPending&&!statePageDirty&&!stateSaveUnknown&&!stateApplyPending&&!stateExternalPending&&!pointEditing&&!auxiliaryPending&&!batchImport)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,importProgress,receiverPending,statePageDirty,stateSaveUnknown,stateApplyPending,stateExternalPending,pointEditing,auxiliaryPending,batchImport]);
   async function load(id=context.revisionId,{preserveMessage=false}={}){
@@ -270,7 +272,7 @@ export function ProjectSetup({context}) {
         if(forwardOnly&&existing+uploads.length>1)throw Error('一个采集装置只能使用一个点表；请为其他点表添加采集通道。');
       }
       if(drawing){if(data.drawings.length+uploads.length>8)throw Error('最多上传 8 份 CAD 文件。');data.drawings.push(...uploads);}
-      else if(index===undefined){for(const f of uploads){const source=sharedAcquisition?newQuickSource():newSource();source.name=f.name.replace(/\.[^.]*$/,'');source.files=[f];data.sources.push(source);}}
+      else if(index===undefined){for(const f of uploads){const source=sharedAcquisition?newQuickSource():newSource();source.name=f.name.replace(/\.[^.]*$/,'');source.stationName=data.stationInfo?.name||'';source.files=[f];data.sources.push(source);}}
       else {if(sharedAcquisition&&!data.sources[index]&&index===0)data.sources.push(structuredClone(pendingQuickSource.current));const source=data.sources[index];if(sharedAcquisition&&!source.files.length&&source.name==='采集通道'&&uploads.length)source.name=uploads[0].name.replace(/\.[^.]*$/,'');source.files.push(...uploads);}
       validateSetupFiles(data);
       const cleared=!drawing&&uploads.length?clearSequentialResolutions(data):0;edit(data);if(cleared)setMessage('点表已添加，之前的顺序地址变更确认已清除；请重新检查并核对。');
@@ -292,7 +294,7 @@ export function ProjectSetup({context}) {
     if(disabled||channelEditor)return;
     const data=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));
     if(data.sources.length>=setupInputLimits(scheme).sources)return;
-    const source=newQuickSource();publicationChannel.current=source.channelId;data.sources.push(source);
+    const source=newQuickSource();source.stationName=data.stationInfo?.name||'';publicationChannel.current=source.channelId;data.sources.push(source);
     setChannelEditor({channelId:source.channelId,creating:true,snapshot:channelSnapshot()});setChannelError('');edit(data);
   }
   function cancelChannel(){
@@ -324,6 +326,7 @@ export function ProjectSetup({context}) {
       ({state:info}=await setupCommands().initialize({revisionId:id,expectedProjectRowVersion:info?.projectRowVersion||project.rowVersion,name:name.trim()||project.name,scheme}));setLoaded(info);
     }else if(!info){info=await client.read(id);setLoaded(info);}
     const data=structuredClone(inputRef.current||emptySetup(project.projectId,scheme));data.scheme=scheme;
+    if(data.stationInfo)for(const source of data.sources)if(!source.stationName)source.stationName=data.stationInfo.name;
     if(quickDefaults)for(const source of data.sources){source.remoteAddress=source.remoteAddress.trim();for(const file of source.files){if(file.ioaStart===undefined)file.ioaStart=1;if(file.autoRecognize===undefined)file.autoRecognize=true;}}
     const {receipt:saved,state:result}=await setupCommands().save(info,data);snapshot.current=result;inputRef.current=editable(result.setup);setLoaded(result);setInput(inputRef.current);setDirty(false);
     callbacks.current.onCommitted?.({revisionId:id,projectName:result.projectName,revisionRowVersion:saved.revisionRowVersion,generated:false});
@@ -613,11 +616,13 @@ export function ProjectSetup({context}) {
         onAdd={addSource} onBatchImport={()=>setBatchImport(true)}/>}/>}
     {advancedOpen&&<AcquisitionAdvancedSettings business={business} canOpenEquipment={context.canOpenEquipment} blocked={pageNavigationBlocked||dirty}
       stateDisabled={!stateAvailable||disabled||dirty||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||statePageDirty||stateApplyPending}
+      onStationInfo={loaded?.setup?.stationInfo?()=>{setAdvancedOpen(false);setStationEditing(true);}:undefined}
       onClose={()=>setAdvancedOpen(false)}
       onStateDefaults={()=>{setAdvancedOpen(false);setStatePage(true);setPointPage(false);if(auxiliaryPage)closeAuxiliary();setMessage('');setFailure(false);}}
       onEquipment={()=>{setAdvancedOpen(false);callbacks.current.onAdvanced?.('equipment');}}
       onDrawings={()=>{setAdvancedOpen(false);setAuxiliaryPage('drawings');setPointPage(false);setStatePage(false);}}
       onModelling={()=>{setAdvancedOpen(false);setAuxiliaryPage(true);setPointPage(false);setStatePage(false);}}/>}
+    {stationEditing&&loaded?.setup&&<StationInformationEditor state={loaded} client={client} onPendingChange={setStationPending} onClose={()=>setStationEditing(false)} onSaved={info=>{setStationEditing(false);setStationPending(false);setLoaded(info);setInput(editable(info.setup));snapshot.current=info;inputRef.current=editable(info.setup);setMessage('站点信息已保存。');callbacks.current.onCommitted?.({revisionId:info.revisionId,projectName:info.projectName,revisionRowVersion:info.revisionRowVersion,generated:false});}}/>}
     <PublicationProgress progress={context.publicationProgress||pipelineProgress} onContinue={context.onPublicationRecovery}/>
     {stateExternalPending&&!statePage&&<p className="ps-message" role="status">本工程有待核查的状态含义写入；请先完成当前编辑，再进入状态含义预设核查。</p>}
     {statePage&&stateEditor}

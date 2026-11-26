@@ -1,0 +1,38 @@
+[
+  {
+    "controlsFit": true,
+    "documentOverflow": false,
+    "historyNavigationHidden": true,
+    "lookupLabel": 40,
+    "open": true,
+    "panelWidth": 1640,
+    "viewport": [
+      1920,
+      1080
+    ]
+  },
+  {
+    "controlsFit": true,
+    "documentOverflow": false,
+    "historyNavigationHidden": true,
+    "lookupLabel": 40,
+    "open": true,
+    "panelWidth": 1001,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  {
+    "controlsFit": true,
+    "documentOverflow": false,
+    "historyNavigationHidden": true,
+    "lookupLabel": 40,
+    "open": true,
+    "panelWidth": 351,
+    "viewport": [
+      390,
+      844
+    ]
+  }
+]

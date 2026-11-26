@@ -648,6 +648,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
             if(!decodeEngineeringSetup(snapshot.setup.setupJson,&previous))reject(DbErrorCode::InvalidData,QStringLiteral("工程原始类型无法核验"),QStringLiteral("ENGINEERING_SETUP_INVALID"));
             if(input.value("scheme")!=previous.value("scheme"))reject(DbErrorCode::Conflict,QStringLiteral("工程创建后不能修改业务类型"),QStringLiteral("ENGINEERING_SCHEME_IMMUTABLE"));
         }
+        if(previous.contains("stationInfo")&&!input.contains("stationInfo"))reject(DbErrorCode::InvalidData,QStringLiteral("已初始化站点信息不可移除"),QStringLiteral("ENGINEERING_STATION_REQUIRED"));
         if(input.value("generated").toObject()!=previous.value("generated").toObject())reject(DbErrorCode::InvalidData,QStringLiteral("生成来源不可由客户端改写"),QStringLiteral("ENGINEERING_GENERATED_READ_ONLY"));
         // Upgrade legacy structural provenance from the authoritative previous
         // input, before allowing connection/mapping-only completion. Never take
@@ -675,6 +676,8 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
         Transaction transaction(m_impl->db);m_impl->projectRecord(snapshot.project.projectId,true);
         if(auto replay=m_impl->replay(snapshot.project.projectId,context,u"save")){transaction.commit();return Result::success(*replay);}
         m_impl->verify(snapshot);m_impl->writeSetup(snapshot.revision.revisionId,expectedSetupVersion+1,storedData);m_impl->advanceRevision(snapshot.revision.revisionId);
+        if(input.contains("stationInfo")&&input.value("stationInfo").toObject().value("name")!=previous.value("stationInfo").toObject().value("name"))
+            m_impl->query(QStringLiteral("UPDATE projects SET name=?,row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE project_id=?"),{input.value("stationInfo").toObject().value("name").toString(),snapshot.project.projectId});
         const auto result=m_impl->receipt(snapshot.project.projectId,snapshot.revision.revisionId,QStringLiteral("save"),expectedSetupVersion+1,snapshot.revision.rowVersion+1,context);
         authorize(context);transaction.commit();return Result::success(result);
     }catch(const Failure &e){return Result::failure(e.error);}
