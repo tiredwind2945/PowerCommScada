@@ -31,11 +31,16 @@
 
 .ae-fields .ae-field-name{grid-column:1/-1}
 
+.ae-workspace button.ae-match-action{padding-inline:8px;border:0;background:transparent;color:var(--ae-muted)}
+.ae-workspace button.ae-match-action:hover:not(:disabled){background:transparent;color:var(--ae-cyan);text-decoration:underline}
+
 .ae-workspace .ae-filters button{min-width:0;gap:4px;padding:8px 4px}.ae-filter-count{font-size:10px;font-variant-numeric:tabular-nums;opacity:.85}
 .ae-filters.ae-location-filters{display:grid;grid-template-columns:auto repeat(2,minmax(0,1fr))}
 @media(max-width:1200px){.ae-workspace .ae-location-filters button{flex-direction:column;gap:2px}}
 
 .ae-dot.unknown{background:var(--ae-muted)}.ae-badge.unknown{color:var(--ae-muted);background:var(--ae-subtle);border-color:var(--ae-line)}
+.ae-list-legend{display:flex;flex:none;flex-wrap:wrap;gap:6px 12px;list-style:none;margin:0;padding:9px 12px;border-top:1px solid var(--ae-line);color:var(--ae-muted);font-size:11px;line-height:1.4}
+.ae-list-legend li{display:flex;align-items:center;gap:6px;white-space:nowrap}
 /* The PDF renderer's internal light theme must not replace the workspace canvas. */
 .ae-location .cad-prototype-plan .site-plan{background:var(--ae-surface);border-color:var(--ae-line)}
 .ae-location .cad-prototype-plan .plan-marker[data-placement-status=provisional]:not(.selected){border-color:#d8b34e}
@@ -43,3 +48,12 @@
 
 .ae-name-review{margin:8px 0 16px;padding:10px 14px;border-left:2px solid var(--pc-accent,#3bc9e8);background:var(--pc-surface-subtle,#102b43);overflow-wrap:anywhere}
 .ae-name-review p{margin:6px 0}
+
+.ae-room-picker{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ae-room-label{font-size:12px;color:var(--ae-muted)}
+.ae-workspace .ae-room-trigger{width:100%;min-height:38px;justify-content:space-between;text-align:left;background:var(--ae-surface)}
+.ae-room-trigger span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ae-room-trigger svg{flex:none}
+.ae-room-choices{display:grid;gap:2px;max-height:210px;overflow-y:auto;padding:4px;border:1px solid var(--ae-line);border-radius:5px;background:var(--ae-surface)}
+.ae-workspace .ae-room-choices button{width:100%;min-height:34px;justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;background:transparent;border-color:transparent}
+.ae-workspace .ae-room-choices button[aria-pressed=true]{background:#0d4774;color:var(--ae-cyan);border-color:var(--ae-line)}

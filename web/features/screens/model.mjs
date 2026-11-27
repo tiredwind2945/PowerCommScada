@@ -249,7 +249,7 @@ export function validateScene(scene) {
     if (!fields(element, ['id', 'kind', 'x', 'y', 'width', 'height', 'rotation', 'layer', 'templateVersion', 'stroke', 'fill', 'strokeWidth', 'text'],
       ['groupId', 'linkScreenId', 'points', 'binding', 'resourceId', 'bindingSlot', 'range', 'flow', 'zones', 'arc', 'cornerRadius', 'statusBindings', 'fillGradient', 'equipmentId', 'placementStatus'], path)) continue;
     if(own(element,'equipmentId'))checkId(element.equipmentId,`${path}.equipmentId`);
-    if(own(element,'placementStatus')&&(!own(element,'equipmentId')||!['provisional','manual'].includes(element.placementStatus)))error(`${path}.placementStatus`,'临时/人工位置须关联实际设备');
+    if(own(element,'placementStatus')&&(!own(element,'equipmentId')||!['provisional','automatic','manual'].includes(element.placementStatus)))error(`${path}.placementStatus`,'位置状态须关联实际设备');
     checkId(element.id, `${path}.id`);
     if (ids.has(element.id)) error(`${path}.id`, '图元 ID 重复');
     ids.add(element.id);

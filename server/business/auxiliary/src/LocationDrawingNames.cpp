@@ -34,7 +34,7 @@ FloorEvidence evidence(QString text)
     text.replace(QStringLiteral("%%P"), QStringLiteral("±")).replace(QChar(0x2212), QLatin1Char('-'));
     static const QRegularExpression floorToken(QStringLiteral(
         "(?<![A-Z0-9])(?:B([1-9][0-9]?)F?|([1-9][0-9]?)\\s*F)(?![A-Z0-9])"
-        "|(地下|负)?(?:第)?(?<![0-9.])([1-9][0-9]?|[一二两三四五六七八九十]{1,3})\\s*(?:楼|层)"
+        "|(地下|负)?(?:第)?(?<![0-9.])([1-9][0-9]?|[一二两三四五六七八九十]{1,3})\\s*(?:楼(?!梯)|层)"
         "|(首层|地面层|屋面层?|屋顶层?)"));
     static const QRegularExpression elevationToken(QStringLiteral(
         "(?:标高\\s*[:：]?\\s*([+±-]?[0-9]{1,3}\\.[0-9]{1,3})\\s*M"
@@ -110,6 +110,13 @@ QString floorAtElevation(int mm, const QMap<int, QSet<QString>> &levels)
 }
 
 } // namespace
+
+QString locationFloorHint(const QString &name)
+{
+    const auto parsed = evidence(name);
+    if (parsed.floor.isEmpty() && parsed.elevationMm == 0) return QStringLiteral("1F");
+    return parsed.floor;
+}
 
 QHash<QString, QString> locationDrawingNames(const QList<LocationDrawingTitle> &drawings)
 {

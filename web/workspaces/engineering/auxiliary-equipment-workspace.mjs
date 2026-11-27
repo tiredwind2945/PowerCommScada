@@ -41,6 +41,13 @@ export function equipmentFilterState(directory,{query='',module='all',filter='al
 export function filteredEquipmentSelection(items,currentId){
  return items.find(device=>device.equipmentId===currentId)?.equipmentId||items[0]?.equipmentId||'';
 }
+export function nextPendingEquipment(items,currentId,isPending){
+ const currentIndex=items.findIndex(device=>device.equipmentId===currentId);
+ const next=items.slice(currentIndex+1).find(isPending);
+ if(next)return next.equipmentId;
+ const current=items[currentIndex];
+ return current&&!isPending(current)?items.find(isPending)?.equipmentId||'':'';
+}
 // Two existing transactions: stop at the first unconfirmed result, keep successful work.
 export async function saveEquipmentAndLocation({equipmentDirty,locationDirty,saveEquipment,saveLocation}){
  let equipment;

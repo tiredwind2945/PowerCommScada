@@ -65,15 +65,16 @@ export function overviewRoomMarkers(scene,markers,models){
     const best=Math.max(0,...candidates.map(c=>c.score)),named=candidates.filter(c=>best>0&&c.score===best).map(c=>c.room);
     // Random temporary coordinates cannot distinguish two equally named rooms.
     // Only an explicit manual placement or a unique name supplies that evidence.
-    const room=marker.placementStatus==='manual'?rooms.find(r=>contains(r.box,marker))
+    const confirmed=marker.placementStatus!=='provisional';
+    const room=confirmed?rooms.find(r=>contains(r.box,marker))
       :named.length===1?named[0]:undefined;
     const view=locationDevicePresentation(device),type=view.visualId;
     const category=JSON.stringify([device.module,type,view.icon]);
     // An explicit directory location is usable on older plans without room
     // geometry; a provisional point with no matching room stays unmatched.
-    const roomKey=room?.key||(!rooms.length&&marker.placementStatus==='manual'?device.room:'unmatched');
+    const roomKey=room?.key||(!rooms.length&&confirmed?device.room:'unmatched');
     const key=JSON.stringify([roomKey,category]);
-    if(!groups.has(key))groups.set(key,{...marker,key,roomKey,room,roomName:room?.name||(!rooms.length&&marker.placementStatus==='manual'?device.room:'房间待匹配'),members:[]});
+    if(!groups.has(key))groups.set(key,{...marker,key,roomKey,room,roomName:room?.name||(!rooms.length&&confirmed?device.room:'房间待匹配'),members:[]});
     groups.get(key).members.push({marker,device,view});
   }
   const used=[];

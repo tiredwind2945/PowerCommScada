@@ -27,6 +27,7 @@ const ids={stations:'stationId',areas:'areaId',equipment:'equipmentId'};
 export function EquipmentWorkspace({context,renderWorkspace}){
   const [page,setPage]=useState(null),[directory,setDirectory]=useState(null),[baseline,setBaseline]=useState(''),[selection,setSelection]=useState(null),[points,setPoints]=useState([]),[pointCursor,setPointCursor]=useState(''),[pointVersion,setPointVersion]=useState('');
   const [pointReview,setPointReview]=useState(null);
+  const [reviewingMatchingPoints,setReviewingMatchingPoints]=useState(false);
   const [busy,setBusy]=useState(false),[conflict,setConflict]=useState(false),[unknown,setUnknown]=useState(()=>readPendingEquipmentOperation(context)),[message,setMessage]=useState(context.business==='central'?'':'选择工程草稿后建立站点与设备。'),[typeChange,setTypeChange]=useState(null);
   const [scopeDirty,setScopeDirty]=useState(false);
   const [equipmentSearch,setEquipmentSearch]=useState(''),[managementOpen,setManagementOpen]=useState(false),[loadError,setLoadError]=useState('');
@@ -34,7 +35,7 @@ export function EquipmentWorkspace({context,renderWorkspace}){
   const [templateApplications,setTemplateApplications]=useState([]);
   const [templateBatchReport,setTemplateBatchReport]=useState(null);
   const [checkEvidence,setCheckEvidence]=useState(null),[policyDirty,setPolicyDirty]=useState(false),[policyReference,setPolicyReference]=useState(()=>readTemplatePolicyPending(context));
-  const detailRef=useRef(null),checkingRef=useRef(null);
+  const detailRef=useRef(null),checkingRef=useRef(null),matchingRequest=useRef(null);
   const catalogScope=JSON.stringify([context.projectId,context.revisionId,context.actorUserId,context.epoch,context.refreshVersion]);
   const callbacks=useRef(context),serial=useRef(0),controller=useRef(null);callbacks.current=context;
   const client=useMemo(()=>createEquipmentClient(context),[context.projectId,context.revisionId,context.csrfToken]);
@@ -45,10 +46,10 @@ export function EquipmentWorkspace({context,renderWorkspace}){
     &&pointReview.page===page&&pointReview.client===client?pointReview:null;
   const usableEvidence=checkEvidence?.scopeKey===catalogScope&&checkEvidence.client===client?checkEvidence:null;
   const channelsClient=useMemo(()=>createScadaChannelClient(context),[context.projectId,context.revisionId,context.csrfToken]);
-  useEffect(()=>{setCheckEvidence(null);setPointReview(null);setPoints([]);setPointVersion('');setPointCursor('');if(checkingRef.current){serial.current++;checkingRef.current.abort();checkingRef.current=null;setBusy(false);setPoints([]);setPointVersion('');setPointCursor('');}},[client,context.visible,context.refreshVersion,context.epoch,context.actorUserId]);
+  useEffect(()=>{cancelMatchingReview();setCheckEvidence(null);setPointReview(null);setPoints([]);setPointVersion('');setPointCursor('');if(checkingRef.current){serial.current++;checkingRef.current.abort();checkingRef.current=null;setBusy(false);setPoints([]);setPointVersion('');setPointCursor('');}},[client,context.visible,context.refreshVersion,context.epoch,context.actorUserId]);
   const dirty=!!directory && JSON.stringify(directory)!==baseline;
   useEffect(()=>{callbacks.current.onPendingChange?.(dirty || !!unknown || policyDirty || !!policyReference || scopeDirty);},[dirty,unknown,policyDirty,policyReference,scopeDirty]);
-  useEffect(()=>()=>{serial.current++;controller.current?.abort();callbacks.current.onPendingChange?.(false);},[]);
+  useEffect(()=>()=>{serial.current++;controller.current?.abort();matchingRequest.current?.controller.abort();matchingRequest.current=null;callbacks.current.onPendingChange?.(false);},[]);
   useEffect(()=>{if(!context.visible){serial.current++;controller.current?.abort();setBusy(false);setCheckEvidence(null);setPoints([]);setPointVersion('');setPointCursor('');return;}if(context.projectId && context.revisionId && !dirty && !unknown && !policyDirty)void load();},[client,context.visible,context.refreshVersion]);
   useEffect(()=>{if(!context.readOnly||!context.visible)return;const timer=setInterval(()=>{if(!controller.current?.signal.aborted)void load();},15000);return()=>clearInterval(timer);},[client,context.readOnly,context.visible]);
   useEffect(()=>{if(!dirty && !unknown)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,unknown]);
@@ -59,7 +60,14 @@ export function EquipmentWorkspace({context,renderWorkspace}){
   const selected=selection && directory?.[selection.list].find(item=>item[ids[selection.list]]===selection.id);
   const policyDevice=policyReference?(directory?.equipment.find(d=>d.equipmentId===policyReference.equipmentId)||{equipmentId:policyReference.equipmentId}):selection?.list==='equipment'?selected:null;
   useEffect(()=>{setPolicyReference(readTemplatePolicyPending(context));},[catalogScope]);
-  function begin(){controller.current?.abort();controller.current=new AbortController();setBusy(true);return ++serial.current;}
+  function cancelMatchingReview(){
+    if(!matchingRequest.current)return false;
+    matchingRequest.current.controller.abort();
+    matchingRequest.current=null;
+    setReviewingMatchingPoints(false);
+    return true;
+  }
+  function begin(){cancelMatchingReview();controller.current?.abort();controller.current=new AbortController();setBusy(true);return ++serial.current;}
   function failure(error){setCheckEvidence(null);setPoints([]);setPointVersion('');setPointCursor('');if([401,403,409].includes(error.status))setPointReview(null);if(error.status===401)callbacks.current.onSessionExpired?.();if(error.status===403){setDirectory(null);setPage(null);setSelection(null);setPoints([]);}if(error.status===409)setConflict(true);setMessage(error.message || '读取失败，请重试。');}
   function install(body){setTemplateApplications([]);setCheckEvidence(null);setPointReview(null);setPage(body);setDirectory(body.directory);setBaseline(JSON.stringify(body.directory));setConflict(false);setTypeChange(null);setSelection(current=>context.openReference?.equipmentId?(body.directory.equipment.some(item=>item.equipmentId===context.openReference.equipmentId)?{list:'equipment',id:context.openReference.equipmentId}:null):current && body.directory[current.list].some(item=>item[ids[current.list]]===current.id)?current:null);setPoints([]);setPointCursor('');setPointVersion('');}
   async function load(){const n=begin();setLoadError('');try{const body=await (context.readOnly?client.published(controller.current.signal):client.draft(controller.current.signal));if(n!==serial.current)return;if(context.readOnly&&body.revisionId!==context.revisionId){setDirectory(null);throw Object.assign(Error('已发布版本已变化，请刷新工程后查看。'),{status:409});}install(body);setMessage(context.openReference?.equipmentId&&!body.directory.equipment.some(item=>item.equipmentId===context.openReference.equipmentId)?'目标设备不在当前草稿中，请核对工程和草稿版本。':(central?'':'保存只修改草稿；运行目录在工程检查与发布后更新。'));}catch(error){if(n===serial.current){setLoadError(error.message||'设备目录读取失败，请重试。');failure(error);}}finally{if(n===serial.current)setBusy(false);}}
@@ -105,11 +113,13 @@ export function EquipmentWorkspace({context,renderWorkspace}){
     }catch(error){if(n===serial.current)failure(error);}finally{if(n===serial.current)setBusy(false);}
   }
   async function reviewMatchingPoints() {
-    if (!editable || !context.visible || !page || !matchingPointIds) return;
+    if (!editable || !context.visible || !page || !matchingPointIds || matchingRequest.current?.key===matchingKey) return;
     const previous = matchingPointReview?.cursor ? matchingPointReview : null;
-    const n = begin();
-    const request = controller.current;
-    checkingRef.current = request;
+    cancelMatchingReview();
+    const request = new AbortController();
+    const active = {key:matchingKey,controller:request};
+    matchingRequest.current = active;
+    setReviewingMatchingPoints(true);
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; request.abort(); }, 30_000);
     setMessage('正在读取本批草稿测点…');
@@ -118,7 +128,7 @@ export function EquipmentWorkspace({context,renderWorkspace}){
         list: client.points, revisionRowVersion: page.revisionRowVersion,
         pointIds: matchingPointIds, previous, signal: request.signal,
       });
-      if (n !== serial.current) return;
+      if (matchingRequest.current !== active) return;
       setPointReview({...batch,key:matchingKey,page,client});
       if (bindingPage && (pointVersion !== page.revisionRowVersion || !bindingPage.cursor)) {
         setPoints(bindingPage.points);
@@ -128,7 +138,7 @@ export function EquipmentWorkspace({context,renderWorkspace}){
       setMessage(batch.cursor ? '还有测点待读取。'
         : `已读取完整草稿点表（${batch.readCount} 点），显示角色检查已更新。`);
     } catch (error) {
-      if (n !== serial.current) return;
+      if (matchingRequest.current !== active) return;
       if ([401,403,409].includes(error.status)) failure(error);
       else if (error.status === 404) {
         failure(new Error('草稿点表已不可用，请重新读取设备目录。'));
@@ -142,8 +152,10 @@ export function EquipmentWorkspace({context,renderWorkspace}){
       }
     } finally {
       clearTimeout(timer);
-      if (checkingRef.current === request) checkingRef.current = null;
-      if (n === serial.current) setBusy(false);
+      if (matchingRequest.current === active) {
+        matchingRequest.current = null;
+        setReviewingMatchingPoints(false);
+      }
     }
   }
   async function checkMonitoringSources(){
@@ -220,5 +232,5 @@ export function EquipmentWorkspace({context,renderWorkspace}){
       <details><summary>稳定身份与并发版本</summary><code>{selected[ids[selection.list]]}</code><p>名称和位置改变不会更换身份。提交同时核验工程修订与设备目录版本。</p></details></>:<p className="pc-equipment-muted">选择目录对象查看或编辑。</p>}</div></div>}
     </div>
   </section>;
-  return renderWorkspace?renderWorkspace({directory,page,selected,selection,dirty,busy,conflict,unknown,message,editable,policyDirty,policyReference,scopeDirty,points,pointCursor,pointVersion,matchingKey,matchingPointReview,reviewMatchingPoints,load,save,verify,create,patch,update,modifyEquipment,chooseCardType,typeChange,applyTypeChange,roleReport,selectedMonitoring,checkMonitoringSources,loadPoints,setSelection,setMessage},legacy):legacy;
+  return renderWorkspace?renderWorkspace({directory,page,selected,selection,dirty,busy,conflict,unknown,message,editable,policyDirty,policyReference,scopeDirty,points,pointCursor,pointVersion,matchingKey,matchingPointReview,reviewingMatchingPoints,reviewMatchingPoints,cancelMatchingReview,load,save,verify,create,patch,update,modifyEquipment,chooseCardType,typeChange,applyTypeChange,roleReport,selectedMonitoring,checkMonitoringSources,loadPoints,setSelection,setMessage},legacy):legacy;
 }

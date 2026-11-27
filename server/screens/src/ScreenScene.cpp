@@ -386,7 +386,7 @@ bool elementsValid(const QJsonArray &elements, const QSet<QString> &resourceIds,
             || !text(element.value("text"), 512)
             || (element.contains("equipmentId") && !id(element.value("equipmentId")))
             || (element.contains("placementStatus") && (!element.contains("equipmentId")
-                || !QSet<QString>{QStringLiteral("provisional"),QStringLiteral("manual")}.contains(element.value("placementStatus").toString())))
+                || !QSet<QString>{QStringLiteral("provisional"),QStringLiteral("automatic"),QStringLiteral("manual")}.contains(element.value("placementStatus").toString())))
             || (element.contains("groupId") && !id(element.value("groupId")))
             || (element.contains("linkScreenId") && !id(element.value("linkScreenId")))
             || (element.contains("bindingSlot") && (!element.value("bindingSlot").isObject()

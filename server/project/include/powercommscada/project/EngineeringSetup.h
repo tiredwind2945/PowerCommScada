@@ -54,9 +54,10 @@ struct EngineeringSnapshot : EngineeringInputState {
     QList<screens::ScreenSceneRecord> screens;
 };
 struct EngineeringProjection {
-    // Internal-only: location generation persists scenes/setup, never rewrites
-    // acquisition rows or the device directory. Not accepted from HTTP input.
+    // Internal-only: location generation writes scenes and skips acquisition rows.
+    // It may write the directory in the same transaction to assign matched rooms.
     bool locationsOnly = false;
+    bool locationRoomsChanged = false;
     QList<Channel> channels;
     QList<LogicalPoint> points;
     equipment::EquipmentDirectory directory;

@@ -170,6 +170,9 @@ private slots:
 
     void locationDrawingNamesUsePageEvidenceAndAvoidUnverifiedFloors() {
         using business::auxiliary::locationDrawingNames;
+        using business::auxiliary::locationFloorHint;
+        QVERIFY(locationFloorHint(QStringLiteral("双鉴_#2楼梯间西门")).isEmpty());
+        QCOMPARE(locationFloorHint(QStringLiteral("二楼#2楼梯间西门")),QString("2F"));
         const auto names=locationDrawingNames({
             {"explicit","station-a","1F.pdf",{QStringLiteral("二层平面图")},{}},
             {"basement","station-a","underground.pdf",{QStringLiteral("地下二层布置图")},{}},
@@ -227,6 +230,7 @@ private slots:
         QCOMPARE(selectedPlan.projection.points.size(),s.points.size());
         QVERIFY(has(planAuxiliaryLocations(s,{multiple},station,{QJsonObject{{"fileId","pdf-1"},{"page",3}}}),"LOCATION_SELECTION_CHANGED"));
         QCOMPARE(elements.size(),1);QCOMPARE(elements[0].toObject()["equipmentId"].toString(),device.equipmentId);
+        QCOMPARE(elements[0].toObject()["placementStatus"].toString(),QString("automatic"));
         auto marker=elements[0].toObject();marker["x"]=123;marker["placementStatus"]="manual";elements[0]=marker;scene["elements"]=elements;
         s.screens=plan.projection.screens;s.screens[0].sceneJson=encoded(scene);input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
         const auto repeat=planAuxiliaryLocations(s,{document},station);QVERIFY(repeat.ready);QCOMPARE(repeat.projection.screens[0].sceneJson,s.screens[0].sceneJson);
@@ -248,6 +252,68 @@ private slots:
         QCOMPARE(planAuxiliaryLocations(s,{document},station).report["locationAnalysis"].toObject()["matched"].toInt(),0);
         word["anchorEligible"]=true;word["bbox"]=QJsonArray{900,900,920,920};page["words"]=QJsonArray{word};document["pages"]=QJsonArray{page};
         QCOMPARE(planAuxiliaryLocations(s,{document},station).report["locationAnalysis"].toObject()["matched"].toInt(),0);
+
+        directory.equipment[0].name=QStringLiteral("传感器");
+        directory.equipment[1].name=QStringLiteral("双鉴_10kV开关室东侧");
+        s.directory.directoryJson=equipment::encodeEquipmentDirectory(directory);
+        const auto boundPoint=std::find_if(s.points.begin(),s.points.end(),[&](const auto &p){return p.pointId==device.pointBindings[0].pointId;});
+        QVERIFY(boundPoint!=s.points.end());
+        boundPoint->name=QStringLiteral("传感器_1楼10kV开关室西北角_状态");
+        const QJsonObject room{{"text",QStringLiteral("10kV配电装置室")},{"bbox",QJsonArray{190,190,210,210}},{"anchorEligible",true}};
+        page["detectedTitles"]=QJsonArray{QStringLiteral("一层平面图")};page["words"]=QJsonArray{room};
+        document["pages"]=QJsonArray{page};
+        const auto roomPlan=planAuxiliaryLocations(s,{document},station);
+        QVERIFY2(roomPlan.ready,qPrintable(QString::fromUtf8(encoded(roomPlan.report))));
+        QVERIFY(roomPlan.projection.locationRoomsChanged);
+        auto withoutNewRooms=roomPlan.projection.directory;
+        withoutNewRooms.areas=directory.areas;
+        for(int i=0;i<withoutNewRooms.equipment.size();++i)withoutNewRooms.equipment[i].areaId=directory.equipment[i].areaId;
+        QCOMPARE(equipment::encodeEquipmentDirectory(withoutNewRooms),s.directory.directoryJson);
+        const auto &roomDirectory=roomPlan.projection.directory;
+        QCOMPARE(roomDirectory.areas.size(),directory.areas.size()+2);
+        QCOMPARE(roomDirectory.areas.last().name,QStringLiteral("10kV配电装置室"));
+        QCOMPARE(roomDirectory.equipment[0].areaId,roomDirectory.areas.last().areaId);
+        QCOMPARE(roomDirectory.equipment[1].areaId,roomDirectory.areas.last().areaId);
+        QCOMPARE(roomPlan.projection.points,s.points);
+        const auto roomAnalysis=roomPlan.report["locationAnalysis"].toObject();
+        QCOMPARE(roomAnalysis["matched"].toInt(),2);
+        QCOMPARE(roomAnalysis["roomsAssigned"].toInt(),2);
+        const auto roomElements=roomAnalysis["pages"].toArray()[0].toObject()["preview"].toObject()["elements"].toArray();
+        QVERIFY(roomElements[0].toObject()["x"]!=roomElements[1].toObject()["x"] || roomElements[0].toObject()["y"]!=roomElements[1].toObject()["y"]);
+        for(const auto &v:roomAnalysis["equipment"].toArray()){
+            QCOMPARE(v.toObject()["matchMethod"].toString(),QString("room"));
+            QCOMPARE(v.toObject()["label"],room["text"]);
+        }
+        secondPage=page;secondPage["number"]=2;secondPage["detectedTitles"]=QJsonArray{QStringLiteral("二层平面图")};
+        document["pageCount"]=2;document["pages"]=QJsonArray{page,secondPage};
+        const auto repeatedRoom=planAuxiliaryLocations(s,{document},station,selected).report["locationAnalysis"].toObject();
+        QCOMPARE(repeatedRoom["matched"].toInt(),1);
+        QCOMPARE(repeatedRoom["equipment"].toArray()[1].toObject()["status"].toString(),QString("ambiguous"));
+
+        s.screens=roomPlan.projection.screens;
+        input["generated"]=roomPlan.projection.generated;s.setup.setupJson=encoded(input);
+        auto legacyPositions=QJsonDocument::fromJson(s.screens[0].sceneJson).object();
+        auto legacyElements=legacyPositions["elements"].toArray();
+        for(qsizetype i=0;i<legacyElements.size();++i){
+            auto marker=legacyElements[i].toObject();marker["placementStatus"]="provisional";legacyElements[i]=marker;
+        }
+        legacyPositions["elements"]=legacyElements;s.screens[0].sceneJson=encoded(legacyPositions);
+        document["pageCount"]=1;document["pages"]=QJsonArray{page};
+        const auto backfill=planAuxiliaryLocations(s,{document},station);
+        QVERIFY(backfill.ready);
+        QCOMPARE(backfill.report["locationAnalysis"].toObject()["roomsAssigned"].toInt(),2);
+        QCOMPARE(backfill.report["locationAnalysis"].toObject()["preserved"].toInt(),2);
+        QCOMPARE(backfill.report["locationAnalysis"].toObject()["positionsConfirmed"].toInt(),2);
+        QCOMPARE(backfill.projection.screens[0].sceneJson,roomPlan.projection.screens[0].sceneJson);
+        auto editedDirectory=backfill.projection.directory;
+        editedDirectory.areas.append({"manual-room",station,{},equipment::AreaType::Room,QStringLiteral("人工房间"),{},{},0});
+        editedDirectory.equipment[0].areaId="manual-room";
+        s.directory.directoryJson=equipment::encodeEquipmentDirectory(editedDirectory);
+        s.screens=backfill.projection.screens;
+        const auto unchanged=planAuxiliaryLocations(s,{document},station);
+        QVERIFY(unchanged.ready);QVERIFY(!unchanged.projection.locationRoomsChanged);
+        QCOMPARE(unchanged.report["locationAnalysis"].toObject()["positionsConfirmed"].toInt(),0);
+        QCOMPARE(equipment::encodeEquipmentDirectory(unchanged.projection.directory),s.directory.directoryJson);
     }
 
     void localPointImportKeepsFullPlanDecisionsAndSourceOrder() {

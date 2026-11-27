@@ -61,7 +61,7 @@ try{
     assert.ok(!scene.elements.some(e=>e.kind==='image'),'Default plan must use native vectors');
     assert.ok(scene.resources.some(r=>r.mediaType==='image/jpeg'),'Source comparison retained');
     for(const e of scene.elements.filter(e=>e.equipmentId)){
-      assert.ok(['provisional','manual'].includes(e.placementStatus));
+      assert.ok(['provisional','automatic','manual'].includes(e.placementStatus));
       assert.ok(e.x>=0&&e.y>=0&&e.x+e.width<=960&&e.y+e.height<=560,'Device must remain inside the diagram');
       if(placed.has(e.equipmentId))assert.equal(placed.get(e.equipmentId),scene.screenId,'Equipment may appear only on one floor');
       placed.set(e.equipmentId,scene.screenId);

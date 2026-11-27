@@ -15,7 +15,7 @@ export function validateLocationReport(plan,{projectId,stationId}){
  for(const d of a.equipment){
   if(typeof d.equipmentId!=='string'||devices.has(d.equipmentId)||typeof d.name!=='string'||!Number.isInteger(d.pointCount)||d.pointCount<0||!['matched','preserved','ambiguous','unmatched'].includes(d.status))throw Error('设备匹配结果无法核验，请重新预览。');
   devices.add(d.equipmentId);counts[d.status==='matched'?'matched':d.status==='preserved'?'preserved':'pending']++;
-  if(d.status==='matched'&&!a.pages.some(p=>p.screenId===d.screenId&&p.preview.elements.some(e=>e.equipmentId===d.equipmentId&&e.placementStatus==='provisional')))throw Error('设备匹配位置无法核验，请重新预览。');
+  if(d.status==='matched'&&!a.pages.some(p=>p.screenId===d.screenId&&p.preview.elements.some(e=>e.equipmentId===d.equipmentId&&e.placementStatus==='automatic')))throw Error('设备匹配位置无法核验，请重新预览。');
  }
  if(Object.keys(counts).some(k=>a[k]!==counts[k])||plan.ready&&!a.pages.length)throw Error('匹配数量无法核验，请重新预览。');
  return a;
@@ -38,7 +38,7 @@ export function createPdfLocationWorkflow({client,projectId,isCurrent=()=>true,o
   },
   async generate(preview){
    check();if(!preview?.plan.ready)throw Error('请先完成有效预览。');
-   onProgress('正在生成平面图和待复核位置…');
+   onProgress('正在生成平面图并保存设备位置…');
    const saved=await commands.generate(preview.fields,preview.plan,'locations');check();onSaved(saved.state);return saved;
   },
   recover:()=>commands.recover(),

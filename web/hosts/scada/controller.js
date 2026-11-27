@@ -16,6 +16,7 @@ import {firstForwardSetupIncomplete} from '../../workspaces/engineering/first-fo
 import {runtimeEntry} from '../../features/project/runtime-entry.mjs';
 import {centralRuntimeCapabilities, centralRuntimeDefault} from '../../features/project/central-runtime-navigation.mjs';
 import {createLocalForwardClient} from '../../features/project/local-forward-client.mjs';
+import {rememberBuildStep,resumedBuildTab} from '../../features/auxiliary/engineering/build-progress.mjs';
 /** Native SCADA business controller hosted by the shared React AppShell.
  * Authentication, account forms, workspace selection and browser history are not owned here.
  */
@@ -173,6 +174,7 @@ function emptyEngineering() {
   return { projects: [], projectCursor: null, selectedProjectId: "",
     loaded: false, openReference: null, targetView: "",
     view: "overview", browsingPublished: true, editingRequested: false, pendingEdits: false, pendingSources: {}, draftPanelRevision: null, sealedRevisionId: "", setupGeneration: null,
+    resumeBuildDraft:'',buildEquipmentTab:'config',
     loadingProjects: false, projectLoadDone: null, message: "",
     publication: null, publicationMessage: "", loadingPublication: false,
     dispatchingPublication: false, creatingPublication: false,
@@ -516,6 +518,24 @@ function retirePublishedDraft() {
   data.sealedRevisionId = "";
   data.draftCreateMessage = `修订 ${revisionId} 已发布；后续修改请从已发布版本创建新草稿。`;
 }
+function buildDraftScope(data){
+  const actor=state.session?.user?.userId,projectId=data.selectedProjectId,revisionId=data.channelRevisionId;
+  if(currentPath!=='/engineering'||callbacks.context?.business!=='auxiliary'||!actor||!revisionId
+      ||data.browsingPublished||revisionId!==data.equipmentRevisionId
+      ||!activeModules.has('configuration')||!activeModules.has('equipment')
+      ||!data.projects.some(project=>project.projectId===projectId&&!project.activeRevisionId&&['active','pending_activation'].includes(project.status)))return null;
+  return {actor,projectId,revisionId};
+}
+function resumeAuxiliaryBuild(data){
+  if(!data.resumeBuildDraft||data.view!=='setup'||data.targetView||data.openReference||data.pendingEdits
+      ||data.loadingProjects||!data.flow.restored||data.flow.task||data.flow.publishDenied||data.flow.phase!=='idle')return;
+  const scope=buildDraftScope(data),setup=data.setupGeneration;
+  if(!scope||scope.revisionId!==data.resumeBuildDraft||setup?.projectId!==scope.projectId||setup.revisionId!==scope.revisionId
+      ||!canSelectEngineeringView('equipment'))return;
+  data.resumeBuildDraft='';
+  const tab=resumedBuildTab(scope,setup);
+  if(tab){data.buildEquipmentTab=tab;data.view='equipment';}
+}
 function renderEngineering() {
   if (disposed) return;
   const data = state.engineering;
@@ -531,6 +551,7 @@ function renderEngineering() {
     else {data.equipmentRevisionId=revision;data.view='equipment';}
     data.browsingPublished=false;
   }
+  resumeAuxiliaryBuild(data);
   if (singlePageEngineering() && sharedEngineeringView(data.view)) data.view = singlePageView(data.view,callbacks.context?.business);
   const select = dom.querySelector("#project-select");
   select.replaceChildren();
@@ -635,7 +656,13 @@ function renderEngineering() {
           canCancel:data.flow.task?.status==='pending_authorization'&&!data.flow.dispatchAttempted&&!data.flow.publishDenied&&!['restoring','cancelling','preparing','submitting','publishing','waiting','unknown'].includes(data.flow.phase),
           status:publicationStatusNames[data.flow.task?.status] || '待核验'} : null,
     onSessionExpired:commonExpired,onPendingChange:pending=>{if(current())engineeringPendingChanged(pending,'setup');},
-    onSetupRead:result=>{if(!current()||result.revisionId!==data.channelRevisionId)return;const next=!!result.generated;if(data.setupGeneration?.projectId===projectId&&data.setupGeneration?.revisionId===result.revisionId&&data.setupGeneration.generated===next)return;data.setupGeneration={projectId,revisionId:result.revisionId,generated:next};renderEngineering();},
+    onSetupRead:result=>{
+      if(!current()||result.revisionId!==data.channelRevisionId)return;
+      const next={projectId,revisionId:result.revisionId,generated:!!result.generated,screenCount:result.screenCount};
+      const previous=data.setupGeneration;
+      if(previous?.projectId===projectId&&previous.revisionId===next.revisionId&&previous.generated===next.generated&&previous.screenCount===next.screenCount)return;
+      data.setupGeneration=next;renderEngineering();
+    },
     onCommitted:result=>{
       if(!current())return;
       if(result.restoredFromBackup){
@@ -741,6 +768,11 @@ function renderEngineering() {
   ui?.updateEquipment?.({...commonContext, business:callbacks.context?.business, actorUserId: state.session?.user?.userId, revisionId: auxiliaryEquipmentReadOnly?selectedProject.activeRevisionId:data.equipmentRevisionId,
     buildPath:canUseBuildPath()&&sameBuildDraft(data.equipmentRevisionId)&&!!buildGenerated(data.equipmentRevisionId),
     canOpenBuildSetup:canUseBuildPath()&&canSelectEngineeringView('setup'),
+    onBuildTabChange:tab=>{
+      if(!canUseBuildPath()||data.view!=='equipment'||!buildGenerated(data.equipmentRevisionId))return;
+      data.buildEquipmentTab=tab;
+      rememberBuildStep(buildDraftScope(data),tab);
+    },
     openBuildSetup:(revisionId,step)=>{
       if(!canUseBuildPath()||data.view!=='equipment'||!sameBuildDraft(revisionId)||data.pendingEdits
           ||!canSelectEngineeringView('setup')||![1,2].includes(step))return;
@@ -752,7 +784,7 @@ function renderEngineering() {
       // Leave React's save-completion effect before switching mounted editors.
       window.setTimeout(()=>{if(canEnableEquipment()&&!data.pendingEdits&&revisionId===data.equipmentRevisionId)void publishSimpleConfiguration(revisionId,{openMonitor:true});},0);
     }:undefined,
-    readOnly:auxiliaryEquipmentReadOnly,canStartEditing:!!canEditProject&&!data.pendingEdits&&!flowLocked,onStartEditing:()=>{data.targetView='equipment';void startSimpleEditing();},initialTab:data.openReference?.target==='placement'?'location':'config',onReturn:()=>returnToAuxiliaryDevice(data.openReference),
+    readOnly:auxiliaryEquipmentReadOnly,canStartEditing:!!canEditProject&&!data.pendingEdits&&!flowLocked,onStartEditing:()=>{data.targetView='equipment';void startSimpleEditing();},initialTab:data.openReference?.target==='placement'?'location':buildDraftScope(data)?data.buildEquipmentTab:'config',onReturn:()=>returnToAuxiliaryDevice(data.openReference),
     openReference:data.openReference,refreshVersion: data.equipmentRefreshVersion, visible: (!data.browsingPublished||callbacks.context?.business==='auxiliary')&&data.view === "equipment"&&currentPath==='/engineering',
     onPendingChange: pending => engineeringPendingChanged(pending, "equipment"), onChanged: revisionId => changed("equipment", revisionId),
     onPolicyChanged: (revisionId, kind) => changed(kind === "alarm" ? "alarm" : "point", revisionId),
@@ -1595,6 +1627,7 @@ function flowFailure(error, fallback) {
 function adoptEngineeringDraft(draft) {
   const data = state.engineering;
   if (data.pendingEdits || simpleFlowLocked(data)) return false;
+  data.resumeBuildDraft='';data.buildEquipmentTab='config';
   for (const editor of ["channel", "point", "binding", "screen", "alarm", "equipment", "forwarding", "control"]) {
     data[`${editor}RevisionId`] = draft.revisionId;
     data[`${editor}RefreshVersion`]++;
@@ -1641,8 +1674,8 @@ async function discoverEngineeringDrafts(append = false) {
     data.editingMessage = data.draftCandidates.length ? "请选择要继续的编辑版本。" : "点击开始编辑，系统会准备编辑版本。";
     if (!append && page.drafts.length === 1 && !page.nextBeforeRevisionNumber && !data.channelRevisionId && (data.editingRequested || !project.activeRevisionId)) {
       const draft = await client.readDraft(page.drafts[0].revisionId);
-      if (serial === data.draftDiscoverySerial && draft.basedOnRevisionId === page.activeRevisionId)
-        adoptEngineeringDraft(draft);
+      if (serial === data.draftDiscoverySerial && draft.basedOnRevisionId === page.activeRevisionId
+          && adoptEngineeringDraft(draft) && buildDraftScope(data)) data.resumeBuildDraft=draft.revisionId;
     }
   } catch (error) {
     if (data === state.engineering && serial === data.draftDiscoverySerial) {
@@ -1668,6 +1701,7 @@ async function selectEngineeringDraft(draft) {
     adoptEngineeringDraft(verified);
     data.browsingPublished = false;data.editingRequested = true;
     data.view = data.targetView||(['forward','auxiliary','central'].includes(callbacks.context?.business)?'setup':'acquisition');
+    if(buildDraftScope(data)?.revisionId===verified.revisionId) data.resumeBuildDraft=verified.revisionId;
   } catch (error) {if (data === state.engineering) flowFailure(error, "编辑版本核验失败。");}
   finally {if (data === state.engineering) {data.creatingDraft = false; renderEngineering();}}
 }
@@ -1709,6 +1743,7 @@ function stopSimplePolling() {
 function resetSimpleScope() {
   const data = state.engineering;
   data.runtimeAfterPublication=null;
+  data.resumeBuildDraft='';data.buildEquipmentTab='config';
   stopSimplePolling();
   const generation = data.flow.generation + 1;
   data.flow = {...emptyEngineering().flow, generation};
@@ -3125,6 +3160,8 @@ function openSetupView() {
   if (unifiedNavigation && currentPath !== '/engineering') { navigate('/engineering', () => {centralPendingEngineeringView = 'setup';}); return; }
   if(!canSelectEngineeringView('setup'))return;
   if(promptForwardingLeave(openSetupView))return;
+  state.engineering.resumeBuildDraft='';
+  rememberBuildStep(buildDraftScope(state.engineering),'setup');
   state.engineering.targetView='';
   state.engineering.view='setup';renderEngineering();
 }
@@ -3155,6 +3192,12 @@ function selectEngineeringView(id) {
     if (["preparing", "submitting"].includes(state.engineering.flow.phase)) return;
     if (id !== "publication" && state.engineering.flow.phase === "review") cancelSimpleReview(false);
     if(state.engineering.openReference?.target&&id!==state.engineering.openReference.target){if(['equipment','placement'].includes(id)){state.engineering.targetView=id;state.engineering.openReference={...state.engineering.openReference,target:id};}else{state.engineering.targetView='';state.engineering.openReference=null;}}
+    const scope=id==='equipment'?buildDraftScope(state.engineering):null;
+    if(scope){
+      state.engineering.buildEquipmentTab='config';
+      state.engineering.resumeBuildDraft='';
+      rememberBuildStep(scope,'config');
+    }
     state.engineering.view = id;
     renderEngineering();
 }

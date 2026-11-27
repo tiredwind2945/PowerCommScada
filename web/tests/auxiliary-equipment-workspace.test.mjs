@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {equipmentBindingState,equipmentPositionState,equipmentFilterState,filteredEquipmentSelection,saveEquipmentAndLocation} from '../workspaces/engineering/auxiliary-equipment-workspace.mjs';
+import {equipmentBindingState,equipmentPositionState,equipmentRoom,equipmentFilterState,filteredEquipmentSelection,nextPendingEquipment,saveEquipmentAndLocation} from '../workspaces/engineering/auxiliary-equipment-workspace.mjs';
 const device={equipmentId:'a',configurationStatus:'ready',slots:[{slotId:'s',required:true}],pointBindings:[{slotId:'s',pointId:'p'}],attributeDefinitions:[],attributeValues:[]};
 const positionEvidence=(located=[],provisional=[],locationsKnown=true)=>({
  locatedIds:new Set(located),provisionalIds:new Set(provisional),locationsKnown
@@ -76,4 +76,25 @@ test('filtering updates the selection and clears details for an empty subset',()
  assert.equal(empty.emptyMessage,'当前范围没有未绑点的设备');
  assert.equal(filteredEquipmentSelection(empty.items,'a'),'');
  assert.equal(equipmentFilterState(directory,{filter:'unassigned'}).emptyMessage,'当前范围没有未分配房间的设备');
+});
+test('a confirmed room moves the device between filters and advances to the next unassigned device',()=>{
+ const {equipment}=filterDirectory;
+ const waiting=item=>!equipmentRoom(filterDirectory,item);
+ const confirm=id=>({...filterDirectory,equipment:equipment.map(item=>item.equipmentId===id?{...item,areaId:'room'}:item)});
+ const confirmed=confirm('b');
+ const assigned=equipmentFilterState(confirmed,{filter:'assigned'}),unassigned=equipmentFilterState(confirmed,{filter:'unassigned'});
+ assert.deepEqual(ids(assigned),['a','b','c']);
+ assert.deepEqual(ids(unassigned),['d']);
+ assert.equal(assigned.counts.assigned,3);
+ assert.equal(unassigned.counts.unassigned,1);
+ assert.equal(nextPendingEquipment(confirmed.equipment,'b',waiting),'d');
+ assert.equal(nextPendingEquipment(confirm('d').equipment,'d',waiting),'b');
+ assert.equal(nextPendingEquipment([...assigned.items,{...unassigned.items[0],areaId:'room'}],'d',waiting),'');
+});
+test('binding advances to another unbound device and stops when there are none',()=>{
+ const {equipment}=filterDirectory;
+ const unboundAfterBinding=id=>item=>item.equipmentId!==id&&!item.pointBindings.length;
+ assert.equal(nextPendingEquipment(equipment,'c',unboundAfterBinding('c')),'d');
+ assert.equal(nextPendingEquipment(equipment,'d',unboundAfterBinding('d')),'c');
+ assert.equal(nextPendingEquipment(equipment.slice(0,3),'c',unboundAfterBinding('c')),'');
 });

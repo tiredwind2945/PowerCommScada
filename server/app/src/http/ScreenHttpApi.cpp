@@ -302,6 +302,7 @@ bool auxiliaryLocationChange(const QJsonObject &previous, const QJsonObject &can
         else ++previousDevices[element.value("equipmentId").toString()];
     }
     QHash<QString, QPair<double,double>> offsets;
+    QSet<QString> newDevices, compactMarkers;
     for (const auto &value : candidate.value("elements").toArray()) {
         auto element = value.toObject();
         if (!element.contains("equipmentId")) { newDecoration.append(value); continue; }
@@ -317,15 +318,26 @@ bool auxiliaryLocationChange(const QJsonObject &previous, const QJsonObject &can
             for (const auto *key : {"x", "y", "placementStatus"}) { element.remove(key); unchanged.remove(key); }
             if (element != unchanged) return false;
         } else {
-            // The placement workbench adds only its fixed device card rows.
+            const auto device = element.value("equipmentId").toString();
             const auto kind = element.value("kind").toString();
-            if (previousDevices.contains(element.value("equipmentId").toString())
-                || element.value("placementStatus") != "manual" || element.value("groupId").toString().isEmpty()
-                || element.contains("statusBindings") || element.value("rotation").toDouble()!=0
+            if (previousDevices.contains(device) || compactMarkers.contains(device)
+                || element.value("placementStatus") != "manual" || element.value("rotation").toDouble() != 0) return false;
+            if (kind == "ellipse") {
+                // The auxiliary editor adds one marker referencing the whole device.
+                if (newDevices.contains(device)) return false;
+                auto marker = element;
+                for (const auto *key : {"id", "equipmentId", "x", "y", "fill", "stroke"}) marker.remove(key);
+                const QJsonObject compact{{"kind", "ellipse"}, {"width", 22}, {"height", 22},
+                    {"rotation", 0}, {"layer", 0}, {"templateVersion", 1}, {"strokeWidth", 2},
+                    {"text", ""}, {"placementStatus", "manual"}};
+                if (marker != compact) return false;
+                compactMarkers.insert(device);
+            } else if (element.value("groupId").toString().isEmpty() || element.contains("statusBindings")
                 || (kind != "roundRectangle" && kind != "text" && kind != "value")
                 || element.value("width").toInt() != (kind == "text" ? 200 : 210)
                 || element.value("height").toInt() != (kind == "text" ? 32 : kind == "value" ? 30 : 38)
                 || (element.contains("binding") && (kind != "value" || element.value("binding").toObject().value("property") != "value"))) return false;
+            newDevices.insert(device);
         }
     }
     for (auto it=previousDevices.cbegin();it!=previousDevices.cend();++it)

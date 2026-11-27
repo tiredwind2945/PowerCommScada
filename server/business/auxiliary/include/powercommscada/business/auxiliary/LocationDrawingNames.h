@@ -16,6 +16,7 @@ struct LocationDrawingTitle {
 
 // Recognize names from the full set of outlines before filtering selected pages.
 QHash<QString, QString> locationDrawingNames(const QList<LocationDrawingTitle> &drawings);
+QString locationFloorHint(const QString &name);
 
 // The earlier PDF planner used the original file stem, with an optional page suffix.
 bool isOriginalFileLocationName(const QString &name, const QString &sourceName);

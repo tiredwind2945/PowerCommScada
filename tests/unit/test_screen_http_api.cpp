@@ -432,6 +432,36 @@ private slots:
         QCOMPARE(wait(h.api.saveLocation(h.saveRequest(moved,"4","1"))).status,200);
         QCOMPARE(h.state->saves.load(),1);
     }
+    void auxiliaryLocationSaveAcceptsOneCompactManualMarkerPerDevice() {
+        Harness h(false);
+        auto grant=binding("equipment.edit",identity::ScopeType::Project,"project-1");grant.permissions.insert("equipment.read");
+        h.state->authorization.bindings={grant};
+        auto location=scene("location-1");auto existing=element();existing["equipmentId"]="device-1";
+        location["elements"]=QJsonArray{existing};h.addRecord("revision-draft",location);
+
+        const QJsonObject marker{{"id","element-2"},{"equipmentId","device-2"},{"kind","ellipse"},{"x",45},{"y",60},
+            {"width",22},{"height",22},{"rotation",0},{"layer",0},{"templateVersion",1},
+            {"stroke","#1768e8"},{"fill","#eaf3ff"},{"strokeWidth",2},{"text",""},{"placementStatus","manual"}};
+        auto candidate=location;
+        auto invalid=marker;invalid["width"]=23;
+        candidate["elements"]=QJsonArray{existing,invalid};
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(candidate,"4","1"))).status,422);
+        invalid=marker;invalid["id"]="element-3";
+        candidate["elements"]=QJsonArray{existing,marker,invalid};
+        QCOMPARE(wait(h.api.saveLocation(h.saveRequest(candidate,"4","1"))).status,422);
+        QCOMPARE(h.state->saves.load(),0);
+
+        auto second=invalid;second["equipmentId"]="device-3";
+        candidate["elements"]=QJsonArray{existing,marker,second};
+        const auto saved=wait(h.api.saveLocation(h.saveRequest(candidate,"4","1")));
+        QCOMPARE(saved.status,200);
+        QCOMPARE(json(saved)["revisionRowVersion"].toString(),QString("5"));
+        QCOMPARE(json(saved)["rowVersion"].toString(),QString("2"));
+        const auto reloaded=wait(h.api.locationDraft(h.request(false,false,"location-1")));
+        QCOMPARE(reloaded.status,200);
+        QCOMPARE(json(reloaded)["scene"].toObject(),candidate);
+        QCOMPARE(h.state->saves.load(),1);
+    }
     void auxiliaryHistorySelectionDoesNotRequireGraphicalEditing() {
         Harness h(false);
         auto grant=binding("project.edit",identity::ScopeType::Project,"project-1");grant.permissions.unite({"point.edit","point.read"});

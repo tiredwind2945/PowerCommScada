@@ -6,7 +6,7 @@ import {placeAuxiliaryEquipment} from '../features/screens/engineering/cad-engin
 function report(){
  let scene=createScene('review','floor','一层','blank');scene.elements=[];
  scene.cadBackground={schemaVersion:1,sourceFileId:'pdf-1',sourceSha256:'a'.repeat(64),sourceName:'floor.pdf',stationId:'station',areaId:'',unitsConfirmed:true,transform:{scale:1,offsetX:0,offsetY:100},plan:{schemaVersion:1,units:'relative',bounds:[0,0,100,100],layers:[{name:'wall',count:1}],segments:[{a:[0,0],b:[100,100],layer:'wall'}],polygons:[],texts:[],warnings:[]}};
- scene=placeAuxiliaryEquipment(scene,{equipmentId:'device',stationId:'station',code:'TT09',pointBindings:[]},{x:30,y:40});scene.elements[0].placementStatus='provisional';
+ scene=placeAuxiliaryEquipment(scene,{equipmentId:'device',stationId:'station',code:'TT09',pointBindings:[]},{x:30,y:40});scene.elements[0].placementStatus='automatic';
  return {ready:true,generationKind:'auxiliary_locations',planSha256:'a'.repeat(64),planToken:'b'.repeat(64),planCreatedAtUtc:'2026-11-27T02:00:00Z',locationAnalysis:{stationId:'station',pages:[{fileId:'pdf-1',page:1,screenId:'floor',name:'一层',preview:scene}],equipment:[{equipmentId:'device',name:'TT09',pointCount:4,status:'matched',screenId:'floor',label:'TT09'}],matched:1,preserved:0,pending:0}};
 }
 const state=()=>({revisionId:'draft',revisionRowVersion:'9007199254740997',setupRowVersion:'2',setup:{schemaVersion:1,projectId:'review',scheme:'auxiliary',sources:[],drawings:[],resolutions:{}}});
@@ -32,6 +32,6 @@ test('stale scope stops generation and pending original-operation recovery never
 });
 test('preview rejects mismatched station, invalid geometry, duplicate pages and counts or positions without evidence',()=>{
  const scope={projectId:'review',stationId:'station'};assert.equal(validateLocationReport(report(),scope).matched,1);
- const mutations=[p=>p.locationAnalysis.stationId='other',p=>p.locationAnalysis.pages[0].preview.width=-1,p=>p.locationAnalysis.pages.push(p.locationAnalysis.pages[0]),p=>p.locationAnalysis.matched=2,p=>p.locationAnalysis.pages[0].preview.elements=[]];
+ const mutations=[p=>p.locationAnalysis.stationId='other',p=>p.locationAnalysis.pages[0].preview.width=-1,p=>p.locationAnalysis.pages.push(p.locationAnalysis.pages[0]),p=>p.locationAnalysis.matched=2,p=>p.locationAnalysis.pages[0].preview.elements=[],p=>p.locationAnalysis.pages[0].preview.elements[0].placementStatus='provisional'];
  for(const mutate of mutations){const p=report();mutate(p);assert.throws(()=>validateLocationReport(p,scope),/无法核验/);}
 });

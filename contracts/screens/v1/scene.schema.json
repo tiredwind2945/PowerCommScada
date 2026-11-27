@@ -520,9 +520,10 @@
             "type": "string",
             "enum": [
               "provisional",
+              "automatic",
               "manual"
             ],
-            "description": "Optional only with equipmentId. provisional is an automatically staged, unverified position; manual means a user adjusted the position, not a surveyed installation. It does not affect live quality or controls."
+            "description": "Optional only with equipmentId. provisional is a staged position awaiting adjustment. automatic is a confirmed match from drawing evidence. manual is a position placed or adjusted by a user. The status does not affect live quality or controls."
           }
         },
         "allOf": [

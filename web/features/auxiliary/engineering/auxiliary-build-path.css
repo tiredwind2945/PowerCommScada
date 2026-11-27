@@ -22,6 +22,12 @@
   background:var(--pc-theme-surface-subtle,#102b43);
   border-color:currentColor;
 }
+.aux-build-path li>.aux-build-path__enable {
+  background:#0875b3;border-color:#148ec5;color:#fff;
+}
+.aux-build-path li>.aux-build-path__enable:hover:not(:disabled) {
+  background:#126797;border-color:#57b9e6;color:#fff;
+}
 .aux-build-path__number {
   display:inline-grid;place-items:center;flex:none;width:20px;height:20px;
   border:1px solid currentColor;border-radius:50%;font-weight:600;

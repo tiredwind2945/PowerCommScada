@@ -893,7 +893,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::generate(const
             pointRows.append(QStringLiteral("(?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?,?,?)"));pointValues.append(values);pointBytes+=bytes;
         }
         flushPoints();
-        if(!plan.projection.locationsOnly)m_impl->query(QStringLiteral("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,directory_json=VALUES(directory_json)"),{snapshot.revision.revisionId,directory});
+        if(!plan.projection.locationsOnly||plan.projection.locationRoomsChanged)m_impl->query(QStringLiteral("INSERT INTO project_equipment_directories(revision_id,row_version,directory_json) VALUES(?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,directory_json=VALUES(directory_json)"),{snapshot.revision.revisionId,directory});
         for(const auto &scene:plan.projection.screens){
             if(plan.projection.locationsOnly&&std::any_of(snapshot.screens.cbegin(),snapshot.screens.cend(),[&](const auto &old){return old.screenId==scene.screenId&&old.sceneJson==scene.sceneJson;}))continue;
             m_impl->query(QStringLiteral("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?) ON DUPLICATE KEY UPDATE row_version=row_version+1,scene_json=VALUES(scene_json)"),{scene.revisionId,scene.screenId,scene.sceneJson});}
