@@ -68,3 +68,23 @@ test('published station skips initialization even when an editing directory is u
   state.project={...state.project,status:'active',activeRevisionId:state.info.revisionId};
   assert.equal((await create().load()).initialized,true);assert.equal(state.writes.length,1);
 });
+
+test('published legacy input enters the existing project without initializing or migrating it',async()=>{
+  const {state,create}=fixture();const service=create();await service.load();await service.save(station);
+  state.project={...state.project,status:'active',activeRevisionId:state.info.revisionId};
+  delete state.info.setup.stationInfo;
+  const before=structuredClone(state.info),writes=state.writes.length;
+  assert.deepEqual(await create().load(),{stationInfo:null,initialized:true});
+  assert.deepEqual(state.info,before);assert.equal(state.writes.length,writes);
+});
+
+test('published input with invalid station information or a different business remains blocked',async()=>{
+  const {state,create}=fixture();const service=create();await service.load();await service.save(station);
+  state.project={...state.project,status:'active',activeRevisionId:state.info.revisionId};
+  const writes=state.writes.length;
+  state.info.setup.stationInfo=null;
+  await assert.rejects(create().load(),/已发布工程站点信息无法核验/);
+  delete state.info.setup.stationInfo;state.info.setup.scheme='central';
+  await assert.rejects(create().load(),/已发布工程站点信息无法核验/);
+  assert.equal(state.writes.length,writes);
+});

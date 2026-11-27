@@ -72,6 +72,18 @@ EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void historyRetentionPeriodValidationAndPackageRoundTrip() {
+        auto record=snapshot().setup;auto input=emptyEngineeringSetup(record.projectId,u"auxiliary");
+        for(int days:{1,365,36500}){
+            input["historyRetentionDays"]=days;record.setupJson=encoded(input);QJsonObject decoded;
+            QVERIFY(decodeEngineeringSetup(record.setupJson,&decoded));QCOMPARE(engineeringSetupSummary(record)["historyRetentionDays"],QJsonValue(days));
+            EngineeringSetupRecord restored;const auto payload=EngineeringSetupPackageCodec::encode(record);QVERIFY(!payload.isEmpty());
+            QVERIFY(EngineeringSetupPackageCodec::decode(payload,ProjectPackageImportMode::BackupRestore,{},&restored));QCOMPARE(restored.setupJson,record.setupJson);
+        }
+        for(const auto value:{QJsonValue(0),QJsonValue(36501),QJsonValue(1.5),QJsonValue("365"),QJsonValue(true),QJsonValue()}){
+            input["historyRetentionDays"]=value;QJsonObject decoded;QVERIFY(!decodeEngineeringSetup(encoded(input),&decoded));
+        }
+    }
     void stationInformationValidationAndPackageRoundTrip() {
         const QJsonObject station{{"name",QStringLiteral("育仁变电站")},{"voltageLevel","110"},{"city",QStringLiteral("杭州市")}};
         QVERIFY(validateStationInfo(station));
@@ -128,6 +140,17 @@ private slots:
         QCOMPARE(plan.report["locationAnalysis"].toObject()["matched"].toInt(),1);
         QCOMPARE(plan.report["locationAnalysis"].toObject()["pending"].toInt(),1);
         auto scene=QJsonDocument::fromJson(plan.projection.screens[0].sceneJson).object();auto elements=scene["elements"].toArray();
+        auto preview=scene;preview["resources"]=QJsonArray{};
+        QCOMPARE(plan.report["locationAnalysis"].toObject()["pages"].toArray()[0].toObject()["preview"].toObject(),preview);
+        auto secondPage=page;secondPage["number"]=2;auto multiple=document;multiple["pageCount"]=2;multiple["pages"]=QJsonArray{page,secondPage};
+        QCOMPARE(planAuxiliaryLocations(s,{multiple},station).report["locationAnalysis"].toObject()["matched"].toInt(),0);
+        const QJsonArray selected{QJsonObject{{"fileId","pdf-1"},{"page",1}}};
+        const auto selectedPlan=planAuxiliaryLocations(s,{multiple},station,selected);QVERIFY(selectedPlan.ready);
+        QVERIFY(selectedPlan.sha256!=plan.sha256); // Selection is part of the generation token's evidence.
+        QCOMPARE(selectedPlan.report["locationAnalysis"].toObject()["pages"].toArray().size(),1);
+        QCOMPARE(selectedPlan.report["locationAnalysis"].toObject()["matched"].toInt(),1);
+        QCOMPARE(selectedPlan.projection.points.size(),s.points.size());
+        QVERIFY(has(planAuxiliaryLocations(s,{multiple},station,{QJsonObject{{"fileId","pdf-1"},{"page",3}}}),"LOCATION_SELECTION_CHANGED"));
         QCOMPARE(elements.size(),1);QCOMPARE(elements[0].toObject()["equipmentId"].toString(),device.equipmentId);
         auto marker=elements[0].toObject();marker["x"]=123;marker["placementStatus"]="manual";elements[0]=marker;scene["elements"]=elements;
         s.screens=plan.projection.screens;s.screens[0].sceneJson=encoded(scene);input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
@@ -864,17 +887,17 @@ private slots:
         for(const auto &p:good.projection.points){ids.insert(p.pointId);QCOMPARE(p.iec104Inputs.size(),1);if(p.iec104Inputs[0].typeId==1){++single;QCOMPARE(p.name,QStringLiteral("设备甲状态"));}else {++analog;QCOMPARE(p.name,QStringLiteral("设备甲电压"));}}
         QCOMPARE(ids.size(),6);QCOMPARE(single,3);QCOMPARE(analog,3);
         const auto bad=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-unsupported-formula.xlsx"));
-        QVERIFY(!bad.ready);QVERIFY(has(bad,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!bad.ready);QVERIFY(has(bad,"XLSX_FORMULA_UNSUPPORTED"));
         const auto badRange=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-invalid-shared-range.xlsx"));
-        QVERIFY(!badRange.ready);QVERIFY(has(badRange,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!badRange.ready);QVERIFY(has(badRange,"XLSX_FORMULA_UNSUPPORTED"));
         const auto extra=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-unexpected-extra.xlsx"));
-        QVERIFY(!extra.ready);QVERIFY(has(extra,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!extra.ready);QVERIFY(has(extra,"ROW_COLUMN_COUNT"));
         const auto nested=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-nested-formula.xlsx"));
-        QVERIFY(!nested.ready);QVERIFY(has(nested,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!nested.ready);QVERIFY(has(nested,"XLSX_CELL_INVALID"));
         const auto attribute=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-formula-attribute.xlsx"));
-        QVERIFY(!attribute.ready);QVERIFY(has(attribute,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!attribute.ready);QVERIFY(has(attribute,"XLSX_FORMULA_UNSUPPORTED"));
         const auto numeric=makePlan(QFINDTESTDATA("../fixtures/pointtables/device-channel-numeric-reference.xlsx"));
-        QVERIFY(!numeric.ready);QVERIFY(has(numeric,"AUTO_HEADER_REQUIRED"));
+        QVERIFY(!numeric.ready);QVERIFY(has(numeric,"XLSX_FORMULA_UNSUPPORTED"));
     }
     void auxiliaryAutomaticWorkbookUsesBothSheetsAndPreservesRowIdentity() {
         QFile in(QFINDTESTDATA("../fixtures/pointtables/automatic-two-sheets.xlsx"));QVERIFY(in.open(QIODevice::ReadOnly));
@@ -1214,7 +1237,9 @@ private slots:
         auto multi=upload(QByteArray("\"title\ncontinued\"\r\nsourcePointId\tname\ttype\tioa\ttypeId\r\nkey\tPoint\tanalog\t123\t13\n"));multi["format"]="txt";multi["headerRow"]=2;replaceFiles(s,{multi});
         QVERIFY(planEngineeringSetup(s,{"node-1"}).ready);
         auto quoted=upload(QByteArray("sourcePointId\t\"na\nme\"\ttype\tioa\ttypeId\nkey\tPoint\tanalog\t123\t13\n"));quoted["format"]="txt";replaceFiles(s,{quoted});
-        auto quotedPlan=planEngineeringSetup(s,{"node-1"});QVERIFY(!has(quotedPlan,"TEXT_DELIMITER_AMBIGUOUS"));QVERIFY(has(quotedPlan,"POINT_NAME_REQUIRED"));
+        auto quotedPlan=planEngineeringSetup(s,{"node-1"});QVERIFY(!has(quotedPlan,"TEXT_DELIMITER_AMBIGUOUS"));QVERIFY(quotedPlan.ready);
+        QCOMPARE(quotedPlan.projection.points.first().name,QString("Point"));
+        QCOMPARE(quotedPlan.report["files"].toArray()[0].toObject()["headers"].toArray()[1].toObject()["name"].toString(),QString("na\nme"));
     }
     void optionalRealMultisheetXlsxNamePreview() {
         const auto path=qEnvironmentVariable("POWERCOMM_POINTTABLE_SAMPLE_XLSX");

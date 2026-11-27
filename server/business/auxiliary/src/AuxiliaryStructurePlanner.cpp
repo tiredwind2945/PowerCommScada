@@ -64,8 +64,9 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
    for(const auto &sheet:sheets){
     int headerRow=file.value("headerRow").toInt();const bool automatic=file.value("autoRecognize").toBool();
     if(automatic&&file.value("sheetName").toString().isEmpty()&&(file.value("format")=="xlsx"||file.value("format")=="xls")&&engineeringAutomaticSheetType(sheet)){
-     headerRow=engineeringAutomaticHeaderRow(raw,file.value("format").toString(),sheet,&xlsx);
-     if(!headerRow){issue("AUTO_HEADER_REQUIRED",QStringLiteral("未能自动确定工作表 %1 的表头，请手工选择表头行").arg(sheet),fileId);continue;}
+     const auto header=engineeringAutomaticHeader(raw,file.value("format").toString(),sheet,&xlsx);
+     if(!header.row){issue(header.code,header.message,fileId);continue;}
+     headerRow=header.row;
     }
     QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1,ordinalColumn=-1;bool seenHeader=false;int count=0;
     auto consume=[&](const Import::Record &record){
@@ -74,7 +75,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
       const auto mapping=file.value("mapping").toObject();if(mapping.contains("name"))nameColumn=mapping.value("name").toInt();
       else {
        const QSet<QString> strong{"name","pointname","点名","测点名称","点名称","信号名称"};
-       const QSet<QString> weak{"名称","描述","信号描述","遥信名称","遥测名称","遥信名","遥测名","遥信量名称","遥测量名称"};
+       const QSet<QString> weak{"名称","描述","信号描述","遥信名称","遥测名称","遥信名","遥测名","遥信量名称","遥测量名称","遥信描述","遥测描述","测点描述","点位名称","点位描述"};
        QList<int> preferred,fallback;for(int i=0;i<headers.size();++i){const auto label=normalized(headers[i]).toLower();if(strong.contains(label))preferred.append(i);else if(weak.contains(label))fallback.append(i);}
        const auto matches=preferred.isEmpty()?fallback:preferred;
        if(matches.size()>1){issue("NAME_COLUMN_AMBIGUOUS",QStringLiteral("点名列不唯一"),fileId,record.row);return false;}

@@ -332,6 +332,12 @@
         },
         "pointId": {
           "$ref": "#/$defs/identifier"
+        },
+        "reportedName": {
+          "description": "Optional source-table display name for this point binding. It can support matching an analog role and never defines state polarity.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       },
       "required": [
@@ -569,10 +575,13 @@
             "light",
             "pump",
             "level",
+            "levelMm",
             "sf6",
+            "gasDensity",
             "pd",
             "oil",
-            "ups"
+            "ups",
+            "gasP20"
           ]
         },
         "version": {

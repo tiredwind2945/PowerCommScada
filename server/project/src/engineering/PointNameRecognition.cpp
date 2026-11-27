@@ -88,6 +88,9 @@ bool hasDevice(const QString &text, const QString &id) {
 }
 }
 QString pointNameRuleVersion() { return vocabulary()["ruleVersion"].toString(); }
+bool pointUnitReviewVersionCompatible(const QString &version) {
+    return version == pointNameRuleVersion() || vocabulary()["compatibleUnitReviewVersions"].toArray().contains(version);
+}
 QString normalizePointName(QString text) {
     text = text.normalized(QString::NormalizationForm_KC).trimmed();
     for (const auto &rule : rules("normalization")) {
@@ -152,7 +155,9 @@ QJsonObject pointNameStructure(const QJsonObject &recognition, const QString &co
     for (const auto &rule : rules("structureRules")) {
         if (!rule.data["deviceIds"].toArray().contains(device["id"])) continue;
         const auto match = rule.pattern.match(name);
-        if (match.hasMatch()) return {{"automatic", true}, {"module", device["module"]}, {"deviceId", device["id"]}, {"groupName", match.captured(1)}, {"ruleId", rule.data["ruleId"]}};
+        if (match.hasMatch() && (!rule.data["requireDeviceInGroup"].toBool()
+            || decide(matches(subjectOf(match.captured(1)).text, "deviceRules"))["id"] == device["id"]))
+            return {{"automatic", true}, {"module", device["module"]}, {"deviceId", device["id"]}, {"groupName", match.captured(1)}, {"ruleId", rule.data["ruleId"]}};
     }
     if (signal["status"] == "matched" && signal.contains("index")) {
         static const auto trailingSeparator = regex("[\\s#_:、-]+$");

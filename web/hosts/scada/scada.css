@@ -220,7 +220,7 @@
 #central-runtime-navigation .ops-tabs button {width:100%; min-height:34px; padding:7px 10px; border:0; border-radius:6px; background:transparent; color:#52657c; font:inherit; font-size:13px; text-align:left; cursor:pointer;}
 #central-runtime-navigation .ops-tabs button:hover {background:#f2f5fa;}
 #central-runtime-navigation .ops-tabs button[aria-selected="true"] {background:#eaf2fd; color:#205da8; font-weight:650;}
-#central-runtime-navigation .ops-tabs button:focus-visible {outline:3px solid #7ab2ff; outline-offset:2px;}
+#central-runtime-navigation .ops-tabs button:focus-visible {outline:2px solid var(--pc-theme-link,#7ab2ff); outline-offset:-2px;}
 @media(max-width:850px) {
   #central-runtime-navigation {flex-basis:100%; max-width:100%; overflow-x:auto;}
   #central-runtime-navigation .ops-tabs {flex-direction:row; width:max-content; margin:0 0 4px; padding:0; border:0;}

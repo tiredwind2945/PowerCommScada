@@ -33,16 +33,16 @@ export function projectDeviceCard(device,rows,related=[],{preview=false,location
  });
  const values=Object.fromEntries(roles.map(role=>[role.id,role.value]));
  const missing=roles.some(role=>role.required&&!role.bound);
- const unknown=preview||invalidTemplate||missing||roles.some(role=>(role.required||['fault','tamper'].includes(role.id)&&role.bound)&&!role.current)||related.some(r=>!r.state.synchronized||r.state.indeterminate);
- const fault=values.fault===true||values.tamper===true;
+ const unknown=preview||invalidTemplate||missing||roles.some(role=>(role.required||['fault','tamper','communicationFault'].includes(role.id)&&role.bound)&&!role.current)||related.some(r=>!r.state.synchronized||r.state.indeterminate);
+ const fault=values.fault===true||values.tamper===true||values.communicationFault===true;
  const signalAlarm=['alarm','high','low'].some(key=>values[key]===true),warning=values.timeout===true;
  const active=related.some(r=>r.state.active&&r.state.synchronized&&!r.state.indeterminate);
  const tone=unknown?'unknown':fault?'danger':signalAlarm?'danger':warning||active?'warning':'normal';
- const status=preview?'草稿预览':missing?'关键点未绑定':unknown?'数据未知':fault?values.tamper===true?'防拆报警':'设备故障':signalAlarm?'报警':warning?'开启超时':active?'活动告警':'数据有效';
+ const status=preview?'草稿预览':missing?'关键点未绑定':unknown?'数据未知':fault?values.tamper===true?'防拆报警':values.fault===true?'设备故障':'通信异常':signalAlarm?'报警':warning?'开启超时':active?'活动告警':'数据有效';
  const thresholds={};
  for(const role of roles){const rules=related.filter(r=>r.rule.pointId===role.pointId&&r.rule.kind==='analogHigh'&&Number.isFinite(r.rule.threshold));if(rules.length===1)thresholds[role.id]={value:rules[0].rule.threshold,unit:role.unit};}
- const attributes=device.attributeDefinitions||[],attribute=name=>{const defs=attributes.filter(a=>a.name===name&&a.type==='decimal'&&a.unit==='m');if(defs.length!==1)return null;const raw=device.attributeValues?.find(v=>v.attributeId===defs[0].attributeId)?.value;return typeof raw==='string'&&/^-?\d+(?:\.\d+)?$/.test(raw)&&Number.isFinite(Number(raw))?Number(raw):null;};
+ const attributes=device.attributeDefinitions||[],attribute=name=>{const defs=attributes.filter(a=>a.name===name&&a.type==='decimal'&&a.unit===(definition.id==='levelMm'?'mm':'m'));if(defs.length!==1)return null;const raw=device.attributeValues?.find(v=>v.attributeId===defs[0].attributeId)?.value;return typeof raw==='string'&&/^-?\d+(?:\.\d+)?$/.test(raw)&&Number.isFinite(Number(raw))?Number(raw):null;};
  const minimum=attribute('液位量程下限'),maximum=attribute('液位量程上限');
- const range=definition.id==='level'&&minimum!==null&&maximum!==null&&minimum<maximum?[minimum,maximum]:undefined;
+ const range=['level','levelMm'].includes(definition.id)&&minimum!==null&&maximum!==null&&minimum<maximum?[minimum,maximum]:undefined;
  return {type:{...definition,device:device.name,short:naming.shortName,naming,location,roles,range},sample:{values,unknown,tone,status,thresholds},pointIds:roles.filter(role=>role.bound).map(role=>role.pointId)};
 }

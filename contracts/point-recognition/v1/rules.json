@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "ruleVersion": "2026-10-17.2",
+  "ruleVersion": "2026-11-27.4",
+  "compatibleUnitReviewVersions": ["2026-11-27.3"],
   "deviceRules": [
     {
       "id": "air",
@@ -197,8 +198,8 @@
       "module": "monitoring",
       "priority": 120,
       "ruleId": "device.gasDensity",
-      "pattern": "气室",
-      "flags": ""
+      "pattern": "气室|(?:SF\\s*6|六氟化硫)?密度(?:继电器|监测仪?|传感器)",
+      "flags": "i"
     },
     {
       "id": "oilChromatography",
@@ -215,7 +216,7 @@
       "module": "monitoring",
       "priority": 120,
       "ruleId": "device.coreClamp",
-      "pattern": "铁芯|夹件",
+      "pattern": "(?<!油色谱)(?:铁芯|夹件)",
       "flags": ""
     },
     {
@@ -362,7 +363,7 @@
       "unitHint": "ppm",
       "priority": 100,
       "ruleId": "signal.sf6Concentration",
-      "pattern": "(?:SF\\s*6|六氟化硫)浓度(?:_?ppm)?$",
+      "pattern": "(?:(?:SF\\s*6|六氟化硫)浓度(?:_?ppm)?|(?<=_)SF6)$",
       "flags": "i"
     },
     {
@@ -372,7 +373,7 @@
       "unitHint": "%",
       "priority": 100,
       "ruleId": "signal.oxygen",
-      "pattern": "(?:O2|氧气|氧)浓度(?:_?%)?$",
+      "pattern": "(?:(?:O2|氧气|氧)浓度(?:_?%)?|(?<=_)O2)$",
       "flags": "i"
     },
     {
@@ -382,7 +383,7 @@
       "unitHint": "",
       "priority": 100,
       "ruleId": "signal.density",
-      "pattern": "密度(?:\\(P20(?:压力)?\\))?$",
+      "pattern": "密度$",
       "flags": "i"
     },
     {
@@ -402,7 +403,7 @@
       "unitHint": "",
       "priority": 100,
       "ruleId": "signal.pressure",
-      "pattern": "(?<!相对)压力$",
+      "pattern": "(?<!相对)(?<!P20)压力$",
       "flags": ""
     },
     {
@@ -432,7 +433,7 @@
       "unitHint": "A",
       "priority": 100,
       "ruleId": "signal.current",
-      "pattern": "(?:电流|[Ii][abc])$",
+      "pattern": "(?:全电流|阻性电流|容性电流|接地电流|电流|[Ii][abc])$",
       "flags": ""
     },
     {
@@ -604,6 +605,16 @@
       "ruleId": "signal.state",
       "pattern": "(?:工作状态|状态)$",
       "flags": ""
+    },
+    {
+      "id": "p20",
+      "label": "P20",
+      "typeHint": "analog",
+      "unitHint": "",
+      "priority": 110,
+      "ruleId": "signal.p20",
+      "pattern": "密度\\(P20(?:压力)?\\)$",
+      "flags": "i"
     }
   ],
   "normalization": [
@@ -646,6 +657,22 @@
     }
   ],
   "structureRules": [
+    {
+      "ruleId": "structure.arresterSignal",
+      "deviceIds": [
+        "arrester"
+      ],
+      "pattern": "^(.+?避雷器(?:[ABC]相)?)(?:[:_]?)(?:全电流(?:超标报警|超标)?|阻性电流(?:超标报警|超标)?|容性电流(?:超标报警|超标)?|雷击次数(?:超标报警|超标)?|(?:避雷器)?动作次数|最后一次落雷时间|传感器(?:故障|状态)?|避雷器(?:故障)?)$",
+      "flags": ""
+    },
+    {
+      "ruleId": "structure.sf6NamedSensor",
+      "deviceIds": [
+        "sf6"
+      ],
+      "pattern": "^(.+?传感器\\d+)(?:_(?:SF6|O2)(?:浓度)?|通讯状态|通信状态)$",
+      "flags": "i"
+    },
     {
       "ruleId": "structure.sf6Sensor",
       "deviceIds": [
@@ -699,8 +726,52 @@
       "deviceIds": [
         "oilChromatography"
       ],
-      "pattern": "^(.*?油色谱)(?:[A-Za-z_#]|铁芯|夹件|氢|甲烷|乙|二氧|一氧|$)",
+      "pattern": "^(.*?油色谱\\d*)(?:[_#:]|铁芯|夹件|氢|甲烷|乙|二氧|一氧|总烃|载气|装置|控制模块|气源|标定|油样|脱气|气体检测|电路|油气模块|色谱模块|[A-Za-z]|$)",
       "flags": ""
+    },
+    {
+      "ruleId": "structure.sensorComstate",
+      "requireDeviceInGroup": true,
+      "deviceIds": ["sensor"],
+      "pattern": "^(.+)#comstate$",
+      "flags": "i"
+    },
+    {
+      "ruleId": "structure.delimitedRole",
+      "requireDeviceInGroup": true,
+      "deviceIds": [
+        "air",
+        "fan",
+        "sensor",
+        "water",
+        "sf6",
+        "smoke",
+        "manual",
+        "sounder",
+        "heat",
+        "gas",
+        "firePanel",
+        "infrared",
+        "door",
+        "fence",
+        "light",
+        "pump",
+        "level",
+        "oil",
+        "pd",
+        "ups",
+        "weather",
+        "gasDensity",
+        "oilChromatography",
+        "coreClamp",
+        "arrester",
+        "earthingSwitch",
+        "disconnector",
+        "breaker",
+        "transformer"
+      ],
+      "pattern": "^(.+)[_#](?:入侵报警|防拆报警|电源状态|屏蔽|故障状态|工作状态|远方状态|通信中断|通讯中断|通讯异常报警|设备运行异常|传感器工作状态|SF6浓度报警|O2浓度报警|SF6浓度|O2浓度|开灯状态|开门状态|门禁报警|启动方式|回路状态|运行状态|运行反馈|自动模式|设备故障|设定温度|温度|湿度|工作模式|连接状态|水浸报警|水位值|水位高报警|高水位报警|低水位报警|液位|压力|密度|速度|风速|风向|降水强度|雨量|光辐射强度|气压|夹件接地电流|铁芯接地电流|全站撤/布防状态|风机联动启动|报警状态|报警)$",
+      "flags": "i"
     }
   ]
 }

@@ -72,6 +72,7 @@ DbResult<QJsonObject> MySqlHistoryRetentionRepository::configure(const Key &key,
     auto fail=[&](DbError e){db.rollback();return R::failure(e);};
     auto guard=lockGuard(db);if(!guard)return fail(guard.error());auto current=head(db,key);if(!current)return fail(current.error());
     auto h=current.value();if(h.rowVersion!=expected||expected==std::numeric_limits<quint64>::max())return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_VERSION_CONFLICT"));
+    auto projectDays=key.kind==u"history"?projectRetentionDays(db,key.projectId):DbResult<std::optional<quint32>>::success(std::nullopt);if(!projectDays)return fail(projectDays.error());if(projectDays.value()&&*projectDays.value()!=days)return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_PROJECT_PERIOD_REQUIRED"));
     h.enabled=enabled;h.retentionDays=days;++h.rowVersion;auto saved=writeHead(db,h);if(!saved)return fail(saved.error());
     const auto latest=authorize();if(!latest.allowed||latest.actorId!=auth.actorId)return fail(error(DbErrorCode::PermissionDenied,"HISTORY_RETENTION_FORBIDDEN"));
     auto recorded=audit(db,key,latest,"history.retention.configure",{},0);if(!recorded)return fail(recorded.error());
@@ -114,7 +115,9 @@ DbResult<QJsonObject> MySqlHistoryRetentionRepository::execute(QStringView proje
     const Key key{record.projectId,record.pointId,record.kind};auto current=head(db,key);if(!current)return fail(current.error());
     if(!current.value().enabled||current.value().rowVersion!=record.payload["headVersion"].toString().toULongLong())return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_VERSION_CONFLICT"));
     auto blocked=blockers(db,key);if(!blocked)return fail(blocked.error());if(!blocked.value().isEmpty())return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_PROTECTED"));
-    const auto cutoff=time(record.payload["cutoff"]);auto selected=candidates(db,key,cutoff);if(!selected)return fail(selected.error());const auto &rows=selected.value();
+    const auto cutoff=time(record.payload["cutoff"]);
+    if(key.kind==u"history"&&!retentionCutoffAllowed(cutoff,current.value().retentionDays))return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_PROJECT_PERIOD_CHANGED"));
+    auto selected=candidates(db,key,cutoff);if(!selected)return fail(selected.error());const auto &rows=selected.value();
     if(rows.size()>1000||record.payload["candidateCount"].toString()!=QString::number(rows.size())||record.payload["candidateSha256"].toString()!=digest(rows))return fail(error(DbErrorCode::Conflict,"HISTORY_RETENTION_CANDIDATES_CHANGED"));
     if(!rows.isEmpty()) {
         const auto &last=rows.last();Record baseline{"baseline",key.projectId,key.pointId,key.kind,{},{{"retainedFrom",at(cutoff)},

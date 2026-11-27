@@ -42,8 +42,11 @@ export function createStationInitialization({business,csrfToken,actorUserId,fetc
     // configuration edits are recovered by their own workspace, not login.
     if(project.activeRevisionId){
       info=await client.read(project.activeRevisionId);current();
-      if(info.setup?.scheme!==business||!validStationInfo(info.setup?.stationInfo))throw Error('已发布工程站点信息无法核验。');
-      unresolved=false;return {stationInfo:info.setup.stationInfo,initialized:true};
+      if(info.setup?.scheme!==business||(Object.hasOwn(info.setup,'stationInfo')&&!validStationInfo(info.setup.stationInfo)))throw Error('已发布工程站点信息无法核验。');
+      // Existing published revisions predate stationInfo. Their verified input
+      // proves this is an established project; login must not initialize or
+      // migrate its engineering data.
+      unresolved=false;return {stationInfo:info.setup.stationInfo||null,initialized:true};
     }
     if(client.pendingOperation())await commands.recover();
     const page=await request('/api/v1/draft-revisions/list?'+new URLSearchParams({projectId:project.projectId,limit:'2'}));current();

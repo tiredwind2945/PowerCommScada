@@ -88,6 +88,7 @@ bool materialize(QJsonObject *input,const QJsonObject &previous,const std::funct
     auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");if(input&&input->contains("stateDefaults"))editableKeys.insert("stateDefaults");
     if(input&&input->contains("stationInfo"))editableKeys.insert("stationInfo");
     if(input&&input->contains("historyRecordingEnabled"))editableKeys.insert("historyRecordingEnabled");
+    if(input&&input->contains("historyRetentionDays"))editableKeys.insert("historyRetentionDays");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
     // The forwarding business is realtime only: a stored true is normalized to
     // false instead of enabling history.
@@ -481,6 +482,12 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(mode==Mode::Plan){required.unite({"expectedRevisionRowVersion","expectedSetupRowVersion"});if(body.contains("detail")){required.insert("detail");if(body.value("detail")!="automatic")return invalid();}}
                 if((mode==Mode::Plan||mode==Mode::Generate)&&body.contains("stage")){required.insert("stage");if(!(mode==Mode::Plan?QSet<QString>{"structure","runtime","layout","locations"}:QSet<QString>{"layout","locations"}).contains(body.value("stage").toString()))return invalid();}
                 if((mode==Mode::Plan||mode==Mode::Generate)&&body.value("stage")=="locations"){required.insert("stationId");if(!equipment::isEquipmentIdentifier(body.value("stationId").toString())||body.contains("detail"))return invalid();}
+                if((mode==Mode::Plan||mode==Mode::Generate)&&body.value("stage")=="locations"&&body.contains("locationPages")){
+                    required.insert("locationPages");const auto pages=body.value("locationPages").toArray();QSet<QString> keys;
+                    if(!body.value("locationPages").isArray()||pages.isEmpty()||pages.size()>screens::MaximumRevisionScreens)return invalid();
+                    for(const auto &value:pages){const auto page=value.toObject();const auto number=page.value("page");const auto key=page.value("fileId").toString()+":"+QString::number(number.toInt());
+                        if(!value.isObject()||!fields(page,{"fileId","page"})||!equipment::isEquipmentIdentifier(page.value("fileId").toString())||!number.isDouble()||number.toDouble()!=number.toInt()||number.toInt()<1||number.toInt()>64||keys.contains(key))return invalid();keys.insert(key);}
+                }
                 if(mode==Mode::Generate)required.unite({"operationId","expectedRevisionRowVersion","expectedSetupRowVersion","planSha256","planToken","planCreatedAtUtc"});
                 revisionId=body.value("revisionId").toString();operationId=body.value("operationId").toString();
                 if(!fields(body,required)||body.value("schemaVersion")!="1"||body.value("projectId")!=projectId||!equipment::isEquipmentIdentifier(revisionId))return invalid();
@@ -648,7 +655,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     if(result.status!=200)return publicError(context,result.status,result.code,QStringLiteral("PDF解析未完成：文件可能损坏、超限或当前解析服务不可用；原始资料仍保留"));
                     result.document["fileId"]=file.value("fileId");result.document["sourceSha256"]=file.value("sha256");documents.append(result.document);
                 }
-                plan=locationStage?business::auxiliary::planAuxiliaryLocations(snapshot,documents,body.value("stationId").toString()):business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
+                plan=locationStage?business::auxiliary::planAuxiliaryLocations(snapshot,documents,body.value("stationId").toString(),body.value("locationPages").toArray()):business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
                 if(runtimeStage&&!data.value("auxiliaryDraft").toObject().contains("runtime")){
                     auto issues=plan.report.value("issues").toArray();issues.append(QJsonObject{{"code","RUNTIME_MAPPING_REQUIRED"},{"message",QStringLiteral("请补齐采集节点、连接和地址类型映射")},{"target","sources"},{"channelId",""},{"fileId",""},{"row",0},{"field","runtime"},{"resolutionKey",""}});
                     plan.ready=false;plan.report["ready"]=false;plan.report["issues"]=issues;plan.report["issueCount"]=issues.size();plan.report["generationKind"]="auxiliary_runtime";

@@ -1,0 +1,17 @@
+.point-file-review{width:100%;margin-top:8px;padding:10px;border:1px solid var(--pc-theme-line,#d5dce7);border-radius:6px;background:var(--pc-theme-surface,#fff)}
+.point-file-review summary{cursor:pointer;font-weight:600}
+.point-file-review p{line-height:1.6;margin:10px 0}
+.point-file-review fieldset{margin:14px 0;padding:12px;border:1px solid var(--pc-theme-line,#d5dce7);min-width:0}
+.point-file-review label{display:flex;flex-direction:column;gap:5px;max-width:360px;margin:8px 0}
+.point-file-review input,.point-file-review select{min-height:40px;padding:8px;color:inherit;background:var(--pc-theme-surface-subtle,#f5f7fb);border:1px solid var(--pc-theme-line,#c9d2e3);border-radius:4px;max-width:100%}
+.point-file-review .pfr-address{display:flex;gap:16px}
+.point-file-review .pfr-table{overflow:auto;max-height:340px;margin:12px 0}
+.point-file-review table{width:100%;border-collapse:collapse;text-align:left}
+.point-file-review td,.point-file-review th{padding:8px;border-bottom:1px solid var(--pc-theme-line,#d5dce7);vertical-align:top}
+.point-file-review td input{width:110px}
+.point-file-review .pfr-actions{display:flex;justify-content:flex-end;gap:12px}
+
+.eg-dialog:has(.point-file-review[open]){width:min(1020px,calc(100vw - 64px));max-width:calc(100vw - 64px)}
+dialog.eg-dialog[open]:has(.point-file-review[open]){display:flex;flex-direction:column;overflow:hidden}
+dialog.eg-dialog:has(.point-file-review[open])>.eg-dialog-header,dialog.eg-dialog:has(.point-file-review[open])>.eg-dialog-footer{flex:none}
+dialog.eg-dialog:has(.point-file-review[open])>.eg-dialog-body{flex:1 1 auto;min-height:0;overflow:auto}

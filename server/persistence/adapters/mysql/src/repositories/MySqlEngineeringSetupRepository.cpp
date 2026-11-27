@@ -649,6 +649,7 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::save(const Eng
             if(input.value("scheme")!=previous.value("scheme"))reject(DbErrorCode::Conflict,QStringLiteral("工程创建后不能修改业务类型"),QStringLiteral("ENGINEERING_SCHEME_IMMUTABLE"));
         }
         if(previous.contains("stationInfo")&&!input.contains("stationInfo"))reject(DbErrorCode::InvalidData,QStringLiteral("已初始化站点信息不可移除"),QStringLiteral("ENGINEERING_STATION_REQUIRED"));
+        if(previous.contains("historyRetentionDays")&&!input.contains("historyRetentionDays"))reject(DbErrorCode::InvalidData,QStringLiteral("已设置的历史数据保存期限不可移除"),QStringLiteral("ENGINEERING_HISTORY_RETENTION_REQUIRED"));
         if(input.value("generated").toObject()!=previous.value("generated").toObject())reject(DbErrorCode::InvalidData,QStringLiteral("生成来源不可由客户端改写"),QStringLiteral("ENGINEERING_GENERATED_READ_ONLY"));
         // Upgrade legacy structural provenance from the authoritative previous
         // input, before allowing connection/mapping-only completion. Never take

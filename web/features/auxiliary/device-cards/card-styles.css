@@ -23,3 +23,9 @@ html[data-theme] .aux-equipment-card[data-tone=unknown]{background:var(--unknown
 .compact .aux-equipment-card .card-heading[data-name-context=true] .device-name{font-size:11px}
 .compact .aux-equipment-card .device-context{font-size:10px}
 .compact .aux-equipment-card .card-heading[data-name-context=true]{min-height:22px}
+
+/* A 112px density card keeps its primary reading and status legible;
+   pressure and temperature remain in the standard card and source tooltip. */
+.compact .aux-equipment-card[data-type=gasDensity] .dual-readings{grid-template-columns:minmax(0,1fr)}
+.compact .aux-equipment-card[data-type=gasDensity] .dual-readings>div:last-child,
+.compact .aux-equipment-card[data-type=gasDensity] .subreading>span:first-child{display:none}

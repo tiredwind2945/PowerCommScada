@@ -10,6 +10,11 @@ namespace powercommscada::project {
 // kept as-is; unknown sheets are never silently inferred as a known type.
 int engineeringAutomaticSheetType(const QString &name);
 QStringList engineeringAutomaticSheets(const QJsonArray &sheets,const QString &explicitSheet);
-int engineeringAutomaticHeaderRow(const QByteArray &raw,const QString &format,const QString &sheet,
+struct EngineeringAutomaticHeader {
+    int row = 0;
+    QString code;
+    QString message;
+};
+EngineeringAutomaticHeader engineeringAutomaticHeader(const QByteArray &raw,const QString &format,const QString &sheet,
     powercomm::pointtable::XlsxPointTable::Session *xlsx = nullptr);
 }

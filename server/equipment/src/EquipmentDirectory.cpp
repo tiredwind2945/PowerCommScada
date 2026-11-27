@@ -359,8 +359,11 @@ QJsonObject equipmentDirectoryToJson(const EquipmentDirectory &directory)
             slotValues.append(QJsonObject{{"slotId", slot.slotId}, {"name", slot.name},
                 {"allowedPointTypes", types}, {"unit", slot.unit}, {"required", slot.required}});
         }
-        for (const auto &binding : instance.pointBindings)
-            bindings.append(QJsonObject{{"bindingId", binding.bindingId}, {"slotId", binding.slotId}, {"pointId", binding.pointId}});
+        for (const auto &binding : instance.pointBindings) {
+            QJsonObject item{{"bindingId", binding.bindingId}, {"slotId", binding.slotId}, {"pointId", binding.pointId}};
+            if (!binding.reportedName.isEmpty()) item.insert("reportedName", binding.reportedName);
+            bindings.append(item);
+        }
         QJsonObject item{{"equipmentId", instance.equipmentId}, {"stationId", instance.stationId},
             {"areaId", instance.areaId}, {"name", instance.name}, {"category", instance.category},
             {"code", instance.code}, {"description", instance.description},
@@ -512,10 +515,15 @@ bool decodeEquipmentDirectory(QByteArrayView payload, EquipmentDirectory *direct
         }
         for (const auto &item : bindings) {
             PointBinding binding;
-            if (!item.isObject() || !fields(item.toObject(), {"bindingId", "slotId", "pointId"}, {}, error)
+            if (!item.isObject() || !fields(item.toObject(), {"bindingId", "slotId", "pointId"}, {"reportedName"}, error)
                 || !stringField(item.toObject(), "bindingId", &binding.bindingId, error)
                 || !stringField(item.toObject(), "slotId", &binding.slotId, error)
                 || !stringField(item.toObject(), "pointId", &binding.pointId, error)) return false;
+            if (const auto source = item.toObject(); source.contains("reportedName")) {
+                if (!stringField(source, "reportedName", &binding.reportedName, error)) return false;
+                if (!textValid(binding.reportedName, 128, true))
+                    return fail(error, QStringLiteral("源上报名称无效"));
+            }
             value.pointBindings.append(binding);
         }
         if (instance.contains("auxiliaryMonitoring")) {
@@ -641,7 +649,8 @@ bool validateEquipmentDirectory(const EquipmentDirectory &directory, QString *er
         QSet<QString> boundSlots;
         for (const auto &binding : instance.pointBindings) {
             if (!isEquipmentIdentifier(binding.bindingId) || bindingIds.contains(binding.bindingId)
-                || !slotIndex.contains(binding.slotId) || !isEquipmentIdentifier(binding.pointId) || boundSlots.contains(binding.slotId))
+                || !slotIndex.contains(binding.slotId) || !isEquipmentIdentifier(binding.pointId) || boundSlots.contains(binding.slotId)
+                || !textValid(binding.reportedName, 128))
                 return fail(error, QStringLiteral("设备绑定身份、槽引用或单值约束无效"));
             bindingIds.insert(binding.bindingId);
             boundSlots.insert(binding.slotId);

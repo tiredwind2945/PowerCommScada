@@ -48,7 +48,7 @@ function App(){
   page.current.update(snapshot(false));
   host.querySelector('[data-overview-layout="cards"]').click();
   host.querySelector('[data-home-expand="environment"]').click();
-  check('子系统树展开架构图和原理图且一次只展开一个分支',host.querySelectorAll('.aux-home-tree-children:not([hidden]) button').length===2&&!host.querySelector('#aux-home-children-environment').hidden);
+  check('子系统树展开参考图及位置视图且一次只展开一个分支',host.querySelectorAll('.aux-home-tree-children:not([hidden]) [data-home-diagram]').length===2&&!!host.querySelector('#aux-home-children-environment [data-home-location]')&&!host.querySelector('#aux-home-children-environment').hidden);
   host.querySelector('[data-home-diagram="architecture"][data-home-system="environment"]').click();
   check('架构图入口打开对应子系统图并保留固定设备面板',host.querySelector('.aux-home-diagram')?.dataset.homeDiagramSystem==='environment'&&!!host.querySelector('svg[aria-label="环境监控 · 架构图 · 参考示意"]')&&host.querySelectorAll('[data-station-control]').length===2);
   const diagram=host.querySelector('.aux-home-diagram');for(let i=0;i<100;i++)page.current.update(snapshot(false));

@@ -1,3 +1,4 @@
+#include "powercommscada/project/PointNameRecognition.h"
 #include "../support/central_engineering_input.h"
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
@@ -166,6 +167,19 @@ QJsonObject json(const transport::HttpResponse &r){return QJsonDocument::fromJso
 class EngineeringHttpApiTest:public QObject {
     Q_OBJECT
 private slots:
+    void historyRetentionPeriodUsesEngineeringSaveAndAuthorization() {
+        Harness h;auto setup=engineeringEditableSetup(QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object());
+        auto request=h.request("setup",true);auto body=h.base();body["operationId"]="history-period";
+        for(const auto value:{QJsonValue(0),QJsonValue(36501),QJsonValue(1.5),QJsonValue("365")}){
+            setup["historyRetentionDays"]=value;body["setup"]=setup;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+            QCOMPARE(wait(h.api.save(request)).status,400);QCOMPARE(h.s->writes.load(),0);
+        }
+        setup["historyRetentionDays"]=365;body["setup"]=setup;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        auto missingCsrf=request;missingCsrf.headers.remove("x-csrf-token");QCOMPARE(wait(h.api.save(missingCsrf)).status,403);QCOMPARE(h.s->writes.load(),0);
+        QCOMPARE(wait(h.api.save(request)).status,200);QCOMPARE(h.s->writes.load(),1);
+        QCOMPARE(json(wait(h.api.setup(h.request())))["setup"].toObject()["historyRetentionDays"],QJsonValue(365));
+        QCOMPARE(wait(h.api.save(request)).status,200);QCOMPARE(h.s->writes.load(),1);
+    }
     void stationInitializationValidatesAndPersistsOnlyThreeFields() {
         Harness h;auto request=h.request("initialize",true);
         QJsonObject station{{"name","Station"},{"voltageLevel","110"},{"city","Hangzhou"}};
@@ -188,6 +202,10 @@ private slots:
         auto generate=h.generateRequest(report);auto generateBody=QJsonDocument::fromJson(generate.body).object();generateBody["stage"]="locations";generateBody["stationId"]="unknown-station";generate.body=QJsonDocument(generateBody).toJson(QJsonDocument::Compact);
         QVERIFY(wait(h.api.generate(generate)).status>=400);QCOMPARE(h.s->writes.load(),0);
         body["detail"]="automatic";request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,400);body.remove("detail");
+        for(const auto &selection:QJsonArray{QJsonArray{},QJsonArray{QJsonObject{{"fileId","pdf-1"},{"page",0}}},QJsonArray{QJsonObject{{"fileId","pdf-1"},{"page",1.5}}},QJsonArray{QJsonObject{{"fileId","pdf-1"},{"page",1}},QJsonObject{{"fileId","pdf-1"},{"page",1}}}}){
+            body["locationPages"]=selection;request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,400);
+        }
+        body["locationPages"]=QJsonArray{QJsonObject{{"fileId","pdf-1"},{"page",1}}};request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);QCOMPARE(wait(h.api.plan(request)).status,200);body.remove("locationPages");
         request.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
         h.s->authorization.bindings={binding({"project.read","point.read","equipment.read"})};QCOMPARE(wait(h.api.plan(request)).status,403);
         QCOMPARE(h.s->writes.load(),0);
@@ -326,6 +344,9 @@ private slots:
             QTest::newRow(name)<<file<<valid;
         };
         add("csv", "name,typeId,unit\nSwitch,1,\nVoltage,13,V\n", "csv",true);
+        const QJsonObject review{{"sheetName",""},{"ruleVersion",pointNameRuleVersion()},{"units",QJsonArray{QJsonObject{{"signalId","temperature"},{"unit","℃"}}}},{"address",QJsonObject{{"mode","column"},{"column",0},{"offset",16385}}}};
+        add("batch-reviewed",QStringLiteral("RTU地址,描述,typeId\n0,气室1:温度,13\n3,气室2:温度,13\n").toUtf8(),"csv",true,{{"sheetReviews",QJsonArray{review}}});
+        add("batch-review-duplicate-address",QStringLiteral("RTU地址,描述,typeId\n0,气室1:温度,13\n0,气室2:温度,13\n").toUtf8(),"csv",false,{{"sheetReviews",QJsonArray{review}}});
         add("tsv", "name\ttypeId\nSwitch\t1\n", "tsv",true);
         add("txt", "name,typeId\nSwitch,1\n", "txt",true);
         add("manual-mapping", "key,label,address,ti\np1,Switch,41,1\n", "csv",true,
@@ -336,11 +357,14 @@ private slots:
         add("broken-workbook", "not an XLSX workbook", "xlsx",false);
         for(const auto &[fixture,valid]:QList<QPair<QString,bool>>{
                 {"automatic-two-sheets.xlsx",true},{"device-channel-format.xlsx",true},
+                {"basic-point-number-headers.xlsx",true},{"basic-no-ordinal-headers.xlsx",true},{"basic-name-only.xlsx",true},
                 {"device-channel-unsupported-formula.xlsx",false},
                 {"automatic-multisheet-10000.xlsx",true},{"automatic-multisheet-10001.xlsx",false}}){
             QFile input(QFINDTESTDATA(qPrintable("../fixtures/pointtables/"+fixture)));QVERIFY(input.open(QIODevice::ReadOnly));
             add(qPrintable(fixture),input.readAll(),"xlsx",valid);
         }
+        const auto yuren=qEnvironmentVariable("POWERCOMM_YUREN_SAMPLE_XLSX");
+        if(!yuren.isEmpty()){QFile input(yuren);QVERIFY(input.open(QIODevice::ReadOnly));add("real-yuren",input.readAll(),"xlsx",true);}
     }
     void acquisitionFileChecksMatchLocalImporterAcrossBusinesses() {
         QFETCH(QJsonObject,file);QFETCH(bool,valid);

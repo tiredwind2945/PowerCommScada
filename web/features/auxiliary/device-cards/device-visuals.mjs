@@ -11,8 +11,11 @@ export const motionDescriptions={
  infrared:'明确已布防时显示探测扫描；撤防时静止，入侵报警时扩散提示。',
  light:'开启反馈有效时灯光柔和明暗变化；关闭时静止、熄灭。',
  pump:'运行反馈有效时显示输水流动；停止时流动停止。不表示实际流量。',
+ levelMm:'水面位置仅按毫米量程及当前毫米液位绘制，不换算或补造水位。',
  level:'水面位置按已配置量程和当前液位确定，只做横向波纹，不改变水位。',
  sf6:'气体粒子轻微浮动表示监测示意，不表示浓度变化或实际气流。',
+ gasP20:'P20静态图示；按确认后的单位显示原值，不换算为质量密度。',
+ gasDensity:'密度监测静态图示，不表示压力、密度趋势或设备动作。',
  pd:'信号扫描沿固定波形移动，不表示实时波形、频谱或放电频率。',
  oil:'温度图标旁显示轻微热流，不改变油温读数，不表示正在升温。',
  ups:'电源图标配监测指示脉冲，不推断市电／电池路径、充电状态或电量。',
@@ -22,7 +25,8 @@ export function motionFor(type,sample){
  if(sample.unknown)return 'unknown';
  if(type.id==='generic'&&type.visual)return 'static';
  const v=sample.values;
- if(v.fault===true||v.tamper===true)return 'fault';
+ if(v.fault===true||v.tamper===true||v.communicationFault===true)return 'fault';
+ if(['gasDensity','gasP20'].includes(type.id))return 'static';
  if(v.alarm===true||v.timeout===true)return 'alert';
  if(['air','fan','pump'].includes(type.id))return v.running===true?'active':'idle';
  if(type.id==='light')return v.state===true?'active':'idle';
@@ -46,12 +50,13 @@ export function renderDeviceVisual(type,sample,asset=name=>new URL('../assets/'+
   case'infrared':content=`${image('security')}<i class="radar-ring motion-part"></i><i class="alarm-ring motion-part"></i>`;break;
   case'light':content=`<i class="light-halo motion-part"></i>${image('lighting')}`;break;
   case'pump':content=`${image('drop')}${streams('pump-pipe')}`;break;
-  case'level':{
+  case'levelMm':case'level':{
    const raw=sample.values.level,value=typeof raw==='string'?Number(raw):raw,range=type.range;
    const fill=!sample.unknown&&Number.isFinite(value)&&range&&range[1]>range[0]?Math.max(0,Math.min(100,(value-range[0])/(range[1]-range[0])*100)):0;
    content=range?`<span class="level-tank"><span class="level-fill" style="height:${fill}%"><i class="level-wave motion-part"></i></span></span>`:`${image('drop')}${led}`;break;
   }
   case'sf6':content=`<span class="gas-label">SF₆</span>${streams('gas-particles')}`;break;
+  case'gasP20':case'gasDensity':content=image('chart');break;
   case'pd':content=`${image('chart')}<i class="signal-trace motion-part"></i>`;break;
   case'oil':content=`${image('environment')}${streams('heat-streams')}`;break;
   case'ups':content=`${image('power')}${led}<i class="power-pulse motion-part"></i>`;break;

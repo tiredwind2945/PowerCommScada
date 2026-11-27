@@ -36,8 +36,9 @@ class CardTemplateContracts(unittest.TestCase):
     def test_legacy_catalog_is_frozen_and_versions_preserve_existing_roles(self):
         self.assertEqual(self.catalog['schemaVersion'], 1)
         values = self.catalog['templates']
-        self.assertEqual(len(values), 30)
-        old = [t for t in values if t['version'] == 1]
+        self.assertEqual(len(values), 36)
+        old = [t for t in values if t['version'] == 1 and t['id'] not in ['gasDensity', 'levelMm', 'gasP20']]
+        self.assertEqual(len(old), 15)
         digest = hashlib.sha256(json.dumps(old, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         self.assertEqual(digest, 'e263a03b15969cc9ed3148f95f892397ebb0b8e6fc82eceda88f9f63c901c505')
         for template in old:
@@ -48,6 +49,45 @@ class CardTemplateContracts(unittest.TestCase):
             added = new['roles'][len(template['roles']):]
             self.assertEqual([r['id'] for r in added], ['remote', 'maintenance'] if template['id'] in ['air', 'fan', 'pump', 'light'] else [])
             self.assertTrue(all(not r['required'] for r in added))
+
+    def test_density_template_schema_and_unit_boundaries(self):
+        entries = [t for t in self.catalog['templates'] if t['id'] == 'gasDensity']
+        self.assertEqual([t['version'] for t in entries], [1, 2])
+        self.assertEqual(entries[0]['roles'], entries[1]['roles'])
+        self.assertEqual([r['id'] for r in entries[0]['roles'] if r['required']], ['density'])
+        self.assertNotIn('ppm', entries[0]['roles'][0]['units'])
+        value = copy.deepcopy(self.fixture)
+        device = value['equipment'][0]
+        device['category'] = 'aux.gasDensity.v2'
+        device['slots'][0].update(name='密度', allowedPointTypes=['analog'], unit='单位：g/l')
+        device['cardTemplate'].update(templateId='gasDensity', version=2, roles=[{'roleId':'density', 'slotId':device['slots'][0]['slotId']}])
+        self.validator.validate(value)
+
+    def test_millimetre_level_preserves_existing_metre_templates(self):
+        for version in [1, 2]:
+            mm = next(t for t in self.catalog['templates'] if t['id'] == 'levelMm' and t['version'] == version)
+            metre = next(t for t in self.catalog['templates'] if t['id'] == 'level' and t['version'] == version)
+            self.assertEqual(mm['roles'][0]['units'], ['mm'])
+            self.assertEqual(metre['roles'][0]['units'], ['m'])
+            value = copy.deepcopy(self.fixture)
+            device = value['equipment'][0]
+            device['category'] = mm['category']
+            device['slots'][0].update(name='液位', allowedPointTypes=['analog'], unit='mm')
+            device['cardTemplate'].update(templateId='levelMm', version=version, roles=[{'roleId':'level', 'slotId':device['slots'][0]['slotId']}])
+            self.validator.validate(value)
+
+    def test_p20_pressure_is_separate_from_density(self):
+        for version in [1, 2]:
+            t = next(t for t in self.catalog['templates'] if t['id'] == 'gasP20' and t['version'] == version)
+            self.assertEqual([r['id'] for r in t['roles'] if r['required']], ['p20'])
+            self.assertEqual(t['roles'][0]['units'], ['MPa', 'Mpa'])
+            self.assertNotIn('g/L', t['roles'][0]['units'])
+            value = copy.deepcopy(self.fixture)
+            device = value['equipment'][0]
+            device['category'] = t['category']
+            device['slots'][0].update(name='P20', allowedPointTypes=['analog'], unit='MPa')
+            device['cardTemplate'].update(templateId='gasP20', version=version, roles=[{'roleId':'p20','slotId':device['slots'][0]['slotId']}])
+            self.validator.validate(value)
 
 if __name__ == '__main__':
     unittest.main()

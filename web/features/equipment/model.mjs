@@ -66,7 +66,8 @@ function validateDirectoryUnchecked(directory) {
     }
     for(const value of item.attributeValues)if(!keys(value,['attributeId','value']) || !definitions.has(value.attributeId) || !validAttributeValue(definitions.get(value.attributeId),value.value))errors.push('静态属性值与定义不一致。');
     for(const slot of item.slots)if(!keys(slot,['slotId','name','allowedPointTypes','unit','required']) || !validId(slot.slotId) || !text(slot.name,128,true) || !Array.isArray(slot.allowedPointTypes) || !slot.allowedPointTypes.length || new Set(slot.allowedPointTypes).size!==slot.allowedPointTypes.length || slot.allowedPointTypes.some(type=>!Object.hasOwn(pointTypes,type)) || !text(slot.unit,64) || typeof slot.required!=='boolean')errors.push('设备点位槽定义无效。');
-    for(const binding of item.pointBindings)if(!keys(binding,['bindingId','slotId','pointId']) || !validId(binding.bindingId) || !slots.has(binding.slotId) || !validId(binding.pointId))errors.push('点位绑定必须引用现有槽和稳定逻辑点。');
+    for(const binding of item.pointBindings)if(!keys(binding,['bindingId','slotId','pointId'],['reportedName']) || !validId(binding.bindingId) || !slots.has(binding.slotId) || !validId(binding.pointId)
+      || Object.hasOwn(binding,'reportedName')&&!text(binding.reportedName,128,true))errors.push('点位绑定或源上报名称无效。');
     errors.push(...templateDeviceErrors(item));
     errors.push(...runtimeStatisticsErrors(item));
     if(item.configurationStatus==='ready' && (item.attributeDefinitions.some(definition=>definition.required && !item.attributeValues.some(value=>value.attributeId===definition.attributeId)) || item.slots.some(slot=>slot.required && !item.pointBindings.some(binding=>binding.slotId===slot.slotId))))errors.push('标为已组态的设备须补齐必填属性与槽绑定。');
@@ -85,4 +86,8 @@ export function createEquipment(stationId,areaId=''){return {equipmentId:newStab
 export function equipmentLocation(directory,item){const names=[];let current=directory.areas.find(area=>area.areaId===item.areaId),count=0;while(current && count++<8){names.unshift(current.name);current=directory.areas.find(area=>area.areaId===current.parentAreaId);}names.unshift(directory.stations.find(station=>station.stationId===item.stationId)?.name || '位置缺失');return names.join(' / ');}
 export function compatiblePoints(slot,points){return points.filter(point=>slot.allowedPointTypes.includes(point.type) && point.unit===slot.unit);}
 export function setAttributeValue(equipment,attributeId,value){return {...equipment,attributeValues:[...equipment.attributeValues.filter(item=>item.attributeId!==attributeId),...(value===undefined?[]:[{attributeId,value}])]};}
-export function bindPoint(equipment,slotId,pointId){const old=equipment.pointBindings.find(item=>item.slotId===slotId);return {...equipment,pointBindings:[...equipment.pointBindings.filter(item=>item.slotId!==slotId),...(pointId?[{bindingId:old?.bindingId || newStableId('binding'),slotId,pointId}]:[])]};}
+export function bindPoint(equipment,slotId,pointId){
+  const old=equipment.pointBindings.find(item=>item.slotId===slotId);
+  if(old?.pointId===pointId)return equipment;
+  return {...equipment,pointBindings:[...equipment.pointBindings.filter(item=>item.slotId!==slotId),...(pointId?[{bindingId:old?.bindingId || newStableId('binding'),slotId,pointId}]:[])]};
+}

@@ -4,20 +4,56 @@
   "$ref": "#/$defs/persisted",
   "$defs": {
     "stateDefaults": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "rules"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "rules"
+      ],
       "properties": {
-        "schemaVersion": {"const": 1},
-        "rules": {"type": "array", "maxItems": 5, "items": {
-          "type": "object", "additionalProperties": false,
-          "required": ["category", "enabled", "falseText", "trueText"],
-          "properties": {
-            "category": {"enum": ["fault", "alarm", "disconnect", "action", "switch_position"]},
-            "enabled": {"type": "boolean"},
-            "falseText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"},
-            "trueText": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"}
+        "schemaVersion": {
+          "const": 1
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category",
+              "enabled",
+              "falseText",
+              "trueText"
+            ],
+            "properties": {
+              "category": {
+                "enum": [
+                  "fault",
+                  "alarm",
+                  "disconnect",
+                  "action",
+                  "switch_position"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "falseText": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "trueText": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              }
+            }
           }
-        }}
+        }
       }
     },
     "file": {
@@ -286,6 +322,99 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 11000
+        },
+        "sheetReviews": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sheetName",
+              "ruleVersion",
+              "units"
+            ],
+            "properties": {
+              "sheetName": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "ruleVersion": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "units": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "signalId",
+                    "unit"
+                  ],
+                  "properties": {
+                    "signalId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
+              },
+              "address": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "mode",
+                      "column",
+                      "offset"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "const": "column"
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 63
+                      },
+                      "offset": {
+                        "type": "integer",
+                        "minimum": -16777215,
+                        "maximum": 16777215
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "mode",
+                      "start"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "const": "sequence"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 16777215
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       },
       "allOf": [
@@ -568,6 +697,99 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 11000
+        },
+        "sheetReviews": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sheetName",
+              "ruleVersion",
+              "units"
+            ],
+            "properties": {
+              "sheetName": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "ruleVersion": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "units": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "signalId",
+                    "unit"
+                  ],
+                  "properties": {
+                    "signalId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
+              },
+              "address": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "mode",
+                      "column",
+                      "offset"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "const": "column"
+                      },
+                      "column": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 63
+                      },
+                      "offset": {
+                        "type": "integer",
+                        "minimum": -16777215,
+                        "maximum": 16777215
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "mode",
+                      "start"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "const": "sequence"
+                      },
+                      "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 16777215
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       },
       "allOf": [
@@ -972,8 +1194,19 @@
             ]
           }
         },
-        "historyRecordingEnabled": {"type": "boolean", "description": "工程历史记录总开关，发布后生效；forward 为仅实时业务，保存时归一为 false 且不记录历史；auxiliary/central 缺省 true。不删除历史，不改逐点策略。"},
-        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
+        "historyRetentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "description": "采集和计算历史的工程级保存期限（天），缺省1095；发布后作为受保护清理的期限，保存不触发删除。"
+        },
+        "historyRecordingEnabled": {
+          "type": "boolean",
+          "description": "工程历史记录总开关，发布后生效；forward 为仅实时业务，保存时归一为 false 且不记录历史；auxiliary/central 缺省 true。不删除历史，不改逐点策略。"
+        },
+        "stateDefaults": {
+          "$ref": "#/$defs/stateDefaults"
+        },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }
@@ -997,7 +1230,10 @@
           "if": {
             "properties": {
               "scheme": {
-                "enum": ["central", "forward"]
+                "enum": [
+                  "central",
+                  "forward"
+                ]
               }
             },
             "required": [
@@ -1082,8 +1318,19 @@
             }
           ]
         },
-        "historyRecordingEnabled": {"type": "boolean", "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"},
-        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
+        "historyRetentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "description": "采集和计算历史的工程级保存期限（天），缺省1095；发布后作为受保护清理的期限，保存不触发删除。"
+        },
+        "historyRecordingEnabled": {
+          "type": "boolean",
+          "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"
+        },
+        "stateDefaults": {
+          "$ref": "#/$defs/stateDefaults"
+        },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }
@@ -1107,7 +1354,10 @@
           "if": {
             "properties": {
               "scheme": {
-                "enum": ["central", "forward"]
+                "enum": [
+                  "central",
+                  "forward"
+                ]
               }
             },
             "required": [
@@ -1135,22 +1385,35 @@
           "then": {
             "properties": {
               "scheme": {
-                "enum": ["central", "forward"]
+                "enum": [
+                  "central",
+                  "forward"
+                ]
               }
             }
           }
         },
         {
           "if": {
-            "properties": {"scheme": {"const": "central"}},
-            "required": ["scheme"]
+            "properties": {
+              "scheme": {
+                "const": "central"
+              }
+            },
+            "required": [
+              "scheme"
+            ]
           },
           "else": {
             "properties": {
               "generated": {
                 "properties": {
-                  "points": {"maxProperties": 40000},
-                  "origins": {"maxProperties": 40000}
+                  "points": {
+                    "maxProperties": 40000
+                  },
+                  "origins": {
+                    "maxProperties": 40000
+                  }
                 }
               }
             }
@@ -1224,9 +1487,31 @@
       ],
       "allOf": [
         {
-          "if": {"required": ["unassigned"]},
-          "then": {"properties": {"equipmentId": {"const": ""}, "equipmentCode": {"const": ""}}},
-          "else": {"properties": {"equipmentId": {"minLength": 1}, "equipmentCode": {"minLength": 1}}}
+          "if": {
+            "required": [
+              "unassigned"
+            ]
+          },
+          "then": {
+            "properties": {
+              "equipmentId": {
+                "const": ""
+              },
+              "equipmentCode": {
+                "const": ""
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "equipmentId": {
+                "minLength": 1
+              },
+              "equipmentCode": {
+                "minLength": 1
+              }
+            }
+          }
         }
       ]
     },
@@ -1471,8 +1756,19 @@
             "auxiliary-monitor.v1"
           ]
         },
-        "historyRecordingEnabled": {"type": "boolean", "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"},
-        "stateDefaults": {"$ref": "#/$defs/stateDefaults"},
+        "historyRetentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "description": "采集和计算历史的工程级保存期限（天），缺省1095；发布后作为受保护清理的期限，保存不触发删除。"
+        },
+        "historyRecordingEnabled": {
+          "type": "boolean",
+          "description": "forward 归一为 false 且不记录历史；auxiliary/central 缺省 true"
+        },
+        "stateDefaults": {
+          "$ref": "#/$defs/stateDefaults"
+        },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
         }
@@ -1496,7 +1792,10 @@
           "if": {
             "properties": {
               "scheme": {
-                "enum": ["central", "forward"]
+                "enum": [
+                  "central",
+                  "forward"
+                ]
               }
             },
             "required": [

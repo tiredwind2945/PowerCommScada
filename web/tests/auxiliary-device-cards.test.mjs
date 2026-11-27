@@ -81,3 +81,44 @@ test('only consistent bound point names supplement a generic equipment label, wi
  assert.equal(equipmentCardVisual({category:'environment',name:'空调适配器'},[{...row,pointName:'温湿度传感器#温度'}]).id,'air');
  assert.equal(equipmentCardVisual({category:'environment',name:'空调与风机'},[row]).id,'generic');
 });
+
+test('density card shows density pressure and temperature with distinct fault and unknown states',()=>{
+ const f=fixture('gasDensity',{density:'38.123456789012345678',pressure:0.52,temperature:26.5,communicationFault:false,fault:false});
+ f.rows.find(r=>r.label==='密度').unit='单位：g/l';f.rows.find(r=>r.label==='压力').unit='单位：Mpa';f.rows.find(r=>r.label==='温度').unit='单位：℃';
+ let card=f.project(),html=renderDeviceCard(card.type,card.sample);
+ assert.equal(card.sample.unknown,false);assert.equal(card.sample.values.density,'38.123456789012345678');assert.equal(card.type.module,'monitoring');assert.equal(motionFor(card.type,card.sample),'static');
+ assert.match(html,/38\.123456789012345678/);assert.match(html,/g\/L/);assert.match(html,/MPa/);assert.match(html,/26\.5℃/);assert.doesNotMatch(html,/ppm|氧气/);
+ f.rows.find(r=>r.label==='通信异常').typedValue.value=true;card=f.project();assert.equal(card.sample.status,'通信异常');assert.equal(card.sample.tone,'danger');
+ f.rows.find(r=>r.label==='通信异常').current=false;assert.equal(f.project().sample.unknown,true);
+ f.rows.find(r=>r.label==='通信异常').current=true;f.rows.find(r=>r.label==='通信异常').typedValue.value=false;f.rows.find(r=>r.label==='设备故障').typedValue.value=true;assert.equal(f.project().sample.status,'设备故障');
+ f.rows.find(r=>r.label==='设备故障').typedValue.value=false;f.rows.find(r=>r.label==='压力').current=false;card=f.project();assert.equal(card.sample.unknown,false);assert.equal(card.sample.values.pressure,null);
+ f.rows.find(r=>r.label==='密度').current=false;card=f.project();assert.equal(card.sample.unknown,true);assert.doesNotMatch(renderDeviceCard(card.type,card.sample),/>38\.123/);
+ assert.equal(projectDeviceCard(f.device,f.rows,[],{preview:true}).sample.status,'草稿预览');
+});
+
+test('density list and map summaries retain density as primary when its source is unavailable',async()=>{
+ const {v2Snapshot}=await import('../features/auxiliary/v2/project-snapshot.mjs');
+ const {locationDevicePresentation}=await import('../features/auxiliary/location-presentation.mjs');
+ const f=fixture('gasDensity',{density:38.2,pressure:0.52,temperature:26.5,communicationFault:false,fault:false});
+ const device=()=>({id:'density',name:'SF6密度继电器远传_备1',code:'GD1',type:'gasDensity',room:'开关室',sourceTime:'2026-11-27T04:00:00.000Z',status:f.project().sample.unknown?'offline':'normal',card:f.project()});
+ let current=v2Snapshot({devices:[device()]}).devices[0];assert.equal(current.value,38.2);assert.equal(current.unit,'g/L');
+ const map=locationDevicePresentation(device());assert.equal(map.icon,'chart');assert.deepEqual(map.readings.map(r=>[r.label,r.unit]),[['密度','g/L'],['压力','MPa']]);
+ f.rows.find(r=>r.label==='密度').current=false;current=v2Snapshot({devices:[device()]}).devices[0];assert.equal(current.value,null);assert.equal(current.unit,'g/L');
+ assert(locationDevicePresentation(device()).readings.every(r=>r.value==='—'));
+});
+
+test('millimetre level has exact mm values and ranges, without reusing metre bounds or stale data',async()=>{
+ const f=fixture('levelMm',{level:'1234.567890123456789',communicationFault:false});
+ let c=f.project(),html=renderDeviceCard(c.type,c.sample);assert.match(html,/1234\.567890123456789/);assert.match(html,/mm/);assert.doesNotMatch(html,/<meter/);
+ f.device.attributeDefinitions=[{attributeId:'min',name:'液位量程下限',type:'decimal',unit:'m'},{attributeId:'max',name:'液位量程上限',type:'decimal',unit:'m'}];f.device.attributeValues=[{attributeId:'min',value:'0'},{attributeId:'max',value:'5000'}];assert.equal(f.project().type.range,undefined);
+ f.device.attributeDefinitions.forEach(d=>d.unit='mm');c=f.project();assert.deepEqual(c.type.range,[0,5000]);html=renderDeviceCard(c.type,c.sample);assert.match(html,/至5000毫米/);assert.match(html,/1234\.567890123456789mm<\/meter>/);
+ f.rows.find(r=>r.label==='通信异常').typedValue.value=true;assert.equal(f.project().sample.status,'通信异常');
+ f.rows.find(r=>r.label==='通信异常').current=false;assert.equal(f.project().sample.unknown,true);
+ f.rows[0].current=false;const {v2Snapshot}=await import('../features/auxiliary/v2/project-snapshot.mjs');const adapted=v2Snapshot({devices:[{status:'offline',card:f.project()}]}).devices[0];assert.equal(adapted.value,null);assert.equal(adapted.unit,'mm');
+});
+
+test('P20 card retains raw MPa readings and stale relative pressure stays unknown',()=>{
+ const f=fixture('gasP20',{p20:'0.512345678901234567',relativePressure:0.6,temperature:25});let c=f.project();
+ let html=renderDeviceCard(c.type,c.sample);assert.match(html,/P20/);assert.match(html,/相对压力/);assert.match(html,/0\.512345678901234567/);assert.match(html,/MPa/);assert.doesNotMatch(html,/g\/L/);
+ f.rows.find(r=>r.label==='相对压力').current=false;c=f.project();assert.equal(c.sample.values.relativePressure,null);html=renderDeviceCard(c.type,c.sample);assert.doesNotMatch(html,/0\.6/);
+});

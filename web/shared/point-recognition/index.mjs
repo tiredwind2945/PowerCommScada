@@ -65,7 +65,7 @@ export function pointStructure(recognition,contextName=''){
  const {device,signal,normalizedName:name,subject='',status}=recognition;
  if(device.status!=='matched'||['invalid','reserved','system'].includes(status))return {automatic:false,module:'general',groupName:name,ruleId:'structure.separate'};
  let group=name;
- for(const rule of structureRules){if(!rule.deviceIds.includes(device.id))continue;const match=rule.pattern.exec(name);if(match)return {automatic:true,module:device.module,deviceId:device.id,groupName:match[1],ruleId:rule.ruleId};}
+ for(const rule of structureRules){if(!rule.deviceIds.includes(device.id))continue;const match=rule.pattern.exec(name);if(match&&(!rule.requireDeviceInGroup||decide(matches(subjectOf(match[1]).subject,deviceRules)).id===device.id))return {automatic:true,module:device.module,deviceId:device.id,groupName:match[1],ruleId:rule.ruleId};}
  if(signal.status==='matched'&&Number.isInteger(signal.index)){
   const offset=name.length-subject.length,head=name.slice(0,offset+signal.index).replace(/[\s#_:、-]+$/g,'');
   if(matches(head,deviceRules).some(candidate=>candidate.id===device.id))group=head;

@@ -1514,6 +1514,424 @@
         }
       ],
       "version": 2
+    },
+    {
+      "id": "gasDensity",
+      "name": "SF₆ 密度监测",
+      "module": "monitoring",
+      "category": "aux.gasDensity.v1",
+      "roles": [
+        {
+          "id": "density",
+          "name": "密度",
+          "unit": "g/L",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "g/L",
+            "g/l",
+            "单位：g/l",
+            "单位：g/L"
+          ]
+        },
+        {
+          "id": "pressure",
+          "name": "压力",
+          "unit": "MPa",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "MPa",
+            "Mpa",
+            "单位：Mpa",
+            "单位：MPa"
+          ]
+        },
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C",
+            "单位：℃"
+          ]
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "gasDensity",
+      "name": "SF₆ 密度监测",
+      "module": "monitoring",
+      "category": "aux.gasDensity.v2",
+      "roles": [
+        {
+          "id": "density",
+          "name": "密度",
+          "unit": "g/L",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "g/L",
+            "g/l",
+            "单位：g/l",
+            "单位：g/L"
+          ]
+        },
+        {
+          "id": "pressure",
+          "name": "压力",
+          "unit": "MPa",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "MPa",
+            "Mpa",
+            "单位：Mpa",
+            "单位：MPa"
+          ]
+        },
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C",
+            "单位：℃"
+          ]
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "levelMm",
+      "name": "液位计（毫米）",
+      "module": "water",
+      "category": "aux.levelMm.v1",
+      "roles": [
+        {
+          "id": "level",
+          "name": "液位",
+          "unit": "mm",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "mm"
+          ]
+        },
+        {
+          "id": "high",
+          "name": "高水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "高水位报警",
+          "off": "未达高位"
+        },
+        {
+          "id": "low",
+          "name": "低水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "低水位报警",
+          "off": "未达低位"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "levelMm",
+      "name": "液位计（毫米）",
+      "module": "water",
+      "category": "aux.levelMm.v2",
+      "roles": [
+        {
+          "id": "level",
+          "name": "液位",
+          "unit": "mm",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "mm"
+          ]
+        },
+        {
+          "id": "high",
+          "name": "高水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "高水位报警",
+          "off": "未达高位"
+        },
+        {
+          "id": "low",
+          "name": "低水位报警",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "低水位报警",
+          "off": "未达低位"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        }
+      ],
+      "version": 2
+    },
+    {
+      "id": "gasP20",
+      "name": "气室 P20 监测",
+      "module": "monitoring",
+      "category": "aux.gasP20.v1",
+      "roles": [
+        {
+          "id": "p20",
+          "name": "P20",
+          "unit": "MPa",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "MPa",
+            "Mpa"
+          ]
+        },
+        {
+          "id": "relativePressure",
+          "name": "相对压力",
+          "unit": "MPa",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "MPa",
+            "Mpa",
+            "单位：Mpa",
+            "单位：MPa"
+          ]
+        },
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C",
+            "单位：℃"
+          ]
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 1
+    },
+    {
+      "id": "gasP20",
+      "name": "气室 P20 监测",
+      "module": "monitoring",
+      "category": "aux.gasP20.v2",
+      "roles": [
+        {
+          "id": "p20",
+          "name": "P20",
+          "unit": "MPa",
+          "type": "analog",
+          "required": true,
+          "units": [
+            "MPa",
+            "Mpa"
+          ]
+        },
+        {
+          "id": "relativePressure",
+          "name": "相对压力",
+          "unit": "MPa",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "MPa",
+            "Mpa",
+            "单位：Mpa",
+            "单位：MPa"
+          ]
+        },
+        {
+          "id": "temperature",
+          "name": "温度",
+          "unit": "℃",
+          "type": "analog",
+          "required": false,
+          "units": [
+            "C",
+            "℃",
+            "°C",
+            "单位：℃"
+          ]
+        },
+        {
+          "id": "communicationFault",
+          "name": "通信异常",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "通信异常",
+          "off": "无通信异常"
+        },
+        {
+          "id": "fault",
+          "name": "设备故障",
+          "type": "singlePoint",
+          "unit": "",
+          "units": [
+            ""
+          ],
+          "required": false,
+          "on": "故障",
+          "off": "无故障"
+        }
+      ],
+      "version": 2
     }
   ]
 }

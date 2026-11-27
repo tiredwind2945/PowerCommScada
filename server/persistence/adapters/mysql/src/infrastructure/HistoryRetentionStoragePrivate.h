@@ -6,6 +6,7 @@
 #include "powercommscada/integration/forward/EventBatch.h"
 #include "EventPersistencePrivate.h"
 #include "HistoryRetentionPrivate.h"
+#include "ProjectHistoryRetentionPrivate.h"
 #include "powercommscada/history/RetentionTask.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -32,6 +33,10 @@ inline DbResult<history::HistoryRetentionHead> head(QSqlDatabase &db,const Key &
             ||r.payload["rowVersion"].toString().toULongLong()!=q.value(0).toULongLong())return R::failure(error(DbErrorCode::InvalidData,"HISTORY_RETENTION_HEAD_INVALID"));
         result.enabled=r.payload["enabled"].toBool();result.retentionDays=quint32(r.payload["retentionDays"].toInt());result.rowVersion=q.value(0).toULongLong();
         if(r.payload["retainedFrom"].isObject())result.retainedFrom=time(r.payload["retainedFrom"]);
+    }
+    if(key.kind==u"history") {
+        const auto days=projectRetentionDays(db,key.projectId);if(!days)return R::failure(days.error());
+        if(days.value())result.retentionDays=*days.value();
     }
     return R::success(result);
 }

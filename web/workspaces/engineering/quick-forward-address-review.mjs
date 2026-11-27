@@ -1,7 +1,7 @@
 // Every file using sequential numbering needs complete server-provided samples.
 export function sequentialAddressFiles(setup) {
   return (setup?.sources || []).flatMap(source => (source.files || [])
-    .filter(file => file.ioaStart !== undefined)
+    .filter(file => file.ioaStart !== undefined || file.sheetReviews?.some(review=>review.address))
     .map(file => ({source, file})));
 }
 

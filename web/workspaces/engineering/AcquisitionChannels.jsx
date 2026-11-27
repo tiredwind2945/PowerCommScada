@@ -25,8 +25,8 @@ export function AcquisitionChannels({sources,disabled,limit,onAdd,onBatchImport,
   </section>;
 }
 
-export function AcquisitionChannelDialog({source,creating,busy,error,onCancel,onApply,children}) {
-  return <Dialog title={creating?'添加采集通道':'编辑采集通道'} onClose={onCancel} busy={busy} footer={<><button type="button" className="eg-button" disabled={busy} onClick={onCancel}>取消</button><Tooltip content="确定后还需点击“保存并生效”，才会应用采集配置。"><button type="button" className="eg-button primary" disabled={busy} onClick={onApply}>{creating?'添加':'确定'}</button></Tooltip></>}>
+export function AcquisitionChannelDialog({source,creating,busy,error,onCancel,onApply,continueToEquipment=false,children}) {
+  return <Dialog title={creating?'添加采集通道':'编辑采集通道'} onClose={onCancel} busy={busy} footer={<><button type="button" className="eg-button" disabled={busy} onClick={onCancel}>取消</button><Tooltip content={continueToEquipment?'确定后点击“检查点表并继续”保存采集草稿并进入设备核对。':'确定后还需点击“保存并生效”，才会应用采集配置。'}><button type="button" className="eg-button primary" disabled={busy} onClick={onApply}>{creating?'添加':'确定'}</button></Tooltip></>}>
     <div className="ps-channel-editor" onKeyDown={event=>{if(event.key==='Enter'&&event.target.tagName==='INPUT'&&event.target.type!=='file'&&!event.nativeEvent.isComposing){event.preventDefault();if(!busy)onApply();}}}>
       <div className="ps-channel-detail">{children}</div>
 

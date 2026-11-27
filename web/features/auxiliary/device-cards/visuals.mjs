@@ -1,7 +1,7 @@
 import {recognizePointName} from '../../../shared/point-recognition/index.mjs';
 // This adapter only selects an existing static illustration. Recognition results
 // never select measurement roles, Boolean polarity, motion or control behavior.
-const visualIds=new Set(['air','fan','sensor','water','sf6','smoke','manual','sounder','heat','gas','firePanel','infrared','door','fence','light','pump','level','oil','pd','ups','weather']);
+const visualIds=new Set(['air','fan','sensor','water','sf6','gasDensity','gasP20','smoke','manual','sounder','heat','gas','firePanel','infrared','door','fence','light','pump','level','oil','pd','ups','weather']);
 const moduleIcons=Object.freeze({environment:'environment',fire:'fire',security:'security',lighting:'lighting',water:'drop',monitoring:'chart',power:'power',general:'devices'});
 export function equipmentCardVisual(device,rows=[]){
  const match=recognizePointName({name:device.name}).device;

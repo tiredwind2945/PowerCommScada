@@ -6,7 +6,7 @@ export function v2Snapshot(snapshot){
   const type=device.card?.type,roles=type?.roles||[],values=device.card?.sample.values||{};
   const role=id=>roles.find(role=>role.id===id),number=id=>role(id)?.current?valueNumber(values[id]):null;
   const definition=type?.id==='generic'?device.type:type?.id||device.type;
-  const primary=roles.find(role=>role.type==='analog'&&role.current),measurement=primary?valueNumber(values[primary.id]):null;
+  const primary=definition==='gasDensity'?role('density'):definition==='levelMm'?role('level'):roles.find(role=>role.type==='analog'&&role.current),measurement=primary?valueNumber(values[primary.id]):null;
   const known=device.status!=='offline';
   let value=device.value,unit=device.unit;
   if(['air','fan','pump'].includes(definition))value=role('running')?.current?(values.running?'运行':'待机'):'待同步';
@@ -14,7 +14,7 @@ export function v2Snapshot(snapshot){
   if(definition==='door')value=role('open')?.current?(values.open?'开启':'关闭'):'待同步';
   if(definition==='infrared')value=role('alarm')?.current?(values.alarm?'触发':'未触发'):'待同步';
   if(definition==='water')value=role('alarm')?.current?(values.alarm?'检出':'未检出'):'待同步';
-  if(['sf6','pd','oil','level','ups'].includes(definition)){value=primary?.current?(values[primary.id]??null):null;unit=primary?.unit||'';}
+  if(['sf6','gasDensity','pd','oil','level','levelMm','ups'].includes(definition)){value=primary?.current?(values[primary.id]??null):null;unit=primary?.unit||'';}
   // No electrical role proves the UPS's supply mode. Show its measured voltage.
   const limits={};for(const [id,threshold] of Object.entries(device.card?.sample.thresholds||{}))if(Number.isFinite(threshold.value))limits[id]={upper:threshold.value};
   if(primary&&limits[primary.id])limits.value=limits[primary.id];

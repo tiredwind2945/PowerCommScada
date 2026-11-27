@@ -1,5 +1,7 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlForwardingRepository.h"
+#include "powercommscada/persistence/mysql/MySqlHistoryRetentionRepository.h"
+#include "powercommscada/persistence/mysql/MySqlRetentionTaskRepository.h"
 #include "../support/central_engineering_input.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/project/EngineeringSetup.h"
@@ -76,6 +78,44 @@ QByteArray inputs(QString projectId) {
 class MySqlEngineeringTest:public QObject {
     Q_OBJECT
 private slots:
+    void projectHistoryPeriodPersistsAndProtectsEarlierCleanupPlans() {
+        const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
+        if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
+        MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
+        const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="history-period-test";options.backupConfirmed=true;QVERIFY(MySqlMigrationRunner::apply(options,{},migrations.value()));
+        auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);Project project;project.projectId="period-project";project.name="Period fixture";QVERIFY(projects.value()->create(project));
+        auto engineering=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(engineering);
+        QVERIFY(engineering.value()->initialize(project.projectId,u"period-draft",1,project.name,u"auxiliary",context("period-init")));
+        auto before=engineering.value()->inputState(project.projectId,u"period-draft");QVERIFY(before);
+        auto input=QJsonDocument::fromJson(before.value().setup.setupJson).object();input["historyRetentionDays"]=30;
+        QVERIFY(engineering.value()->save(before.value(),before.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("period-save")));
+        auto reconnected=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(reconnected);auto saved=reconnected.value()->inputState(project.projectId,u"period-draft");QVERIFY(saved);
+        QCOMPARE(QJsonDocument::fromJson(saved.value().setup.setupJson).object()["historyRetentionDays"],QJsonValue(30));
+        auto removed=input;removed.remove("historyRetentionDays");
+        QVERIFY(!engineering.value()->save(saved.value(),saved.value().setup.rowVersion,QJsonDocument(removed).toJson(QJsonDocument::Compact),context("period-remove")));
+        auto producer=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(producer);QVERIFY(producer.value()->producerBegin("period-producer"));
+        const realtime::UtcInstant now{QDateTime::currentDateTimeUtc().toSecsSinceEpoch(),0};QVERIFY(producer.value()->producerBarrier(u"period-producer",now));QVERIFY(producer.value()->producerAdvance(u"period-producer",now,true));
+        auto retention=MySqlHistoryRetentionRepository::connect(config,{});QVERIFY(retention);const history::HistoryRetentionKey key{project.projectId,"period-point","history"};
+        auto head=retention.value()->inspect(key);QVERIFY(head);QCOMPARE(head.value()["retentionDays"],QJsonValue(1095));
+        // Isolated publication pointer fixture: no Forward node or device is involved.
+        const QString name="period-publication-fixture";
+        struct Connection{QString name;QSqlDatabase db;~Connection(){db.close();db={};QSqlDatabase::removeDatabase(name);}} fixture{name,QSqlDatabase::addDatabase("QMYSQL",name)};
+        fixture.db.setHostName(config.host);fixture.db.setPort(config.port);fixture.db.setDatabaseName(database);QVERIFY(fixture.db.open("root",{}));
+        QSqlQuery query(fixture.db);QVERIFY(query.exec("UPDATE projects SET active_revision_id='period-draft' WHERE project_id='period-project'"));query.finish();
+        head=retention.value()->inspect(key);QVERIFY(head);QCOMPARE(head.value()["retentionDays"],QJsonValue(30));QVERIFY(!head.value()["enabled"].toBool());
+        const history::HistoryRetentionAuthorizer authorize=[] {return history::HistoryRetentionAuthorization{"period-admin",{},1,true};};
+        QVERIFY(retention.value()->configure(key,0,true,30,authorize));
+        auto planned=retention.value()->prepare(key,"period-earlier-plan",1,authorize);if(!planned)qWarning()<<planned.error().diagnosticCode;QVERIFY(planned);
+        query.prepare("UPDATE project_engineering_setups SET setup_json=? WHERE revision_id='period-draft'");input["historyRetentionDays"]=365;query.addBindValue(QJsonDocument(input).toJson(QJsonDocument::Compact));QVERIFY(query.exec());query.finish();
+        const auto execute=retention.value()->execute(project.projectId,u"period-earlier-plan",authorize);QVERIFY(!execute);QCOMPARE(execute.error().diagnosticCode,QString("HISTORY_RETENTION_PROJECT_PERIOD_CHANGED"));
+        auto tasks=MySqlRetentionTaskRepository::connect(config,{});QVERIFY(tasks);const history::RetentionTarget target{"history",project.projectId,"period-point",{}, {}};
+        auto policy=tasks.value()->inspect(target);QVERIFY(policy);QCOMPARE(policy.value()["policy"].toObject()["payload"].toObject()["retentionDays"],QJsonValue(365));
+        QVERIFY(!tasks.value()->configure(target,1,true,30,100,authorize,"period-mismatch"));
+        QVERIFY(tasks.value()->configure(target,1,true,365,100,authorize,"period-matching"));
+        auto task=tasks.value()->create("period-task",target,2,authorize);QVERIFY(task);
+        const auto cutoff=QDateTime::fromString(task.value()["record"].toObject()["payload"].toObject()["cutoff"].toString(),Qt::ISODateWithMs);
+        QVERIFY(qAbs(cutoff.secsTo(QDateTime::currentDateTimeUtc().addDays(-365)))<5);
+    }
     void stationInitializationIsAtomicAndSurvivesReconnect() {
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");
         if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");

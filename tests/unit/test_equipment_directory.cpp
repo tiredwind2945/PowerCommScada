@@ -50,6 +50,8 @@ class EquipmentDirectoryTest final : public QObject
 private slots:
     void projectTemplateVersionsKeepTypedClosureAndRejectTampering();
     void pinnedTemplatesValidateStableRolesAndExactPolarity();
+    void densityTemplatePreservesSourceUnitsAndRejectsConcentration();
+    void millimetreLevelKeepsUnitAndRejectsMetres();
     void auxiliaryMonitoringChecksTopologyPolarityAndReadiness();
     void fireReadOnlyAllowsProvidedRolesWithoutFabricatedSummary();
     void auxiliaryMonitoringRejectsMalformedAndPreservesOutput();
@@ -541,6 +543,41 @@ void EquipmentDirectoryTest::validatesRecordOwnershipDigestAndReceipt()
     QVERIFY(!validateEquipmentOperationRecord(operation));
 }
 
+
+void EquipmentDirectoryTest::millimetreLevelKeepsUnitAndRejectsMetres()
+{
+    auto d=sample();auto &e=d.equipment[0];e.category="aux.levelMm.v2";
+    e.pointSlots={{"level","renamed-level",{PointSemantic::Analog},"mm",true},
+        {"comm","renamed-comm",{PointSemantic::SinglePoint},"",false}};
+    e.pointBindings={{"level-binding","level","level-point"},{"comm-binding","comm","comm-point"}};
+    e.cardTemplate=CardTemplateInstance{"levelMm",2,{{"level","level",std::nullopt},{"communicationFault","comm",false}}};
+    e.configurationStatus=ConfigurationStatus::Ready;
+    QString error;QVERIFY2(validateEquipmentDirectory(d,&error),qPrintable(error));
+    const auto bytes=encodeEquipmentDirectory(d);EquipmentDirectory copy;QVERIFY(decodeEquipmentDirectory(bytes,&copy));QCOMPARE(encodeEquipmentDirectory(copy),bytes);
+    for(const auto &unit:{QString("m"),QString("cm"),QString("")}){auto invalid=d;invalid.equipment[0].pointSlots[0].unit=unit;QVERIFY(!validateEquipmentDirectory(invalid));}
+    auto invalid=d;invalid.equipment[0].pointBindings.removeFirst();QVERIFY(!validateEquipmentDirectory(invalid));
+    e.category="aux.levelMm.v1";e.cardTemplate.reset();QVERIFY(validateEquipmentDirectory(d));
+}
+
+void EquipmentDirectoryTest::densityTemplatePreservesSourceUnitsAndRejectsConcentration()
+{
+    auto d=sample();auto &e=d.equipment[0];e.category="aux.gasDensity.v2";
+    e.pointSlots={{"density","renamed-density",{PointSemantic::Analog},QStringLiteral("单位：g/l"),true},
+        {"pressure","renamed-pressure",{PointSemantic::Analog},QStringLiteral("单位：Mpa"),false},
+        {"temperature","renamed-temperature",{PointSemantic::Analog},QStringLiteral("单位：℃"),false},
+        {"comm","renamed-comm",{PointSemantic::SinglePoint},"",false}};
+    e.pointBindings={{"density-binding","density","density-point"},{"pressure-binding","pressure","pressure-point"},{"temperature-binding","temperature","temperature-point"},{"comm-binding","comm","comm-point"}};
+    e.cardTemplate=CardTemplateInstance{"gasDensity",2,{{"density","density",std::nullopt},{"pressure","pressure",std::nullopt},{"temperature","temperature",std::nullopt},{"communicationFault","comm",false}}};
+    e.configurationStatus=ConfigurationStatus::Ready;
+    QString error;QVERIFY2(validateEquipmentDirectory(d,&error),qPrintable(error));
+    const auto bytes=encodeEquipmentDirectory(d);EquipmentDirectory restored;QVERIFY(decodeEquipmentDirectory(bytes,&restored));QCOMPARE(encodeEquipmentDirectory(restored),bytes);
+    QVERIFY(!*restored.equipment[0].cardTemplate->roles[3].activeValue);
+    for(const auto &unit:{QString("ppm"),QString("kg/m3"),QString("")}){auto invalid=d;invalid.equipment[0].pointSlots[0].unit=unit;QVERIFY(!validateEquipmentDirectory(invalid));}
+    auto invalid=d;invalid.equipment[0].pointSlots[1].unit="kPa";QVERIFY(!validateEquipmentDirectory(invalid));
+    invalid=d;invalid.equipment[0].pointSlots[0].allowedPointTypes={PointSemantic::SinglePoint};QVERIFY(!validateEquipmentDirectory(invalid));
+    invalid=d;invalid.equipment[0].pointBindings.removeFirst();QVERIFY(!validateEquipmentDirectory(invalid));
+    e.category="aux.gasDensity.v1";e.cardTemplate.reset();QVERIFY(validateEquipmentDirectory(d));
+}
 
 void EquipmentDirectoryTest::pinnedTemplatesValidateStableRolesAndExactPolarity()
 {

@@ -179,7 +179,7 @@ async function harness(createEngineeringWorkflow, {drafts = [], createStatus = 2
     setTimeout(callback, milliseconds) {const id = nextTimer++; timers.set(id, {callback, milliseconds}); return id;},
     clearTimeout(id) {timers.delete(id);}
   };
-  const context = vm.createContext({window, URL, URLSearchParams, AbortController, AbortSignal, structuredClone,Event,
+  const context = vm.createContext({window, URL, URLSearchParams, AbortController, AbortSignal, structuredClone,Event,queueMicrotask,
     addEventListener() {}, removeEventListener() {},
     crypto: window.crypto, fetch: fetchImpl, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
     document: {querySelector: element, createElement: tag => new Element(tag), createTextNode: text => String(text)}});

@@ -378,25 +378,33 @@ void EquipmentPackageTest::monitoringReferencesCloneAndBackupRoundTrip() {
 
 void EquipmentPackageTest::pinnedTemplateMappingsRoundTripAndClone()
 {
-    auto d = sourceDirectory(); auto &e = d.equipment[0]; e.category = "aux.water.v2";
-    e.pointSlots[0].allowedPointTypes = {equipment::PointSemantic::SinglePoint};
-    e.cardTemplate = equipment::CardTemplateInstance{"water", 2, {{"alarm", "position", false}}};
-    auto record = sourceRecord(); record.directoryJson = equipment::encodeEquipmentDirectory(d);
-    record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
-    for (const auto coverage : {project::PackageCoverage::FullProject, project::PackageCoverage::FullBackup}) {
-        const auto payload = project::EquipmentDirectoryPackageCodec::encode(record, coverage); QVERIFY(!payload.isEmpty());
-        equipment::EquipmentDirectoryRecord restored;
-        QVERIFY(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::BackupRestore, {}, &restored));
-        QCOMPARE(restored.directoryJson, record.directoryJson);
-        QString error;
-        QVERIFY2(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::Clone, cloneRewrites(), &restored, &error), qPrintable(error));
-        equipment::EquipmentDirectory copy; QVERIFY(equipment::decodeEquipmentDirectory(restored.directoryJson, &copy));
-        const auto &pin = *copy.equipment[0].cardTemplate;
-        QCOMPARE(pin.templateId, QString("water")); QCOMPARE(pin.version, 2);
-        QCOMPARE(pin.roles[0].slotId, QString("position-copy-1")); QCOMPARE(pin.roles[0].roleId, QString("alarm"));
-        QCOMPARE(*pin.roles[0].activeValue, false);
-        QCOMPARE(copy.equipment[0].pointBindings[0].pointId, QString("point-copy"));
-        QCOMPARE(copy.equipment[0].attributeValues[2].value.toString(), QString("9007199254740993.50"));
+    for(const auto &type:{QString("water"),QString("gasDensity"),QString("levelMm"),QString("gasP20")}) {
+        const bool density=type=="gasDensity", millimetre=type=="levelMm", p20=type=="gasP20", analog=density||millimetre||p20;
+        const QString role=density?"density":millimetre?"level":p20?"p20":"alarm";
+        auto d = sourceDirectory(); auto &e = d.equipment[0]; e.category = "aux."+type+".v2";
+        e.pointSlots[0].allowedPointTypes = {analog?equipment::PointSemantic::Analog:equipment::PointSemantic::SinglePoint};
+        e.pointSlots[0].unit=density?QStringLiteral("单位：g/l"):millimetre?QString("mm"):p20?QString("MPa"):QString{};
+        if (p20) e.pointBindings[0].reportedName = QStringLiteral("P20");
+        e.cardTemplate = equipment::CardTemplateInstance{type, 2, {{role, "position", analog?std::nullopt:std::optional<bool>{false}}}};
+        auto record = sourceRecord(); record.directoryJson = equipment::encodeEquipmentDirectory(d);
+        record.sha256 = QCryptographicHash::hash(record.directoryJson, QCryptographicHash::Sha256);
+        for (const auto coverage : {project::PackageCoverage::FullProject, project::PackageCoverage::FullBackup}) {
+            const auto payload = project::EquipmentDirectoryPackageCodec::encode(record, coverage); QVERIFY(!payload.isEmpty());
+            equipment::EquipmentDirectoryRecord restored;
+            QVERIFY(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::BackupRestore, {}, &restored));
+            QCOMPARE(restored.directoryJson, record.directoryJson);
+            QString error;
+            QVERIFY2(project::EquipmentDirectoryPackageCodec::decode(payload, project::ProjectPackageImportMode::Clone, cloneRewrites(), &restored, &error), qPrintable(error));
+            equipment::EquipmentDirectory copy; QVERIFY(equipment::decodeEquipmentDirectory(restored.directoryJson, &copy));
+            const auto &pin = *copy.equipment[0].cardTemplate;
+            QCOMPARE(pin.templateId, type); QCOMPARE(pin.version, 2);
+            QCOMPARE(pin.roles[0].slotId, QString("position-copy-1")); QCOMPARE(pin.roles[0].roleId, role);
+            if(analog)QVERIFY(!pin.roles[0].activeValue.has_value());else QCOMPARE(*pin.roles[0].activeValue, false);
+            QCOMPARE(copy.equipment[0].pointSlots[0].unit,e.pointSlots[0].unit);
+            QCOMPARE(copy.equipment[0].pointBindings[0].pointId, QString("point-copy"));
+            QCOMPARE(copy.equipment[0].pointBindings[0].reportedName,e.pointBindings[0].reportedName);
+            QCOMPARE(copy.equipment[0].attributeValues[2].value.toString(), QString("9007199254740993.50"));
+        }
     }
 }
 

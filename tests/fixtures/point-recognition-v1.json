@@ -163,7 +163,7 @@
       "expected": {
         "status": "matched",
         "device": "gasDensity",
-        "signal": "density"
+        "signal": "p20"
       }
     },
     {
@@ -176,7 +176,7 @@
       "expected": {
         "status": "matched",
         "device": "gasDensity",
-        "signal": "density"
+        "signal": "p20"
       }
     },
     {
@@ -201,7 +201,7 @@
       "station": "朝阳变",
       "expected": {
         "status": "matched",
-        "device": "coreClamp",
+        "device": "oilChromatography",
         "signal": "current"
       }
     },

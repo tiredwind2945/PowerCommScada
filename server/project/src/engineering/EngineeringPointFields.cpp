@@ -19,9 +19,11 @@ bool decimal(const QString &v,quint32 maximum,quint32 *out) {
 static const QMap<QString,QStringList> aliases={
     {"sourcePointId",{"sourcepointid","源点编码","测点编码","点编码"}},
     {"pointId",{"pointid","点id","逻辑点id"}},{"name",{"name","pointname","点名","测点名称","点名称",
-        "名称","描述","信号描述","信号名称","遥信名称","遥测名称","遥信名","遥测名","遥信量名称","遥测量名称"}},
-    {"type",{"type","pointtype","点类型","测点类型","信号类型"}},{"ioa",{"ioa","信息体地址","点地址"}},
-    {"typeId",{"typeid","asdu类型","类型标识","类型标识号"}},{"unit",{"unit","单位"}},
+        "名称","描述","信号描述","信号名称","遥信名称","遥测名称","遥信名","遥测名","遥信量名称","遥测量名称",
+        "遥信描述","遥测描述","测点描述","点位名称","点位描述","监控量名称","转发点名称"}},
+    {"type",{"type","pointtype","点类型","测点类型","信号类型","监控量类型"}},
+    {"ioa",{"ioa","信息体地址","点地址","信息对象地址","104信息对象地址","104信息体地址"}},
+    {"typeId",{"typeid","asdu类型","类型标识","类型标识号"}},{"unit",{"unit","单位","工程单位","备注(单位)"}},
     {"equipmentCode",{"equipmentcode","devicecode","设备编码"}},{"equipmentName",{"equipmentname","devicename","设备名称"}},
     {"category",{"category","devicetype","equipmenttype","设备类型","设备类别"}},
     {"propertyCode",{"propertycode","属性编码","测点属性编码"}},
@@ -31,7 +33,37 @@ static const QMap<QString,QStringList> aliases={
     {"commonAddress",{"commonaddress","公共地址"}},{"nodeId",{"nodeid","节点id","节点编码"}}
 };
 
-bool headerMatches(QStringView field,const QString &header){return aliases.value(field.toString()).contains(header.trimmed().toCaseFolded());}
+namespace {
+QString normalizedHeader(QString header) {
+    // Spreadsheet headings commonly wrap or use full-width parentheses. Only
+    // normalize headings: source names, units and protocol values stay intact.
+    return header.remove(QRegularExpression(QStringLiteral("\\s+")))
+        .replace(QChar(0xff08), QChar('(')).replace(QChar(0xff09), QChar(')')).toCaseFolded();
+}
+}
+bool headerMatches(QStringView field,const QString &header){return aliases.value(field.toString()).contains(normalizedHeader(header));}
+bool isMonitoringPointTable(const QStringList &headers) {
+    QStringList normalized;
+    for (const auto &header : headers) normalized.append(normalizedHeader(header));
+    return normalized.count(QStringLiteral("设备名称")) == 1
+        && normalized.count(QStringLiteral("监控量名称")) == 1
+        && normalized.count(QStringLiteral("监控量类型")) == 1
+        && (normalized.count(QStringLiteral("104信息对象地址")) + normalized.count(QStringLiteral("104信息体地址"))) == 1;
+}
+int monitoringReportedNameColumn(const QStringList &headers) {
+    int column = -1;
+    for (int index = 0; index < headers.size(); ++index) {
+        if (normalizedHeader(headers[index]) != QStringLiteral("上报名称")) continue;
+        if (column >= 0) return -1;
+        column = index;
+    }
+    return column;
+}
+bool isProtocolAddressHeader(const QString &header) {
+    const auto name = normalizedHeader(header);
+    return name == QStringLiteral("信息对象地址") || name == QStringLiteral("104信息对象地址")
+        || name == QStringLiteral("104信息体地址");
+}
 bool isDeviceChannelPointTable(const QStringList &headers) {
     // Only the observed complete templates give 装置ID this meaning.
     const QStringList base{QStringLiteral("序号"),QStringLiteral("装置ID"),QStringLiteral("通道ID"),QStringLiteral("装置名称"),QStringLiteral("通道名称")};
@@ -47,10 +79,10 @@ QJsonObject resolveColumns(const QStringList &headers,QJsonObject mapping,const 
             continue;
         }
         QList<int> matches;
-        for(int index=0;index<headers.size();++index)if(field.value().contains(headers[index].trimmed().toCaseFolded()))matches.append(index);
+        for(int index=0;index<headers.size();++index)if(headerMatches(field.key(),headers[index]))matches.append(index);
         if(field.key()=="name") {
-            const QSet<QString> strong{"name","pointname","点名","测点名称","点名称"};QList<int> preferred;
-            for(const auto index:matches)if(strong.contains(headers[index].trimmed().toCaseFolded()))preferred.append(index);
+            const QSet<QString> strong{"name","pointname","点名","测点名称","点名称","监控量名称","转发点名称"};QList<int> preferred;
+            for(const auto index:matches)if(strong.contains(normalizedHeader(headers[index])))preferred.append(index);
             if(!preferred.isEmpty())matches=preferred;
         }
         if(matches.size()==1)mapping.insert(field.key(),matches.first());

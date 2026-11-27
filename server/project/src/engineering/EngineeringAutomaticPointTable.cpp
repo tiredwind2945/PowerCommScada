@@ -14,11 +14,40 @@ QStringList engineeringAutomaticSheets(const QJsonArray &sheets,const QString &e
     if(!explicitSheet.isEmpty())return {explicitSheet};
     QStringList selected;for(const auto &v:sheets){const auto name=v.toObject().value("name").toString();if(engineeringAutomaticSheetType(name))selected.append(name);}return selected;
 }
-int engineeringAutomaticHeaderRow(const QByteArray &raw,const QString &format,const QString &sheet,powercomm::pointtable::XlsxPointTable::Session *xlsx) {
+EngineeringAutomaticHeader engineeringAutomaticHeader(const QByteArray &raw,const QString &format,const QString &sheet,powercomm::pointtable::XlsxPointTable::Session *xlsx) {
+    using powercomm::pointtable::PointTableImport;
     powercomm::pointtable::XlsxPointTable::Session owned(raw);
-    if(!xlsx)xlsx=&owned;
-    for(int row=1;row<=5;++row){const auto view=format=="xls"?powercomm::pointtable::XlsPointTable::inspect(raw,sheet,row,{},11000):xlsx->inspect(sheet,row,true);
-        if(!view.valid)continue;bool name=false,ordinal=false;QStringList headers;for(const auto &v:view.headers){const auto h=v.toObject().value("name").toString().trimmed().toCaseFolded();headers.append(h);name|=engineering_fields::headerMatches(u"name",h);ordinal|=h==QStringLiteral("序号");}if((name||engineering_fields::isDeviceChannelPointTable(headers))&&ordinal)return row;}
-    return 0;
+    if (!xlsx) xlsx = &owned;
+    EngineeringAutomaticHeader failure;
+    for (int row = 1; row <= 5; ++row) {
+        bool found = false;
+        const auto examine = [&](const PointTableImport::Record &record) {
+            if (!record.errors.isEmpty()) {
+                const auto error = record.errors.first().toObject();
+                if (failure.code.isEmpty())
+                    failure = {0,error.value("code").toString(),error.value("message").toString()};
+                return false;
+            }
+            for (const auto &cell : record.cells) {
+                if (engineering_fields::headerMatches(u"name",cell)) {
+                    found = true;
+                    return false;
+                }
+            }
+            found = engineering_fields::isDeviceChannelPointTable(record.cells);
+            return false;
+        };
+        // Read just the candidate heading. Data row errors belong to the row
+        // validation pass, where the user can see their actual location.
+        const auto error = format == "xls" ? powercomm::pointtable::XlsPointTable::readRecords(raw,sheet,row,examine,{},11000)
+                                          : xlsx->readRecords(sheet,row,examine,true);
+        if (found && error.code.isEmpty()) return {row,{},{}};
+        if (!error.code.isEmpty() && failure.code.isEmpty()) failure = {0,error.code,error.message};
+        if (format == "xls" && error.code == "XLS_INVALID") break;
+    }
+    if (failure.code.isEmpty())
+        return {0,"AUTO_HEADER_REQUIRED",QStringLiteral("未在工作表 %1 的前 5 行找到点名列，请选择表头行和点名列").arg(sheet)};
+    failure.message = QStringLiteral("工作表 %1：%2").arg(sheet,failure.message);
+    return failure;
 }
 }

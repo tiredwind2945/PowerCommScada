@@ -215,7 +215,9 @@
                     "ioaSource": {
                       "enum": [
                         "explicit",
-                        "sequence"
+                        "sequence",
+                        "column_offset",
+                        "sequence_review"
                       ]
                     },
                     "resultIoa": {
@@ -241,6 +243,180 @@
               "excludedRows": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "review": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ruleVersion",
+                  "rowCount",
+                  "units",
+                  "settings"
+                ],
+                "properties": {
+                  "ruleVersion": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "rowCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sheetName",
+                          "ruleVersion",
+                          "units"
+                        ],
+                        "properties": {
+                          "sheetName": {
+                            "type": "string",
+                            "maxLength": 128
+                          },
+                          "ruleVersion": {
+                            "type": "string",
+                            "maxLength": 32
+                          },
+                          "units": {
+                            "type": "array",
+                            "maxItems": 64,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "signalId",
+                                "unit"
+                              ],
+                              "properties": {
+                                "signalId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "unit": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              }
+                            }
+                          },
+                          "address": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "mode",
+                                  "column",
+                                  "offset"
+                                ],
+                                "properties": {
+                                  "mode": {
+                                    "const": "column"
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 63
+                                  },
+                                  "offset": {
+                                    "type": "integer",
+                                    "minimum": -16777215,
+                                    "maximum": 16777215
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "mode",
+                                  "start"
+                                ],
+                                "properties": {
+                                  "mode": {
+                                    "const": "sequence"
+                                  },
+                                  "start": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 16777215
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "maxProperties": 0
+                      }
+                    ]
+                  },
+                  "units": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "signalId",
+                        "label",
+                        "count",
+                        "missing",
+                        "examples"
+                      ],
+                      "properties": {
+                        "signalId": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "examples": {
+                          "type": "array",
+                          "maxItems": 3,
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "row",
+                              "name"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "row": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 11000
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 200
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             },
             "required": [
@@ -456,7 +632,9 @@
                     "ioaSource": {
                       "enum": [
                         "explicit",
-                        "sequence"
+                        "sequence",
+                        "column_offset",
+                        "sequence_review"
                       ]
                     },
                     "resultIoa": {
@@ -482,6 +660,180 @@
               "excludedRows": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "review": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ruleVersion",
+                  "rowCount",
+                  "units",
+                  "settings"
+                ],
+                "properties": {
+                  "ruleVersion": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "rowCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "settings": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "sheetName",
+                          "ruleVersion",
+                          "units"
+                        ],
+                        "properties": {
+                          "sheetName": {
+                            "type": "string",
+                            "maxLength": 128
+                          },
+                          "ruleVersion": {
+                            "type": "string",
+                            "maxLength": 32
+                          },
+                          "units": {
+                            "type": "array",
+                            "maxItems": 64,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "signalId",
+                                "unit"
+                              ],
+                              "properties": {
+                                "signalId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "unit": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              }
+                            }
+                          },
+                          "address": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "mode",
+                                  "column",
+                                  "offset"
+                                ],
+                                "properties": {
+                                  "mode": {
+                                    "const": "column"
+                                  },
+                                  "column": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 63
+                                  },
+                                  "offset": {
+                                    "type": "integer",
+                                    "minimum": -16777215,
+                                    "maximum": 16777215
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "mode",
+                                  "start"
+                                ],
+                                "properties": {
+                                  "mode": {
+                                    "const": "sequence"
+                                  },
+                                  "start": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 16777215
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "maxProperties": 0
+                      }
+                    ]
+                  },
+                  "units": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "signalId",
+                        "label",
+                        "count",
+                        "missing",
+                        "examples"
+                      ],
+                      "properties": {
+                        "signalId": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "examples": {
+                          "type": "array",
+                          "maxItems": 3,
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "row",
+                              "name"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "row": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 11000
+                              },
+                              "name": {
+                                "type": "string",
+                                "maxLength": 200
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             },
             "required": [

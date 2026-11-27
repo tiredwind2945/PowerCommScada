@@ -16,16 +16,17 @@ import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame} from '../../au
 import {locationMarkers,locationDevicePresentation} from '../../auxiliary/location-presentation.mjs';
 import './cad-engineering.css';
 
-export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange}) {
+export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange,workspaceRef,onWorkspaceState,renderWorkspace}) {
   const placement=context.placement===true,readOnly=context.readOnly===true;
   const [editorRoomKey,setEditorRoomKey]=useState(''),[editorModule,setEditorModule]=useState(auxiliaryModules.some(m=>m.id===context.openReference?.module)?context.openReference.module:''),[showLabels,setShowLabels]=useState(false);
+  const [placementCatalog,setPlacementCatalog]=useState(null),[provisionalCatalog,setProvisionalCatalog]=useState({});
   const [screenId,setScreenId]=useState(context.openReference?.screenId||''),[screenChoices,setScreenChoices]=useState([]);
   const [fileId,setFileId]=useState(drawings[0]?.fileId||''),[scene,setScene]=useState(null),[directory,setDirectory]=useState(null),[points,setPoints]=useState([]);
   const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[blocked,setBlocked]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [metadata,setMetadata]=useState(null),[layers,setLayers]=useState([]),[bounds,setBounds]=useState(['','','','']),[confirmed,setConfirmed]=useState(false),[units,setUnits]=useState('relative');
   const [stationId,setStation]=useState(''),[areaId,setArea]=useState(''),[name,setName]=useState(''),[deviceId,setDevice]=useState(''),[position,setPosition]=useState({x:120,y:120});
   const [zoom,setZoom]=useState('fit'),[fitZoom,setFitZoom]=useState(.5);const canvas=useRef(null);
-  const worker=useRef(null),serial=useRef(0),controller=useRef(null),versions=useRef({screen:'0',revision:'0'}),drag=useRef(null),mounted=useRef(true),callbacks=useRef({context,onSaved,onPendingChange}),busyRef=useRef(false);
+  const worker=useRef(null),serial=useRef(0),controller=useRef(null),versions=useRef({screen:'0',revision:'0'}),storedScene=useRef(null),drag=useRef(null),mounted=useRef(true),callbacks=useRef({context,onSaved,onPendingChange}),busyRef=useRef(false);
   callbacks.current={context,onSaved,onPendingChange};
   const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>(context.business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)(context),[context.business,context.projectId,context.revisionId,context.csrfToken]);
   const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>['pdf:schematic-v2','pdf:source-v3'].includes(layer.name));
@@ -33,15 +34,15 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const sourcePreview=placement&&scene?.resources?.find(r=>r.id===scene.screenId+'-ref'&&r.mediaType==='image/jpeg');
   const markerModels=useMemo(()=>new Map(directory?projectAuxiliarySnapshot({directory,revisionId:context.revisionId,preview:true}).devices.map(d=>[d.id,d]):[]),[directory,context.revisionId]);
   useEffect(()=>{callbacks.current.onPendingChange?.(busy||dirty||blocked);},[busy,dirty,blocked]);
-  useEffect(()=>()=>{mounted.current=false;++serial.current;controller.current?.abort();worker.current?.close();callbacks.current.onPendingChange?.(false);},[]);
-  useEffect(()=>{if(!scene||!canvas.current)return;const update=()=>setFitZoom(Math.max(.1,Math.min(1,(canvas.current.clientWidth-4)/scene.width)));const observer=new ResizeObserver(update);observer.observe(canvas.current);update();return()=>observer.disconnect();},[!!scene,scene?.width]);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;++serial.current;controller.current?.abort();worker.current?.close();callbacks.current.onPendingChange?.(false);};},[]);
+  useEffect(()=>{if(!scene||!canvas.current)return;const element=canvas.current;const update=()=>setFitZoom(Math.max(.1,Math.min(1,(element.clientWidth-4)/scene.width)));const observer=new ResizeObserver(update);observer.observe(element);update();return()=>observer.disconnect();},[!!scene,scene?.width]);
   function error(error){if(!mounted.current)return;if([401,403].includes(error.status)){setScene(null);setDirectory(null);setPoints([]);}setFailure(true);setMessage(error.message||'CAD 操作未完成。');if(error.status===401)callbacks.current.context.onSessionExpired?.();}
   function begin(){busyRef.current=true;setBusy(true);setFailure(false);}
   function finish(){if(mounted.current){busyRef.current=false;setBusy(false);}}
   async function load(){
     if((!placement&&!file)||busyRef.current)return;
     begin();const token=++serial.current;controller.current?.abort();worker.current?.close();const abort=new AbortController();controller.current=abort;
-    setScene(null);setDirectory(null);setPoints([]);setMetadata(null);setEditorRoomKey('');setDirty(false);setBlocked(false);setMessage(placement?'正在读取对应画面与设备目录…':'正在读取工程原图和设备目录…');
+    setPlacementCatalog(null);setScene(null);setDirectory(null);setPoints([]);setMetadata(null);setEditorRoomKey('');setDirty(false);setBlocked(false);setMessage(placement?'正在读取对应画面与设备目录…':'正在读取工程原图和设备目录…');
     try{
       const [original,list,devices]=await Promise.all([placement?null:fetchEngineeringDrawing({...context,file,signal:abort.signal}),client.list(readOnly,abort.signal),readOnly?createEquipmentClient(context).published(abort.signal):createEquipmentClient(context).draft(abort.signal)]);
       if(!readOnly&&list.revisionRowVersion!==devices.revisionRowVersion)throw Error('工程读取期间发生变化，请重新读取。');
@@ -57,8 +58,14 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
         if(!summary&&!context.openReference?.equipmentId)summary=list.screens[0];
         if(summary&&!stored)stored=await client.get(summary.screenId,readOnly,abort.signal);
         if(stored&&(stored.revisionId!==context.revisionId||(!readOnly&&stored.revisionRowVersion!==list.revisionRowVersion)))throw Error('位置图读取期间工程版本已变化。');
+        let catalog=null;const provisional={};
+        if(workspaceRef){
+          catalog={};let bytes=0;
+          for(const item of list.screens){const entry=stored?.scene.screenId===item.screenId?stored:await client.get(item.screenId,readOnly,abort.signal);bytes+=new TextEncoder().encode(JSON.stringify(entry.scene)).length;if(bytes>16*1024*1024)throw Error('位置图目录超过16MiB，无法完整核验定位统计。');if(entry.revisionId!==context.revisionId||(!readOnly&&entry.revisionRowVersion!==list.revisionRowVersion))throw Error('位置图目录版本已变化，请重新读取。');catalog[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId);provisional[item.screenId]=entry.scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId);}
+        }
         if(!mounted.current||token!==serial.current)return;
-        setScreenChoices(list.screens);setDirectory(devices.directory);setScene(stored?.scene||null);versions.current={screen:stored?.rowVersion||'0',revision:list.revisionRowVersion};
+        setPlacementCatalog(catalog);setProvisionalCatalog(provisional);
+        setScreenChoices(list.screens);setDirectory(devices.directory);setScene(stored?.scene||null);storedScene.current=stored?.scene||null;versions.current={screen:stored?.rowVersion||'0',revision:list.revisionRowVersion};
         const selected=devices.directory.equipment.find(d=>d.equipmentId===context.openReference?.equipmentId),anchor=stored?.scene.elements.find(e=>e.equipmentId===selected?.equipmentId);
         setStation(selected?.stationId||stored?.scene.cadBackground?.stationId||devices.directory.stations[0]?.stationId||'');setArea('');setDevice(selected?.equipmentId||'');if(anchor)setPosition({x:anchor.x,y:anchor.y});
         setMessage(!stored?(list.screens.length?'此设备尚未关联位置，请选择目标画面；开始编辑后可放置整台设备。':'尚无位置图，请先从工程图纸生成位置底图；常规设备卡片无需定位也可使用。'):context.openReference?.equipmentId&&!selected?'原设备在当前目录中不存在，请核对工程与版本。':readOnly?'已定位到当前已发布画面。开始编辑后可移动设备，保存草稿并发布后生效。':'已读取设备位置草稿；可拖动设备或输入坐标，不需要逐图元编辑。');
@@ -93,17 +100,22 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
       setMessage('底图已转换，请核对预览并定位设备；保存后进入工程草稿。');
     }catch(e){error(e);}finally{finish();}
   }
-  async function save(){
-    if(!scene||!dirty||busyRef.current||blocked||context.locked||readOnly)return;begin();const candidate=structuredClone(scene),expected={...versions.current};
+  async function save(expectedRevisionRowVersion,coordinated=false){
+    if(!scene||!dirty||busyRef.current||blocked||context.locked&&!(coordinated&&context.canCoordinateSave)||readOnly)return;begin();const candidate=structuredClone(scene),expected={...versions.current};
     try{
+      if(expectedRevisionRowVersion){
+        const latest=await client.get(candidate.screenId,false);
+        if(latest.revisionRowVersion!==expectedRevisionRowVersion||latest.rowVersion!==expected.screen||!semanticEqual(latest.scene,storedScene.current))throw Object.assign(Error('设备目录已保存，但位置图版本已变化。请核对后再保存位置。'),{status:409});
+        expected.revision=expectedRevisionRowVersion;
+      }
       let saved;
       try{saved=await client.save(candidate,expected.screen,expected.revision);}
       catch(e){if(![0,502,503,504].includes(e.status))throw e;
         try{const found=await client.get(candidate.screenId,false);if(found.rowVersion!==(BigInt(expected.screen)+1n).toString()||!semanticEqual(found.scene,candidate))throw Error('画面保存结果仍待核验。');saved=found;}
         catch{setBlocked(true);throw Error('保存结果待核验；请重新读取同一画面，不要重复保存。');}}
       if(!mounted.current)return;
-      versions.current={screen:saved.rowVersion,revision:saved.revisionRowVersion};setScene(saved.scene);setDirty(false);setMessage(placement?'设备位置已保存到工程草稿，发布后在运行页显示。':'底图与设备位置已保存到工程草稿，发布后在运行页显示。');
-      await callbacks.current.onSaved?.(saved);
+      versions.current={screen:saved.rowVersion,revision:saved.revisionRowVersion};setScene(saved.scene);storedScene.current=saved.scene;setDirty(false);setMessage(placement?'设备位置已保存到工程草稿，发布后在运行页显示。':'底图与设备位置已保存到工程草稿，发布后在运行页显示。');
+      await callbacks.current.onSaved?.(saved);return saved;
     }catch(e){if(e.status===409)setBlocked(true);error(e);}finally{finish();}
   }
   const locked=busy||blocked||context.locked||readOnly;
@@ -121,13 +133,24 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const iconOffsets=scene?mapMarkerLayout(visibleEditorMarkers,displayZoom,scene.width,scene.height):new Map();
   function selectEditorDevice(d){setDevice(d.equipmentId);const element=scene.elements.find(e=>e.equipmentId===d.equipmentId);if(element){setPosition({x:element.x,y:element.y});const room=editorRooms.find(r=>r.equipmentIds.includes(d.equipmentId));if(room)setEditorRoomKey(room.key);}}
   function directoryButton(d){return <button key={d.equipmentId} type="button" draggable={!locked} disabled={busy||blocked} aria-pressed={deviceId===d.equipmentId} onClick={()=>selectEditorDevice(d)} onDragStart={e=>{setDevice(d.equipmentId);e.dataTransfer.setData('application/x-powercomm-equipment',d.equipmentId);}}>{d.name}<small>{scene.elements.some(e=>e.equipmentId===d.equipmentId&&e.placementStatus==='provisional')?'临时位置 · 待调整':located.has(d.equipmentId)?'人工位置':'待定位'} · {d.pointBindings.length} 个绑定点</small></button>;}
-  function place(id,p){if(locked||!scene)return;try{const selected=directory.equipment.find(d=>d.equipmentId===id);if(!selected)throw Error('请从当前工程设备目录选择设备。');setDevice(id);
+  function place(id,p){if(locked||!scene)return;try{const selected=directory.equipment.find(d=>d.equipmentId===id);if(!selected)throw Error('请从当前工程设备目录选择设备。');setDevice(id);callbacks.current.context.onEquipmentSelected?.(id);
     const existing=scene.elements.find(e=>e.equipmentId===id);change(existing?moveCadEquipment(scene,id,p.x-existing.x,p.y-existing.y):placement?placeAuxiliaryEquipment(scene,selected,p):placeCadEquipment(scene,selected,points,p));setPosition(p);
   }catch(e){error(e);}}
   function svgPoint(event){const svg=event.currentTarget.tagName.toLowerCase()==='svg'?event.currentTarget:event.currentTarget.querySelector('svg');const matrix=svg?.getScreenCTM();if(!matrix)throw Error('画布尚未就绪。');const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(matrix.inverse());return {x:Math.max(0,Math.min(scene.width-40,q.x)),y:Math.max(0,Math.min(scene.height-40,q.y))};}
-  function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement||canvas.current?.querySelector('svg');if(!svg)return;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
+  function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);callbacks.current.context.onEquipmentSelected?.(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement||canvas.current?.querySelector('svg');if(!svg)return;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
   function dragMove(event){if(!drag.current||locked)return;try{const p=svgPoint(event),d=drag.current,next=moveCadEquipment(d.scene,d.id,p.x-d.start.x,p.y-d.start.y);change(next);const anchor=next.elements.find(e=>e.equipmentId===d.id);setPosition({x:Math.round(anchor.x*10)/10,y:Math.round(anchor.y*10)/10});}catch(e){drag.current=null;error(e);}}
   const outside=scene?.cadBackground&&[scene.cadBackground.plan.bounds.slice(0,2),scene.cadBackground.plan.bounds.slice(2)].map(p=>cadToScene(p,scene.cadBackground.transform)).some(p=>p.x<0||p.x>scene.width||p.y<0||p.y>scene.height);
+  useEffect(()=>{if(context.sharedEquipmentSelection&&!context.sharedEquipmentId){setDevice('');return;}if(!context.sharedEquipmentId||!directory||!scene)return;const d=directory.equipment.find(d=>d.equipmentId===context.sharedEquipmentId);if(d){const target=Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(d.equipmentId))?.[0];if(target&&target!==scene.screenId&&!dirty){setScreenId(target);return;}setStation(d.stationId);setEditorModule('');setEditorRoomKey('');selectEditorDevice(d);}},[context.sharedEquipmentSelection,context.sharedEquipmentId,directory,scene?.screenId,dirty]);
+  useEffect(()=>{onWorkspaceState?.({dirty,busy,blocked,failure,scene,screenChoices,provisionalIds:Object.values({...provisionalCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId)}:{})}).flat(),loaded:!!directory&&placementCatalog!==null,locatedIds:placementCatalog?Object.entries({...placementCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId)}:{})}).flatMap(([,ids])=>ids):[]});},[dirty,busy,blocked,failure,scene,screenChoices,directory,placementCatalog,provisionalCatalog]);
+  const mapCanvas = scene&&<div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+        {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
+          <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
+          {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} offset={iconOffsets.get(marker.key)} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
+        </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
+      </div>;
+  const workspace={scene,directory,deviceScreenId:Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(context.sharedEquipmentId))?.[0],screenChoices,device,deviceId,position,zoom,showLabels,locked,busy,dirty,blocked,message,failure,mapCanvas,editorRooms,editorRoom,screenId,setScreenId,setEditorRoomKey,setZoom,setShowLabels,setPosition,place,change,located,save:version=>save(version,true),load};
+  if(workspaceRef)workspaceRef.current=workspace;
+  if(renderWorkspace)return renderWorkspace(workspace);
   return <section className="cad-engineering" aria-label={placement?'设备位置配置':'CAD 底图与设备定位'}>
     <div className="ps-preview-bar"><h2>{placement?'设备位置配置':'CAD 底图与设备定位'}</h2><div><button type="button" disabled={busy||context.locked} onClick={()=>void load()}>{dirty&&!blocked?'放弃未保存修改并重新读取':'重新读取并核对'}</button><button type="button" className="ps-primary" disabled={locked||!dirty||!scene} onClick={()=>void save()}>{placement?'保存设备位置草稿':'保存底图与定位'}</button></div></div>
     <p className={failure?'ps-message ps-error':'ps-message'} role={failure?'alert':'status'}>{message}</p>
@@ -149,12 +172,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
       <label>底图缩放<select value={zoom} onChange={e=>setZoom(e.target.value)}><option value="fit">适应画布</option>{[.5,.75,1,1.5].map(n=><option key={n} value={String(n)}>{n*100}%</option>)}</select></label></div>
       {sourcePreview&&<details className="cad-source-preview"><summary>PDF 原图对照</summary><img alt="当前楼层PDF原图" src={'data:image/jpeg;base64,'+sourcePreview.dataBase64} style={{display:'block',maxWidth:'100%',maxHeight:700,objectFit:'contain',margin:'12px auto'}}/></details>}
       <div className="cad-workbench"><aside aria-label="待定位设备"><h3>设备目录</h3><p>当前画面 {located.size} 台设备，{new Set(scene.elements.filter(e=>e.placementStatus==='provisional').map(e=>e.equipmentId)).size} 台为临时位置。拖动调整后保存到工程草稿。</p>{placement&&<p>当前范围 {devices.length} 台 · {editorRoom?.name||'当前整层'}</p>}{devices.map(directoryButton)}{!devices.length&&<p>当前范围尚无设备。</p>}{otherDevices.length>0&&<details className="cad-other-devices"><summary>其他画面及未定位设备（{otherDevices.length}）</summary>{otherDevices.map(directoryButton)}</details>}</aside>
-      <div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
-        {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
-          <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
-          {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} offset={iconOffsets.get(marker.key)} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
-        </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
-      </div></div>
+      {mapCanvas}</div>
       {outside&&<p role="alert">更新后的部分底图超出当前画布，可重新适配画布，或收窄图层 / 裁剪范围。</p>}
       <div className="ps-grid"><label>定位 X<input type="number" min="0" max="10000" value={position.x} disabled={locked} onChange={e=>setPosition({...position,x:Number(e.target.value)})}/></label><label>定位 Y<input type="number" min="0" max="10000" value={position.y} disabled={locked} onChange={e=>setPosition({...position,y:Number(e.target.value)})}/></label><button type="button" disabled={locked||!device} onClick={()=>place(deviceId,position)}>定位 / 移动所选设备</button><button type="button" disabled={locked||!located.has(deviceId)} onClick={()=>{change(removeCadEquipment(scene,deviceId));}}>移除所选设备图元</button></div>
       <p>移动、移除图元只修改当前画面位置。设备目录、逻辑点身份及已发布配置保持各自版本。</p>

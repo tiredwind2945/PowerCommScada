@@ -32,7 +32,7 @@ QJsonObject element(const QString &id,const QString &equipment,double x,double y
 }
 }
 
-EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const QJsonArray &documents,const QString &stationId) {
+EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const QJsonArray &documents,const QString &stationId,const QJsonArray &selectedPages) {
     EngineeringPlan result;auto &out=result.projection;out.locationsOnly=true;QJsonArray issues,warnings,pages,matches;
     auto fail=[&](const QString &code,const QString &message){issues.append(QJsonObject{{"code",code},{"message",message},{"target","drawings"}});};
     QJsonObject input;QString error;
@@ -59,12 +59,15 @@ EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const
     for(int i=0;i<out.screens.size();++i){const auto &s=out.screens[i];sceneIndices[s.screenId]=i;const auto scene=QJsonDocument::fromJson(s.sceneJson).object();
         before.append(QJsonObject{{"id",s.screenId},{"version",QString::number(s.rowVersion)},{"sha256",QString::fromLatin1(QCryptographicHash::hash(s.sceneJson,QCryptographicHash::Sha256).toHex())}});
         for(const auto &v:scene["elements"].toArray())if(!v.toObject()["equipmentId"].toString().isEmpty())placed.insert(v.toObject()["equipmentId"].toString());}
+    QSet<QString> requestedPages;
+    for(const auto &value:selectedPages){const auto page=value.toObject();requestedPages.insert(stable(stationId,page["fileId"].toString(),page["page"].toInt()));}
     struct Anchor {QString screen,text;double x,y;};QMap<QString,QList<Anchor>> anchors;QSet<QString> seenPages;
     for(const auto &dv:documents){const auto doc=dv.toObject(),file=files.value(doc["fileId"].toString());
         if(file.isEmpty()||file["format"]!="pdf"||file["sha256"]!=doc["sourceSha256"]){fail("LOCATION_SOURCE_INVALID",QStringLiteral("图纸摘要与已保存原件不一致"));continue;}
         for(const auto &pv:doc["pages"].toArray()){
             const auto page=pv.toObject();const auto plan=page["sourceOutlinePlan"].toObject();if(plan.isEmpty())continue;
             const int number=page["number"].toInt();const auto screenId=stable(stationId,file["fileId"].toString(),number);
+            if(!requestedPages.isEmpty()&&!requestedPages.contains(screenId))continue;
             if(number<1||number>64||seenPages.contains(screenId)){fail("LOCATION_PAGE_INVALID",QStringLiteral("图纸页码重复或越界"));continue;}seenPages.insert(screenId);
             const auto b=plan["bounds"].toArray();if(b.size()!=4||plan["units"]!="relative"){fail("LOCATION_GEOMETRY_INVALID",QStringLiteral("图纸轮廓坐标无效"));continue;}
             const double w=b[2].toDouble()-b[0].toDouble(),h=b[3].toDouble()-b[1].toDouble();
@@ -123,8 +126,12 @@ EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const
         digests.append(QString::fromLatin1(QCryptographicHash::hash(s.sceneJson,QCryptographicHash::Sha256).toHex()));}
     if(out.screens.size()>screens::MaximumRevisionScreens||bytes>screens::MaximumScreenListBytes)fail("LOCATION_BUDGET",QStringLiteral("平面图数量或总容量超过预算"));
     if(pages.isEmpty())fail("LOCATION_OUTLINE_MISSING",QStringLiteral("未找到可提取的建筑轮廓，原件保留；请提供包含建筑墙线的平面图"));
+    if(!requestedPages.isEmpty()&&requestedPages!=seenPages)fail("LOCATION_SELECTION_CHANGED",QStringLiteral("所选平面已变化或不再包含有效轮廓，请重新预览"));
+    // The preview is the exact proposed vector scene, without the larger source
+    // image resource. Generation still rechecks the signed plan and snapshot.
+    for(int i=0;i<pages.size();++i){auto page=pages[i].toObject();auto preview=QJsonDocument::fromJson(out.screens[sceneIndices[page["screenId"].toString()]].sceneJson).object();preview["resources"]=QJsonArray{};page["preview"]=preview;pages[i]=page;}
     out.generated["screens"]=baseline;
-    result.sha256=engineeringDigest({{"version",1},{"stage","locations"},{"stationId",stationId},{"input",QString::fromLatin1(engineeringDigest(input))},
+    result.sha256=engineeringDigest({{"version",1},{"stage","locations"},{"stationId",stationId},{"selectedPages",selectedPages},{"input",QString::fromLatin1(engineeringDigest(input))},
         {"revision",QString::number(snapshot.revision.rowVersion)},{"setup",QString::number(snapshot.setup.rowVersion)},{"directory",QString::fromLatin1(QCryptographicHash::hash(snapshot.directory.directoryJson,QCryptographicHash::Sha256).toHex())},{"before",before},{"after",digests},{"matches",matches}});
     result.ready=issues.isEmpty();
     result.report={{"schemaVersion","1"},{"projectId",snapshot.project.projectId},{"revisionId",snapshot.revision.revisionId},

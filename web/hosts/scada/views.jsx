@@ -21,6 +21,7 @@ import {AlarmRuntime} from '../../features/alarms/AlarmRuntime.jsx';
 import {RealtimeDataWorkspace} from '../../features/data/RealtimeDataWorkspace.jsx';
 import {DataBrowser} from '../../features/data/DataBrowser.jsx';
 import {IdentityAdmin, IdentityAuditWorkspace} from '../../features/identity/IdentityAdmin.jsx';
+import {AuxiliaryEquipmentWorkspace} from '../../workspaces/engineering/AuxiliaryEquipmentWorkspace.jsx';
 import {EquipmentWorkspace} from '../../workspaces/engineering/EquipmentWorkspace.jsx';
 import {EquipmentRuntime} from '../../features/equipment/EquipmentRuntime.jsx';
 import {ForwardingEditor} from '../../features/forwarding/ForwardingEditor.jsx';
@@ -66,7 +67,7 @@ export function createScadaViews(container) {
     updateIdentity(context) { render("identity-management-root", IdentityAdmin, context, `${context.epoch}:${context.projectId}`); },
     updateIdentityAudit(context) { render("identity-audit-root", IdentityAuditWorkspace, context, context.epoch); },
     updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
-    updateEquipment(context) { render("equipment-management-root", EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateEquipment(context) { render("equipment-management-root", context.business==='auxiliary'?AuxiliaryEquipmentWorkspace:EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipmentRuntime(context) { render("equipment-runtime-root", EquipmentRuntime, context, context.epoch); },
     updateReports(context) { render("reports-root", Reports, context, `${context.epoch}:${context.projectId||""}`); },
     updateDataBrowser(context) { render("data-browser-root", context.mode !== 'history' ? RealtimeDataWorkspace : DataBrowser, context, `${context.epoch}:${context.refreshVersion||0}`); },

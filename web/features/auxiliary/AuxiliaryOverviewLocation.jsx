@@ -6,9 +6,9 @@ import {overviewLocations} from './overview-locations.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 
-export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,models,readings,context,onChoices,onPoints,onSelectDevice,onSessionExpired,onLocationChange,preview=false,canAdjust=false}){
+export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,models,readings,context,onChoices,onCatalog,onPoints,onSelectDevice,onSessionExpired,onLocationChange,preview=false,canAdjust=false}){
   const [loaded,setLoaded]=useState(null),[message,setMessage]=useState('正在读取已发布楼层…');
-  const callbacks=useRef({});callbacks.current={onChoices,onSessionExpired};
+  const callbacks=useRef({});callbacks.current={onChoices,onCatalog,onSessionExpired};
   const scope=JSON.stringify([projectId,revisionId,preview,context?.reload||0]);
   useEffect(()=>{
     let stopped=false;const controller=new AbortController();setLoaded(null);setMessage(preview?'正在读取草稿楼层…':'正在读取已发布楼层…');
@@ -18,6 +18,7 @@ export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,mod
     return()=>{stopped=true;controller.abort();};
   },[scope]);
   const contextKey=JSON.stringify([context?.stationId,context?.equipmentIds]);
+  useEffect(()=>{callbacks.current.onCatalog?.({projectId,revisionId,entries:loaded?.scope===scope?loaded.entries.map(({scene,backgroundKey,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId]);
   const groups=useMemo(()=>overviewLocations(loaded?.scope===scope?loaded.entries:[],devices,context,floorArtwork),[loaded,scope,devices,contextKey]);
   useEffect(()=>{callbacks.current.onChoices?.(groups.map(group=>({id:group.id,label:group.label,disabled:group.overBudget,projectReference:group.projectReference})));},[groups]);
   const selected=groups.find(group=>group.id===context?.overviewScope);

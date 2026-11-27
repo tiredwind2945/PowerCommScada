@@ -19,8 +19,8 @@ function fixture(type='fan'){
 }
 const preview=(device,version=1,scope='scope')=>{const target=cardTemplateDefinition(device.cardTemplate?.templateId||cardDefinitionForCategory(device.category).id,version);return previewTemplateMigration(device,target.id,version,defaultTemplateMappings(device,target),scope);};
 
-test('all fifteen frozen v1 types can be pinned then upgraded with exact original IDs, bindings and attributes',()=>{
-  assert.equal(cardDefinitions.length,15);assert.equal(cardTemplateCatalog.length,30);
+test('all registered v1 types can be pinned then upgraded with exact original IDs, bindings and attributes',()=>{
+  assert.equal(cardDefinitions.length,18);assert.equal(cardTemplateCatalog.length,36);
   for(const t of cardDefinitions){
     const {device,directory}=fixture(t.id),before=structuredClone(device);
     const pinned=applyTemplateMigration(preview(device),device,'scope');

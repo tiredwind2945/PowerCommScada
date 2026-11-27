@@ -25,7 +25,7 @@ bool identifier(const QJsonValue &v) {return v.isString()&&equipment::isEquipmen
 const QSet<QString> columns={"sourcePointId","pointId","name","type","ioa","typeId","unit","equipmentCode",
     "equipmentName","category","propertyCode","stationCode","stationName","remoteAddress","port","commonAddress","nodeId","monitorIndex"};
 bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,qsizetype &pdfBytes,qsizetype rawLimit,QString *error) {
-    if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"},{"ioaStart","dataEndRow","autoRecognize"})
+    if (!fields(o,{"fileId","name","format","contentBase64","sha256","sheetName","headerRow","mapping","defaults"},{"ioaStart","dataEndRow","autoRecognize","sheetReviews"})
         || !identifier(o.value("fileId"))||ids.contains(o.value("fileId").toString())
         ||!text(o.value("name"),256,false)||!text(o.value("sheetName"),128)
         ||!number(o.value("headerRow"),1000,1)||!o.value("mapping").isObject()||!o.value("defaults").isObject()
@@ -56,6 +56,29 @@ bool file(const QJsonObject &o,bool drawing,QSet<QString> &ids,qsizetype &bytes,
     const auto defaults=o.value("defaults").toObject();
     for (auto i=defaults.begin();i!=defaults.end();++i) if (!columns.contains(i.key())||!text(i.value(),256))
         return fail(QStringLiteral("字段缺省值无效"),error);
+    if(o.contains("sheetReviews")) {
+        if(drawing||!o["sheetReviews"].isArray()||o["sheetReviews"].toArray().size()>32)return fail(QStringLiteral("工作表批量核对范围无效"),error);
+        QSet<QString> sheets;
+        for(const auto &value:o["sheetReviews"].toArray()) {
+            const auto r=value.toObject();
+            if(!value.isObject()||!fields(r,{"sheetName","ruleVersion","units"},{"address"})||!text(r["sheetName"],128)
+                ||sheets.contains(r["sheetName"].toString())||!text(r["ruleVersion"],32,false)||!r["units"].isArray()||r["units"].toArray().size()>64)
+                return fail(QStringLiteral("工作表批量核对内容无效或重复"),error);
+            sheets.insert(r["sheetName"].toString());QSet<QString> signalIds;
+            for(const auto &u:r["units"].toArray()) {
+                const auto unit=u.toObject();
+                if(!u.isObject()||!fields(unit,{"signalId","unit"})||!text(unit["signalId"],64,false)||(!text(unit["unit"],64,false)||unit["unit"].toString()!=unit["unit"].toString().trimmed())
+                    ||signalIds.contains(unit["signalId"].toString()))return fail(QStringLiteral("单位核对项无效或重复"),error);
+                signalIds.insert(unit["signalId"].toString());
+            }
+            if(r.contains("address")) {
+                const auto a=r["address"].toObject();
+                const bool valid=a["mode"]=="column"?fields(a,{"mode","column","offset"})&&number(a["column"],63)&&number(a["offset"],16777215,-16777215)
+                    :a["mode"]=="sequence"&&fields(a,{"mode","start"})&&number(a["start"],16777215);
+                if(!r["address"].isObject()||!valid)return fail(QStringLiteral("批量地址规则无效"),error);
+            }
+        }
+    }
     return true;
 }
 }
@@ -90,7 +113,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
@@ -99,6 +122,11 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
         ||!o.value("generated").isObject()
         ||(o.contains("historyRecordingEnabled")&&!o.value("historyRecordingEnabled").isBool())) return fail(QStringLiteral("工程输入字段、用途或数量无效"),error);
     if(o.contains("stationInfo")&&(!o.value("stationInfo").isObject()||!validateStationInfo(o.value("stationInfo").toObject(),error)))return false;
+    if(o.contains("historyRetentionDays")) {
+        const auto days=o.value("historyRetentionDays");
+        if(!days.isDouble()||days.toDouble()!=days.toInt()||days.toInt()<1||days.toInt()>36500)
+            return fail(QStringLiteral("历史数据保存期限须为 1～36500 天"),error);
+    }
     if(o.contains("stateDefaults")) {
         const auto value=o.value("stateDefaults");const auto defaults=value.toObject();
         if(!value.isObject()||!fields(defaults,{"schemaVersion","rules"})||defaults.value("schemaVersion")!=1

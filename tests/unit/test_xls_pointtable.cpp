@@ -12,6 +12,11 @@ QByteArray rec(quint16 t,const QByteArray &v={}){return le16(t)+le16(v.size())+v
 QByteArray makeSheet(int variant=0){
  QByteArray bof=rec(0x809,le16(0x600)+le16(0x10));QByteArray data=bof;
  auto label=[](int row,int col,int id){return rec(0xfd,le16(row)+le16(col)+le16(0)+le32(id));};
+ if(variant==8 || variant==9){
+  data+=rec(0x204,le16(0)+le16(0)+le16(0)+le16(2)+QByteArray(1,1)+le16(0x70b9)+le16(0x540d));
+  data+=rec(0x204,le16(1)+le16(0)+le16(0)+le16(variant==8?3:4)+QByteArray(1,0)+"ABC");
+  return data+rec(0x0a);
+ }
  data+=label(0,0,0);data+=label(1,0,1);if(variant==1)data+=label(1,0,1);
  if(variant==2)data+=rec(0x06,le16(2)+le16(0)+le16(0)+QByteArray(14,0));
  if(variant==3)data+=label(2,64,1);if(variant==5)for(int row=2;row<=10001;row++)data+=label(row,0,1);if(variant==6)data+=label(1,1,2);if(variant==7)data+=label(1,1,1);data+=rec(0x0a);return data;
@@ -35,6 +40,15 @@ class XlsPointTableTest:public QObject {
  Q_OBJECT
 private slots:
  void continuationAndRows(){auto b=fixture();auto i=XlsPointTable::inspect(b);QVERIFY2(i.valid,qPrintable(i.message));QCOMPARE(i.sheets.size(),1);QVector<PointTableImport::Record> rows;auto e=XlsPointTable::readRecords(b,"Sheet",1,[&](const auto &r){rows.append(r);return true;});QVERIFY2(e.code.isEmpty(),qPrintable(e.message));QCOMPARE(rows.size(),2);QCOMPARE(rows[0].cells[0],QString("Name"));QCOMPARE(rows[1].cells[0],QString("ABCDE"));auto v=XlsPointTable::inspect(b,"Sheet",2);QVERIFY(v.valid);QCOMPARE(v.headers[0].toObject()["name"].toString(),QString("ABCDE"));}
+ void inlineLabelsReadBothUnicodeEncodings() {
+  const auto table=XlsPointTable::inspect(fixture(8),"Sheet");
+  QVERIFY2(table.valid,qPrintable(table.message));
+  QCOMPARE(table.headers.first().toObject().value("name").toString(),QStringLiteral("点名"));
+  QCOMPARE(table.sampleRows.first().toObject().value("cells").toArray().first().toString(),QStringLiteral("ABC"));
+  const auto invalid=XlsPointTable::inspect(fixture(9),"Sheet");
+  QVERIFY(!invalid.valid);
+  QCOMPARE(invalid.code,QStringLiteral("XLS_INVALID"));
+ }
  void optionalRecordScanBudgetIsEnforced(){const auto b=fixture();auto consume=[](const auto &){return true;};
   QVERIFY(!XlsPointTable::readRecords(b,"Sheet",1,consume,{},1).code.isEmpty());
   QVERIFY(XlsPointTable::readRecords(b,"Sheet",1,consume,{},2).code.isEmpty());

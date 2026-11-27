@@ -77,7 +77,12 @@ struct PointSlot
     bool required = false;
 };
 
-struct PointBinding { QString bindingId; QString slotId; QString pointId; };
+struct PointBinding {
+    QString bindingId;
+    QString slotId;
+    QString pointId;
+    QString reportedName;
+};
 
 struct AuxiliarySignal
 {

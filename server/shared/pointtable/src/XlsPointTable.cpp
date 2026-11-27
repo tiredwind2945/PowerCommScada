@@ -63,6 +63,23 @@ struct Book {
  }
 };
 QString number(double n){if(!std::isfinite(n))fail("XLS 数字无效");return QString::number(n,'g',15);}
+// BIFF8 LABEL contains a cell reference followed by an inline Unicode string.
+QString inlineLabel(const QByteArray &data, qsizetype start, int length) {
+    if (length < 9) fail(QStringLiteral("XLS 文本记录截断"));
+    const int characters = u16(data, start + 6);
+    const auto flags = quint8(data[start + 8]);
+    if (flags > 1 || characters > Import::MaximumFieldUnits)
+        fail(QStringLiteral("XLS 文本记录编码或长度不受支持"));
+    const int width = flags ? 2 : 1;
+    if (length != 9 + characters * width) fail(QStringLiteral("XLS 文本记录长度无效"));
+    QString text;
+    text.reserve(characters);
+    for (int i = 0; i < characters; ++i) {
+        const auto position = start + 9 + i * width;
+        text.append(QChar(flags ? u16(data, position) : quint8(data[position])));
+    }
+    return text;
+}
 double rk(quint32 v){double d;if(v&2)d=double(qint32(v)>>2);else {quint64 raw=quint64(v&0xfffffffcU)<<32;std::memcpy(&d,&raw,8);}return (v&1)?d/100:d;}
 QJsonObject problem(int column,QString code,QString message){return {{"column",column},{"code",code},{"message",message}};}
 Import::ReadError read(Book &b,const QString &name,int header,const std::function<bool(const Import::Record&)> &consume,const Import::Callbacks &callbacks,int maximumRecords){
@@ -74,7 +91,8 @@ Import::ReadError read(Book &b,const QString &name,int header,const std::functio
  while(p+4<=b.data.size()){if(callbacks.cancelled&&callbacks.cancelled())return {"CANCELLED","已取消",0,-1,true};const int type=u16(b.data,p),n=u16(b.data,p+2);const qsizetype s=p+4,e=s+n;if(e>b.data.size())fail("XLS 工作表记录截断");if(type==0x0a){eof=true;break;}
   if(type==0xfd||type==0x203||type==0x27e||type==0x205||type==0x06||type==0x201){if(n<6)fail("XLS 单元格记录截断");int row=u16(b.data,s),col=u16(b.data,s+2);if(type==0x201){p=e;continue;}if(type==0xfd){if(n!=10||u32(b.data,s+6)>=quint32(b.strings.size()))fail("XLS 字符串索引无效");cell(row,col,b.strings[u32(b.data,s+6)]);}else if(type==0x203){if(n!=14)fail("XLS 数字记录无效");quint64 raw=qFromLittleEndian<quint64>(reinterpret_cast<const uchar*>(b.data.constData()+s+6));double d;std::memcpy(&d,&raw,8);cell(row,col,number(d),numericIssue(u16(b.data,s+4)));}else if(type==0x27e){if(n!=10)fail("XLS RK 数字记录无效");cell(row,col,number(rk(u32(b.data,s+6))),numericIssue(u16(b.data,s+4)));}else if(type==0x205){if(n!=8)fail("XLS 布尔记录无效");cell(row,col,QString::number(quint8(b.data[s+6])),quint8(b.data[s+7])?QStringLiteral("错误单元格不可导入"):QString{});}else cell(row,col,{},QStringLiteral("公式单元格不可导入"));}
   else if(type==0xbd){if(n<12||(n-6)%6)fail("XLS 多数字记录无效");const int row=u16(b.data,s),first=u16(b.data,s+2),last=u16(b.data,e-2);if(last<first||last-first+1!=(n-6)/6)fail("XLS 多数字列范围无效");for(int j=first;j<=last;j++)cell(row,j,number(rk(u32(b.data,s+4+(j-first)*6+2))),numericIssue(u16(b.data,s+4+(j-first)*6)));}
-  else if(type==0x204||type==0x00d6)fail("XLS 含不受支持的文本或单元格记录");
+  else if(type==0x204){const auto text=inlineLabel(b.data,s,n);cell(u16(b.data,s),u16(b.data,s+2),text);}
+  else if(type==0x00d6)fail("XLS 含不受支持的富文本单元格记录");
   p=e;
  }
  if(!eof)fail("XLS 工作表缺少结束标记");if(rows.size()>maximumRecords)fail("XLS 工作表超出行数预算");Import::Record heading=rows.value(header,{header,{},{}});while(!heading.cells.isEmpty()&&heading.cells.last().isEmpty())heading.cells.removeLast();const int width=heading.cells.size();if(!heading.errors.isEmpty())return {"XLS_HEADER_INVALID",QStringLiteral("表头含不受支持的公式或数字格式"),header,-1,false};if(!consume(heading))return {};

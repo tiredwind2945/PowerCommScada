@@ -59,3 +59,31 @@ test('default structure suggestions group aliases and retain room and host names
  assert.equal(structure('未知前缀#状态').automatic,false);
  assert.equal(structure('预留2').automatic,false);
 });
+
+test('whole delimited roles retain one device, its location and host namespace',async()=>{
+ const {pointStructure}=await import('../shared/point-recognition/index.mjs');
+ const structure=name=>pointStructure(recognizePointName({name,sheet:'遥信'}));
+ for(const [device,roles] of [
+  ['双鉴1_消防泵房北',['入侵报警','防拆报警','故障状态','电源状态','屏蔽']],
+  ['离心风机1_电缆层',['工作状态','远方状态','故障状态']],
+  ['SF6监测1_开关室',['SF6浓度','O2浓度','SF6浓度报警','O2浓度报警','传感器工作状态']],
+  ['门禁1_控制室北门',['开门状态','门禁报警']],
+  ['水位传感器1_1#集水井',['通信中断','水位值']],
+  ['SF6密度继电器远传_备1母线SF6表计',['通讯异常报警','设备运行异常','密度','压力','温度']],
+ ])for(const role of roles)assert.equal(structure(device+'_'+role).groupName,device,role);
+ assert.notEqual(structure('双鉴1_北门_入侵报警').groupName,structure('双鉴1_南门_入侵报警').groupName);
+ assert.notEqual(structure('双鉴1_北门_入侵报警').groupName,structure('双鉴2_北门_入侵报警').groupName);
+ assert.notEqual(structure('A主机#双鉴1_北门_防拆报警').groupName,structure('B主机#双鉴1_北门_防拆报警').groupName);
+ assert.equal(structure('空调与风机_北门_工作状态').automatic,false);
+ // A device word occurring only in a signal cannot identify its parent.
+ assert.notEqual(structure('未知设备_水位高报警').ruleId,'structure.delimitedRole');
+ assert.equal(structure('双鉴1_控制室南门屏蔽').groupName,'双鉴1_控制室南门屏蔽');
+});
+
+test('SF6 density relay is a density device while concentration sensors remain unchanged',()=>{
+ for(const name of ['SF6密度继电器远传_110kV备1开关SF6表计_密度','SF6密度继电器远传_110kV备1开关SF6表计_通讯异常报警','六氟化硫密度传感器_压力','密度监测仪_温度']){
+  const r=recognizePointName({name});assert.equal(r.device.id,'gasDensity');assert.equal(r.device.module,'monitoring');assert.equal(r.bindingEligible,false);
+ }
+ for(const name of ['SF6监测1_110kV开关室_SF6浓度','SF6监测1_110kV开关室_O2浓度','SF6_110kVGIS室#SF6监测1'])assert.equal(recognizePointName({name}).device.id,'sf6');
+ assert.equal(recognizePointName({name:'密度'}).device.status,'unmatched');
+});

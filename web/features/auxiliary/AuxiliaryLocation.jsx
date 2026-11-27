@@ -40,10 +40,10 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
     if(!overviewGroup&&catalogState==='loaded')callbacks.current.onAvailability?.({projectId,revisionId,stationId:context?.stationId,module:context?.module,focus:context?.focus,equipmentIds:context?.equipmentIds,empty:choices.length===0});
   },[projectId,revisionId,catalogState,choices,overviewGroup,context?.module,context?.focus]);
   useEffect(()=>{
-    if(overviewGroup)return;
+    if(overviewGroup||catalogState!=='loaded')return;
     const changed=previousFocus.current!==focus;previousFocus.current=focus;
     setSelected(previous=>chooseLocation(catalog,context,changed?(context?.preferredScreenId||''):previous));
-  },[catalog,scopeKey,focus,overviewGroup]);
+  },[catalog,catalogState,scopeKey,focus,overviewGroup]);
   useEffect(()=>{
     if(overviewGroup)return;
     setScene(null);callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}

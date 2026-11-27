@@ -26,10 +26,18 @@ test('point maintenance hides channel actions and respects edit navigation locks
  const html=render(AcquisitionHeader,{page:'points',blocked:true,pointsDisabled:true,actions:React.createElement('button',null,'批量导入')});
  assert.match(html,/aria-pressed="true" disabled="">采集点维护/);assert.match(html,/<div hidden=""><button>批量导入/);assert.match(html,/aria-pressed="false" disabled="">采集配置/);
 });
-test('advanced settings retain platform and auxiliary capabilities without enabling locked actions',()=>{
- const props={business:'auxiliary',canOpenEquipment:true,blocked:true,stateDisabled:true};
+test('advanced settings keep site and state settings, expose only a simple history period and remove auxiliary shortcuts',()=>{
+ const props={business:'auxiliary',onStationInfo(){},onHistoryRetentionDays(){},historyRetentionDays:365,blocked:true,stateDisabled:true};
  const html=render(AcquisitionAdvancedSettings,props);
- for(const label of ['状态含义预设','设备与点位绑定','资料辅助建模'])assert.match(html,new RegExp('disabled="">'+label));
- assert.doesNotMatch(render(AcquisitionAdvancedSettings,{...props,canOpenEquipment:false}),/设备与点位绑定/);
- const central=render(AcquisitionAdvancedSettings,{business:'central'});assert.match(central,/状态含义预设/);assert.doesNotMatch(central,/设备与点位绑定|资料辅助建模/);
+ for(const label of ['站点信息','状态含义预设'])assert.match(html,new RegExp('disabled="">'+label));
+ assert.match(html,/历史数据保存期限/);assert.match(html,/id="history-retention-days"[^>]*disabled=""[^>]*value="365"/);
+ assert.doesNotMatch(html,/设备与点位绑定|资料辅助建模|站点平面图|逻辑点 ID|原任务|创建.*任务/);
+ assert.doesNotMatch(render(AcquisitionAdvancedSettings,{...props,business:'forward'}),/history-retention-days/);
+ const central=render(AcquisitionAdvancedSettings,{...props,business:'central',blocked:false,stateDisabled:false});
+ assert.match(central,/value="365"/);assert.doesNotMatch(central,/设备与点位绑定|资料辅助建模|站点平面图/);
+});
+test('published configurations offer editing instead of displaying an invented default period',()=>{
+ const props={business:'auxiliary',historyEditingRequired:true,onHistoryRetentionDays(){},onEditHistory(){}};
+ const html=render(AcquisitionAdvancedSettings,props);assert.match(html,/设置保存期限/);assert.doesNotMatch(html,/history-retention-days|1095/);
+ assert.match(render(AcquisitionAdvancedSettings,{...props,onEditHistory:undefined}),/disabled="">设置保存期限/);
 });
