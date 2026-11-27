@@ -36,9 +36,9 @@ public:
     QFuture<transport::HttpResponse> uploadScl(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> inspectScl(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> uploadPdf(const transport::HttpRequest &);
-    QFuture<transport::HttpResponse> forwardBackup(const transport::HttpRequest &);
-    QFuture<transport::HttpResponse> forwardBackupPreview(const transport::HttpRequest &);
-    QFuture<transport::HttpResponse> forwardBackupImport(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> forwardBackup(const transport::HttpRequest &, bool auxiliary = false);
+    QFuture<transport::HttpResponse> forwardBackupPreview(const transport::HttpRequest &, bool auxiliary = false);
+    QFuture<transport::HttpResponse> forwardBackupImport(const transport::HttpRequest &, bool auxiliary = false);
     QFuture<transport::HttpResponse> inspection(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> startInspection(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> stepInspection(const transport::HttpRequest &);
@@ -58,7 +58,7 @@ public:
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
     enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,UploadScl,InspectScl,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
-    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
+    QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode,bool auxiliaryBackup=false);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     identity::audit::AuditEventRecorder m_auditRecorder;
     EngineeringBackendFactory m_backend;NodesForProject m_nodes;QByteArray m_planKey;

@@ -1,4 +1,5 @@
 #include "../infrastructure/ControlConfigurationStorage.h"
+#include "../infrastructure/AlarmRuleStoragePrivate.h"
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
@@ -102,10 +103,10 @@ public:
             reject(DbErrorCode::Conflict,QStringLiteral("操作 ID 已用于其他请求，未覆盖原结果"),QStringLiteral("ENGINEERING_OPERATION_CONFLICT"));
         authorize(context);return EngineeringWriteResult{*found,true};
     }
-    EngineeringWriteResult receipt(QStringView projectId,QStringView revisionId,QString action,quint64 setupVersion,quint64 revisionVersion,const EngineeringWriteContext &context) {
+    EngineeringWriteResult receipt(QStringView projectId,QStringView revisionId,QString action,quint64 setupVersion,quint64 revisionVersion,const EngineeringWriteContext &context, QString auditAction={}) {
         query(QStringLiteral("INSERT INTO project_engineering_operations(project_id,revision_id,operation_id,actor_user_id,action,request_sha256,setup_row_version,revision_row_version,created_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))"),
             {projectId.toString(),revisionId.toString(),context.operationId,context.actorUserId,action,context.requestSha256,QVariant::fromValue(setupVersion),QVariant::fromValue(revisionVersion)});
-        identity::audit::AuditEvent event;event.projectId=projectId.toString();event.actorId=context.actorUserId;event.action=QStringLiteral("project.engineering.")+action;
+        identity::audit::AuditEvent event;event.projectId=projectId.toString();event.actorId=context.actorUserId;event.action=QStringLiteral("project.engineering.")+(auditAction.isEmpty()?action:auditAction);
         event.subjectType=QStringLiteral("project");event.subjectId=projectId.toString();event.outcome=QStringLiteral("success");event.moduleId=QStringLiteral("project");event.occurredAtUtc=QDateTime::currentDateTimeUtc();event.context=context.auditContext;event.context.taskId=context.operationId;event.context.configRevision=revisionId.toString();
         event.details.insert(QStringLiteral("revisionId"),revisionId.toString());event.details.insert(QStringLiteral("operationId"),context.operationId);
         event.details.insert(QStringLiteral("rowVersion"),QString::number(revisionVersion));event.details.insert(QStringLiteral("changesDigest"),QString::fromLatin1(context.requestSha256));
@@ -136,6 +137,94 @@ public:
         if(directory.next()){result.rowVersion=directory.value(0).toULongLong();result.directoryJson=directory.value(1).toByteArray();result.sha256=QCryptographicHash::hash(result.directoryJson,QCryptographicHash::Sha256);
             if(!equipment::validateEquipmentDirectoryRecord(result))reject(DbErrorCode::InvalidData,QStringLiteral("设备目录无法核验"),QStringLiteral("ENGINEERING_DIRECTORY_INVALID"));}
         return result;
+    }
+    QList<screens::ScreenSceneRecord> screenRecords(QStringView projectId, QStringView revisionId) {
+        auto rows = query("SELECT screen_id,row_version,scene_json FROM project_screen_scenes WHERE revision_id=? ORDER BY screen_id LIMIT 101", {revisionId.toString()});
+        QList<screens::ScreenSceneRecord> result;
+        qsizetype bytes = 0;
+        while (rows.next()) {
+            screens::ScreenSceneRecord scene{projectId.toString(), revisionId.toString(), rows.value(0).toString(),
+                rows.value(1).toULongLong(), rows.value(2).toByteArray()};
+            bytes += scene.sceneJson.size();
+            if (result.size() >= screens::MaximumRevisionScreens || bytes > screens::MaximumScreenListBytes
+                || !screens::validateScreenSceneRecord(scene))
+                reject(DbErrorCode::InvalidData, "画面无效或超过读取预算", "ENGINEERING_SCREEN_INVALID");
+            result.append(std::move(scene));
+        }
+        return result;
+    }
+    AuxiliaryBackupConfiguration auxiliaryConfiguration(const ProjectRevision &revision) {
+        const auto &id = revision.revisionId;
+        AuxiliaryBackupConfiguration result;
+        result.screens = screenRecords(revision.projectId, id);
+        auto rules = query(alarm_storage::selectRule + "WHERE a.revision_id=? ORDER BY a.rule_id LIMIT "
+            + QString::number(alarm::MaximumRevisionAlarmRules + 1), {id});
+        while (rules.next()) {
+            auto rule = alarm_storage::readRule(alarm_storage::readRow(rules));
+            if (!rule) throw Failure{rule.error()};
+            result.alarms.append(rule.value());
+        }
+        auto controls = query("SELECT row_version,targets_json FROM project_control_targets WHERE revision_id=?", {id});
+        if (controls.next()) {
+            control::ControlTargetSet set;
+            if (!decodeStoredControlTargets(db, controls.value(1).toByteArray(), &set)
+                || set.rowVersion != controls.value(0).toULongLong())
+                reject(DbErrorCode::InvalidData, "控制配置无法读取", "AUXILIARY_BACKUP_CONTROL_INVALID");
+            set.revisionRowVersion = revision.rowVersion;
+            result.controls = std::move(set);
+        }
+        auto calculations = query("SELECT row_version,configuration_json FROM project_calculation_configs WHERE revision_id=?", {id});
+        if (calculations.next()) {
+            const auto bytes = calculations.value(1).toByteArray();
+            result.calculations = CalculationConfigurationRecord{revision.projectId, id, calculations.value(0).toULongLong(),
+                bytes, QCryptographicHash::hash(bytes, QCryptographicHash::Sha256)};
+        }
+        return result;
+    }
+    void installAuxiliaryConfiguration(const AuxiliaryBackupConfiguration &aux, const EngineeringWriteContext &context) {
+        for (const auto &scene : aux.screens)
+            query("INSERT INTO project_screen_scenes(revision_id,screen_id,row_version,scene_json) VALUES(?,?,1,?)",
+                {scene.revisionId, scene.screenId, scene.sceneJson});
+        for (const auto &entry : aux.alarms) {
+            const auto &rule = entry.rule;
+            auto conditions = QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();
+            for (const auto *key : {"projectId","configRevision","ruleId","nodeId","ruleVersion","pointId","bindingId","channelId"})
+                conditions.remove(key);
+            const QVariant noSource(QMetaType::fromType<QString>());
+            query("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES(?,?,?,?,?,?,?,?,1,?)",
+                {rule.configRevision, rule.ruleId, rule.calculation ? noSource : rule.nodeId, rule.ruleVersion, rule.pointId,
+                 rule.calculation ? noSource : rule.bindingId, rule.calculation ? noSource : rule.channelId, entry.enabled,
+                 QJsonDocument(conditions).toJson(QJsonDocument::Compact)});
+        }
+        if (aux.controls) {
+            const auto &set = *aux.controls;
+            const auto header = controlConfigurationHeader(set);
+            if (header.isEmpty()) reject(DbErrorCode::InvalidData, "控制配置无效", "AUXILIARY_BACKUP_CONTROL_INVALID");
+            query("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES(?,1,?)", {set.revisionId, header});
+            if (!writeControlConfigurationItems(db, set))
+                reject(DbErrorCode::Internal, "控制项写入失败", "AUXILIARY_RESTORE_CONTROL_WRITE_FAILED");
+        }
+        if (aux.calculations)
+            query("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES(?,1,?)",
+                {aux.calculations->revisionId, aux.calculations->configurationJson});
+        authorize(context);
+    }
+    ProjectRevision createRestoreDraft(const EngineeringInputState &target, const QString &newId) {
+        const auto project = projectRecord(target.project.projectId, true);
+        const auto baseline = revisionRecord(project.projectId, target.revision.revisionId, true);
+        const auto input = setupRecord(project.projectId, baseline.revisionId, true);
+        if (project.status == ProjectStatus::Disabled || project.rowVersion != target.project.rowVersion
+            || baseline.rowVersion != target.revision.rowVersion || input.rowVersion != target.setup.rowVersion
+            || (baseline.status != ProjectRevisionStatus::Draft && baseline.revisionId != project.activeRevisionId)
+            || (input.rowVersion && QJsonDocument::fromJson(input.setupJson).object()["scheme"] != "auxiliary"))
+            reject(DbErrorCode::Conflict, "目标工程已变化，请重新预览", "AUXILIARY_RESTORE_TARGET_CHANGED");
+        auto next = query("SELECT COALESCE(MAX(revision_number),0)+1 FROM project_revisions WHERE project_id=?", {project.projectId});
+        if (!next.next()) reject(DbErrorCode::Internal, "修订号分配失败", "AUXILIARY_RESTORE_REVISION_INVALID");
+        query("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) "
+              "VALUES(?,?,NULLIF(?,''),?,'draft',?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+              {newId, project.projectId, project.activeRevisionId, next.value(0), QStringLiteral("从辅控工程备份还原")});
+        query("UPDATE projects SET row_version=row_version+1,updated_at=UTC_TIMESTAMP(6) WHERE project_id=?", {project.projectId});
+        return revisionRecord(project.projectId, newId);
     }
     void verify(const EngineeringInputState &expected) {
         const auto p=projectRecord(expected.project.projectId,true);const auto r=revisionRecord(p.projectId,expected.revision.revisionId,true);
@@ -466,10 +555,7 @@ DbResult<EngineeringSnapshot> MySqlEngineeringSetupRepository::snapshot(QStringV
         while(points.next())s.points.append(m_impl->point(points,projectId,revisionId));
         if(s.channels.size()>256||s.points.size()>quickRowLimit)reject(DbErrorCode::InvalidData,QStringLiteral("当前工程超过自动组态预算，请继续使用详细配置"),QStringLiteral("ENGINEERING_SNAPSHOT_BUDGET"));
         s.directory=m_impl->directory(projectId,revisionId);
-        auto scenes=m_impl->query(QStringLiteral("SELECT screen_id,row_version,scene_json FROM project_screen_scenes WHERE revision_id=? ORDER BY screen_id LIMIT 101"),{revisionId.toString()});qsizetype totalSceneBytes=0;
-        while(scenes.next()){screens::ScreenSceneRecord r{projectId.toString(),revisionId.toString(),scenes.value(0).toString(),scenes.value(1).toULongLong(),scenes.value(2).toByteArray()};totalSceneBytes+=r.sceneJson.size();
-            if(!screens::validateScreenSceneRecord(r)||totalSceneBytes>screens::MaximumScreenListBytes)reject(DbErrorCode::InvalidData,QStringLiteral("画面无效或超过读取预算"),QStringLiteral("ENGINEERING_SCREEN_INVALID"));s.screens.append(r);}
-        if(s.screens.size()>screens::MaximumRevisionScreens)reject(DbErrorCode::InvalidData,QStringLiteral("画面数量超限"),QStringLiteral("ENGINEERING_SCREEN_BUDGET"));
+        s.screens = m_impl->screenRecords(projectId, revisionId);
         transaction.commit();return Result::success(std::move(s));
     }catch(const Failure &e){return Result::failure(e.error);}
 }
@@ -493,6 +579,11 @@ DbResult<ForwardBackupInventory> MySqlEngineeringSetupRepository::forwardBackupI
         result.project = m_impl->projectRecord(projectId);
         result.revision = m_impl->revisionRecord(projectId, revisionId);
         result.setup = m_impl->setupRecord(projectId, revisionId);
+        if (control.auxiliary && !result.setup.rowVersion) {
+            // Manually modeled revisions can predate engineering input records.
+            result.setup.rowVersion = 1;
+            result.setup.setupJson = QJsonDocument(emptyEngineeringSetup(projectId,u"auxiliary")).toJson(QJsonDocument::Compact);
+        }
         auto channels = m_impl->query(QStringLiteral("SELECT channel_id,node_id,channel_role,protocol_id,enabled,row_version,protocol_config,created_at,updated_at FROM project_channels WHERE revision_id=? ORDER BY channel_id LIMIT 257"), {revisionId.toString()});
         while (channels.next()) {
             Channel c; c.projectId = projectId.toString(); c.revisionId = revisionId.toString();
@@ -546,6 +637,7 @@ DbResult<ForwardBackupInventory> MySqlEngineeringSetupRepository::forwardBackupI
             result.assignments->assignments.append({assignments.value(0).toString(),assignments.value(1).toString(),assignments.value(2).toString(),assignments.value(3).toULongLong()});
         }
         QString error;
+        if (control.auxiliary) result.auxiliary = m_impl->auxiliaryConfiguration(result.revision);
         if (!validateForwardBackupInventory(result, &error))
             reject(DbErrorCode::InvalidData, QStringLiteral("备份候选范围或引用无法核验"), error);
         check(); transaction.commit(); check();
@@ -690,42 +782,48 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::importForwardC
     using Result=DbResult<EngineeringWriteResult>;
     try {
         m_impl->thread();validateContext(context);
-        const auto binding=forwardImportRequestSha256(target,zipSha256,nodeMap);
+        const auto binding=forwardImportRequestSha256(target,zipSha256,nodeMap,source.auxiliary.has_value());
         if(binding.isEmpty()||binding!=context.requestSha256)
             reject(DbErrorCode::InvalidData,"导入请求绑定无效","FORWARD_IMPORT_BINDING_INVALID");
         Transaction transaction(m_impl->db);m_impl->projectRecord(target.project.projectId,true);
-        if(auto replay=m_impl->replay(target.project.projectId,context,u"forwardImport")){
-            if(replay->operation.revisionId!=target.revision.revisionId)
+        const bool auxiliary = source.auxiliary.has_value();
+        // An auxiliary restore initializes a separate revision with a stable identity.
+        const auto revision = auxiliary ? context.operationId : target.revision.revisionId;
+        const auto action = auxiliary ? QStringLiteral("initialize") : QStringLiteral("forwardImport");
+        if(auto replay=m_impl->replay(target.project.projectId,context,action)){
+            if(replay->operation.revisionId!=revision)
                 reject(DbErrorCode::Conflict,"原操作属于不同修订","ENGINEERING_OPERATION_CONFLICT");
             transaction.commit();return Result::success(*replay);
         }
-        if(!target.setup.rowVersion||target.setup.rowVersion==std::numeric_limits<quint64>::max())
+        if((!auxiliary && !target.setup.rowVersion)||target.setup.rowVersion==std::numeric_limits<quint64>::max())
             reject(DbErrorCode::InvalidData,"目标输入版本无效","FORWARD_IMPORT_TARGET_INVALID");
         ForwardBackupInventory candidate;QString error;
-        if(!prepareForwardConfigurationImport(source,target.project,target.revision,target.setup.rowVersion+1,nodeMap,&candidate,&error))
+        auto draft = auxiliary ? m_impl->createRestoreDraft(target, revision) : target.revision;
+        if(!prepareForwardConfigurationImport(source,target.project,draft,auxiliary ? 1 : target.setup.rowVersion+1,nodeMap,&candidate,&error))
             reject(DbErrorCode::InvalidData,"导入配置或节点映射无效",error);
-        QJsonObject current;
-        if(!decodeEngineeringSetup(target.setup.setupJson,&current))
-            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
-        if(current.value("historyRecordingEnabled")==QJsonValue(false))current.remove("historyRecordingEnabled");
-        if(current!=emptyEngineeringSetup(target.project.projectId,u"forward"))
-            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
-        m_impl->verify(target);authorize(context);
-        const auto revision=target.revision.revisionId;
-        const auto countsSql=QStringLiteral("SELECT (SELECT COUNT(*) FROM project_channels WHERE revision_id=?),"
-            "(SELECT COUNT(*) FROM logical_points WHERE revision_id=?),(SELECT COUNT(*) FROM project_forwarding_configs WHERE revision_id=?),"
-            "(SELECT COUNT(*) FROM project_engineering_point_baselines WHERE revision_id=?),(SELECT COUNT(*) FROM project_equipment_directories WHERE revision_id=?),"
-            "(SELECT COUNT(*) FROM project_point_assignment_sets WHERE revision_id=?),(SELECT COUNT(*) FROM project_point_assignments WHERE revision_id=?),"
-            "(SELECT COUNT(*) FROM project_screen_scenes WHERE revision_id=?),(SELECT COUNT(*) FROM project_calculation_configs WHERE revision_id=?)");
-        auto counts=m_impl->query(countsSql,{revision,revision,revision,revision,revision,revision,revision,revision,revision});
-        if(!counts.next())reject(DbErrorCode::Unavailable,"无法读取目标工程","FORWARD_IMPORT_TARGET_INVALID");
-        for(int i=0;i<9;++i)if(counts.value(i).toULongLong())
-            reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
-        auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{target.project.projectId});
-        QStringList stagedIds;while(staged.next())stagedIds.append(staged.value(0).toString());
-        if(stagedIds.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");
-        for(const auto &id:stagedIds){auto task=m_impl->stagedTask(target.project.projectId,id);
-            if(task&&task->revisionId==revision)reject(DbErrorCode::Conflict,"目标工程存在候选任务","FORWARD_IMPORT_TARGET_NOT_EMPTY");}
+        if (!auxiliary) {
+            QJsonObject current;
+            if(!decodeEngineeringSetup(target.setup.setupJson,&current))
+                reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+            if(current.value("historyRecordingEnabled")==QJsonValue(false))current.remove("historyRecordingEnabled");
+            if(current!=emptyEngineeringSetup(target.project.projectId,u"forward"))
+                reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+            m_impl->verify(target);authorize(context);
+            const auto countsSql=QStringLiteral("SELECT (SELECT COUNT(*) FROM project_channels WHERE revision_id=?),"
+                "(SELECT COUNT(*) FROM logical_points WHERE revision_id=?),(SELECT COUNT(*) FROM project_forwarding_configs WHERE revision_id=?),"
+                "(SELECT COUNT(*) FROM project_engineering_point_baselines WHERE revision_id=?),(SELECT COUNT(*) FROM project_equipment_directories WHERE revision_id=?),"
+                "(SELECT COUNT(*) FROM project_point_assignment_sets WHERE revision_id=?),(SELECT COUNT(*) FROM project_point_assignments WHERE revision_id=?),"
+                "(SELECT COUNT(*) FROM project_screen_scenes WHERE revision_id=?),(SELECT COUNT(*) FROM project_calculation_configs WHERE revision_id=?)");
+            auto counts=m_impl->query(countsSql,{revision,revision,revision,revision,revision,revision,revision,revision,revision});
+            if(!counts.next())reject(DbErrorCode::Unavailable,"无法读取目标工程","FORWARD_IMPORT_TARGET_INVALID");
+            for(int i=0;i<9;++i)if(counts.value(i).toULongLong())
+                reject(DbErrorCode::Conflict,"目标工程已有配置","FORWARD_IMPORT_TARGET_NOT_EMPTY");
+            auto staged=m_impl->query("SELECT task_id FROM project_engineering_staging_tasks WHERE project_id=? LIMIT 33",{target.project.projectId});
+            QStringList stagedIds;while(staged.next())stagedIds.append(staged.value(0).toString());
+            if(stagedIds.size()>32)reject(DbErrorCode::CapacityExceeded,"候选任务超过预算","ENGINEERING_STAGING_BUDGET");
+            for(const auto &id:stagedIds){auto task=m_impl->stagedTask(target.project.projectId,id);
+                if(task&&task->revisionId==revision)reject(DbErrorCode::Conflict,"目标工程存在候选任务","FORWARD_IMPORT_TARGET_NOT_EMPTY");}
+        }
         for(const auto &c:candidate.channels){authorize(context);
             m_impl->query("INSERT INTO project_channels(revision_id,channel_id,node_id,channel_role,protocol_id,enabled,row_version,created_at,updated_at,protocol_config) VALUES(?,?,?,?,?,?,1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),?)",
                 {revision,c.channelId,c.nodeId,channelRoleName(c.role),c.protocolId,c.enabled,c.iec104Client?QVariant(QString::fromUtf8(encodeIec104ClientSettings(*c.iec104Client))):QVariant{}});}
@@ -752,8 +850,9 @@ DbResult<EngineeringWriteResult> MySqlEngineeringSetupRepository::importForwardC
             flushAssignments();
         }
         if(candidate.forwarding)m_impl->query("INSERT INTO project_forwarding_configs(revision_id,row_version,configuration_json) VALUES(?,1,?)",{revision,candidate.forwarding->configurationJson});
+        if (candidate.auxiliary) m_impl->installAuxiliaryConfiguration(*candidate.auxiliary, context);
         m_impl->writeSetup(revision,candidate.setup.rowVersion,candidate.setup.setupJson);m_impl->advanceRevision(revision);
-        const auto result=m_impl->receipt(target.project.projectId,revision,QStringLiteral("forwardImport"),candidate.setup.rowVersion,candidate.revision.rowVersion,context);
+        const auto result=m_impl->receipt(target.project.projectId,revision,action,candidate.setup.rowVersion,candidate.revision.rowVersion,context,auxiliary?QStringLiteral("auxiliaryRestore"):QString{});
         authorize(context);transaction.commit();return Result::success(result);
     }catch(const Failure &e){return Result::failure(e.error);}
 }

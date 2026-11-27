@@ -638,7 +638,12 @@ function renderEngineering() {
     onSetupRead:result=>{if(!current()||result.revisionId!==data.channelRevisionId)return;const next=!!result.generated;if(data.setupGeneration?.projectId===projectId&&data.setupGeneration?.revisionId===result.revisionId&&data.setupGeneration.generated===next)return;data.setupGeneration={projectId,revisionId:result.revisionId,generated:next};renderEngineering();},
     onCommitted:result=>{
       if(!current())return;
-      if(result.generated)data.setupGeneration={projectId,revisionId:result.revisionId,generated:true};
+      if(result.restoredFromBackup){
+        data.browsingPublished=false;
+        data.editingRequested=true;
+        data.draftsLoaded=false;
+      }
+      if(result.generated||result.restoredFromBackup)data.setupGeneration={projectId,revisionId:result.revisionId,generated:!!result.generated};
       data.setupReviewNotes={revisionId:result.revisionId,rowVersion:result.revisionRowVersion,notes:result.reviewNotes||[]};
       for(const editor of ['channel','point','binding','screen','alarm','equipment','forwarding','control']){data[`${editor}RevisionId`]=result.revisionId;data[`${editor}RefreshVersion`]++;}
       selectedProject.name=result.projectName;

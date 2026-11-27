@@ -15,6 +15,10 @@ namespace {
 constexpr quint64 MaxArchive = 512ULL * 1024 * 1024;
 constexpr quint64 MaxManifest = 16384;
 constexpr qsizetype Chunk = 65536;
+QString archiveFormat(const ForwardConfigurationCaptureControl &control) {
+    return control.auxiliary ? QStringLiteral("powercommscada.auxiliary.project")
+                             : QStringLiteral("powercommscada.forward.configuration");
+}
 struct Entry { QByteArray name; quint32 crc=0, compressed=0, expanded=0, offset=0; };
 bool fail(QString *error, const char *code) { if(error)*error=QString::fromLatin1(code); return false; }
 void u16(QByteArray &b, quint16 n) { char t[2]; qToLittleEndian(n,t); b.append(t,2); }
@@ -106,7 +110,7 @@ bool writeForwardConfigurationZip(QStringView path,const ForwardBackupInventory 
     const auto inputPath=directory.filePath("configuration.ndjson");
     if(!writeForwardConfigurationCapture(inputPath,inventory,metadata,control,error))return false;
     QFile input(inputPath);if(!input.open(QIODevice::ReadOnly))return fail(error,"FORWARD_ZIP_READ_FAILED");
-    const auto manifest=QJsonDocument(QJsonObject{{"format","powercommscada.forward.configuration"},{"version",1},
+    const auto manifest=QJsonDocument(QJsonObject{{"format",archiveFormat(control)},{"version",1},
         {"projectId",inventory.project.projectId},{"revisionId",inventory.revision.revisionId},
         {"snapshotTimeUtc",metadata.snapshotTimeUtc.toUTC().toString(Qt::ISODateWithMs)},
         {"channelCount",int(inventory.channels.size())},{"pointCount",int(inventory.points.size())}}).toJson(QJsonDocument::Compact);
@@ -165,7 +169,7 @@ bool readForwardConfigurationZip(QIODevice &source,const ForwardConfigurationCap
     }
     if(next!=centralOffset||!decoded.flush())return fail(error,"FORWARD_ZIP_ENTRY_INVALID");
     const auto object=QJsonDocument::fromJson(manifest).object();
-    if(object.size()!=7||object.value("format")!="powercommscada.forward.configuration"||object.value("version")!=1
+    if(object.size()!=7||object.value("format")!=archiveFormat(control)||object.value("version")!=1
         ||!object.value("channelCount").isDouble()||!object.value("pointCount").isDouble()
         ||!QDateTime::fromString(object.value("snapshotTimeUtc").toString(),Qt::ISODateWithMs).isValid())
         return fail(error,"FORWARD_ZIP_MANIFEST_INVALID");

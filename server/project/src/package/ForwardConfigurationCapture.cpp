@@ -5,8 +5,11 @@
 #include "powercommscada/project/ForwardingConfigurationPackageCodec.h"
 #include "powercommscada/project/EquipmentDirectoryPackageCodec.h"
 #include "powercommscada/project/EquipmentScopePackageCodec.h"
+#include "powercommscada/project/AlarmRulePackageCodec.h"
+#include "powercommscada/project/CalculationConfigurationPackageCodec.h"
+#include "powercommscada/project/ControlPackageCodec.h"
+#include "powercommscada/project/ScreenScenePackageCodec.h"
 #include <QCryptographicHash>
-#include <QDir>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -22,7 +25,10 @@ constexpr quint64 MaximumDecodedCharge = 1024ULL * 1024 * 1024;
 constexpr quint64 MaximumFileBytes = 512ULL * 1024 * 1024;
 constexpr qsizetype MaximumRecordBytes = 200 * 1024 * 1024;
 constexpr quint64 MaximumRecords = 405000;
-const QByteArray Magic("POWERCOMMSCADA-FORWARD-CONFIG-1\n");
+QByteArray magic(bool auxiliary) {
+    return auxiliary ? QByteArrayLiteral("POWERCOMMSCADA-AUXILIARY-PROJECT-1\n")
+                     : QByteArrayLiteral("POWERCOMMSCADA-FORWARD-CONFIG-1\n");
+}
 bool fail(QString *error, const char *code) {
     if (error) *error = QString::fromLatin1(code);
     return false;
@@ -53,6 +59,8 @@ bool writeForwardConfigurationCapture(QStringView path, const ForwardBackupInven
     QString *error)
 {
     if (error) error->clear();
+    const auto Magic = magic(control.auxiliary);
+    if (control.auxiliary != inventory.auxiliary.has_value()) return fail(error, "BACKUP_BUSINESS_MISMATCH");
     if (!control.check(error) || !validateForwardBackupInventory(inventory, error)) return false;
     if (!id(metadata.packageId) || !id(metadata.sourceDeploymentId) || !id(metadata.sourceIdentityDomainId)
         || metadata.producerVersion.trimmed().isEmpty() || metadata.producerVersion.size() > 64
@@ -112,6 +120,15 @@ bool writeForwardConfigurationCapture(QStringView path, const ForwardBackupInven
             }
         }
     }
+    if (inventory.auxiliary) {
+        const auto &aux = *inventory.auxiliary;
+        for (const auto &screen : aux.screens)
+            if (!append(ScreenScenePackageCodec::encode(screen, PackageCoverage::FullBackup), true)) return false;
+        for (const auto &rule : aux.alarms)
+            if (!append(AlarmRulePackageCodec::encode(rule, PackageCoverage::FullBackup), true)) return false;
+        if (aux.controls && !append(ControlTargetPackageCodec::encode(*aux.controls), true)) return false;
+        if (aux.calculations && !append(CalculationConfigurationPackageCodec::encode(*aux.calculations), true)) return false;
+    }
     const auto footer = json({{"recordType", "forwardConfigurationEnd"}, {"recordCount", QString::number(count)},
                               {"sha256", QString::fromLatin1(hash.result().toHex())}}) + '\n';
     if (quint64(footer.size()) > MaximumFileBytes - total || file.write(footer) != footer.size() || !file.flush())
@@ -132,6 +149,7 @@ bool readForwardConfigurationCapture(QIODevice &source, const ForwardConfigurati
     if (error) error->clear();
     if (!out) return fail(error, "FORWARD_CAPTURE_OUTPUT_REQUIRED");
     *out = {};
+    const auto Magic = magic(control.auxiliary);
     if (!control.check(error)) return false;
     if (!source.isOpen() || !source.isReadable() || source.isSequential() || !source.seek(0)
         || source.size() < Magic.size() || quint64(source.size()) > MaximumFileBytes)
@@ -151,6 +169,7 @@ bool readForwardConfigurationCapture(QIODevice &source, const ForwardConfigurati
         || !QDateTime::fromString(header.value("snapshotTimeUtc").toString(), Qt::ISODateWithMs).isValid())
         return fail(error, "FORWARD_CAPTURE_HEADER_INVALID");
     ForwardBackupInventory candidate;
+    if (control.auxiliary) candidate.auxiliary.emplace();
     bool projectSeen = false, revisionSeen = false, setupSeen = false, forwardingSeen = false, directorySeen = false, assignmentsSeen = false, ended = false;
     int nextSegment = 0, expectedAssignments = 0;
     quint64 charged = 0, count = 0;
@@ -213,6 +232,22 @@ bool readForwardConfigurationCapture(QIODevice &source, const ForwardConfigurati
             }
             ++nextSegment;
             if(candidate.assignments->assignments.size()==expectedAssignments)assignmentsSeen=true;
+        } else if (candidate.auxiliary && type == u"screenScene" && candidate.auxiliary->screens.size() < screens::MaximumRevisionScreens) {
+            screens::ScreenSceneRecord value;
+            if (!ScreenScenePackageCodec::decode(line, mode, {}, &value, error)) return false;
+            candidate.auxiliary->screens.append(std::move(value));
+        } else if (candidate.auxiliary && type == u"alarmRule" && candidate.auxiliary->alarms.size() < alarm::MaximumRevisionAlarmRules) {
+            alarm::AlarmRuleRecord value;
+            if (!AlarmRulePackageCodec::decode(line, mode, {}, &value, error)) return false;
+            candidate.auxiliary->alarms.append(std::move(value));
+        } else if (candidate.auxiliary && type == u"controlTargets" && !candidate.auxiliary->controls) {
+            control::ControlTargetSet value;
+            if (!ControlTargetPackageCodec::decode(line, mode, {}, &value, error)) return false;
+            candidate.auxiliary->controls = std::move(value);
+        } else if (candidate.auxiliary && type == u"calculationConfiguration" && !candidate.auxiliary->calculations) {
+            CalculationConfigurationRecord value;
+            if (!CalculationConfigurationPackageCodec::decode(line, mode, {}, &value, error)) return false;
+            candidate.auxiliary->calculations = std::move(value);
         } else return fail(error, "FORWARD_CAPTURE_RECORD_INVALID");
     }
     if (!ended || !projectSeen || !revisionSeen || !setupSeen || (nextSegment && !assignmentsSeen)

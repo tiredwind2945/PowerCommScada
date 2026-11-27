@@ -18,6 +18,7 @@ struct ForwardConfigurationCaptureControl {
     QDeadlineTimer deadline{30000};
     std::function<bool()> isCancelled;
     std::function<bool(QString *)> authorize;
+    bool auxiliary = false;
     bool check(QString *error = nullptr) const;
 };
 

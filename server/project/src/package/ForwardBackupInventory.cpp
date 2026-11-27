@@ -25,7 +25,7 @@ bool validateForwardBackupInventory(const ForwardBackupInventory &inventory, QSt
         return fail(error, "FORWARD_BACKUP_SCOPE_INVALID");
     QJsonObject setupObject;
     if (!decodeEngineeringSetup(setup.setupJson, &setupObject)
-        || setupObject.value("scheme").toString() != u"forward")
+        || setupObject.value("scheme").toString() != (inventory.auxiliary ? u"auxiliary" : u"forward"))
         return fail(error, "FORWARD_BACKUP_SCHEME_INVALID");
     if (inventory.points.size() > MaximumForwardEngineeringRows
         || inventory.baselines.size() > MaximumForwardEngineeringRows)
@@ -83,6 +83,7 @@ bool validateForwardBackupInventory(const ForwardBackupInventory &inventory, QSt
                 return fail(error, "FORWARD_BACKUP_RANGE_CHANNEL_MISSING");
     }
     equipment::EquipmentDirectory directory;
+    directory.projectId = project.projectId;
     if (inventory.directory) {
         const auto &record = *inventory.directory;
         if (record.projectId != project.projectId || record.revisionId != revision.revisionId
@@ -105,6 +106,70 @@ bool validateForwardBackupInventory(const ForwardBackupInventory &inventory, QSt
             for (const auto &item : segment.assignments) {
                 if (assigned.contains(item.pointId)) return fail(error, "FORWARD_BACKUP_ASSIGNMENTS_INVALID");
                 assigned.insert(item.pointId);
+            }
+        }
+    }
+    if (inventory.auxiliary) {
+        const auto &aux = *inventory.auxiliary;
+        QSet<QString> screenIds, deviceIds;
+        for (const auto &device : directory.equipment) deviceIds.insert(device.equipmentId);
+        qsizetype screenBytes = 0;
+        for (const auto &screen : aux.screens) {
+            screenBytes += screen.sceneJson.size();
+            QJsonObject scene;
+            if (screenBytes > screens::MaximumScreenListBytes || screenIds.contains(screen.screenId)
+                || screen.projectId != project.projectId || screen.revisionId != revision.revisionId
+                || !screens::validateScreenSceneRecord(screen) || !screens::decodeScreenScene(screen.sceneJson, &scene)
+                || !screens::validateScreenEquipmentReferences(scene, directory))
+                return fail(error, "AUXILIARY_BACKUP_SCREEN_INVALID");
+            for (const auto &binding : screens::screenPointReferences(scene))
+                if (!points.contains(binding.pointId)) return fail(error, "AUXILIARY_BACKUP_SCREEN_POINT_MISSING");
+            screenIds.insert(screen.screenId);
+        }
+        if (screenIds.size() > screens::MaximumRevisionScreens || !alarm::validateAlarmRuleDependencies(aux.alarms))
+            return fail(error, "AUXILIARY_BACKUP_DIRECTORY_INVALID");
+        QHash<QString, rules::CalculationResult> outputs;
+        if (aux.calculations) {
+            const auto &record = *aux.calculations;
+            CalculationConfiguration config;
+            if (record.projectId != project.projectId || record.revisionId != revision.revisionId
+                || !validateCalculationConfigurationRecord(record) || !decodeCalculationConfiguration(record.configurationJson, &config))
+                return fail(error, "AUXILIARY_BACKUP_CALCULATIONS_INVALID");
+            for (const auto &definition : config.definitions) {
+                if (!points.contains(definition.pointId)) return fail(error, "AUXILIARY_BACKUP_CALCULATION_POINT_MISSING");
+                for (const auto &input : definition.inputs)
+                    if (!points.contains(input.pointId)) return fail(error, "AUXILIARY_BACKUP_CALCULATION_POINT_MISSING");
+            }
+            outputs = rules::Calculations::evaluate(config, {}, 0, {});
+        }
+        for (const auto &entry : aux.alarms) {
+            const auto &rule = entry.rule;
+            if (!alarm::validateAlarmRuleRecord(entry) || rule.projectId != project.projectId
+                || rule.configRevision != revision.revisionId || !points.contains(rule.pointId)
+                || (!rule.calculation && !channels.contains(rule.channelId)))
+                return fail(error, "AUXILIARY_BACKUP_RULE_INVALID");
+            if (rule.calculation) {
+                const auto output = outputs.constFind(rule.pointId);
+                if (output == outputs.cend() || output->definitionSha256 != rule.calculation->definitionSha256)
+                    return fail(error, "AUXILIARY_BACKUP_RULE_CALCULATION_MISMATCH");
+                QSet<QString> dependencies(output->dependencies.cbegin(), output->dependencies.cend());
+                dependencies.remove(rule.pointId);
+                if (dependencies != QSet<QString>(rule.calculation->dependencies.cbegin(), rule.calculation->dependencies.cend()))
+                    return fail(error, "AUXILIARY_BACKUP_RULE_CALCULATION_MISMATCH");
+            }
+        }
+        if (aux.controls) {
+            const auto &set = *aux.controls;
+            if (!control::validateControlTargetSet(set) || set.projectId != project.projectId || set.revisionId != revision.revisionId)
+                return fail(error, "AUXILIARY_BACKUP_CONTROL_INVALID");
+            for (const auto &target : set.targets) {
+                if ((!target.equipmentId.isEmpty() && !deviceIds.contains(target.equipmentId))
+                    || (!target.pointId.isEmpty() && !points.contains(target.pointId))
+                    || (target.feedback && !points.contains(target.feedback->pointId))
+                    || (target.protocolControl && !channels.contains(target.protocolControl->channelId)))
+                    return fail(error, "AUXILIARY_BACKUP_CONTROL_REFERENCE_INVALID");
+                for (const auto &permit : target.permissives)
+                    if (!points.contains(permit.pointId)) return fail(error, "AUXILIARY_BACKUP_CONTROL_REFERENCE_INVALID");
             }
         }
     }

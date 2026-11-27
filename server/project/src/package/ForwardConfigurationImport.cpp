@@ -19,26 +19,143 @@ bool mapField(QJsonObject &object,const char *name,const QHash<QString,QString> 
     auto node=object.value(name).toString();if(!mapNode(&node,map))return false;
     object[name]=node;return true;
 }
+// Scene bindings (including status bindings) and auxiliary forwarding targets
+// use the same nodeId field. Original engineering files never enter this walk.
+QJsonValue visitNodeFields(QJsonValue value, const std::function<void(QString &)> &visit) {
+    if (value.isArray()) {
+        auto array = value.toArray();
+        for (qsizetype i = 0; i < array.size(); ++i) array[i] = visitNodeFields(array[i], visit);
+        return array;
+    }
+    if (!value.isObject()) return value;
+    auto object = value.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (it.key() == u"nodeId" && it.value().isString()) {
+            auto id = it.value().toString();
+            visit(id);
+            it.value() = id;
+        } else if (it.value().isArray() || it.value().isObject()) {
+            it.value() = visitNodeFields(it.value(), visit);
+        }
+    }
+    return object;
+}
+
+bool updateAuxiliaryReferences(AuxiliaryBackupConfiguration &aux, QJsonObject &setup,
+    const QString &projectId, const QString &revisionId, const std::function<void(QString &)> &visit) {
+    const auto scene = [&](QJsonObject object) {
+        object["projectId"] = projectId;
+        if (object.contains("elements")) object["elements"] = visitNodeFields(object["elements"], visit);
+        return object;
+    };
+    auto generated = setup.value("generated").toObject();
+    if (generated.contains("screens")) {
+        auto screens = generated["screens"].toObject();
+        for (auto it = screens.begin(); it != screens.end(); ++it) it.value() = scene(it.value().toObject());
+        generated["screens"] = screens;
+        setup["generated"] = generated;
+    }
+    if (setup.contains("auxiliaryDraft")) {
+        auto draft = setup["auxiliaryDraft"].toObject();
+        draft["forwardingTargets"] = visitNodeFields(draft["forwardingTargets"], visit);
+        setup["auxiliaryDraft"] = draft;
+    }
+    for (auto &screen : aux.screens) {
+        screen.projectId = projectId;
+        screen.revisionId = revisionId;
+        screen.rowVersion = 1;
+        screen.sceneJson = QJsonDocument(scene(QJsonDocument::fromJson(screen.sceneJson).object())).toJson(QJsonDocument::Compact);
+    }
+    for (auto &record : aux.alarms) {
+        record.rule.projectId = projectId;
+        record.rule.configRevision = revisionId;
+        record.rowVersion = 1;
+        visit(record.rule.nodeId);
+    }
+    if (aux.controls) {
+        auto &set = *aux.controls;
+        set.projectId = projectId;
+        set.revisionId = revisionId;
+        set.rowVersion = set.revisionRowVersion = 1;
+        for (auto &target : set.targets) {
+            target.configRevision = revisionId;
+            visit(target.nodeId);
+            for (auto &permit : target.permissives) visit(permit.nodeId);
+        }
+        for (auto &entry : set.scenes) if (entry.trigger) visit(entry.trigger->nodeId);
+    }
+    if (aux.calculations) {
+        auto &record = *aux.calculations;
+        CalculationConfiguration config;
+        if (!decodeCalculationConfiguration(record.configurationJson, &config)) return false;
+        config.projectId = record.projectId = projectId;
+        config.revisionId = record.revisionId = revisionId;
+        for (auto &definition : config.definitions)
+            for (auto &input : definition.inputs) visit(input.nodeId);
+        record.rowVersion = 1;
+        record.configurationJson = encodeCalculationConfiguration(config);
+        record.sha256 = QCryptographicHash::hash(record.configurationJson, QCryptographicHash::Sha256);
+        const auto previews = rules::Calculations::evaluate(config, {}, 0, {});
+        for (auto &entry : aux.alarms) {
+            if (!entry.rule.calculation) continue;
+            const auto found = previews.constFind(entry.rule.pointId);
+            if (found == previews.cend()) return false;
+            entry.rule.calculation->definitionSha256 = found->definitionSha256;
+        }
+    }
+    return true;
+}
+}
+QSet<QString> auxiliaryConfigurationNodes(const ForwardBackupInventory &inventory) {
+    QSet<QString> result;
+    if (!inventory.auxiliary) return result;
+    const auto &aux = *inventory.auxiliary;
+    auto add = [&](const QString &id) { if (!id.isEmpty() && id != u"unassigned") result.insert(id); };
+    auto addScene = [&](const QJsonObject &scene) {
+        for (const auto &binding : screens::screenPointReferences(scene)) add(binding.nodeId);
+    };
+    auto setup = QJsonDocument::fromJson(inventory.setup.setupJson).object();
+    for (const auto &target : setup.value("auxiliaryDraft").toObject().value("forwardingTargets").toArray())
+        add(target.toObject().value("nodeId").toString());
+    const auto generated = setup.value("generated").toObject().value("screens").toObject();
+    for (const auto &scene : generated) addScene(scene.toObject());
+    for (const auto &screen : aux.screens) addScene(QJsonDocument::fromJson(screen.sceneJson).object());
+    for (const auto &entry : aux.alarms) add(entry.rule.nodeId);
+    if (aux.controls) {
+        for (const auto &target : aux.controls->targets) {
+            add(target.nodeId);
+            for (const auto &permit : target.permissives) add(permit.nodeId);
+        }
+        for (const auto &scene : aux.controls->scenes) if (scene.trigger) add(scene.trigger->nodeId);
+    }
+    if (aux.calculations) {
+        CalculationConfiguration config;
+        if (decodeCalculationConfiguration(aux.calculations->configurationJson, &config))
+            for (const auto &definition : config.definitions)
+                for (const auto &input : definition.inputs) add(input.nodeId);
+    }
+    return result;
 }
 QString forwardImportUnresolvedNodeKey(QStringView channelId) {
     if(!equipment::isEquipmentIdentifier(channelId))return {};
     return QStringLiteral("source-")+QString::fromLatin1(QCryptographicHash::hash(channelId.toString().toUtf8(),QCryptographicHash::Sha256).toHex().left(40));
 }
 QByteArray forwardImportRequestSha256(const EngineeringInputState &target,QByteArrayView zipSha256,
-    const QHash<QString,QString> &nodeMap) {
+    const QHash<QString,QString> &nodeMap, bool auxiliary) {
     const auto hex=zipSha256.toByteArray();
     if(hex.size()!=64||QByteArray::fromHex(hex).toHex()!=hex||!validateProject(target.project)
         ||!validateProjectRevision(target.revision)||target.revision.projectId!=target.project.projectId
         ||target.setup.projectId!=target.project.projectId||target.setup.revisionId!=target.revision.revisionId
-        ||!target.setup.rowVersion)return {};
+        ||(!auxiliary && !target.setup.rowVersion))return {};
     QJsonObject nodes;
     for(auto it=nodeMap.cbegin();it!=nodeMap.cend();++it){
         if(!equipment::isEquipmentIdentifier(it.key())||!equipment::isEquipmentIdentifier(it.value()))return {};
         nodes.insert(it.key(),it.value());
     }
-    const auto binding=QJsonObject{{"schemaVersion",1},{"projectId",target.project.projectId},{"revisionId",target.revision.revisionId},
+    auto binding=QJsonObject{{"schemaVersion",1},{"projectId",target.project.projectId},{"revisionId",target.revision.revisionId},
         {"projectRowVersion",QString::number(target.project.rowVersion)},{"revisionRowVersion",QString::number(target.revision.rowVersion)},
         {"setupRowVersion",QString::number(target.setup.rowVersion)},{"zipSha256",QString::fromLatin1(hex)},{"nodeMap",nodes}};
+    if (auxiliary) binding["operation"]="auxiliaryProjectRestore";
     return QCryptographicHash::hash(QJsonDocument(binding).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex();
 }
 bool prepareForwardConfigurationImport(const ForwardBackupInventory &source,
@@ -49,7 +166,7 @@ bool prepareForwardConfigurationImport(const ForwardBackupInventory &source,
     if(!validateForwardBackupInventory(source,error))return false;
     if(!validateProject(targetProject)||!validateProjectRevision(targetRevision)
         ||targetRevision.projectId!=targetProject.projectId||targetRevision.status!=ProjectRevisionStatus::Draft
-        ||!targetProject.activeRevisionId.isEmpty()||targetProject.status==ProjectStatus::Disabled
+        ||(!source.auxiliary && !targetProject.activeRevisionId.isEmpty())||targetProject.status==ProjectStatus::Disabled
         ||targetRevision.rowVersion==std::numeric_limits<quint64>::max()||!targetSetupVersionAfterCommit)
         return fail(error,"FORWARD_IMPORT_TARGET_INVALID");
     auto result=source;result.project=targetProject;result.revision=targetRevision;
@@ -102,9 +219,15 @@ bool prepareForwardConfigurationImport(const ForwardBackupInventory &source,
         item["files"]=files;sources[i]=item;
     }
     setup["sources"]=sources;
+    if (result.auxiliary) {
+        bool mapped = true;
+        if (!updateAuxiliaryReferences(*result.auxiliary, setup, targetProject.projectId, targetRevision.revisionId,
+            [&](QString &id) { if (!mapNode(&id, nodeMap)) mapped = false; }) || !mapped)
+            return fail(error, "AUXILIARY_IMPORT_REFERENCE_INVALID");
+    }
     auto generated=setup.value("generated").toObject();
     if(!generated.isEmpty()) {
-        if(!generated.value("screens").toObject().isEmpty()||!generated.value("screenKeys").toObject().isEmpty())
+        if(!source.auxiliary && (!generated.value("screens").toObject().isEmpty()||!generated.value("screenKeys").toObject().isEmpty()))
             return fail(error,"FORWARD_IMPORT_UNSUPPORTED_SCREEN");
         auto channels=generated.value("channels").toObject();
         for(auto it=channels.begin();it!=channels.end();++it){auto channel=it.value().toObject();

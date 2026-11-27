@@ -37,7 +37,7 @@ bool validSession(const identity::CurrentSessionResult &s) {
         &&s.success->authorization.authzVersion==s.success->user.authzVersion&&s.success->user.authzVersion>0
         &&identity::SessionTokenService{}.evaluate(s.success->session,s.success->user,s.evaluatedAtUtc)==identity::SessionState::Active;
 }
-bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false,bool graphicalScreens=true) {
+bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false,bool graphicalScreens=true,bool auxiliaryBackup=false) {
     if(!validSession(s))return false;
     QStringList permissions{"project.read","project.edit"};
     if(change)permissions.append({"project.import","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit"});
@@ -45,6 +45,10 @@ bool allowedEngineering(const identity::CurrentSessionResult &s,const QString &p
     if(download)permissions.append("project.export");
     if(forwardRead)permissions.append("forwarding.read");
     if(forwardWrite)permissions.append("forwarding.edit");
+    if (auxiliaryBackup && (forwardRead || forwardWrite)) {
+        permissions.append({"workspace.engineering.enter","point.read","equipment.read","screen.view","alarm.read","control.read","control.edit","rule.edit"});
+        if (forwardWrite) permissions.append("screen.edit");
+    }
     if(published)permissions.append({"channel.edit","point.edit","point.read","equipment.read"});
     identity::ResourceContext resource;resource.projectId=projectId;
     for(const auto &binding:s.success->authorization.bindings){bool matches=true;
@@ -202,9 +206,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpR
 QFuture<transport::HttpResponse> EngineeringHttpApi::uploadScl(const transport::HttpRequest &r){return handle(r,Mode::UploadScl);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::inspectScl(const transport::HttpRequest &r){return handle(r,Mode::InspectScl);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::uploadPdf(const transport::HttpRequest &r){return handle(r,Mode::UploadPdf);}
-QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackup(const transport::HttpRequest &r){return handle(r,Mode::ForwardBackup);}
-QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackupPreview(const transport::HttpRequest &r){return handle(r,Mode::ForwardBackupPreview);}
-QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackupImport(const transport::HttpRequest &r){return handle(r,Mode::ForwardBackupImport);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackup(const transport::HttpRequest &r, bool auxiliary){return handle(r,Mode::ForwardBackup, auxiliary);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackupPreview(const transport::HttpRequest &r, bool auxiliary){return handle(r,Mode::ForwardBackupPreview, auxiliary);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackupImport(const transport::HttpRequest &r, bool auxiliary){return handle(r,Mode::ForwardBackupImport, auxiliary);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::convertCad(const transport::HttpRequest &r){return handle(r,Mode::ConvertCad);}
 
 QFuture<transport::HttpResponse> EngineeringHttpApi::staging(const transport::HttpRequest &r){return handle(r,Mode::Staging);}
@@ -224,7 +228,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::startInspection(const trans
 QFuture<transport::HttpResponse> EngineeringHttpApi::stepInspection(const transport::HttpRequest &r){return handle(r,Mode::InspectionStep);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::cancelInspection(const transport::HttpRequest &r){return handle(r,Mode::InspectionCancel);}
 
-QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
+QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode,bool auxiliaryBackup) {
     const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
     const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
     const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadScl||mode==Mode::InspectScl||mode==Mode::UploadPdf||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
@@ -279,7 +283,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     }
     QString token=QString::fromLatin1(raw.value);wipe(raw.value);
     const auto sourceId=QStringLiteral("http.peer:")+QString::fromLatin1(QCryptographicHash::hash(request.peerAddress.toUtf8(),QCryptographicHash::Sha256).toHex());
-    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
+    m_pool.start(QRunnable::create([this,promise,context,query,bodyBytes=request.body,sourceId,mode,write,inspecting,stagingMode,auxiliaryBackup,token=std::move(token),deadline=QDeadlineTimer(240000)]()mutable{
         struct End{EngineeringHttpApi *self;QString &token;bool active=true;
             void release(){if(active){QMutexLocker lock(&self->m_mutex);--self->m_inFlight;active=false;}}
             ~End(){wipe(token);release();}}end{this,token};
@@ -289,7 +293,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             return submitted.result.isFinished()?submitted.result.result():identity::CurrentSessionResult{};};
         const auto fixedBusiness=m_businessSelection?m_businessSelection():m_fixedBusiness;
         const auto allowed=[&](const identity::CurrentSessionResult &session,const QString &projectId,bool change,bool download,bool published=false,bool forwardRead=false,bool forwardWrite=false) {
-            return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central");
+            return allowedEngineering(session,projectId,change,download,published,forwardRead,forwardWrite,fixedBusiness.isEmpty()||fixedBusiness=="central",fixedBusiness=="auxiliary");
         };
         auto execute=[&]()->transport::HttpResponse{
             const auto projectId=query.value("projectId");const bool change=write||mode==Mode::Operation||inspecting,download=mode==Mode::File||mode==Mode::ForwardBackup;
@@ -299,7 +303,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             if(!allowed(authorization,projectId,change,download,mode==Mode::PublishedPage,backupRead,backupWrite))return denied(context);
             auto invalid=[&](QString message=QStringLiteral("工程请求字段或版本无效")){return publicError(context,400,"ENGINEERING_REQUEST_INVALID",message);};
             if(mode==Mode::ForwardBackup||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport){
-                if(fixedBusiness!="forward")return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("仅采集转发工程支持配置备份"));
+                if (fixedBusiness != (auxiliaryBackup ? "auxiliary" : "forward"))
+                    return publicError(context,409,"ENGINEERING_BUSINESS_CONFLICT",QStringLiteral("备份类型与当前业务不一致"));
+                const qsizetype archiveLimit = (auxiliaryBackup ? 140 : 64) * 1024 * 1024;
                 auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
                 const auto actor=authorization.success->user.userId;
                 QElapsedTimer checked;checked.start();bool authorized=true;
@@ -309,7 +315,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                             &&latest.success->user.userId==actor;checked.restart();}
                     return authorized&&!deadline.hasExpired();
                 };
-                ForwardConfigurationCaptureControl control;control.deadline=deadline;
+                ForwardConfigurationCaptureControl control;control.deadline=deadline;control.auxiliary=auxiliaryBackup;
                 control.authorize=[&](QString *){return recheck();};
                 QString error;
                 if(mode==Mode::ForwardBackup){
@@ -326,16 +332,17 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     metadata.authzVersion=QString::number(authorization.success->user.authzVersion);metadata.snapshotTimeUtc=QDateTime::currentDateTimeUtc();
                     const auto path=directory.filePath("configuration.zip");
                     if(!writeForwardConfigurationZip(path,inventory,metadata,control,&error))return unavailableResponse(context,false);
-                    QFile zip(path);if(!zip.open(QIODevice::ReadOnly)||zip.size()>64*1024*1024)return unavailableResponse(context,false);
+                    QFile zip(path);if(!zip.open(QIODevice::ReadOnly))return unavailableResponse(context,false);
+                    if(zip.size()>archiveLimit)return publicError(context,422,"BACKUP_SIZE_LIMIT",QStringLiteral("备份超过单文件传输上限"));
                     transport::HttpResponse response;response.contentType="application/zip";response.body=zip.readAll();
                     if(response.body.size()!=zip.size()||!recheck(true))return denied(context);
-                    identity::audit::AuditEvent event;event.projectId=projectId;event.actorId=actor;event.action="project.forwardBackup.export";
+                    identity::audit::AuditEvent event;event.projectId=projectId;event.actorId=actor;event.action=auxiliaryBackup?"project.auxiliaryBackup.export":"project.forwardBackup.export";
                     event.subjectType="project";event.subjectId=projectId;event.outcome="success";event.moduleId="engineering";
                     event.occurredAtUtc=QDateTime::currentDateTimeUtc();event.context.requestId=context.requestId;
                     event.context.sourceId=sourceId;event.context.sessionId=authorization.success->session.sessionId;
                     event.context.authzVersion=authorization.success->user.authzVersion;event.context.configRevision=revisionId;
                     if(!m_auditRecorder||!identity::audit::validateAuditEvent(event)||!m_auditRecorder(std::move(event)))return unavailableResponse(context,false);
-                    response.headers.push_back({"Content-Disposition","attachment; filename=\"forward-configuration.zip\""});return response;
+                    response.headers.push_back({"Content-Disposition",auxiliaryBackup?"attachment; filename=\"auxiliary-project.zip\"":"attachment; filename=\"forward-configuration.zip\""});return response;
                 }
                 const auto document=QJsonDocument::fromJson(bodyBytes);if(!document.isObject())return invalid();const auto body=document.object();
                 QSet<QString> required{"schemaVersion","projectId","revisionId","zipBase64"};
@@ -344,9 +351,9 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 if(!fields(body,required)||body.value("schemaVersion")!="1"||body.value("projectId")!=projectId
                     ||!equipment::isEquipmentIdentifier(revisionId)||!body.value("zipBase64").isString())return invalid();
                 const auto encoded=body.value("zipBase64").toString().toLatin1();
-                if(encoded.isEmpty()||encoded.size()>((64*1024*1024+2)/3)*4)return invalid(QStringLiteral("压缩包超过允许大小"));
+                if(encoded.isEmpty()||encoded.size()>((archiveLimit+2)/3)*4)return invalid(QStringLiteral("压缩包超过允许大小"));
                 const auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
-                if(bytes.isEmpty()||bytes.size()>64*1024*1024||bytes.toBase64()!=encoded)return invalid(QStringLiteral("压缩包内容无效"));
+                if(bytes.isEmpty()||bytes.size()>archiveLimit||bytes.toBase64()!=encoded)return invalid(QStringLiteral("压缩包内容无效"));
                 const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
                 QBuffer input;input.setData(bytes);input.open(QIODevice::ReadOnly);ForwardBackupInventory source;QDateTime backupTime;
                 if(!readForwardConfigurationZip(input,control,&source,&error,&backupTime))
@@ -356,11 +363,14 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     QJsonObject targetSetup;
                     const bool targetValid=decodeEngineeringSetup(target.setup.setupJson,&targetSetup);
                     if(targetSetup.value("historyRecordingEnabled")==QJsonValue(false))targetSetup.remove("historyRecordingEnabled");
-                    if(target.revision.status!=ProjectRevisionStatus::Draft||!target.project.activeRevisionId.isEmpty()
+                    if (auxiliaryBackup && ((target.setup.rowVersion && (!targetValid || targetSetup["scheme"]!="auxiliary")) || target.project.status==ProjectStatus::Disabled
+                        || (target.revision.status!=ProjectRevisionStatus::Draft && target.project.activeRevisionId!=revisionId)))
+                        return publicError(context,409,"AUXILIARY_RESTORE_TARGET_INVALID",QStringLiteral("请选择当前发布版本或已保存草稿"));
+                    if(!auxiliaryBackup && (target.revision.status!=ProjectRevisionStatus::Draft||!target.project.activeRevisionId.isEmpty()
                         ||target.channelCount||target.pointCount||target.screenCount||!targetValid
-                        ||targetSetup!=emptyEngineeringSetup(projectId,u"forward"))
+                        ||targetSetup!=emptyEngineeringSetup(projectId,u"forward")))
                         return publicError(context,409,"FORWARD_IMPORT_TARGET_NOT_EMPTY",QStringLiteral("只能导入尚未发布的空白工程草稿"));
-                    QSet<QString> nodes;QHash<QString,QString> channelNodes;QJsonObject nodeLabels;auto addNode=[&](QString node){if(!node.isEmpty()&&node!="unassigned")nodes.insert(node);};
+                    auto nodes=auxiliaryConfigurationNodes(source);QHash<QString,QString> channelNodes;QJsonObject nodeLabels;auto addNode=[&](QString node){if(!node.isEmpty()&&node!="unassigned")nodes.insert(node);};
                     for(const auto &channel:source.channels){addNode(channel.nodeId);channelNodes.insert(channel.channelId,channel.nodeId);}
                     QJsonObject setup;if(!decodeEngineeringSetup(source.setup.setupJson,&setup))return unavailableResponse(context,false);
                     for(const auto &entry:setup.value("sources").toArray()){const auto item=entry.toObject();addNode(item.value("nodeId").toString());
@@ -378,24 +388,26 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                     if(!recheck(true))return denied(context);
                     return transport::HttpResponse::json({{"schemaVersion","1"},{"projectId",projectId},{"revisionId",revisionId},{"sourceProject",source.project.name},{"sourceProjectId",source.project.projectId},
                         {"backupTimeUtc",backupTime.toString(Qt::ISODateWithMs)},{"channelCount",int(source.channels.size())},{"pointCount",int(source.points.size())},
+                        {"screenCount",source.auxiliary?int(source.auxiliary->screens.size()):0},{"alarmCount",source.auxiliary?int(source.auxiliary->alarms.size()):0},
+                        {"controlCount",source.auxiliary && source.auxiliary->controls?int(source.auxiliary->controls->targets.size()):0},
                         {"destinations",destinations},{"sourceNodes",sourceArray},{"sourceNodeLabels",nodeLabels},{"targetNodes",targetArray},{"zipSha256",QString::fromLatin1(digest)},
                         {"projectRowVersion",QString::number(target.project.rowVersion)},{"revisionRowVersion",QString::number(target.revision.rowVersion)},{"setupRowVersion",QString::number(target.setup.rowVersion)}});
                 }
                 quint64 projectVersion=0,revisionVersion=0,setupVersion=0;const auto operationId=body.value("operationId").toString();
                 if(!equipment::isEquipmentIdentifier(operationId)||!version(body["expectedProjectRowVersion"],&projectVersion)
-                    ||!version(body["expectedRevisionRowVersion"],&revisionVersion)||!version(body["expectedSetupRowVersion"],&setupVersion)
+                    ||!version(body["expectedRevisionRowVersion"],&revisionVersion)||!version(body["expectedSetupRowVersion"],&setupVersion,auxiliaryBackup)
                     ||!hash(body["zipSha256"])||body["zipSha256"].toString().toLatin1()!=digest||!body["nodeMap"].isObject())return invalid();
                 const auto registered=m_nodes?m_nodes(projectId):QStringList{};QHash<QString,QString> nodeMap;const auto map=body["nodeMap"].toObject();
                 for(auto it=map.begin();it!=map.end();++it){const auto node=it.value().toString();
                     if(!equipment::isEquipmentIdentifier(it.key())||!it.value().isString()||!registered.contains(node)||node=="unassigned")return invalid(QStringLiteral("目标节点无效或不属于当前工程"));nodeMap.insert(it.key(),node);}
                 target.project.rowVersion=projectVersion;target.revision.rowVersion=revisionVersion;target.setup.rowVersion=setupVersion;
-                EngineeringWriteContext c;c.operationId=operationId;c.actorUserId=actor;c.requestSha256=forwardImportRequestSha256(target,digest,nodeMap);
+                EngineeringWriteContext c;c.operationId=operationId;c.actorUserId=actor;c.requestSha256=forwardImportRequestSha256(target,digest,nodeMap,auxiliaryBackup);
                 if(c.requestSha256.isEmpty())return invalid();
                 c.auditContext.requestId=context.requestId;c.auditContext.sourceId=sourceId;c.auditContext.sessionId=authorization.success->session.sessionId;c.auditContext.authzVersion=authorization.success->user.authzVersion;
                 c.authorize=[&]{if(!recheck(true))return false;const auto latest=m_nodes?m_nodes(projectId):QStringList{};for(const auto &n:nodeMap)if(!latest.contains(n))return false;return true;};
                 auto result=backend->importForwardConfiguration(target,source,digest,nodeMap,c);if(!result)return storage(context,result.error());
                 const auto &r=result.value().operation;
-                if(!validateEngineeringOperationRecord(r)||r.projectId!=projectId||r.revisionId!=revisionId||r.operationId!=operationId||r.actorUserId!=actor||r.action!="forwardImport"||r.requestSha256!=c.requestSha256)return unavailableResponse(context,false);
+                if(!validateEngineeringOperationRecord(r)||r.projectId!=projectId||r.revisionId!=(auxiliaryBackup?operationId:revisionId)||r.operationId!=operationId||r.actorUserId!=actor||r.action!=(auxiliaryBackup?"initialize":"forwardImport")||r.requestSha256!=c.requestSha256)return unavailableResponse(context,false);
                 return transport::HttpResponse::json(receipt(r,result.value().replayed));
             }
             const auto uploadOwner=QString::fromLatin1(QCryptographicHash::hash((projectId+":"+authorization.success->session.sessionId+":"+authorization.success->user.userId+":"+QString::number(authorization.success->user.authzVersion)).toUtf8(),QCryptographicHash::Sha256).toHex());
@@ -585,7 +597,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             auto final=[&](transport::HttpResponse response){disableCaching(&response);return response;};
             if(mode==Mode::Operation){auto found=backend->operation(projectId,query.value("operationId"));if(!found)return storage(context,found.error());if(!found.value())return publicError(context,404,"ENGINEERING_OPERATION_NOT_FOUND",QStringLiteral("操作尚无已提交凭证"));
                 if(!validateEngineeringOperationRecord(*found.value())||found.value()->projectId!=projectId||found.value()->operationId!=query.value("operationId"))return unavailableResponse(context,false);
-                if(found.value()->action=="forwardImport"&&!allowed(authorization,projectId,true,false,false,false,true))return denied(context);
+                if((found.value()->action=="forwardImport" || (fixedBusiness=="auxiliary" && found.value()->action=="initialize" && found.value()->revisionId==found.value()->operationId))&&!allowed(authorization,projectId,true,false,false,false,true))return denied(context);
                 if(found.value()->actorUserId!=authorization.success->user.userId)return denied(context);return final(transport::HttpResponse::json(receipt(*found.value(),true)));}
             EngineeringWriteContext writeContext;writeContext.operationId=operationId;writeContext.actorUserId=authorization.success->user.userId;writeContext.requestSha256=engineeringDigest(body);
             writeContext.auditContext.requestId=context.requestId;writeContext.auditContext.sourceId=sourceId;writeContext.auditContext.sessionId=authorization.success->session.sessionId;writeContext.auditContext.authzVersion=authorization.success->user.authzVersion;
@@ -804,7 +816,11 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
         };
         transport::HttpResponse response;try{
             response=execute();const auto latest=current();
-            const bool importReceipt=mode==Mode::Operation&&response.status==200&&QJsonDocument::fromJson(response.body).object().value("action")=="forwardImport";
+            bool importReceipt=false;
+            if (mode==Mode::Operation && response.status==200) {
+                const auto operation=QJsonDocument::fromJson(response.body).object();
+                importReceipt=operation["action"]=="forwardImport" || (fixedBusiness=="auxiliary" && operation["action"]=="initialize" && operation["revisionId"]==operation["operationId"]);
+            }
             if(!allowed(latest,query.value("projectId"),write||mode==Mode::Operation||inspecting,mode==Mode::File||mode==Mode::ForwardBackup,mode==Mode::PublishedPage,mode==Mode::ForwardBackup,mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport||importReceipt)) {
                 if(latest.outcome==identity::CurrentSessionOutcome::InvalidSession){response=publicError(context,401,"AUTH_SESSION_INVALID",QStringLiteral("登录会话无效"));addClearedCookies(&response);}
                 else response=validSession(latest)?denied(context):unavailableResponse(context,false);

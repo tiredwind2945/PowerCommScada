@@ -1671,6 +1671,9 @@ void Application::registerRoutes()
         m_transport->addAsyncRoute("GET","/api/v1/engineering/forward-backup",[this](const auto &r){return m_engineeringHttpApi->forwardBackup(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/forward-backup/preview",[this](const auto &r){return m_engineeringHttpApi->forwardBackupPreview(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/forward-backup/import",[this](const auto &r){return m_engineeringHttpApi->forwardBackupImport(r);});
+        m_transport->addAsyncRoute("GET","/api/v1/engineering/auxiliary-backup",[this](const auto &r){return m_engineeringHttpApi->forwardBackup(r,true);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/auxiliary-backup/preview",[this](const auto &r){return m_engineeringHttpApi->forwardBackupPreview(r,true);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/auxiliary-backup/import",[this](const auto &r){return m_engineeringHttpApi->forwardBackupImport(r,true);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/published/page",[this](const auto &r){return m_engineeringHttpApi->publishedPage(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/initialize",[this](const auto &r){return m_engineeringHttpApi->initialize(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->save(r);});

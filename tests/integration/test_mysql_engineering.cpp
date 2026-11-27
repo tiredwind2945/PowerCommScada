@@ -276,29 +276,164 @@ private slots:
             forwarding.stop();worker->stop();auth.stop();
         }
     }
+    void forwardBackupHttpUsesRealMySqlTransaction_data() {
+        QTest::addColumn<bool>("auxiliary");
+        QTest::newRow("forward") << false;
+        QTest::newRow("auxiliary") << true;
+    }
     void forwardBackupHttpUsesRealMySqlTransaction() {
+        QFETCH(bool, auxiliary);
+        const QString scheme = auxiliary ? "auxiliary" : "forward";
+        const QString sourceId = scheme + "-backup-source", targetId = scheme + "-backup-target";
+        const QString sourceDraft = sourceId + "-draft", targetDraft = targetId + "-draft";
+        const QString operation = scheme + "-import-1";
+        QJsonObject expectedFloor;
         const auto database=qEnvironmentVariable("POWERCOMMSCADA_TEST_MYSQL_DATABASE");if(!database.startsWith("powercommscada_engineering_")||qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION")!=1)QSKIP("Disposable engineering MySQL required");
         MySqlProbeConfig config;config.host="127.0.0.1";config.port=quint16(qEnvironmentVariableIntValue("POWERCOMMSCADA_TEST_MYSQL_PORT"));config.databaseName=database;config.username="root";
         const auto migrations=loadMySqlMigrations();QVERIFY(migrations);MySqlMigrationOptions options;options.connection=config;options.actor="engineering-test";options.backupConfirmed=true;
         auto migrated=MySqlMigrationRunner::apply(options,{},migrations.value());QVERIFY2(migrated,migrated?"":qPrintable(migrated.error().diagnosticCode));
         auto projects=MySqlProjectRepository::connect(config,{});QVERIFY(projects);auto connection=MySqlEngineeringSetupRepository::connect(config,{});QVERIFY(connection);auto repository=connection.takeValue();
-        for(const auto &id:{QString("http-backup-source"),QString("http-backup-target")}){Project p;p.projectId=id;p.name=id;QVERIFY(projects.value()->create(p));QVERIFY(repository->initialize(id,id+"-draft",1,id,u"forward",context(id+"-init")));}
-        auto source=repository->inputState(u"http-backup-source",u"http-backup-source-draft");QVERIFY(source);auto input=QJsonDocument::fromJson(inputs("http-backup-source")).object();input["scheme"]="forward";input["drawings"]=QJsonArray{};
+        for(const auto &id:{sourceId,targetId}){Project p;p.projectId=id;p.name=id;QVERIFY(projects.value()->create(p));QVERIFY(repository->initialize(id,id+"-draft",1,id,scheme,context(id+"-init")));}
+        auto source=repository->inputState(sourceId,sourceDraft);QVERIFY(source);auto input=QJsonDocument::fromJson(inputs(sourceId)).object();input["scheme"] = scheme;input["drawings"]=QJsonArray{};
+        const int pointCount=auxiliary?300:2;
+        if (auxiliary) {
+            auto entry=input["sources"].toArray().first().toObject();
+            auto file=entry["files"].toArray().first().toObject();
+            auto csv=QByteArray::fromBase64(file["contentBase64"].toString().toLatin1());
+            // The final logical point is a derived output, added below.
+            for (int i=2;i<pointCount-1;++i) {
+                const auto n=QByteArray::number(i);
+                csv+="t"+n+",Temperature "+n+",analog,"+QByteArray::number(100+i)+",13,degC,env"+QByteArray::number(10+i/6)+",environment\n";
+            }
+            file["contentBase64"]=QString::fromLatin1(csv.toBase64());
+            file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(csv,QCryptographicHash::Sha256).toHex());
+            entry["files"]=QJsonArray{file};input["sources"]=QJsonArray{entry};
+            input["stationInfo"]=QJsonObject{{"name",sourceId},{"voltageLevel","110"},{"city","成都"}};
+            QFile scl(QFINDTESTDATA("../forward/data/iec61850_minimal.scd"));QVERIFY(scl.open(QIODevice::ReadOnly));
+            const auto bytes=scl.readAll();
+            const auto sha=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+            input["sclOriginals"]=QJsonObject{{sha,QJsonObject{{"sha256",sha},{"bytes",bytes.size()},{"fileId","station-scl"},
+                {"name","station.scd"},{"packed",QString::fromLatin1(qCompress(bytes).toBase64())}}}};
+        }
         QVERIFY(repository->save(source.value(),source.value().setup.rowVersion,QJsonDocument(input).toJson(QJsonDocument::Compact),context("http-backup-save")));
-        auto snapshot=repository->snapshot(u"http-backup-source",u"http-backup-source-draft");QVERIFY(snapshot);const auto plan=planEngineeringSetup(snapshot.value(),{"node-1"});QVERIFY(plan.ready);QVERIFY(repository->generate(snapshot.value(),plan,context("http-backup-generate")));
+        auto snapshot=repository->snapshot(sourceId,sourceDraft);QVERIFY(snapshot);const auto plan=planEngineeringSetup(snapshot.value(),{"node-1"});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report["issues"].toArray()).toJson()).left(3000)));QVERIFY(repository->generate(snapshot.value(),plan,context("http-backup-generate")));
+        if (auxiliary) {
+            auto captured=repository->snapshot(sourceId,sourceDraft);QVERIFY(captured);
+            auto withDrawing=QJsonDocument::fromJson(captured.value().setup.setupJson).object();
+            withDrawing["drawings"]=QJsonDocument::fromJson(inputs(sourceId)).object()["drawings"];
+            QVERIFY(repository->save(captured.value(),captured.value().setup.rowVersion,
+                QJsonDocument(withDrawing).toJson(QJsonDocument::Compact),context("attach-original-drawing")));
+            const auto &point=captured.value().points.front();
+            const auto &binding=point.iec104Inputs.front();
+            auto db=QSqlDatabase::addDatabase("QMYSQL","auxiliary-backup-fixture");
+            db.setHostName(config.host);db.setPort(config.port);db.setDatabaseName(database);db.setUserName("root");QVERIFY(db.open());
+            QSqlQuery row(db);
+            auto execute=[&](const QString &sql,const QList<QVariant> &values){
+                if(!row.prepare(sql))return false;
+                for(const auto &v:values)row.addBindValue(v);
+                return row.exec();
+            };
+            QFile floor(QFINDTESTDATA("../../contracts/screens/v1/examples/cad-floor.scene.json"));QVERIFY(floor.open(QIODevice::ReadOnly));
+            auto screen=QJsonDocument::fromJson(floor.readAll()).object();screen["projectId"]=sourceId;screen["screenId"]="floor";
+            equipment::EquipmentDirectory directory;QVERIFY(equipment::decodeEquipmentDirectory(captured.value().directory.directoryJson,&directory));
+            const auto placed=std::find_if(directory.equipment.cbegin(),directory.equipment.cend(),[](const auto &d){return !d.pointBindings.isEmpty();});
+            QVERIFY(placed!=directory.equipment.cend());
+            auto cad=screen["cadBackground"].toObject();const auto drawing=withDrawing["drawings"].toArray().first().toObject();
+            cad["stationId"]=placed->stationId;cad["areaId"]=placed->areaId;cad["sourceFileId"]=drawing["fileId"];
+            cad["sourceSha256"]=drawing["sha256"];cad["sourceName"]=drawing["name"];screen["cadBackground"]=cad;
+            auto elements=screen["elements"].toArray();
+            for(qsizetype i=0;i<elements.size();++i){
+                auto element=elements[i].toObject();element["equipmentId"]=placed->equipmentId;
+                if(element.contains("binding")){
+                    auto ref=element["binding"].toObject();ref["pointId"]=placed->pointBindings.front().pointId;element["binding"]=ref;
+                }
+                elements[i]=element;
+            }
+            screen["elements"]=elements;
+            QVERIFY(execute("INSERT INTO project_screen_scenes VALUES (?,?,1,?)",{sourceDraft,"floor",QJsonDocument(screen).toJson(QJsonDocument::Compact)}));
+            expectedFloor=screen;expectedFloor["projectId"]=targetId;
+            auto reading=elements[1].toObject();auto ref=reading["binding"].toObject();ref["nodeId"]="node-2";reading["binding"]=ref;
+            elements[1]=reading;expectedFloor["elements"]=elements;
+            alarm::AlarmRule rule;rule.projectId=sourceId;rule.configRevision=sourceDraft;rule.nodeId="node-1";rule.ruleId="alarm-1";rule.ruleVersion="v1";
+            rule.pointId=point.pointId;rule.bindingId=binding.bindingId;rule.channelId=binding.channelId;
+            auto condition=QJsonDocument::fromJson(alarm::encodeAlarmRule(rule)).object();QVERIFY(!condition.isEmpty());
+            for(const auto *key:{"projectId","configRevision","nodeId","ruleId","ruleVersion","pointId","bindingId","channelId"})condition.remove(key);
+            QVERIFY(execute("INSERT INTO project_alarm_rules(revision_id,rule_id,node_id,rule_version,point_id,binding_id,channel_id,enabled,row_version,conditions_json) VALUES (?,?,?,?,?,?,?,1,1,?)",
+                {sourceDraft,rule.ruleId,rule.nodeId,rule.ruleVersion,rule.pointId,rule.bindingId,rule.channelId,QJsonDocument(condition).toJson(QJsonDocument::Compact)}));
+            const auto analog=std::find_if(captured.value().points.cbegin(),captured.value().points.cend(),
+                [](const auto &p){return p.iec104Inputs.front().typeId==13;});
+            QVERIFY(analog!=captured.value().points.cend());
+            CalculationConfiguration calculations;calculations.projectId=sourceId;calculations.revisionId=sourceDraft;
+            rules::CalculationDefinition derived;derived.pointId="derived-temp";derived.maxSkewMillis=100;
+            derived.inputs.append({analog->pointId,"node-1",rules::CalculationValueType::Float64,"",1000});
+            derived.expression={{"op","ref"},{"pointId",analog->pointId}};calculations.definitions.append(derived);
+            QVERIFY(execute("INSERT INTO logical_points(revision_id,point_id,point_type,point_name,unit,row_version,created_at,updated_at) VALUES (?,?,'analog','Derived','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+                {sourceDraft,derived.pointId}));
+            QVERIFY(execute("INSERT INTO project_calculation_configs(revision_id,row_version,configuration_json) VALUES (?,1,?)",
+                {sourceDraft,encodeCalculationConfiguration(calculations)}));
+            alarm::AlarmRule calculated;calculated.projectId=sourceId;calculated.configRevision=sourceDraft;
+            calculated.ruleId="derived-alarm";calculated.ruleVersion="v1";calculated.pointId=derived.pointId;
+            calculated.kind=alarm::AlarmConditionKind::AnalogHigh;calculated.severity="warning";calculated.guidance="";
+            calculated.calculation=alarm::AlarmRule::CalculationSource{rules::Calculations::evaluate(calculations,{},0,{})[derived.pointId].definitionSha256,{analog->pointId}};
+            auto derivedCondition=QJsonDocument::fromJson(alarm::encodeAlarmRule(calculated)).object();QVERIFY(!derivedCondition.isEmpty());
+            for(const auto *key:{"projectId","configRevision","ruleId","ruleVersion","pointId"})derivedCondition.remove(key);
+            QVERIFY(execute("INSERT INTO project_alarm_rules(revision_id,rule_id,rule_version,point_id,enabled,row_version,conditions_json) VALUES (?,?,?,?,1,1,?)",
+                {sourceDraft,calculated.ruleId,calculated.ruleVersion,derived.pointId,QJsonDocument(derivedCondition).toJson(QJsonDocument::Compact)}));
+            control::ControlTarget device;device.targetId="fan";device.nodeId="node-1";device.pointId=point.pointId;
+            device.targetBindingId=binding.bindingId;device.configRevision=sourceDraft;device.sourceGeneration="1";
+            control::ControlTargetSet targets;targets.projectId=sourceId;targets.revisionId=sourceDraft;targets.rowVersion=targets.revisionRowVersion=1;targets.targets.append(device);
+            QVERIFY(control::validateControlTargetSet(targets));
+            QVERIFY(execute("INSERT INTO project_control_targets(revision_id,row_version,targets_json) VALUES (?,1,?)",
+                {sourceDraft,QJsonDocument(control::controlTargetSetToJson(targets)).toJson(QJsonDocument::Compact)}));
+            QVERIFY(execute("UPDATE project_revisions SET revision_status='published' WHERE revision_id=?",{targetDraft}));
+            QVERIFY(execute("UPDATE projects SET active_revision_id=?,project_status='active' WHERE project_id=?",{targetDraft,targetId}));
+            QVERIFY(execute("INSERT INTO project_revisions(revision_id,project_id,based_on_revision_id,revision_number,revision_status,change_note,row_version,created_at,updated_at) VALUES ('sibling-draft',?,?,2,'draft','Existing draft',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",
+                {targetId,targetDraft}));
+        }
         auto state=std::make_shared<HttpIdentity>();const auto now=QDateTime::currentDateTimeUtc();state->user.userId="engineer";state->user.username="engineer";state->user.normalizedUsername="engineer";state->user.displayName="Engineer";state->user.authzVersion=2;state->user.createdAtUtc=state->user.updatedAtUtc=now;
-        state->authorization.authzVersion=2;for(const auto &id:{QString("http-backup-source"),QString("http-backup-target")}){identity::RoleBinding b;b.subjectId="engineer";b.roleId="role-1";b.projectId=id;b.scopeType=identity::ScopeType::Project;b.scopeId=id;for(const auto &p:QStringList{"project.read","project.edit","project.import","project.export","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit","forwarding.read","forwarding.edit"})b.permissions.insert(p);state->authorization.bindings.append(b);}
+        state->authorization.authzVersion=2;for(const auto &id:{sourceId,targetId}){identity::RoleBinding b;b.subjectId="engineer";b.roleId="role-1";b.projectId=id;b.scopeType=identity::ScopeType::Project;b.scopeId=id;for(const auto &p:QStringList{"project.read","project.edit","project.import","project.export","project.structure.edit","channel.edit","point.edit","point.read","equipment.read","equipment.edit","screen.edit","forwarding.read","forwarding.edit","control.read","control.edit","alarm.read","rule.edit","screen.view","workspace.engineering.enter"})b.permissions.insert(p);state->authorization.bindings.append(b);}
         state->session=*identity::SessionTokenService{}.issue(state->user,now);identity::BoundedAuthenticationWorker auth{[state](QString*){return std::make_unique<TestHttpIdentityBackend>(state);}};QVERIFY(auth.start());
-        int auditEvents=0;app::EngineeringHttpApi api(auth,{{"https://scada.example"}},[config]()->std::unique_ptr<IEngineeringSetupRepository>{auto result=MySqlEngineeringSetupRepository::connect(config,{});if(!result)return {};return result.takeValue();},[](QStringView){return QStringList{"node-1","node-2"};},{},{},"forward",{},[&](auto){++auditEvents;return true;});
+        int auditEvents=0;app::EngineeringHttpApi api(auth,{{"https://scada.example"}},[config]()->std::unique_ptr<IEngineeringSetupRepository>{auto result=MySqlEngineeringSetupRepository::connect(config,{});if(!result)return {};return result.takeValue();},[](QStringView){return QStringList{"node-1","node-2"};},{},{},scheme,{},[&](auto){++auditEvents;return true;});
         auto request=[&](QString projectId,bool post){transport::HttpRequest r;r.method=post?"POST":"GET";r.query="projectId="+projectId;r.headers.insert("cookie",QString::fromLatin1(app::session_http::kSessionCookieName)+"="+state->session.rawToken);r.headers.insert("origin","https://scada.example");r.headers.insert("content-type","application/json");r.headers.insert("x-csrf-token",QString::fromLatin1(app::session_http::csrfToken(state->session.rawToken.toLatin1())));return r;};
         auto wait=[](QFuture<transport::HttpResponse> f){f.waitForFinished();return f.result();};
-        auto exportRequest=request("http-backup-source",false);exportRequest.query+="&revisionId=http-backup-source-draft";auto archive=wait(api.forwardBackup(exportRequest));QCOMPARE(archive.status,200);QCOMPARE(auditEvents,1);
-        auto previewRequest=request("http-backup-target",true);QJsonObject body{{"schemaVersion","1"},{"projectId","http-backup-target"},{"revisionId","http-backup-target-draft"},{"zipBase64",QString::fromLatin1(archive.body.toBase64())}};previewRequest.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
-        const auto preview=wait(api.forwardBackupPreview(previewRequest));QCOMPARE(preview.status,200);const auto info=QJsonDocument::fromJson(preview.body).object();QCOMPARE(info["pointCount"].toInt(),2);
-        body["operationId"]="http-import-1";body["expectedProjectRowVersion"]=info["projectRowVersion"];body["expectedRevisionRowVersion"]=info["revisionRowVersion"];body["expectedSetupRowVersion"]=info["setupRowVersion"];body["zipSha256"]=info["zipSha256"];body["nodeMap"]=QJsonObject{{"node-1","node-2"}};
-        auto importRequest=request("http-backup-target",true);importRequest.body=QJsonDocument(body).toJson(QJsonDocument::Compact);const auto imported=wait(api.forwardBackupImport(importRequest));QCOMPARE(imported.status,200);QCOMPARE(QJsonDocument::fromJson(imported.body).object()["action"].toString(),QString("forwardImport"));
-        auto lookup=request("http-backup-target",false);lookup.query+="&operationId=http-import-1";QCOMPARE(wait(api.operation(lookup)).status,200);
-        ForwardConfigurationCaptureControl control;control.authorize=[](QString *){return true;};auto restored=repository->forwardBackupInventory(u"http-backup-target",u"http-backup-target-draft",control);QVERIFY(restored);QCOMPARE(restored.value().points.size(),2);QCOMPARE(restored.value().channels.first().nodeId,QString("node-2"));QVERIFY(restored.value().project.activeRevisionId.isEmpty());
+        auto exportRequest=request(sourceId,false);exportRequest.query+="&revisionId="+sourceDraft;auto archive=wait(api.forwardBackup(exportRequest,auxiliary));QCOMPARE(archive.status,200);QCOMPARE(auditEvents,1);
+        if(auxiliary)qInfo()<<"Auxiliary ZIP (bytes), points"<<archive.body.size()<<pointCount;
+        auto previewRequest=request(targetId,true);QJsonObject body{{"schemaVersion","1"},{"projectId",targetId},{"revisionId",targetDraft},{"zipBase64",QString::fromLatin1(archive.body.toBase64())}};previewRequest.body=QJsonDocument(body).toJson(QJsonDocument::Compact);
+        const auto preview=wait(api.forwardBackupPreview(previewRequest,auxiliary));QCOMPARE(preview.status,200);const auto info=QJsonDocument::fromJson(preview.body).object();QCOMPARE(info["pointCount"].toInt(),pointCount);
+        body["operationId"]=operation;body["expectedProjectRowVersion"]=info["projectRowVersion"];body["expectedRevisionRowVersion"]=info["revisionRowVersion"];body["expectedSetupRowVersion"]=info["setupRowVersion"];body["zipSha256"]=info["zipSha256"];body["nodeMap"]=QJsonObject{{"node-1","node-2"}};
+        auto importRequest=request(targetId,true);importRequest.body=QJsonDocument(body).toJson(QJsonDocument::Compact);const auto imported=wait(api.forwardBackupImport(importRequest,auxiliary));QCOMPARE(imported.status,200);QCOMPARE(QJsonDocument::fromJson(imported.body).object()["action"].toString(),auxiliary?QString("initialize"):QString("forwardImport"));
+        auto lookup=request(targetId,false);lookup.query+="&operationId="+operation;QCOMPARE(wait(api.operation(lookup)).status,200);
+        ForwardConfigurationCaptureControl control;control.auxiliary=auxiliary;control.authorize=[](QString *){return true;};auto restored=repository->forwardBackupInventory(targetId,auxiliary?operation:targetDraft,control);QVERIFY(restored);QCOMPARE(restored.value().points.size(),pointCount);QCOMPARE(restored.value().channels.first().nodeId,QString("node-2"));QCOMPARE(restored.value().project.activeRevisionId,auxiliary?targetDraft:QString{});
+        if (auxiliary) {
+            const auto &aux=*restored.value().auxiliary;
+            QVERIFY(!aux.screens.isEmpty());QCOMPARE(aux.alarms.size(),2);QVERIFY(aux.controls);
+            const auto floor=std::find_if(aux.screens.cbegin(),aux.screens.cend(),[](const auto &s){return s.screenId=="floor";});
+            QVERIFY(floor!=aux.screens.cend());QCOMPARE(QJsonDocument::fromJson(floor->sceneJson).object(),expectedFloor);
+            QVERIFY(aux.calculations);CalculationConfiguration calculated;
+            QVERIFY(decodeCalculationConfiguration(aux.calculations->configurationJson,&calculated));
+            QCOMPARE(calculated.definitions.front().inputs.front().nodeId,QString("node-2"));
+            QCOMPARE(calculated.revisionId,operation);
+            QVERIFY(aux.alarms.back().rule.calculation);
+            QCOMPARE(aux.alarms.back().rule.calculation->definitionSha256,rules::Calculations::evaluate(calculated,{},0,{})["derived-temp"].definitionSha256);
+            QCOMPARE(aux.controls->targets.front().nodeId,QString("node-2"));QCOMPARE(aux.alarms.front().rule.nodeId,QString("node-2"));
+            QCOMPARE(aux.controls->targets.front().configRevision,operation);
+            QCOMPARE(restored.value().revision.status,ProjectRevisionStatus::Draft);
+            QCOMPARE(restored.value().revision.basedOnRevisionId,targetDraft);
+            const auto original=repository->inputState(targetId,targetDraft);QVERIFY(original);QCOMPARE(original.value().pointCount,0);
+            const auto sibling=repository->inputState(targetId,u"sibling-draft");QVERIFY(sibling);
+            QCOMPARE(sibling.value().revision.rowVersion,quint64(1));QCOMPARE(sibling.value().revision.changeNote,QString("Existing draft"));
+            auto importedSetup=QJsonDocument::fromJson(restored.value().setup.setupJson).object();
+            QCOMPARE(importedSetup["stationInfo"],input["stationInfo"]);
+            QCOMPARE(importedSetup["sclOriginals"],input["sclOriginals"]);
+            QCOMPARE(importedSetup["drawings"],QJsonDocument::fromJson(inputs(sourceId)).object()["drawings"]);
+            QVERIFY(restored.value().directory);
+            QCOMPARE(importedSetup["sources"].toArray()[0].toObject()["files"],input["sources"].toArray()[0].toObject()["files"]);
+            QCOMPARE(wait(api.forwardBackupImport(importRequest,true)).status,200);
+            body["operationId"]="another-operation";importRequest.body=QJsonDocument(body).toJson();QCOMPARE(wait(api.forwardBackupImport(importRequest,true)).status,409);
+            auto corrupt=archive.body;corrupt[0]='X';body["zipBase64"]=QString::fromLatin1(corrupt.toBase64());importRequest.body=QJsonDocument(body).toJson();
+            QCOMPARE(wait(api.forwardBackupImport(importRequest,true)).status,422);
+            QCOMPARE(wait(api.forwardBackup(exportRequest,false)).status,409);
+        }
         api.stop();auth.stop();
     }
     void forwardBackupGeneratedFiftyThousandRechecks() {
