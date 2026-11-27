@@ -1,0 +1,27 @@
+{
+  "bodyHeight": 184,
+  "bodyScrollHeight": 315,
+  "dialog": {
+    "bottom": 360,
+    "height": 336,
+    "left": 24,
+    "right": 644,
+    "top": 24,
+    "width": 620,
+    "x": 24,
+    "y": 24
+  },
+  "dpr": 2,
+  "footer": {
+    "bottom": 359,
+    "height": 73,
+    "left": 25,
+    "right": 643,
+    "top": 286,
+    "width": 618,
+    "x": 25,
+    "y": 286
+  },
+  "height": 384,
+  "width": 683
+}

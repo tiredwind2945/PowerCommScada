@@ -1,0 +1,258 @@
+{
+  "apiCalls": [
+    {
+      "method": "GET",
+      "path": "/api/v1/web/host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/business"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runtime/catalog/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/equipment/catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auxiliary/locations/published"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/alarms/states"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/control/published-targets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runtime/catalog/points"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/runtime/catalog/points"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/realtime/points/set"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/publication-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/published/page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/forwarding/published"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auxiliary/locations/draft"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/engineering/check-point-file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/equipment/draft"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auxiliary/locations/draft"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/equipment/draft"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-points/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/equipment/draft"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    }
+  ],
+  "nonGetCalls": [
+    {
+      "method": "POST",
+      "path": "/api/v1/engineering/check-point-file"
+    }
+  ],
+  "errorWarningLogs": [],
+  "checkPointFile": {
+    "status": 200,
+    "valid": true,
+    "issueCount": 0,
+    "sha256": "ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7",
+    "sheets": [
+      {
+        "name": "遥信",
+        "mapping": {
+          "name": 1
+        }
+      },
+      {
+        "name": "遥测",
+        "mapping": {
+          "name": 1,
+          "unit": 2
+        }
+      }
+    ],
+    "warningCodes": [
+      "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+      "CONTROL_SHEET_SKIPPED",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  "existingStationMatching": {
+    "equipment": 44,
+    "candidates": 33,
+    "unmatched": 11,
+    "applied": false
+  },
+  "locationEnable": {
+    "visible": true,
+    "enabled": true,
+    "title": "保存当前修改，检查并发布整个工程草稿"
+  },
+  "realPublicationExecuted": false,
+  "pdfGenerated": false,
+  "originalSourceSaved": false,
+  "eventBufferTruncated": false,
+  "hasMore": false
+}

@@ -1,0 +1,754 @@
+{
+  "workbookSha256": "12daf463ed39233fa1b3bd21c91099761af4ab374dd72c1fb85d08cfafa5d9c1",
+  "source": [
+    {
+      "sheet": "遥测",
+      "rows": 1006,
+      "headers": [
+        "RTU地址",
+        "描述"
+      ]
+    },
+    {
+      "sheet": "遥信",
+      "rows": 339,
+      "headers": [
+        "RTU地址",
+        "描述"
+      ]
+    },
+    {
+      "sheet": "遥控",
+      "rows": 8,
+      "headers": [
+        "RTU地址",
+        "描述"
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "profile": "default",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 1345,
+      "devices": 630,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    },
+    {
+      "profile": "default",
+      "business": "central",
+      "ready": true,
+      "points": 1345,
+      "devices": 630,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    },
+    {
+      "profile": "default",
+      "business": "forward",
+      "ready": true,
+      "points": 1345,
+      "devices": 0,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 1345,
+      "devices": 630,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "central",
+      "ready": true,
+      "points": 1345,
+      "devices": 630,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "forward",
+      "ready": true,
+      "points": 1345,
+      "devices": 0,
+      "sourceRowsPreserved": true,
+      "sameProfilePointsAcrossBusinesses": true
+    }
+  ],
+  "pointTypes": {
+    "single_point": 339,
+    "analog": 1006
+  },
+  "pointUnits": {
+    "": 1345
+  },
+  "ready": 0,
+  "partial": 4,
+  "unmatched": 626,
+  "equipmentRecords": 630,
+  "unassignedPointCount": 81,
+  "unassignedPoints": [
+    {
+      "name": "备用1",
+      "type": "analog"
+    },
+    {
+      "name": "备用11",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI13状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用34",
+      "type": "single_point"
+    },
+    {
+      "name": "备用18",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI6状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI8状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用21",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI9状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI6状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用10",
+      "type": "single_point"
+    },
+    {
+      "name": "备用35",
+      "type": "single_point"
+    },
+    {
+      "name": "备用7",
+      "type": "single_point"
+    },
+    {
+      "name": "备用37",
+      "type": "single_point"
+    },
+    {
+      "name": "备用8",
+      "type": "single_point"
+    },
+    {
+      "name": "备用32",
+      "type": "single_point"
+    },
+    {
+      "name": "备用38",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODO3状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI7状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用20",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODO5状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI11状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODO6状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用24",
+      "type": "single_point"
+    },
+    {
+      "name": "备用26",
+      "type": "single_point"
+    },
+    {
+      "name": "备用1",
+      "type": "single_point"
+    },
+    {
+      "name": "备用31",
+      "type": "single_point"
+    },
+    {
+      "name": "备用19",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IO通信状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI1状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用27",
+      "type": "single_point"
+    },
+    {
+      "name": "备用14",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI15状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用4",
+      "type": "analog"
+    },
+    {
+      "name": "S1_IODI15状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用3",
+      "type": "single_point"
+    },
+    {
+      "name": "备用28",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODO1状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODO2状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI5状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODO3状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI16状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI10状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用29",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI8状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI10状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI2状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI14状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用2",
+      "type": "analog"
+    },
+    {
+      "name": "S1_IODO4状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用6",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI11状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用30",
+      "type": "single_point"
+    },
+    {
+      "name": "备用12",
+      "type": "single_point"
+    },
+    {
+      "name": "备用5",
+      "type": "single_point"
+    },
+    {
+      "name": "备用22",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI16状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODO2状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用23",
+      "type": "single_point"
+    },
+    {
+      "name": "备用16",
+      "type": "single_point"
+    },
+    {
+      "name": "备用13",
+      "type": "single_point"
+    },
+    {
+      "name": "备用15",
+      "type": "single_point"
+    },
+    {
+      "name": "备用17",
+      "type": "single_point"
+    },
+    {
+      "name": "备用3",
+      "type": "analog"
+    },
+    {
+      "name": "S1_IODI5状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI7状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用4",
+      "type": "single_point"
+    },
+    {
+      "name": "备用2",
+      "type": "single_point"
+    },
+    {
+      "name": "备用25",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI14状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI12状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI3状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用9",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODO4状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI4状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用33",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI13状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S1_IODI9状态",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IODI12状态",
+      "type": "single_point"
+    },
+    {
+      "name": "备用36",
+      "type": "single_point"
+    },
+    {
+      "name": "S2_IO通信状态",
+      "type": "single_point"
+    }
+  ],
+  "unassignedGroups": {
+    "备用": 42,
+    "IO状态": 39
+  },
+  "warnings": [
+    {
+      "code": "CONTROL_SHEET_SKIPPED",
+      "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+    },
+    {
+      "code": "POINTS_UNASSIGNED",
+      "message": "81 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+    }
+  ],
+  "files": [
+    {
+      "channelId": "channel-1",
+      "excludedRows": 0,
+      "fileId": "file-1",
+      "headers": [
+        {
+          "index": 0,
+          "name": "RTU地址"
+        },
+        {
+          "index": 1,
+          "name": "描述"
+        }
+      ],
+      "mapping": {
+        "name": 1
+      },
+      "sampleRows": [
+        {
+          "cells": [
+            "0",
+            "#1主变110kV间隔断路器气室:密度（P20）"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16385,
+          "row": 2
+        },
+        {
+          "cells": [
+            "1",
+            "#1主变110kV间隔断路器气室:温度"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16386,
+          "row": 3
+        },
+        {
+          "cells": [
+            "2",
+            "#1主变110kV间隔断路器气室:相对压力"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16387,
+          "row": 4
+        },
+        {
+          "cells": [
+            "3",
+            "#1主变110kV间隔CT气室:密度（P20）"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16388,
+          "row": 5
+        },
+        {
+          "cells": [
+            "4",
+            "#1主变110kV间隔CT气室:温度"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16389,
+          "row": 6
+        }
+      ],
+      "sheetName": "遥测",
+      "sheets": [
+        {
+          "name": "遥测",
+          "state": "visible"
+        },
+        {
+          "name": "遥信",
+          "state": "visible"
+        },
+        {
+          "name": "遥控",
+          "state": "visible"
+        }
+      ]
+    },
+    {
+      "channelId": "channel-1",
+      "excludedRows": 0,
+      "fileId": "file-1",
+      "headers": [
+        {
+          "index": 0,
+          "name": "RTU地址"
+        },
+        {
+          "index": 1,
+          "name": "描述"
+        }
+      ],
+      "mapping": {
+        "name": 1
+      },
+      "sampleRows": [
+        {
+          "cells": [
+            "0",
+            "1号主变油色谱氢气告警"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 1,
+          "row": 2
+        },
+        {
+          "cells": [
+            "1",
+            "1号主变油色谱乙炔告警"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 2,
+          "row": 3
+        },
+        {
+          "cells": [
+            "2",
+            "1号主变油色谱氢气注意"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 3,
+          "row": 4
+        },
+        {
+          "cells": [
+            "3",
+            "1号主变油色谱乙炔注意"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 4,
+          "row": 5
+        },
+        {
+          "cells": [
+            "4",
+            "1号主变油色谱氢气相对产气率告警"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 5,
+          "row": 6
+        }
+      ],
+      "sheetName": "遥信",
+      "sheets": [
+        {
+          "name": "遥测",
+          "state": "visible"
+        },
+        {
+          "name": "遥信",
+          "state": "visible"
+        },
+        {
+          "name": "遥控",
+          "state": "visible"
+        }
+      ]
+    }
+  ],
+  "unmatchedReasons": {
+    "已识别为铁芯／夹件监测，暂无可自动配置的业务卡片": 16,
+    "没有可确认的角色测点，缺少必需测点：SF₆ 浓度": 102,
+    "温度原单位为 空，支持 C / ℃ / °C；需核对单位或换算，未自动改值；湿度原单位为 空，支持 %；需核对单位或换算，未自动改值": 36,
+    "温度原单位为 空，支持 C / ℃ / °C / 单位：℃；需核对单位或换算，未自动改值": 231,
+    "已识别为避雷器监测，暂无可自动配置的业务卡片": 166,
+    "SF₆ 浓度原单位为 空，支持 ppm；需核对单位或换算，未自动改值；氧气浓度原单位为 空，支持 %；需核对单位或换算，未自动改值": 16,
+    "已识别为变压器，暂无可自动配置的业务卡片": 4,
+    "已识别为油色谱监测，暂无可自动配置的业务卡片": 36,
+    "没有可确认的角色测点，缺少必需测点：液位": 4,
+    "设备名称有歧义，请选择设备类型": 3,
+    "已识别为电子围栏，暂无可自动配置的业务卡片": 8,
+    "没有可确认的角色测点，缺少必需测点：运行反馈、设备故障": 2,
+    "液位原单位为 空，支持 m；需核对单位或换算，未自动改值": 1,
+    "没有可确认的角色测点，缺少必需测点：入侵报警": 1
+  },
+  "unmatchedTypes": {
+    "no-card": 233,
+    "sf6": 118,
+    "sensor": 36,
+    "gasDensity": 231,
+    "level": 5,
+    "fan": 2,
+    "infrared": 1
+  },
+  "partialDetails": [
+    {
+      "equipmentId": "e-31e36a21a40c0f8fcdae6e2efbe60a5e22b28b81",
+      "name": "S2_IO泵房风机",
+      "typeId": "fan",
+      "typeName": "风机",
+      "mappings": [
+        {
+          "slotId": "slot-c26e639182f1867e54679575c1caf8aa614a8591",
+          "pointId": "p-4ac4cf7e38a23563b129d3a12f0762a4a1a0f07a",
+          "pointName": "S2_IO泵房风机运行状态",
+          "from": "S2_IO泵房风机运行状态",
+          "to": "运行反馈",
+          "required": true
+        }
+      ],
+      "missing": [
+        "设备故障"
+      ],
+      "issues": []
+    },
+    {
+      "equipmentId": "e-3ce3d96e72a3874e1e9b471e066eaa11fba319b3",
+      "name": "S1_IO220GIS室风机",
+      "typeId": "fan",
+      "typeName": "风机",
+      "mappings": [
+        {
+          "slotId": "slot-75c5987551808739ac68084ed43b93c6733fe37a",
+          "pointId": "p-8683a1d1989a8c44a996a809a934a34c5786e1a5",
+          "pointName": "S1_IO220GIS室风机运行状态",
+          "from": "S1_IO220GIS室风机运行状态",
+          "to": "运行反馈",
+          "required": true
+        }
+      ],
+      "missing": [
+        "设备故障"
+      ],
+      "issues": []
+    },
+    {
+      "equipmentId": "e-64e8691e976432cbf1ee99ba92df2fe324fc59a2",
+      "name": "S1_IO蓄电池室风机",
+      "typeId": "fan",
+      "typeName": "风机",
+      "mappings": [
+        {
+          "slotId": "slot-724561cfe0aafbb476f81a0c8ea9bad150e13cc7",
+          "pointId": "p-f0518ff6a855b12c6b891ea632deae7d4db7de4d",
+          "pointName": "S1_IO蓄电池室风机运行状态",
+          "from": "S1_IO蓄电池室风机运行状态",
+          "to": "运行反馈",
+          "required": true
+        }
+      ],
+      "missing": [
+        "设备故障"
+      ],
+      "issues": []
+    },
+    {
+      "equipmentId": "e-87448bcb1be26ea07cb7faed44f84453cb8364cd",
+      "name": "S1_IO电抗器室风机",
+      "typeId": "fan",
+      "typeName": "风机",
+      "mappings": [
+        {
+          "slotId": "slot-8a0d24fb01b83b7cfb2795967811ef2f5d36422e",
+          "pointId": "p-a203867cb1ba2f0fec13a35b08016349f21304e9",
+          "pointName": "S1_IO电抗器室风机运行状态",
+          "from": "S1_IO电抗器室风机运行状态",
+          "to": "运行反馈",
+          "required": true
+        }
+      ],
+      "missing": [
+        "设备故障"
+      ],
+      "issues": []
+    }
+  ],
+  "sourceAndBindingsPreserved": true,
+  "invalidUnitMapping": [
+    {
+      "business": "auxiliary",
+      "issues": [
+        {
+          "channelId": "channel-1",
+          "code": "MAPPING_OUTSIDE",
+          "field": "unit",
+          "fileId": "analog-file",
+          "message": "字段映射超过表头宽度",
+          "resolutionKey": "",
+          "row": 1,
+          "target": "mapping"
+        }
+      ]
+    },
+    {
+      "business": "central",
+      "issues": [
+        {
+          "channelId": "channel-1",
+          "code": "MAPPING_OUTSIDE",
+          "field": "unit",
+          "fileId": "analog-file",
+          "message": "字段映射超过表头宽度",
+          "resolutionKey": "",
+          "row": 1,
+          "target": "mapping"
+        }
+      ]
+    },
+    {
+      "business": "forward",
+      "issues": [
+        {
+          "channelId": "channel-1",
+          "code": "MAPPING_OUTSIDE",
+          "field": "unit",
+          "fileId": "analog-file",
+          "message": "字段映射超过表头宽度",
+          "resolutionKey": "",
+          "row": 1,
+          "target": "mapping"
+        }
+      ]
+    }
+  ]
+}

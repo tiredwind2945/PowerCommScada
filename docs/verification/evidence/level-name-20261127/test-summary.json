@@ -1,0 +1,13 @@
+{
+  "web": 1920,
+  "forward": 100,
+  "targetedFinal": 46,
+  "contracts": 5,
+  "nativeDirectory": 23,
+  "nativePackage": 18,
+  "realHeaders": 8,
+  "productionModules": 742,
+  "productionResources": 61,
+  "deployed": false,
+  "workbookSha256": "ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7"
+}

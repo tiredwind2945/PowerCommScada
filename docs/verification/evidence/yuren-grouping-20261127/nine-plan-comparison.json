@@ -1,0 +1,65 @@
+[
+  {
+    "name": "default-auxiliary.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "default-central.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "default-forward.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 0
+  },
+  {
+    "name": "manual-names-auxiliary.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "manual-names-central.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "manual-names-forward.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 0
+  },
+  {
+    "name": "manual-units-auxiliary.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "manual-units-central.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 181
+  },
+  {
+    "name": "manual-units-forward.json",
+    "ready": true,
+    "points": 801,
+    "originalPointsAndInputsUnchanged": true,
+    "equipmentRecords": 0
+  }
+]

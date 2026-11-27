@@ -1,0 +1,20 @@
+{
+  "channelCollapse": true,
+  "channelKeyboardExpand": true,
+  "channelSelection": {
+    "background": "rgb(9, 68, 109)",
+    "indicator": "3px inset cyan"
+  },
+  "channelTooltipShowsFullName": true,
+  "mobileEscapeClosesFor": [
+    "auxiliary",
+    "forward",
+    "central"
+  ],
+  "foldedEngineeringRowHeight": 44,
+  "focus": {
+    "offset": "-2px",
+    "outline": "rgb(83, 216, 255) solid 2px"
+  },
+  "finalConsole": []
+}

@@ -1,0 +1,93 @@
+{
+  "profiles": {
+    "sichuan-default": {
+      "points": 157,
+      "devices": 35,
+      "ready": 0,
+      "partial": 0,
+      "unmatched": 35,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    },
+    "sichuan-reviewed": {
+      "points": 157,
+      "devices": 35,
+      "ready": 23,
+      "partial": 0,
+      "unmatched": 12,
+      "reportedBindings": 46,
+      "existingBindingsPreserved": true
+    },
+    "yangjia-default": {
+      "points": 113,
+      "devices": 53,
+      "ready": 0,
+      "partial": 0,
+      "unmatched": 53,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    },
+    "yangjia-reviewed": {
+      "points": 113,
+      "devices": 53,
+      "ready": 3,
+      "partial": 3,
+      "unmatched": 47,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    },
+    "yuren-default": {
+      "points": 801,
+      "devices": 181,
+      "ready": 151,
+      "partial": 4,
+      "unmatched": 26,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    },
+    "chaoyang-default": {
+      "points": 1345,
+      "devices": 402,
+      "ready": 0,
+      "partial": 4,
+      "unmatched": 398,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    },
+    "chaoyang-reviewed": {
+      "points": 1345,
+      "devices": 402,
+      "ready": 310,
+      "partial": 4,
+      "unmatched": 88,
+      "reportedBindings": 0,
+      "existingBindingsPreserved": true
+    }
+  },
+  "mergedGroups": [
+    {
+      "name": "温湿度3#温湿度-二次室东",
+      "points": [
+        "温湿度3#温湿度-二次室东#comstate",
+        "温湿度3#温湿度-二次室东#温度",
+        "温湿度3#温湿度-二次室东#湿度"
+      ]
+    },
+    {
+      "name": "温湿度2#温湿度-10kV配电室西",
+      "points": [
+        "温湿度2#温湿度-10kv配电室西#comstate",
+        "温湿度2#温湿度-10kv配电室西#温度",
+        "温湿度2#温湿度-10kv配电室西#湿度"
+      ]
+    },
+    {
+      "name": "温湿度1#温湿度-10kV配电室东",
+      "points": [
+        "温湿度1#温湿度-10kv配电室东#comstate",
+        "温湿度1#温湿度-10kv配电室东#温度",
+        "温湿度1#温湿度-10kv配电室东#湿度"
+      ]
+    }
+  ]
+}

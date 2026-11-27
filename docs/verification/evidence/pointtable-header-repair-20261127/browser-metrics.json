@@ -1,0 +1,25 @@
+{
+  "checks": 2,
+  "writes": 0,
+  "last": {
+    "fileId": "file-1",
+    "sheetReviews": [],
+    "valid": true
+  },
+  "history": [
+    {
+      "projectId": "yangjia-isolated-auxiliary",
+      "valid": true,
+      "sheetName": "",
+      "issueCodes": [],
+      "reviewed": 0
+    },
+    {
+      "projectId": "sichuan-isolated-auxiliary",
+      "valid": true,
+      "sheetName": "",
+      "issueCodes": [],
+      "reviewed": 0
+    }
+  ]
+}

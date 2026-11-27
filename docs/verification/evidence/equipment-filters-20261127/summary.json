@@ -1,0 +1,72 @@
+{
+  "packageId": "0.1.0-85f9d98e9019-20261127T013645Z",
+  "switch": {
+    "packageId": "0.1.0-85f9d98e9019-20261127T013645Z",
+    "elapsedSeconds": 7.762,
+    "rollback": false
+  },
+  "counts": {
+    "projects": 1,
+    "revisions": 2,
+    "channels": 2,
+    "points": 366,
+    "published": 1
+  },
+  "health": "ok",
+  "healthChecks": 40,
+  "resources": 61,
+  "service": {
+    "MainPID": "1591300",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "dataPreserved": true,
+  "focusedTests": 15,
+  "webTests": 1882,
+  "browser": {
+    "viewport": "1280x720",
+    "originalIssue": {
+      "pendingList": 0,
+      "staleDetail": "蓄电池室排风机1号",
+      "stalePointRows": 5
+    },
+    "all": 44,
+    "pending": {
+      "count": 0,
+      "list": 0,
+      "detail": null,
+      "pointRows": 0
+    },
+    "unplaced": {
+      "count": 44,
+      "list": 44,
+      "selectionInList": true
+    },
+    "lighting": {
+      "counts": [
+        2,
+        0,
+        2
+      ],
+      "list": 2,
+      "selected": "控制室照明回路1号"
+    },
+    "noSearchMatch": {
+      "counts": [
+        0,
+        0,
+        0
+      ],
+      "list": 0,
+      "detail": null
+    },
+    "isolatedReference": "通信室烟感2号 / 二层平面图",
+    "isolatedDirtyInputPreserved": true,
+    "isolatedWrites": 0,
+    "consoleErrors": 0,
+    "consoleWarnings": 0
+  }
+}

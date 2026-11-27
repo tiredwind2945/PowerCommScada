@@ -1,0 +1,59 @@
+[
+  {
+    "buttonHeight": 40,
+    "days": "365",
+    "dialog": {
+      "bottom": 773.328125,
+      "height": 466.65625,
+      "left": 642.5,
+      "right": 1262.5,
+      "top": 306.671875,
+      "width": 620,
+      "x": 642.5,
+      "y": 306.671875
+    },
+    "height": 1080,
+    "inputHeight": 40,
+    "pageWidth": 1905,
+    "removedOptions": false,
+    "width": 1920
+  },
+  {
+    "buttonHeight": 40,
+    "days": "365",
+    "dialog": {
+      "bottom": 617.328125,
+      "height": 466.65625,
+      "left": 365.5,
+      "right": 985.5,
+      "top": 150.671875,
+      "width": 620,
+      "x": 365.5,
+      "y": 150.671875
+    },
+    "height": 768,
+    "inputHeight": 40,
+    "pageWidth": 1351,
+    "removedOptions": false,
+    "width": 1366
+  },
+  {
+    "buttonHeight": 40,
+    "days": "365",
+    "dialog": {
+      "bottom": 731.328125,
+      "height": 618.65625,
+      "left": 4.5,
+      "right": 370.5,
+      "top": 112.671875,
+      "width": 366,
+      "x": 4.5,
+      "y": 112.671875
+    },
+    "height": 844,
+    "inputHeight": 40,
+    "pageWidth": 375,
+    "removedOptions": false,
+    "width": 390
+  }
+]

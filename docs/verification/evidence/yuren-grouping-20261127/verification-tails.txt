@@ -1,0 +1,102 @@
+setup.log
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(channel-use_source)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(point-keep_manual)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(point-use_source)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(equipment-keep_manual)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(equipment-use_source)
+PASS   : EngineeringSetupTest::keepingManualChannelDoesNotBypassInputValidation()
+PASS   : EngineeringSetupTest::manualOverridesAreKeptAndConcurrentSourceEditsNeedResolution()
+PASS   : EngineeringSetupTest::removedSourceCannotSilentlyDeleteExistingObjects()
+PASS   : EngineeringSetupTest::incompleteSourceDoesNotClaimOldPointsWereRemoved()
+PASS   : EngineeringSetupTest::unknownFormatsUnsupportedSemanticsAndCorruptBytesFailClosed()
+PASS   : EngineeringSetupTest::packageRoundTripRewritesCanonicalIdentitiesAndRequiresConnectionReview()
+PASS   : EngineeringSetupTest::explicitIgnoredColumnAllowsConfirmedDefaultsWithoutChangingRawBytes()
+PASS   : EngineeringSetupTest::explicitChannelCorrectionsOverrideFileConnectionColumns()
+PASS   : EngineeringSetupTest::addressAloneCannotBecomeStableBusinessIdentity()
+PASS   : EngineeringSetupTest::planBindsCurrentVersionsAndSummaryDoesNotExposeBytes()
+PASS   : EngineeringSetupTest::cleanupTestCase()
+Totals: 93 passed, 0 failed, 10 skipped, 0 blacklisted, 70583ms
+********* Finished testing of EngineeringSetupTest *********
+
+http.log
+QDEBUG : EngineeringHttpApiTest::centralRejectsNewCadButPreservesExistingDrawing() scada.engineering: repository completed ms= 2
+PASS   : EngineeringHttpApiTest::centralRejectsNewCadButPreservesExistingDrawing()
+PASS   : EngineeringHttpApiTest::conversionResultIsSuppressedAfterRevocation()
+PASS   : EngineeringHttpApiTest::sessionOriginCsrfAndDuplicateParametersFailBeforeBackend()
+PASS   : EngineeringHttpApiTest::actionsCannotBeCombinedAcrossBindingsOrPointScope()
+PASS   : EngineeringHttpApiTest::realPlanHasNoSideEffectsAndCannotBeForgedOrUsedAcrossSessions()
+PASS   : EngineeringHttpApiTest::automaticAddressSamplesRequireEverySequentialFile()
+PASS   : EngineeringHttpApiTest::automaticPlanKeepsEvidenceAndTokenForExistingGeneration()
+QWARN  : EngineeringHttpApiTest::stagedWorkflowExplainsGenerationBoundaryWithoutClaimingVersionMismatch() scada.engineering: operation failed diagnostic= ENGINEERING_REVIEW_GENERATION_NOT_IMPLEMENTED
+PASS   : EngineeringHttpApiTest::stagedWorkflowExplainsGenerationBoundaryWithoutClaimingVersionMismatch()
+QWARN  : EngineeringHttpApiTest::commitsRequireFreshAuthorizationAndReceiptsAreQueryable() scada.engineering: operation failed diagnostic= PRIVATE
+PASS   : EngineeringHttpApiTest::commitsRequireFreshAuthorizationAndReceiptsAreQueryable()
+PASS   : EngineeringHttpApiTest::revocationDuringReadsSuppressesAllProtectedResults()
+PASS   : EngineeringHttpApiTest::summariesHideSourceBytesAndDownloadsNeedExportOnSameGrant()
+PASS   : EngineeringHttpApiTest::cachedSetupStillUsesCurrentRevisionContentAndAuthorization()
+PASS   : EngineeringHttpApiTest::cleanupTestCase()
+Totals: 59 passed, 0 failed, 0 skipped, 0 blacklisted, 45165ms
+********* Finished testing of EngineeringHttpApiTest *********
+
+web-all.log
+  duration_ms: 1.374443
+  type: 'test'
+  ...
+# Subtest: cancellation after source recheck but before sending leaves no mutation
+ok 1792 - cancellation after source recheck but before sending leaves no mutation
+  ---
+  duration_ms: 1.660907
+  type: 'test'
+  ...
+1..1792
+# tests 1911
+# suites 0
+# pass 1911
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 30210.443144
+
+forward.log
+  duration_ms: 0.52419
+  type: 'test'
+  ...
+# Subtest: large disk sizes stay exact while unavailable diagnostics remain unavailable
+ok 100 - large disk sizes stay exact while unavailable diagnostics remain unavailable
+  ---
+  duration_ms: 0.198216
+  type: 'test'
+  ...
+1..100
+# tests 100
+# suites 0
+# pass 100
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 164.438725
+
+web-build-final.log
+dist/scada/assets/station-overview-v2-BtPk8m7R.png           2,370.65 kB
+dist/scada/assets/station-overview-tech-BHjPEyjP.png         2,629.40 kB
+dist/scada/assets/live-surface-BpSN8jG6.css                    494.08 kB │ gzip:  68.85 kB
+dist/scada/assets/index-DhmE1Scr.css                         1,051.47 kB │ gzip: 161.27 kB
+dist/scada/assets/index-CUGf00hy.js                          3,045.69 kB │ gzip: 910.81 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.94s
+scada: 741 production modules, 61 verified resources
+Unified Web resources: /home/epacs/Code/powercommscada/web/dist
+
+> powercomm-web@0.1.0 verify:build
+> node scripts/verify-host-builds.mjs dist
+
+scada: 741 production modules, 61 verified resources
+
+headers-final.log
+/bin/bash: line 3: .build/blank-review-20261124/tests/powercommscada_unit_engineering_pointtable_headers: No such file or directory

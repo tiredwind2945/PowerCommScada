@@ -1,0 +1,241 @@
+[
+  {
+    "stage": "published-setup",
+    "navigation": [
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-setup"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-forwarding"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-equipment"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-placement"
+      },
+      {
+        "disabled": true,
+        "hidden": true,
+        "id": "engineering-nav-screens"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-alarms"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "engineering-nav-control"
+      },
+      {
+        "disabled": false,
+        "hidden": true,
+        "id": "engineering-nav-publication"
+      }
+    ],
+    "requests": [
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/iam/administration",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions/list",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/publication-tasks",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/published/page",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/setup",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/forwarding/published",
+        "method": "GET"
+      }
+    ]
+  },
+  {
+    "stage": "direct-alarms",
+    "visible": true,
+    "requests": [
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/iam/administration",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions/list",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/publication-tasks",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/published/page",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/setup",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/forwarding/published",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions/list",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/alarms/draft",
+        "method": "GET"
+      }
+    ]
+  },
+  {
+    "stage": "direct-control",
+    "visible": true,
+    "requests": [
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/iam/administration",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/projects",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions/list",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/publication-tasks",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/published/page",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/engineering/setup",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/forwarding/published",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions/list",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/draft-revisions",
+        "method": "GET"
+      },
+      {
+        "path": "/api/v1/control/targets",
+        "method": "GET"
+      }
+    ]
+  },
+  {
+    "stage": "switch-告警规则",
+    "navigation": [
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "alarms"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "control"
+      }
+    ]
+  },
+  {
+    "stage": "switch-采集配置",
+    "navigation": [
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "alarms"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "control"
+      }
+    ]
+  },
+  {
+    "stage": "switch-控制策略",
+    "navigation": [
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "alarms"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "control"
+      }
+    ]
+  },
+  {
+    "stage": "switch-采集配置",
+    "navigation": [
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "alarms"
+      },
+      {
+        "disabled": false,
+        "hidden": false,
+        "id": "control"
+      }
+    ]
+  }
+]

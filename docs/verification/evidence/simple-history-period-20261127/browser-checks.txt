@@ -1,0 +1,4 @@
+Isolated shared ProjectSetup: 0-day rejected; 365/730-day values saved using original engineering POST then read back; reload preserved 730. No history retention request was sent. The fixture intentionally stops generation/publication after configuration persistence.
+Desktop 1920x1080,1366x768 and mobile390x844: input/button40px; all dialog bounds within viewport; removed options absent. Equivalent CSS200 layout683x384,dpr2: internal body184/315px scroll; footer within384px.
+Readonly fixture: advanced button disabled. Forward fixture: history period input absent. Tooltip supports click and Escape without closing settings dialog. Browser errors/warnings0.
+Formal: realtime overview and100-row point table contain0 retention panels; search remains. Published engineering settings show enabled edit entry and no fabricated default input. Removed options absent. No engineering save/publication, cleanup task or device/alarm action performed on formal instance.

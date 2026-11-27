@@ -1,0 +1,41 @@
+{
+  "packageId": "0.1.0-85f9d98e9019-20261127T024252Z",
+  "programSwitchSeconds": 8.138,
+  "dataPreserved": true,
+  "engineeringTablesVerified": [
+    "projects",
+    "project_revisions",
+    "project_channels",
+    "logical_points",
+    "project_equipment_directories",
+    "project_screen_scenes",
+    "project_engineering_setups",
+    "project_engineering_operations"
+  ],
+  "counts": {
+    "projects": 1,
+    "revisions": 2,
+    "channels": 2,
+    "points": 366,
+    "published": 1
+  },
+  "healthChecks": 40,
+  "servedResources": 61,
+  "service": {
+    "MainPID": "1640792",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "browserApiWrites": 0,
+  "browserErrorsOrWarnings": 0,
+  "browserGeometry": {
+    "height": 720,
+    "horizontalOverflow": false,
+    "width": 1280
+  },
+  "installerUpdated": true,
+  "serviceErrorLines": 0
+}

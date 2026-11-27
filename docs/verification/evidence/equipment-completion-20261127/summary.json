@@ -1,0 +1,95 @@
+{
+  "packageId": "0.1.0-85f9d98e9019-20261127T014641Z",
+  "programSwitchSeconds": 7.46,
+  "webTests": 1884,
+  "focusedCasesInWebSuite": 17,
+  "controllerTest": "passed",
+  "resourcesVerified": 61,
+  "healthChecks": 40,
+  "service": {
+    "MainPID": "1602799",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "dataPreserved": true,
+  "browserErrors": 0,
+  "browserWarnings": 0,
+  "live": [
+    {
+      "amber": 44,
+      "count": 44,
+      "filters": [
+        "全部44",
+        "待配置44",
+        "未定位44"
+      ],
+      "green": 0,
+      "heading": "蓄电池室排风机1号环境监控待定位在位置图中查看",
+      "metrics": "设备 44待配置 44未定位 44",
+      "selectedFilter": "待配置"
+    },
+    {
+      "amber": 44,
+      "count": 44,
+      "filters": [
+        "全部44",
+        "待配置44",
+        "未定位44"
+      ],
+      "green": 0,
+      "heading": "蓄电池室排风机1号环境监控待定位在位置图中查看",
+      "metrics": "设备 44待配置 44未定位 44",
+      "selectedFilter": "未定位"
+    },
+    {
+      "amber": 44,
+      "count": 44,
+      "filters": [
+        "全部44",
+        "待配置44",
+        "未定位44"
+      ],
+      "green": 0,
+      "heading": "蓄电池室排风机1号环境监控待定位在位置图中查看",
+      "metrics": "设备 44待配置 44未定位 44",
+      "selectedFilter": "全部"
+    }
+  ],
+  "isolatedFixture": {
+    "all": 12,
+    "pending": 3,
+    "unplaced": 3,
+    "green": 9,
+    "locateBasicReadyDevice": {
+      "pending": 2,
+      "unplaced": 2,
+      "heading": "配置完整"
+    },
+    "removePlacement": {
+      "pending": 3,
+      "unplaced": 3,
+      "heading": "待定位"
+    },
+    "failedPlacementRead": {
+      "green": 0,
+      "gray": 10,
+      "knownPending": 2,
+      "pendingCount": null,
+      "unplacedCount": null
+    },
+    "publishedReadOnly": {
+      "pending": 3,
+      "unplaced": 3,
+      "heading": "待定位"
+    },
+    "deviceWrites": 0,
+    "locationWrites": 0
+  },
+  "limits": [
+    "frontend status only; no new native test claim",
+    "development package; releaseEligible=false"
+  ]
+}

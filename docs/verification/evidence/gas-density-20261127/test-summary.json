@@ -1,0 +1,23 @@
+{
+  "web-all.log": [
+    "# tests 1915",
+    "# pass 1915",
+    "# fail 0",
+    "# skipped 0",
+    "# duration_ms 30126.606316"
+  ],
+  "targeted-final.log": [
+    "# tests 78",
+    "# pass 78",
+    "# fail 0",
+    "# skipped 0",
+    "# duration_ms 75.937572"
+  ],
+  "forward.log": [
+    "# tests 100",
+    "# pass 100",
+    "# fail 0",
+    "# skipped 0",
+    "# duration_ms 163.601382"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "viewport": {
+    "height": 720,
+    "width": 1280
+  },
+  "matchingSaved": [
+    "当前草稿",
+    "设备配置已保存到草稿，发布后生效。",
+    "已读取完整草稿点表（801 点），显示角色检查已更新。"
+  ],
+  "matchedRoles": "测点绑定 5 / 5",
+  "runtimeStates": [
+    {
+      "state": "fault",
+      "unknown": false,
+      "densityShown": true
+    },
+    {
+      "state": "unknown",
+      "unknown": true,
+      "densityShown": false
+    },
+    {
+      "state": "comm-unknown",
+      "unknown": true,
+      "densityShown": false
+    },
+    {
+      "state": "normal",
+      "unknown": false,
+      "densityShown": true
+    }
+  ],
+  "logs": {
+    "matching": [],
+    "runtime": [],
+    "cards": []
+  }
+}

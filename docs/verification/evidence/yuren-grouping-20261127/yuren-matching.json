@@ -1,0 +1,60 @@
+{
+  "source": "育仁站辅控点表6.16.xlsx",
+  "sourceSha256": "ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7",
+  "verification": "同一构建的默认导入结果，隔离内存匹配；未写入18080",
+  "points": 801,
+  "equipmentRecords": 181,
+  "candidates": 116,
+  "missingRequired": 4,
+  "allRequiredMatched": 112,
+  "unmatched": 65,
+  "preserved": 0,
+  "mappings": 225,
+  "types": {
+    "sensor": 24,
+    "fan": 15,
+    "door": 6,
+    "light": 8,
+    "infrared": 40,
+    "water": 5,
+    "sf6": 6,
+    "pump": 4,
+    "air": 8
+  },
+  "exampleSplit": [
+    {
+      "name": "双鉴1_消防泵房北",
+      "points": 5
+    }
+  ],
+  "missingExamples": [
+    {
+      "name": "水泵2_电缆层西南角1#集水井",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "水泵1_电缆层西南角1#集水井",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "水泵3_电缆层西北角2#集水井",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "水泵4_电缆层西北角2#集水井",
+      "missing": [
+        "设备故障"
+      ]
+    }
+  ],
+  "sourceUnchanged": true,
+  "pointIdentityAddressesBindingsUnchanged": true,
+  "directoryIdentifiersAndBindingsUnchanged": true,
+  "incompleteCandidatesStayPending": true
+}

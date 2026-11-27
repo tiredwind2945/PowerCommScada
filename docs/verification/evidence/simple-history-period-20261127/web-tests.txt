@@ -1,0 +1,14 @@
+ok 1742 - cancellation after source recheck but before sending leaves no mutation
+  ---
+  duration_ms: 1.594195
+  type: 'test'
+  ...
+1..1742
+# tests 1861
+# suites 0
+# pass 1861
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 30331.210857

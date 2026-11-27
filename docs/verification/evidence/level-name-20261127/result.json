@@ -1,0 +1,398 @@
+{
+  "points": 801,
+  "devices": 181,
+  "ready": 151,
+  "partial": 4,
+  "unmatched": 26,
+  "millimetre": [
+    {
+      "equipmentId": "e-54944036c2388c96627e09e844fa7ccac922c11b",
+      "name": "水位传感器2_2#集水井",
+      "typeId": "levelMm",
+      "typeName": "液位计（毫米）",
+      "mappings": [
+        {
+          "slotId": "slot-621d7d29ab948ab4a578b602a2b094f85e55e07b",
+          "pointId": "p-b213547cf6b7dde35883e7d57ac1410f2aa1d3d7",
+          "pointName": "水位传感器2_2#集水井_水位值",
+          "from": "水位传感器2_2#集水井_水位值",
+          "to": "液位",
+          "required": true
+        },
+        {
+          "slotId": "slot-f1a9f1d710db5e6bbbe1311d408e65fb0a3987ee",
+          "pointId": "p-a8cec7a381a10c5a7b48dcd1a5c618768a29251d",
+          "pointName": "水位传感器2_2#集水井_通信中断",
+          "from": "水位传感器2_2#集水井_通信中断",
+          "to": "通信异常",
+          "required": false
+        }
+      ],
+      "missing": [],
+      "issues": []
+    },
+    {
+      "equipmentId": "e-bd7defa956e7b995137115ee0b553e4f41fce846",
+      "name": "水位传感器1_1#集水井",
+      "typeId": "levelMm",
+      "typeName": "液位计（毫米）",
+      "mappings": [
+        {
+          "slotId": "slot-42395ad23dfed2857242e94c9ed6c25140007377",
+          "pointId": "p-39460619f043e25c82efaaf4e6f29a36320e550e",
+          "pointName": "水位传感器1_1#集水井_水位值",
+          "from": "水位传感器1_1#集水井_水位值",
+          "to": "液位",
+          "required": true
+        },
+        {
+          "slotId": "slot-7b274d8b368e7522f22d7d2ff95b5abf3bed733c",
+          "pointId": "p-a863e0e6bdfb35974895fca40cf3a80c46a77064",
+          "pointName": "水位传感器1_1#集水井_通信中断",
+          "from": "水位传感器1_1#集水井_通信中断",
+          "to": "通信异常",
+          "required": false
+        }
+      ],
+      "missing": [],
+      "issues": []
+    }
+  ],
+  "nameReviews": [
+    {
+      "equipmentId": "e-17bdf2593a7c3c5e7f33a903eb33cf8b53151167",
+      "name": "温湿度传感器15_站用变室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器15_站用变室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-3f67feb7ddae1899fdcdca68623198e206f8a36f",
+            "name": "温湿度传感器15_站用变室东北角",
+            "location": "站用变室东北角",
+            "points": [
+              {
+                "name": "温湿度传感器15_站用变室东北角_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器15_站用变室东北角_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-1ec9e4ee49fc8dcb597d24cae5b49363bf59deeb",
+      "name": "温湿度传感器23_#2电抗器室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器23_#2电抗器室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-fd94dec123ad8164480eae20106b05f2807ecb95",
+            "name": "温湿度传感器23_1#电抗器室",
+            "location": "1#电抗器室",
+            "points": [
+              {
+                "name": "温湿度传感器23_1#电抗器室_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器23_1#电抗器室_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "房间位置不一致，不能仅凭编号合并"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-4ff107d5c98661957f80f62c3a10dbb7e2e5dadc",
+      "name": "温湿度传感器7_10kV开关室西北角",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器7_10kV开关室西北角_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-450d3a86c730524b657bb2846ea2899d18881da5",
+            "name": "温湿度传感器7_10kV开关室",
+            "location": "10kV开关室",
+            "points": [
+              {
+                "name": "温湿度传感器7_10kV开关室_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器7_10kV开关室_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-540260ee1c97acbc8de645c107e42e21d5347533",
+      "name": "温湿度传感器16_接地电阻室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器16_接地电阻室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-c5d80cd1df6b447b8e7a81a92949a7fecc7399e7",
+            "name": "温湿度传感器16_接地电阻室南侧东",
+            "location": "接地电阻室南侧东",
+            "points": [
+              {
+                "name": "温湿度传感器16_接地电阻室南侧东_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器16_接地电阻室南侧东_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-910d35ea221174f34af89ab46cb95f9478a8dae5",
+      "name": "温湿度传感器17_#3电容器室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器17_#3电容器室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-cb601fd06efe45f64d20aff67e6564ab9172168c",
+            "name": "温湿度传感器17_#3电容器室西南角",
+            "location": "#3电容器室西南角",
+            "points": [
+              {
+                "name": "温湿度传感器17_#3电容器室西南角_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器17_#3电容器室西南角_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-abc6a193f4f70a76ab309fe35aee24bbb49cbca6",
+      "name": "温湿度传感器19_#1电容器室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器19_#1电容器室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-12f1e005fec83361538f929373d99ac7ec5b6f64",
+            "name": "温湿度传感器19_#1电容器室西侧",
+            "location": "#1电容器室西侧",
+            "points": [
+              {
+                "name": "温湿度传感器19_#1电容器室西侧_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器19_#1电容器室西侧_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-d727d0211aeaf394070ae726b41973c0cfef1174",
+      "name": "温湿度传感器23_#1电抗器室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器23_#1电抗器室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-fd94dec123ad8164480eae20106b05f2807ecb95",
+            "name": "温湿度传感器23_1#电抗器室",
+            "location": "1#电抗器室",
+            "points": [
+              {
+                "name": "温湿度传感器23_1#电抗器室_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器23_1#电抗器室_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "房间编号写法不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-e35d7160de938412629efb35ed48cc253aad73ca",
+      "name": "温湿度传感器21_蓄电池室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器21_蓄电池室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-5cf89242b97e22fe7943daea25edad5314828c40",
+            "name": "温湿度传感器21_蓄电池室西南角",
+            "location": "蓄电池室西南角",
+            "points": [
+              {
+                "name": "温湿度传感器21_蓄电池室西南角_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器21_蓄电池室西南角_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    },
+    {
+      "equipmentId": "e-e876237254116ee8ce3e1aafa3d342e2d907a0cb",
+      "name": "温湿度传感器18_#2电容器室",
+      "typeId": "sensor",
+      "typeName": "温湿度传感器",
+      "mappings": [],
+      "missing": [
+        "温度",
+        "湿度"
+      ],
+      "issues": [],
+      "reason": "本记录只有通信状态点；同站同通道的同编号设备另有温湿度测点，名称位置不一致，需人工确认是否为同一设备。",
+      "nameReview": {
+        "sourcePoints": [
+          "温湿度传感器18_#2电容器室_通信中断"
+        ],
+        "totalCandidates": 1,
+        "candidates": [
+          {
+            "equipmentId": "e-e19695e107b6ea5d1a2065affa10bf147658efc2",
+            "name": "温湿度传感器18_#2电容器室西北角",
+            "location": "#2电容器室西北角",
+            "points": [
+              {
+                "name": "温湿度传感器18_#2电容器室西北角_湿度",
+                "unit": "%"
+              },
+              {
+                "name": "温湿度传感器18_#2电容器室西北角_温度",
+                "unit": "℃"
+              }
+            ],
+            "difference": "位置描述详略不同"
+          }
+        ]
+      }
+    }
+  ],
+  "preservedTemplates": 32,
+  "pointIdentityUnitsAndBindingsUnchanged": true
+}

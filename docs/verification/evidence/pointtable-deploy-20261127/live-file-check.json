@@ -1,0 +1,271 @@
+{
+  "channelId": "channel-d12448ae-ecf3-4360-8c71-706393334091",
+  "fileId": "file-107905cb-a3bf-40d2-9f22-7aeeb94ce7f3",
+  "files": [
+    {
+      "channelId": "channel-d12448ae-ecf3-4360-8c71-706393334091",
+      "excludedRows": 0,
+      "fileId": "file-107905cb-a3bf-40d2-9f22-7aeeb94ce7f3",
+      "headers": [
+        {
+          "index": 0,
+          "name": "点号"
+        },
+        {
+          "index": 1,
+          "name": "名称"
+        },
+        {
+          "index": 2,
+          "name": "告警类别"
+        },
+        {
+          "index": 3,
+          "name": "告警分级"
+        },
+        {
+          "index": 4,
+          "name": "备注"
+        },
+        {
+          "index": 5,
+          "name": "总则与细则"
+        }
+      ],
+      "mapping": {
+        "name": 1
+      },
+      "sampleRows": [
+        {
+          "cells": [
+            "1",
+            "温湿度传感器1_电缆层北侧_通信中断",
+            "异常",
+            "一般",
+            "0：正常、1：中断",
+            "命名规则：XX1（设备名称）_（#1）XX（安装位置）_功能"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 1,
+          "row": 2
+        },
+        {
+          "cells": [
+            "2",
+            "温湿度传感器2_#3主变油坑西_通信中断",
+            "异常",
+            "一般",
+            "0：正常、1：中断",
+            "安装地点：户外，10/110kV开关室，控制室，电缆室（层），电容器室，X层X侧楼梯间，X（东南西北）围墙"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 2,
+          "row": 3
+        },
+        {
+          "cells": [
+            "3",
+            "温湿度传感器3_#2主变油坑西_通信中断",
+            "异常",
+            "一般",
+            "0：正常、1：中断",
+            ""
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 3,
+          "row": 4
+        },
+        {
+          "cells": [
+            "4",
+            "温湿度传感器4_#1主变油坑西_通信中断",
+            "异常",
+            "一般",
+            "0：正常、1：中断",
+            "安装位置命名跟据站内铭牌确定"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 4,
+          "row": 5
+        },
+        {
+          "cells": [
+            "5",
+            "温湿度传感器5_电缆层西侧_通信中断",
+            "异常",
+            "一般",
+            "0：正常、1：中断",
+            "一种设备的点位写完后空5行做备用"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 5,
+          "row": 6
+        }
+      ],
+      "sheetName": "遥信",
+      "sheets": [
+        {
+          "name": "遥信",
+          "state": "visible"
+        },
+        {
+          "name": "遥测",
+          "state": "visible"
+        },
+        {
+          "name": "遥控",
+          "state": "visible"
+        },
+        {
+          "name": "遥调（备）",
+          "state": "hidden"
+        },
+        {
+          "name": "遥调",
+          "state": "visible"
+        }
+      ]
+    },
+    {
+      "channelId": "channel-d12448ae-ecf3-4360-8c71-706393334091",
+      "excludedRows": 0,
+      "fileId": "file-107905cb-a3bf-40d2-9f22-7aeeb94ce7f3",
+      "headers": [
+        {
+          "index": 0,
+          "name": "点号"
+        },
+        {
+          "index": 1,
+          "name": "遥测描述"
+        },
+        {
+          "index": 2,
+          "name": "备注(单位)"
+        },
+        {
+          "index": 3,
+          "name": "备注"
+        },
+        {
+          "index": 4,
+          "name": "总则"
+        }
+      ],
+      "mapping": {
+        "name": 1,
+        "unit": 2
+      },
+      "sampleRows": [
+        {
+          "cells": [
+            "1",
+            "温湿度传感器1_电缆层北侧_湿度",
+            "%",
+            "",
+            "厂家调试遥测设备时务必按照我们备注的单位上送数据，如做不到请及时沟通"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16385,
+          "row": 2
+        },
+        {
+          "cells": [
+            "2",
+            "温湿度传感器1_电缆层北侧_温度",
+            "℃",
+            "",
+            ""
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16386,
+          "row": 3
+        },
+        {
+          "cells": [
+            "3",
+            "温湿度传感器2_#3主变油坑西_湿度",
+            "%",
+            "",
+            "对点时请注意站内温湿度数据是否在合理范围内"
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16387,
+          "row": 4
+        },
+        {
+          "cells": [
+            "4",
+            "温湿度传感器2_#3主变油坑西_温度",
+            "℃",
+            "",
+            ""
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16388,
+          "row": 5
+        },
+        {
+          "cells": [
+            "5",
+            "温湿度传感器3_#2主变油坑西_湿度",
+            "%",
+            "",
+            ""
+          ],
+          "ioaSource": "sequence",
+          "plannedIoa": 16389,
+          "row": 6
+        }
+      ],
+      "sheetName": "遥测",
+      "sheets": [
+        {
+          "name": "遥信",
+          "state": "visible"
+        },
+        {
+          "name": "遥测",
+          "state": "visible"
+        },
+        {
+          "name": "遥控",
+          "state": "visible"
+        },
+        {
+          "name": "遥调（备）",
+          "state": "hidden"
+        },
+        {
+          "name": "遥调",
+          "state": "visible"
+        }
+      ]
+    }
+  ],
+  "generationEligible": false,
+  "issueCount": 0,
+  "issues": [],
+  "projectId": "default-project",
+  "schemaVersion": "1",
+  "sha256": "ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7",
+  "valid": true,
+  "warnings": [
+    {
+      "code": "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+      "message": "遥信 第 9 行的点号为 9，按当前数据行顺序生成的 IOA 为 8。点号列未作为协议地址；请核对地址规则，如点号就是 IOA，请显式映射信息体地址列。"
+    },
+    {
+      "code": "CONTROL_SHEET_SKIPPED",
+      "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+    },
+    {
+      "code": "SHEET_SKIPPED",
+      "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+    },
+    {
+      "code": "CONTROL_SHEET_SKIPPED",
+      "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "comparisons": [
+    {
+      "profile": "default",
+      "business": "auxiliary",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "default",
+      "business": "central",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "default",
+      "business": "forward",
+      "points": 1345,
+      "equipment": 0,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "auxiliary",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "central",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "manual-names",
+      "business": "forward",
+      "points": 1345,
+      "equipment": 0,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "reviewed",
+      "business": "auxiliary",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "reviewed",
+      "business": "central",
+      "points": 1345,
+      "equipment": 402,
+      "sourceIdentityTypeAndIoaPreserved": true
+    },
+    {
+      "profile": "reviewed",
+      "business": "forward",
+      "points": 1345,
+      "equipment": 0,
+      "sourceIdentityTypeAndIoaPreserved": true
+    }
+  ],
+  "summary": {
+    "ready": 310,
+    "partial": 4,
+    "unmatched": 88
+  },
+  "equipment": 402,
+  "unassigned": 81,
+  "unitCounts": {
+    "": 489,
+    "MPa": 457,
+    "%": 84,
+    "℃": 267,
+    "ppm": 48
+  },
+  "manualTypes": {
+    "sf6": 6,
+    "no-card": 74,
+    "level": 5,
+    "fan": 2,
+    "infrared": 1
+  },
+  "partial": [
+    {
+      "name": "S2_IO泵房风机",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "S1_IO220GIS室风机",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "S1_IO蓄电池室风机",
+      "missing": [
+        "设备故障"
+      ]
+    },
+    {
+      "name": "S1_IO电抗器室风机",
+      "missing": [
+        "设备故障"
+      ]
+    }
+  ],
+  "testUnitsOnly": true,
+  "bindingsPreserved": true
+}

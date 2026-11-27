@@ -1,0 +1,117 @@
+********* Start testing of EngineeringSetupTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : EngineeringSetupTest::initTestCase()
+PASS   : EngineeringSetupTest::historyRetentionPeriodValidationAndPackageRoundTrip()
+PASS   : EngineeringSetupTest::stationInformationValidationAndPackageRoundTrip()
+SKIP   : EngineeringSetupTest::realStationPdfEvidenceWhenProvided() Explicit real PDF evidence directory required
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(103)]
+PASS   : EngineeringSetupTest::existingStationDrawingGenerationPreservesSourcesAndManualPositions()
+PASS   : EngineeringSetupTest::localPointImportKeepsFullPlanDecisionsAndSourceOrder()
+PASS   : EngineeringSetupTest::localPointImportMatchesFullPlanForWorkbooks()
+PASS   : EngineeringSetupTest::pointFileCheckKeepsConflictsAfterPreviewRows()
+PASS   : EngineeringSetupTest::pointFileCheckFallsBackForExistingOrNonisolatedInputs()
+PASS   : EngineeringSetupTest::sourceOrderPreservesFileRowsAndAppendsUnidentified()
+PASS   : EngineeringSetupTest::originalOrderReparsesRowsAndRejectsAmbiguousOrChangedSources()
+PASS   : EngineeringSetupTest::originalOrderPreservesFilesSheetsAndTenThousandRows()
+PASS   : EngineeringSetupTest::historySwitchSurvivesSummaryBackupAndDoesNotOverwritePolicies()
+PASS   : EngineeringSetupTest::forwardBulkInspectionPreservesLimitsAndScheme()
+PASS   : EngineeringSetupTest::pointBaselineRoundTripCloneAndTampering()
+PASS   : EngineeringSetupTest::reviewDecisionsValidateOwnersGlobalInputsReferencesAndCodecs()
+PASS   : EngineeringSetupTest::stagingChunkAndThreeWayDifferencePreserveManualChanges()
+PASS   : EngineeringSetupTest::preparesCentralSinglePointWithEmptyUnit()
+PASS   : EngineeringSetupTest::inspectionResumesAll100kRowsAndDoesNotGrantGeneration()
+PASS   : EngineeringSetupTest::inspectionFindsTailErrorsAndRejectsMoreThan100kRows()
+PASS   : EngineeringSetupTest::inspectionSemanticTypesIdentityAndCrossFileAddresses()
+PASS   : EngineeringSetupTest::inspectionSemanticSupportedTypesAndSelectedRange()
+PASS   : EngineeringSetupTest::inspectionSemanticMappingAndPhysicalEndpoints()
+PASS   : EngineeringSetupTest::centralPointFileBudgetIsGlobalAndProvenanceIsChecked()
+PASS   : EngineeringSetupTest::centralInputRetains100kRowsWithoutClaimingGeneration()
+PASS   : EngineeringSetupTest::automaticTextFileAllowsTenThousandRowsAndBoundedFooters()
+PASS   : EngineeringSetupTest::centralQuickGenerationAllows100kRows()
+PASS   : EngineeringSetupTest::forwardInputBudgets()
+SKIP   : EngineeringSetupTest::forwardQuickGenerationAllows200kRows() Run in the dedicated 200k capacity test
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(624)]
+SKIP   : EngineeringSetupTest::forwardQuickGenerationRejects200001Rows() Run in the dedicated 200k capacity test
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(653)]
+PASS   : EngineeringSetupTest::centralQuickGenerationRejects100001Rows()
+PASS   : EngineeringSetupTest::stateDefaultsOnlyApplyToNewUnambiguousSinglePoints()
+PASS   : EngineeringSetupTest::frameworkSemanticCandidatesRemainUnconfirmed()
+PASS   : EngineeringSetupTest::reimportPreservesStateSemanticsAndRequiresReview()
+PASS   : EngineeringSetupTest::unitDefaultsPreserveManualAndClearing()
+PASS   : EngineeringSetupTest::defaultsHistoryOnlyForNewPoints()
+PASS   : EngineeringSetupTest::centralNewPointsRequireManualHistorySelection()
+PASS   : EngineeringSetupTest::auxiliaryNewPointsRequireManualHistorySelection()
+SKIP   : EngineeringSetupTest::automaticDangtianRecognizesAndRetainsIdentity() POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(850)]
+PASS   : EngineeringSetupTest::automaticDeviceChannelTemplateUsesFormulaInputsAndKeepsDuplicateNames()
+PASS   : EngineeringSetupTest::auxiliaryAutomaticWorkbookUsesBothSheetsAndPreservesRowIdentity()
+SKIP   : EngineeringSetupTest::auxiliaryAutomaticPlantCWorkbookReportsStructureLimits() POWERCOMM_PLANT_C_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(906)]
+SKIP   : EngineeringSetupTest::automaticPlantCWorkbook() POWERCOMM_PLANT_C_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(915)]
+SKIP   : EngineeringSetupTest::automaticPlantCUnassignedPoints() POWERCOMM_PLANT_C_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(952)]
+PASS   : EngineeringSetupTest::changedAutomaticFileRequiresIdenticalPointEvidence()
+PASS   : EngineeringSetupTest::automaticUnknownDevicesRemainUnassignedThroughPackage()
+PASS   : EngineeringSetupTest::automaticWorkbookReportsOtherSheets()
+PASS   : EngineeringSetupTest::automaticAddressesUseTypeAndPreserveExplicitIoa()
+PASS   : EngineeringSetupTest::automaticAddressRuleChangeRequiresReview()
+PASS   : EngineeringSetupTest::monitorIndexesAreOptionalExplicitAndValidated()
+PASS   : EngineeringSetupTest::missingNodeIsReportedOncePerChannel()
+PASS   : EngineeringSetupTest::sequentialIoaUsesDataOrderAndPreservesExplicitValues()
+PASS   : EngineeringSetupTest::sequentialIoaReorderRequiresSpecificConfirmationAndDetectsCollisions()
+PASS   : EngineeringSetupTest::sequentialIoaCannotSilentlyChangeThroughExplicitColumnOrDefault()
+PASS   : EngineeringSetupTest::missingSourceKeysDoNotCreateDuplicateOrDerivedErrors()
+PASS   : EngineeringSetupTest::commonPointTableNameHeadersDoNotInventAddressesOrIdentity()
+PASS   : EngineeringSetupTest::auxiliaryAcceptsDescriptiveNameHeadersButDoesNotCreateBindings()
+PASS   : EngineeringSetupTest::strongNameHeaderWinsOverDescriptionInBothPlanners()
+PASS   : EngineeringSetupTest::textPointTablePreservesOriginalAndChecksDelimiterAndEncoding()
+SKIP   : EngineeringSetupTest::optionalRealMultisheetXlsxNamePreview() POWERCOMM_POINTTABLE_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(1233)]
+SKIP   : EngineeringSetupTest::optionalDangtianWhitespaceBeyondHeader() POWERCOMM_DANGTIAN_SAMPLE_XLSX not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(1247)]
+PASS   : EngineeringSetupTest::incompleteFileInspectionDoesNotMisreportEmptyTable()
+SKIP   : EngineeringSetupTest::optionalRealXlsUsesOriginalAndExplicitSheet() POWERCOMM_POINTTABLE_SAMPLE_XLS not provided
+   Loc: [/home/epacs/Code/powercommscada/tests/unit/test_engineering_setup.cpp(1263)]
+PASS   : EngineeringSetupTest::counterInputGenerationAndPackageRemainTyped()
+PASS   : EngineeringSetupTest::centralAcquisitionDoesNotGenerateCategoryScreens()
+PASS   : EngineeringSetupTest::centralAcquisitionPreservesExistingScreensAndBaselines()
+PASS   : EngineeringSetupTest::auxiliaryAcquisitionDoesNotGenerateCategoryScreens(31)
+PASS   : EngineeringSetupTest::auxiliaryAcquisitionDoesNotGenerateCategoryScreens(32)
+PASS   : EngineeringSetupTest::auxiliaryAcquisitionDoesNotGenerateCategoryScreens(33)
+PASS   : EngineeringSetupTest::auxiliaryAcquisitionDoesNotGenerateCategoryScreens(117)
+PASS   : EngineeringSetupTest::namesAreAppliedByDefaultToStructureAndOutputRemainsSourceOnly()
+PASS   : EngineeringSetupTest::typedImportAutomaticallyGroupsNamesWhileKeepingSourceIdentityAndExplicitValues()
+PASS   : EngineeringSetupTest::pdfOutlinePlacesRealDevicesProvisionallyAndPreservesManualPositions()
+PASS   : EngineeringSetupTest::auxiliaryRuntimeSharesDefaultsAndPreservesManualOrClearedStates()
+PASS   : EngineeringSetupTest::auxiliaryRuntimeBindsExplicitAddressesWithoutChangingStructure()
+PASS   : EngineeringSetupTest::auxiliaryRuntimePreservesPendingMonitoringAndItsDirectoryAuthority()
+PASS   : EngineeringSetupTest::auxiliaryRuntimeRejectsIncompleteDuplicateUnregisteredAndChangedSources()
+PASS   : EngineeringSetupTest::auxiliaryRuntimeArchiveRewritesMappingsAndResetsConfirmation()
+PASS   : EngineeringSetupTest::onlyUniquePdfEquipmentLabelsProduceProvisionalCoordinates()
+PASS   : EngineeringSetupTest::auxiliaryStructurePreservesRowsWithoutInventingRuntimeBindings()
+PASS   : EngineeringSetupTest::pdfOriginalAndAuxiliaryOptionsSurviveBackupRoundTrip()
+PASS   : EngineeringSetupTest::onlineMonitoringIsAnExplicitImportCategory()
+PASS   : EngineeringSetupTest::dwgOriginalBytesSurviveArchiveWithoutActivation()
+PASS   : EngineeringSetupTest::realFilesProduceBoundTypedModelsWithoutCad()
+PASS   : EngineeringSetupTest::filesFromSameAndDifferentManufacturersReserveUniqueSources()
+PASS   : EngineeringSetupTest::reimportRetainsPointAndBindingIdentityAcrossNameAndAddressChanges()
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(channel-keep_manual)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(channel-use_source)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(point-keep_manual)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(point-use_source)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(equipment-keep_manual)
+PASS   : EngineeringSetupTest::existingManualObjectsRequireAndHonorAnExplicitChoice(equipment-use_source)
+PASS   : EngineeringSetupTest::keepingManualChannelDoesNotBypassInputValidation()
+PASS   : EngineeringSetupTest::manualOverridesAreKeptAndConcurrentSourceEditsNeedResolution()
+PASS   : EngineeringSetupTest::removedSourceCannotSilentlyDeleteExistingObjects()
+PASS   : EngineeringSetupTest::incompleteSourceDoesNotClaimOldPointsWereRemoved()
+PASS   : EngineeringSetupTest::unknownFormatsUnsupportedSemanticsAndCorruptBytesFailClosed()
+PASS   : EngineeringSetupTest::packageRoundTripRewritesCanonicalIdentitiesAndRequiresConnectionReview()
+PASS   : EngineeringSetupTest::explicitIgnoredColumnAllowsConfirmedDefaultsWithoutChangingRawBytes()
+PASS   : EngineeringSetupTest::explicitChannelCorrectionsOverrideFileConnectionColumns()
+PASS   : EngineeringSetupTest::addressAloneCannotBecomeStableBusinessIdentity()
+PASS   : EngineeringSetupTest::planBindsCurrentVersionsAndSummaryDoesNotExposeBytes()
+PASS   : EngineeringSetupTest::cleanupTestCase()
+Totals: 93 passed, 0 failed, 10 skipped, 0 blacklisted, 67879ms
+********* Finished testing of EngineeringSetupTest *********

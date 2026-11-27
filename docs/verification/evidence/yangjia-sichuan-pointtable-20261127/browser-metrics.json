@@ -1,0 +1,74 @@
+{
+  "checks": 5,
+  "writes": 0,
+  "last": {
+    "fileId": "file-1",
+    "sheetReviews": [
+      {
+        "sheetName": "遥测",
+        "ruleVersion": "2026-11-27.3",
+        "units": [
+          {
+            "signalId": "temperature",
+            "unit": "℃"
+          },
+          {
+            "signalId": "humidity",
+            "unit": "%"
+          }
+        ],
+        "address": {
+          "mode": "column",
+          "column": 3,
+          "offset": 0
+        }
+      }
+    ],
+    "valid": true
+  },
+  "history": [
+    {
+      "projectId": "yangjia-isolated-auxiliary",
+      "valid": false,
+      "sheetName": "",
+      "issueCodes": [
+        "AUTO_HEADER_REQUIRED",
+        "AUTO_HEADER_REQUIRED"
+      ],
+      "reviewed": 0
+    },
+    {
+      "projectId": "yangjia-isolated-auxiliary",
+      "valid": false,
+      "sheetName": "遥信",
+      "issueCodes": [
+        "XLS_INVALID"
+      ],
+      "reviewed": 0
+    },
+    {
+      "projectId": "sichuan-isolated-auxiliary",
+      "valid": false,
+      "sheetName": "",
+      "issueCodes": [
+        "AUTO_HEADER_REQUIRED",
+        "AUTO_HEADER_REQUIRED"
+      ],
+      "reviewed": 0
+    },
+    {
+      "projectId": "sichuan-mapped-isolated-auxiliary",
+      "valid": true,
+      "sheetName": "遥测",
+      "issueCodes": [],
+      "reviewed": 0
+    },
+    {
+      "projectId": "sichuan-mapped-isolated-auxiliary",
+      "valid": true,
+      "sheetName": "遥测",
+      "issueCodes": [],
+      "reviewed": 1
+    }
+  ]
+}

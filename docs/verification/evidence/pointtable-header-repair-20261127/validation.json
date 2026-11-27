@@ -1,0 +1,242 @@
+[
+  {
+    "station": "杨家变",
+    "scheme": "auxiliary",
+    "points": 113,
+    "types": {
+      "single_point": 98,
+      "analog": 15
+    },
+    "devices": 56,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "杨家变",
+    "scheme": "central",
+    "points": 113,
+    "types": {
+      "single_point": 98,
+      "analog": 15
+    },
+    "devices": 56,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "杨家变",
+    "scheme": "forward",
+    "points": 113,
+    "types": {
+      "single_point": 98,
+      "analog": 15
+    },
+    "devices": 0,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "FORWARD_POINT_NUMBER_REVIEW",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  {
+    "station": "四川时代",
+    "scheme": "auxiliary",
+    "points": 157,
+    "types": {
+      "analog": 80,
+      "single_point": 77
+    },
+    "devices": 35,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": true,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  {
+    "station": "四川时代",
+    "scheme": "central",
+    "points": 157,
+    "types": {
+      "analog": 80,
+      "single_point": 77
+    },
+    "devices": 35,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": true,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  {
+    "station": "四川时代",
+    "scheme": "forward",
+    "points": 157,
+    "types": {
+      "analog": 80,
+      "single_point": 77
+    },
+    "devices": 0,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": true,
+    "priorPointAndDirectoryEquivalent": false,
+    "warnings": [
+      "CONTROL_SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  {
+    "station": "育仁变",
+    "scheme": "auxiliary",
+    "points": 801,
+    "types": {
+      "analog": 245,
+      "single_point": 556
+    },
+    "devices": 181,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+      "CONTROL_SHEET_SKIPPED",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "育仁变",
+    "scheme": "central",
+    "points": 801,
+    "types": {
+      "analog": 245,
+      "single_point": 556
+    },
+    "devices": 181,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+      "CONTROL_SHEET_SKIPPED",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "育仁变",
+    "scheme": "forward",
+    "points": 801,
+    "types": {
+      "analog": 245,
+      "single_point": 556
+    },
+    "devices": 0,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+      "CONTROL_SHEET_SKIPPED",
+      "SHEET_SKIPPED",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  },
+  {
+    "station": "朝阳变",
+    "scheme": "auxiliary",
+    "points": 1345,
+    "types": {
+      "analog": 1006,
+      "single_point": 339
+    },
+    "devices": 402,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "RTU_ADDRESS_REVIEW",
+      "RTU_ADDRESS_REVIEW",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "朝阳变",
+    "scheme": "central",
+    "points": 1345,
+    "types": {
+      "analog": 1006,
+      "single_point": 339
+    },
+    "devices": 402,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "RTU_ADDRESS_REVIEW",
+      "RTU_ADDRESS_REVIEW",
+      "CONTROL_SHEET_SKIPPED",
+      "POINTS_UNASSIGNED"
+    ]
+  },
+  {
+    "station": "朝阳变",
+    "scheme": "forward",
+    "points": 1345,
+    "types": {
+      "analog": 1006,
+      "single_point": 339
+    },
+    "devices": 0,
+    "checkValid": true,
+    "issues": 0,
+    "addressFromOriginal": false,
+    "priorPointAndDirectoryEquivalent": true,
+    "warnings": [
+      "RTU_ADDRESS_REVIEW",
+      "RTU_ADDRESS_REVIEW",
+      "CONTROL_SHEET_SKIPPED"
+    ]
+  }
+]

@@ -1,0 +1,498 @@
+{
+  "ruleVersion": "2026-11-27.3",
+  "comparisons": [
+    {
+      "station": "yangjia",
+      "mode": "default",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "default",
+      "business": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "default",
+      "business": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "select-only",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "select-only",
+      "business": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "select-only",
+      "business": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "direct-name",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "direct-name",
+      "business": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "direct-name",
+      "business": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "XLS_INVALID": 2
+      }
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-projection",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 113,
+      "equipment": 56,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-projection",
+      "business": "central",
+      "ready": true,
+      "points": 113,
+      "equipment": 56,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-projection",
+      "business": "forward",
+      "ready": true,
+      "points": 113,
+      "equipment": 0,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-reviewed",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 113,
+      "equipment": 56,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-reviewed",
+      "business": "central",
+      "ready": true,
+      "points": 113,
+      "equipment": 56,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "yangjia",
+      "mode": "csv-reviewed",
+      "business": "forward",
+      "ready": true,
+      "points": 113,
+      "equipment": 0,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "default",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "default",
+      "business": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "default",
+      "business": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 2,
+      "issueCodes": {
+        "AUTO_HEADER_REQUIRED": 2
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "select-only",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 157,
+      "issueCodes": {
+        "POINT_NAME_REQUIRED": 157
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "select-only",
+      "business": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 157,
+      "issueCodes": {
+        "POINT_NAME_REQUIRED": 157
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "select-only",
+      "business": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": 157,
+      "issueCodes": {
+        "POINT_NAME_REQUIRED": 157
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "name-only",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 157,
+      "equipment": 143,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "name-only",
+      "business": "central",
+      "ready": false,
+      "points": 157,
+      "equipment": 143,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "name-only",
+      "business": "forward",
+      "ready": false,
+      "points": 157,
+      "equipment": 0,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "explicit-address",
+      "business": "auxiliary",
+      "ready": false,
+      "points": 157,
+      "equipment": 143,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "explicit-address",
+      "business": "central",
+      "ready": false,
+      "points": 157,
+      "equipment": 143,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "explicit-address",
+      "business": "forward",
+      "ready": false,
+      "points": 157,
+      "equipment": 0,
+      "issues": 5,
+      "issueCodes": {
+        "EQUIPMENT_CONFLICT": 5
+      }
+    },
+    {
+      "station": "sichuan",
+      "mode": "source-device",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 157,
+      "equipment": 35,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "source-device",
+      "business": "central",
+      "ready": true,
+      "points": 157,
+      "equipment": 35,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "source-device",
+      "business": "forward",
+      "ready": true,
+      "points": 157,
+      "equipment": 0,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "reviewed",
+      "business": "auxiliary",
+      "ready": true,
+      "points": 157,
+      "equipment": 35,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "reviewed",
+      "business": "central",
+      "ready": true,
+      "points": 157,
+      "equipment": 35,
+      "issues": 0,
+      "issueCodes": {}
+    },
+    {
+      "station": "sichuan",
+      "mode": "reviewed",
+      "business": "forward",
+      "ready": true,
+      "points": 157,
+      "equipment": 0,
+      "issues": 0,
+      "issueCodes": {}
+    }
+  ],
+  "roleCounts": {
+    "yangjia-csv-projection": {
+      "ready": 0,
+      "partial": 0,
+      "unmatched": 56,
+      "unassigned": 42,
+      "units": {
+        "": 113
+      },
+      "unmatchedByTemplate": {
+        "no-card": 14,
+        "door": 5,
+        "water": 5,
+        "sensor": 6,
+        "infrared": 2,
+        "manual": 3,
+        "smoke": 17,
+        "fan": 1,
+        "air": 3
+      }
+    },
+    "yangjia-csv-reviewed": {
+      "ready": 3,
+      "partial": 3,
+      "unmatched": 50,
+      "unassigned": 42,
+      "units": {
+        "": 101,
+        "℃": 6,
+        "%": 6
+      },
+      "unmatchedByTemplate": {
+        "no-card": 14,
+        "door": 5,
+        "water": 5,
+        "sensor": 3,
+        "infrared": 2,
+        "manual": 3,
+        "smoke": 17,
+        "fan": 1
+      }
+    },
+    "sichuan-source-device": {
+      "ready": 0,
+      "partial": 0,
+      "unmatched": 35,
+      "unassigned": 0,
+      "units": {
+        "": 157
+      },
+      "unmatchedByTemplate": {
+        "sensor": 23,
+        "door": 5,
+        "no-card": 6,
+        "sf6": 1
+      }
+    },
+    "sichuan-reviewed": {
+      "ready": 0,
+      "partial": 0,
+      "unmatched": 35,
+      "unassigned": 0,
+      "units": {
+        "": 107,
+        "%": 25,
+        "℃": 25
+      },
+      "unmatchedByTemplate": {
+        "sensor": 23,
+        "door": 5,
+        "no-card": 6,
+        "sf6": 1
+      }
+    }
+  },
+  "sequentialAddressMismatches": {
+    "analog": 32,
+    "single_point": 4
+  },
+  "pointIdentityPreservedAfterReview": true,
+  "examples": [
+    {
+      "name": "蓄电池温度",
+      "source": [
+        "蓄电池防爆温湿度",
+        "蓄电池温度",
+        "遥测",
+        "16385",
+        "温度"
+      ],
+      "matchedDevice": "蓄电池防爆温湿度",
+      "unit": "℃",
+      "reason": "没有可确认的角色测点，缺少必需测点：温度、湿度"
+    },
+    {
+      "name": "蓄电池湿度",
+      "source": [
+        "蓄电池防爆温湿度",
+        "蓄电池湿度",
+        "遥测",
+        "16386",
+        "湿度"
+      ],
+      "matchedDevice": "蓄电池防爆温湿度",
+      "unit": "%",
+      "reason": "没有可确认的角色测点，缺少必需测点：温度、湿度"
+    },
+    {
+      "name": "2#10KV西门红外双鉴状态",
+      "source": [
+        "S1_IO",
+        "2#10KV西门红外双鉴状态",
+        "遥信",
+        "1",
+        "2#10KV西门红外双鉴状态"
+      ],
+      "matchedDevice": "S1_IO",
+      "unit": "",
+      "reason": "尚未识别设备类型"
+    }
+  ]
+}

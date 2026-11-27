@@ -1,0 +1,20 @@
+mysql-project-period.log exit 1
+********* Start testing of MySqlEngineeringTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlEngineeringTest::initTestCase()
+QWARN  : MySqlEngineeringTest::projectHistoryPeriodPersistsAndProtectsEarlierCleanupPlans() "HISTORY_RETENTION_PROTECTED"
+FAIL!  : MySqlEngineeringTest::projectHistoryPeriodPersistsAndProtectsEarlierCleanupPlans() 'planned' returned FALSE. ()
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/test_mysql_engineering.cpp(104)]
+PASS   : MySqlEngineeringTest::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 18472ms
+********* Finished testing of MySqlEngineeringTest *********
+mysql-existing-retention.log exit 2
+PASS   : EventHistoryPersistenceTest::initTestCase()
+PASS   : EventHistoryPersistenceTest::retentionCodecPreservesBoundaryAndQuarantinesAuthority()
+FAIL!  : EventHistoryPersistenceTest::realMySqlPersistentRawCleanupAndProducer() 'inbox.value()->persist({raw.projectId,raw.nodeId,raw.streamId,events})' returned FALSE. ()
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/test_mysql_event_history.cpp(238)]
+FAIL!  : EventHistoryPersistenceTest::realMySqlRateLimitCapsChunksAndPersistsResumeFence() 'inbox.value()->persist({slow.projectId,slow.nodeId,slow.streamId,{eventObject(1),eventObject(2),eventObject(3)}})' returned FALSE. ()
+   Loc: [/home/epacs/Code/powercommscada/tests/integration/test_mysql_event_history.cpp(393)]
+PASS   : EventHistoryPersistenceTest::cleanupTestCase()
+Totals: 3 passed, 2 failed, 0 skipped, 0 blacklisted, 133ms
+********* Finished testing of EventHistoryPersistenceTest *********

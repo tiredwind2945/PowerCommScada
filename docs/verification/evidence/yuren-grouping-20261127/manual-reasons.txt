@@ -1,0 +1,994 @@
+  - dialog "点表到业务设备的自动匹配":
+    - heading "点表到业务设备的自动匹配" [level=2]
+    - button "关闭":
+    - paragraph: 必需测点齐全 112 台，可部分匹配 4 台，需人工核对 65 台；保留已有专用配置 0 台。
+    - paragraph: 默认仅勾选必需测点齐全的设备。测点齐全不代表配置完成，基础资料与图上位置仍需核对。
+    - paragraph: 核对设备类型及测点用途。保留采集点、点号、绑定和位置；不会创建控制或告警策略。
+    - checkbox "温湿度传感器11_10kV开关室东侧南 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器11_10kV开关室东侧南
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器11_10kV开关室东侧南_温度
+      - generic: → 温度
+      - generic: 温湿度传感器11_10kV开关室东侧南_湿度
+      - generic: → 湿度
+    - checkbox "变频风机1_电缆层 → 风机" [checked]
+    - strong: 变频风机1_电缆层
+    - generic: → 风机
+    - list:
+      - generic: 变频风机1_电缆层_工作状态
+      - generic: → 运行反馈
+      - generic: 变频风机1_电缆层_故障状态
+      - generic: → 设备故障
+    - checkbox "门禁6_#2楼梯间南门 → 门磁" [checked]
+    - strong: 门禁6_#2楼梯间南门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁6_#2楼梯间南门_开门状态
+      - generic: → 门开启
+    - checkbox "温湿度传感器2_#3主变油坑西 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器2_#3主变油坑西
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器2_#3主变油坑西_温度
+      - generic: → 温度
+      - generic: 温湿度传感器2_#3主变油坑西_湿度
+      - generic: → 湿度
+    - checkbox "离心风机4_10kV开关室西南角 → 风机" [checked]
+    - strong: 离心风机4_10kV开关室西南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机4_10kV开关室西南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机4_10kV开关室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机8_110kV开关室北侧 → 风机" [checked]
+    - strong: 离心风机8_110kV开关室北侧
+    - generic: → 风机
+    - list:
+      - generic: 离心风机8_110kV开关室北侧_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机8_110kV开关室北侧_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯4_10kV开关室东侧2 → 照明回路" [checked]
+    - strong: 照明灯4_10kV开关室东侧2
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯4_10kV开关室东侧2_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "温湿度传感器6_消防泵房东侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器6_消防泵房东侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器6_消防泵房东侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器6_消防泵房东侧_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器5_电缆层西侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器5_电缆层西侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器5_电缆层西侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器5_电缆层西侧_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器19_#1电容器室西侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器19_#1电容器室西侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器19_#1电容器室西侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器19_#1电容器室西侧_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器4_#1主变油坑西 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器4_#1主变油坑西
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器4_#1主变油坑西_温度
+      - generic: → 温度
+      - generic: 温湿度传感器4_#1主变油坑西_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器8_消防设备房 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器8_消防设备房
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器8_消防设备房_温度
+      - generic: → 温度
+      - generic: 温湿度传感器8_消防设备房_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器9_10kV开关室西侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器9_10kV开关室西侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器9_10kV开关室西侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器9_10kV开关室西侧_湿度
+      - generic: → 湿度
+    - checkbox "双鉴6_电缆层东北角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴6_电缆层东北角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴6_电缆层东北角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴6_电缆层东北角_故障状态
+      - generic: → 设备故障
+    - checkbox "诱导风机1_电缆层 → 风机" [checked]
+    - strong: 诱导风机1_电缆层
+    - generic: → 风机
+    - list:
+      - generic: 诱导风机1_电缆层_工作状态
+      - generic: → 运行反馈
+      - generic: 诱导风机1_电缆层_故障状态
+      - generic: → 设备故障
+    - checkbox "水浸传感器4_#1楼梯间 → 水浸传感器" [checked]
+    - strong: 水浸传感器4_#1楼梯间
+    - generic: → 水浸传感器
+    - list:
+      - generic: 水浸传感器4_#1楼梯间_水浸报警
+      - generic: → 水浸报警
+    - checkbox "温湿度传感器10_10kV开关室西南角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器10_10kV开关室西南角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器10_10kV开关室西南角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器10_10kV开关室西南角_湿度
+      - generic: → 湿度
+    - checkbox "双鉴10_消防泵房西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴10_消防泵房西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴10_消防泵房西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴10_消防泵房西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴18_#2电抗器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴18_#2电抗器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴18_#2电抗器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴18_#2电抗器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "SF6监测5_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测5_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测5_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测5_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "SF6监测1_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测1_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测1_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测1_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "门禁1_#1楼梯间西门 → 门磁" [checked]
+    - strong: 门禁1_#1楼梯间西门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁1_#1楼梯间西门_开门状态
+      - generic: → 门开启
+    - checkbox "照明灯5(应急)_10kV开关室 → 照明回路" [checked]
+    - strong: 照明灯5(应急)_10kV开关室
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯5（应急）_10kV开关室_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "SF6监测4_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测4_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测4_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测4_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "双鉴11_#1楼梯间西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴11_#1楼梯间西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴11_#1楼梯间西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴11_#1楼梯间西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "红外对射2_北大门 → 红外／入侵探测器" [checked]
+    - strong: 红外对射2_北大门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 红外对射2_北大门_入侵报警
+      - generic: → 入侵报警
+      - generic: 红外对射2_北大门_故障状态
+      - generic: → 设备故障
+    - checkbox "水泵2_电缆层西南角1#集水井 → 排水泵" [checked]
+    - strong: 水泵2_电缆层西南角1#集水井
+    - generic: → 排水泵
+    - list:
+      - generic: 水泵2_电缆层西南角1#集水井_工作状态
+      - generic: → 运行反馈
+    - paragraph: 仍缺必需测点：设备故障。应用后保持待配置。
+    - checkbox "离心风机5_10kV开关室西北角 → 风机" [checked]
+    - strong: 离心风机5_10kV开关室西北角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机5_10kV开关室西北角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机5_10kV开关室西北角_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯6_110kV开关室 → 照明回路" [checked]
+    - strong: 照明灯6_110kV开关室
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯6_110kV开关室_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "双鉴1_消防泵房北 → 红外／入侵探测器" [checked]
+    - strong: 双鉴1_消防泵房北
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴1_消防泵房北_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴1_消防泵房北_故障状态
+      - generic: → 设备故障
+    - checkbox "SF6监测3_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测3_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测3_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测3_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "双鉴3_电缆层北侧西 → 红外／入侵探测器" [checked]
+    - strong: 双鉴3_电缆层北侧西
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴3_电缆层北侧西_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴3_电缆层北侧西_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机1_电缆层西南角 → 风机" [checked]
+    - strong: 离心风机1_电缆层西南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机1_电缆层西南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机1_电缆层西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器15_站用变室东北角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器15_站用变室东北角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器15_站用变室东北角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器15_站用变室东北角_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器7_10kV开关室 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器7_10kV开关室
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器7_10kV开关室_温度
+      - generic: → 温度
+      - generic: 温湿度传感器7_10kV开关室_湿度
+      - generic: → 湿度
+    - checkbox "空调内机1_10kV开关室 → 空调" [checked]
+    - strong: 空调内机1_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机1_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机1_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机1_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机1_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "诱导风机2_电缆层 → 风机" [checked]
+    - strong: 诱导风机2_电缆层
+    - generic: → 风机
+    - list:
+      - generic: 诱导风机2_电缆层_工作状态
+      - generic: → 运行反馈
+      - generic: 诱导风机2_电缆层_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴22_10kV开关室西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴22_10kV开关室西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴22_10kV开关室西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴22_10kV开关室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯3_10kV开关室西侧2 → 照明回路" [checked]
+    - strong: 照明灯3_10kV开关室西侧2
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯3_10kV开关室西侧2_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "双鉴4_电缆层北侧 → 红外／入侵探测器" [checked]
+    - strong: 双鉴4_电缆层北侧
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴4_电缆层北侧_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴4_电缆层北侧_故障状态
+      - generic: → 设备故障
+    - checkbox "水浸传感器3_电缆层西北角 → 水浸传感器" [checked]
+    - strong: 水浸传感器3_电缆层西北角
+    - generic: → 水浸传感器
+    - list:
+      - generic: 水浸传感器3_电缆层西北角_水浸报警
+      - generic: → 水浸报警
+    - checkbox "双鉴24_110kV开关室北侧 → 红外／入侵探测器" [checked]
+    - strong: 双鉴24_110kV开关室北侧
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴24_110kV开关室北侧_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴24_110kV开关室北侧_故障状态
+      - generic: → 设备故障
+    - checkbox "门禁4_控制室南门 → 门磁" [checked]
+    - strong: 门禁4_控制室南门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁4_控制室南门_开门状态
+      - generic: → 门开启
+    - checkbox "双鉴27_#3主变散热器室东南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴27_#3主变散热器室东南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴27_#3主变散热器室东南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴27_#3主变散热器室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯1_控制室 → 照明回路" [checked]
+    - strong: 照明灯1_控制室
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯1_控制室_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "温湿度传感器21_蓄电池室西南角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器21_蓄电池室西南角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器21_蓄电池室西南角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器21_蓄电池室西南角_湿度
+      - generic: → 湿度
+    - checkbox "空调内机7_控制室 → 空调" [checked]
+    - strong: 空调内机7_控制室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机7_控制室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机7_控制室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机7_控制室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机7_控制室_温度
+      - generic: → 室温
+    - checkbox "温湿度传感器24_2#电抗器室 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器24_2#电抗器室
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器24_2#电抗器室_温度
+      - generic: → 温度
+      - generic: 温湿度传感器24_2#电抗器室_湿度
+      - generic: → 湿度
+    - checkbox "水浸传感器1_电缆层西南角 → 水浸传感器" [checked]
+    - strong: 水浸传感器1_电缆层西南角
+    - generic: → 水浸传感器
+    - list:
+      - generic: 水浸传感器1_电缆层西南角_水浸报警
+      - generic: → 水浸报警
+    - checkbox "变频风机3_电抗器室 → 风机" [checked]
+    - strong: 变频风机3_电抗器室
+    - generic: → 风机
+    - list:
+      - generic: 变频风机3_电抗器室_工作状态
+      - generic: → 运行反馈
+      - generic: 变频风机3_电抗器室_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机2_电缆层东北角 → 风机" [checked]
+    - strong: 离心风机2_电缆层东北角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机2_电缆层东北角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机2_电缆层东北角_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机7_110kV开关室西南角 → 风机" [checked]
+    - strong: 离心风机7_110kV开关室西南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机7_110kV开关室西南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机7_110kV开关室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "红外对射1_南大门 → 红外／入侵探测器" [checked]
+    - strong: 红外对射1_南大门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 红外对射1_南大门_入侵报警
+      - generic: → 入侵报警
+      - generic: 红外对射1_南大门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴30_#1主变散热器室西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴30_#1主变散热器室西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴30_#1主变散热器室西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴30_#1主变散热器室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "空调内机3_10kV开关室 → 空调" [checked]
+    - strong: 空调内机3_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机3_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机3_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机3_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机3_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "SF6监测2_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测2_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测2_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测2_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "双鉴12_一楼卫生间 → 红外／入侵探测器" [checked]
+    - strong: 双鉴12_一楼卫生间
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴12_一楼卫生间_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴12_一楼卫生间_故障状态
+      - generic: → 设备故障
+    - checkbox "空调内机5_10kV开关室 → 空调" [checked]
+    - strong: 空调内机5_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机5_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机5_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机5_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机5_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "双鉴32_#2楼梯间南门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴32_#2楼梯间南门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴32_#2楼梯间南门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴32_#2楼梯间南门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴37_控制室南门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴37_控制室南门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴37_控制室南门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴37_控制室南门_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器14_110kV开关室东侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器14_110kV开关室东侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器14_110kV开关室东侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器14_110kV开关室东侧_湿度
+      - generic: → 湿度
+    - checkbox "双鉴7_电缆层东侧北 → 红外／入侵探测器" [checked]
+    - strong: 双鉴7_电缆层东侧北
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴7_电缆层东侧北_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴7_电缆层东侧北_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴23_10kV开关室东南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴23_10kV开关室东南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴23_10kV开关室东南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴23_10kV开关室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴8_电缆层南侧 → 红外／入侵探测器" [checked]
+    - strong: 双鉴8_电缆层南侧
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴8_电缆层南侧_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴8_电缆层南侧_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴29_#2主变散热器室东南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴29_#2主变散热器室东南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴29_#2主变散热器室东南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴29_#2主变散热器室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴19_#1电抗器散热器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴19_#1电抗器散热器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴19_#1电抗器散热器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴19_#1电抗器散热器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴35_#1楼梯间北门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴35_#1楼梯间北门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴35_#1楼梯间北门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴35_#1楼梯间北门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴38_控制室北门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴38_控制室北门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴38_控制室北门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴38_控制室北门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴16_#3电抗器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴16_#3电抗器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴16_#3电抗器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴16_#3电抗器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器22_控制室东南角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器22_控制室东南角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器22_控制室东南角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器22_控制室东南角_湿度
+      - generic: → 湿度
+    - checkbox "双鉴9_电缆层西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴9_电缆层西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴9_电缆层西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴9_电缆层西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯4_10kV开关室东侧1 → 照明回路" [checked]
+    - strong: 照明灯4_10kV开关室东侧1
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯4_10kV开关室东侧1_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "温湿度传感器12_10kV开关室东侧北 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器12_10kV开关室东侧北
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器12_10kV开关室东侧北_温度
+      - generic: → 温度
+      - generic: 温湿度传感器12_10kV开关室东侧北_湿度
+      - generic: → 湿度
+    - checkbox "温湿度传感器3_#2主变油坑西 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器3_#2主变油坑西
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器3_#2主变油坑西_温度
+      - generic: → 温度
+      - generic: 温湿度传感器3_#2主变油坑西_湿度
+      - generic: → 湿度
+    - checkbox "水浸传感器5_#2楼梯间 → 水浸传感器" [checked]
+    - strong: 水浸传感器5_#2楼梯间
+    - generic: → 水浸传感器
+    - list:
+      - generic: 水浸传感器5_#2楼梯间_水浸报警
+      - generic: → 水浸报警
+    - checkbox "防爆风机1_蓄电池室 → 风机" [checked]
+    - strong: 防爆风机1_蓄电池室
+    - generic: → 风机
+    - list:
+      - generic: 防爆风机1_蓄电池室_工作状态
+      - generic: → 运行反馈
+      - generic: 防爆风机1_蓄电池室_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器13_110kV开关室西南角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器13_110kV开关室西南角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器13_110kV开关室西南角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器13_110kV开关室西南角_湿度
+      - generic: → 湿度
+    - checkbox "门禁2_#2楼梯间西门 → 门磁" [checked]
+    - strong: 门禁2_#2楼梯间西门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁2_#2楼梯间西门_开门状态
+      - generic: → 门开启
+    - checkbox "双鉴20_#1电抗器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴20_#1电抗器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴20_#1电抗器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴20_#1电抗器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴31_#1主变散热器室东南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴31_#1主变散热器室东南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴31_#1主变散热器室东南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴31_#1主变散热器室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机3_电缆层东南角 → 风机" [checked]
+    - strong: 离心风机3_电缆层东南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机3_电缆层东南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机3_电缆层东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴2_电缆层西北角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴2_电缆层西北角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴2_电缆层西北角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴2_电缆层西北角_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机9_110kV开关室东南角 → 风机" [checked]
+    - strong: 离心风机9_110kV开关室东南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机9_110kV开关室东南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机9_110kV开关室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴5_电缆层北侧东 → 红外／入侵探测器" [checked]
+    - strong: 双鉴5_电缆层北侧东
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴5_电缆层北侧东_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴5_电缆层北侧东_故障状态
+      - generic: → 设备故障
+    - checkbox "水浸传感器2_消防泵房东北角 → 水浸传感器" [checked]
+    - strong: 水浸传感器2_消防泵房东北角
+    - generic: → 水浸传感器
+    - list:
+      - generic: 水浸传感器2_消防泵房东北角_水浸报警
+      - generic: → 水浸报警
+    - checkbox "门禁3_控制室北门 → 门磁" [checked]
+    - strong: 门禁3_控制室北门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁3_控制室北门_开门状态
+      - generic: → 门开启
+    - checkbox "空调内机2_10kV开关室 → 空调" [checked]
+    - strong: 空调内机2_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机2_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机2_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机2_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机2_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "温湿度传感器16_接地电阻室南侧东 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器16_接地电阻室南侧东
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器16_接地电阻室南侧东_温度
+      - generic: → 温度
+      - generic: 温湿度传感器16_接地电阻室南侧东_湿度
+      - generic: → 湿度
+    - checkbox "双鉴13_10kV开关室 → 红外／入侵探测器" [checked]
+    - strong: 双鉴13_10kV开关室
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴13_10kV开关室_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴13_10kV开关室_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴26_#3主变散热器室西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴26_#3主变散热器室西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴26_#3主变散热器室西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴26_#3主变散热器室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "空调内机6_10kV开关室 → 空调" [checked]
+    - strong: 空调内机6_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机6_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机6_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机6_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机6_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "空调内机4_10kV开关室 → 空调" [checked]
+    - strong: 空调内机4_10kV开关室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机4_10kV开关室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机4_10kV开关室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机4_10kV开关室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机4_10kV开关室_温度
+      - generic: → 室温
+    - checkbox "空调内机8_控制室 → 空调" [checked]
+    - strong: 空调内机8_控制室
+    - generic: → 空调
+    - list:
+      - generic: 空调内机8_控制室_运行状态
+      - generic: → 运行反馈
+      - generic: 空调内机8_控制室_设定温度
+      - generic: → 设定温度
+      - generic: 空调内机8_控制室_故障状态
+      - generic: → 设备故障
+      - generic: 空调内机8_控制室_温度
+      - generic: → 室温
+    - checkbox "温湿度传感器17_#3电容器室西南角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器17_#3电容器室西南角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器17_#3电容器室西南角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器17_#3电容器室西南角_湿度
+      - generic: → 湿度
+    - checkbox "双鉴34_#1楼梯间西门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴34_#1楼梯间西门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴34_#1楼梯间西门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴34_#1楼梯间西门_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器20_控制室西北角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器20_控制室西北角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器20_控制室西北角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器20_控制室西北角_湿度
+      - generic: → 湿度
+    - checkbox "水泵1_电缆层西南角1#集水井 → 排水泵"
+    - strong: 水泵1_电缆层西南角1#集水井
+    - generic: → 排水泵
+    - list:
+      - generic: 水泵1_电缆层西南角1#集水井_工作状态
+      - generic: → 运行反馈
+    - paragraph: 仍缺必需测点：设备故障。应用后保持待配置。
+    - checkbox "水泵3_电缆层西北角2#集水井 → 排水泵"
+    - strong: 水泵3_电缆层西北角2#集水井
+    - generic: → 排水泵
+    - list:
+      - generic: 水泵3_电缆层西北角2#集水井_工作状态
+      - generic: → 运行反馈
+    - paragraph: 仍缺必需测点：设备故障。应用后保持待配置。
+    - checkbox "双鉴15_#3电抗器散热器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴15_#3电抗器散热器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴15_#3电抗器散热器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴15_#3电抗器散热器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "水泵4_电缆层西北角2#集水井 → 排水泵"
+    - strong: 水泵4_电缆层西北角2#集水井
+    - generic: → 排水泵
+    - list:
+      - generic: 水泵4_电缆层西北角2#集水井_工作状态
+      - generic: → 运行反馈
+    - paragraph: 仍缺必需测点：设备故障。应用后保持待配置。
+    - checkbox "双鉴14_消防设备室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴14_消防设备室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴14_消防设备室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴14_消防设备室门_故障状态
+      - generic: → 设备故障
+    - checkbox "照明灯2(应急)_控制室 → 照明回路" [checked]
+    - strong: 照明灯2(应急)_控制室
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯2（应急）_控制室_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "双鉴28_#2主变散热器室西南角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴28_#2主变散热器室西南角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴28_#2主变散热器室西南角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴28_#2主变散热器室西南角_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴25_110kV开关室东北角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴25_110kV开关室东北角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴25_110kV开关室东北角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴25_110kV开关室东北角_故障状态
+      - generic: → 设备故障
+    - checkbox "温湿度传感器18_#2电容器室西北角 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器18_#2电容器室西北角
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器18_#2电容器室西北角_温度
+      - generic: → 温度
+      - generic: 温湿度传感器18_#2电容器室西北角_湿度
+      - generic: → 湿度
+    - checkbox "双鉴21_#2楼梯间西北角 → 红外／入侵探测器" [checked]
+    - strong: 双鉴21_#2楼梯间西北角
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴21_#2楼梯间西北角_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴21_#2楼梯间西北角_故障状态
+      - generic: → 设备故障
+    - checkbox "离心风机6_10kV开关室东南角 → 风机" [checked]
+    - strong: 离心风机6_10kV开关室东南角
+    - generic: → 风机
+    - list:
+      - generic: 离心风机6_10kV开关室东南角_工作状态
+      - generic: → 运行反馈
+      - generic: 离心风机6_10kV开关室东南角_故障状态
+      - generic: → 设备故障
+    - checkbox "变频风机2_电容器室 → 风机" [checked]
+    - strong: 变频风机2_电容器室
+    - generic: → 风机
+    - list:
+      - generic: 变频风机2_电容器室_工作状态
+      - generic: → 运行反馈
+      - generic: 变频风机2_电容器室_故障状态
+      - generic: → 设备故障
+    - checkbox "SF6监测6_110kV开关室 → SF₆／氧气监测" [checked]
+    - strong: SF6监测6_110kV开关室
+    - generic: → SF₆／氧气监测
+    - list:
+      - generic: SF6监测6_110kV开关室_SF6浓度
+      - generic: → SF₆ 浓度
+      - generic: SF6监测6_110kV开关室_O2浓度
+      - generic: → 氧气浓度
+    - checkbox "温湿度传感器1_电缆层北侧 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器1_电缆层北侧
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器1_电缆层北侧_温度
+      - generic: → 温度
+      - generic: 温湿度传感器1_电缆层北侧_湿度
+      - generic: → 湿度
+    - checkbox "照明灯3_10kV开关室西侧1 → 照明回路" [checked]
+    - strong: 照明灯3_10kV开关室西侧1
+    - generic: → 照明回路
+    - list:
+      - generic: 照明灯3_10kV开关室西侧1_开灯状态
+      - generic: → 照明开关反馈
+    - checkbox "双鉴33_#2楼梯间西门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴33_#2楼梯间西门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴33_#2楼梯间西门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴33_#2楼梯间西门_故障状态
+      - generic: → 设备故障
+    - checkbox "双鉴17_#2电抗器散热器室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴17_#2电抗器散热器室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴17_#2电抗器散热器室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴17_#2电抗器散热器室门_故障状态
+      - generic: → 设备故障
+    - checkbox "门禁5_#1楼梯间北门 → 门磁" [checked]
+    - strong: 门禁5_#1楼梯间北门
+    - generic: → 门磁
+    - list:
+      - generic: 门禁5_#1楼梯间北门_开门状态
+      - generic: → 门开启
+    - checkbox "温湿度传感器23_1#电抗器室 → 温湿度传感器" [checked]
+    - strong: 温湿度传感器23_1#电抗器室
+    - generic: → 温湿度传感器
+    - list:
+      - generic: 温湿度传感器23_1#电抗器室_温度
+      - generic: → 温度
+      - generic: 温湿度传感器23_1#电抗器室_湿度
+      - generic: → 湿度
+    - checkbox "双鉴36_蓄电池室门 → 红外／入侵探测器" [checked]
+    - strong: 双鉴36_蓄电池室门
+    - generic: → 红外／入侵探测器
+    - list:
+      - generic: 双鉴36_蓄电池室门_入侵报警
+      - generic: → 入侵报警
+      - generic: 双鉴36_蓄电池室门_故障状态
+      - generic: → 设备故障
+    - generic "需人工核对（65 台）" [active]
+    - list:
+      - listitem: 2#集水井_电缆层西北角_水位高：没有可确认的角色测点，缺少必需测点：液位
+      - listitem: SF6密度继电器远传_110kV备1开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV备1母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器15_站用变室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: 温湿度传感器23_#2电抗器室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: SF6密度继电器远传_110kV联络一段开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_2号主变母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 电子围栏主机1_围墙西南侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_110kV备3PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV备3电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 铁芯夹件电流远传_2#主变铁芯夹件电流表计：已识别为铁芯／夹件监测，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_一号主变线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_博育1G512PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_冬育1G362母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_博育1G512开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_一号主变开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_博育1G512电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 电子围栏2_围墙北侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_2号主变电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器7_10kV开关室西北角：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: 温湿度传感器16_接地电阻室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: 水位传感器2_2#集水井：液位原单位为 mm，支持 m；需核对单位或换算，未自动改值
+      - listitem: SF6密度继电器远传_110kV备3母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 微气象_户外：已识别为气象监测，暂无可自动配置的业务卡片
+      - listitem: 门禁控制器2_控制室：没有可确认的角色测点，缺少必需测点：门开启
+      - listitem: SF6监测主机_110kV开关室：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_一号主变母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 电子围栏主机2_围墙东北侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_2号主变开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_博育1G512母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV联络一段母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_冬育1G362开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 电子围栏2_围墙东侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_一号主变电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_冬育1G362PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 门禁控制器1_控制室：没有可确认的角色测点，缺少必需测点：门开启
+      - listitem: SF6密度继电器远传_110kV联络一段PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV联络一段线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器17_#3电容器室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: 电子围栏1_围墙西侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_冬育1G362电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 照明灯4_10kV开关室东侧：没有可确认的角色测点，缺少必需测点：照明开关反馈
+      - listitem: SF6密度继电器远传_110kV联络二段开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV联络一段电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_冬育1G362线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器19_#1电容器室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: SF6密度继电器远传_110kV联络二段电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV备1电缆仓SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_博育1G512线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 1#集水井_电缆层西南角_水位高：没有可确认的角色测点，缺少必需测点：液位
+      - listitem: SF6密度继电器远传_110kV备1PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 水位传感器1_1#集水井：液位原单位为 mm，支持 m；需核对单位或换算，未自动改值
+      - listitem: 电子围栏1_围墙南侧：已识别为电子围栏，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_110kV联络二段母线SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器23_#1电抗器室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: SF6密度继电器远传_110kV备1线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV联络二段线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器21_蓄电池室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: SF6密度继电器远传_110kV备3开关SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 温湿度传感器18_#2电容器室：没有可确认的角色测点，缺少必需测点：温度、湿度
+      - listitem: 照明灯3_10kV开关室西侧：没有可确认的角色测点，缺少必需测点：照明开关反馈
+      - listitem: 铁芯夹件电流远传_1#主变铁芯夹件电流表计：已识别为铁芯／夹件监测，暂无可自动配置的业务卡片
+      - listitem: SF6密度继电器远传_2号主变线路SF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: SF6密度继电器远传_110kV联络二段PTSF6表计：没有可确认的角色测点，缺少必需测点：SF₆ 浓度
+      - listitem: 双鉴37_控制室南门屏蔽：没有可确认的角色测点，缺少必需测点：入侵报警
+    - generic: 应用后保存草稿，检查并启用后在监控画面生效
+    - button "取消"
+    - button "应用所选 113 台"

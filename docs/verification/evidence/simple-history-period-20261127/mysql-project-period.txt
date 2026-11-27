@@ -1,0 +1,7 @@
+********* Start testing of MySqlEngineeringTest *********
+Config: Using QtTest library 6.10.0, Qt 6.10.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.4.1 20231218 (Red Hat 11.4.1-3)), ubuntu 24.04
+PASS   : MySqlEngineeringTest::initTestCase()
+PASS   : MySqlEngineeringTest::projectHistoryPeriodPersistsAndProtectsEarlierCleanupPlans()
+PASS   : MySqlEngineeringTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 18587ms
+********* Finished testing of MySqlEngineeringTest *********

@@ -1,0 +1,38 @@
+{
+  "defaultSelection": {
+    "checkboxes": 116,
+    "checked": 112,
+    "rect": {
+      "height": 720,
+      "width": 1280
+    },
+    "unchecked": [
+      "水泵2_电缆层西南角1#集水井→ 排水泵",
+      "水泵1_电缆层西南角1#集水井→ 排水泵",
+      "水泵3_电缆层西北角2#集水井→ 排水泵",
+      "水泵4_电缆层西北角2#集水井→ 排水泵"
+    ]
+  },
+  "manualSelectionButton": "应用所选 113 台",
+  "savedInMemory": true,
+  "savedDevicePending": true,
+  "productionWrites": 0,
+  "fixtureEquipmentWrites": 1,
+  "fixtureLocationWrites": 0,
+  "fixtureEnableRequests": 0,
+  "logs": [
+    {
+      "level": "error",
+      "message": "Error: 设备与位置图不属于同一站点。\n    at placeAuxiliaryEquipment (http://127.0.0.1:1855/web/features/screens/engineering/cad-engineering.mjs:31:62)\n    at http://127.0.0.1:1855/.build/yuren-grouping-20261127/fixture.jsx:25:37",
+      "timestamp": "2026-11-27T04:26:50.118Z",
+      "url": "http://127.0.0.1:1855/web/features/screens/engineering/cad-engineering.mjs"
+    },
+    {
+      "level": "error",
+      "message": "Error: 设备与位置图不属于同一站点。\n    at placeAuxiliaryEquipment (http://127.0.0.1:1855/web/features/screens/engineering/cad-engineering.mjs:31:62)\n    at http://127.0.0.1:1855/.build/yuren-grouping-20261127/fixture.jsx:25:37",
+      "timestamp": "2026-11-27T04:26:51.934Z",
+      "url": "http://127.0.0.1:1855/web/features/screens/engineering/cad-engineering.mjs"
+    }
+  ],
+  "fixtureRepair": "初次复用夹具的示例位置与育仁站点 ID 不同，移除示例位置后重载；此后无新增错误或警告。"
+}

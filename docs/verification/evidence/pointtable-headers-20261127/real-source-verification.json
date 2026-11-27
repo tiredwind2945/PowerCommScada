@@ -1,0 +1,108 @@
+{
+  "sourceSha256": "ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7",
+  "plans": [
+    {
+      "scheme": "auxiliary",
+      "ready": true,
+      "points": 801,
+      "types": {
+        "single_point": 556,
+        "analog": 245
+      },
+      "unitsPresent": 208,
+      "sourceRowsChecked": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+          "message": "遥信 第 9 行的点号为 9，按当前数据行顺序生成的 IOA 为 8。点号列未作为协议地址；请核对地址规则，如点号就是 IOA，请显式映射信息体地址列。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "scheme": "central",
+      "ready": true,
+      "points": 801,
+      "types": {
+        "single_point": 556,
+        "analog": 245
+      },
+      "unitsPresent": 208,
+      "sourceRowsChecked": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+          "message": "遥信 第 9 行的点号为 9，按当前数据行顺序生成的 IOA 为 8。点号列未作为协议地址；请核对地址规则，如点号就是 IOA，请显式映射信息体地址列。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "scheme": "forward",
+      "ready": true,
+      "points": 801,
+      "types": {
+        "single_point": 556,
+        "analog": 245
+      },
+      "unitsPresent": 208,
+      "sourceRowsChecked": 801,
+      "equipment": 0,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINT_NUMBER_SEQUENCE_DIFFERENCE",
+          "message": "遥信 第 9 行的点号为 9，按当前数据行顺序生成的 IOA 为 8。点号列未作为协议地址；请核对地址规则，如点号就是 IOA，请显式映射信息体地址列。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        }
+      ]
+    }
+  ],
+  "identicalThreeBusinessPointProjection": true,
+  "originalUnchanged": true
+}

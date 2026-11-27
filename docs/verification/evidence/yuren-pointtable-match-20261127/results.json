@@ -1,0 +1,431 @@
+{
+  "plans": [
+    {
+      "mode": "default",
+      "scheme": "auxiliary",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": [
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥信 的表头，请手工选择表头行"
+        },
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥测 的表头，请手工选择表头行"
+        }
+      ],
+      "warnings": [
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        }
+      ]
+    },
+    {
+      "mode": "default",
+      "scheme": "central",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": [
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥信 的表头，请手工选择表头行"
+        },
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥测 的表头，请手工选择表头行"
+        }
+      ],
+      "warnings": [
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        }
+      ]
+    },
+    {
+      "mode": "default",
+      "scheme": "forward",
+      "ready": false,
+      "points": 0,
+      "equipment": 0,
+      "issues": [
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥信 的表头，请手工选择表头行"
+        },
+        {
+          "code": "AUTO_HEADER_REQUIRED",
+          "message": "未能自动确定工作表 遥测 的表头，请手工选择表头行"
+        }
+      ],
+      "warnings": [
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥控 未自动生成控制点；控制配置需另行核对。"
+        },
+        {
+          "code": "SHEET_SKIPPED",
+          "message": "工作表 遥调（备） 未自动识别，未导入；请核对是否需要单独选择。"
+        },
+        {
+          "code": "CONTROL_SHEET_SKIPPED",
+          "message": "遥调 未自动生成控制点；控制配置需另行核对。"
+        }
+      ]
+    },
+    {
+      "mode": "manual-names",
+      "scheme": "auxiliary",
+      "ready": true,
+      "points": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "mode": "manual-names",
+      "scheme": "central",
+      "ready": true,
+      "points": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "mode": "manual-names",
+      "scheme": "forward",
+      "ready": true,
+      "points": 801,
+      "equipment": 0,
+      "issues": [],
+      "warnings": []
+    },
+    {
+      "mode": "manual-units",
+      "scheme": "auxiliary",
+      "ready": true,
+      "points": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "mode": "manual-units",
+      "scheme": "central",
+      "ready": true,
+      "points": 801,
+      "equipment": 495,
+      "issues": [],
+      "warnings": [
+        {
+          "code": "POINTS_UNASSIGNED",
+          "message": "127 个点未能识别设备，已保留为未分配设备的点；未自动生成设备及画面，请按需核对归属。"
+        }
+      ]
+    },
+    {
+      "mode": "manual-units",
+      "scheme": "forward",
+      "ready": true,
+      "points": 801,
+      "equipment": 0,
+      "issues": [],
+      "warnings": []
+    }
+  ],
+  "matching": [
+    {
+      "mode": "manual-names",
+      "candidates": 55,
+      "unmatched": 440,
+      "preserved": 0,
+      "types": {
+        "infrared": 40,
+        "fan": 15
+      },
+      "mappedRoles": 55,
+      "partial": 55,
+      "reasons": {
+        "没有可确认的角色测点": 379,
+        "温度的来源、类型或单位需人工核对；湿度的来源、类型或单位需人工核对": 24,
+        "设定温度的来源、类型或单位需人工核对": 8,
+        "尚未识别设备类型": 23,
+        "SF₆ 浓度的来源、类型或单位需人工核对": 6
+      },
+      "analogUnits": {
+        "": 245
+      }
+    },
+    {
+      "mode": "manual-units",
+      "candidates": 93,
+      "unmatched": 402,
+      "preserved": 0,
+      "types": {
+        "infrared": 40,
+        "fan": 15,
+        "sensor": 24,
+        "air": 8,
+        "sf6": 6
+      },
+      "mappedRoles": 133,
+      "partial": 55,
+      "reasons": {
+        "没有可确认的角色测点": 379,
+        "尚未识别设备类型": 23
+      },
+      "analogUnits": {
+        "单位：℃": 37,
+        "单位：g/l": 37,
+        "%": 33,
+        "单位：Mpa": 37,
+        "": 37,
+        "ppm": 6,
+        "mm": 3,
+        "W/㎡": 1,
+        "℃": 41,
+        "L（升）": 6,
+        "hPa": 1,
+        "m/s": 1,
+        "单位：A": 4,
+        "mm/min": 1
+      }
+    }
+  ],
+  "invariants": [
+    {
+      "mode": "manual-names",
+      "unchangedOriginalInput": true,
+      "preservedEquipmentIdentity": true,
+      "preservedBindingsAndSlots": true,
+      "validDirectory": true,
+      "idempotent": true,
+      "identicalPointProjectionAcrossThreeSchemes": true
+    },
+    {
+      "mode": "manual-units",
+      "unchangedOriginalInput": true,
+      "preservedEquipmentIdentity": true,
+      "preservedBindingsAndSlots": true,
+      "validDirectory": true,
+      "idempotent": true,
+      "identicalPointProjectionAcrossThreeSchemes": true
+    }
+  ],
+  "examples": {
+    "双鉴1_": [
+      {
+        "name": "双鉴1_消防泵房北_防拆",
+        "category": "security",
+        "slots": [
+          "双鉴1_消防泵房北_防拆报警"
+        ]
+      },
+      {
+        "name": "双鉴1_消防泵房北_电源",
+        "category": "security",
+        "slots": [
+          "双鉴1_消防泵房北_电源状态"
+        ]
+      },
+      {
+        "name": "双鉴1_消防泵房北",
+        "category": "security",
+        "slots": [
+          "双鉴1_消防泵房北_故障状态"
+        ]
+      },
+      {
+        "name": "双鉴1_消防泵房北_入侵",
+        "category": "security",
+        "slots": [
+          "双鉴1_消防泵房北_入侵报警"
+        ]
+      },
+      {
+        "name": "双鉴1_消防泵房北_屏蔽",
+        "category": "security",
+        "slots": [
+          "双鉴1_消防泵房北_屏蔽"
+        ]
+      }
+    ],
+    "离心风机1_": [
+      {
+        "name": "离心风机1_电缆层西南角",
+        "category": "environment",
+        "slots": [
+          "离心风机1_电缆层西南角_工作状态",
+          "离心风机1_电缆层西南角_故障状态"
+        ]
+      },
+      {
+        "name": "离心风机1_电缆层西南角_远方",
+        "category": "environment",
+        "slots": [
+          "离心风机1_电缆层西南角_远方状态"
+        ]
+      }
+    ],
+    "水浸传感器1_": [
+      {
+        "name": "水浸传感器1_电缆层西南角_水浸",
+        "category": "environment",
+        "slots": [
+          "水浸传感器1_电缆层西南角_水浸报警"
+        ]
+      }
+    ],
+    "照明灯1_": [
+      {
+        "name": "照明灯1_控制室_开灯",
+        "category": "lighting",
+        "slots": [
+          "照明灯1_控制室_开灯状态"
+        ]
+      },
+      {
+        "name": "照明灯1_控制室_传感器",
+        "category": "lighting",
+        "slots": [
+          "照明灯1_控制室_传感器工作状态"
+        ]
+      }
+    ],
+    "门禁1_": [
+      {
+        "name": "门禁1_#1楼梯间西门_门禁",
+        "category": "security",
+        "slots": [
+          "门禁1_#1楼梯间西门_门禁报警"
+        ]
+      },
+      {
+        "name": "门禁1_#1楼梯间西门_开门",
+        "category": "security",
+        "slots": [
+          "门禁1_#1楼梯间西门_开门状态"
+        ]
+      }
+    ],
+    "水位传感器1_": [
+      {
+        "name": "水位传感器1_1#集水井",
+        "category": "water",
+        "slots": [
+          "水位传感器1_1#集水井_通信中断"
+        ]
+      },
+      {
+        "name": "水位传感器1_1#集水井_水位值",
+        "category": "water",
+        "slots": [
+          "水位传感器1_1#集水井_水位值"
+        ]
+      }
+    ],
+    "空调内机1_": [
+      {
+        "name": "空调内机1_10kV开关室",
+        "category": "environment",
+        "slots": [
+          "空调内机1_10kV开关室_运行状态",
+          "空调内机1_10kV开关室_通信中断",
+          "空调内机1_10kV开关室_连接状态",
+          "空调内机1_10kV开关室_故障状态",
+          "空调内机1_10kV开关室_温度",
+          "空调内机1_10kV开关室_设定温度"
+        ]
+      },
+      {
+        "name": "空调内机1_10kV开关室_工作",
+        "category": "environment",
+        "slots": [
+          "空调内机1_10kV开关室_工作模式"
+        ]
+      }
+    ],
+    "SF6监测1_": [
+      {
+        "name": "SF6监测1_110kV开关室_传感器",
+        "category": "environment",
+        "slots": [
+          "SF6监测1_110kV开关室_传感器工作状态"
+        ]
+      },
+      {
+        "name": "SF6监测1_110kV开关室_O2浓度",
+        "category": "environment",
+        "slots": [
+          "SF6监测1_110kV开关室_O2浓度报警"
+        ]
+      },
+      {
+        "name": "SF6监测1_110kV开关室",
+        "category": "environment",
+        "slots": [
+          "SF6监测1_110kV开关室_SF6浓度",
+          "SF6监测1_110kV开关室_O2浓度"
+        ]
+      },
+      {
+        "name": "SF6监测1_110kV开关室_SF6浓度",
+        "category": "environment",
+        "slots": [
+          "SF6监测1_110kV开关室_SF6浓度报警"
+        ]
+      }
+    ],
+    "numberingGap": {
+      "id": "p-dc71dd1b171915c338db96b82b0e8bd1a404bc16",
+      "inputs": [
+        {
+          "bindingId": "b-dc71dd1b171915c338db96b82b0e8bd1a404bc16",
+          "channelId": "channel-1",
+          "enabled": true,
+          "ioa": 8,
+          "typeId": 1
+        }
+      ],
+      "name": "温湿度传感器8_消防设备房_通信中断",
+      "type": "single_point",
+      "unit": ""
+    },
+    "unassignedSparePoints": 103
+  }
+}

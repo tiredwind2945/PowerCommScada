@@ -1,0 +1,115 @@
+- strong: 朝阳原表隔离验证 · 不连接运行实例
+- generic: 隔离样本 · 设备写入 0 · 位置写入 0 · PDF原件 0 · PDF预览 0 · PDF生成 0 · 启用请求 0 · 离开保护 空闲
+- button "切换只读"
+- button "下次PDF生成回执未知"
+- button "下次设备回执未知"
+- button "下次位置冲突"
+- button "读取撤权"
+- button "重新挂载"
+- button "位置读取失败"
+- button "打开二层设备引用"
+- region "设备配置与位置":
+  - tablist "设备工作区":
+    - tab "设备配置" [selected]:
+      - text: 设备配置
+    - tab "设备位置":
+      - text: 设备位置
+  - generic "设备配置统计":
+    - generic: 设备 630
+    - generic: 待配置 630
+    - generic: 未定位 630
+  - status: 当前草稿
+  - button "保存草稿" [disabled]:
+    - text: 保存草稿
+  - text: 必需测点齐全 0 台，可部分匹配 4 台，需人工核对 626 台
+  - generic: 保留已有采集绑定与设备位置
+  - button "核对自动匹配"
+  - complementary "设备列表":
+    - heading "设备列表 3" [level=2]
+    - button "添加设备":
+    - textbox "搜索设备" [active]:
+      - /placeholder: 搜索名称或房间
+      - text: 开关室SF6传感器7
+    - combobox "按子模块筛选":
+      - option "全部子模块" [selected]
+      - option "环境监控"
+      - option "在线监测"
+      - option "安全防卫"
+      - option "火灾消防"
+      - option "给排水监控"
+      - option "灯光控制"
+      - option "应急照明"
+      - option "智能巡视"
+    - button "全部" [pressed]:
+      - text: 全部
+      - generic: "3"
+    - button "待配置":
+      - text: 待配置
+      - generic: "3"
+    - button "未定位":
+      - text: 未定位
+      - generic: "3"
+    - button "开关室SF6传感器7_O2 环境监控 · 未分配房间 待定位" [pressed]:
+      - strong: 开关室SF6传感器7_O2
+      - generic: 环境监控 · 未分配房间
+      - img "待定位"
+    - button "开关室SF6传感器7_SF6 环境监控 · 未分配房间 待定位":
+      - strong: 开关室SF6传感器7_SF6
+      - generic: 环境监控 · 未分配房间
+      - img "待定位"
+    - button "开关室SF6传感器7 环境监控 · 未分配房间 待定位":
+      - strong: 开关室SF6传感器7
+      - generic: 环境监控 · 未分配房间
+      - img "待定位"
+    - generic "基础配置已核对，且已在平面图上定位": 配置完整
+    - generic "包含基础配置未完成或未定位的设备": 待配置
+  - heading "开关室SF6传感器7_O2" [level=2]
+  - paragraph: 环境监控
+  - generic "基础配置已核对，尚未在平面图上定位": 待定位
+  - button "在位置图中查看":
+    - text: 在位置图中查看
+  - tabpanel "设备配置":
+    - heading "基本信息" [level=3]
+    - generic: 所属站点：朝阳站
+    - text: 设备名称
+    - textbox "设备名称": 开关室SF6传感器7_O2
+    - text: 设备类型
+    - combobox "设备类型":
+      - option "通用设备" [selected]
+      - option "空调"
+      - option "风机"
+      - option "温湿度传感器"
+      - option "水浸传感器"
+      - option "烟雾探测器"
+      - option "手动报警按钮"
+      - option "门磁"
+      - option "红外／入侵探测器"
+      - option "照明回路"
+      - option "排水泵"
+      - option "液位计"
+      - option "SF₆／氧气监测"
+      - option "局放监测"
+      - option "油温监测"
+      - option "UPS 电源"
+      - option "SF₆ 密度监测"
+      - option "液位计（毫米）"
+    - text: 所属子模块
+    - combobox "所属子模块":
+      - option "环境监控" [selected]
+      - option "在线监测"
+      - option "安全防卫"
+      - option "火灾消防"
+      - option "给排水监控"
+      - option "灯光控制"
+    - text: 朝阳站
+    - generic: 尚未在平面图上定位
+    - button "去定位":
+      - text: 去定位
+    - heading "测点绑定 1 / 1" [level=3]:
+      - text: 测点绑定
+      - generic: 1 / 1
+    - button "检查绑定":
+      - text: 检查绑定
+    - generic: 根据设备类型配置所需测点，复用已有采集点。
+    - button "读取采集点":
+      - text: 读取采集点

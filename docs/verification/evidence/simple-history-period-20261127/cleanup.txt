@@ -1,0 +1,2 @@
+Temporary Vite port1859 stopped; isolated browser tab closed; formal review tab33 retained.
+First MySQL fixture listener38751 closed via admin; original PID1154413 remained in shutdown after its temporary directory was removed. Unconfined signals were denied by AppArmor. Sending SIGKILL from the same UID in the original /usr/sbin/mysqld AppArmor domain ended the isolated process. No AppArmor policy was changed. Later fixture processes exited normally through their own admin shutdown. Shared13317 and formal52499 services preserved.
