@@ -159,7 +159,7 @@ export function contextSignature(context) {
   return JSON.stringify([context?.authzVersion, context?.configAuthority, context?.workspaces, context?.modules, context?.patrolUdpSimulation, context?.systemInfoReadable]);
 }
 
-export function createContextRevalidator({client, scope, getSession, getContext, onChange, onUnauthorized, onError}) {
+export function createContextRevalidator({client, scope, getSession, getContext, onChange, onVerified, onUnauthorized, onError}) {
   let closed = false, pending = null;
   return {
     refresh() {
@@ -172,6 +172,7 @@ export function createContextRevalidator({client, scope, getSession, getContext,
           const context = await client.context(session);
           if (!current()) return false;
           if (contextSignature(context) !== contextSignature(getContext())) {await onChange(context, current); return false;}
+          onVerified?.();
           return true;
         } catch (error) {
           if (!current()) return;

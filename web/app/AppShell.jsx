@@ -18,6 +18,7 @@ import '../shared/ui/controls.css';
 import './auxiliary-theme.css';
 import '../shared/ui/scrollbars.css';
 
+const contextUnavailableNotice = '暂时无法核验工作区权限，系统将自动重试。';
 
 function EntryMark() {
   return <span className="pc-entry-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none"><path d="M7 24.5 14 10l5 10 3.5-7 6.5 11.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/><path d="M9 28h18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/></svg></span>;
@@ -255,7 +256,8 @@ export default function AppShell({registry, transport = globalThis.fetch, browse
     if (!state.session || !state.context) return undefined;
     const active = createContextRevalidator({client, scope, getSession: () => stateRef.current.session,
       getContext: () => stateRef.current.context, onUnauthorized: expire,
-      onError: () => setContextNotice('暂时无法重新核验工作区权限；所有操作仍由服务端逐次检查。'),
+      onError: () => setContextNotice(contextUnavailableNotice),
+      onVerified: () => setContextNotice(notice => notice === contextUnavailableNotice ? '' : notice),
       onChange: async (context, isCurrent) => {
         const session = registry.authKind === 'sessionCookie' ? await client.restore() : stateRef.current.session;
         if (!isCurrent()) return;
