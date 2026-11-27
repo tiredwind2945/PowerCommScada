@@ -4,7 +4,7 @@ import {Info} from '@phosphor-icons/react';
 import './tooltip.css';
 
 // One non-interactive description for mouse, keyboard and touch. Actions keep their native events.
-export function Tooltip({content,children,toggleOnClick=false,className='',placement='bottom',asChild=false,dismissOnPointerDown=false}){
+export function Tooltip({content,children,toggleOnClick=false,className='',placement='bottom',asChild=false,dismissOnPointerDown=false,containWithin}){
  const child=Children.only(children),id=useId(),anchor=useRef(null),popup=useRef(null),pinned=useRef(false),timer=useRef(null);
  const [open,setOpen]=useState(false),[position,setPosition]=useState(null);
  const disabled=!!child.props.disabled;
@@ -30,21 +30,28 @@ export function Tooltip({content,children,toggleOnClick=false,className='',place
  },[open,content]);
  useLayoutEffect(()=>{
   if(!open||!content)return;
+  const container=containWithin?anchor.current?.closest(containWithin):null;
   const update=()=>{
    if(!anchor.current||!popup.current)return;
    const a=anchor.current.getBoundingClientRect(),tip=popup.current,view=anchor.current.ownerDocument.defaultView;
+   const bounds=container?.getBoundingClientRect();
+   const leftEdge=Math.max(8,(bounds?.left??0)+8),rightEdge=Math.min(view.innerWidth-8,(bounds?.right??view.innerWidth)-8);
+   const topEdge=Math.max(8,(bounds?.top??0)+8),bottomEdge=Math.min(view.innerHeight-8,(bounds?.bottom??view.innerHeight)-8);
+   if(rightEdge<=leftEdge||bottomEdge<=topEdge){setPosition(null);return;}
    const scale=tip.currentCSSZoom||tip.getBoundingClientRect().width/tip.offsetWidth||1;
-   tip.style.maxWidth=Math.min(320,(view.innerWidth-16)/scale)+'px';
-   tip.style.maxHeight=(view.innerHeight-16)/scale+'px';
-   const b=tip.getBoundingClientRect(),left=Math.max(8,Math.min(a.left+(a.width-b.width)/2,view.innerWidth-b.width-8));
+   tip.style.maxWidth=Math.min(320,(rightEdge-leftEdge)/scale)+'px';
+   tip.style.maxHeight=(bottomEdge-topEdge)/scale+'px';
+   const b=tip.getBoundingClientRect(),left=Math.max(leftEdge,Math.min(a.left+(a.width-b.width)/2,rightEdge-b.width));
    const below=a.bottom+8,above=a.top-b.height-8;
-   const top=placement==='top'&&above>=8?above:below+b.height<=view.innerHeight-8?below:Math.max(8,above);
+   const preferredTop=placement==='top'&&above>=topEdge?above:below+b.height<=bottomEdge?below:above;
+   const top=Math.max(topEdge,Math.min(preferredTop,bottomEdge-b.height));
    const next={left:left/scale,top:top/scale};setPosition(old=>old?.left===next.left&&old?.top===next.top?old:next);
   };
   update();window.addEventListener('resize',update);window.addEventListener('scroll',update,true);
   const observer=new ResizeObserver(update);observer.observe(anchor.current);observer.observe(popup.current);
+  if(container)observer.observe(container);
   return()=>{window.removeEventListener('resize',update);window.removeEventListener('scroll',update,true);observer.disconnect();};
- },[open,content,placement]);
+ },[open,content,placement,containWithin]);
  const described=[child.props['aria-describedby'],open&&content?id:null].filter(Boolean).join(' ')||undefined;
  const events={
   onPointerEnter:e=>{if(e.pointerType!=='touch')show();},onPointerLeave:leave,

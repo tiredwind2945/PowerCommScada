@@ -48,6 +48,7 @@
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button.active {border-bottom-color:#3adfff;color:#3adfff;background:#064673;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs .icon {width:20px;height:20px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools {opacity:.75;gap:6px;}
+.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools:has(.station-drawing-picker[open]) {opacity:1;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools .station-scopes button {font-size:12px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station>.station-central {background:transparent;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-view-body {padding:0;margin:0;}
@@ -120,7 +121,9 @@
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview .v2-overview-metrics small {font-size:15px;}
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs button {font-size:15px;padding-inline:10px;}
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-controls .panel-head h2 {font-size:18px;}
- .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools .station-scopes {display:none;}
+ .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch {flex-wrap:wrap;align-items:center;}
+ .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools {margin-left:auto;min-width:0;max-width:100%;}
+ .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .station-drawing-picker {width:clamp(100px,12vw,180px);}
 }
 @media(min-width:1151px) and (max-height:900px){
  .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] {--header-height:68px;--bottom-nav-height:62px;}

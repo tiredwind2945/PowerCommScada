@@ -192,9 +192,20 @@
 
 .aux-native .station-scope-picker{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;min-width:0;max-width:100%}
 
-.aux-native .station-scope-picker .station-drawing-select{width:220px;max-width:100%;min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:11px;text-overflow:ellipsis}
+.aux-native .station-drawing-picker{position:relative;width:220px;max-width:100%;min-width:0}
+.aux-native .station-drawing-picker>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:4px 8px;list-style:none;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:12px;cursor:pointer}
+.aux-native .station-drawing-picker>summary::-webkit-details-marker{display:none}
+.aux-native .station-drawing-picker>summary>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aux-native .station-drawing-picker>summary::after{content:'';flex:none;width:6px;height:6px;transform:rotate(45deg);border-right:1px solid currentColor;border-bottom:1px solid currentColor;margin-bottom:3px}
+.aux-native .station-drawing-picker[open]>summary::after{transform:rotate(225deg);margin-bottom:0}
+.aux-native .station-drawing-picker:not([open]) .station-drawing-options{display:none}
+.aux-native .station-drawing-options{position:absolute;z-index:5;inset-inline:0;top:calc(100% + 4px);display:grid;gap:3px;max-height:240px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--line);border-radius:5px;background:var(--surface);box-shadow:0 6px 16px #0005}
+.aux-native .station-drawing-options>button{display:block;width:100%;min-width:0;padding:5px 8px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ink);font:inherit;font-size:12px;cursor:pointer}
+.aux-native .station-drawing-options>button:hover:not(:disabled),.aux-native .station-drawing-options>button[aria-pressed=true]{background:var(--blue-soft);color:var(--blue)}
+.aux-native .station-drawing-options>button:disabled{opacity:.55;cursor:default}
+.aux-native .aux-home-station-tools:has(.station-drawing-picker[open]){position:relative;z-index:6}
 
-.aux-native .station-scopes:has(.station-drawing-select){min-width:0;flex:1}
+.aux-native .station-scopes:has(.station-drawing-picker){min-width:0;flex:1}
 
 .aux-native .aux-monitor-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
 
