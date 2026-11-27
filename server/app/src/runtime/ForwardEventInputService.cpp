@@ -54,7 +54,8 @@ std::optional<event::EventReceipt> ForwardEventInputService::persist(
             if ((event.quality.raw && event.quality.raw->bits>8191)
                 || (!event.quality.raw && event.quality.validity==realtime::Validity::Good))
                 return std::nullopt;
-            const bool typed=(binding->valueKind=="singlePoint" && std::holds_alternative<bool>(*event.value))
+            const bool typed=(binding->valueKind=="doublePoint" && std::holds_alternative<realtime::DoublePointState>(*event.value))
+                || (binding->valueKind=="singlePoint" && std::holds_alternative<bool>(*event.value))
                 || (binding->valueKind=="int64" && std::holds_alternative<qint64>(*event.value))
                 || (binding->valueKind=="float64" && std::holds_alternative<double>(*event.value));
             if (!typed) return std::nullopt;

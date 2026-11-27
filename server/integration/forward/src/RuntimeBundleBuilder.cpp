@@ -28,13 +28,19 @@ std::optional<ValidatedRuntimeBundleInputs> FrameworkAppRuntimeModelBuilder::val
     for(const auto &binding:decoded->model.bindings) {
         if(binding.mode!=BindingMode::DataInput)continue;
         const auto *address=std::get_if<Iec104Address>(&binding.address);
+        const auto *mms=std::get_if<Iec61850Address>(&binding.address);
         const auto point=pointTypes.constFind(binding.pointId.value);
-        if(!address || point==pointTypes.cend() || inputs.bindings.contains(binding.pointId.value)) {
+        if((!address && !mms) || point==pointTypes.cend() || inputs.bindings.contains(binding.pointId.value)) {
             if(error)*error=QStringLiteral("RUNTIME_BUNDLE_BINDING_PROJECTION_INVALID");
             return std::nullopt;
         }
         const auto kind=(*point==ValueType::Boolean)?QStringLiteral("singlePoint")
             :(*point==ValueType::Integer)?QStringLiteral("int64"):QStringLiteral("float64");
+        if(mms){
+            inputs.bindings.insert(binding.pointId.value,{binding.id.value,binding.channelId.value,
+                QStringLiteral("iec61850"),mms->doublePoint?QStringLiteral("doublePoint"):kind,0});
+            continue;
+        }
         inputs.bindings.insert(binding.pointId.value,{binding.id.value,binding.channelId.value,
             QStringLiteral("iec104"),(address->typeId==3 || address->typeId==31)
                 ?QStringLiteral("doublePoint"):kind,address->typeId});
@@ -102,17 +108,22 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
     QHash<QString, const RuntimePointSource *> points;
     for (const auto &channel : source.channels) {
         if (channels.contains(channel.channelId) || channel.nodeId != nodeId || !channel.enabled
-            || !channel.configured || !channel.acquisitionRole || channel.protocolId != u"iec104")
+            || !channel.configured || !channel.acquisitionRole || (channel.protocolId != u"iec104" && channel.protocolId != u"iec61850"))
             return fail("RUNTIME_BUNDLE_CHANNEL_INVALID");
         channels.insert(channel.channelId, &channel);
     }
     QVector<RuntimePartitionInput> inputs;
     for (const auto &point : source.points) {
-        if (points.contains(point.pointId) || point.inputs.size() != 1
-            || !point.inputs[0].enabled || !channels.contains(point.inputs[0].channelId))
-            return fail("RUNTIME_BUNDLE_POINT_INVALID");
-        points.insert(point.pointId, &point);
-        inputs.append({point.pointId, point.inputs[0].bindingId, point.inputs[0].channelId});
+        if(points.contains(point.pointId))return fail("RUNTIME_BUNDLE_POINT_INVALID");
+        QString bindingId,channelId;
+        if(!point.mmsInput.isEmpty() && point.inputs.isEmpty()){
+            bindingId=point.mmsInput["bindingId"].toString();channelId=point.mmsInput["channelId"].toString();
+        } else if(point.mmsInput.isEmpty() && point.inputs.size()==1 && point.inputs.first().enabled){
+            bindingId=point.inputs.first().bindingId;channelId=point.inputs.first().channelId;
+        }
+        if(bindingId.isEmpty()||!channels.contains(channelId))return fail("RUNTIME_BUNDLE_POINT_INVALID");
+        points.insert(point.pointId,&point);
+        inputs.append({point.pointId,bindingId,channelId});
     }
     auto plan = buildRuntimePartitionPlan(source.projectId, revisionId.toString(), nodeId.toString(),
                                           sourceRowVersion, std::move(inputs), previous, error, pointsPerPartition);
@@ -131,6 +142,7 @@ std::optional<PowerComm::ForwardWire::RuntimeBundle> FrameworkAppRuntimeModelBui
             while (true) {
                 RuntimeModelSource block;
                 block.projectId = source.projectId;
+                block.isolateChannelFailures = source.isolateChannelFailures;
                 block.channels.append(*channels.value(partition.channelId));
                 for (qsizetype index = start; index < end; ++index)
                     block.points.append(*points.value(partition.points[index].pointId));

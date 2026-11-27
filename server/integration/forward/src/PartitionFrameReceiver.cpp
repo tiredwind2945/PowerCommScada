@@ -137,7 +137,7 @@ PartitionFrameReceiver::PartitionFrameReceiver(RuntimePartitionPlan plan,
         for (const auto &point : part.points) {
             const auto it = bindings.constFind(point.pointId);
             if (it == bindings.cend() || it->bindingId != point.bindingId || it->channelId != part.channelId
-                || it->sourceProtocol != QStringLiteral("iec104") || it->valueKind.isEmpty())
+                || (it->sourceProtocol != u"iec104" && it->sourceProtocol != u"iec61850") || it->valueKind.isEmpty())
                 return;
             entry->bindings.insert(point.pointId, *it); ++count;
         }

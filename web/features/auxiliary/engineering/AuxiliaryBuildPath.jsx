@@ -3,7 +3,7 @@ import './auxiliary-build-path.css';
 
 const steps=['设置本站','导入点表','确认识别设备','导入图纸并核对','检查启用'];
 
-export function AuxiliaryBuildPath({step,onStep,canOpen=()=>false,children,action}) {
+export function AuxiliaryBuildPath({step,onStep,canOpen=()=>false,children,action,secondaryAction}) {
   return <nav className="aux-build-path" aria-label="辅控建站进度">
     <ol>
       {steps.map((label,index)=>{
@@ -14,6 +14,8 @@ export function AuxiliaryBuildPath({step,onStep,canOpen=()=>false,children,actio
         </li>;
       })}
     </ol>
-    {(children||action)&&<div className="aux-build-path__next">{children&&<p>{children}</p>}{action}</div>}
+    {(children||action)&&<div className="aux-build-path__next">{children&&<p>{children}</p>}
+      {action&&<div className="aux-build-path__actions">{secondaryAction}{action}</div>}
+    </div>}
   </nav>;
 }

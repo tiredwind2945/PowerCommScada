@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/app/ForwardingHttpApi.h"
 #include "powercommscada/app/RcdInspectionWorker.h"
 #include "powercommscada/identity/Authorization.h"
@@ -346,7 +347,7 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                     return publicError(context,409,"FORWARDING_VERSION_CONFLICT",QStringLiteral("源点修订已变化"));
                 QHash<QString,project::Channel> channels;QSet<QString> nodes;
                 for(const auto &channel:snapshot.channels){channels.insert(channel.channelId,channel);
-                    if(channel.enabled&&channel.role!=project::ChannelRole::Forward&&channel.protocolId==u"iec104"&&channel.iec104Client
+                    if(channel.enabled&&channel.role!=project::ChannelRole::Forward&&((channel.protocolId==u"iec104"&&channel.iec104Client)||channel.protocolId==u"iec61850")
                         &&project::isForwardingIdentifier(channel.nodeId)&&channel.nodeId!=u"unassigned")nodes.insert(channel.nodeId);}
                 if(snapshot.forwarding)for(const auto &destination:snapshot.forwarding->destinations)if(project::isForwardingIdentifier(destination.nodeId)&&destination.nodeId!=u"unassigned")nodes.insert(destination.nodeId);
                 QHash<QString,rules::CalculationDefinition> calculations;if(snapshot.calculations)for(const auto &d:snapshot.calculations->definitions)calculations.insert(d.pointId,d);
@@ -363,9 +364,18 @@ QFuture<transport::HttpResponse> ForwardingHttpApi::handle(const transport::Http
                         if(input.enabled){++enabled;if(channel!=channels.cend()&&channel->enabled&&channel->role!=project::ChannelRole::Forward
                             &&channel->protocolId==u"iec104"&&channel->iec104Client&&nodes.contains(node))++usable;}
                         bindings.append(QJsonObject{{"bindingId",input.bindingId},{"channelId",input.channelId},{"nodeId",node},{"enabled",input.enabled},{"ioa",int(input.ioa)},{"typeId",int(input.typeId)}});}
+                    const auto mms=snapshot.mmsPointOrigins.value(point.pointId).toObject();
+                    if(!mms.isEmpty()){
+                        const auto channel=channels.constFind(mms["channelId"].toString());
+                        if(channel==channels.cend()||channel->protocolId!="iec61850")return unavailableResponse(context,false);
+                        nodeMatches=nodeMatches||channel->nodeId==query.nodeId;
+                        if(channel->enabled){++enabled;if(nodes.contains(channel->nodeId))++usable;}
+                        bindings.append(QJsonObject{{"bindingId",project::sclBindingId(point.pointId)},{"channelId",channel->channelId},{"nodeId",channel->nodeId},
+                            {"enabled",channel->enabled},{"protocol","iec61850"},{"reference",mms["sourcePointKey"]},{"mmsType",mms["mmsType"]}});
+                    }
                     if(calculations.contains(point.pointId)&&point.iec104Inputs.isEmpty())nodeMatches=query.nodeId.isEmpty()||nodes.contains(query.nodeId);
                     if(!nodeMatches)continue;
-                    QString status=point.iec104Inputs.isEmpty()?QStringLiteral("unbound"):enabled>1?QStringLiteral("ambiguous"):(enabled==1&&usable==1)?QStringLiteral("active"):QStringLiteral("disabled");
+                    QString status=bindings.isEmpty()?QStringLiteral("unbound"):enabled>1?QStringLiteral("ambiguous"):(enabled==1&&usable==1)?QStringLiteral("active"):QStringLiteral("disabled");
                     if(point.type!=project::LogicalPointType::SinglePoint&&point.type!=project::LogicalPointType::DoublePoint&&point.type!=project::LogicalPointType::Analog)status=QStringLiteral("unsupported");
                     QJsonObject row{{"pointId",point.pointId},{"name",point.name},{"type",project::logicalPointTypeName(point.type)},
                         {"unit",point.unit},{"sourceStatus",status},{"sources",bindings}};

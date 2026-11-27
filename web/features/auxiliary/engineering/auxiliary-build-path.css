@@ -28,5 +28,6 @@
 }
 .aux-build-path__next {display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-top:6px}
 .aux-build-path__next p {margin:4px 0;color:var(--pc-muted,var(--pc-text-muted,#aacbe8));line-height:1.5}
-.aux-build-path__next button {min-height:40px;margin-left:auto}
+.aux-build-path__actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto}
+.aux-build-path__actions button {min-height:40px}
 .aux-build-path :focus-visible {outline:2px solid var(--pc-accent,#68dafa);outline-offset:2px}

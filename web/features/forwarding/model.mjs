@@ -37,16 +37,23 @@ export function createDestination(protocol = 'iec104Server', nodeId = '') {
     qualityLossPolicy: 'reject', sendPolicy: {mode: 'onChange', deadband: 0, intervalMs: 1000, durable: false}};
 }
 
+function integerMeasurement(point) {
+  if (point.type !== 'analog') return false;
+  if (point.sourceKind === 'calculated') return point.valueType === 'int64';
+  const input = point.inputs?.find(input => input.enabled);
+  return input?.mmsType === 'integer' || [11, 12, 35].includes(input?.typeId);
+}
+
 export function sourceCanRun(point, destination) {
-  if (destination.protocol === 'iec104Server') return point.type === 'single_point' || point.type === 'analog' && !(point.sourceKind === 'calculated' ? point.valueType === 'int64' : [11,12,35].includes(point.inputs?.find(input => input.enabled)?.typeId));
+  if (destination.protocol === 'iec104Server') return point.type === 'single_point' || point.type === 'analog' && !integerMeasurement(point);
   return destination.protocol !== 'udpSender' || destination.udpSender?.payloadProfileId !== 'ev8000.point.v1' || ['single_point','analog'].includes(point.type);
 }
 
 export function createMapping(destination, point, index = 0) {
-  const integerAnalog = point.type === 'analog' && (point.sourceKind==='calculated'?point.valueType==='int64':[11, 12, 35].includes(point.inputs?.find(input => input.enabled)?.typeId));
-  const inputType = point.inputs?.find(input => input.enabled)?.typeId;
-  // Untimed inputs must not acquire a fabricated CP56 source timestamp.
-  const untimed = [1, 9, 13, 21].includes(inputType);
+  const integerAnalog = integerMeasurement(point);
+  const input = point.inputs?.find(input => input.enabled);
+  // The source picker does not guarantee a device timestamp on every MMS report.
+  const untimed = input?.protocol === 'iec61850' || [1, 9, 13, 21].includes(input?.typeId);
   const address = destination.protocol === 'iec104Server' ? {iec104Address: {ioa: index + 1, typeId: point.type === 'single_point' ? (untimed ? 1 : 30) : point.type === 'double_point' ? 31 : integerAnalog ? 35 : (untimed ? 13 : 36)}} :
     destination.protocol === 'modbusTcpServer' ? {modbusAddress: {unitId: destination.modbusTcpServer.defaultUnitId, table: point.type === 'single_point' ? 'discreteInput' : 'inputRegister', offset: index * 4, valueEncoding: point.type === 'single_point' ? 'boolean' : point.type === 'double_point' ? 'uint16' : integerAnalog ? 'int16' : 'float64', registerCount: point.type === 'single_point' || point.type === 'double_point' || integerAnalog ? 1 : 4, wordOrder: 'mostSignificantFirst', byteOrder: 'bigEndian'}} :
       {udpAddress: {key: point.id, ...(destination.udpSender?.payloadProfileId === 'ev8000.point.v1' ? {monitorIndex: 0} : {})}};
@@ -78,7 +85,7 @@ export function sourceEligibility(point, nodeId = '') {
   const writers = point.inputs?.filter(input => input.enabled) || [];
   if (writers.length !== 1) return {eligible: false, reason: writers.length ? '存在多个启用来源' : '没有启用来源'};
   const supportedTypes = point.type === 'single_point' ? [1, 2, 30] : point.type === 'double_point' ? [3, 4, 31] : [9, 10, 11, 12, 13, 14, 21, 34, 35, 36];
-  if (!supportedTypes.includes(writers[0].typeId)) return {eligible: false, reason: '源协议类型与逻辑点语义不匹配'};
+  if (writers[0].protocol==="iec61850" ? (writers[0].mmsType==="integer"?"analog":writers[0].mmsType)!==point.type : !supportedTypes.includes(writers[0].typeId)) return {eligible: false, reason: '源协议类型与逻辑点语义不匹配'};
   if (!validId(writers[0].nodeId)) return {eligible: false, reason: '来源执行节点尚未核验'};
   if (nodeId && writers[0].nodeId !== nodeId) return {eligible: false, reason: '源点属于其他执行节点'};
   return {eligible: true, nodeId: writers[0].nodeId, channelId: writers[0].channelId};

@@ -35,6 +35,14 @@ export async function readMappingReview(context, revisionRowVersion, signal, fet
 export const mappingColumns = ['点名', '逻辑点 ID', '采集地址 / 公共地址 / IOA / 类型', '接收目标', '接收地址', '接收端索引 / 地址', '转换', '发送策略', '状态'];
 export const visibleMappingColumns = mappingColumns.filter((_, index) => index !== 1);
 export function visibleMappingRows(review) {return mappingRows(review).map(row=>row.filter((_,index)=>index!==1));}
+function acquisitionAddress(input, channel) {
+  const settings = channel?.settings;
+  const enabled = input.enabled && channel?.enabled !== false ? '' : '（停用）';
+  const endpoint = settings ? `${settings.remoteAddress}:${settings.port}` : input.channelId;
+  if (input.protocol === 'iec61850') return `${endpoint} / MMS ${input.reference}${enabled}`;
+  const commonAddress = settings ? ` / CA ${settings.commonAddress}` : '';
+  return `${endpoint}${commonAddress} / IOA ${input.ioa} / 类型 ${input.typeId}${enabled}`;
+}
 export function mappingRows(review) {
   const config = review.configuration, destinations = new Map(config.destinations.map(d => [d.destinationId, d]));
   const channels = new Map((review.channels || []).map(c => [c.id, c]));
@@ -42,7 +50,7 @@ export function mappingRows(review) {
   for (const mapping of config.mappings) {const group=byPoint.get(mapping.sourcePointId)||[];group.push(mapping);byPoint.set(mapping.sourcePointId,group);}
   const rows = [];
   for (const point of review.points) {
-    const input = point.sourceKind === 'calculated' ? '计算点' : point.inputs.map(i => (()=>{const channel=channels.get(i.channelId),c=channel?.settings;return `${c?`${c.remoteAddress}:${c.port} / CA ${c.commonAddress}`:i.channelId} / IOA ${i.ioa} / 类型 ${i.typeId}${i.enabled&&channel?.enabled!==false?'':'（停用）'}`;})()).join('；') || '未绑定';
+    const input = point.sourceKind === 'calculated' ? '计算点' : point.inputs.map(i => acquisitionAddress(i,channels.get(i.channelId))).join('；') || '未绑定';
     const mappings = byPoint.get(point.id) || [];
     for (const m of mappings.length ? mappings : [null]) {
       const d = destinations.get(m?.destinationId), p = d?.[d.protocol];

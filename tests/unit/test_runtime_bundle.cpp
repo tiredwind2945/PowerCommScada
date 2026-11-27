@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QTest>
 #include <QElapsedTimer>
+#include <QFile>
 
 using namespace PowerComm::ForwardWire;
 using namespace powercommscada::integration::forward_;
@@ -41,6 +42,31 @@ auto build(const RuntimeModelSource &value, QString *error)
 class RuntimeBundleTest : public QObject {
     Q_OBJECT
 private slots:
+    void mixedMmsAnd104RetainResourcesAndSourceProtocol() {
+        auto input=source(3,1);
+        QFile file(QFINDTESTDATA("../forward/data/iec61850_minimal.scd"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto channel=input.channels.first();
+        channel.protocolId="iec61850";channel.channelId="mms";channel.port=102;
+        channel.ied="IED1";channel.accessPoint="S1";channel.sclXml=file.readAll();
+        channel.reports={QJsonObject{{"domain","FUNCTIONAL_LD"},{"reference","LLN0$RP$urcb"}}};
+        input.channels.append(channel);input.isolateChannelFailures=true;
+        RuntimePointSource point;point.pointId="position";point.name="Position";point.type=RuntimePointType::SinglePoint;
+        point.mmsInput={{"bindingId","position-input"},{"channelId","mms"},{"type","single_point"},
+            {"key","FUNCTIONAL_LD/LLN0$ST$Mod$stVal"},{"domain","FUNCTIONAL_LD"},{"reference","LLN0$ST$Mod$stVal"},
+            {"quality","LLN0$ST$Mod$q"},{"timestamp","LLN0$ST$Mod$t"}};
+        input.points.append(point);
+        QString error;
+        const auto bundle=build(input,&error);
+        QVERIFY2(bundle,qPrintable(error));
+        QVERIFY(runtimeBundleHasMms(*bundle));
+        auto decoded=PowerComm::ForwardModel::decodeRuntimeBundleModel(*bundle,&error);
+        QVERIFY2(decoded,qPrintable(error));
+        QCOMPARE(decoded->mmsResources.size(),1);
+        QCOMPARE(decoded->model.channels.size(),2);
+        auto projected=FrameworkAppRuntimeModelBuilder{}.validatedBundleInputs(*bundle,&error);
+        QVERIFY2(projected,qPrintable(error));QCOMPARE(projected->bindings["position"].sourceProtocol,"iec61850");
+    }
     void restrictedAndLegacyOutputsSurviveMixedBundleBlocks()
     {
         auto values=source(501,1);

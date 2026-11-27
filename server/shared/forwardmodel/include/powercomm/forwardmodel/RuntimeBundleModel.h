@@ -1,12 +1,14 @@
 #pragma once
 
 #include <powercomm/forwardwire/RuntimeBundle.h>
+#include <QJsonArray>
 #include <powercomm/app/model/projectmodel.h>
 
 namespace PowerComm::ForwardModel {
 struct DecodedRuntimeBundle {
     ForwardWire::RuntimePartitionPlan plan;
     App::ProjectModel model;
+    QJsonArray mmsResources;
 };
 
 // Independently checks every block, ownership, source uniqueness and canonical

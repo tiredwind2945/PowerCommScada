@@ -17,6 +17,8 @@ struct NodeDraftRuntimeModel
 
 // Generates and stores a draft artifact only. It never changes the active
 // revision or sends a publication message to a Forward node.
+void applyMmsEngineeringSource(integration::forward_::RuntimeModelSource &source,
+                               const QJsonObject &setup,const QJsonObject &storedOrigins);
 class DraftRuntimeModelService final
 {
 public:

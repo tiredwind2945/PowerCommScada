@@ -84,11 +84,12 @@ QVector<PowerComm::ForwardWire::PointCoverageBinding> ManagedPointSource::covera
             case 9: case 10: case 13: case 14: case 34: case 36: kind = QStringLiteral("float64"); break;
             default: return {};
             }
-        } else if (std::holds_alternative<Iec61850Address>(binding.address)) {
+        } else if (const auto *address = std::get_if<Iec61850Address>(&binding.address)) {
             protocol = QStringLiteral("iec61850");
             const auto valueType = m_pointTypes.constFind(binding.pointId.value);
             if (valueType == m_pointTypes.cend()) return {};
-            kind = *valueType == ValueType::Boolean ? QStringLiteral("singlePoint")
+            kind = address->doublePoint ? QStringLiteral("doublePoint")
+                : *valueType == ValueType::Boolean ? QStringLiteral("singlePoint")
                 : *valueType == ValueType::Integer ? QStringLiteral("int64") : QStringLiteral("float64");
         } else return {};
         result.append({binding.pointId.value, binding.id.value, binding.channelId.value, protocol, kind, type});

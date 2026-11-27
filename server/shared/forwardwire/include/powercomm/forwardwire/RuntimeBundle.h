@@ -39,6 +39,11 @@ struct RuntimeBundleLimits {
     static constexpr qsizetype TotalBytes = 256 * 1024 * 1024;
 };
 
+inline bool runtimeBundleHasMms(const RuntimeBundle &bundle) {
+    for(const auto &block:bundle.blocks)
+        if(block.contains("\"iec61850Resources\":"))return true;
+    return false;
+}
 bool validateRuntimeBundleManifest(const RuntimeBundleManifest &, QString *error = nullptr);
 // Activation waits for bounded, serial acquisition initialization as well as
 // model loading. Invalid manifests retain the baseline deadline.

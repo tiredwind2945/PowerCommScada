@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EngineeringAutomaticPointTable.h"
 #include "EngineeringPointFields.h"
@@ -262,6 +263,48 @@ struct Planner {
             }
         }
         return result;
+    }
+    void readMms(const QJsonObject &source) {
+        const auto channelId=source["channelId"].toString();
+        const auto m=source["mms"].toObject();
+        const auto original=data["sclOriginals"].toObject().value(m["sha256"].toString()).toObject();
+        const auto fileId=original["fileId"].toString();
+        auto reject=[&](QString code,QString message){inputReadIncomplete=true;issue(code,message,"sources",channelId,fileId);};
+        Channel c;c.projectId=snapshot.project.projectId;c.revisionId=snapshot.revision.revisionId;c.channelId=channelId;c.enabled=true;c.protocolId="iec61850";
+        c.nodeId=source["nodeId"].toString();if(c.nodeId.isEmpty()&&nodes.size()==1)c.nodeId=nodes.first();
+        if(!nodes.contains(c.nodeId)){reject("NODE_REQUIRED",QStringLiteral("请选择已登记的采集节点"));return;}
+        const QHostAddress remote(source["remoteAddress"].toString());
+        if(remote.isNull()||remote==QHostAddress::Any||remote==QHostAddress::AnyIPv4||remote==QHostAddress::AnyIPv6||remote.isMulticast()||!source["port"].toInt()){reject("MMS_ENDPOINT_INVALID",QStringLiteral("请核对 MMS 装置 IP 和端口"));return;}
+        const auto selection=selectSclPoints(source,data["sclOriginals"].toObject());
+        if(!selection.error.isEmpty()){reject("MMS_SELECTION_INVALID",selection.error);return;}
+        channels.insert(channelId,c);
+        const auto stationCode=source["stationCode"].toString().isEmpty()?QString("site"):source["stationCode"].toString();
+        const auto stationId=previousStationByCode.value(stationCode,stable(u"s-",{c.projectId,stationCode}));
+        const auto stationName=source["stationName"].toString().isEmpty()?snapshot.project.name:source["stationName"].toString();
+        stations.insert(stationId,{stationId,stationName,stationCode,{}});
+        int index=0;
+        for(const auto &v:selection.points) {
+            const auto item=v.toObject();++index;
+            const auto sourceKey=m["ied"].toString()+"/"+m["accessPoint"].toString()+"/"+item["key"].toString();
+            const auto previous=previousOriginBySource.constFind({channelId,sourceKey});
+            const auto id=previous==previousOriginBySource.cend()?item["id"].toString():previous->first;
+            LogicalPoint p;p.projectId=c.projectId;p.revisionId=c.revisionId;p.pointId=id;
+            p.name=item["name"].toString().trimmed();if(p.name.isEmpty())p.name=item["key"].toString();
+            p.name=p.name.left(200);const auto type=item["type"].toString();
+            p.type=type=="single_point"?LogicalPointType::SinglePoint:type=="double_point"?LogicalPointType::DoublePoint:LogicalPointType::Analog;
+            if(const auto *prior=existingPointById.value(id,nullptr)){p.unit=prior->unit;p.historyPolicy=prior->historyPolicy;p.stateSemantics=prior->stateSemantics;}
+            if(importedPoints.contains(id)){reject("MMS_POINT_DUPLICATE",QStringLiteral("MMS 来源身份重复"));return;}
+            if(++rowCount>engineeringQuickRowLimit(data["scheme"].toString())){reject("ROW_LIMIT",QStringLiteral("采集点超过工程容量"));return;}
+            importedPoints.insert(id);points.insert(id,p);
+            const auto priorOrigin=old["origins"].toObject().value(id).toObject();
+            const auto oldType=old["points"].toObject().value(id).toObject()["type"];
+            const auto review="point."+id+".mms-change";
+            if(!priorOrigin.isEmpty() && (oldType!=logicalPointTypeName(p.type)||priorOrigin["mmsType"]!=type) && resolutions.value(review)!="use_source")
+                issue("MMS_TYPE_CHANGED",QStringLiteral("MMS 测点类型已变化，请复核设备、告警和转发引用"),"conflicts",channelId,fileId,index,{},review);
+            origins.insert(id,QJsonObject{{"channelId",channelId},{"fileId",fileId},{"row",index},{"sourcePointKey",sourceKey},{"mmsType",type},
+                {"equipmentId",""},{"equipmentCode",""},{"stationCode",stationCode},{"stationId",stationId},{"unassigned",true}});
+            rows.append(QJsonObject{{"pointId",id},{"fileId",fileId},{"channelId",channelId},{"row",index},{"sourcePointKey",sourceKey},{"name",p.name},{"type",logicalPointTypeName(p.type)}});
+        }
     }
     bool identitySourceChanged(const QJsonObject &source,const QJsonObject &file) {
         const auto channelId=source.value("channelId").toString(),fileId=file.value("fileId").toString();
@@ -820,6 +863,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     for(const auto &v:sources){const auto source=v.toObject();const auto channelId=source.value("channelId").toString();
         const auto reviewKey=QStringLiteral("channel.%1.imported").arg(channelId);
         if(p.resolutions.value(reviewKey)=="keep_manual")p.issue("IMPORT_SOURCE_REVIEW",QStringLiteral("导入工程需复核此通道的节点与装置连接参数"),"conflicts",channelId,{},0,{},reviewKey);
+        if(source["protocolId"]=="iec61850" && source.contains("mms")){p.readMms(source);continue;}
         if(source.value("protocolId")!="iec104"){p.inputReadIncomplete=true;p.issue("PROTOCOL_UNSUPPORTED",QStringLiteral("当前自动运行模型仅支持 IEC104 输入，未转换为其他协议"),"sources",channelId);continue;}
         if(source.value("files").toArray().isEmpty()){p.inputReadIncomplete=true;p.issue("FILE_REQUIRED",QStringLiteral("此通道尚未选择点表"),"sources",channelId);}
         for(const auto &f:source.value("files").toArray()){const auto file=f.toObject();if(file.value("autoRecognize").toBool())p.readAutomaticFile(source,file);else p.readFile(source,file);if(p.rowCount>engineeringQuickRowLimit(p.data["scheme"].toString()))break;}
@@ -832,6 +876,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     for(auto i=p.channels.begin();i!=p.channels.end();++i){const auto proposed=channelJson(i.value());const auto current=existingChannels.contains(i.key())?channelJson(existingChannels.value(i.key())):QJsonObject{};
         const auto merged=p.merge("channel",i.key(),oldChannels.value(i.key()).toObject(),current,proposed);p.baselineChannels.insert(i.key(),proposed);
         if(merged.isEmpty()){existingChannels.remove(i.key());continue;}auto c=i.value();c.nodeId=merged.value("nodeId").toString();c.protocolId=merged.value("protocolId").toString();c.enabled=merged.value("enabled").toBool();
+        if(c.protocolId=="iec61850"&&merged["iec104Client"].isNull()){existingChannels.insert(i.key(),c);continue;}
         Iec104ClientSettings settings;if(!decodeIec104ClientSettings(QJsonDocument(merged.value("iec104Client").toObject()).toJson(QJsonDocument::Compact),&settings))p.issue("CHANNEL_MERGE_INVALID",QStringLiteral("人工通道参数与来源不兼容"),"conflicts",i.key());
         else c.iec104Client=settings;existingChannels.insert(i.key(),c);}
     // Local import and stateless file checks plan isolated sources with no previous
@@ -862,7 +907,7 @@ EngineeringPlan planEngineeringSetup(const EngineeringSnapshot &snapshot,const Q
     // Standalone local points are the unchanged objects already validated by
     // readRow; all cross-point and channel checks below still run for them.
     for(const auto &point:existingPoints){if(!standaloneLocalImport&&!validateLogicalPoint(point,&validation))p.issue("POINT_INVALID",validation,"conflicts");
-        int activeInputs=0;
+        int activeInputs=p.origins.value(point.pointId).toObject().contains("mmsType") && p.importedPoints.contains(point.pointId)?1:0;
         for(const auto &input:point.iec104Inputs)if(input.enabled){const auto c=existingChannels.value(input.channelId);
             ++activeInputs;
             if(bindingIds.contains(input.bindingId))p.issue("BINDING_DUPLICATE",QStringLiteral("不同点位不能共用同一来源绑定身份"),"conflicts");bindingIds.insert(input.bindingId);

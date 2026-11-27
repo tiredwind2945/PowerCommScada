@@ -1,21 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {equipmentConfigurationState,equipmentFilterState,filteredEquipmentSelection,saveEquipmentAndLocation} from '../workspaces/engineering/auxiliary-equipment-workspace.mjs';
+import {equipmentBindingState,equipmentPositionState,equipmentFilterState,filteredEquipmentSelection,saveEquipmentAndLocation} from '../workspaces/engineering/auxiliary-equipment-workspace.mjs';
 const device={equipmentId:'a',configurationStatus:'ready',slots:[{slotId:'s',required:true}],pointBindings:[{slotId:'s',pointId:'p'}],attributeDefinitions:[],attributeValues:[]};
-test('complete requires verified basic configuration and map placement; missing input stays pending even when mapped',()=>{
- const scope={locationsKnown:true,locatedIds:['a']};
- assert.equal(equipmentConfigurationState(device,scope).kind,'ready');
- assert.equal(equipmentConfigurationState({...device,pointBindings:[]},scope).kind,'pending');
- assert.equal(equipmentConfigurationState({...device,configurationStatus:'pending'},scope).kind,'pending');
- assert.equal(equipmentConfigurationState({...device,attributeDefinitions:[{attributeId:'voltage',required:true}]},scope).kind,'pending');
- assert.equal(equipmentConfigurationState(device,{locationsKnown:true}).label,'待定位');
- assert.equal(device.configurationStatus,'ready','derived placement status must not rewrite basic verification');
+const positionEvidence=(located=[],provisional=[],locationsKnown=true)=>({
+ locatedIds:new Set(located),provisionalIds:new Set(provisional),locationsKnown
 });
-test('unknown placement cannot show a complete status, including stale located IDs',()=>{
- for(const scope of [{},{locationsKnown:false,locatedIds:['a']}]){
-  assert.equal(equipmentConfigurationState(device,scope).kind,'unknown');
-  assert.equal(equipmentConfigurationState(device,scope).label,'定位待核验');
- }
+const partial={...device,slots:[...device.slots,{slotId:'s2',required:true}]};
+test('binding progress follows actual bindings and calls out missing required roles',()=>{
+ assert.equal(equipmentBindingState({...device,areaId:'',configurationStatus:'pending'}).label,'已绑点');
+ assert.equal(equipmentBindingState({...device,pointBindings:[]}).label,'未绑点');
+ assert.equal(equipmentBindingState(partial).label,'部分绑点');
+ assert.equal(equipmentBindingState(partial).summary,'已绑 1/2 · 缺 1 个必需测点');
+ assert.equal(equipmentBindingState({...partial,slots:[...device.slots,{slotId:'s2',required:false}]}).summary,'已绑 1/2');
+});
+test('position status follows only the current map including unknown and provisional positions',()=>{
+ const unbound={...device,pointBindings:[],configurationStatus:'pending',areaId:''};
+ assert.equal(equipmentPositionState(unbound,positionEvidence(['a'])).label,'已定位');
+ assert.equal(equipmentPositionState(device,positionEvidence([],['a'])).label,'未定位');
+ assert.equal(equipmentPositionState(unbound,positionEvidence(['a'],['a'])).label,'位置待复核');
+ assert.equal(equipmentPositionState(device,positionEvidence(['a'],['a'],false)).label,'位置待核验');
 });
 test('location transaction receives the exact confirmed directory revision, including wide versions',async()=>{
  const calls=[];const result=await saveEquipmentAndLocation({equipmentDirty:true,locationDirty:true,saveEquipment:async()=>{calls.push('equipment');return {revisionRowVersion:'9007199254740995'};},saveLocation:async version=>{calls.push(version);return {revisionRowVersion:'9007199254740996'};}});
@@ -31,57 +34,46 @@ test('position-only save does not rewrite the directory',async()=>{
  let devices=0;const result=await saveEquipmentAndLocation({equipmentDirty:false,locationDirty:true,saveEquipment:async()=>{devices++;},saveLocation:async()=>({revisionRowVersion:'13'})});assert.equal(devices,0);assert.equal(result.locationSaved,true);
 });
 
-const filterDirectory={stations:[{stationId:'station',name:'本站'}],areas:[{areaId:'room',name:'控制室'}],equipment:[
+const filterDirectory={stations:[{stationId:'station',name:'本站'}],areas:[
+ {areaId:'room',stationId:'station',name:'控制室'},{areaId:'foreign',stationId:'other',name:'其他站房间'}
+],equipment:[
  {...device,equipmentId:'a',stationId:'station',areaId:'room',name:'空调甲',category:'environment'},
- {...device,equipmentId:'b',stationId:'station',areaId:'',name:'空调乙',category:'environment',configurationStatus:'pending'},
- {...device,equipmentId:'c',stationId:'station',areaId:'room',name:'灯光甲',category:'lighting'},
- {...device,equipmentId:'d',stationId:'station',areaId:'room',name:'灯光乙',category:'lighting',configurationStatus:'pending'}
+ {...partial,equipmentId:'b',stationId:'station',areaId:'',name:'空调乙',category:'environment',configurationStatus:'pending'},
+ {...device,equipmentId:'c',stationId:'station',areaId:'room',name:'灯光甲',category:'lighting',pointBindings:[]},
+ {...device,equipmentId:'d',stationId:'station',areaId:'foreign',name:'灯光乙',category:'lighting',pointBindings:[]},
 ]};
-test('unplaced is included in pending; room assignment does not prove map placement',()=>{
- const scope={locatedIds:['a','b'],locationsKnown:true};
- const pending=equipmentFilterState(filterDirectory,{...scope,filter:'pending'}),unplaced=equipmentFilterState(filterDirectory,{...scope,filter:'unplaced'});
- assert.deepEqual(pending.items.map(d=>d.equipmentId),['b','c','d']);
- assert.deepEqual(unplaced.items.map(d=>d.equipmentId),['c','d']);
- assert.deepEqual(unplaced.counts,{all:4,pending:3,unplaced:2});
- assert.equal(unplaced.items.some(d=>d.equipmentId==='b'),false,'a mapped device without a room is still located');
-});
-test('an entirely unplaced directory has no complete devices and identical all/pending/unplaced sets',()=>{
- const scope={locationsKnown:true,locatedIds:[]};
- for(const filter of ['all','pending','unplaced']){
-  const state=equipmentFilterState(filterDirectory,{...scope,filter});
-  assert.deepEqual(state.counts,{all:4,pending:4,unplaced:4});
-  assert.equal(state.items.length,4);
-  assert.ok(state.items.every(d=>equipmentConfigurationState(d,scope).kind==='pending'));
+const ids=result=>result.items.map(d=>d.equipmentId);
+test('binding and room filters use separate facts even with partial bindings or provisional positions',()=>{
+ const scope=positionEvidence(['b','c'],['a','b']);
+ const expected={all:4,bound:2,unbound:2,assigned:2,unassigned:2,unplaced:2,provisional:1};
+ for(const [filter,items] of [['bound',['a','b']],['unbound',['c','d']],['assigned',['a','c']],['unassigned',['b','d']]]){
+  const result=equipmentFilterState(filterDirectory,{...scope,filter});
+  assert.deepEqual(ids(result),items);
+  assert.deepEqual(result.counts,expected);
  }
 });
-test('every filter count uses the same search and subsystem scope as its list',()=>{
- const state=equipmentFilterState(filterDirectory,{query:'控制室',module:'environment',filter:'all',locationsKnown:true,locatedIds:['a','b']});
- assert.deepEqual(state.items.map(d=>d.equipmentId),['a']);assert.deepEqual(state.counts,{all:1,pending:0,unplaced:0});
- const empty=equipmentFilterState(filterDirectory,{query:'不存在',filter:'pending',locationsKnown:true});
- assert.deepEqual(empty.counts,{all:0,pending:0,unplaced:0});assert.equal(empty.emptyMessage,'当前搜索或子模块下没有设备');
+test('search and subsystem filter counts and lists share their scope',()=>{
+ const state=equipmentFilterState(filterDirectory,{query:'控制室',module:'environment',filter:'bound',...positionEvidence()});
+ assert.deepEqual(ids(state),['a']);
+ assert.deepEqual(state.counts,{all:1,bound:1,unbound:0,assigned:1,unassigned:0,unplaced:1,provisional:0});
+ const empty=equipmentFilterState(filterDirectory,{query:'不存在',filter:'unbound',...positionEvidence()});
+ assert.deepEqual(empty.counts,{all:0,bound:0,unbound:0,assigned:0,unassigned:0,unplaced:0,provisional:0});
+ assert.equal(empty.emptyMessage,'当前搜索或子模块下没有设备');
 });
-test('unknown location evidence is not a zero unplaced count or proof that all devices are mapped',()=>{
- const state=equipmentFilterState(filterDirectory,{filter:'unplaced',locationsKnown:false});
- assert.equal(state.counts.unplaced,null);assert.equal(state.counts.pending,null);assert.deepEqual(state.items,[]);assert.equal(state.emptyMessage,'设备位置尚未核验');
- const pending=equipmentFilterState(filterDirectory,{filter:'pending',locationsKnown:false});
- assert.deepEqual(pending.items.map(d=>d.equipmentId),['b','d'],'already known basic omissions remain pending');
- const unresolved=equipmentFilterState({...filterDirectory,equipment:[filterDirectory.equipment[0]]},{filter:'pending'});
- assert.equal(unresolved.emptyMessage,'设备位置尚未核验，暂无法确认待配置设备');
+test('an unavailable map leaves its progress unknown with room and binding filters still usable',()=>{
+ const scope=positionEvidence(['b'],['b'],false);
+ const state=equipmentFilterState(filterDirectory,{...scope,filter:'unassigned'});
+ assert.deepEqual(ids(state),['b','d']);
+ assert.deepEqual(state.counts,{all:4,bound:2,unbound:2,assigned:2,unassigned:2,unplaced:null,provisional:null});
+ assert.deepEqual(ids(equipmentFilterState(filterDirectory,{...scope,filter:'bound'})),['a','b']);
 });
-test('filtered selection remains inside the result and clears obsolete details for an empty subset',()=>{
- const pending=equipmentFilterState(filterDirectory,{filter:'pending'}).items;
- assert.equal(filteredEquipmentSelection(pending,'a'),'b');
- assert.equal(filteredEquipmentSelection(pending,'d'),'d');
- assert.equal(filteredEquipmentSelection([],'a'),'');
- const empty=equipmentFilterState({...filterDirectory,equipment:[filterDirectory.equipment[0]]},{filter:'pending',locationsKnown:true,locatedIds:['a']});
- assert.equal(empty.emptyMessage,'当前范围没有待配置设备');assert.equal(filteredEquipmentSelection(empty.items,'a'),'');
-});
-
-test('automatic PDF positions stay pending until manual confirmation and are distinct from unplaced',()=>{
- const d={equipmentId:'pdf-device',configurationStatus:'ready',slots:[],pointBindings:[],attributeDefinitions:[],attributeValues:[],name:'TT09',stationId:'station',category:'environment'};
- const scope={locatedIds:['pdf-device'],provisionalIds:['pdf-device'],locationsKnown:true};
- assert.equal(equipmentConfigurationState(d,scope).label,'位置待复核');
- const result=equipmentFilterState({equipment:[d],stations:[],areas:[]},scope);
- assert.equal(result.counts.pending,1);assert.equal(result.counts.unplaced,0);
- assert.equal(equipmentConfigurationState(d,{...scope,provisionalIds:[]}).kind,'ready');
+test('filtering updates the selection and clears details for an empty subset',()=>{
+ const unbound=equipmentFilterState(filterDirectory,{filter:'unbound'}).items;
+ assert.equal(filteredEquipmentSelection(unbound,'a'),'c');
+ assert.equal(filteredEquipmentSelection(unbound,'d'),'d');
+ const directory={...filterDirectory,equipment:[filterDirectory.equipment[0]]};
+ const empty=equipmentFilterState(directory,{filter:'unbound'});
+ assert.equal(empty.emptyMessage,'当前范围没有未绑点的设备');
+ assert.equal(filteredEquipmentSelection(empty.items,'a'),'');
+ assert.equal(equipmentFilterState(directory,{filter:'unassigned'}).emptyMessage,'当前范围没有未分配房间的设备');
 });

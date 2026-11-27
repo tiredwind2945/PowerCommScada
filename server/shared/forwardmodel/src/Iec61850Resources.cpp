@@ -1,4 +1,4 @@
-#include "iec61850resources.h"
+#include <powercomm/forwardmodel/Iec61850Resources.h>
 
 #include <powercomm/data/parser/scdparser.h>
 #include <QCryptographicHash>
@@ -12,7 +12,7 @@
 #include <QXmlStreamReader>
 #include <functional>
 
-namespace PowerCommForwarder {
+namespace PowerComm::ForwardModel {
 namespace {
 using namespace PowerComm::App;
 using PowerComm::Data::ScdParser;
@@ -361,13 +361,13 @@ PowerComm::App::AppResult<QJsonObject> Iec61850Resources::inspect(const QJsonObj
         {"sha256", sha}, {"contentBase64", body.value("contentBase64")}}}, {"bytes", decoded.value().size()}, {"catalog", catalog(parser, guarded.value())}});
 }
 
-PowerComm::App::AppResult<Iec61850Resources::Resolution> Iec61850Resources::resolve(const QJsonObject &project) {
+PowerComm::App::AppResult<Iec61850Resources::Resolution> Iec61850Resources::resolve(const QJsonObject &project,bool partitioned) {
     Resolution result;
     if (!project.contains("iec61850Resources")) return AppResult<Resolution>::success(std::move(result));
     if (!project.value("iec61850Resources").isArray())
         return rejected<Resolution>(422, "INVALID_RESOURCE_BUNDLE", "iec61850Resources 须为数组。");
     const auto resources = project.value("iec61850Resources").toArray();
-    if (resources.size() > MaximumResources)
+    if (resources.size() > (partitioned ? 256 : MaximumResources))
         return rejected<Resolution>(413, "RESOURCE_BUNDLE_TOO_LARGE", "工程最多保存四份 SCL 资源。");
     if (resources.isEmpty()) return AppResult<Resolution>::success(std::move(result));
     struct Source { QString id; QByteArray bytes; };
@@ -389,8 +389,8 @@ PowerComm::App::AppResult<Iec61850Resources::Resolution> Iec61850Resources::reso
         const auto decoded = decode(resource.value("contentBase64").toString());
         if (!decoded) return AppResult<Resolution>::failure(decoded.error());
         total += decoded.value().size();
-        if (total > MaximumBundleBytes)
-            return rejected<Resolution>(413, "RESOURCE_BUNDLE_TOO_LARGE", "工程 SCL 原件合计不能超过 4 MiB。");
+        if (total > (partitioned ? 32*1024*1024 : MaximumBundleBytes))
+            return rejected<Resolution>(413, "RESOURCE_BUNDLE_TOO_LARGE", "工程 SCL 资源合计超出该工件预算。");
         if (QCryptographicHash::hash(decoded.value(), QCryptographicHash::Sha256).toHex() != id.toLatin1())
             return rejected<Resolution>(422, "RESOURCE_DIGEST_MISMATCH", "SCL 原件与资源 SHA256 不匹配。");
         const auto guarded = guard(decoded.value());
@@ -412,4 +412,4 @@ PowerComm::App::AppResult<Iec61850Resources::Resolution> Iec61850Resources::reso
     return AppResult<Resolution>::success(std::move(result));
 }
 
-} // namespace PowerCommForwarder
+} // namespace PowerComm::ForwardModel

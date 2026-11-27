@@ -25,6 +25,15 @@ test('full saved mapping can be reloaded without transient generation evidence a
   assert.match(mappingCsv(review),/"'=SUM\(A1\)"/);
   review.points.push({id:'unmapped',name:'未转发',inputs:[],sourceStatus:'unbound'});assert.equal(mappingRows(review)[1][8],'未配置映射');
 });
+test('MMS mapping review shows the object reference and defaults to an untimed 104 measurement',async()=>{
+  const review=await readMappingReview(context,'2',undefined,fixture());
+  const reference='IED1/S1/LD0/MMXU1$MX$A$phsA$cVal$mag$f';
+  const point=review.points[0];
+  point.inputs=[{bindingId:'binding',channelId:'mms',nodeId:'node',enabled:true,protocol:'iec61850',reference,mmsType:'analog'}];
+  const mapping=createMapping(createDestination('iec104Server','node'),point);
+  assert.equal(mapping.iec104Address.typeId,13);
+  assert.equal(mappingRows(review)[0][2],'mms / MMS '+reference);
+});
 test('a draft change during full mapping read rejects the entire review',async()=>{
   await assert.rejects(readMappingReview(context,'2',undefined,fixture(true)),error=>error.configurationIssue===true&&/变化/.test(error.message));
 });

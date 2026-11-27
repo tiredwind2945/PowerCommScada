@@ -795,7 +795,7 @@ bool Application::start(QString *error)
         if (m_config.identity.enabled
             && integration::forward_::FrameworkAppRuntimeModelValidator{}.available())
             supportedOptionalCapabilities.unite({QStringLiteral("iec61850ResourcesV1"),
-                QStringLiteral("iec61850DataV1")});
+                QStringLiteral("iec61850BundleV1"),QStringLiteral("iec61850EngineeringV1"),QStringLiteral("iec61850DataV1")});
         // Calculation and derived-output services are assembled by registerRoutes
         // before this start call returns to the event loop. A failed start never
         // admits peers. Native route validation still requires the linked API.
@@ -1663,6 +1663,8 @@ void Application::registerRoutes()
             },m_config.cadConversion.enabled?integration::cad::createOdaDwgConverter({m_config.cadConversion.converterPath,m_config.cadConversion.xvfbRunPath,m_config.cadConversion.bubblewrapPath}):integration::cad::DwgConverter{},
             m_config.pdfImport.enabled?integration::cad::createPdfReader({m_config.pdfImport.pythonEnvironmentPath,m_config.pdfImport.workerPath,m_config.pdfImport.bubblewrapPath}):integration::cad::PdfReader{},m_config.businessPresentation,
             [this]{return m_businessSelectionHttpApi?m_businessSelectionHttpApi->fixedBusiness():m_config.businessPresentation;},runtimeAudit);
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/scl-upload",[this](const auto &r){return m_engineeringHttpApi->uploadScl(r);});
+        m_transport->addAsyncRoute("POST","/api/v1/engineering/scl-catalog",[this](const auto &r){return m_engineeringHttpApi->inspectScl(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/pdf-upload",[this](const auto &r){return m_engineeringHttpApi->uploadPdf(r);});
         m_transport->addAsyncRoute("POST","/api/v1/engineering/cad-convert",[this](const auto &r){return m_engineeringHttpApi->convertCad(r);});
         m_transport->addAsyncRoute("GET","/api/v1/engineering/setup",[this](const auto &r){return m_engineeringHttpApi->setup(r);});

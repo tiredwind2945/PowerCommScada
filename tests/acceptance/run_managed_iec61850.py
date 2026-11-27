@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable real MySQL 8 + production SCADA/Forward + MMS process acceptance."""
 import argparse,os,shutil,socket,subprocess,tempfile,time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 def main(args):
@@ -19,6 +20,21 @@ def main(args):
             integer_scd=directory/'iec61850_integer.scd'
             integer_scd.write_text(scd.read_text().replace('cdc="SPS"','cdc="INS"').replace('bType="BOOLEAN"','bType="INT64"'))
             scd=integer_scd
+        if os.environ.get('POWERCOMMSCADA_MMS_DBPOS') == '1':
+            changed=directory/'positions.scd'
+            changed.write_text(scd.read_text().replace('cdc="SPS"','cdc="DPS"').replace('bType="BOOLEAN"','bType="Dbpos"'))
+            scd=changed
+        if os.environ.get('POWERCOMMSCADA_MMS_STRUCTURE') == '1':
+            namespace='http://www.iec.ch/61850/2003/SCL'
+            ET.register_namespace('',namespace)
+            tree=ET.parse(scd); dataset=tree.find('.//{*}DataSet')
+            objects=set()
+            for member in list(dataset):
+                obj=member.attrib['doName']
+                if obj in objects:dataset.remove(member)
+                else:objects.add(obj);member.attrib.pop('daName')
+            tree.find('.//{*}OptFields').set('dataRef','false')
+            scd=directory/'structured.scd';tree.write(scd,encoding='utf-8',xml_declaration=True)
         data=directory/'data';data.mkdir()
         with (directory/'initialize.log').open('w') as log:
             subprocess.run([args.mysqld,'--no-defaults','--initialize-insecure',f'--datadir={data}'],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=60)
@@ -33,6 +49,7 @@ def main(args):
         subprocess.run(client+['-e','CREATE DATABASE powercommscada_loop_mms CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci'],check=True,timeout=10)
         env=os.environ.copy();env.pop('POWERCOMMSCADA_TEST_MYSQL_PASSWORD',None)
         env.update(POWERCOMMSCADA_TEST_MYSQL_HOST='127.0.0.1',POWERCOMMSCADA_TEST_MYSQL_PORT=str(port),POWERCOMMSCADA_TEST_MYSQL_USERNAME='root',POWERCOMMSCADA_TEST_MYSQL_DATABASE='powercommscada_loop_mms',POWERCOMMSCADA_TEST_MYSQL_ALLOW_MIGRATION='1',POWERCOMMSCADA_REQUIRE_QMYSQL='1')
+        if env.get('POWERCOMMSCADA_MMS_ENGINEERING') == '1':env['POWERCOMMSCADA_LOOP_CENTRAL']='1'
         if args.responses:env['POWERCOMMSCADA_MMS_RESPONSES']=str(Path(args.responses).resolve())
         script=Path(__file__).resolve().parents[1]/'e2e/managed_iec61850.cjs'
         subprocess.run([args.node,str(script),str(fixture),str(source),str(scd)],env=env,check=True,timeout=900 if env.get("POWERCOMMSCADA_MMS_PREVIEW_SECONDS") else 180)

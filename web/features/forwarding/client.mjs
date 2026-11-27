@@ -48,7 +48,11 @@ export function createForwardingClient(context, fetcher = globalThis.fetch) {
       if(selectedPointIds){if(!Number.isInteger(point.selectionIndex)||point.selectionIndex<0||point.selectionIndex>=selectedPointIds.length||selectedPointIds[point.selectionIndex]!==point.pointId||selectionIndexes.has(point.selectionIndex))fail('已选映射身份或分页位置不匹配。');selectionIndexes.add(point.selectionIndex);}
       const bindingIds = new Set();
       for (const source of point.sources) {
-        if (!exact(source, ['bindingId', 'channelId', 'nodeId', 'enabled', 'ioa', 'typeId']) || !validId(source.bindingId) || !validId(source.channelId) || typeof source.nodeId !== 'string' || source.nodeId !== '' && !validId(source.nodeId) || typeof source.enabled !== 'boolean' || !Number.isInteger(source.ioa) || source.ioa < 0 || source.ioa > 16777215 || !Number.isInteger(source.typeId) || source.typeId < 0 || source.typeId > 255 || bindingIds.has(source.bindingId)) fail('转发源绑定的身份、节点或协议地址无效。');
+        const mms=source.protocol==='iec61850';
+        const addressValid=mms
+          ? exact(source,['bindingId','channelId','nodeId','enabled','protocol','reference','mmsType']) && typeof source.reference==='string' && source.reference.length>0 && ['single_point','double_point','integer','analog'].includes(source.mmsType)
+          : exact(source,['bindingId','channelId','nodeId','enabled','ioa','typeId']) && Number.isInteger(source.ioa) && source.ioa>=0 && source.ioa<=16777215 && Number.isInteger(source.typeId) && source.typeId>=0 && source.typeId<=255;
+        if (!addressValid || !validId(source.bindingId) || !validId(source.channelId) || typeof source.nodeId!=='string' || source.nodeId!==''&&!validId(source.nodeId) || typeof source.enabled!=='boolean' || bindingIds.has(source.bindingId)) fail('转发源绑定的身份、节点或协议地址无效。');
         bindingIds.add(source.bindingId);
       }
       const calculated=point.sourceKind==='calculated';if(calculated&&(!['boolean','int64','float64'].includes(point.valueType)||point.sources.length||point.sourceStatus!=='active'||(point.valueType==='boolean'?point.type!=='single_point':point.type!=='analog')))fail('计算来源类型或快照无效。');

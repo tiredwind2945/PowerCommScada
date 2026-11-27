@@ -492,6 +492,10 @@ bool ManagedConfigService::prepareBundleChecked(PrepareConfig metadata,PowerComm
     for(const auto cap:{"runtimeBundleV1","partitionedPointStreamV1"})
         if(!metadata.requiredCapabilities.contains(cap)||!capabilities.contains(cap)||!welcome.negotiatedCapabilities.contains(cap))
             return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
+    if(PowerComm::ForwardWire::runtimeBundleHasMms(bundle))
+        for(const auto cap:{"iec61850BundleV1","iec61850ResourcesV1","iec61850DataV1"})
+            if(!metadata.requiredCapabilities.contains(cap)||!capabilities.contains(cap)||!welcome.negotiatedCapabilities.contains(cap))
+                return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
     if(m.schemaVersion==2&&(!metadata.requiredCapabilities.contains("pointSnapshotCompactV2")
         ||!capabilities.contains("pointSnapshotCompactV2")||!welcome.negotiatedCapabilities.contains("pointSnapshotCompactV2")))
         return writeResult(c,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",result,error);
@@ -521,6 +525,10 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
             || !request.requiredCapabilities.contains(QStringLiteral("derivedPointInputV1"))))
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("UNSUPPORTED_OPERATION"), resultPayload, error);
+    if (modelObject.contains("scadaMmsAcquisitionV1") &&
+        (modelObject["scadaMmsAcquisitionV1"]!=QJsonValue(true)||!request.requiredCapabilities.contains("iec61850EngineeringV1")
+        ||!trustedWelcome.negotiatedCapabilities.contains("iec61850EngineeringV1")))
+        return writeResult(context,ConfigPhase::Rejected,"UNSUPPORTED_OPERATION",resultPayload,error);
     if (modelObject.contains("iec61850Resources")
         && (!trustedWelcome.negotiatedCapabilities.contains("iec61850ResourcesV1")
             || !request.requiredCapabilities.contains("iec61850ResourcesV1")
@@ -533,7 +541,7 @@ bool ManagedConfigService::prepareRequest(PrepareConfig request,std::optional<Po
         return writeResult(context, ConfigPhase::Rejected,
                            QStringLiteral("REVISION_CONFLICT"), resultPayload, error);
     for (const QString &capability : request.requiredCapabilities) {
-        const bool optional = capability == QStringLiteral("iec61850ResourcesV1")
+        const bool optional = capability == QStringLiteral("iec61850EngineeringV1") || capability == QStringLiteral("iec61850BundleV1") || capability == QStringLiteral("iec61850ResourcesV1")
             || capability == QStringLiteral("iec61850DataV1")
             || capability == QStringLiteral("alarmRecoveryAnchorV1")
             || capability == QStringLiteral("pointSnapshotCompactV2")

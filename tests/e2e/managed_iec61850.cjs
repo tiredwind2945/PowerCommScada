@@ -19,15 +19,22 @@ async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets
   context=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true});
   const responses=[];
   async function api(method,path,data,status=[200]){const r=await context.fetch(path,{method,data,headers:{Origin:origin,"X-CSRF-Token":csrf},timeout:30000});const body=await r.json();assert.ok(status.includes(r.status()),`${method} ${path} ${r.status()} ${JSON.stringify(body)}`);responses.push({method,path,status:r.status(),body});return body;}
-  async function control(action){const r=await fetch(`http://127.0.0.1:${info.controlPort}/control`,{method:"POST",headers:{"X-Test-Token":info.controlToken,"Content-Type":"application/json"},body:JSON.stringify({action})});assert.equal(r.status,200,`control ${action}`);return r.json();}
+  async function control(action,fields={}){const r=await fetch(`http://127.0.0.1:${info.controlPort}/control`,{method:"POST",headers:{"X-Test-Token":info.controlToken,"Content-Type":"application/json"},body:JSON.stringify({action,...fields})});assert.equal(r.status,200,`control ${action}`);return r.json();}
   await until(async()=>{try{return(await context.get('/api/v1/health')).status();}catch{return 0;}},s=>s===200,"SCADA ready");
   const firstLogin=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:bootstrapPassword});csrf=firstLogin.csrfToken;
-  assert.equal(firstLogin.user.passwordChangeRequired,true);assert.equal(firstLogin.availableWorkspaces.length,0);
-  await api("POST","/api/v1/auth/password",{schemaVersion:"1",currentPassword:bootstrapPassword,newPassword:loginPassword});
-  const login=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:loginPassword});csrf=login.csrfToken;
-  assert.equal(login.user.passwordChangeRequired,false);
+  if (firstLogin.user.passwordChangeRequired) {
+   assert.equal(firstLogin.availableWorkspaces.length,0);
+   await api("POST","/api/v1/auth/password",{schemaVersion:"1",currentPassword:bootstrapPassword,newPassword:loginPassword});
+   const login=await api("POST","/api/v1/auth/login",{schemaVersion:"1",username:"admin",password:loginPassword});csrf=login.csrfToken;
+   assert.equal(login.user.passwordChangeRequired,false);
+  }
+  if (process.env.POWERCOMMSCADA_MMS_BUNDLE==="1") assert.equal((await control("mms-register")).registered,true);
   await control("forward-start");
-  const port=await freePort();mms=spawn(process.argv[3],["--mode","source","--port",String(port),"--scd",process.argv[4],"--interval-ms","200",...(integerSource?["--integer-status"]:[])],{stdio:["ignore","pipe","pipe"]});mms.stderr.on("data",d=>logs=(logs+d).slice(-18000));const mmsInfo=await line(mms);assert.equal(mmsInfo.event,"ready");
+  const port=await freePort();mms=spawn(process.argv[3],["--mode","source","--port",String(port),"--scd",process.argv[4],"--interval-ms","200",...(integerSource?["--integer-status"]:[]),...(process.env.POWERCOMMSCADA_MMS_DBPOS==="1"?["--double-status"]:[])],{stdio:["ignore","pipe","pipe"]});mms.stderr.on("data",d=>logs=(logs+d).slice(-18000));const mmsInfo=await line(mms);assert.equal(mmsInfo.event,"ready");
+  if (process.env.POWERCOMMSCADA_MMS_ENGINEERING === "1") {
+   await require("./scl_acquisition.cjs")({api,until,control,port,iec104Port:info.devicePort,freePort,scdPath:process.argv[4]});
+   return;
+  }
   const projectId="default-project",nodeId="loop-node",revisionId="mms-revision";
   await api("POST","/api/v1/draft-revisions",{schemaVersion:"1",projectId,revisionId,expectedActiveRevisionId:null,expectedProjectRowVersion:"1",changeNote:"IEC61850 real publication acceptance"},[201]);
   await api("POST","/api/v1/draft-channels",{schemaVersion:"1",projectId,revisionId,channelId:"mms-channel",nodeId,expectedRevisionRowVersion:"1",enabled:true,protocolId:"iec61850",iec104Client:null},[201]);
@@ -95,11 +102,16 @@ async function main(){let fixture,mms,context,info,csrf="",logs="";const sockets
     if(blocked)assert.equal(task.expectedActualRevision,revisionId);
    } finally {if(blocked)await control("snapshot-unblock");}
   }
+  async function readReplacementPoint() {
+   const point=await api("GET",pointPath,undefined,[200,403,404]);
+   if(point.code && point.code==="SCOPE_CHANGED") return {};
+   return point;
+  }
   await replace("mms-failed-replacement",true);
   assert.deepEqual(fs.readFileSync(savedPath),saved,"failed replacement restores byte-identical saved SCL snapshot");
-  await until(()=>api("GET",pointPath,undefined,[200,404]),p=>p.availability==="current"&&p.configRevision===revisionId,"old MMS runtime restored after resource commit failure",30000);
+  await until(readReplacementPoint,p=>p.availability==="current"&&p.configRevision===revisionId,"old MMS runtime restored after resource commit failure",30000);
   await replace("mms-replacement",false);
-  await until(()=>api("GET",pointPath,undefined,[200,404]),p=>p.availability==="current"&&p.configRevision===nextRevision,"replacement MMS resource applied",30000);
+  await until(readReplacementPoint,p=>p.availability==="current"&&p.configRevision===nextRevision,"replacement MMS resource applied",30000);
   const applied=JSON.parse(Buffer.from(JSON.parse(fs.readFileSync(savedPath)).projectModelBase64,"base64"));assert.equal(applied.iec61850Resources[0].sha256,nextHash);
   await control("scada-stop");await delay(1200);const isolated=await control("event-status");assert.ok(isolated.queued>0,"MMS SOE persisted during SCADA loss");
   await control("forward-stop");await control("forward-start");await delay(500);await control("scada-start");

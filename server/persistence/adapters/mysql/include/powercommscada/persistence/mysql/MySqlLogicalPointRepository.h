@@ -62,6 +62,7 @@ public:
 
     /// Immutable revision setting. Forward/unconfigured revisions default off;
     /// auxiliary/central default on. Read/format errors are not enabled.
+    DbResult<QJsonObject> mmsEngineeringOrigins(QStringView revisionId);
     DbResult<bool> historyRecordingEnabled(QStringView revisionId);
     DbResult<bool> centralHistoryRevision(QStringView revisionId);
 

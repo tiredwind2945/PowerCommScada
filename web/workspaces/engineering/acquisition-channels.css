@@ -37,3 +37,11 @@
 .ps-channel-editor .ps-map-table{overflow:auto}.ps-channel-editor .ps-map-table table{min-width:530px}
 .ps-channel-apply-note{margin-right:auto;color:var(--pc-muted);font-size:12px}
 @media(max-width:600px){.ps-channel-apply-note{flex-basis:100%}.ps-channel-editor :is(.ps-grid,.ps-central-protocol-fields){grid-template-columns:minmax(0,1fr)}}
+
+.ps-scl-editor {display:grid;gap:10px;min-width:0}
+.ps-scl-editor select {width:100%;min-width:0}
+.ps-scl-points {max-height:280px;overflow:auto}
+.ps-scl-points label {display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px}
+.ps-scl-points small {display:block;overflow-wrap:anywhere}
+.ps-channel-editor .ps-scl-subscribe {display:flex;align-items:center;gap:8px}
+.ps-channel-editor .ps-scl-editor .ps-central-file-prompt {min-width:0;overflow-wrap:anywhere}

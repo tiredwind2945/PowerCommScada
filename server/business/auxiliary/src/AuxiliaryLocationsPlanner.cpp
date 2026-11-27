@@ -1,4 +1,5 @@
 #include "EngineeringPrivate.h"
+#include "powercommscada/business/auxiliary/LocationDrawingNames.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QMap>
@@ -55,12 +56,40 @@ EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const
     out.generated.remove("locationInputSha256");
     auto baseline=out.generated["screens"].toObject();
     QMap<QString,QJsonObject> files;for(const auto &v:input["drawings"].toArray())files[v.toObject()["fileId"].toString()]=v.toObject();
-    QMap<QString,int> sceneIndices;QSet<QString> placed;QJsonArray before;
+    QMap<QString,int> sceneIndices;QHash<QString,QString> existingNames;QSet<QString> placed;QJsonArray before;
     for(int i=0;i<out.screens.size();++i){const auto &s=out.screens[i];sceneIndices[s.screenId]=i;const auto scene=QJsonDocument::fromJson(s.sceneJson).object();
+        existingNames.insert(s.screenId,scene["name"].toString());
         before.append(QJsonObject{{"id",s.screenId},{"version",QString::number(s.rowVersion)},{"sha256",QString::fromLatin1(QCryptographicHash::hash(s.sceneJson,QCryptographicHash::Sha256).toHex())}});
         for(const auto &v:scene["elements"].toArray())if(!v.toObject()["equipmentId"].toString().isEmpty())placed.insert(v.toObject()["equipmentId"].toString());}
     QSet<QString> requestedPages;
     for(const auto &value:selectedPages){const auto page=value.toObject();requestedPages.insert(stable(stationId,page["fileId"].toString(),page["page"].toInt()));}
+    QList<LocationDrawingTitle> drawingTitles;
+    for(const auto &value:documents) {
+        const auto doc=value.toObject();
+        const auto file=files.value(doc["fileId"].toString());
+        if(file["format"]!="pdf"||file["sha256"]!=doc["sourceSha256"])continue;
+        const auto docPages=doc["pages"].toArray();
+        const auto outlineCount=std::count_if(docPages.cbegin(),docPages.cend(),[](const auto &p){
+            return !p.toObject().value("sourceOutlinePlan").toObject().isEmpty();
+        });
+        const auto originalName=file["name"].toString();
+        for(const auto &value:docPages) {
+            const auto page=value.toObject();
+            if(page["sourceOutlinePlan"].toObject().isEmpty())continue;
+            const int number=page["number"].toInt();
+            if(number<1||number>64)continue;
+            const auto id=stable(stationId,file["fileId"].toString(),number);
+            auto savedName=existingNames.value(id);
+            auto formerName=page["title"].toString();
+            if(formerName.isEmpty())formerName=originalName.chopped(4);
+            if(doc["pageCount"].toInt()>1)formerName+=QStringLiteral(" · 第%1页").arg(number);
+            if(savedName==formerName.left(128)&&baseline[id].toObject()["name"].toString()==savedName)savedName.clear();
+            QStringList pageTitles{page["title"].toString()};
+            for(const auto &value:page["detectedTitles"].toArray())pageTitles.append(value.toString());
+            drawingTitles.append({id,stationId,outlineCount==1?originalName:QString{},pageTitles,savedName});
+        }
+    }
+    const auto drawingNames=locationDrawingNames(drawingTitles);
     struct Anchor {QString screen,text;double x,y;};QMap<QString,QList<Anchor>> anchors;QSet<QString> seenPages;
     for(const auto &dv:documents){const auto doc=dv.toObject(),file=files.value(doc["fileId"].toString());
         if(file.isEmpty()||file["format"]!="pdf"||file["sha256"]!=doc["sourceSha256"]){fail("LOCATION_SOURCE_INVALID",QStringLiteral("图纸摘要与已保存原件不一致"));continue;}
@@ -77,8 +106,7 @@ EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const
             QJsonObject bg{{"schemaVersion",1},{"sourceFileId",file["fileId"]},{"sourceSha256",file["sha256"]},{"sourceName",file["name"]},
                 {"stationId",stationId},{"areaId",""},{"unitsConfirmed",true},{"transform",transform},{"plan",plan}};
             if(!screens::validateCadBackground(bg,&error)){fail("LOCATION_GEOMETRY_INVALID",error);continue;}
-            QString name=page["title"].toString();if(name.isEmpty())name=file["name"].toString().chopped(4);if(doc["pageCount"].toInt()>1)name+=QStringLiteral(" · 第%1页").arg(number);
-            QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",name.left(128)},
+            QJsonObject scene{{"schemaVersion",1},{"projectId",snapshot.project.projectId},{"screenId",screenId},{"name",drawingNames.value(screenId)},
                 {"width",1400},{"height",height},{"background","#f8fafc"},{"gridSize",10},{"elements",QJsonArray{}},{"resources",QJsonArray{}},{"cadBackground",bg}};
             const auto image=QByteArray::fromBase64(page["imageBase64"].toString().toLatin1());
             if(!image.isEmpty()){
@@ -90,6 +118,7 @@ EngineeringPlan planAuxiliaryLocations(const EngineeringSnapshot &snapshot,const
                 scene=QJsonDocument::fromJson(out.screens[sceneIndices[screenId]].sceneJson).object();const auto old=scene["cadBackground"].toObject();
                 if(old["sourceSha256"]!=bg["sourceSha256"]||old["sourceFileId"]!=bg["sourceFileId"]||old["stationId"]!=stationId
                     ||old!=baseline[screenId].toObject()["cadBackground"]){fail("LOCATION_BACKGROUND_CHANGED",QStringLiteral("原件或底图已变化，保留原位置；请先核对后再生成"));continue;}
+                scene["name"]=drawingNames.value(screenId);
                 transform=old["transform"].toObject();
             }else{sceneIndices[screenId]=out.screens.size();out.screens.append({snapshot.project.projectId,snapshot.revision.revisionId,screenId,1,{}});}
             out.screens[sceneIndices[screenId]].sceneJson=QJsonDocument(scene).toJson(QJsonDocument::Compact);

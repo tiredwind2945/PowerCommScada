@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/app/PartitionHistoryComposition.h"
 #include "powercommscada/history/HistoryBatchProcessor.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
@@ -50,6 +51,7 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
         if (!points) return std::nullopt;
         const auto historyEnabled=points.value()->historyRecordingEnabled(plan.revisionId);
         if (!historyEnabled) return std::nullopt;
+        std::optional<QJsonObject> mmsOrigins;
         const auto central=points.value()->centralHistoryRevision(plan.revisionId);
         if (!central) return std::nullopt;
         auto state=std::make_shared<State>();
@@ -72,10 +74,19 @@ ForwardIngress::PartitionHistoryFactory createMySqlPartitionHistoryFactory(
                 const auto ref=refs.find(point.pointId);
                 // Other nodes share this immutable project revision but have their own plan.
                 if (ref==refs.end()) continue;
-                if (point.iec104Inputs.size()!=1) return std::nullopt;
-                const auto &input=point.iec104Inputs.first();
-                if (!input.enabled || input.bindingId!=ref->binding || input.channelId!=ref->channel)
-                    return std::nullopt;
+                if(point.iec104Inputs.isEmpty()){
+                    if(!mmsOrigins){
+                        auto origins=points.value()->mmsEngineeringOrigins(plan.revisionId);
+                        if(!origins)return std::nullopt;
+                        mmsOrigins=std::move(origins.value());
+                    }
+                    const auto origin=mmsOrigins->value(point.pointId).toObject();
+                    if(origin["channelId"]!=ref->channel || project::sclBindingId(point.pointId)!=ref->binding)return std::nullopt;
+                } else {
+                    if(point.iec104Inputs.size()!=1)return std::nullopt;
+                    const auto &input=point.iec104Inputs.first();
+                    if(!input.enabled||input.bindingId!=ref->binding||input.channelId!=ref->channel)return std::nullopt;
+                }
                 if (historyEnabled.value() && point.historyPolicy) {
                     if (!history::validateHistoryRecordPolicy(*point.historyPolicy))return std::nullopt;
                     auto policy=*point.historyPolicy;

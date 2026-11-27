@@ -1,8 +1,12 @@
+#include <powercomm/forwardmodel/Iec61850Resources.h>
 #include <powercomm/forwardmodel/RuntimeBundleModel.h>
 #include <powercomm/app/model/projectmodeljsoncodec.h>
 #include <powercomm/app/validation/projectvalidator.h>
 #include <powercomm/iec104/iec104server.h>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCryptographicHash>
 #include <QHostAddress>
 #include <QSet>
 #include <algorithm>
@@ -30,14 +34,39 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     QHash<QString, QByteArray> channelBytes, groupBytes, ruleBytes;
     QHash<QString, qsizetype> outputPointsByChannel;
     QSet<QString> points, bindings, endpoints, addresses, mappingIds;
-    qsizetype outputCount=0;
+    qsizetype outputCount=0, resourceBytes=0;
+    QHash<QString,QJsonObject> resources;
     for (qsizetype i = 0; i < bundle.blocks.size(); ++i) {
         const auto &descriptor = manifest.blocks[i];
-        const auto decoded = ProjectModelJsonCodec::decode(bundle.blocks[i]);
+        auto nativeBytes=bundle.blocks[i];
+        QJsonObject resource;
+        if(nativeBytes.contains("\"iec61850Resources\"")){
+            auto envelope=QJsonDocument::fromJson(nativeBytes).object();
+            if(envelope.take("scadaMmsAcquisitionV1")!=QJsonValue(true))return fail("RUNTIME_BUNDLE_MMS_MODEL_VERSION");
+            const auto list=envelope.take("iec61850Resources").toArray();
+            if(list.size()!=1 || !list.first().isObject())return fail("RUNTIME_BUNDLE_MMS_RESOURCES");
+            resource=list.first().toObject();
+            const auto id=resource["id"].toString();
+            if(resource.size()!=4 || id.size()!=64 || resource["sha256"]!=id || resource["fileName"]!="device.scl")
+                return fail("RUNTIME_BUNDLE_MMS_RESOURCES");
+            if(!resources.contains(id)){
+                const auto base64=resource["contentBase64"].toString().toLatin1();
+                const auto xml=QByteArray::fromBase64(base64,QByteArray::AbortOnBase64DecodingErrors);
+                if(xml.isEmpty() || xml.toBase64()!=base64 || QCryptographicHash::hash(xml,QCryptographicHash::Sha256).toHex()!=id.toLatin1()
+                    || resources.size()>=256 || (resourceBytes+=xml.size())>32*1024*1024)
+                    return fail("RUNTIME_BUNDLE_MMS_RESOURCES");
+                resources.insert(id,resource);result.mmsResources.append(resource);
+            } else if(resources[id]!=resource)return fail("RUNTIME_BUNDLE_MMS_RESOURCE_CONFLICT");
+            nativeBytes=QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+            envelope["iec61850Resources"]=list;envelope["scadaMmsAcquisitionV1"]=true;
+            if(QJsonDocument(envelope).toJson(QJsonDocument::Compact)!=bundle.blocks[i])return fail("RUNTIME_BUNDLE_MODEL_CANONICAL");
+        }
+        const auto decoded = ProjectModelJsonCodec::decode(nativeBytes);
         if (!decoded) return fail("RUNTIME_BUNDLE_MODEL_DECODE");
         const auto &model = decoded.value();
         const auto encoded = ProjectModelJsonCodec::encode(model);
-        if (!encoded || encoded.value() != bundle.blocks[i]) return fail("RUNTIME_BUNDLE_MODEL_CANONICAL");
+        if (!encoded || encoded.value() != nativeBytes) return fail("RUNTIME_BUNDLE_MODEL_CANONICAL");
+        if(i==0)result.model.channelFailurePolicy=model.channelFailurePolicy;
         if ((model.schemaVersion != 6 && model.schemaVersion != 7) || model.channels.isEmpty() || model.channels.size()>129
             || model.points.size()!=descriptor.pointCount+model.mappings.size()
             || model.bindings.size()!=model.points.size()
@@ -51,13 +80,14 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
         QHash<QString,ChannelRole> blockChannels;
         int inputs=0;
         for(const auto &channel:model.channels) {
-            if(!channel.enabled || channel.protocol!=ProtocolKind::Iec104)
+            if(!channel.enabled || (channel.protocol!=ProtocolKind::Iec104 && channel.protocol!=ProtocolKind::Iec61850))
                 return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
             blockChannels.insert(channel.id.value,channel.role);
             const auto *config=std::get_if<Iec104ClientConfig>(&channel.config);
+            const auto *mms=std::get_if<Iec61850ClientConfig>(&channel.config);
             const auto *output=std::get_if<Iec104ServerConfig>(&channel.config);
             if(channel.role==ChannelRole::Client) {
-                if(!config||channel.id.value!=partition.channelId||++inputs!=1)
+                if((!config&&!mms) || bool(mms)!=!resource.isEmpty() || (mms && resource["id"]!=mms->scdResourceId) ||channel.id.value!=partition.channelId||++inputs!=1)
                     return fail("RUNTIME_BUNDLE_CHANNEL_SCOPE");
             } else if(channel.role!=ChannelRole::Server||!output||output->clockSynchronizationEnabled)
                 return fail("RUNTIME_BUNDLE_OUTPUT_CHANNEL_SCOPE");
@@ -72,6 +102,13 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
             if(existing!=channelBytes.cend()) {
                 if(*existing!=bytes.value())return fail("RUNTIME_BUNDLE_CHANNEL_CONFLICT");
                 continue;
+            }
+            if(mms){
+                const QHostAddress remote(mms->remoteAddress);
+                if(remote.isNull()||remote==QHostAddress::AnyIPv4||remote==QHostAddress::AnyIPv6||remote==QHostAddress::Any)return fail("RUNTIME_BUNDLE_SOURCE_ADDRESS");
+                const auto key=QStringLiteral("mms/%1/%2/%3/%4").arg(remote.toString()).arg(mms->port).arg(mms->expectedIed,mms->defaultAccessPoint);
+                if(endpoints.contains(key))return fail("RUNTIME_BUNDLE_DUPLICATE_SOURCE");
+                endpoints.insert(key);
             }
             if(config) {
                 const QHostAddress address(config->remoteAddress);
@@ -95,15 +132,16 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
         }
         for (const auto &binding : model.bindings) {
             const auto *address = std::get_if<Iec104Address>(&binding.address);
+            const auto *mms=std::get_if<Iec61850Address>(&binding.address);
             const bool input=binding.mode==BindingMode::DataInput;
-            if (!binding.enabled || (!input&&binding.mode!=BindingMode::DataOutput) || !address || address->typeId == 16
+            if (!binding.enabled || (!input&&binding.mode!=BindingMode::DataOutput) || (!address && (!mms||!input||mms->access!=Iec61850Access::Observe)) || (address && address->typeId == 16)
                 || !blockChannels.contains(binding.channelId.value)
                 || blockChannels.value(binding.channelId.value)!=(input?ChannelRole::Client:ChannelRole::Server)
                 || !blockPoints.contains(binding.pointId.value) || boundPoints.contains(binding.pointId.value)
                 || bindings.contains(binding.id.value))return fail("RUNTIME_BUNDLE_BINDING_SCOPE");
             if(!input && address->typeId!=1 && address->typeId!=13 && address->typeId!=30 && address->typeId!=36)
                 return fail("RUNTIME_BUNDLE_OUTPUT_TYPE");
-            const auto key=binding.channelId.value+'/'+QString::number(address->ioa)
+            const auto key=mms?binding.channelId.value+'/'+mms->domain+'/'+mms->valueReference:binding.channelId.value+'/'+QString::number(address->ioa)
                 +(input?'/'+QString::number(address->typeId):QString{});
             if(addresses.contains(key))return fail(input?"RUNTIME_BUNDLE_INPUT_DUPLICATE":"RUNTIME_BUNDLE_OUTPUT_DUPLICATE");
             addresses.insert(key);bindings.insert(binding.id.value);boundPoints.insert(binding.pointId.value);
@@ -160,8 +198,12 @@ std::optional<DecodedRuntimeBundle> decodeRuntimeBundleModel(
     for (auto &partition : result.plan.partitions)
         std::sort(partition.points.begin(), partition.points.end(), [](const auto &a, const auto &b) { return a.pointId < b.pointId; });
     if (runtimePartitionPlanDigest(result.plan) != manifest.planSha256)return fail("RUNTIME_BUNDLE_PLAN_DIGEST");
+    QJsonObject envelope;
+    if(!result.mmsResources.isEmpty())envelope["iec61850Resources"]=result.mmsResources;
+    const auto resolved=Iec61850Resources::resolve(envelope,true);
+    if(!resolved)return fail("RUNTIME_BUNDLE_MMS_RESOURCE_INVALID");
     if (!ProjectValidator{}.validate(result.model).isValid()
-        || !ProjectPreflightValidator{}.validate(result.model, {}).isValid())return fail("RUNTIME_BUNDLE_MODEL_INVALID");
+        || !ProjectPreflightValidator{}.validate(result.model, resolved.value().resources).isValid())return fail("RUNTIME_BUNDLE_MODEL_INVALID");
     return result;
 }
 } // namespace PowerComm::ForwardModel

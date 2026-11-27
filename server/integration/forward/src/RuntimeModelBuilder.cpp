@@ -4,6 +4,7 @@
 #include "ForwardingModelProjection_p.h"
 
 #include <QHash>
+#include <QCryptographicHash>
 #include <QHostAddress>
 #include <QSet>
 
@@ -36,6 +37,9 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     QSet<QString> acquiredEndpoints;
     QString assignedNode;
     qsizetype selectedChannels = 0;
+    QJsonArray mmsResources;
+    QSet<QString> resourceIds;
+    qsizetype resourceBytes=0;
     for (const auto &sourceChannel : source.channels) {
         if (sourceChannel.channelId.isEmpty()
             || channels.contains(sourceChannel.channelId))
@@ -57,6 +61,31 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
             if (acquiredEndpoints.contains(endpoint))
                 return {{}, QStringLiteral("MODEL_DUPLICATE_ACQUISITION")};
             acquiredEndpoints.insert(endpoint);
+        }
+        if(sourceChannel.protocolId=="iec61850") {
+            if(!sourceChannel.acquisitionRole || !sourceChannel.configured || QHostAddress(sourceChannel.remoteAddress).isNull() || !sourceChannel.port)
+                return {{},"MMS_CHANNEL_UNCONFIGURED"};
+            const auto endpoint=QStringLiteral("mms/%1/%2/%3/%4").arg(QHostAddress(sourceChannel.remoteAddress).toString()).arg(sourceChannel.port).arg(sourceChannel.ied,sourceChannel.accessPoint);
+            if(acquiredEndpoints.contains(endpoint))return {{},"MODEL_DUPLICATE_ACQUISITION"};
+            acquiredEndpoints.insert(endpoint);
+            if(!targetNodeId.isEmpty()&&sourceChannel.nodeId!=targetNodeId)continue;
+            const auto &xml=sourceChannel.sclXml;
+            const QString sha=QString::fromLatin1(QCryptographicHash::hash(xml,QCryptographicHash::Sha256).toHex());
+            if(!resourceIds.contains(sha)) {
+                resourceBytes+=xml.size();
+                if(xml.isEmpty()||xml.size()>2*1024*1024||resourceBytes>4*1024*1024||resourceIds.size()>=4)return {{},"MMS_RUNTIME_RESOURCE_BUDGET"};
+                resourceIds.insert(sha);mmsResources.append(QJsonObject{{"id",sha},{"sha256",sha},{"fileName","device.scl"},{"contentBase64",QString::fromLatin1(xml.toBase64())}});
+            }
+            Iec61850ClientConfig config;config.remoteAddress=sourceChannel.remoteAddress;config.port=sourceChannel.port;
+            config.expectedIed=sourceChannel.ied;config.defaultAccessPoint=sourceChannel.accessPoint;config.scdResourceId=sha;
+            for(const auto &v:sourceChannel.reports) {
+                const auto r=v.toObject();Iec61850Subscription sub;
+                sub.id={QStringLiteral("report-%1").arg(config.subscriptions.size()+1)};
+                sub.domain=r["domain"].toString();sub.reportControlReference=r["reference"].toString();config.subscriptions.append(sub);
+            }
+            ChannelDefinition channel;channel.id={sourceChannel.channelId};channel.name=sourceChannel.name;
+            channel.protocol=ProtocolKind::Iec61850;channel.role=ChannelRole::Client;channel.config=config;
+            model.channels.append(std::move(channel));++selectedChannels;continue;
         }
         if (!targetNodeId.isEmpty() && sourceChannel.nodeId != targetNodeId)
             continue;
@@ -92,6 +121,24 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
         int selectedCount = 0;
         std::optional<ValueType> valueType;
         std::optional<PointKind> kind;
+        if(!sourcePoint.mmsInput.isEmpty()) {
+            const auto &m=sourcePoint.mmsInput;
+            const auto *channel=channels.value(m["channelId"].toString(),nullptr);
+            if(!channel||!channel->enabled||channel->protocolId!="iec61850"||!channel->configured)return {{},"MMS_INPUT_CHANNEL_INVALID"};
+            const auto type=m["type"].toString();
+            const auto expectedType=type=="single_point"?RuntimePointType::SinglePoint:type=="double_point"?RuntimePointType::DoublePoint:RuntimePointType::Analog;
+            if(expectedType!=sourcePoint.type || !QStringList{"single_point","double_point","integer","analog"}.contains(type))return {{},"MMS_INPUT_TYPE_CHANGED"};
+            const auto bindingId=m["bindingId"].toString(), addressKey=channel->channelId+'/'+m["key"].toString();
+            if(bindingId.isEmpty()||bindingIds.contains(bindingId)||sourceAddresses.contains(addressKey))return {{},"MMS_SOURCE_DUPLICATE"};
+            bindingIds.insert(bindingId);sourceAddresses.insert(addressKey);++enabledCount;
+            if(targetNodeId.isEmpty()||channel->nodeId==targetNodeId) {
+                kind=(type=="single_point"||type=="double_point")?PointKind::Status:PointKind::Measurement;
+                valueType=type=="single_point"?ValueType::Boolean:type=="analog"?ValueType::Real:ValueType::Integer;
+                PointBinding binding;binding.id={bindingId};binding.pointId={sourcePoint.pointId};binding.channelId={channel->channelId};binding.mode=BindingMode::DataInput;
+                binding.address=Iec61850Address{channel->ied,channel->accessPoint,m["domain"].toString(),m["reference"].toString(),m["quality"].toString(),m["timestamp"].toString(),Iec61850Access::Observe,type=="double_point"};
+                model.bindings.append(binding);++selectedCount;
+            }
+        }
         for (const auto &input : sourcePoint.inputs) {
             if (!input.enabled) continue;
             ++enabledCount;
@@ -159,8 +206,8 @@ RuntimeModelBuildResult FrameworkAppRuntimeModelBuilder::build(
     auto encoded = ProjectModelJsonCodec::encode(model);
     if (!encoded || encoded.value().size() > ForwardConfigCodec::MaximumModelBytes)
         return {{}, QStringLiteral("MODEL_ENCODING_FAILED")};
-    if(!extension.isEmpty()||!evExtension.isEmpty()){
-        auto json=QJsonDocument::fromJson(encoded.value()).object();if(!extension.isEmpty())json["scadaDerivedInputs"]=extension;if(!evExtension.isEmpty())json["ev8000Outputs"]=evExtension;
+    if(!extension.isEmpty()||!evExtension.isEmpty()||!mmsResources.isEmpty()){
+        auto json=QJsonDocument::fromJson(encoded.value()).object();if(!mmsResources.isEmpty()){json["iec61850Resources"]=mmsResources;json["scadaMmsAcquisitionV1"]=true;}if(!extension.isEmpty())json["scadaDerivedInputs"]=extension;if(!evExtension.isEmpty())json["ev8000Outputs"]=evExtension;
         encoded=AppResult<QByteArray>::success(QJsonDocument(json).toJson(QJsonDocument::Compact));
     }
     const FrameworkAppRuntimeModelValidator validator;

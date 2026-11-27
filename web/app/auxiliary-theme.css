@@ -30,7 +30,6 @@
 .pc-app-shell[data-business=auxiliary] dialog::backdrop {background:#010e24b8}
 .pc-app-shell[data-business=auxiliary] :is(.pc-password-card input,.pc-password-card button) {background:var(--pc-surface-subtle);color:var(--pc-ink);border-color:var(--pc-border)}
 .pc-app-shell[data-business=auxiliary] .pc-workspace-selector {color:var(--pc-ink)}
-.pc-app-shell[data-business=auxiliary] .pc-app-navigation {scrollbar-color:var(--pc-border) var(--pc-canvas)}
 .pc-app-shell[data-business=auxiliary] .eg-icon {filter:brightness(0) saturate(100%) invert(88%) sepia(18%) saturate(647%) hue-rotate(173deg)}
 /* Shared links stay visibly distinct from filled primary actions. */
 .pc-app-shell[data-business=auxiliary] :is(.pc-control--text,.eg-text-button,.eg-row-link,.sf-name-link,.pc-log-object) {color:var(--pc-theme-link)}
@@ -38,7 +37,6 @@ body:has(.pc-app-shell[data-business=auxiliary]) > .pc-tooltip {background:#0a32
 
 html:has(.pc-app-shell[data-business=auxiliary]) {background:#062650;color-scheme:dark}
 .pc-app-shell[data-business=auxiliary] .pc-data-app {color-scheme:dark}
-.pc-app-shell[data-business=auxiliary] :is(.pc-data-virtual,.pc-runtime-tree-list,.pc-log-table-scroll) {scrollbar-color:#3878a8 #062650}
 .pc-app-shell[data-business=auxiliary] :is(input,select,textarea):is(:disabled,[readonly]) {background:var(--pc-theme-surface-subtle);color:var(--pc-theme-muted)}
 
 /* Shared segmented tabs and search fields inherit the auxiliary palette. */

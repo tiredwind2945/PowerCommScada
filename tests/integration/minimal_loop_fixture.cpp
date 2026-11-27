@@ -259,6 +259,7 @@ int main(int argc, char **argv)
         }
     }
 
+    const bool mmsBundle = qEnvironmentVariableIntValue("POWERCOMMSCADA_MMS_BUNDLE") == 1;
     const bool partitionBrowser=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_PARTITION_BROWSER")==1;
     const bool forwardExtended=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARD_EXTENDED")==1;
     const bool forwardExtendedLegacy=qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_FORWARD_EXTENDED_LEGACY")==1;
@@ -365,7 +366,7 @@ int main(int argc, char **argv)
     }
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_COLLECTOR")==1||qEnvironmentVariableIntValue("POWERCOMMSCADA_LOOP_CENTRAL")==1)startup.insert("businessPresentation","central");
     if(qEnvironmentVariableIntValue("POWERCOMMSCADA_FORWARD_80")==1||forwardExtended)startup.insert("businessPresentation",qEnvironmentVariableIntValue("POWERCOMMSCADA_IMPORT_UNIFIED_CENTRAL")==1?"central":"forward");
-    if(partitionBrowser||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
+    if(partitionBrowser||mmsBundle||(forwardExtended&&!forwardExtendedLegacy)){auto ingress=startup["forwardIngress"].toObject();ingress["partitionedPublication"]=true;ingress["nodeTrustMode"]="database_v1";startup["forwardIngress"]=ingress;}
     QFile configuration(files.filePath("server.json"));
     if (!configuration.open(QIODevice::WriteOnly)
         || configuration.write(QJsonDocument(startup).toJson()) < 0) return 1;
@@ -741,6 +742,8 @@ int main(int argc, char **argv)
             return QHttpServerResponse(delivered,delivered["completed"].toInt()==count
                 ?QHttpServerResponder::StatusCode::Ok:QHttpServerResponder::StatusCode::ServiceUnavailable);
         }
+        if (mmsBundle && action=="mms-register")
+            return QHttpServerResponse(QJsonObject{{"registered",registerPartitionBrowserTrust(connection,password,registration.certificateSha256)}});
         if(partitionBrowser&&action=="partition-seed")return QHttpServerResponse(QJsonObject{{"seeded",seedPartitionBrowser(connection,password,partitionPorts,registration.certificateSha256)}});
         if(partitionBrowser&&action=="partition-status")return QHttpServerResponse(QJsonObject{{"gi",partitionGi},{"points",partitionGiPoints},{"failures",partitionGiFailures}});
         if(partitionBrowser&&action=="partition-update"){

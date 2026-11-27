@@ -17,10 +17,11 @@ bool integer(const QJsonValue &v,qsizetype max){return v.isDouble()&&v.toDouble(
 }
 struct PdfUploadStore::Impl {
  struct Upload {QString owner,fileId,sha256;qsizetype total=0,offset=0;qint64 touched=0;QTemporaryDir directory;QCryptographicHash hash{QCryptographicHash::Sha256};};
+ Format format=Format::Pdf;
  QMutex mutex;QMap<QString,std::shared_ptr<Upload>> uploads;
  void prune(){const auto now=QDateTime::currentMSecsSinceEpoch();for(auto i=uploads.begin();i!=uploads.end();)if(now-i.value()->touched>300000)i=uploads.erase(i);else ++i;}
 };
-PdfUploadStore::PdfUploadStore():m_impl(std::make_unique<Impl>()){} PdfUploadStore::~PdfUploadStore()=default;
+PdfUploadStore::PdfUploadStore(Format format):m_impl(std::make_unique<Impl>()){m_impl->format=format;} PdfUploadStore::~PdfUploadStore()=default;
 PdfUploadReply PdfUploadStore::append(const QString &owner,const QJsonObject &body){
  QMutexLocker lock(&m_impl->mutex);m_impl->prune();auto fail=[](QString code,int status=422){return PdfUploadReply{{},std::move(code),status};};
  const QSet<QString> keys{"schemaVersion","projectId","uploadId","fileId","sha256","totalBytes","offset","contentBase64"};
@@ -34,7 +35,7 @@ PdfUploadReply PdfUploadStore::append(const QString &owner,const QJsonObject &bo
  if(bytes.isEmpty()||bytes.size()>chunkLimit||bytes.toBase64()!=encoded||offset>total-bytes.size()||(offset+bytes.size()<total&&bytes.size()!=chunkLimit))return fail("PDF_UPLOAD_INVALID");
  auto item=m_impl->uploads.value(uploadId);
  if(!item){
-  if(offset!=0||!bytes.startsWith("%PDF-"))return fail("PDF_UPLOAD_REQUIRED",409);
+  if(offset!=0||(m_impl->format==Format::Pdf&&!bytes.startsWith("%PDF-")))return fail("PDF_UPLOAD_REQUIRED",409);
   qsizetype reserved=0;for(const auto &u:m_impl->uploads)reserved+=u->total;if(m_impl->uploads.size()>=32||reserved>totalLimit-total)return fail("PDF_UPLOAD_CAPACITY",429);
   item=std::make_shared<Impl::Upload>();if(!item->directory.isValid())return fail("PDF_UPLOAD_UNAVAILABLE",503);
   item->owner=owner;item->fileId=body.value("fileId").toString();item->sha256=sha;item->total=total;
@@ -42,7 +43,7 @@ PdfUploadReply PdfUploadStore::append(const QString &owner,const QJsonObject &bo
  }
  if(item->owner!=owner)return fail("PDF_UPLOAD_ACCESS_DENIED",403);
  if(item->fileId!=body.value("fileId")||item->sha256!=sha||item->total!=total)return fail("PDF_UPLOAD_CONFLICT",409);
- QFile file(item->directory.filePath("source.pdf"));
+ QFile file(item->directory.filePath("source.bin"));
  if(offset<item->offset){
   if(offset+bytes.size()>item->offset||!file.open(QIODevice::ReadOnly)||!file.seek(offset)||file.read(bytes.size())!=bytes)return fail("PDF_UPLOAD_CONFLICT",409);
  }else{
@@ -59,7 +60,7 @@ PdfUploadBytes PdfUploadStore::resolve(const QString &owner,const QString &uploa
  if(!item||item->offset!=item->total)return {{},"PDF_UPLOAD_REQUIRED",409};
  if(item->owner!=owner)return {{},"PDF_UPLOAD_ACCESS_DENIED",403};
  if(item->fileId!=fileId||item->sha256!=sha)return {{},"PDF_UPLOAD_CONFLICT",409};
- QFile file(item->directory.filePath("source.pdf"));if(!file.open(QIODevice::ReadOnly))return {{},"PDF_UPLOAD_UNAVAILABLE",503};
+ QFile file(item->directory.filePath("source.bin"));if(!file.open(QIODevice::ReadOnly))return {{},"PDF_UPLOAD_UNAVAILABLE",503};
  const auto bytes=file.read(fileLimit+1);if(bytes.size()!=item->total||QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()!=sha.toLatin1())return {{},"PDF_UPLOAD_HASH_MISMATCH",422};
  item->touched=QDateTime::currentMSecsSinceEpoch();return {bytes,{},200};
 }

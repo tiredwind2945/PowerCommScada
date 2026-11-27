@@ -244,7 +244,20 @@ PublicationPreparationGate::authorize(
     // The legacy model was decoded while validating these exact bytes above;
     // reuse that object only within this authorization phase. Bundle artifacts
     // have no model JSON and leave this object empty.
-    if (validatedModel.contains("iec61850Resources")) {
+    const bool mmsBundle=source.runtimeBundle && PowerComm::ForwardWire::runtimeBundleHasMms(source.runtimeBundle->bundle);
+    if(validatedModel["scadaMmsAcquisitionV1"]==QJsonValue(true)){
+        const auto cap=QStringLiteral("iec61850EngineeringV1");
+        if(!admittedSession.negotiatedCapabilities.contains(cap)||!admittedCapabilities.contains(cap))
+            return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
+        publication.requiredCapabilities.insert(cap);
+    }
+    if(mmsBundle) {
+        const auto name=QStringLiteral("iec61850BundleV1");
+        if(!admittedSession.negotiatedCapabilities.contains(name)||!admittedCapabilities.contains(name))
+            return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));
+        publication.requiredCapabilities.insert(name);
+    }
+    if (validatedModel.contains("iec61850Resources") || mmsBundle) {
         for (const auto &name:{QStringLiteral("iec61850ResourcesV1"),QStringLiteral("iec61850DataV1")}) {
             if (!admittedSession.negotiatedCapabilities.contains(name) || !admittedCapabilities.contains(name))
                 return Result::failure(conflict(QStringLiteral("PUBLICATION_NODE_CAPABILITY_MISMATCH")));

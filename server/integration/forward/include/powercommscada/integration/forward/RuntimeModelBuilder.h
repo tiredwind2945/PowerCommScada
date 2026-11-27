@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QString>
 #include <QStringView>
 #include <QVector>
@@ -27,6 +29,9 @@ struct RuntimeIec104ChannelSource
     int reconnectIntervalMs = 5000;
     bool automaticGeneralInterrogation = true;
     bool configured = false;
+    QString ied, accessPoint;
+    QJsonArray reports;
+    QByteArray sclXml;
 };
 
 enum class RuntimePointType { SinglePoint, DoublePoint, Analog, Counter, Unsupported };
@@ -55,6 +60,7 @@ struct RuntimePointSource
     RuntimePointType type = RuntimePointType::Unsupported;
     QVector<RuntimeIec104InputSource> inputs;
     QVector<RuntimeRangeOutputSource> rangeOutputs;
+    QJsonObject mmsInput;
 };
 
 struct RuntimeModelSource

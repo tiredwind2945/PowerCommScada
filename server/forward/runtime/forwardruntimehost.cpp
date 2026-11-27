@@ -166,6 +166,7 @@ AppStatus ForwardRuntimeHost::load(const QByteArray &projectJson,
 {
     const bool productionEndpoints = !factory;
     auto native=QJsonDocument::fromJson(projectJson).object();
+    native.remove("scadaMmsAcquisitionV1");
     const auto extension=native.take("scadaDerivedInputs");
     const auto patrolExtension=native.take("ev8000Outputs");
     QSet<QString> patrolChannelIds;
@@ -348,7 +349,11 @@ AppStatus ForwardRuntimeHost::loadRealtimeModel(
     const PowerComm::ForwardModel::DecodedRuntimeBundle &decoded, std::shared_ptr<EndpointFactory> factory)
 {
     const bool productionEndpoints = !factory;
-    const auto loaded = m_runtime.load(decoded.model, {}, std::move(factory));
+    QJsonObject envelope;
+    if(!decoded.mmsResources.isEmpty())envelope["iec61850Resources"]=decoded.mmsResources;
+    const auto resources=Iec61850Resources::resolve(envelope,true);
+    if(!resources)return AppStatus::failure(resources.error());
+    const auto loaded = m_runtime.load(decoded.model, resources.value().resources, std::move(factory));
     if (!loaded) return loaded;
     if (productionEndpoints && qEnvironmentVariableIntValue("POWERCOMM_IEC104_BATCH_OUTPUT") != 1) {
         const auto guarded = m_runtime.enableObservedOutputInterrogationBarrier();
@@ -356,7 +361,7 @@ AppStatus ForwardRuntimeHost::loadRealtimeModel(
     }
     const auto dispatcher = m_runtime.setOutputDispatcher({});
     if (!dispatcher) return dispatcher;
-    m_replay.reset(); m_resourceDirectory.reset(); m_sendStatistics.clear();
+    m_replay.reset(); m_resourceDirectory=resources.value().directory; m_sendStatistics.clear();
     m_derivedLeases.clear(); m_validationOnly = false;
     return AppStatus::success();
 }

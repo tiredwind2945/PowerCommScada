@@ -129,7 +129,13 @@ bool PointObservationProjector::projectIec61850Update(const PointStoreEvent &eve
         return fail(error, QStringLiteral("IEC61850_OBSERVE_BINDING_REQUIRED"));
 
     QJsonObject value;
-    if (const auto *boolean = std::get_if<bool>(&event.current.value))
+    if (address->doublePoint) {
+        const auto *state = std::get_if<qint64>(&event.current.value);
+        if (!state || *state < 0 || *state > 3)
+            return fail(error, QStringLiteral("IEC61850_DBPOS_INVALID"));
+        static const char *const names[]{"intermediate","off","on","indeterminate"};
+        value = {{"kind","doublePoint"},{"value",QString::fromLatin1(names[*state])}};
+    } else if (const auto *boolean = std::get_if<bool>(&event.current.value))
         value = {{QStringLiteral("kind"), QStringLiteral("singlePoint")},
                  {QStringLiteral("value"), *boolean}};
     else if (const auto *integer = std::get_if<qint64>(&event.current.value))

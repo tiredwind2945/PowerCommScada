@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MmsEngineeringOriginsPrivate.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "powercommscada/project/Channel.h"
 #include "powercommscada/project/LogicalPoint.h"
@@ -106,10 +107,15 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
         if (found != count) return invalid(QStringLiteral("FORWARDING_POINT_MISSING"));
     }
     if (replacement && points.contains(replacement->pointId)) points[replacement->pointId] = *replacement;
+    QJsonObject mmsOrigins;
+    const bool needsMms=std::any_of(references.cbegin(),references.cend(),[&](const auto &r){
+        return r.sourceKind!=u"calculated" && points.value(r.sourcePointId).iec104Inputs.isEmpty();});
+    if(needsMms && !loadMmsEngineeringOrigins(database,revisionId,mmsOrigins))return queryFailure("MMS_ORIGINS_INVALID");
     QSet<QString> distinctChannels;
     for (const auto &reference : references) {
         if (!reference.active||reference.sourceKind==u"calculated") continue;
         const auto &point = points[reference.sourcePointId];
+        if(mmsOrigins.contains(point.pointId))distinctChannels.insert(mmsOrigins.value(point.pointId).toObject()["channelId"].toString());
         for (const auto &binding : point.iec104Inputs)
             if (binding.enabled && binding.channelId != deletedChannelId) distinctChannels.insert(binding.channelId);
     }
@@ -175,6 +181,19 @@ inline DbResult<void> validateForwardingConfigurationReferences(QSqlDatabase &da
             if (channel->role == project::ChannelRole::Forward || channel->protocolId != u"iec104" || !channel->iec104Client)
                 return invalid(QStringLiteral("FORWARDING_INPUT_CHANNEL_INVALID"));
             ++activeInputs; inputNode = channel->nodeId;
+        }
+        if(mmsOrigins.contains(point.pointId)) {
+            const auto origin=mmsOrigins.value(point.pointId).toObject();
+            const auto channel=channels.constFind(origin["channelId"].toString());
+            if(channel==channels.cend() || !channel->enabled || channel->protocolId!="iec61850"
+               || channel->role==project::ChannelRole::Forward || channel->channelId==deletedChannelId)
+                return invalid("FORWARDING_MMS_INPUT_INVALID");
+            const auto mapping=mappings.value(reference.mappingId);
+            const auto type=origin["mmsType"].toString();
+            if(mapping->iec104Address && !((type=="single_point" && (mapping->iec104Address->typeId==1||mapping->iec104Address->typeId==30))
+                ||(type=="analog" && (mapping->iec104Address->typeId==13||mapping->iec104Address->typeId==36))))
+                return invalid("FORWARDING_MMS_OUTPUT_TYPE_INVALID");
+            ++activeInputs;inputNode=channel->nodeId;
         }
         if (activeInputs != 1 || inputNode != reference.nodeId || inputNode == u"unassigned" || inputNode.isEmpty())
             return invalid(QStringLiteral("FORWARDING_SOURCE_NODE_MISMATCH"));

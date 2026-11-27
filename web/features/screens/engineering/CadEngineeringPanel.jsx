@@ -21,6 +21,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   const [editorRoomKey,setEditorRoomKey]=useState(''),[editorModule,setEditorModule]=useState(auxiliaryModules.some(m=>m.id===context.openReference?.module)?context.openReference.module:''),[showLabels,setShowLabels]=useState(false);
   const [placementCatalog,setPlacementCatalog]=useState(null),[provisionalCatalog,setProvisionalCatalog]=useState({});
   const [screenId,setScreenId]=useState(context.openReference?.screenId||''),[screenChoices,setScreenChoices]=useState([]);
+  const manualFloor=useRef(null);
   const [fileId,setFileId]=useState(drawings[0]?.fileId||''),[scene,setScene]=useState(null),[directory,setDirectory]=useState(null),[points,setPoints]=useState([]);
   const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false),[blocked,setBlocked]=useState(false),[message,setMessage]=useState(''),[failure,setFailure]=useState(false);
   const [metadata,setMetadata]=useState(null),[layers,setLayers]=useState([]),[bounds,setBounds]=useState(['','','','']),[confirmed,setConfirmed]=useState(false),[units,setUnits]=useState('relative');
@@ -140,7 +141,26 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   function pointer(event,element){if(busy||blocked||!element.equipmentId)return;event.preventDefault();event.stopPropagation();setDevice(element.equipmentId);callbacks.current.context.onEquipmentSelected?.(element.equipmentId);const anchor=scene.elements.find(e=>e.equipmentId===element.equipmentId);setPosition({x:anchor.x,y:anchor.y});if(event.type!=='pointerdown'||locked)return;const svg=event.currentTarget.ownerSVGElement||canvas.current?.querySelector('svg');if(!svg)return;const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());drag.current={start:q,scene,id:element.equipmentId};svg.setPointerCapture(event.pointerId);}
   function dragMove(event){if(!drag.current||locked)return;try{const p=svgPoint(event),d=drag.current,next=moveCadEquipment(d.scene,d.id,p.x-d.start.x,p.y-d.start.y);change(next);const anchor=next.elements.find(e=>e.equipmentId===d.id);setPosition({x:Math.round(anchor.x*10)/10,y:Math.round(anchor.y*10)/10});}catch(e){drag.current=null;error(e);}}
   const outside=scene?.cadBackground&&[scene.cadBackground.plan.bounds.slice(0,2),scene.cadBackground.plan.bounds.slice(2)].map(p=>cadToScene(p,scene.cadBackground.transform)).some(p=>p.x<0||p.x>scene.width||p.y<0||p.y>scene.height);
-  useEffect(()=>{if(context.sharedEquipmentSelection&&!context.sharedEquipmentId){setDevice('');return;}if(!context.sharedEquipmentId||!directory||!scene)return;const d=directory.equipment.find(d=>d.equipmentId===context.sharedEquipmentId);if(d){const target=Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(d.equipmentId))?.[0];if(target&&target!==scene.screenId&&!dirty){setScreenId(target);return;}setStation(d.stationId);setEditorModule('');setEditorRoomKey('');selectEditorDevice(d);}},[context.sharedEquipmentSelection,context.sharedEquipmentId,directory,scene?.screenId,dirty]);
+  function chooseFloor(id){
+    // Keep this floor until the user selects a different device.
+    manualFloor.current=id?{screenId:id,equipmentId:context.sharedEquipmentId}:null;
+    setScreenId(id);
+  }
+  useEffect(()=>{
+    const id=context.sharedEquipmentId;
+    if(manualFloor.current?.equipmentId!==id)manualFloor.current=null;
+    if(context.sharedEquipmentSelection&&!id){setDevice('');return;}
+    if(!id||!directory||!scene)return;
+    const selected=directory.equipment.find(d=>d.equipmentId===id);
+    if(!selected)return;
+    const target=Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(id))?.[0];
+    if(target&&target!==scene.screenId&&!dirty){
+      if(manualFloor.current?.screenId===scene.screenId)setDevice('');
+      else setScreenId(target);
+      return;
+    }
+    setStation(selected.stationId);setEditorModule('');setEditorRoomKey('');selectEditorDevice(selected);
+  },[context.sharedEquipmentSelection,context.sharedEquipmentId,directory,scene?.screenId,dirty]);
   useEffect(()=>{onWorkspaceState?.({dirty,busy,blocked,failure,scene,screenChoices,provisionalIds:Object.values({...provisionalCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId)}:{})}).flat(),loaded:!!directory&&placementCatalog!==null,locatedIds:placementCatalog?Object.entries({...placementCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId)}:{})}).flatMap(([,ids])=>ids):[]});},[dirty,busy,blocked,failure,scene,screenChoices,directory,placementCatalog,provisionalCatalog]);
   const mapCanvas = scene&&<div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
         {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
@@ -148,7 +168,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
           {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} offset={iconOffsets.get(marker.key)} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
         </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
       </div>;
-  const workspace={scene,directory,deviceScreenId:Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(context.sharedEquipmentId))?.[0],screenChoices,device,deviceId,position,zoom,showLabels,locked,busy,dirty,blocked,message,failure,mapCanvas,editorRooms,editorRoom,screenId,setScreenId,setEditorRoomKey,setZoom,setShowLabels,setPosition,place,change,located,save:version=>save(version,true),load};
+  const workspace={scene,directory,deviceScreenId:Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(context.sharedEquipmentId))?.[0],screenChoices,device,deviceId,position,zoom,showLabels,locked,busy,dirty,blocked,message,failure,mapCanvas,editorRooms,editorRoom,screenId,chooseFloor,setEditorRoomKey,setZoom,setShowLabels,setPosition,place,change,located,save:version=>save(version,true),load};
   if(workspaceRef)workspaceRef.current=workspace;
   if(renderWorkspace)return renderWorkspace(workspace);
   return <section className="cad-engineering" aria-label={placement?'设备位置配置':'CAD 底图与设备定位'}>

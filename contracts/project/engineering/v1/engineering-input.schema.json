@@ -973,6 +973,9 @@
               "maxLength": 2048
             }
           }
+        },
+        "mms": {
+          "$ref": "#/$defs/mmsSelection"
         }
       }
     },
@@ -1135,6 +1138,9 @@
               "maxLength": 2048
             }
           }
+        },
+        "mms": {
+          "$ref": "#/$defs/mmsSelection"
         }
       }
     },
@@ -1209,6 +1215,48 @@
         },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
+        },
+        "sclOriginals": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "maxProperties": 100,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "fileId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 134217728
+              },
+              "uploadId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              }
+            },
+            "required": [
+              "sha256",
+              "name",
+              "fileId",
+              "bytes"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "allOf": [
@@ -1333,6 +1381,49 @@
         },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
+        },
+        "sclOriginals": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "maxProperties": 100,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "fileId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 134217728
+              },
+              "packed": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "sha256",
+              "name",
+              "fileId",
+              "bytes",
+              "packed"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "allOf": [
@@ -1473,6 +1564,14 @@
         },
         "unassigned": {
           "const": true
+        },
+        "mmsType": {
+          "enum": [
+            "single_point",
+            "double_point",
+            "integer",
+            "analog"
+          ]
         }
       },
       "required": [
@@ -1771,6 +1870,44 @@
         },
         "auxiliaryDraft": {
           "$ref": "#/$defs/auxiliaryDraft"
+        },
+        "sclOriginals": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "maxProperties": 100,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "fileId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 134217728
+              }
+            },
+            "required": [
+              "sha256",
+              "name",
+              "fileId",
+              "bytes"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "allOf": [
@@ -2038,6 +2175,64 @@
           }
         }
       }
+    },
+    "mmsSelection": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "ied": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accessPoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reports": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "reportInstances": {
+          "type": "object",
+          "maxProperties": 128,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          }
+        }
+      },
+      "required": [
+        "sha256",
+        "ied",
+        "accessPoint",
+        "reports",
+        "points"
+      ],
+      "additionalProperties": false
     }
   }
 }

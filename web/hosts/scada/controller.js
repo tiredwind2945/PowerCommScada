@@ -1747,9 +1747,10 @@ async function restoreSimplePublication() {
   const data = state.engineering, flow = data.flow;
   if (flow.task || !['idle','restore_error'].includes(flow.phase) || flow.restored || !data.selectedProjectId || !state.session?.user?.userId) return;
   if(hasBundlePublication({actorUserId:state.session?.user?.userId,projectId:data.selectedProjectId})){flow.restored=true;flow.phase='idle';return;}
+  const actor = state.session.user.userId, project = data.selectedProjectId;
+  const cacheKey = publicationCacheKey(actor,project);
   let cached;
-  const cacheKey = `powercomm-publication:${state.session.user.userId}:${data.selectedProjectId}`;
-  try {cached=readPublicationCache(state.session.user.userId,data.selectedProjectId);}
+  try {cached=readPublicationCache(actor,project);}
   catch(error){flow.phase='restore_error';flow.message=error.message;renderEngineering();return;}
   const client = simpleClient(); if (!client) return;
   const generation = flow.generation;
@@ -1757,9 +1758,18 @@ async function restoreSimplePublication() {
   try {
     const verified = await client.restoreTask(cached);
     if (data !== state.engineering || generation !== flow.generation) return;
+    if (!verified && cached) {
+      await withPendingWriteLock(cacheKey,()=>{
+        if (data !== state.engineering || generation !== flow.generation) return;
+        const latest = readPublicationCache(actor,project);
+        if (!latest) return;
+        if (JSON.stringify(latest) !== JSON.stringify(cached)) throw Error('原发布记录已变化，请重新读取。');
+        clearPublicationCache(actor,project);
+      });
+      if (data !== state.engineering || generation !== flow.generation) return;
+    }
     flow.client = client; flow.restored = true; flow.publishDenied = false;
     if (!verified) {
-      clearPublicationCache(state.session.user.userId,data.selectedProjectId);
       flow.phase = 'idle'; flow.message = ''; renderEngineering(); return;
     }
     flow.dispatchAttempted = cached?.publicationId === verified.publicationId && cached.dispatchAttempted === true;
@@ -1857,7 +1867,8 @@ async function prepareSimplePublication({includeMappingReview=true}={}) {
   try {
     const target = await client.targets(revisionId);
     if (data !== state.engineering || flow.generation !== generation || data.channelRevisionId !== revisionId) return;
-    if(['central','forward'].includes(callbacks.context?.business) && target.nodes.length){
+    const auxiliaryMms = callbacks.context?.business === 'auxiliary' && target.channels.some(channel => channel.protocolId === 'iec61850');
+    if((['central','forward'].includes(callbacks.context?.business) || auxiliaryMms) && target.nodes.length){
       const versions=await client.artifactVersions(revisionId,target.nodes[0]);
       if(data!==state.engineering||flow.generation!==generation)return;
       if(versions.artifactFormat==='bundle_v1'){

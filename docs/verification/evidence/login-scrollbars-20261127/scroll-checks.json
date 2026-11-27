@@ -1,0 +1,53 @@
+{
+  "before": {
+    "color": "rgb(56, 120, 168) rgba(0, 0, 0, 0)",
+    "rect": {
+      "bottom": 405.78125,
+      "height": 430,
+      "left": 252,
+      "right": 1246,
+      "top": -24.21875,
+      "width": 994,
+      "x": 252,
+      "y": -24.21875
+    },
+    "top": 0
+  },
+  "hover": {
+    "color": "rgb(86, 163, 206) rgba(0, 0, 0, 0)",
+    "thumb": "rgb(86, 163, 206)"
+  },
+  "afterPageDown": 376,
+  "end": {
+    "horizontal": 40,
+    "monitor": 510,
+    "vertical": 905
+  },
+  "styles": {
+    "monitor": {
+      "buttons": "none",
+      "color": "rgb(56, 120, 168) rgba(0, 0, 0, 0)",
+      "track": "rgba(0, 0, 0, 0)",
+      "width": "8px"
+    },
+    "navigation": {
+      "buttons": "none",
+      "color": "rgb(56, 120, 168) rgba(0, 0, 0, 0)",
+      "track": "rgba(0, 0, 0, 0)",
+      "width": "8px"
+    },
+    "page": {
+      "buttons": "none",
+      "color": "rgb(86, 163, 206) rgba(0, 0, 0, 0)",
+      "track": "rgba(0, 0, 0, 0)",
+      "width": "8px"
+    },
+    "panel": {
+      "buttons": "none",
+      "color": "rgb(86, 163, 206) rgba(0, 0, 0, 0)",
+      "track": "rgba(0, 0, 0, 0)",
+      "width": "8px"
+    }
+  },
+  "logs": []
+}

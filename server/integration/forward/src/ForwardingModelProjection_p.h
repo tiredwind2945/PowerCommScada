@@ -137,7 +137,7 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             QString sourceChannelId;
             if(calculated){
                 const auto definition=calculationDefinitions.value(sourceId);const auto type=definition["valueType"].toString();
-                if(definition.isEmpty()||!point->inputs.isEmpty()||definition["unit"].toString()!=point->unit
+                if(definition.isEmpty()||!point->inputs.isEmpty()||!point->mmsInput.isEmpty()||definition["unit"].toString()!=point->unit
                     ||(type==u"boolean"?point->type!=RuntimePointType::SinglePoint:(type!=u"int64"&&type!=u"float64")||point->type!=RuntimePointType::Analog))return QStringLiteral("MODEL_FORWARD_CALCULATION_INVALID");
                 if(!nativePoints.contains(sourceId)){
                     PointDefinition p;p.id={sourceId};p.name=point->name;p.unit=point->unit;p.kind=type==u"boolean"?PointKind::Status:PointKind::Measurement;p.valueType=type==u"boolean"?ValueType::Boolean:type==u"int64"?ValueType::Integer:ValueType::Real;
@@ -146,11 +146,12 @@ inline QString appendForwardingProjection(const RuntimeModelSource &source,
             }else{
                 if(!nativePoints.contains(sourceId))return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
                 for(const auto &input:point->inputs){if(!input.enabled)continue;if(selected)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");selected=&input;}
-                const auto *inputChannel=selected?channels.value(selected->channelId,nullptr):nullptr;
+                if(selected && !point->mmsInput.isEmpty())return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
+                sourceChannelId=selected?selected->channelId:point->mmsInput.value("channelId").toString();
+                const auto *inputChannel=channels.value(sourceChannelId,nullptr);
                 if(!inputChannel||!inputChannel->enabled||!inputChannel->acquisitionRole||!inputChannel->configured||inputChannel->nodeId!=node)return QStringLiteral("MODEL_FORWARD_SOURCE_NODE_MISMATCH");
                 const QHostAddress sourceRemote(inputChannel->remoteAddress);
                 if(sourceRemote.isNull()||sourceRemote==QHostAddress::Any||sourceRemote==QHostAddress::AnyIPv4||sourceRemote==QHostAddress::AnyIPv6)return QStringLiteral("MODEL_FORWARD_SOURCE_INVALID");
-                sourceChannelId=selected->channelId;
             }
             PointDefinition derived=nativePoints.value(sourceId);const bool status=derived.kind==PointKind::Status;
             if(ev&&(calculated||mapping.value("operation")!=QJsonValue("direct")||(status&&derived.valueType!=ValueType::Boolean)))return QStringLiteral("MODEL_FORWARD_OUTPUT_TYPE_INVALID");

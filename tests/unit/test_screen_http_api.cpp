@@ -375,6 +375,41 @@ private slots:
         h.state->authorization.bindings.clear();
         QCOMPARE(wait(h.api.locationPublished(h.request(false,true,"location-1"))).status,403);
     }
+    void publishedPdfLocationListShortensGeneratedNamesWithoutChangingTheScene() {
+        Harness h(false);
+        h.state->authorization.bindings={binding("equipment.read",identity::ScopeType::Project,"project-1")};
+        auto add=[&](const QString &id,const QString &source,const QString &name){
+            auto drawing=scene(id);drawing["name"]=name;drawing["elements"]=QJsonArray{};
+            drawing["cadBackground"]=QJsonObject{{"schemaVersion",1},{"sourceFileId",id},{"sourceSha256",QString(64,'a')},
+                {"sourceName",source},{"stationId","station-1"},{"areaId",""},{"unitsConfirmed",true},
+                {"transform",QJsonObject{{"scale",1},{"offsetX",0},{"offsetY",0}}},
+                {"plan",QJsonObject{{"schemaVersion",1},{"units","relative"},{"bounds",QJsonArray{0,0,10,10}},
+                    {"layers",QJsonArray{QJsonObject{{"name","pdf:wall"},{"count",1}}}},
+                    {"segments",QJsonArray{QJsonObject{{"a",QJsonArray{0,0}},{"b",QJsonArray{10,10}},{"layer","pdf:wall"}}}},
+                    {"polygons",QJsonArray{}},{"texts",QJsonArray{}},{"warnings",QJsonArray{}}}}};
+            h.addRecord("revision-live",drawing);
+        };
+        const auto ground=QStringLiteral("PW-07_%%p0.000m层智能辅助控制系统平面布置图");
+        const auto upper=QStringLiteral("PW-08_4.800m层智能辅助控制系统平面布置图");
+        const auto custom=QStringLiteral("用户命名");
+        add("location-ground",ground+".pdf",ground);
+        add("location-upper",upper+".pdf",upper);
+        add("location-custom",ground+".pdf",custom);
+        const auto response=wait(h.api.locationPublished(h.request(false,true)));
+        QCOMPARE(response.status,200);
+        QMap<QString,QString> names;
+        for(const auto &value:json(response)["screens"].toArray()) {
+            const auto entry=value.toObject();
+            names[entry.value("screenId").toString()]=entry.value("name").toString();
+        }
+        QCOMPARE(names.value("location-ground"),QString("1F"));
+        QCOMPARE(names.value("location-upper"),QString("2F"));
+        QCOMPARE(names.value("location-custom"),custom);
+        const auto detail=wait(h.api.locationPublished(h.request(false,true,"location-upper")));
+        QCOMPARE(detail.status,200);
+        QCOMPARE(json(detail)["scene"].toObject().value("name").toString(),upper);
+        QCOMPARE(h.state->saves.load(),0);
+    }
     void auxiliaryLocationSavePreservesGraphicsAndRequiresBothVersions() {
         Harness h(false);
         auto grant=binding("equipment.edit",identity::ScopeType::Project,"project-1");grant.permissions.insert("equipment.read");

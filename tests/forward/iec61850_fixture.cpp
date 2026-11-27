@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
         {"port", "MMS TCP port (source allows 0 to select a free port)", "port", "0"},
         {"scd", "SCD model path", "path", QString::fromUtf8(FORWARDER_IEC61850_SCD)},
         {"interval-ms", "Source update / observer read cycle interval", "ms", "1000"},
+        {"double-status", "Cycle through the four Dbpos states"},
         {"integer-status", "Emit signed INT64 status samples around 2^53; requires matching SCD"},
         {"quality", "Source quality: good, suspect or bad", "quality", "good"},
         {"seconds", "Exit after this many seconds; 0 runs until stopped", "seconds", "0"}});
@@ -72,6 +73,7 @@ int main(int argc, char **argv) {
             for (bool measurement : {false, true}) {
                 const auto reference = measurement ? measurementReference : statusReference;
                 const QVariant value = measurement ? QVariant(float(sequence) / 4.0f)
+                    : options.isSet("double-status") ? QVariant(int(sequence % 4))
                     : options.isSet("integer-status") ? QVariant::fromValue(qint64{9007199254740992LL} + (sequence % 2 ? 1 : -1))
                     : QVariant(bool(sequence % 2));
                 const auto requestId = server.requestDataUpdateAtAccessPoint(ied, accessPoint,

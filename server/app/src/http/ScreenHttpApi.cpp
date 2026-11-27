@@ -1,5 +1,6 @@
 #include "powercommscada/app/ScreenHttpApi.h"
 
+#include "powercommscada/business/auxiliary/LocationDrawingNames.h"
 #include "powercommscada/identity/Authorization.h"
 #include "powercommscada/persistence/mysql/MySqlChannelRepository.h"
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
@@ -844,6 +845,7 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             if (!allowed(authorization, query, published)) return forbidden(context);
             QJsonArray summaries;
             QList<QJsonObject> visibleScenes;
+            QList<business::auxiliary::LocationDrawingTitle> locationTitles;
             QSet<QString> ids;
             for (const auto &record : records.value()) {
                 QJsonObject scene;
@@ -859,6 +861,16 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
                     {QStringLiteral("name"), scene.value(QStringLiteral("name"))},
                     {QStringLiteral("rowVersion"), QString::number(record.rowVersion)}};
                 if(scene.contains("cadBackground")){const auto cad=scene["cadBackground"].toObject();summary["cadSourceFileId"]=cad["sourceFileId"];summary["cadSourceSha256"]=cad["sourceSha256"];}
+                if (location) {
+                    const auto cad = scene.value("cadBackground").toObject();
+                    const auto source = cad.value("sourceName").toString();
+                    const auto name = scene.value("name").toString();
+                    const bool generatedPdf = record.screenId.startsWith(QStringLiteral("location-"))
+                        && source.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive);
+                    const bool legacy = generatedPdf && business::auxiliary::isOriginalFileLocationName(name, source);
+                    locationTitles.append({record.screenId, cad.value("stationId").toString(),
+                        generatedPdf ? source : QString{}, {}, legacy ? QString{} : name});
+                }
                 if(scene.contains("collector")){
                     const auto collector=scene["collector"].toObject();QJsonArray navigation;
                     for(const auto &value:collector["devices"].toArray()){const auto d=value.toObject();navigation.append(QJsonObject{{"key",d["key"]},{"code",d["code"]},{"line",d["line"]},{"branchBox",d["branchBox"]}});}
@@ -872,6 +884,14 @@ QFuture<transport::HttpResponse> ScreenHttpApi::handle(const transport::HttpRequ
             for (const auto &scene : visibleScenes)
                 if (!allowed(authorization, query, published, &scene)) return forbidden(context);
             if (auto failure = verifyReadBaseline()) return *failure;
+            if (location) {
+                const auto names = business::auxiliary::locationDrawingNames(locationTitles);
+                for (auto entry : summaries) {
+                    auto summary = entry.toObject();
+                    summary["name"] = names.value(summary.value("screenId").toString());
+                    entry = summary;
+                }
+            }
             QJsonObject object{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("projectId"), query.projectId},
                 {QStringLiteral("revisionId"), query.revisionId}, {QStringLiteral("screens"), summaries}};
             if (!published) object.insert(QStringLiteral("revisionRowVersion"), QString::number(revision.value()->rowVersion));

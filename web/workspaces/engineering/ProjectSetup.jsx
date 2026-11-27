@@ -28,6 +28,7 @@ import {AuxiliaryCreation} from './../../features/auxiliary/engineering/Auxiliar
 import {AuxiliaryRuntime} from './../../features/auxiliary/engineering/AuxiliaryRuntime.jsx';
 import {QuickForwardSetup} from './QuickForwardSetup.jsx';
 import {AcquisitionChannels,AcquisitionChannelActions,AcquisitionChannelDialog} from './AcquisitionChannels.jsx';
+import {MmsAcquisitionEditor} from './MmsAcquisitionEditor.jsx';
 import {AcquisitionHeader,AcquisitionAdvancedSettings} from './AcquisitionHeader.jsx';
 import {AuxiliaryDrawingImport} from '../../features/auxiliary/engineering/AuxiliaryDrawingImport.jsx';
 import {BatchPointImport} from './BatchPointImport.jsx';
@@ -66,6 +67,13 @@ const issueAdvice={
 function issueMessage(issue){return issue.message;}
 function adviceForIssue(issue){return issueAdvice[issue.code];}
 function editable(summary){if(!summary)return null;const {generatedTemplateVersion,...data}=summary;return data;}
+const sourceHasPoints=source=>source.protocolId==='iec61850'?!!(source.mms?.reports?.length&&source.mms?.points?.length):!!source.files.length;
+function pruneSclOriginals(data){
+  if(!data.sclOriginals)return;
+  const active=new Set(data.sources.map(s=>s.mms?.sha256));
+  data.sclOriginals=Object.fromEntries(Object.entries(data.sclOriginals).filter(([sha])=>active.has(sha)));
+  if(!Object.keys(data.sclOriginals).length)delete data.sclOriginals;
+}
 function newQuickSource(){return {...newSource(),port:2404,commonAddress:1};}
 function collectionChannelGroups(sources){
   const groups=new Map();
@@ -124,6 +132,8 @@ export function ProjectSetup({context}) {
   const [plan,setPlan]=useState(null),[details,setDetails]=useState(false),[preview,setPreview]=useState(false),[scenes,setScenes]=useState([]),[scene,setScene]=useState(null);
   const [cadOpen,setCadOpen]=useState(false),[cadPending,setCadPending]=useState(false),[runtimePending,setRuntimePending]=useState(false);
   const [placementReference,setPlacementReference]=useState(null);
+  const [sclBusy,setSclBusy]=useState(false);
+  const mmsPortInput=useRef(null);
   const [channelEditor,setChannelEditor]=useState(null),[channelError,setChannelError]=useState(''),[channelRemoval,setChannelRemoval]=useState(null);
   const [batchImport,setBatchImport]=useState(false);
   const [backupPending,setBackupPending]=useState(false);
@@ -228,7 +238,7 @@ export function ProjectSetup({context}) {
     catch(error){if(isCurrent()){if(error.name==='AbortError')setMessage('');else errorMessage(error);}}
     finally{if(current.current&&serial.current===token){busyRef.current=false;setBusy(false);}}
   }
-  function edit(next){if(!busyRef.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}setChannelError('');if(next.auxiliaryDraft?.runtime)next.auxiliaryDraft.runtime.confirmed=false;setInput(next);setImportEvidence(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&file.sha256===entry.sourceSha256))));setImportWarnings(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))));setDirty(true);setPreview(false);setFailure(false);setMessage('');}
+  function edit(next){pruneSclOriginals(next);if(!busyRef.current){setPipelineProgress(null);callbacks.current.onPublicationProgress?.(null);}setChannelError('');if(next.auxiliaryDraft?.runtime)next.auxiliaryDraft.runtime.confirmed=false;setInput(next);setImportEvidence(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&file.sha256===entry.sourceSha256))));setImportWarnings(previous=>previous.filter(entry=>next.sources.some(source=>source.files.some(file=>file.fileId===entry.fileId&&warningSignature(file)===entry.signature))));setDirty(true);setPreview(false);setFailure(false);setMessage('');}
   function closeAuxiliary(){setAuxiliaryPage(false);setAuxiliaryPending(false);if(revision.current)void load(revision.current);}
   function sourceEdit(index,key,value){const data=structuredClone(inputRef.current||emptySetup(context.project.projectId,scheme));if(sharedAcquisition&&!data.sources[index]&&index===0)data.sources.push(structuredClone(pendingQuickSource.current));data.sources[index][key]=value;edit(data);}
   function fileEdit(index,fileIndex,key,value){const data=structuredClone(inputRef.current),file=data.sources[index].files[fileIndex];const changedStructure=(key==='sheetName'||key==='headerRow')&&file[key]!==value;const changed=JSON.stringify(file[key])!==JSON.stringify(value);const cleared=changed?clearSequentialResolutions(data):0;file[key]=value;if(changedStructure){setImportWarnings(previous=>previous.filter(entry=>entry.fileId!==file.fileId));file.mapping={};if(key==='headerRow')delete file.sheetReviews;if(key==='sheetName')delete file.dataEndRow;setPlan(previous=>previous&&({...previous,files:previous.files.map(entry=>entry.fileId===file.fileId?{...entry,headers:[],sampleRows:[]}:entry)}));setImportEvidence(previous=>previous.map(entry=>entry.fileId===file.fileId?{...entry,headers:[],sampleRows:[]}:entry));}edit(data);if(cleared)setMessage('点表设置已更改，之前的顺序地址变更确认已清除；请重新检查并核对。');else if(changedStructure)setMessage(key==='sheetName'?'工作表已更改，字段映射和结束行已清除；请复核编号及默认值后重新检查。':'表头已更改，字段映射已清除；请复核结束行、编号及默认值后重新检查。');if(changed&&(key==='sheetReviews'||sharedAcquisition&&(key==='sheetName'||key==='autoRecognize')))void recheckSelectedSheet(data,file);}
@@ -309,12 +319,17 @@ export function ProjectSetup({context}) {
     if(disabled||!channelEditor)return;
     const data=structuredClone(inputRef.current),source=data.sources.find(source=>source.channelId===channelEditor.channelId);
     let error='';
-    if(!source.files.length)error='请选择点表文件。';
+    if(!sourceHasPoints(source))error=source.protocolId==='iec61850'?'请选择模型、报告和测点。':'请选择点表文件。';
     else if(!ipValid(source.remoteAddress))error='请填写有效的装置 IP 地址。';
-    else if(source.protocolId!=='iec104')error='当前快捷配置仅支持 IEC 104，请核对采集协议。';
+    else if(!['iec104','iec61850'].includes(source.protocolId))error='请选择 IEC 104 或 IEC 61850 MMS 采集协议。';
+    else if(source.protocolId==='iec61850'&&(!Number.isInteger(source.port)||source.port<1||source.port>65535)){
+      error='MMS 端口须为 1 到 65535 的整数。';
+      const panel=mmsPortInput.current?.closest('details');
+      if(panel){panel.open=true;mmsPortInput.current.focus();}
+    }
     else if(!Number.isInteger(source.port)||source.port<0||source.port>65535||!Number.isInteger(source.commonAddress)||source.commonAddress<0||source.commonAddress>65535)error='端口和公共地址须为 0 到 65535 的整数。';
     if(error){setChannelError(error);return;}
-    source.name=source.name.trim()||source.files[0].name.replace(/\.[^.]*$/,'');source.remoteAddress=source.remoteAddress.trim();
+    source.name=source.name.trim()||source.mms?.ied||source.files[0].name.replace(/\.[^.]*$/,'');source.remoteAddress=source.remoteAddress.trim();
     const unchanged=JSON.stringify(data)===JSON.stringify(channelEditor.snapshot.input);
     if(unchanged){cancelChannel();return;}
     edit(data);setChannelEditor(null);setChannelError('');
@@ -417,7 +432,7 @@ export function ProjectSetup({context}) {
       callbacks.current.onGenerateAndRun?.(context.revisionId,{channelId:source?.channelId,nodeId:source?.nodeId});pipelinePublication.current=false;return;
     }
     const sources=inputRef.current?.sources||[];
-    if(!sources.length||sources.some(source=>!source.files.length)){setFailure(true);setMessage('请为每个采集装置选择点表。');return;}
+    if(!sources.length||sources.some(source=>!sourceHasPoints(source))){setFailure(true);setMessage('请为每个采集装置选择点表。');return;}
     if(forwardOnly&&sources.some(source=>source.files.length>1)){setFailure(true);setMessage('一个采集装置只能使用一个点表；请移除多余点表或为其他点表添加采集通道。');return;}
     const invalidStart=sources.find(source=>source.files.some(file=>file.ioaStart!==undefined&&(!Number.isInteger(file.ioaStart)||file.ioaStart<1||file.ioaStart>16777215)));
     if(invalidStart){if(sharedAcquisition){revealCentralAdvanced(invalidStart.channelId);setImportSheetOpen(previous=>new Set([...previous,...invalidStart.files.map(file=>file.fileId)]));}setFailure(true);setMessage('信息体起始地址须为 1 到 16777215 的整数。');return;}
@@ -489,7 +504,7 @@ export function ProjectSetup({context}) {
   const readyForConfirmation=completeAddressSamples(plan,data);
   const displayedSources=data.sources;
   const disabled=busy||context.locked||uncertain||cadPending||runtimePending||auxiliaryPending||backupPending||backupOpen;
-  const quickActionBlocked=!!channelEditor||!!channelRemoval||batchImport||disabled||pointEditing||(!context.localForward&&!data.sources.length)||data.sources.some(source=>!source.files.length);
+  const quickActionBlocked=!!channelEditor||!!channelRemoval||batchImport||disabled||pointEditing||(!context.localForward&&!data.sources.length)||data.sources.some(source=>!sourceHasPoints(source));
   const pdfStructure=!!loaded?.setup?.auxiliaryDraft&&loaded.setup.drawings.some(f=>f.format==='pdf');
   const needsDraft=project?.activeRevisionId&&!context.revisionId;
   const chooseDraft=!context.revisionId&&context.drafts?.length>0&&(context.drafts.length>1||context.draftMore);
@@ -515,7 +530,21 @@ export function ProjectSetup({context}) {
               {!forwardOnly&&<><label>默认设备编码<input value={source.equipmentCode} maxLength={128} placeholder="点表没有设备列时填写" onChange={e=>sourceEdit(index,'equipmentCode',e.target.value)}/></label><label>默认设备名称<input value={source.equipmentName} maxLength={128} onChange={e=>sourceEdit(index,'equipmentName',e.target.value)}/></label>
               <label>默认设备类别<select value={source.category} onChange={e=>sourceEdit(index,'category',e.target.value)}>{categories.filter(([key])=>!forwardOnly||key==='general'||key===source.category).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>站点编码<input maxLength={128} value={source.stationCode} onChange={e=>sourceEdit(index,'stationCode',e.target.value)}/></label><label>站点名称<input maxLength={128} value={source.stationName} onChange={e=>sourceEdit(index,'stationName',e.target.value)}/></label></>}
             </div>}{source.files.map((f,j)=>{const evidence=plan?.files.find(e=>e.fileId===f.fileId)||importEvidence.find(e=>e.fileId===f.fileId);const fileHasIssue=details&&plan?.issues.some(issue=>issue.fileId===f.fileId);return <details key={f.fileId} className="ps-mapping" open={fileHasIssue||undefined}><summary>{f.name}{forwardOnly?'':' · 字段映射与默认值'}{fileHasIssue?' · 请核对':''}</summary>{(!forwardOnly||!['xls','xlsx'].includes(f.format))&&<div className="ps-grid"><label>表头行<input type="number" min="1" max="1000" value={f.headerRow} onChange={e=>fileEdit(index,j,'headerRow',Number(e.target.value))}/></label>{['xls','xlsx'].includes(f.format)&&<label>工作表名称{evidence?.sheets?.length?<select value={f.sheetName} onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}><option value="">{f.autoRecognize!==false?'自动识别工作表':evidence.sheets.length===1?`自动选择唯一工作表：${evidence.sheets[0].name}`:'请选择工作表'}</option>{f.sheetName&&!evidence.sheets.some(s=>s.name===f.sheetName)&&<option value={f.sheetName}>{f.sheetName}（未找到）</option>}{evidence.sheets.map(s=><option key={s.name} value={s.name}>{s.name}</option>)}</select>:<input value={f.sheetName} placeholder="检查后可选择工作表" onChange={e=>fileEdit(index,j,'sheetName',e.target.value)}/>}</label>}</div>}{!forwardOnly&&evidence?.sheets?.length>1&&<p>{f.autoRecognize===false?'明确选择工作表时只处理所选表。':'自动识别遥信、遥测工作表；选择特定工作表时仅处理所选表。'}</p>}<PointTableSample evidence={evidence}/><div className="ps-map-table"><table><thead><tr><th>字段</th><th>点表列（留空为自动识别）</th><th>缺省值（点表未提供时使用）</th></tr></thead><tbody>{Object.entries(columns).map(([key,label])=><tr key={key}><th scope="row">{label}</th><td><select aria-label={`${label}列`} value={f.mapping[key]??''} onChange={e=>{const mapping={...f.mapping};if(e.target.value==='')delete mapping[key];else mapping[key]=Number(e.target.value);fileEdit(index,j,'mapping',mapping);}}><option value="">自动识别</option><option value="-1">忽略点表列，使用默认值</option>{evidence?.headers?.map(h=><option key={h.index} value={h.index}>{h.index+1}. {h.name}</option>)}</select></td><td><input aria-label={`${label}默认值`} maxLength={256} value={f.defaults[key]||''} onChange={e=>fileEdit(index,j,'defaults',{...f.defaults,[key]:e.target.value})}/></td></tr>)}</tbody></table></div></details>;})}</fieldset></details>}</>;
-  const renderChannelFields=(source,index)=><>{!sharedAcquisition&&<div className="ps-source-title"><InlineName value={source.name} prefix={`装置 ${index+1}`} label={`装置 ${index+1}`} disabled={disabled} onCommit={value=>sourceEdit(index,'name',value)}/><span>{source.files.length} 份点表</span>{!sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除来源</button>}{sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除采集通道</button>}</div>}
+  const renderProtocolSelector=(source,index)=>sharedAcquisition&&!context.localForward&&<label>采集协议<select value={source.protocolId} disabled={disabled||sclBusy||!channelEditor?.creating||!!source.files.length||!!source.mms?.sha256} onChange={e=>{
+    const next=structuredClone(inputRef.current);const c=next.sources[index];c.protocolId=e.target.value;c.port=c.protocolId==='iec104'?2404:102;c.commonAddress=c.protocolId==='iec104'?1:0;delete c.mms;edit(next);
+  }}><option value="iec104">IEC 104</option><option value="iec61850">IEC 61850 MMS</option></select></label>;
+  const renderChannelFields=(source,index)=>sharedAcquisition&&!context.localForward&&source.protocolId==='iec61850'?<>
+    {renderProtocolSelector(source,index)}
+    <label>装置 IP 地址<IpAddressInput value={source.remoteAddress} placeholder="例如 192.168.1.10" disabled={disabled} onChange={v=>sourceEdit(index,'remoteAddress',v)}/></label>
+    {loaded?.nodeIds?.length>1&&<label>采集节点<select value={source.nodeId} onChange={e=>sourceEdit(index,'nodeId',e.target.value)}><option value="">请选择节点</option>{loaded.nodeIds.map(n=><option key={n}>{n}</option>)}</select></label>}
+    <MmsAcquisitionEditor key={source.channelId} client={client} revisionId={context.revisionId||''} source={source} original={data.sclOriginals?.[source.mms?.sha256]} disabled={disabled} onBusy={setSclBusy}
+      onChange={(resource,selection)=>{const next=structuredClone(inputRef.current);const c=next.sources.find(s=>s.channelId===source.channelId);if(!c)return;
+        next.sclOriginals={...next.sclOriginals,[resource.sha256]:resource};c.mms={...selection,sha256:resource.sha256};
+        if(c.name==='采集通道'&&selection.ied)c.name=selection.ied;edit(next);}}>
+      <label>通道名称<input value={source.name} maxLength={128} disabled={disabled} onChange={e=>sourceEdit(index,'name',e.target.value)} placeholder="自动使用 IED 名称"/></label>
+      <label>MMS 端口<input ref={mmsPortInput} type="number" min="1" max="65535" value={source.port||''} disabled={disabled} onChange={e=>sourceEdit(index,'port',Number(e.target.value))}/></label>
+    </MmsAcquisitionEditor>
+  </>:<>{renderProtocolSelector(source,index)}{!sharedAcquisition&&<div className="ps-source-title"><InlineName value={source.name} prefix={`装置 ${index+1}`} label={`装置 ${index+1}`} disabled={disabled} onCommit={value=>sourceEdit(index,'name',value)}/><span>{source.files.length} 份点表</span>{!sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除来源</button>}{sharedAcquisition&&!!data.sources[index]&&<button type="button" disabled={disabled} onClick={()=>removeSource(index)}>移除采集通道</button>}</div>}
             <div className={sharedAcquisition?"quick-setup-row":"ps-source-files"}>{sharedAcquisition&&<div className="quick-setup-row-title"><span className="quick-setup-icon quick-setup-icon-file"><FileText size={25}/></span><div><h3>点表文件</h3>{!sharedAcquisition&&<p>选择对应装置点表，后续核对地址和类型。</p>}</div></div>}<div className={sharedAcquisition?"quick-setup-row-content ps-file-field":"ps-source-files-content"}>
             {sharedAcquisition&&<span className="ps-file-label">点表文件</span>}<div className="ps-files">{source.files.map((f,j)=><div key={f.fileId}><span>{f.name}</span><label className="ps-file-action">替换点表<input aria-label={`替换 ${f.name}`} type="file" accept=".csv,.tsv,.xls,.xlsx,.txt" disabled={disabled} onChange={e=>{void replaceFile(e.target.files[0],index,j);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>removeFile(index,j)}>移除</button><PointFileWarnings warnings={importWarnings.find(entry=>entry.fileId===f.fileId&&entry.sha256===f.sha256)?.items}/><PointFileReview file={f} evidence={importEvidence} disabled={disabled} onCheck={()=>recheckSelectedSheet(inputRef.current,f)} onApply={reviews=>fileEdit(index,j,'sheetReviews',reviews)}/></div>)}</div>
 
@@ -557,7 +586,7 @@ export function ProjectSetup({context}) {
       setImportWarnings(previous=>[...previous,...rows.map(row=>({fileId:row.upload.fileId,sha256:row.upload.sha256,signature:warningSignature(row.upload),items:row.result.warnings||[]}))]);
       setBatchImport(false);setMessage(cleared?'已加入采集通道，之前的顺序地址变更确认已清除；请重新检查并核对。':`已加入 ${sources.length} 条采集通道，请保存并生效。`);
     }}/>}
-    {editingChannelIndex>=0&&<AcquisitionChannelDialog source={data.sources[editingChannelIndex]} creating={channelEditor.creating} busy={disabled} error={channelError} onCancel={cancelChannel} onApply={applyChannel} continueToEquipment={context.buildPath&&!context.auxiliarySetup}>{renderChannelFields(data.sources[editingChannelIndex],editingChannelIndex)}</AcquisitionChannelDialog>}
+    {editingChannelIndex>=0&&<AcquisitionChannelDialog source={data.sources[editingChannelIndex]} creating={channelEditor.creating} busy={disabled||sclBusy} error={channelError} onCancel={cancelChannel} onApply={applyChannel} continueToEquipment={context.buildPath&&!context.auxiliarySetup}>{renderChannelFields(data.sources[editingChannelIndex],editingChannelIndex)}</AcquisitionChannelDialog>}
     {channelRemoval!==null&&<Dialog title="移除采集通道" onClose={()=>setChannelRemoval(null)} busy={disabled} footer={<><button type="button" className="eg-button" disabled={disabled} onClick={()=>setChannelRemoval(null)}>取消</button><button type="button" className="eg-button primary" disabled={disabled} onClick={()=>{removeSource(channelRemoval);setChannelRemoval(null);}}>确认移除</button></>}><p>移除“{data.sources[channelRemoval]?.name}”及其点表？点击“保存并生效”后应用此修改。</p></Dialog>}
   </>:legacySourceFields;
 
@@ -614,7 +643,7 @@ export function ProjectSetup({context}) {
   const pageNavigationBlocked=disabled||pointEditing||auxiliaryPending||!!channelEditor||!!channelRemoval||batchImport||stateNavigationBlocked;
   const buildAcquisition=context.buildPath&&!context.auxiliarySetup&&!pointPage&&!statePage&&!auxiliaryPage;
   const buildReady=canReviewSavedForwardSetup({loaded,revisionId:context.revisionId,dirty,uncertain,forwardingRequired:false})
-    &&data.sources.length>0&&data.sources.every(source=>source.files.length>0);
+    &&data.sources.length>0&&data.sources.every(source=>sourceHasPoints(source));
   const buildNavigationBlocked=pageNavigationBlocked||stationPending||stationEditing||advancedOpen||!!importProgress||!!importNotice||setupReadFailure;
   useEffect(()=>{
     if(!buildAdvance)return;

@@ -1,4 +1,6 @@
 #pragma once
+#include "powercommscada/project/DraftRuntimeModelService.h"
+#include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/screens/ScreenScene.h"
 
 #include "ForwardingPersistencePrivate.h"
@@ -236,6 +238,7 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     // Read the complete channel ID namespace for collision checks. Incoming
     // non-IEC104 channels do not participate in this native projection; retain
     // their IDs as inactive placeholders so Observe uploads remain supported.
+    QSet<QString> activeMmsChannels;
     QSqlQuery channelQuery(database);
     channelQuery.prepare(QStringLiteral(
         "SELECT channel_id,node_id,enabled,channel_role,protocol_id,protocol_config "
@@ -253,6 +256,7 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
         channel.nodeId = channelQuery.value(1).toString();
         channel.name = channel.channelId;
         channel.protocolId = channelQuery.value(4).toString();
+        if(channel.protocolId=="iec61850" && channelQuery.value(2).toBool())activeMmsChannels.insert(channel.channelId);
         channel.enabled = channel.protocolId == QStringLiteral("iec104")
             && channelQuery.value(2).toInt() == 1;
         project::ChannelRole role;
@@ -335,6 +339,21 @@ inline DbResult<void> validateForwardingArtifact(QSqlDatabase &database,
     }
     if (foundSourcePoints != sourcePointIds)
         return invalid(QStringLiteral("FORWARDING_ARTIFACT_POINT_MISSING"));
+    if (std::any_of(source.channels.cbegin(),source.channels.cend(),[](const auto &c){return c.protocolId=="iec61850";})) {
+        QSqlQuery engineering(database);
+        engineering.prepare("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?");
+        engineering.addBindValue(revisionId.toString());
+        if(!engineering.exec())return unavailable("MMS_SETUP_READ_FAILED");
+        if(engineering.next()){
+            QJsonObject setup,origins;
+            if(!project::decodeEngineeringSetup(engineering.value(0).toByteArray(),&setup)
+                || !loadMmsEngineeringOrigins(database,revisionId,origins))return invalid("MMS_SETUP_INVALID");
+            for(auto &channel:source.channels)if(channel.protocolId=="iec61850")
+                channel.enabled=activeMmsChannels.contains(channel.channelId)
+                    && std::any_of(origins.begin(),origins.end(),[&](const auto &v){return v.toObject()["channelId"]==channel.channelId;});
+            project::applyMmsEngineeringSource(source,setup,origins);
+        }
+    }
     const auto built = integration::forward_::FrameworkAppRuntimeModelBuilder{}.build(source, nodeId);
     if (!built.valid()) return invalid(built.diagnosticCode);
     if (deadline.hasExpired()) return forwarding_private::timedOut();

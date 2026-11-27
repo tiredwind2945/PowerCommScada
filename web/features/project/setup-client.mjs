@@ -54,6 +54,20 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       try{journal.clear(record);}catch(error){error.operationId=fields.operationId;throw error;}return result;
     });
   }
+  async function uploadChunks(format,{fileId,sha256,bytes}) {
+      const uploadId='upload-'+randomUuid();
+      for(let offset=0;offset<bytes.length;offset+=1024*1024){
+        const chunk=bytes.subarray(offset,Math.min(bytes.length,offset+1024*1024));let binary='';for(let i=0;i<chunk.length;i+=16384)binary+=String.fromCharCode(...chunk.subarray(i,i+16384));
+        const options={method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,uploadId,fileId,sha256,totalBytes:bytes.length,offset,contentBase64:btoa(binary)})};
+        if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
+        let result;try{result=await request('/api/v1/engineering/'+format+'-upload?'+new URLSearchParams({projectId}),options);}catch(error){
+          if(![0,502,503,504].includes(error.status)||!isCurrent())throw error;
+          // Exact replay of one idempotent offset, never a new formal save.
+          result=await request('/api/v1/engineering/'+format+'-upload?'+new URLSearchParams({projectId}),options);
+        }
+        check(result);if(result.uploadId!==uploadId||result.fileId!==fileId||result.sha256!==sha256||result.nextOffset!==offset+chunk.length||result.complete!==(offset+chunk.length===bytes.length))throw invalidSetupResponse('文件分块回执无法核验。');
+      }return {uploadId};
+  }
   return {
     pendingOperation:()=>journal.read(),
     recoverOperation:({retain=false}={})=>journal.lock(async()=>{
@@ -76,19 +90,21 @@ export function createSetupClient({projectId, csrfToken, fetchImpl, isCurrent = 
       const result=stateDefaultsPageView(body,query);if(!result)throw invalidSetupResponse('预览分页、范围或版本无法核验，请重新预览。');return result;
     },
     operation: operationId=>get('operation',{operationId}),
-    uploadPdf: async ({fileId,sha256,bytes})=>{
-      const uploadId='upload-'+randomUuid();
-      for(let offset=0;offset<bytes.length;offset+=1024*1024){
-        const chunk=bytes.subarray(offset,Math.min(bytes.length,offset+1024*1024));let binary='';for(let i=0;i<chunk.length;i+=16384)binary+=String.fromCharCode(...chunk.subarray(i,i+16384));
-        const options={method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',projectId,uploadId,fileId,sha256,totalBytes:bytes.length,offset,contentBase64:btoa(binary)})};
-        if(!isCurrent())throw new ScadaApiError(0,'工程或会话已切换。');
-        let result;try{result=await request('/api/v1/engineering/pdf-upload?'+new URLSearchParams({projectId}),options);}catch(error){
-          if(![0,502,503,504].includes(error.status)||!isCurrent())throw error;
-          // Exact replay of one idempotent offset, never a new formal save.
-          result=await request('/api/v1/engineering/pdf-upload?'+new URLSearchParams({projectId}),options);
-        }
-        check(result);if(result.uploadId!==uploadId||result.fileId!==fileId||result.sha256!==sha256||result.nextOffset!==offset+chunk.length||result.complete!==(offset+chunk.length===bytes.length))throw invalidSetupResponse('PDF 分块回执无法核验。');
-      }return {uploadId};
+    uploadPdf: fields=>uploadChunks('pdf',fields),
+    async uploadScl(file) {
+      if(!file || !/\.(scd|cid|icd|scl)$/i.test(file.name)||file.size<16||file.size>128*1024*1024)throw Error('请选择 128 MiB 以内的 SCD、CID、ICD 或 SCL 文件。');
+      const bytes=new Uint8Array(await file.arrayBuffer()),sha256=await sha256Hex(bytes);
+      const fileId='scl-'+sha256.slice(0,40);
+      const {uploadId}=await uploadChunks('scl',{fileId,sha256,bytes});
+      return {name:file.name,bytes:file.size,sha256,fileId,uploadId};
+    },
+    async sclCatalog(original,{revisionId='',ied='',accessPoint='',offset=0,report=''}={}) {
+      if(!isCurrent())throw Error('工程或会话已切换。');
+      const fields={projectId,revisionId,ied,accessPoint,offset,report,uploadId:original.uploadId||'',fileId:original.fileId,sha256:original.sha256};
+      const r=check(await request('/api/v1/engineering/scl-catalog?'+new URLSearchParams({projectId}),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify({schemaVersion:'1',...fields})}));
+      if(r.sha256!==original.sha256||r.ied!==ied||r.accessPoint!==accessPoint||r.offset!==offset||!Number.isSafeInteger(r.total)||r.total<0
+        ||!(ied?Array.isArray(r.reports)&&Array.isArray(r.points):Array.isArray(r.devices)))throw invalidSetupResponse('SCL 目录范围无法核验。');
+      return r;
     },
     initialize: fields => write('initialize',fields), save: fields => write('save',fields), generate: fields => write('generate',fields),
     checkPointFile: async ({channelId,file}) => {

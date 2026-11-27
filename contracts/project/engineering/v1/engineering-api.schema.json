@@ -28,6 +28,12 @@
     },
     {
       "$ref": "#/$defs/cadConverted"
+    },
+    {
+      "$ref": "#/$defs/sclCatalogRequest"
+    },
+    {
+      "$ref": "#/$defs/sclCatalogResponse"
     }
   ],
   "$defs": {
@@ -1622,6 +1628,339 @@
           ]
         }
       }
+    },
+    "sclUpload": {
+      "$ref": "#/$defs/pdfUpload"
+    },
+    "sclUploaded": {
+      "$ref": "#/$defs/pdfUploaded"
+    },
+    "sclCatalogRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "sha256",
+        "ied",
+        "accessPoint",
+        "offset",
+        "fileId",
+        "report"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "1"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "ied": {
+          "type": "string"
+        },
+        "accessPoint": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "fileId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "uploadId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "revisionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "report": {
+          "type": "string"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "uploadId"
+          ],
+          "properties": {
+            "uploadId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            }
+          }
+        },
+        {
+          "required": [
+            "revisionId"
+          ],
+          "properties": {
+            "revisionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            }
+          }
+        }
+      ]
+    },
+    "sclReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "domain",
+        "reference",
+        "dataset",
+        "confRev",
+        "buffered",
+        "indexed",
+        "dataRef",
+        "configRef",
+        "subscribable",
+        "instances"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "confRev": {
+          "type": "string"
+        },
+        "buffered": {
+          "type": "boolean"
+        },
+        "indexed": {
+          "type": "boolean"
+        },
+        "dataRef": {
+          "type": "boolean"
+        },
+        "configRef": {
+          "type": "boolean"
+        },
+        "subscribable": {
+          "type": "boolean"
+        },
+        "instances": {
+          "type": "integer"
+        }
+      }
+    },
+    "sclPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "domain",
+        "reference",
+        "name",
+        "quality",
+        "timestamp",
+        "type",
+        "reports",
+        "qualityReports",
+        "timestampReports"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "single_point",
+            "double_point",
+            "analog",
+            "integer"
+          ]
+        },
+        "reports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "qualityReports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timestampReports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sclCatalogResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "sha256",
+            "ied",
+            "accessPoint",
+            "offset",
+            "total",
+            "devices"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": "1"
+            },
+            "projectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "ied": {
+              "type": "string"
+            },
+            "accessPoint": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "devices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ied",
+                  "accessPoint"
+                ],
+                "properties": {
+                  "ied": {
+                    "type": "string"
+                  },
+                  "accessPoint": {
+                    "type": "string"
+                  }
+                }
+              },
+              "maxItems": 100
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "projectId",
+            "sha256",
+            "ied",
+            "accessPoint",
+            "offset",
+            "total",
+            "reports",
+            "points"
+          ],
+          "properties": {
+            "schemaVersion": {
+              "const": "1"
+            },
+            "projectId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "ied": {
+              "type": "string"
+            },
+            "accessPoint": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reports": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/sclReport"
+              }
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/sclPoint"
+              },
+              "maxItems": 100
+            }
+          }
+        }
+      ]
     }
   }
 }

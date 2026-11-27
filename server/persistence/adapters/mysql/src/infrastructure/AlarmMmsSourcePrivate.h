@@ -1,4 +1,5 @@
 #pragma once
+#include "MmsPartitionInputsPrivate.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/integration/forward/RuntimeModelValidator.h"
 #include <QSqlQuery>
@@ -14,7 +15,8 @@ inline bool matches(const alarm::AlarmRule &rule, const integration::forward_::P
     if (!input.enabled || input.sourceProtocol != u"iec61850" || input.bindingId != rule.bindingId
         || input.channelId != rule.channelId) return false;
     const auto kind = alarm::alarmRuleSourceKind(rule);
-    return kind == Kind::CrossPoint || kind == Kind::ChannelConnectionLost || kind == Kind::NodeConnectionLost || (kind == Kind::QualityAbnormal && (input.valueKind == u"singlePoint" || input.valueKind == u"float64" || input.valueKind == u"int64"))
+    return kind == Kind::CrossPoint || kind == Kind::ChannelConnectionLost || kind == Kind::NodeConnectionLost || (kind == Kind::QualityAbnormal && (input.valueKind == u"doublePoint" || input.valueKind == u"singlePoint" || input.valueKind == u"float64" || input.valueKind == u"int64"))
+        || (kind == Kind::DoublePointEquals && input.valueKind == u"doublePoint")
         || (kind == Kind::BooleanEquals && input.valueKind == u"singlePoint")
         || ((kind == Kind::AnalogHigh || kind == Kind::AnalogLow) && input.valueKind == u"float64")
         || ((kind == Kind::IntegerHigh || kind == Kind::IntegerLow) && input.valueKind == u"int64");
@@ -24,7 +26,13 @@ inline bool currentSource(QSqlDatabase &db, const alarm::AlarmRule &rule, quint6
     QSqlQuery query(db);
     query.prepare(QStringLiteral("SELECT model_json,model_sha256 FROM project_node_runtime_artifacts WHERE revision_id=? AND node_id=? AND source_row_version=?"));
     query.addBindValue(rule.configRevision); query.addBindValue(rule.nodeId); query.addBindValue(QVariant::fromValue(revisionVersion));
-    if (!query.exec() || !query.next()) return false;
+    if (!query.exec()) return false;
+    if (!query.next()) {
+        if (query.lastError().isValid()) return false;
+        QHash<QString,integration::forward_::PublishedInputBinding> inputs;
+        return appendMmsPartitionInputs(db,rule.projectId,rule.configRevision,rule.nodeId,
+            revisionVersion,{rule.pointId},inputs) && inputs.contains(rule.pointId) && matches(rule,inputs.value(rule.pointId));
+    }
     const auto bytes = query.value(0).toByteArray();
     if (QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex() != query.value(1).toByteArray()) return false;
     QHash<QString,integration::forward_::PublishedInputBinding> inputs;

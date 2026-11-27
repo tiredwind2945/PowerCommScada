@@ -25,6 +25,11 @@ export function placeCadEquipment(scene,device,points,position) {
   const errors=validateScene(next);if(errors.length)throw Error(errors[0]);return next;
 }
 export function removeCadEquipment(scene,equipmentId){return {...scene,elements:scene.elements.filter(e=>e.equipmentId!==equipmentId)};}
+export function confirmCadEquipmentPosition(scene,equipmentId){
+  return {...scene,elements:scene.elements.map(element=>
+    element.equipmentId===equipmentId&&element.placementStatus==='provisional'
+      ? {...element,placementStatus:'manual'} : element)};
+}
 // Auxiliary location markers reference the existing device. Its bound points
 // stay in the device directory; do not create a second binding/value grid.
 export function placeAuxiliaryEquipment(scene,device,position){

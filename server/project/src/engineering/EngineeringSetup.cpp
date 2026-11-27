@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -113,7 +114,7 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
     QJsonParseError parse;const auto doc=QJsonDocument::fromJson(raw.toByteArray(),&parse);
     if (parse.error!=QJsonParseError::NoError||!doc.isObject()) return fail(QStringLiteral("工程输入不是有效 JSON"),error);
     const auto o=doc.object();
-    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays"})
+    if (!fields(o,{"schemaVersion","projectId","scheme","sources","drawings","resolutions","generated"},{"auxiliaryDraft","stateDefaults","historyRecordingEnabled","stationInfo","historyRetentionDays","sclOriginals"})
         ||o.value("schemaVersion")!=QJsonValue(1)||!identifier(o.value("projectId"))
         ||!QSet<QString>{"forward","auxiliary","central"}.contains(o.value("scheme").toString())
         ||!o.value("sources").isArray()||o.value("sources").toArray().size()>engineeringSourceLimit(o.value("scheme").toString())
@@ -179,12 +180,22 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
             }
         }
     }
+    const auto originals=o["sclOriginals"].toObject();
+    if(o.contains("sclOriginals")&&(!o["sclOriginals"].isObject()||originals.size()>100))return fail(QStringLiteral("SCL 原件目录无效"),error);
+    qsizetype sclBytes=0;
+    for(auto it=originals.begin();it!=originals.end();++it) {
+        const auto r=it.value().toObject();
+        if(!fields(r,{"sha256","packed","bytes","fileId","name"}) || r["sha256"]!=it.key() || !identifier(r["fileId"])
+            ||!text(r["name"],256,false)||!number(r["bytes"],MaximumStationSclBytes,1))return fail(QStringLiteral("SCL 原件元数据无效"),error);
+        sclBytes+=r["bytes"].toInteger();
+        if(sclBytes>MaximumStationSclBytes||unpackStationScl(r,error).isEmpty())return fail(QStringLiteral("SCL 原件总量或摘要无效"),error);
+    }
     QSet<QString> channelIds,fileIds;qsizetype totalBytes=0,pdfBytes=0;int fileCount=0;
     const auto rawLimit=o["scheme"]=="forward"?MaximumForwardEngineeringRawBytes:MaximumEngineeringRawBytes;
     for (const auto &v:o.value("sources").toArray()) {
         if (!v.isObject()) return fail(QStringLiteral("采集来源无效"),error);const auto s=v.toObject();
         if (!fields(s,{"channelId","name","vendor","protocolId","nodeId","remoteAddress","port","commonAddress",
-                "stationTimeZone","equipmentCode","equipmentName","category","stationCode","stationName","files"},{"protocolOptions","importHints"})
+                "stationTimeZone","equipmentCode","equipmentName","category","stationCode","stationName","files"},{"protocolOptions","importHints","mms"})
             ||!identifier(s.value("channelId"))||channelIds.contains(s.value("channelId").toString())
             ||!text(s.value("name"),128,false)||!text(s.value("vendor"),128)
             ||!QSet<QString>{"iec104","iec61850","modbus-tcp","other"}.contains(s.value("protocolId").toString())
@@ -196,6 +207,23 @@ bool decodeEngineeringSetup(QByteArrayView raw,QJsonObject *out,QString *error) 
             ||!text(s.value("stationCode"),128)||!text(s.value("stationName"),128)
             ||!s.value("files").isArray()||s.value("files").toArray().size()>32)
             return fail(QStringLiteral("来源字段、通道 ID 或参数无效"),error);
+        if(s.contains("mms")) {
+            const auto m=s["mms"].toObject();
+            if(s["protocolId"]!="iec61850" || !s["files"].toArray().isEmpty() || !fields(m,{"sha256","ied","accessPoint","reports","points"},{"reportInstances"})
+                ||!originals.contains(m["sha256"].toString())||!text(m["ied"],128,false)||!text(m["accessPoint"],128,false))
+                return fail(QStringLiteral("MMS 装置、接入点或模型资源无效"),error);
+            if(m.contains("reportInstances")){
+                const auto instances=m["reportInstances"].toObject();
+                if(!m["reportInstances"].isObject()||instances.size()>128)return fail(QStringLiteral("报告实例列表无效"),error);
+                for(auto it=instances.begin();it!=instances.end();++it)
+                    if(!m["reports"].toArray().contains(it.key())||!number(it.value(),99,1))return fail(QStringLiteral("报告实例无效"),error);
+            }
+            for(const auto &key:{"reports","points"}) {
+                const auto values=m[key].toArray();QSet<QString> unique;
+                if(!m[key].isArray()||values.isEmpty()||values.size()>(QString(key)=="reports"?128:10000))return fail(QStringLiteral("MMS 报告或测点选择超出范围"),error);
+                for(const auto &value:values){if(!text(value,512,false)||unique.contains(value.toString()))return fail(QStringLiteral("MMS 引用为空或重复"),error);unique.insert(value.toString());}
+            }
+        }
         if(s.contains("importHints")){
             if(!s.value("importHints").isObject())return fail(QStringLiteral("资料补充说明无效"),error);
             const auto hints=s.value("importHints").toObject();for(auto it=hints.begin();it!=hints.end();++it)if(!QSet<QString>{"matchKey","addressingNote","encodingNote"}.contains(it.key())||!text(it.value(),2048))return fail(QStringLiteral("资料补充字段无效"),error);
@@ -255,6 +283,11 @@ QJsonObject setupSummary(QJsonObject data) {
     for(int index=0;index<sources.size();++index){auto source=sources[index].toObject();auto files=source.value("files").toArray();
         for(int i=0;i<files.size();++i)files[i]=summarize(files[i].toObject());source.insert("files",files);sources[index]=source;}
     for(int i=0;i<drawings.size();++i)drawings[i]=summarize(drawings[i].toObject());
+    if(data.contains("sclOriginals")) {
+        auto originals=data["sclOriginals"].toObject();
+        for(auto it=originals.begin();it!=originals.end();++it){auto r=it.value().toObject();r.remove("packed");it.value()=r;}
+        data["sclOriginals"]=originals;
+    }
     const auto generated=data.take("generated").toObject();
     data.insert("sources",sources);data.insert("drawings",drawings);
     data.insert("generatedTemplateVersion",generated.isEmpty()?QJsonValue(QJsonValue::Null):generated.value("templateVersion"));

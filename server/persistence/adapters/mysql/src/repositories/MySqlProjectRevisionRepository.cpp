@@ -1,3 +1,4 @@
+#include "../infrastructure/AlarmMmsSourcePrivate.h"
 #include "../infrastructure/ControlConfigurationStorage.h"
 #include "powercommscada/alarm/AlarmRuleRecord.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
@@ -814,6 +815,21 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
             source.channels.append(std::move(channel));
         }
     }
+    const bool hasMms = std::any_of(source.channels.cbegin(), source.channels.cend(),
+        [](const auto &c){return c.protocolId=="iec61850";});
+    if (hasMms && !loadMmsEngineeringOrigins(m_impl->database,revisionId,source.mmsPointOrigins))
+        return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("MMS 来源目录无效"),"MMS_ORIGINS_INVALID"));
+    if(!page && hasMms) {
+        QSqlQuery setup(m_impl->database);
+        setup.prepare(QStringLiteral("SELECT setup_json FROM project_engineering_setups WHERE revision_id=?"));
+        setup.addBindValue(revisionId.toString());
+        if(!setup.exec())return fail(sqlError(QStringLiteral("无法读取 MMS 组态"),setup.lastError(),"MMS_SETUP_READ_FAILED"));
+        if(setup.next()) {
+            const auto raw=setup.value(0).toByteArray();
+            if(!project::decodeEngineeringSetup(raw,&source.mmsEngineeringSetup))
+                return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("MMS 组态无效"),"MMS_SETUP_INVALID"));
+        }
+    }
     {
         // Count and rows share predicates, bindings and the repeatable-read snapshot.
         QString from=QStringLiteral(" FROM logical_points");QVariantList selectionValues;
@@ -831,10 +847,19 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 if(!page->searchSelectionIndexes.isEmpty()){QStringList marks;for(int index:page->searchSelectionIndexes){marks.append("?");filterValues.append(index+1);}filters+=QStringLiteral(" OR selected_sources.selection_index IN (")+marks.join(',')+')';}
                 filters+=')';
             }
+            // The point page and its count share the same MMS scope as its rows.
+            auto addMmsScope=[&](const QSet<QString> &channelIds) {
+                QJsonArray ids;
+                for(auto it=source.mmsPointOrigins.begin();it!=source.mmsPointOrigins.end();++it)
+                    if(channelIds.contains(it.value().toObject()["channelId"].toString())) ids.append(it.key());
+                if(ids.isEmpty()) return QString{};
+                filterValues.append(QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact)));
+                return QStringLiteral(" OR logical_points.point_id IN (SELECT src_id FROM JSON_TABLE(?, '$[*]' COLUMNS(src_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PATH '$')) mms_ids)");
+            };
             if(!page->nodeId.isEmpty()){
-                filters+=QStringLiteral(" AND (EXISTS(SELECT 1 FROM project_channels c WHERE c.revision_id=logical_points.revision_id AND c.node_id=? AND JSON_CONTAINS(logical_points.iec104_inputs,JSON_OBJECT('channelId',c.channel_id))) OR (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id)))))");filterValues.append(page->nodeId);
+                filters+=QStringLiteral(" AND ((EXISTS(SELECT 1 FROM project_channels c WHERE c.revision_id=logical_points.revision_id AND c.node_id=? AND JSON_CONTAINS(logical_points.iec104_inputs,JSON_OBJECT('channelId',c.channel_id))) OR (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id)))))");filterValues.append(page->nodeId);QSet<QString> matching;for(const auto &c:source.channels)if(c.nodeId==page->nodeId)matching.insert(c.channelId);filters+=addMmsScope(matching)+")";
             }
-            if(!page->channelId.isEmpty()){filters+=QStringLiteral(" AND JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?))");filterValues.append(page->channelId);}
+            if(!page->channelId.isEmpty()){filters+=QStringLiteral(" AND (JSON_CONTAINS(iec104_inputs,JSON_OBJECT('channelId',?))");filterValues.append(page->channelId);filters+=addMmsScope({page->channelId})+")";}
             if(!page->pointType.isEmpty()){filters+=QStringLiteral(" AND point_type=?");filterValues.append(page->pointType);}
             if(page->acquiredOnly)filters+=QStringLiteral(" AND NOT (COALESCE(JSON_LENGTH(iec104_inputs),0)=0 AND EXISTS(SELECT 1 FROM project_calculation_configs cc WHERE cc.revision_id=logical_points.revision_id AND JSON_CONTAINS(JSON_EXTRACT(cc.configuration_json,'$.definitions'),JSON_OBJECT('pointId',logical_points.point_id))))");
         }
@@ -949,6 +974,11 @@ MySqlProjectRevisionRepository::loadRuntimeSource(QStringView revisionId, bool r
                 ||rule.kind==alarm::AlarmConditionKind::CrossPoint||rule.kind==alarm::AlarmConditionKind::HeartbeatTimeout)
                 return fail(simpleError(DbErrorCode::InvalidData,QStringLiteral("分区告警暂只接受无延时的单点规则"),QStringLiteral("REALTIME_BUNDLE_ALARM_UNSUPPORTED")));
             const auto *point=points.value(rule.pointId,nullptr);const auto *channel=channels.value(rule.channelId,nullptr);
+            if (point && channel && channel->enabled && channel->nodeId == rule.nodeId
+                && channel->protocolId == u"iec61850" && point->iec104Inputs.isEmpty()) {
+                const auto input = mmsPartitionInput(point->pointId,source.mmsPointOrigins.value(point->pointId).toObject());
+                if (input && alarm_mms_private::matches(rule,*input)) continue;
+            }
             if(!point||!channel||!channel->enabled||channel->nodeId!=rule.nodeId||point->iec104Inputs.size()!=1
                 ||!point->iec104Inputs[0].enabled||point->iec104Inputs[0].bindingId!=rule.bindingId
                 ||point->iec104Inputs[0].channelId!=rule.channelId)
@@ -1064,10 +1094,15 @@ DbResult<project::DraftArtifactVersions> MySqlProjectRevisionRepository::runtime
         "IF(?, EXISTS(SELECT 1 FROM logical_points p JOIN project_channels c ON c.revision_id=p.revision_id "
         "WHERE p.revision_id=r.revision_id AND c.node_id=? AND c.enabled=1 AND c.protocol_id='iec104' "
         "AND c.channel_role IN ('acquisition','bidirectional') AND "
-        "JSON_CONTAINS(p.iec104_inputs,JSON_OBJECT('channelId',c.channel_id,'enabled',CAST('true' AS JSON)))),0) "
+        "JSON_CONTAINS(p.iec104_inputs,JSON_OBJECT('channelId',c.channel_id,'enabled',CAST('true' AS JSON)))) "
+        "OR EXISTS(SELECT 1 FROM project_channels c JOIN project_engineering_setups e ON e.revision_id=c.revision_id "
+        "JOIN JSON_TABLE(CONVERT(e.setup_json USING utf8mb4), '$.sources[*]' COLUMNS("
+        "channel_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PATH '$.channelId', "
+        "mms_present INT EXISTS PATH '$.mms')) AS s ON s.channel_key=c.channel_id AND s.mms_present=1 "
+        "WHERE c.revision_id=r.revision_id AND c.node_id=? AND c.enabled=1 AND c.protocol_id='iec61850'),0) "
         "FROM project_revisions r LEFT JOIN project_runtime_bundles b ON b.revision_id=r.revision_id AND b.node_id=? "
         "WHERE r.project_id=? AND r.revision_id=? AND r.revision_status='draft'"));
-    q.addBindValue(bundleAvailable); q.addBindValue(node.toString()); q.addBindValue(node.toString());
+    q.addBindValue(bundleAvailable); q.addBindValue(node.toString()); q.addBindValue(node.toString()); q.addBindValue(node.toString());
     q.addBindValue(project.toString()); q.addBindValue(revision.toString());
     if (!q.exec()) return R::failure(sqlError("工件版本读取失败",q.lastError(),"BUNDLE_VERSION_READ"));
     if (!q.next()) return R::failure(simpleError(DbErrorCode::NotFound,"草稿不存在","BUNDLE_DRAFT_NOT_FOUND"));

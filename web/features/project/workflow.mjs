@@ -155,13 +155,27 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
     }
     const task = await currentTask();
     if (task || !cached?.publicationId) return task;
-    // A replacement database can reuse the origin, user and default project ID.
-    // Only a fresh, authorized empty-project read may retire that browser hint.
-    // Missing tasks alone must not release an unresolved dispatch in an existing project.
+    // Reinstallations can reuse the origin, user and project ID. The user may
+    // have saved a new first draft before the old browser hint is checked.
     const drafts = await listDrafts();
-    requireValid(drafts.projectRowVersion === '1' && drafts.activeRevisionId === null
-      && drafts.drafts.length === 0 && drafts.nextBeforeRevisionNumber === null);
-    // Another session may have prepared a task while we checked the empty project.
+    requireValid(drafts.activeRevisionId === null);
+    const pristine = drafts.projectRowVersion === '1' && drafts.drafts.length === 0
+      && drafts.nextBeforeRevisionNumber === null;
+    if (!pristine) {
+      requireValid(validId(cached.revisionId) && validId(cached.nodeId));
+      try {return await query(cached);}
+      catch (error) {if (error.status !== 404 || error.code !== 'PUBLICATION_TASK_NOT_FOUND') throw error;}
+      let draftMissing = false;
+      try {await readDraft(cached.revisionId);}
+      catch (error) {
+        if (error.status !== 404 || error.code !== 'DRAFT_REVISION_NOT_FOUND') throw error;
+        draftMissing = true;
+      }
+      requireValid(draftMissing);
+      const currentDrafts = await listDrafts();
+      requireValid(currentDrafts.activeRevisionId === null && currentDrafts.projectRowVersion === drafts.projectRowVersion);
+    }
+    // Another session may have prepared a task while we checked the old hint.
     return currentTask();
   }
   async function reviewExisting(publicationId, {projectStatus, expectedActiveRevisionId, reviewForwarding = false}) {
@@ -176,7 +190,7 @@ export function createEngineeringWorkflow({projectId, csrfToken, fetchImpl = fet
       && validBase(expectedActiveRevisionId));
     const nodeChannels = channels.filter(channel => channel.nodeId === nodeId);
     if (!nodeChannels.length) throw new EngineeringFlowError('此编辑版本没有属于该节点的通道。', 422);
-    if (!existingTask && !runtimeModelBase64 && nodeChannels.some(channel => channel.protocolId !== 'iec104'))
+    if (!existingTask && !runtimeModelBase64 && nodeChannels.some(channel => !['iec104','iec61850'].includes(channel.protocolId)))
       throw new EngineeringFlowError('此节点包含高级协议，请在高级详情中选择完整运行模型后检查。', 422);
     const mappingReview = reviewForwarding ? await readMappingReview({projectId, revisionId, csrfToken}, revisionRowVersion, undefined, fetchImpl) : null;
     current();

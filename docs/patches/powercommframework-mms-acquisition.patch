@@ -1,0 +1,594 @@
+diff --git a/app/ARCHITECTURE.md b/app/ARCHITECTURE.md
+index 5495878..d3c43bb 100644
+--- a/app/ARCHITECTURE.md
++++ b/app/ARCHITECTURE.md
+@@ -255,3 +255,9 @@ extended: static consumers must rebuild from the matching SDK. `POWERCOMM_APP_PU
+ allows a product to compile optional observation only when that SDK surface exists.
+
+ The standalone ProjectModel JSON decoder accepts at most 256 MiB. Applications must enforce their own transport, authorization, memory, and compatibility budgets; this codec limit does not grant permission to accept an untrusted large frame.
++
++IEC 61850 acquisition supports an explicit `doublePoint` marker on integer input
++bindings backed by a Dbpos attribute. The MMS endpoint checks the two significant
++bits before publishing a value from 0 through 3. Report routing verifies the data
++set and configuration revision. Reports without DataRef require an ordered online
++directory matching the SCL model on that association.
+diff --git a/app/include/powercomm/app/model/projectmodel.h b/app/include/powercomm/app/model/projectmodel.h
+index 011f66d..91c72f4 100644
+--- a/app/include/powercomm/app/model/projectmodel.h
++++ b/app/include/powercomm/app/model/projectmodel.h
+@@ -211,6 +211,7 @@ struct Iec61850Address {
+     QString qualityReference;
+     QString timestampReference;
+     Iec61850Access access = Iec61850Access::Observe;
++    bool doublePoint = false; ///< Observe a two-bit SCL Dbpos as an integer in 0..3.
+
+     friend bool operator==(const Iec61850Address &a, const Iec61850Address &b) noexcept;
+ };
+diff --git a/app/src/model/projectmodel.cpp b/app/src/model/projectmodel.cpp
+index dae7b59..7907e8b 100644
+--- a/app/src/model/projectmodel.cpp
++++ b/app/src/model/projectmodel.cpp
+@@ -9,7 +9,8 @@ bool operator==(const Iec61850Address &a, const Iec61850Address &b) noexcept
+     return a.ied == b.ied && a.accessPoint == b.accessPoint
+         && a.domain == b.domain && a.valueReference == b.valueReference
+         && a.qualityReference == b.qualityReference
+-        && a.timestampReference == b.timestampReference && a.access == b.access;
++        && a.timestampReference == b.timestampReference && a.access == b.access
++        && a.doublePoint == b.doublePoint;
+ }
+
+ bool operator==(const ModbusAddress &a, const ModbusAddress &b) noexcept
+diff --git a/app/src/model/projectmodeljsoncodec.cpp b/app/src/model/projectmodeljsoncodec.cpp
+index 3e2dcae..383fa78 100644
+--- a/app/src/model/projectmodeljsoncodec.cpp
++++ b/app/src/model/projectmodeljsoncodec.cpp
+@@ -438,10 +438,12 @@ QJsonObject addressToJson(const ProtocolAddress &address)
+         using T = std::decay_t<decltype(value)>;
+         if constexpr (std::is_same_v<T, Iec104Address>)
+             object = {{"type", "iec104"}, {"ioa", int(value.ioa)}, {"typeId", int(value.typeId)}};
+-        else if constexpr (std::is_same_v<T, Iec61850Address>)
++        else if constexpr (std::is_same_v<T, Iec61850Address>) {
+             object = {{"type", "iec61850"}, {"ied", value.ied}, {"accessPoint", value.accessPoint},
+                 {"domain", value.domain}, {"valueReference", value.valueReference}, {"qualityReference", value.qualityReference},
+                 {"timestampReference", value.timestampReference}, {"access", int(value.access)}};
++            if (value.doublePoint) object.insert("doublePoint", true);
++        }
+         else if constexpr (std::is_same_v<T, ModbusAddress>) {
+             object = {{"type", "modbus-tcp"}, {"table", int(value.table)}, {"offset", int(value.offset)},
+                 {"valueEncoding", int(value.valueEncoding)}, {"registerCount", int(value.registerCount)},
+@@ -471,12 +473,14 @@ AppResult<ProtocolAddress> addressFromJson(const QJsonObject &object)
+                             int(Iec61850Access::Publish)))
+             return AppResult<ProtocolAddress>::failure(enumFieldError(
+                 type, QStringLiteral("access")));
++        if (object.contains("doublePoint") && !object.value("doublePoint").isBool())
++            return AppResult<ProtocolAddress>::failure(enumFieldError(type, QStringLiteral("doublePoint")));
+         return AppResult<ProtocolAddress>::success(Iec61850Address{
+             object.value("ied").toString(), object.value("accessPoint").toString(),
+             object.value("domain").toString(), object.value("valueReference").toString(),
+             object.value("qualityReference").toString(),
+             object.value("timestampReference").toString(),
+-            Iec61850Access(object.value("access").toInt())});
++            Iec61850Access(object.value("access").toInt()),object.value("doublePoint").toBool()});
+     }
+     if (type == "modbus-tcp") {
+         if (!validUnsignedField(object, QStringLiteral("unitId"), 255)
+diff --git a/app/src/protocol/endpointcommon_p.h b/app/src/protocol/endpointcommon_p.h
+index e24e675..d068860 100644
+--- a/app/src/protocol/endpointcommon_p.h
++++ b/app/src/protocol/endpointcommon_p.h
+@@ -36,6 +36,10 @@
+ namespace PowerComm::App {
+ namespace {
+
++struct ReportLeaf {
++    QString reference;
++    quint8 tag;
++};
+ struct ReportRouteConfig {
+     SubscriptionId subscriptionId;
+     QString domain;
+@@ -44,6 +48,10 @@ struct ReportRouteConfig {
+     int assemblyTimeoutMs = 5000;
+     quint32 expectedConfigurationRevision = 0;
+     QSet<QString> expectedMembers;
++    QStringList orderedMembers;
++    QString dataSetName;
++    bool verifyMemberOrder=false;
++    QHash<QString, QVector<ReportLeaf>> layouts;
+ };
+
+ [[maybe_unused]] AppResult<QByteArray> readVerifiedResource(const ResolvedResource &resource,
+@@ -78,6 +86,19 @@ struct ReportRouteConfig {
+     return parser.parse(path);
+ }
+
++// A structure can only be projected when every leaf is known, in declared FC
++// order. A tagged array is intentionally opaque to the Core report decoder.
++static quint8 reportLeafTag(const QString &type) {
++    if (type == "BOOLEAN") return 0x83;
++    if (type == "Quality" || type == "Dbpos" || type == "Tcmd" || type == "Check") return 0x84;
++    if (type == "Enum" || type.startsWith("INT") && !type.endsWith('U')) return 0x85;
++    if (type.startsWith("INT") && type.endsWith('U')) return 0x86;
++    if (type == "FLOAT32" || type == "FLOAT64") return 0x87;
++    if (type.startsWith("VisString")) return 0x8a;
++    if (type == "Timestamp") return 0x91;
++    return 0;
++}
++
+ [[maybe_unused]] AppResult<QHash<QString, ReportRouteConfig>> resolveClientReportRoutes(
+     const Iec61850ClientConfig &config,
+     const ResolvedProjectResources &resources)
+@@ -138,6 +159,8 @@ struct ReportRouteConfig {
+                 subscription.maximumSegments, subscription.maximumBytes,
+                 subscription.assemblyTimeoutMs,
+                 report.configRevision, {}};
++            routeConfig.dataSetName=report.logicalNode+'$'+report.dataSet;
++            routeConfig.verifyMemberOrder=!report.optionalFields.contains(QStringLiteral("dataRef"));
+             for (const auto &dataSet : parser.model().dataSets) {
+                 if (dataSet.iedName != report.iedName
+                     || dataSet.ldInst != report.ldInst
+@@ -152,7 +175,36 @@ struct ReportRouteConfig {
+                     if (!dataSetMember.daName.isEmpty())
+                         memberReference += QLatin1Char('$') + dataSetMember.daName;
+                     memberReference.replace(QLatin1Char('.'), QLatin1Char('$'));
+-                    routeConfig.expectedMembers.insert(memberReference);
++                    const auto memberLd = dataSetMember.ldInst.isEmpty() ? report.ldInst : dataSetMember.ldInst;
++                    QString full;
++                    for (const auto &ied : parser.model().ieds) {
++                        if (ied.name != config.expectedIed) continue;
++                        for (const auto &ap : ied.accessPoints) {
++                            if (ap.name != config.defaultAccessPoint && !config.defaultAccessPoint.isEmpty()) continue;
++                            for (const auto &ld : ap.logicalDevices) {
++                                if (ld.inst != memberLd) continue;
++                                const auto memberDomain = ld.name.isEmpty() ? ied.name + ld.inst : ld.name;
++                                full = memberDomain + '/' + memberReference;
++                                for (const auto &ln : ld.logicalNodes) {
++                                    const auto name = ln.prefix + ln.lnClass + ln.inst;
++                                    if (name != dataSetMember.prefix + dataSetMember.lnClass + dataSetMember.lnInst) continue;
++                                    for (const auto &obj : ln.dataObjects) {
++                                        if (obj.name != dataSetMember.doName.section('.',0,0)) continue;
++                                        QVector<ReportLeaf> layout;
++                                        for (const auto &da : obj.attributes) {
++                                            if (da.fc != dataSetMember.fc || da.basicType == "Struct") continue;
++                                            auto ref = name + '$' + da.fc + '$' + obj.name + '$' + da.path;
++                                            ref.replace('.', '$');
++                                            if (ref.startsWith(memberReference + '$')) layout.append({ref,reportLeafTag(da.basicType)});
++                                        }
++                                        if (!layout.isEmpty()) routeConfig.layouts.insert(full,layout);
++                                    }
++                                }
++                            }
++                        }
++                    }
++                    routeConfig.orderedMembers.append(full);
++                    if (!full.isEmpty()) routeConfig.expectedMembers.insert(full);
+                 }
+                 break;
+             }
+diff --git a/app/src/protocol/iec61850endpoints.cpp b/app/src/protocol/iec61850endpoints.cpp
+index bd5b89f..e3b8729 100644
+--- a/app/src/protocol/iec61850endpoints.cpp
++++ b/app/src/protocol/iec61850endpoints.cpp
+@@ -25,6 +25,8 @@ public:
+             if (!m_stopping)
+                 m_client.connectTo(m_config.remoteAddress, m_config.port);
+         });
++        for(const auto &route:m_reportRoutes)
++            if(route.verifyMemberOrder)m_directoryRoutes.insert(route.subscriptionId.value,route);
+         m_assemblyTimer.setParent(this);
+         m_assemblyTimer.setInterval(100);
+         connect(&m_assemblyTimer, &QTimer::timeout, this, [this] {
+@@ -46,6 +48,7 @@ public:
+                 if (m_associationId == 0) ++m_associationId;
+                 m_reconnectTimer.stop();
+                 m_configurationInvalid = false;
++                m_verifiedDirectories.clear();
+                 m_initializing = true;
+                 m_subscriptionIndex = 0;
+                 publishState(ChannelState::Initializing);
+@@ -68,6 +71,20 @@ public:
+                     m_reconnectTimer.start();
+             }
+         });
++        connect(&m_client,&PowerComm::Iec61850::Iec61850Client::dataSetDirectoryReceived,this,
++            [this](const QString &domain,const QString &dataset,const QStringList &members,const PowerComm::Error &error){
++                if(!m_initializing || m_subscriptionIndex>=m_config.subscriptions.size())return;
++                const auto &subscription=m_config.subscriptions.at(m_subscriptionIndex);
++                const auto route=m_directoryRoutes.constFind(subscription.id.value);
++                if(route==m_directoryRoutes.cend() || domain!=route->domain || dataset!=route->dataSetName
++                    || error || members!=route->orderedMembers){
++                    const auto problem=protocolError(QStringLiteral("在线数据集成员顺序与 SCL 不符或无法核验"));
++                    publishSubscriptionState(subscription.id,SubscriptionState::Error,problem);
++                    if(subscription.required){m_initializing=false;publishState(ChannelState::Error,problem);return;}
++                    ++m_subscriptionIndex;
++                } else m_verifiedDirectories.insert(subscription.id.value);
++                advanceSubscription();
++            });
+         connect(&m_client, &PowerComm::Iec61850::Iec61850Client::reportControlFinished,
+                 this, [this](const QString &, const QString &, auto action,
+                              const PowerComm::Error &error) {
+@@ -247,7 +264,7 @@ private:
+         QSet<QString> &references,
+         const QVector<PowerComm::Iec61850::ReportItem> &items) {
+         for (const auto &item : items) {
+-            const QString reference = normalizedReportReference(item.ref);
++            const QString reference = item.ref;
+             if (reference.isEmpty() || references.contains(reference)) return false;
+             references.insert(reference);
+         }
+@@ -281,26 +298,23 @@ private:
+         }
+         return false;
+     }
+-    bool validateReportItems(const ReportRouteConfig &route,
+-                             const QVector<PowerComm::Iec61850::ReportItem> &items) {
+-        for (const auto &item : items) {
+-            const QString reference = normalizedReportReference(item.ref);
+-            const bool configured = isConfiguredObservationReference(route.domain,
+-                                                                      reference);
+-            if (reference.isEmpty()
+-                || (!route.expectedMembers.contains(reference) && !configured)
+-                || (!item.ok && !item.quality && !item.utcTime)) {
+-                publishBoundedDiagnostic({AppErrorCode::ProtocolFailure,
+-                    QStringLiteral("IEC61850 报告成员为空、解码失败或不在订阅范围"),
+-                    {{QStringLiteral("reference"), item.ref},
+-                     {QStringLiteral("subscriptionId"), route.subscriptionId.value}}, {}});
++    bool qualifyReportItems(const ReportRouteConfig &route, QVector<PowerComm::Iec61850::ReportItem> &items) {
++        for (auto &item : items) {
++            QString full = item.ref;
++            if (!full.isEmpty() && !full.contains('/')) full = route.domain + '/' + full;
++            if (full.isEmpty() && m_verifiedDirectories.contains(route.subscriptionId.value) && item.datasetSize == route.orderedMembers.size()
++                && item.datasetIndex >= 0 && item.datasetIndex < route.orderedMembers.size())
++                full = route.orderedMembers.at(item.datasetIndex);
++            if (!route.expectedMembers.contains(full) || (!item.ok && !item.quality && !item.utcTime)) {
++                publishBoundedDiagnostic(protocolError(QStringLiteral("报告成员无法与已核验的数据集对齐")));
+                 return false;
+             }
++            item.ref = full;
+         }
+         return true;
+     }
+     void handleReport(const QString &dataset,
+-                      const QVector<PowerComm::Iec61850::ReportItem> &items,
++                      QVector<PowerComm::Iec61850::ReportItem> items,
+                       const PowerComm::Iec61850::ReportMetadata &metadata) {
+         if (metadata.reportId.isEmpty() || dataset.isEmpty()
+             || !metadata.hasConfigurationRevision) {
+@@ -333,7 +347,7 @@ private:
+             publishState(ChannelState::Error, error);
+             return;
+         }
+-        if (!validateReportItems(route.value(), items)) return;
++        if (!qualifyReportItems(route.value(), items)) return;
+         const QString routeKey = route->subscriptionId.value;
+         if (!metadata.segmented) {
+             QSet<QString> references;
+@@ -342,7 +356,7 @@ private:
+                     QStringLiteral("IEC61850 报告包含空或重复 DataRef")));
+                 return;
+             }
+-            processReport(routeKey, route->domain, dataset, items, metadata);
++            projectMembers(routeKey, route.value(), dataset, items, metadata);
+             return;
+         }
+         if (!metadata.hasSequenceNumber && !metadata.hasEntryId) {
+@@ -409,9 +423,51 @@ private:
+         }
+         const Assembly completed = *it;
+         m_assemblies.erase(it);
+-        processReport(routeKey, completed.limits.domain, completed.dataset,
++        projectMembers(routeKey, completed.limits, completed.dataset,
+                       completed.items, completed.metadata);
+     }
++    void projectMembers(const QString &routeKey, const ReportRouteConfig &route, const QString &dataset,
++                        const QVector<PowerComm::Iec61850::ReportItem> &items,
++                        const PowerComm::Iec61850::ReportMetadata &metadata) {
++        using PowerComm::Iec61850::ReportItem;
++        QMap<QString,QVector<ReportItem>> domains;
++        QSet<QString> refs;
++        for (const auto &item : items) {
++            const auto domain = item.ref.section('/',0,0);
++            const auto layout = route.layouts.constFind(item.ref);
++            auto &members = domains[domain];
++            if (layout == route.layouts.cend()) {
++                if (refs.contains(item.ref)) { publishBoundedDiagnostic(protocolError("Duplicate report leaf")); return; }
++                refs.insert(item.ref);
++                members.append(item);
++                continue;
++            }
++            if (item.dataTag != 0xa2 || item.elements.size() != layout->size()) {
++                publishBoundedDiagnostic(protocolError(QStringLiteral("报告结构与 SCL 成员数不符"))); return;
++            }
++            for (int index=0; index<layout->size(); ++index) {
++                const auto &leaf = layout->at(index);
++                const auto &element = item.elements.at(index);
++                const auto ref = domain + '/' + leaf.reference;
++                if (!leaf.tag || leaf.tag != element.tag || refs.contains(ref)) {
++                    publishBoundedDiagnostic(protocolError(QStringLiteral("报告结构类型或引用与 SCL 不符"))); return;
++                }
++                refs.insert(ref);
++                ReportItem member;
++                member.ref=ref; member.dataTag=element.tag; member.value=element.value;
++                member.quality=element.quality; member.utcTime=element.utcTime;
++                member.reasonForInclusion=item.reasonForInclusion; member.ok=true;
++                if (element.tag==0x84) member.encodedValue=QByteArray::fromHex(element.value.toString().toLatin1());
++                members.append(std::move(member));
++            }
++        }
++        // Clear all cached domains once, before publishing any value on overflow.
++        if (metadata.hasBufferOverflow && metadata.bufferOverflow) {
++            m_qualityCache.clear();m_timeCache.clear();m_valueCache.clear();
++        }
++        for (auto it=domains.cbegin(); it!=domains.cend(); ++it)
++            processReport(routeKey + '/' + it.key(), it.key(), dataset, it.value(), metadata);
++    }
+     void processReport(const QString &routeKey, const QString &routeDomain,
+                        const QString &dataset,
+                        const QVector<PowerComm::Iec61850::ReportItem> &items,
+@@ -434,9 +490,6 @@ private:
+                                             metadata.configurationRevision);
+         }
+         if (metadata.hasBufferOverflow && metadata.bufferOverflow) {
+-            m_qualityCache.clear();
+-            m_timeCache.clear();
+-            m_valueCache.clear();
+             publishBoundedDiagnostic(protocolError(
+                 QStringLiteral("IEC61850 报告指示 bufferOverflow，观察缓存已失效")));
+         }
+@@ -471,7 +524,14 @@ private:
+                 && byReference.contains(address->timestampReference);
+             Value convertedValue;
+             if (valueItem && valueItem->ok) {
+-                const auto converted = appValue(valueItem->value);
++                auto converted = appValue(valueItem->value);
++                if (address->doublePoint) {
++                    converted.reset();
++                    const auto &bits = valueItem->encodedValue;
++                    if (valueItem->dataTag == 0x84 && bits.size() == 2 && bits[0] == 6
++                        && !(quint8(bits[1]) & 0x3f))
++                        converted = Value{qint64(quint8(bits[1]) >> 6)};
++                }
+                 if (!converted) {
+                     publishBoundedDiagnostic({AppErrorCode::Unsupported,
+                         QStringLiteral("IEC61850 报告值类型无法转换，成员已丢弃"),
+@@ -568,6 +628,14 @@ private:
+             }
+             publishSubscriptionState(subscription.id,
+                                           SubscriptionState::Enabling, {});
++            const auto directory=m_directoryRoutes.constFind(subscription.id.value);
++            if(directory!=m_directoryRoutes.cend() && !m_verifiedDirectories.contains(subscription.id.value)){
++                if(m_client.readDataSetDirectory(directory->domain,directory->dataSetName))return;
++                const auto problem=protocolError(QStringLiteral("在线数据集目录请求失败"));
++                publishSubscriptionState(subscription.id,SubscriptionState::Error,problem);
++                if(subscription.required){m_initializing=false;publishState(ChannelState::Error,problem);return;}
++                ++m_subscriptionIndex;continue;
++            }
+             PowerComm::Iec61850::Iec61850Client::ReportControlOptions options;
+             options.reserve = subscription.reservation != ReportReservation::None;
+             options.reservationSeconds = subscription.reservationSeconds;
+@@ -645,6 +713,8 @@ private:
+     Iec61850ClientConfig m_config;
+     QVector<PointBinding> m_bindings;
+     QHash<QString, ReportRouteConfig> m_reportRoutes;
++    QHash<QString, ReportRouteConfig> m_directoryRoutes;
++    QSet<QString> m_verifiedDirectories;
+     PowerComm::Iec61850::Iec61850Client m_client;
+     QTimer m_reconnectTimer;
+     QTimer m_assemblyTimer;
+diff --git a/app/src/validation/projectvalidator.cpp b/app/src/validation/projectvalidator.cpp
+index 7ded0f5..ca874a5 100644
+--- a/app/src/validation/projectvalidator.cpp
++++ b/app/src/validation/projectvalidator.cpp
+@@ -1069,11 +1069,10 @@ ValidationResult ProjectPreflightValidator::validate(
+                     QStringLiteral(" / "), Qt::SkipEmptyParts);
+                 if (report->reportId.isEmpty() || report->configRevision == 0
+                     || !fields.contains(QStringLiteral("dataSet"))
+-                    || !fields.contains(QStringLiteral("dataRef"))
+                     || !fields.contains(QStringLiteral("configRef")))
+                     add(result, QStringLiteral("preflight"), QStringLiteral("Subscription"),
+                         subscription.id.value, QStringLiteral("optionalFields"),
+-                        QStringLiteral("报告必须携带 RptID、DataSet、DataRef 和 ConfRev"));
++                        QStringLiteral("报告必须携带 RptID、DataSet 和 ConfRev"));
+                 const QString route = report->reportId + QLatin1Char('/')
+                     + report->ldInst + QLatin1Char('/') + report->logicalNode
+                     + QLatin1Char('$') + report->dataSet;
+@@ -1122,7 +1121,10 @@ ValidationResult ProjectPreflightValidator::validate(
+             if (!valueInfo.found)
+                 add(result, QStringLiteral("preflight"), QStringLiteral("Binding"), binding.id.value,
+                     QStringLiteral("address.valueReference"), QStringLiteral("SCD 中不存在值引用"));
+-            else if (!typeMatchesScl(point->valueType, valueInfo.basicType))
++            else if (address->doublePoint
++                ? (valueInfo.basicType != QLatin1String("Dbpos") || point->kind != PointKind::Status
++                    || point->valueType != ValueType::Integer || address->access != Iec61850Access::Observe)
++                : !typeMatchesScl(point->valueType, valueInfo.basicType))
+                 add(result, QStringLiteral("preflight"), QStringLiteral("Binding"), binding.id.value,
+                     QStringLiteral("address.valueReference"), QStringLiteral("SCL bType 与 Point ValueType 不兼容"));
+             if (!address->qualityReference.isEmpty()) {
+diff --git a/app/tests/suites/iec_tests.cpp b/app/tests/suites/iec_tests.cpp
+index 7e9cc41..d1c7ebe 100644
+--- a/app/tests/suites/iec_tests.cpp
++++ b/app/tests/suites/iec_tests.cpp
+@@ -624,7 +624,12 @@ void IecTests::iec61850ReportBoundariesAreDeterministic()
+ {
+     QTemporaryFile scd;
+     QVERIFY(scd.open());
+-    const QByteArray content = iec61850TestScd();
++    // Segments below carry the value, quality and source timestamp as
++    // separate dataset members. Declare all three in the station model.
++    QByteArray content = iec61850TestScd();
++    content.replace("</DataSet>",
++        "<FCDA ldInst=\"LD0\" lnClass=\"LLN0\" doName=\"Mod\" daName=\"q\" fc=\"ST\"/>"
++        "<FCDA ldInst=\"LD0\" lnClass=\"LLN0\" doName=\"Mod\" daName=\"t\" fc=\"ST\"/></DataSet>");
+     const ResolvedResource resource = writeScdResource(scd, content);
+     ChannelDefinition channel;
+     channel.id = {QStringLiteral("reports")};
+@@ -640,7 +645,7 @@ void IecTests::iec61850ReportBoundariesAreDeterministic()
+     Iec61850Subscription subscription{{"updates"}, QStringLiteral("FUNCTIONAL_LD"),
+         QStringLiteral("LLN0$RP$urcb")};
+     subscription.maximumSegments = 2;
+-    subscription.maximumBytes = 128;
++    subscription.maximumBytes = 256; // Includes the full domain-qualified references.
+     subscription.assemblyTimeoutMs = 20;
+     config.subscriptions = {subscription};
+     channel.config = config;
+diff --git a/core/docs/api-stability.md b/core/docs/api-stability.md
+index 912df98..de3cfcd 100644
+--- a/core/docs/api-stability.md
++++ b/core/docs/api-stability.md
+@@ -1084,3 +1084,11 @@ policy. Configure the policy before starting the server; subsequent policy
+ changes do not disconnect existing sessions. The connection callback checks
+ new peers before admitting an IEC 104 session. This source-address check is not
+ cryptographic authentication and observes addresses after any network NAT.
++
++## IEC 61850 MMS reports
++
++`ReportItem` carries the MMS data tag and the member's inclusion index and data-set size.
++`Iec61850Client::readDataSetDirectory` reads an ordered, domain-specific data-set
++directory on the current association. Consumers using inclusion indices must establish
++and check that directory before enabling the report. Rebuild consumers against the
++matching Core headers and library.
+diff --git a/core/include/powercomm/iec61850/iec61850client.h b/core/include/powercomm/iec61850/iec61850client.h
+index 03b0822..44ca6b3 100644
+--- a/core/include/powercomm/iec61850/iec61850client.h
++++ b/core/include/powercomm/iec61850/iec61850client.h
+@@ -38,6 +38,9 @@ struct ReportItem
+     /// 空表示标量成员，或含数组/深度超限等无法定位的成员——调用方应按“未支持”处理，
+     /// 不得自行假设元素含义。元素与 DataSet 的对应关系属于 SCL 语义，由调用方对齐。
+     QVector<ReportElement> elements;
++    int datasetIndex = -1; ///< Position in the report inclusion bit-string.
++    int datasetSize = 0; ///< Bit count, excluding BER padding.
++    quint8 dataTag = 0; ///< BER tag for the original MMS Data value.
+ };
+
+ /// IEC 61850 报告头。hasXxx 用于区分“字段未发送”和“字段值为 0/false”。
+@@ -163,6 +166,8 @@ public:
+     bool requestNameList(const QString &domain = QString());
+     /// 读取单个变量（结果经 valueRead 返回；MMS 数组/结构保留为 QVariantList）
+     bool readVariable(const QString &domain, const QString &item);
++    /// Read the ordered domain-specific members of a named DataSet on this association.
++    bool readDataSetDirectory(const QString &domain, const QString &item);
+     /// 读取单个变量，并在同一数据对象存在 q/t 时一并读取品质与时标（值 → q → t 三次请求）。
+     /// 结果经 valueReadWithQuality 返回；q/t 缺失或不被装置接受不算失败，由 metadata 的
+     /// hasQuality/hasTimestamp 表示。值本身失败才按错误返回。
+@@ -194,6 +199,8 @@ signals:
+     void eventOccurred(const QString &event);
+     void errorOccurred(const PowerComm::Error &error);
+     void responseFramesReceived(const QVector<QByteArray> &frames);
++    void dataSetDirectoryReceived(const QString &domain,const QString &item,const QStringList &members,
++                                  const PowerComm::Error &error);
+     void nameListReceived(const QString &domain, const QStringList &names,
+                           const PowerComm::Error &error);
+     void valueRead(const QString &domain, const QString &item,
+@@ -226,7 +233,7 @@ private slots:
+
+ private:
+     enum class PendingOperation {
+-        None, NameList, Read, ReadWithQuality, Write, ReportControl, Control, NormalSelect
++        None, NameList, DataSetDirectory, Read, ReadWithQuality, Write, ReportControl, Control, NormalSelect
+     };
+     enum class ReportControlStep { None, Reserve, SetEnabled, Release };
+     /// 带品质读取的三步：值 → q → t；单请求模型下顺序执行。
+diff --git a/core/src/iec61850/iec61850client.cpp b/core/src/iec61850/iec61850client.cpp
+index 326377e..a9f32bf 100644
+--- a/core/src/iec61850/iec61850client.cpp
++++ b/core/src/iec61850/iec61850client.cpp
+@@ -636,6 +636,8 @@ bool Iec61850Client::decodeInformationReport(const QByteArray &mms, QString *out
+     int valueCount = results.size();
+     ReportMetadata metadata;
+     QVector<quint8> reasons;
++    QVector<int> memberIndexes;
++    int datasetSize = 0;
+     // IEC 61850 RPT 以 RptID/OptFlds 开头。普通 MMS 命名列表没有该头，
+     // 只能匿名交付全部值；绝不以值内的 "/"、"$" 推断引用。
+     if (va.tag == 0xA1 && dataset == QLatin1String("RPT")
+@@ -692,9 +694,11 @@ bool Iec61850Client::decodeInformationReport(const QByteArray &mms, QString *out
+         const Result &inclusion = results.at(pos++);
+         const int bits = bitCount(inclusion);
+         if (bits <= 0) return false;
+-        valueCount = 0;
+-        for (int bit = 0; bit < bits; ++bit)
+-            if (bitSet(inclusion, bit)) ++valueCount;
++        datasetSize = bits;
++        for (int bit = 0; bit < bits; ++bit) {
++            if (bitSet(inclusion, bit)) memberIndexes.append(bit);
++        }
++        valueCount = memberIndexes.size();
+         const int fieldsPerMember = 1 + int(bitSet(options, 5)) + int(bitSet(options, 3));
+         if (results.size() - pos != valueCount * fieldsPerMember) return false;
+         if (bitSet(options, 5)) {
+@@ -732,6 +736,9 @@ bool Iec61850Client::decodeInformationReport(const QByteArray &mms, QString *out
+         item.value = r.value;
+         item.ok = r.ok;
+         item.encodedValue = r.content;
++        item.dataTag = r.tag;
++        item.datasetSize = datasetSize;
++        if (!memberIndexes.isEmpty()) item.datasetIndex = memberIndexes.at(i);
+         if (r.tag == 0x84) item.quality = decodeQuality(r.content);
+         if (r.tag == 0x91) item.utcTime = decodeUtcTime(r.content);
+         // 结构成员（0xA2）摊平为叶子元素；数组/未知 tag/深度超限时留空，由调用方按未支持处理。
+@@ -901,6 +908,18 @@ bool Iec61850Client::requestNameList(const QString &domain)
+     return true;
+ }
+
++bool Iec61850Client::readDataSetDirectory(const QString &domain,const QString &item)
++{
++    if (!isAssociated() || m_requestPending || domain.isEmpty() || item.isEmpty()) return false;
++    m_requestPending=true;
++    m_pendingOperation=PendingOperation::DataSetDirectory;
++    m_pendingDomain=domain;m_pendingItem=item;m_pendingInvoke=nextInvokeId();
++    const auto name=tlv(0xa1,tlv(0x1a,domain.toUtf8())+tlv(0x1a,item.toUtf8()));
++    m_requestTimer.start();
++    sendMms(tlv(0xa0,encodeInvokeId(m_pendingInvoke)+tlv(0xac,name)));
++    return true;
++}
++
+ bool Iec61850Client::readVariable(const QString &domain, const QString &item)
+ {
+     if (!isAssociated() || m_requestPending || domain.isEmpty() || item.isEmpty())
+@@ -1479,6 +1498,37 @@ void Iec61850Client::processAssociatedPayload(const QByteArray &payload)
+         return;
+     }
+
++    if (operation == PendingOperation::DataSetDirectory) {
++        // GetNamedVariableListAttributes: deletable, list of named variables.
++        // Alternate/array access is outside the supported SCL selection.
++        int position=0;
++        auto take=[&](int tag,int end,Asn1Tlv &out){
++            out=asn1ReadTlv(data,position);
++            if(!out.valid || out.tag!=tag || out.contentPos+out.contentLen>end)return false;
++            position=out.contentPos;return true;
++        };
++        Asn1Tlv field;
++        bool valid=service.tag==0xac && take(0x80,data.size(),field) && field.contentLen==1;
++        position+=field.contentLen;
++        valid=valid && take(0xa1,data.size(),field) && position+field.contentLen==data.size();
++        QStringList members;
++        while(valid && position<data.size()) {
++            valid=members.size()<65536 && take(0x30,data.size(),field);
++            if(!valid)break;
++            const int end=position+field.contentLen;
++            valid=take(0xa0,end,field) && position+field.contentLen==end
++                && take(0xa1,end,field) && position+field.contentLen==end
++                && take(0x1a,end,field) && field.contentLen>0 && field.contentLen<=255;
++            if(!valid)break;
++            const auto ld=QString::fromLatin1(data.constData()+position,field.contentLen);
++            position+=field.contentLen;
++            valid=take(0x1a,end,field) && field.contentLen>0 && field.contentLen<=255 && position+field.contentLen==end;
++            if(!valid)break;
++            members.append(ld+'/'+QString::fromLatin1(data.constData()+position,field.contentLen));position=end;
++        }
++        if(!valid || members.isEmpty()){fail(QStringLiteral("无法核验 MMS 数据集成员目录"));return;}
++        finish();emit dataSetDirectoryReceived(domain,item,members,{});return;
++    }
+     if (m_pendingOperation == PendingOperation::NameList) {
+         const Asn1Tlv list = asn1ReadTlv(data, 0);
+         if (service.tag != 0xA1 || !list.valid || list.tag != 0xA0) {
+@@ -1718,6 +1768,8 @@ void Iec61850Client::failPending(const PowerComm::Error &error)
+     else if (operation == PendingOperation::Control
+              || operation == PendingOperation::NormalSelect)
+         emit controlFinished(domain, reference, controlAction, error);
++    else if (operation == PendingOperation::DataSetDirectory)
++        emit dataSetDirectoryReceived(domain,item,{},error);
+     else if (operation == PendingOperation::NameList) {
+         resetNameList();
+         emit nameListReceived(domain, QStringList(), error);

@@ -1,3 +1,5 @@
+#include "powercommscada/project/SclAcquisition.h"
+#include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/DraftRuntimeModelService.h"
 
 #include <QCryptographicHash>
@@ -89,6 +91,7 @@ integration::forward_::RuntimeModelSource toRuntimeSource(
     if(snapshot.forwarding)for(const auto &r:snapshot.forwarding->iec104Ranges)
         if(r.enabled&&!matchedRanges.contains(r.rangeId))for(const auto &d:snapshot.forwarding->destinations)
             if(d.destinationId==r.destinationId&&d.enabled)source.forwardingConfigurationJson=QByteArrayLiteral("empty active range");
+    applyMmsEngineeringSource(source,snapshot.mmsEngineeringSetup,snapshot.mmsPointOrigins);
     return source;
 }
 
@@ -103,6 +106,44 @@ persistence::DbError modelFailure(QString diagnostic)
 }
 
 } // namespace
+
+void applyMmsEngineeringSource(integration::forward_::RuntimeModelSource &source,
+                               const QJsonObject &setup,const QJsonObject &storedOrigins) {
+    QHash<QString,QJsonObject> mmsSources,mmsInputs;
+    const auto generated=setup["generated"].toObject();
+    const auto origins=storedOrigins.isEmpty()?generated["origins"].toObject():storedOrigins;
+    QMap<QPair<QString,QString>,QString> identities;
+    for(auto it=origins.begin();it!=origins.end();++it) {
+        const auto origin=it.value().toObject();
+        if(origin.contains("mmsType"))identities.insert({origin["channelId"].toString(),origin["sourcePointKey"].toString()},it.key());
+    }
+    for(const auto &v:setup["sources"].toArray()) {
+        const auto row=v.toObject();
+        if(row.contains("mms"))mmsSources.insert(row["channelId"].toString(),row);
+    }
+    for (auto &item:source.channels) {
+        if(item.enabled && item.protocolId=="iec61850" && mmsSources.contains(item.channelId)) {
+            const auto row=mmsSources.value(item.channelId), options=row["mms"].toObject();
+            const auto selection=selectSclPoints(row,setup["sclOriginals"].toObject());
+            item.ied=options["ied"].toString();item.accessPoint=options["accessPoint"].toString();
+            item.remoteAddress=row["remoteAddress"].toString();item.port=quint16(row["port"].toInt());
+            item.sclXml=selection.runtimeXml;item.reports=selection.reports;
+            item.configured=selection.error.isEmpty()&& !item.sclXml.isEmpty()
+                && (row["nodeId"].toString().isEmpty() || row["nodeId"]==item.nodeId)
+                && generated["inputSha256"].toString().toLatin1()==engineeringDigest(engineeringEditableSetup(setup));
+            for(const auto &v:selection.points) {
+                auto point=v.toObject();
+                const auto key=item.ied+"/"+item.accessPoint+"/"+point["key"].toString();
+                const auto id=identities.value({item.channelId,key});
+                if(id.isEmpty()||mmsInputs.contains(id)){item.configured=false;break;}
+                point["channelId"]=item.channelId;point["bindingId"]=sclBindingId(id);mmsInputs.insert(id,point);
+            }
+            source.isolateChannelFailures=true;
+        }
+    }
+    for(auto &point:source.points) point.mmsInput=mmsInputs.take(point.pointId);
+    if(!mmsInputs.isEmpty())for(auto &channel:source.channels)if(channel.protocolId=="iec61850")channel.configured=false;
+}
 
 persistence::DbResult<ProjectRevision> DraftRuntimeModelService::generate(
     QStringView revisionId, quint64 expectedRevisionRowVersion)

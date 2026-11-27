@@ -33,6 +33,8 @@ public:
     QFuture<transport::HttpResponse> operation(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> file(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> convertCad(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> uploadScl(const transport::HttpRequest &);
+    QFuture<transport::HttpResponse> inspectScl(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> uploadPdf(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> forwardBackup(const transport::HttpRequest &);
     QFuture<transport::HttpResponse> forwardBackupPreview(const transport::HttpRequest &);
@@ -55,7 +57,7 @@ public:
     QFuture<transport::HttpResponse> stagingOwners(const transport::HttpRequest &);
     void resume();void stop();qsizetype inFlight()const;quint64 rejectedCount()const;
 private:
-    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
+    enum class Mode {Staging,StagingStart,StagingStep,StagingCancel,StagingPurge,StagingPage,StagingDecision,StagingReview,StagingOwners,StagingPrepare,StagingVerify,StagingCommit,Inspection,InspectionStart,InspectionStep,InspectionCancel,Setup,PublishedPage,Initialize,Save,Plan,StateDefaultsPage,CheckPointFile,Generate,Operation,File,ConvertCad,UploadPdf,UploadScl,InspectScl,ForwardBackup,ForwardBackupPreview,ForwardBackupImport};
     QFuture<transport::HttpResponse> handle(const transport::HttpRequest &,Mode);
     identity::BoundedAuthenticationWorker &m_auth;AuthenticationHttpPolicy m_policy;
     identity::audit::AuditEventRecorder m_auditRecorder;
@@ -65,6 +67,7 @@ private:
     QString m_fixedBusiness;
     std::function<QString()> m_businessSelection;
     integration::cad::PdfUploadStore m_pdfUploads;
+    integration::cad::PdfUploadStore m_sclUploads{integration::cad::PdfUploadStore::Format::Scl};
     QThreadPool m_pool;mutable QMutex m_mutex;qsizetype m_inFlight=0;quint64 m_rejected=0;bool m_stopping=false;
 };
 }

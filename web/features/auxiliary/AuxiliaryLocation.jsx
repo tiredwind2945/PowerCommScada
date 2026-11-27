@@ -84,11 +84,12 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   const grouped=!!overviewGroup||!activeRoom;
   const {displayed:displayedMarkers,unmatched,unmatchedCount}=useMemo(()=>locationMarkerPresentation(roomMarkers,detailedMarkers,activeRoom,grouped),[roomMarkers,detailedMarkers,activeRoom,grouped]);
   const group=roomMarkers.find(marker=>marker.key===activeGroup);
+  const screenName=choices.find(item=>item.screenId===scene?.screenId)?.name??scene?.name;
   const directoryKey=JSON.stringify(rooms.map(({key,name,equipmentIds})=>({key,name,equipmentIds})));
   useEffect(()=>{
     if(!scene||overviewGroup)return;
-    callbacks.current.onLocationChange?.({projectId,revisionId,screenId:scene.screenId,screenName:scene.name,roomGroups:JSON.parse(directoryKey),roomKey});
-  },[scene?.screenId,directoryKey,roomKey,overviewGroup,projectId,revisionId]);
+    callbacks.current.onLocationChange?.({projectId,revisionId,screenId:scene.screenId,screenName,roomGroups:JSON.parse(directoryKey),roomKey});
+  },[scene?.screenId,screenName,directoryKey,roomKey,overviewGroup,projectId,revisionId]);
   useEffect(()=>{setReferenceVisible(false);setActiveGroup('');setRoomKey('');setShowLabels(!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:source-v3'));},[scene?.screenId]);
   useEffect(()=>{if(activeGroup)groupPanel.current?.focus();},[activeGroup]);
   useEffect(()=>{
@@ -127,7 +128,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
       </div>}
 
       {(!overviewGroup||!scene||projectReference||pending>0||reference)&&<div className="plan-top-note" role="status"><span>{scene?pending?`${pending} 台设备为临时位置 · 在“调整位置”中拖动后保存`:projectReference?'工程参考图 · 设备位置尚未匹配':'点击编号或清单查看设备摘要':message}</span>{canAdjust&&scene&&<button type="button" className="link-button" data-action="placement">调整位置</button>}{reference?<button type="button" className="link-button" aria-pressed={referenceVisible} onClick={()=>setReferenceVisible(value=>!value)}>{referenceVisible?'返回轮廓平面':'原图对照'}</button>:<span>{scene&&!projectReference&&(onThisMap||!context?.selectedEquipmentId)?art?'示意布局':preview?'草稿位置图':'已发布位置图':scene&&context?.selectedEquipmentId?'所选设备未在本图定位':''}</span>}</div>}
-      <div ref={canvas} className="aux-location-canvas">{!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={scene.name+'原图对照'}/>:scene&&<div className="aux-location-window" style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-published-location={String(!preview)} data-compact-markers={!showLabels?'true':undefined} role="group" aria-label={scene.name} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
+      <div ref={canvas} className="aux-location-canvas">{!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:scene&&<div className="aux-location-window" style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-published-location={String(!preview)} data-compact-markers={!showLabels?'true':undefined} role="group" aria-label={screenName} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
         {art&&<img src={art.src} alt={art.label+'平面示意图'}/>}
         {(!art||background.elements.length>0)&&<SceneSvg scene={background} readings={readings} zoom={zoom} hideNavigation isElementInteractive={element=>devices.some(device=>device.equipmentId===element.equipmentId)} onElementPointer={activate} onElementActivate={activate}/>}
         {displayedMarkers.map(marker=>{

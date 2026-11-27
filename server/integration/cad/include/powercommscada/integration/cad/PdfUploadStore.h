@@ -10,7 +10,8 @@ struct PdfUploadBytes { QByteArray bytes; QString code; int status=200; };
 // repository after save; neither IDs nor document text are filesystem paths.
 class PdfUploadStore {
 public:
- PdfUploadStore();~PdfUploadStore();
+ enum class Format { Pdf, Scl };
+ explicit PdfUploadStore(Format format=Format::Pdf);~PdfUploadStore();
  PdfUploadReply append(const QString &owner,const QJsonObject &);
  PdfUploadBytes resolve(const QString &owner,const QString &uploadId,const QString &fileId,const QString &sha256);
  void discard(const QString &owner,const QString &uploadId);

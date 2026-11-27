@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
 #include "powercommscada/app/EngineeringHttpApi.h"
 #include "powercommscada/app/EngineeringMySqlOptions.h"
@@ -84,12 +85,37 @@ QJsonObject findFile(const QJsonObject &setup,const QString &id) {
     for(const auto &v:setup.value("sources").toArray())for(const auto &f:v.toObject().value("files").toArray())if(f.toObject().value("fileId")==id)return f.toObject();
     for(const auto &f:setup.value("drawings").toArray())if(f.toObject().value("fileId")==id)return f.toObject();return {};
 }
-bool materialize(QJsonObject *input,const QJsonObject &previous,const std::function<QByteArray(const QJsonObject &)> &uploaded={}) {
+bool materialize(QJsonObject *input,const QJsonObject &previous,const std::function<QByteArray(const QJsonObject &)> &uploaded={}, const std::function<QByteArray(const QJsonObject &)> &sclUpload={}) {
     auto editableKeys=QSet<QString>{"schemaVersion","projectId","scheme","sources","drawings","resolutions"};if(input&&input->contains("auxiliaryDraft"))editableKeys.insert("auxiliaryDraft");if(input&&input->contains("stateDefaults"))editableKeys.insert("stateDefaults");
     if(input&&input->contains("stationInfo"))editableKeys.insert("stationInfo");
     if(input&&input->contains("historyRecordingEnabled"))editableKeys.insert("historyRecordingEnabled");
     if(input&&input->contains("historyRetentionDays"))editableKeys.insert("historyRetentionDays");
+    if(input&&input->contains("sclOriginals"))editableKeys.insert("sclOriginals");
     if(!input||!fields(*input,editableKeys)||!input->value("sources").isArray()||!input->value("drawings").isArray())return false;
+    if(input->contains("sclOriginals")) {
+        auto originals=input->value("sclOriginals").toObject();
+        if(!input->value("sclOriginals").isObject()||originals.size()>100)return false;
+        qint64 total=0;
+        for(auto it=originals.begin();it!=originals.end();++it) {
+            auto o=it.value().toObject();
+            if(o["sha256"]!=it.key() || o.contains("packed") || o["bytes"].toInteger(-1)<=0)return false;
+            total+=o["bytes"].toInteger();
+            if(total>MaximumStationSclBytes)return false;
+            if(o.contains("uploadId")) {
+                if(!sclUpload)return false;
+                const auto raw=sclUpload(o);
+                if(raw.isEmpty() || raw.size()!=o["bytes"].toInteger())return false;
+                o["packed"]=QString::fromLatin1(qCompress(raw,6).toBase64());
+                o.remove("uploadId");
+            } else {
+                const auto prior=previous["sclOriginals"].toObject().value(it.key()).toObject();
+                if(prior.isEmpty()||o["bytes"]!=prior["bytes"])return false;
+                o["packed"]=prior["packed"];
+            }
+            it.value()=o;
+        }
+        (*input)["sclOriginals"]=originals;
+    }
     // The forwarding business is realtime only: a stored true is normalized to
     // false instead of enabling history.
     if(input->value("scheme").toString()==u"forward")
@@ -160,7 +186,7 @@ EngineeringHttpApi::EngineeringHttpApi(identity::BoundedAuthenticationWorker &au
 }
 EngineeringHttpApi::~EngineeringHttpApi(){stop();wipe(m_planKey);}
 void EngineeringHttpApi::resume(){QMutexLocker lock(&m_mutex);m_stopping=false;}
-void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();m_pdfUploads.clear();}
+void EngineeringHttpApi::stop(){{QMutexLocker lock(&m_mutex);m_stopping=true;}m_pool.waitForDone();m_pdfUploads.clear();m_sclUploads.clear();}
 qsizetype EngineeringHttpApi::inFlight()const{QMutexLocker lock(&m_mutex);return m_inFlight;}
 quint64 EngineeringHttpApi::rejectedCount()const{QMutexLocker lock(&m_mutex);return m_rejected;}
 QFuture<transport::HttpResponse> EngineeringHttpApi::setup(const transport::HttpRequest &r){return handle(r,Mode::Setup);}
@@ -173,6 +199,8 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::checkPointFile(const transp
 QFuture<transport::HttpResponse> EngineeringHttpApi::generate(const transport::HttpRequest &r){return handle(r,Mode::Generate);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::operation(const transport::HttpRequest &r){return handle(r,Mode::Operation);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::file(const transport::HttpRequest &r){return handle(r,Mode::File);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::uploadScl(const transport::HttpRequest &r){return handle(r,Mode::UploadScl);}
+QFuture<transport::HttpResponse> EngineeringHttpApi::inspectScl(const transport::HttpRequest &r){return handle(r,Mode::InspectScl);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::uploadPdf(const transport::HttpRequest &r){return handle(r,Mode::UploadPdf);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackup(const transport::HttpRequest &r){return handle(r,Mode::ForwardBackup);}
 QFuture<transport::HttpResponse> EngineeringHttpApi::forwardBackupPreview(const transport::HttpRequest &r){return handle(r,Mode::ForwardBackupPreview);}
@@ -199,7 +227,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::cancelInspection(const tran
 QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::HttpRequest &request,Mode mode) {
     const bool stagingMode=mode==Mode::Staging||mode==Mode::StagingStart||mode==Mode::StagingStep||mode==Mode::StagingCancel||mode==Mode::StagingPurge||mode==Mode::StagingPage||mode==Mode::StagingDecision||mode==Mode::StagingReview||mode==Mode::StagingOwners||mode==Mode::StagingPrepare||mode==Mode::StagingVerify||mode==Mode::StagingCommit;
     const bool inspecting=stagingMode||mode==Mode::Inspection||mode==Mode::InspectionStart||mode==Mode::InspectionStep||mode==Mode::InspectionCancel;
-    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadPdf||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
+    const bool write=(inspecting&&mode!=Mode::Inspection&&mode!=Mode::Staging&&mode!=Mode::StagingPage&&mode!=Mode::StagingOwners)||mode==Mode::Initialize||mode==Mode::Save||mode==Mode::Plan||mode==Mode::StateDefaultsPage||mode==Mode::CheckPointFile||mode==Mode::Generate||mode==Mode::ConvertCad||mode==Mode::UploadScl||mode==Mode::InspectScl||mode==Mode::UploadPdf||mode==Mode::ForwardBackupPreview||mode==Mode::ForwardBackupImport;
     QElapsedTimer requestElapsed;requestElapsed.start();
     const auto context=responseContext(request);
     if(write&&!originAllowed(request,m_policy))return ready(publicError(context,403,"AUTH_ORIGIN_REJECTED",QStringLiteral("请求来源不受信任")));
@@ -228,7 +256,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
     for(const auto &key:requiredQuery)validQuery&=query.contains(key);
     if((mode==Mode::StagingPage||mode==Mode::StagingOwners)&&!query.contains("expectedTaskRowVersion"))validQuery=false;
     if(paged&&query.contains("afterPointId")&&!query.contains("expectedRevisionRowVersion"))validQuery=false;
-    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::UploadPdf?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
+    if(!validQuery||(write?(!contentTypeIsJson(request)||request.body.isEmpty()||request.body.size()>(inspecting?4096:mode==Mode::CheckPointFile?MaximumEngineeringFileBytes*4/3+16384:mode==Mode::InspectScl?4096:(mode==Mode::UploadPdf||mode==Mode::UploadScl)?2*1024*1024:MaximumBodyBytes)):!request.body.isEmpty())){
         wipe(raw.value);return ready(publicError(context,400,"ENGINEERING_REQUEST_INVALID",QStringLiteral("工程请求参数或容量无效")));}
     auto promise=std::make_shared<QPromise<transport::HttpResponse>>();promise->start();auto future=promise->future();
     bool rejected=false,stopping=false;qsizetype occupied=0;
@@ -371,6 +399,53 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 return transport::HttpResponse::json(receipt(r,result.value().replayed));
             }
             const auto uploadOwner=QString::fromLatin1(QCryptographicHash::hash((projectId+":"+authorization.success->session.sessionId+":"+authorization.success->user.userId+":"+QString::number(authorization.success->user.authzVersion)).toUtf8(),QCryptographicHash::Sha256).toHex());
+            if(mode==Mode::UploadScl || mode==Mode::InspectScl) {
+                const auto body=QJsonDocument::fromJson(bodyBytes).object();
+                if(body["projectId"]!=projectId || body["schemaVersion"]!="1")return invalid();
+                if(mode==Mode::UploadScl) {
+                    const auto result=m_sclUploads.append(uploadOwner,body);
+                    if(!allowed(current(),projectId,true,false))return denied(context);
+                    if(result.status!=200)return publicError(context,result.status,QString(result.code).replace("PDF_","SCL_"),QStringLiteral("SCL 分块内容、偏移或摘要无法核验"));
+                    return transport::HttpResponse::json(result.body);
+                }
+                if(!fields(body,{"schemaVersion","projectId","uploadId","fileId","sha256","ied","accessPoint","offset","report","revisionId"})
+                    ||(body["uploadId"].toString().isEmpty()?!equipment::isEquipmentIdentifier(body["revisionId"].toString()):!equipment::isEquipmentIdentifier(body["uploadId"].toString()))||!equipment::isEquipmentIdentifier(body["fileId"].toString())
+                    ||!hash(body["sha256"])||!body["ied"].isString()||!body["accessPoint"].isString()||!body["report"].isString()
+                    ||body["offset"].toInteger(-1)<0||body["offset"].toInteger()>100000)return invalid();
+                QByteArray bytes;
+                if(body["uploadId"].toString().isEmpty()) {
+                    auto backend=m_backend?m_backend():nullptr;if(!backend)return unavailableResponse(context,false);
+                    const auto state=backend->inputState(projectId,body["revisionId"].toString());
+                    if(!state)return storage(context,state.error());
+                    const auto original=QJsonDocument::fromJson(state.value().setup.setupJson).object()["sclOriginals"].toObject().value(body["sha256"].toString()).toObject();
+                    if(original.isEmpty()||original["fileId"]!=body["fileId"])return invalid();
+                    bytes=unpackStationScl(original);
+                } else {
+                    const auto raw=m_sclUploads.resolve(uploadOwner,body["uploadId"].toString(),body["fileId"].toString(),body["sha256"].toString());
+                    if(raw.status!=200)return publicError(context,raw.status,"SCL_UPLOAD_UNAVAILABLE",QStringLiteral("请重新选择原始 SCL 文件"));
+                    bytes=raw.bytes;
+                }
+                const auto cat=inspectStationScl(bytes,body["ied"].toString(),body["accessPoint"].toString());
+                if(!cat.error.isEmpty())return publicError(context,422,"SCL_CATALOG_INVALID",cat.error);
+                const int offset=body["offset"].toInt();const auto report=body["report"].toString();
+                QJsonObject reply{{"schemaVersion","1"},{"projectId",projectId},{"sha256",body["sha256"]},{"ied",body["ied"]},{"accessPoint",body["accessPoint"]},{"offset",offset}};
+                QJsonArray page;int total=0;
+                if(body["ied"].toString().isEmpty()) {
+                    for(const auto &v:cat.devices){if(total>=offset&&page.size()<100)page.append(v);++total;}
+                    reply["devices"]=page;
+                } else {
+                    reply["reports"]=cat.reports;
+                    for(const auto &v:cat.points) {
+                        if(!report.isEmpty()&&!v.toObject()["reports"].toArray().contains(report))continue;
+                        if(total>=offset&&page.size()<100)page.append(v);
+                        ++total;
+                    }
+                    reply["points"]=page;
+                }
+                reply["total"]=total;
+                if(!allowed(current(),projectId,true,false))return denied(context);
+                return transport::HttpResponse::json(reply);
+            }
             if(mode==Mode::UploadPdf){
                 if(!m_pdfReader)return publicError(context,503,"PDF_READER_UNAVAILABLE",QStringLiteral("PDF导入服务尚未启用"));
                 const auto parsed=QJsonDocument::fromJson(bodyBytes);if(!parsed.isObject()||parsed.object().value("projectId")!=projectId)return invalid();
@@ -620,7 +695,7 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
             if(snapshot.revision.rowVersion!=expectedRevision||snapshot.setup.rowVersion!=expectedSetup||snapshot.revision.status!=ProjectRevisionStatus::Draft||snapshot.revision.basedOnRevisionId!=snapshot.project.activeRevisionId)
                 return publicError(context,409,"ENGINEERING_VERSION_CONFLICT",QStringLiteral("工程或草稿已变化，请重新读取"));
             if(!fixedBusiness.isEmpty()&&snapshot.setup.rowVersion&&data.value("scheme").toString()!=fixedBusiness)return businessConflict();
-            if(mode==Mode::Save){QElapsedTimer timer;timer.start();auto input=body.value("setup").toObject();if(!materialize(&input,data,[&](const QJsonObject &file){return m_pdfUploads.resolve(uploadOwner,file.value("uploadId").toString(),file.value("fileId").toString(),file.value("sha256").toString()).bytes;})||input.value("projectId")!=projectId)return invalid(QStringLiteral("输入资料或原文件引用无效"));
+            if(mode==Mode::Save){QElapsedTimer timer;timer.start();auto input=body.value("setup").toObject();if(!materialize(&input,data,[&](const QJsonObject &file){return m_pdfUploads.resolve(uploadOwner,file.value("uploadId").toString(),file.value("fileId").toString(),file.value("sha256").toString()).bytes;},[&](const QJsonObject &f){return m_sclUploads.resolve(uploadOwner,f["uploadId"].toString(),f["fileId"].toString(),f["sha256"].toString()).bytes;})||input.value("projectId")!=projectId)return invalid(QStringLiteral("输入资料或原文件引用无效"));
                 qCDebug(engineeringLog)<<"materialized input ms="<<timer.elapsed();
                 const auto serialized=QJsonDocument(input).toJson(QJsonDocument::Compact);QJsonObject checked;QString error;if(!decodeEngineeringSetup(serialized,&checked,&error))return invalid(error);
                 if(!fixedBusiness.isEmpty()&&checked.value("scheme").toString()!=fixedBusiness)return businessConflict();

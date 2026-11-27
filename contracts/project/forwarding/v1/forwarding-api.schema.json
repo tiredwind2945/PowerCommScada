@@ -185,9 +185,7 @@
         "bindingId",
         "channelId",
         "nodeId",
-        "enabled",
-        "ioa",
-        "typeId"
+        "enabled"
       ],
       "properties": {
         "bindingId": {
@@ -230,8 +228,71 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255
+        },
+        "protocol": {
+          "const": "iec61850"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mmsType": {
+          "enum": [
+            "single_point",
+            "double_point",
+            "analog",
+            "integer"
+          ]
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "ioa",
+            "typeId"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "protocol"
+                ]
+              },
+              {
+                "required": [
+                  "reference"
+                ]
+              },
+              {
+                "required": [
+                  "mmsType"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "protocol",
+            "reference",
+            "mmsType"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "ioa"
+                ]
+              },
+              {
+                "required": [
+                  "typeId"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     },
     "sourcePoint": {
       "type": "object",

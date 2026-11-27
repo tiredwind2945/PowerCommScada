@@ -18,7 +18,7 @@ bool validateEngineeringPointBaseline(const EngineeringPointBaseline &r) {
     // records are checked by the repository and the package catalog separately.
     const auto channel=r.origin["channelId"].toString();
     QJsonObject g{{"templateVersion",EngineeringTemplateVersion},
-        {"channels",QJsonObject{{channel,QJsonObject{{"nodeId","unassigned"},{"protocolId","iec104"},{"enabled",false},{"iec104Client",QJsonValue::Null}}}}},
+        {"channels",QJsonObject{{channel,QJsonObject{{"nodeId","unassigned"},{"protocolId",r.origin.contains("mmsType")?"iec61850":"iec104"},{"enabled",false},{"iec104Client",QJsonValue::Null}}}}},
         {"points",QJsonObject{{r.pointId,r.point}}},{"origins",QJsonObject{{r.pointId,r.origin}}},
         {"equipment",QJsonObject{}},{"screens",QJsonObject{}},{"screenKeys",QJsonObject{}},
         {"inputSha256",QString(64,'0')},{"revisionRowVersion","1"}};

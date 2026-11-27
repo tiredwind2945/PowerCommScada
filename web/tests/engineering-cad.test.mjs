@@ -4,7 +4,7 @@ import {webcrypto} from 'node:crypto';
 import {parseCadDxf} from '../features/screens/cad-layout.mjs';
 import {validateCadBackground,fitCadTransform,refitCadScene,sceneToCad} from '../features/screens/cad-background.mjs';
 import {validateScene,moveElements} from '../features/screens/model.mjs';
-import {makeCadScene,placeCadEquipment,removeCadEquipment,fetchEngineeringDrawing,moveCadEquipment} from '../features/screens/engineering/cad-engineering.mjs';
+import {makeCadScene,placeCadEquipment,removeCadEquipment,fetchEngineeringDrawing,moveCadEquipment,confirmCadEquipmentPosition} from '../features/screens/engineering/cad-engineering.mjs';
 import {createCadWorkerClient} from '../features/screens/cad-worker-client.mjs';
 import {readSetupFile} from '../features/project/setup-client.mjs';
 globalThis.crypto ||= webcrypto;
@@ -50,6 +50,16 @@ test('moving a provisional equipment group marks a manual position and preserves
   assert.equal(moved.elements[0].x,290);assert.equal(moved.elements[0].y,225);assert.deepEqual(validateScene(moved),[]);
   const orphan=structuredClone(moved);delete orphan.elements[0].equipmentId;assert.ok(validateScene(orphan).length);
   const invalid=structuredClone(moved);invalid.elements[0].placementStatus='surveyed';assert.ok(validateScene(invalid).length);
+});
+test('confirming the current position changes only the selected provisional markers',()=>{
+  const first=placeCadEquipment(blank(),device,points,{x:250.25,y:200.125});
+  const original=placeCadEquipment(first,{...device,equipmentId:'device-2',pointBindings:[]},points,{x:500,y:400});
+  const provisional={...original,elements:original.elements.map(element=>({...element,placementStatus:'provisional'}))};
+  const expected=structuredClone(provisional);
+  expected.elements.filter(element=>element.equipmentId===device.equipmentId).forEach(element=>{element.placementStatus='manual';});
+  assert.deepEqual(confirmCadEquipmentPosition(provisional,device.equipmentId),expected);
+  assert.ok(provisional.elements.every(element=>element.placementStatus==='provisional'));
+  assert.deepEqual(validateScene(expected),[]);
 });
 test('engineering original reads use scoped download and verify exact bytes before conversion',async()=>{
   const bytes=new TextEncoder().encode(dxf),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');let url;

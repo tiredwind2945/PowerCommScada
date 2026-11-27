@@ -191,7 +191,10 @@ bool ForwardTlsSession::sendPrepare(const PrepareForwardConfig &request)
         if (!m_hello.capabilities.contains(capability)
             || (knownOptionalForwardCapabilities().contains(capability)
                 && !m_guard.welcome()->negotiatedCapabilities.contains(capability))) return false;
-    if (QJsonDocument::fromJson(request.projectModelJson).object().contains("iec61850Resources")
+    const auto model=QJsonDocument::fromJson(request.projectModelJson).object();
+    if(model.contains("scadaMmsAcquisitionV1")&&(!request.requiredCapabilities.contains("iec61850EngineeringV1")
+        ||!m_guard.welcome()->negotiatedCapabilities.contains("iec61850EngineeringV1")))return false;
+    if (model.contains("iec61850Resources")
         && (!m_guard.welcome()->negotiatedCapabilities.contains("iec61850ResourcesV1")
             || !m_guard.welcome()->negotiatedCapabilities.contains("iec61850DataV1")
             || !request.requiredCapabilities.contains("iec61850ResourcesV1")
@@ -225,6 +228,9 @@ bool ForwardTlsSession::sendPrepareBundle(const PrepareForwardConfig &request,
         if (!m_hello.capabilities.contains(cap)
             || (knownOptionalForwardCapabilities().contains(cap)
                 && !w->negotiatedCapabilities.contains(cap))) return false;
+    if(runtimeBundleHasMms(bundle))
+        for(const auto cap:{"iec61850BundleV1","iec61850ResourcesV1","iec61850DataV1"})
+            if(!request.requiredCapabilities.contains(cap)||!w->negotiatedCapabilities.contains(cap))return false;
     RuntimeBundleMessage begin;
     begin.identity = {request.context.projectId, request.context.nodeId, request.context.instanceId,
         request.context.publicationId, request.context.configRevision, request.context.sessionEpoch,

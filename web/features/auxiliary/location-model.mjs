@@ -30,7 +30,11 @@ export async function loadLocationCatalog(client, revisionId, signal, {retainSce
         if(body.revisionId!==revisionId||body.rowVersion!==item.rowVersion)throw new Error('位置图版本已变化，请重新读取工程。');
         bytes+=new TextEncoder().encode(JSON.stringify(body.scene)).length;
         if(bytes>16*1024*1024)throw new Error('工程位置图读取超过16MiB，请拆分工程画面。');
-        const entry=locationEntry(body.scene,body.rowVersion);if(entry)entries.push(retainScenes?{...entry,scene:body.scene}:entry);
+        const entry=locationEntry(body.scene,body.rowVersion);
+        if(entry){
+          entry.name=item.name??entry.name;
+          entries.push(retainScenes?{...entry,scene:body.scene}:entry);
+        }
       }catch(error){failed=true;throw error;}
     }
   }));

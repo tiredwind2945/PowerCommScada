@@ -245,6 +245,9 @@ RuntimeModelValidation FrameworkAppRuntimeModelValidator::validate(QByteArrayVie
     if (document.toJson(QJsonDocument::Compact)!=bytes) return {false,"FRAMEWORK_MODEL_NOT_CANONICAL"};
     const auto originalObject=document.object();
     auto nativeObject=originalObject;
+    const auto engineering=nativeObject.take("scadaMmsAcquisitionV1");
+    if(!engineering.isUndefined() && (engineering!=QJsonValue(true)||!originalObject.contains("iec61850Resources")))
+        return {false,"MMS_ENGINEERING_MODEL_INVALID"};
     const auto extension=nativeObject.take("scadaDerivedInputs");
     const auto evExtension=nativeObject.take("ev8000Outputs");
     if(!extension.isUndefined()&&!PowerComm::ForwardWire::derivedModelEnvelope(extension))return {false,"MODEL_DERIVED_EXTENSION_INVALID"};
@@ -342,7 +345,7 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
 #if defined(POWERCOMMSCADA_WITH_FRAMEWORK_APP_VALIDATION)
     if (!output || input.isEmpty() || input.size()>ForwardConfigCodec::MaximumModelBytes) return false;
     const auto original=QJsonDocument::fromJson(input.toByteArray()).object();
-    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources","scadaDerivedInputs","ev8000Outputs"};
+    static const QSet<QString> keys{"schemaVersion","forwardConflictPolicy","channelFailurePolicy","points","channels","bindings","mappings","mappingGroups","forwardRules","iec61850Resources","scadaMmsAcquisitionV1","scadaDerivedInputs","ev8000Outputs"};
     for (auto it=original.constBegin();it!=original.constEnd();++it) if (!keys.contains(it.key())) return false;
     auto normalized=original;const auto evIds=normalizeEv8000Channels(&normalized);
     const auto decoded=PowerComm::App::ProjectModelJsonCodec::decode(QJsonDocument(normalized).toJson(QJsonDocument::Compact));
@@ -350,9 +353,10 @@ bool FrameworkAppRuntimeModelValidator::canonicalize(QByteArrayView input,QByteA
     const auto encoded=PowerComm::App::ProjectModelJsonCodec::encode(decoded.value());
     if (!encoded) return false;
     auto object=QJsonDocument::fromJson(encoded.value()).object();
-    auto inputModel=normalized;inputModel.remove("iec61850Resources");inputModel.remove("scadaDerivedInputs");inputModel.remove("ev8000Outputs");
+    auto inputModel=normalized;inputModel.remove("iec61850Resources");inputModel.remove("scadaMmsAcquisitionV1");inputModel.remove("scadaDerivedInputs");inputModel.remove("ev8000Outputs");
     if (!onlyKnownFields(inputModel,object)) return false;
     restoreEv8000Channels(&object,evIds);
+    if (original.contains("scadaMmsAcquisitionV1"))object["scadaMmsAcquisitionV1"]=original["scadaMmsAcquisitionV1"];
     if (original.contains("iec61850Resources")) object.insert("iec61850Resources",original.value("iec61850Resources"));
     if(original.contains("scadaDerivedInputs"))object["scadaDerivedInputs"]=original["scadaDerivedInputs"];
     if(original.contains("ev8000Outputs"))object["ev8000Outputs"]=original["ev8000Outputs"];
@@ -395,6 +399,7 @@ bool FrameworkAppRuntimeModelValidator::inputBindings(QByteArrayView input,QHash
         } else if (const auto *address=std::get_if<Iec61850Address>(&binding.address)) {
             if (channel->protocol!=ProtocolKind::Iec61850 || address->access!=Iec61850Access::Observe) return false;
             source.sourceProtocol="iec61850";
+            if (address->doublePoint) source.valueKind="doublePoint";
         } else return false;
         result.insert(binding.pointId.value,source);
     }
@@ -476,6 +481,7 @@ bool FrameworkAppRuntimeModelValidator::catalogMetadataImpl(QByteArrayView input
             if (address->typeId == 15 || address->typeId == 16 || address->typeId == 37)
                 metadata.valueKind = QStringLiteral("counter");
         } else if (const auto *address = std::get_if<Iec61850Address>(&binding.address)) {
+            if (address->doublePoint) metadata.valueKind = QStringLiteral("double_point");
             eligible = eligible && channel->protocol == ProtocolKind::Iec61850
                 && address->access == Iec61850Access::Observe;
         } else eligible = false;

@@ -1,3 +1,4 @@
+#include "powercommscada/project/SclAcquisition.h"
 #include "powercommscada/project/EngineeringReview.h"
 #include "powercommscada/project/EngineeringPointBaseline.h"
 #include "powercommscada/project/PackageRecoverySourceCatalog.h"
@@ -7,6 +8,7 @@
 #include "../support/central_engineering_input.h"
 #include <algorithm>
 #include "powercommscada/business/auxiliary/EngineeringPlanner.h"
+#include "powercommscada/business/auxiliary/LocationDrawingNames.h"
 #include "powercommscada/project/EngineeringSetup.h"
 #include "powercommscada/project/EngineeringSourceOrder.h"
 #include <QCryptographicHash>
@@ -72,6 +74,45 @@ EngineeringSnapshot runtimeDraft(const QByteArray &table=QStringLiteral("RTU,名
 class EngineeringSetupTest:public QObject {
     Q_OBJECT
 private slots:
+    void stationSclSelectionKeepsOriginalAndPointIdentity() {
+        using namespace powercommscada::project;
+        QFile file(QFINDTESTDATA("../forward/data/iec61850_minimal.scd"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto xml=file.readAll();
+        const auto catalog=inspectStationScl(xml,"IED1","S1");
+        QVERIFY2(catalog.error.isEmpty(),qPrintable(catalog.error));QCOMPARE(catalog.points.size(),2);
+        const auto select=[&](QByteArray bytes,QJsonArray reports,QJsonArray points,QJsonObject instances={}){
+            const auto sha=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+            QJsonObject selection{{"ied","IED1"},{"accessPoint","S1"},{"sha256",sha},{"reports",reports},{"points",points},{"reportInstances",instances}};
+            return selectSclPoints({{"channelId","channel"},{"mms",selection}},
+                {{sha,QJsonObject{{"sha256",sha},{"bytes",bytes.size()},{"packed",QString::fromLatin1(qCompress(bytes).toBase64())}}}});
+        };
+        const auto report=catalog.reports.first().toObject()["key"].toString();
+        const auto key=catalog.points.first().toObject()["key"].toString();
+        auto missingConfRev=xml;
+        missingConfRev.replace("configRef=\"true\"","configRef=\"false\"");
+        const auto unavailable=inspectStationScl(missingConfRev,"IED1","S1");
+        QVERIFY(!unavailable.reports.first().toObject()["subscribable"].toBool());
+        QVERIFY(!select(missingConfRev,{report},{key}).error.isEmpty());
+        auto numericFlags=xml;
+        numericFlags.replace("dataSet=\"true\"","dataSet=\"1\"");
+        QVERIFY(select(numericFlags,{report},{key}).error.isEmpty());
+        const auto valid=select(xml,{report},{key});
+        QVERIFY2(valid.error.isEmpty(),qPrintable(valid.error));
+        QCOMPARE(valid.points.size(),1);
+        QVERIFY(!valid.points.first().toObject()["timestamp"].toString().isEmpty());
+        const auto revised=select(xml+"\n",{report},{key});
+        QCOMPARE(valid.points.first().toObject()["id"],revised.points.first().toObject()["id"]);
+        QVERIFY(!select(xml,{"unknown"},{key}).error.isEmpty());
+        QVERIFY(!select(xml,{report},{key,key}).error.isEmpty());
+        QVERIFY(!inspectStationScl("<!DOCTYPE SCL><SCL/>").error.isEmpty());
+        xml.replace("RptEnabled max=\"1\"","RptEnabled max=\"3\"");
+        QVERIFY(!select(xml,{report},{key}).error.isEmpty());
+        const auto indexed=select(xml,{report},{key},{{report,2}});
+        QVERIFY2(indexed.error.isEmpty(),qPrintable(indexed.error));
+        QCOMPARE(indexed.reports.first().toObject()["reference"].toString(),"LLN0$RP$urcb02");
+        QVERIFY(indexed.runtimeXml.contains("name=\"urcb02\""));
+    }
     void historyRetentionPeriodValidationAndPackageRoundTrip() {
         auto record=snapshot().setup;auto input=emptyEngineeringSetup(record.projectId,u"auxiliary");
         for(int days:{1,365,36500}){
@@ -111,11 +152,42 @@ private slots:
         directory.equipment[0].code="TT09";directory.equipment[0].name=QStringLiteral("温度传感器 TT09");
         directory.equipment[1].code="HT09";directory.equipment[1].name=QStringLiteral("湿度传感器 HT09");s.directory.directoryJson=equipment::encodeEquipmentDirectory(directory);
         const auto plan=business::auxiliary::planAuxiliaryLocations(s,documents,directory.stations[0].stationId);
-        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));QCOMPARE(plan.report["locationAnalysis"].toObject()["pages"].toArray().size(),4);
+        QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(encoded(plan.report))));
+        const auto pages=plan.report["locationAnalysis"].toObject()["pages"].toArray();
+        QStringList names;
+        for(const auto &value:pages) {
+            const auto page=value.toObject();
+            const auto name=page.value("name").toString();
+            QCOMPARE(page.value("preview").toObject().value("name").toString(),name);
+            names.append(name);
+        }
+        QCOMPARE(names,(QStringList{"B1","1F","2F",QStringLiteral("1F · SF6")}));
         QCOMPARE(plan.report["locationAnalysis"].toObject()["matched"].toInt(),2);
         QFile report(QDir(evidence).filePath("real-plan.json"));QVERIFY(report.open(QIODevice::WriteOnly));report.write(encoded(plan.report));
         QJsonArray scenes;for(const auto &scene:plan.projection.screens)scenes.append(QJsonDocument::fromJson(scene.sceneJson).object());
         QFile output(QDir(evidence).filePath("real-scenes.json"));QVERIFY(output.open(QIODevice::WriteOnly));output.write(QJsonDocument(scenes).toJson());
+    }
+
+    void locationDrawingNamesUsePageEvidenceAndAvoidUnverifiedFloors() {
+        using business::auxiliary::locationDrawingNames;
+        const auto names=locationDrawingNames({
+            {"explicit","station-a","1F.pdf",{QStringLiteral("二层平面图")},{}},
+            {"basement","station-a","underground.pdf",{QStringLiteral("地下二层布置图")},{}},
+            {"roof","station-a","3F.pdf",{QStringLiteral("屋面层平面图")},{}},
+            {"second","station-a","2F.pdf",{},{}},
+            {"custom","station-a","2F.pdf",{},QStringLiteral("人工位置图")},
+            {"original-1","station-b","PW3586BS-BD0207-08.pdf",{},{}},
+            {"original-2","station-b",QStringLiteral("4.800m层平面布置图.pdf"),{},{}},
+            {"original-3","station-c",QStringLiteral("%%p0.000m层平面布置图.pdf"),{},{}},
+        });
+        QCOMPARE(names.value("explicit"),QString("2F"));
+        QCOMPARE(names.value("basement"),QString("B2"));
+        QCOMPARE(names.value("roof"),QStringLiteral("屋面"));
+        QCOMPARE(names.value("second"),QStringLiteral("2F · 图2"));
+        QCOMPARE(names.value("custom"),QStringLiteral("人工位置图"));
+        QCOMPARE(names.value("original-1"),QStringLiteral("平面图 1"));
+        QCOMPARE(names.value("original-2"),QStringLiteral("标高 4.800m"));
+        QCOMPARE(names.value("original-3"),QString("1F"));
     }
 
     void existingStationDrawingGenerationPreservesSourcesAndManualPositions() {
@@ -129,7 +201,8 @@ private slots:
             {"polygons",QJsonArray{}},{"texts",QJsonArray{}},{"warnings",QJsonArray{}}};
         const auto device=directory.equipment[0];
         QJsonObject word{{"text",device.code},{"bbox",QJsonArray{190,190,210,210}},{"anchorEligible",true}};
-        QJsonObject page{{"number",1},{"sourceOutlinePlan",geometry},{"words",QJsonArray{word}},{"textMethod","recognized"}};
+        QJsonObject page{{"number",1},{"sourceOutlinePlan",geometry},{"words",QJsonArray{word}},
+            {"textMethod","recognized"},{"detectedTitles",QJsonArray{QStringLiteral("二层平面图")}}};
         QJsonObject document{{"fileId","pdf-1"},{"sourceSha256",pdf["sha256"]},{"pageCount",1},{"pages",QJsonArray{page}}};
         using business::auxiliary::planAuxiliaryLocations;
         auto plan=planAuxiliaryLocations(s,{document},station);
@@ -140,6 +213,7 @@ private slots:
         QCOMPARE(plan.report["locationAnalysis"].toObject()["matched"].toInt(),1);
         QCOMPARE(plan.report["locationAnalysis"].toObject()["pending"].toInt(),1);
         auto scene=QJsonDocument::fromJson(plan.projection.screens[0].sceneJson).object();auto elements=scene["elements"].toArray();
+        QCOMPARE(scene.value("name").toString(),QString("2F"));
         auto preview=scene;preview["resources"]=QJsonArray{};
         QCOMPARE(plan.report["locationAnalysis"].toObject()["pages"].toArray()[0].toObject()["preview"].toObject(),preview);
         auto secondPage=page;secondPage["number"]=2;auto multiple=document;multiple["pageCount"]=2;multiple["pages"]=QJsonArray{page,secondPage};
@@ -148,6 +222,7 @@ private slots:
         const auto selectedPlan=planAuxiliaryLocations(s,{multiple},station,selected);QVERIFY(selectedPlan.ready);
         QVERIFY(selectedPlan.sha256!=plan.sha256); // Selection is part of the generation token's evidence.
         QCOMPARE(selectedPlan.report["locationAnalysis"].toObject()["pages"].toArray().size(),1);
+        QCOMPARE(selectedPlan.report["locationAnalysis"].toObject()["pages"].toArray()[0].toObject().value("name").toString(),QString("2F"));
         QCOMPARE(selectedPlan.report["locationAnalysis"].toObject()["matched"].toInt(),1);
         QCOMPARE(selectedPlan.projection.points.size(),s.points.size());
         QVERIFY(has(planAuxiliaryLocations(s,{multiple},station,{QJsonObject{{"fileId","pdf-1"},{"page",3}}}),"LOCATION_SELECTION_CHANGED"));
@@ -156,6 +231,15 @@ private slots:
         s.screens=plan.projection.screens;s.screens[0].sceneJson=encoded(scene);input["generated"]=plan.projection.generated;s.setup.setupJson=encoded(input);
         const auto repeat=planAuxiliaryLocations(s,{document},station);QVERIFY(repeat.ready);QCOMPARE(repeat.projection.screens[0].sceneJson,s.screens[0].sceneJson);
         QCOMPARE(repeat.report["locationAnalysis"].toObject()["preserved"].toInt(),1);
+        auto legacy=scene;legacy["name"]="floor";s.screens[0].sceneJson=encoded(legacy);
+        auto baseline=plan.projection.generated;auto oldScreens=baseline["screens"].toObject();
+        oldScreens[scene.value("screenId").toString()]=legacy;baseline["screens"]=oldScreens;
+        input["generated"]=baseline;s.setup.setupJson=encoded(input);
+        const auto renamed=planAuxiliaryLocations(s,{document},station);QVERIFY(renamed.ready);
+        QCOMPARE(renamed.projection.screens[0].sceneJson,encoded(scene));
+        auto custom=legacy;custom["name"]=QStringLiteral("现场手工楼层名");s.screens[0].sceneJson=encoded(custom);
+        const auto keepName=planAuxiliaryLocations(s,{document},station);QVERIFY(keepName.ready);
+        QCOMPARE(keepName.projection.screens[0].sceneJson,encoded(custom));
         QVERIFY(has(planAuxiliaryLocations(s,{document},"other-station"),"LOCATION_STATION_INVALID"));
         document["sourceSha256"]=QString(64,'f');QVERIFY(has(planAuxiliaryLocations(s,{document},station),"LOCATION_SOURCE_INVALID"));document["sourceSha256"]=pdf["sha256"];
         s.screens.clear();page["words"]=QJsonArray{word,word};document["pages"]=QJsonArray{page};

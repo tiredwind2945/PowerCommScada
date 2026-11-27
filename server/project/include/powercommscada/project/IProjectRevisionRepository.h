@@ -28,6 +28,8 @@ struct DraftRuntimeModelSource
     QHash<QString, QString> sourceChannelNames;
     QVector<int> sourceSelectionIndexes;
     QJsonArray originalOrder;
+    QJsonObject mmsEngineeringSetup;
+    QJsonObject mmsPointOrigins;
 };
 
 // SQL-filtered source picker page. `limit` includes one lookahead row, so the

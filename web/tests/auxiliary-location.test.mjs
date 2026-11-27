@@ -56,11 +56,14 @@ test('floor placements retain every bound device point across 32-point subscript
 });
 test('catalog requests are bounded, skip ordinary screens, and preserve exact revisions',async()=>{
   const scenes=[scene('normal'),scene('floorA',['a']),scene('floorB',['b'])];let active=0,peak=0;
-  const client={list:async()=>({revisionId:'r',screens:scenes.map(s=>({screenId:s.screenId,rowVersion:'1'}))}),get:async id=>{
+  const client={list:async()=>({revisionId:'r',screens:scenes.map(s=>({screenId:s.screenId,rowVersion:'1',name:s.screenId==='floorA'?'1F':s.name}))}),get:async id=>{
     active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,5));active--;
     return {revisionId:'r',rowVersion:'1',scene:scenes.find(s=>s.screenId===id)};
   }};
-  assert.deepEqual((await loadLocationCatalog(client,'r')).map(e=>e.screenId),['floorA','floorB']);
+  const catalog=await loadLocationCatalog(client,'r',undefined,{retainScenes:true});
+  assert.deepEqual(catalog.map(e=>e.screenId),['floorA','floorB']);
+  assert.equal(catalog[0].name,'1F');
+  assert.equal(catalog[0].scene.name,scenes[1].name);
   assert.equal(peak,2);
   await assert.rejects(loadLocationCatalog(client,'changed'),/换版/);
   await assert.rejects(loadLocationCatalog({...client,get:async()=>({revisionId:'other',rowVersion:'1',scene:scenes[1]})},'r'),/版本/);

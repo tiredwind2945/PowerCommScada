@@ -570,7 +570,7 @@ test('a replacement empty project retires an old browser publication hint using 
   const existing=harness([endpoint('GET','/api/v1/publication-tasks',json(task({status:'actual_unknown'})))]);
   assert.equal((await existing.workflow.restoreTask({publicationId})).publicationId,publicationId);existing.done();
 });
-test('missing task plus nonempty, changed or unverifiable project never retires a cached task', async () => {
+test('missing task and incomplete evidence of a replaced project never retire a cached task', async () => {
   const absent = () => endpoint('GET','/api/v1/publication-tasks',json({code:'PUBLICATION_TASK_NOT_FOUND'},404));
   for(const payload of [draftPage([draftItem({basedOnRevisionId:null})],{activeRevisionId:null,projectRowVersion:'1'}),
     draftPage([],{projectRowVersion:'1'}), draftPage([],{activeRevisionId:null,projectRowVersion:'2'}),
@@ -584,6 +584,40 @@ test('missing task plus nonempty, changed or unverifiable project never retires 
     const second=harness([absent(),endpoint('GET','/api/v1/draft-revisions/list',json(draftPage([],{activeRevisionId:null,projectRowVersion:'1'}))),
       endpoint('GET','/api/v1/publication-tasks',json({code:'UNAVAILABLE'},status))]);
     await assert.rejects(second.workflow.restoreTask({publicationId,dispatchAttempted:true}));second.done();
+  }
+});
+test('after the first draft on a replacement project, retire an old hint only after both exact reads and a stable project read', async () => {
+  const cached={publicationId,revisionId,nodeId,dispatchAttempted:true};
+  const firstDraft=draftItem({revisionId:'new-first-draft',basedOnRevisionId:null,revisionNumber:'1'});
+  const page=(fields={})=>endpoint('GET','/api/v1/draft-revisions/list',json(draftPage([firstDraft],{
+    activeRevisionId:null,projectRowVersion:'2',...fields
+  })));
+  const taskAbsent=(query={})=>endpoint('GET','/api/v1/publication-tasks',json({code:'PUBLICATION_TASK_NOT_FOUND'},404),{query});
+  const draftAbsent=()=>endpoint('GET','/api/v1/draft-revisions',json({code:'DRAFT_REVISION_NOT_FOUND'},404),{query:{revisionId}});
+  const candidate=()=>[taskAbsent(),page(),taskAbsent({publicationId}),draftAbsent(),page()];
+  const h=harness([...candidate(),taskAbsent()]);
+  assert.equal(await h.workflow.restoreTask(cached),null);
+  h.done();
+  const concurrent=harness([...candidate(),endpoint('GET','/api/v1/publication-tasks',json(task({
+    publicationId:'new-task',revisionId:'new-first-draft',status:'actual_unknown'
+  })),{query:{}})]);
+  assert.equal((await concurrent.workflow.restoreTask(cached)).publicationId,'new-task');
+  concurrent.done();
+  const exact=harness([taskAbsent(),page(),endpoint('GET','/api/v1/publication-tasks',json(task({
+    status:'actual_unknown'
+  })),{query:{publicationId}})]);
+  assert.equal((await exact.workflow.restoreTask(cached)).publicationId,publicationId);
+  exact.done();
+  for(const evidence of [
+    [endpoint('GET','/api/v1/draft-revisions',json(draft({basedOnRevisionId:null})),{query:{revisionId}})],
+    [endpoint('GET','/api/v1/draft-revisions',json({code:'NOT_FOUND'},404),{query:{revisionId}})],
+    [endpoint('GET','/api/v1/draft-revisions',json({code:'DRAFT_ACCESS_DENIED'},403),{query:{revisionId}})],
+    [draftAbsent(),page({projectRowVersion:'3'})],
+    [draftAbsent(),endpoint('GET','/api/v1/draft-revisions/list',json(draftPage([],{activeRevisionId:'active-new'})))],
+  ]) {
+    const locked=harness([taskAbsent(),page(),taskAbsent({publicationId}),...evidence]);
+    await assert.rejects(locked.workflow.restoreTask(cached));
+    locked.done();
   }
 });
 const originalTask=fields=>task({sourceRowVersion:revisionRowVersion,artifactRowVersion,...fields});

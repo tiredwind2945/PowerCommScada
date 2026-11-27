@@ -1,0 +1,59 @@
+/* Shared scrollbars for the document, workspace panels and monitoring Shadow DOM. */
+:where(html:has(.pc-app-shell), .pc-app-shell, .aux-app) {
+  --pc-scrollbar-thumb:#8a9fb5;
+  --pc-scrollbar-hover:#5d809f;
+  --pc-scrollbar-active:#3e678b;
+  --pc-scrollbar-track:transparent;
+}
+:where(html:has(.pc-app-shell[data-business=auxiliary]), .pc-app-shell[data-business=auxiliary], .pc-app-navigation, .aux-app[data-theme=tech]) {
+  --pc-scrollbar-thumb:#3878a8;
+  --pc-scrollbar-hover:#56a3ce;
+  --pc-scrollbar-active:#77d4ee;
+}
+.aux-app[data-theme=dark] {
+  --pc-scrollbar-thumb:#61758c;
+  --pc-scrollbar-hover:#829bb5;
+  --pc-scrollbar-active:#a2bad0;
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *) {
+  --pc-scrollbar-colors:var(--pc-scrollbar-thumb) var(--pc-scrollbar-track);
+  scrollbar-width:thin;
+  scrollbar-color:var(--pc-scrollbar-colors);
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .aux-app):hover,
+:is(.pc-app-shell, .aux-app) :where(*):hover {
+  --pc-scrollbar-colors:var(--pc-scrollbar-hover) var(--pc-scrollbar-track);
+  scrollbar-color:var(--pc-scrollbar-colors);
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar {
+  width:8px;
+  height:8px;
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-track,
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-corner {
+  background:var(--pc-scrollbar-track);
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-thumb {
+  min-height:32px;
+  min-width:32px;
+  border:2px solid transparent;
+  border-radius:8px;
+  background:var(--pc-scrollbar-thumb);
+  background-clip:padding-box;
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-thumb:hover {
+  background-color:var(--pc-scrollbar-hover);
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-thumb:active {
+  background-color:var(--pc-scrollbar-active);
+}
+:where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *)::-webkit-scrollbar-button {
+  display:none;
+  width:0;
+  height:0;
+}
+@media (forced-colors:active) {
+  :where(html:has(.pc-app-shell), .pc-app-shell, .pc-app-shell *, .aux-app, .aux-app *) {
+    scrollbar-color:auto;
+  }
+}

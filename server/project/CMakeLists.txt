@@ -216,3 +216,6 @@ target_link_libraries(powercommscada_project PRIVATE powercommscada_report)
 
 target_sources(powercommscada_project PRIVATE src/package/StatisticsPackageCodec.cpp)
 target_link_libraries(powercommscada_project PRIVATE powercommscada_statistics)
+
+target_sources(powercommscada_project PRIVATE src/engineering/SclAcquisition.cpp)
+target_link_libraries(powercommscada_project PRIVATE Qt6::Xml)

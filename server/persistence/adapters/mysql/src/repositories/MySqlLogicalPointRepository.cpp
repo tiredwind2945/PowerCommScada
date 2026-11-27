@@ -1,3 +1,4 @@
+#include "../infrastructure/MmsPartitionInputsPrivate.h"
 #include "../infrastructure/ControlConfigurationStorage.h"
 #include "powercommscada/project/ForwardingConfiguration.h"
 #include "../infrastructure/MySqlDriverRegistration.h"
@@ -263,7 +264,20 @@ MySqlLogicalPointRepository::publishedForwardInputBindings(
     QHash<QString,integration::forward_::PublishedInputBinding> converted;
     for (auto it=legacy.value().cbegin();it!=legacy.value().cend();++it)
         converted.insert(it.key(),{it->bindingId,it->channelId,it->ioa,it->typeId,it->enabled});
+    if (!appendMmsPartitionInputs(m_impl->database, projectId, revisionId, nodeId, std::nullopt, selectedPoints, converted))
+        return Result::failure(error(DbErrorCode::InvalidData, QStringLiteral("分块 MMS 绑定与发布计划不一致"),
+                                     QStringLiteral("PUBLISHED_MMS_PARTITION_INPUT_INVALID")));
     return Result::success(std::move(converted));
+}
+
+DbResult<QJsonObject> MySqlLogicalPointRepository::mmsEngineeringOrigins(QStringView revisionId)
+{
+    QJsonObject origins;
+    if (!m_impl->owner.isOwnerThread() || revisionId.isEmpty() ||
+        !loadMmsEngineeringOrigins(m_impl->database,revisionId,origins))
+        return DbResult<QJsonObject>::failure(error(DbErrorCode::InvalidData,
+            QStringLiteral("无法核验 MMS 测点来源"),QStringLiteral("MMS_ORIGINS_INVALID")));
+    return DbResult<QJsonObject>::success(std::move(origins));
 }
 
 DbResult<bool> MySqlLogicalPointRepository::historyRecordingEnabled(QStringView revisionId)
