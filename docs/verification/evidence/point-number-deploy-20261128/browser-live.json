@@ -1,0 +1,104 @@
+{
+  "passed": true,
+  "viewport": {
+    "width": 1366,
+    "height": 900
+  },
+  "loginVerified": true,
+  "importUiTested": true,
+  "yurenBlocked": true,
+  "zeroBasedToOneBased": true,
+  "engineeringWrites": 0,
+  "initialConsole": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "initialHttp": [
+    {
+      "status": 401,
+      "path": "/api/v1/auth/me",
+      "code": "AUTH_SESSION_INVALID"
+    },
+    {
+      "status": 404,
+      "path": "/api/v1/publication-tasks",
+      "code": "PUBLICATION_TASK_NOT_FOUND"
+    }
+  ],
+  "errors": [],
+  "warnings": 0,
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/api/v1/web/host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/business"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/business"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/web/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions/list"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/draft-revisions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/publication-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/engineering/setup"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/engineering/check-point-file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/engineering/check-point-file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout"
+    }
+  ]
+}

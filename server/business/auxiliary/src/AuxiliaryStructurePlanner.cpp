@@ -69,6 +69,7 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
      headerRow=header.row;
     }
     QStringList headers;QJsonArray samples;int nameColumn=-1,numberColumn=-1,contextColumn=-1,ordinalColumn=-1;bool seenHeader=false;int count=0;
+    EngineeringPointTableSequence sourceSequence;
     auto consume=[&](const Import::Record &record){
      if(record.row<headerRow)return true;
      if(!seenHeader){seenHeader=true;headers=record.cells;
@@ -81,15 +82,17 @@ EngineeringPlan planAuxiliaryStructure(const EngineeringSnapshot &snapshot,const
        if(matches.size()>1){issue("NAME_COLUMN_AMBIGUOUS",QStringLiteral("点名列不唯一"),fileId,record.row);return false;}
        if(matches.size()==1)nameColumn=matches.first();
       }
-      if(automatic)for(int i=0;i<headers.size();++i)if(headers[i].trimmed()==QStringLiteral("序号")){if(ordinalColumn>=0){issue("HEADER_AMBIGUOUS",QStringLiteral("序号列不唯一，请明确核对点表"),fileId,record.row);return false;}ordinalColumn=i;}
+      if(const auto error=sourceSequence.readHeader(headers)){issue(error->code,error->message,fileId,record.row);return false;}
+      ordinalColumn=sourceSequence.ordinalColumn();
       for(int i=0;i<headers.size();++i)if(QSet<QString>{"间隔","回路","间隔名称","回路名称"}.contains(headers[i].trimmed()))contextColumn=i;
       for(int i=0;i<headers.size();++i)if(QRegularExpression("RTU|序号|编号|源点编码",QRegularExpression::CaseInsensitiveOption).match(headers[i]).hasMatch()){numberColumn=i;break;}
       if(nameColumn<0||nameColumn>=headers.size()){issue("NAME_COLUMN_REQUIRED",QStringLiteral("无法识别点名列"),fileId,record.row);return false;}return true;}
      if(record.cells.join("").trimmed().isEmpty()&&record.errors.isEmpty())return true;
      if(file.contains("dataEndRow")&&record.row>file.value("dataEndRow").toInt())return true;
-     if(automatic&&ordinalColumn>=0){const auto ordinal=record.cells.value(ordinalColumn).trimmed();if(record.errors.isEmpty()&&(ordinal==QStringLiteral("编制")||ordinal==QStringLiteral("审核")))return true;bool ok=false;const auto n=ordinal.toUInt(&ok);if(!ok||!n||n>1000000||!QRegularExpression("^[0-9]+$").match(ordinal).hasMatch()){issue("AUTO_ORDINAL_INVALID",QStringLiteral("数据行的序号不明确，请核对点表范围"),fileId,record.row);return true;}}
+     if(automatic&&ordinalColumn>=0){const auto ordinal=record.cells.value(ordinalColumn).trimmed();if(record.errors.isEmpty()&&(ordinal==QStringLiteral("编制")||ordinal==QStringLiteral("审核")))return true;}
      if(++rowCount>MaximumEngineeringRows){issue("ROW_LIMIT",QStringLiteral("点表总行数超过%1").arg(MaximumEngineeringRows),fileId,record.row);return false;}++count;
      if(!record.errors.isEmpty()){issue("ROW_INVALID",QStringLiteral("点表含无法读取的单元格"),fileId,record.row);return true;}
+     if(const auto error=sourceSequence.readRow(record.cells,record.row,sheet.isEmpty()?file.value("name").toString():sheet)){issue(error->code,error->message,fileId,record.row);return true;}
      if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
      const auto name=record.cells.value(nameColumn).trimmed();if(name.isEmpty()){issue("POINT_NAME_REQUIRED",QStringLiteral("点名为空"),fileId,record.row);return true;}
      const auto recordId=id("record",{channelId,fileId,sheet,QString::number(record.row)});

@@ -248,25 +248,31 @@ export function ProjectSetup({context}) {
     setImportNotice({title:'点表检查未完成',names,issues:[{message:error.status===0?'点表检查未完成，请检查网络后重新选择文件。':error.message||'无法读取点表，请检查文件后重新选择。'}],issueCount:1});
   }
   function revealCentralAdvanced(channelId){if(sharedAcquisition&&!channelEditor){const index=inputRef.current?.sources.findIndex(source=>source.channelId===channelId);if(index>=0)editChannel(index);}requestAnimationFrame(()=>{const advanced=sharedAcquisition?document.querySelector('.ps-channel-editor .ps-central-advanced'):sourceRefs.current.get(channelId)?.querySelector('.ps-central-advanced');if(advanced)advanced.open=true;});}
-  async function checkImportedFiles(data,uploads,isCurrent,showSuccess=false){
-    const issues=[],evidence=[],warnings=[];let issueCount=0;
-    setImportWarnings(previous=>previous.filter(item=>!uploads.some(file=>file.fileId===item.fileId)));
+  async function checkImportedFiles(data,uploads,isCurrent,showSuccess=false,commitFiles){
+    const issues=[],evidence=[],warnings=[];let issueCount=0,requiresSourceFix=false;
     for(const file of uploads){
       const source=data.sources.find(source=>source.files.some(item=>item.fileId===file.fileId));
       if(!isCurrent())return;
       setImportProgress({phase:'checking',name:file.name,index:uploads.indexOf(file)+1,total:uploads.length});
       const result=await client.checkPointFile({channelId:source.channelId,file});
       if(!isCurrent())return;
+      requiresSourceFix ||= result.issues.some(issue=>['POINT_NUMBER_SEQUENCE_GAP','POINT_NUMBER_INVALID','AUTO_ORDINAL_INVALID'].includes(issue.code));
       evidence.push(...result.files.map(entry=>({...entry,sourceSha256:file.sha256,sourceSettingsSignature:fileReviewSignature(file)})));issueCount+=result.issueCount;
       for(const issue of result.issues)if(issues.length<20)issues.push({...issue,name:file.name});warnings.push({fileId:file.fileId,sha256:file.sha256,signature:warningSignature(file),items:result.warnings||[]});
     }
     if(!isCurrent())return;
+    if(requiresSourceFix){
+      setImportNotice({title:'点表检查未通过',names:uploads.map(file=>file.name),issues,issueCount,requiresSourceFix:true});
+      return false;
+    }
+    commitFiles?.();
     setImportEvidence(previous=>[...previous.filter(item=>!uploads.some(file=>file.fileId===item.fileId)),...evidence]);
     setImportWarnings(previous=>[...previous.filter(item=>!uploads.some(file=>file.fileId===item.fileId)),...warnings]);
     const needSheets=issues.filter(issue=>issue.code==='SHEET_REQUIRED').map(issue=>issue.fileId);
     if(needSheets.length){setImportSheetOpen(previous=>new Set([...previous,...needSheets]));if(sharedAcquisition){const issueSource=data.sources.find(source=>source.files.some(file=>needSheets.includes(file.fileId)));if(issueSource)revealCentralAdvanced(issueSource.channelId);}}
     if(issueCount)setImportNotice({title:'点表检查未通过',names:uploads.map(file=>file.name),issues,issueCount});
     else if(showSuccess&&!warnings.some(entry=>entry.items.length))setMessage('所选工作表内容检查通过；工程生成和发布仍需检查。');
+    return true;
   }
   async function recheckSelectedSheet(data,file){
     if(busyRef.current)return;busyRef.current=true;setBusy(true);setImportNotice(null);
@@ -289,8 +295,8 @@ export function ProjectSetup({context}) {
       else if(index===undefined){for(const f of uploads){const source=sharedAcquisition?newQuickSource():newSource();source.name=f.name.replace(/\.[^.]*$/,'');source.stationName=data.stationInfo?.name||'';source.files=[f];data.sources.push(source);}}
       else {if(sharedAcquisition&&!data.sources[index]&&index===0)data.sources.push(structuredClone(pendingQuickSource.current));const source=data.sources[index];if(sharedAcquisition&&!source.files.length&&source.name==='采集通道'&&uploads.length)source.name=uploads[0].name.replace(/\.[^.]*$/,'');source.files.push(...uploads);}
       validateSetupFiles(data);
-      const cleared=!drawing&&uploads.length?clearSequentialResolutions(data):0;edit(data);if(cleared)setMessage('点表已添加，之前的顺序地址变更确认已清除；请重新检查并核对。');
-      if(sharedAcquisition&&!drawing)await checkImportedFiles(data,uploads,active);
+      const commit=()=>{const cleared=!drawing&&uploads.length?clearSequentialResolutions(data):0;edit(data);if(cleared)setMessage('点表已添加，之前的顺序地址变更确认已清除；请重新检查并核对。');};
+      if(sharedAcquisition&&!drawing)await checkImportedFiles(data,uploads,active,false,commit);else commit();
     }catch(error){if(active()){if(sharedAcquisition&&!drawing)importError(error,[...files].map(file=>file.name));else errorMessage(error);}}finally{busyRef.current=false;if(current.current){setBusy(false);setImportProgress(null);}}
   }
   async function replaceFile(file,index,j,drawing=false){
@@ -298,7 +304,9 @@ export function ProjectSetup({context}) {
     const epoch=context.epoch,projectId=context.project.projectId;const active=()=>current.current&&callbacks.current.epoch===epoch&&callbacks.current.project?.projectId===projectId&&callbacks.current.visible;
     setImportNotice(null);
     if(sharedAcquisition&&!drawing)setImportProgress({phase:'reading',name:file.name,index:1,total:1});
-    try{if(drawing&&/\.dwg$/i.test(file.name))setMessage('正在转换并检查 DWG 原图…');const next=await readSetupFile(file,drawing,cadReadOptions());if(!active())return;const data=structuredClone(inputRef.current);const files=drawing?data.drawings:data.sources[index].files;const prior=files[j],sameFile=next.sha256===prior.sha256&&next.format===prior.format;const addressRule=!drawing&&sharedAcquisition&&(prior.ioaStart!==undefined||!sameFile)?{ioaStart:prior.ioaStart??1}:{};const rowRange=sameFile&&prior.dataEndRow!==undefined?{dataEndRow:prior.dataEndRow}:{};files[j]=sameFile||drawing?{...next,...addressRule,...rowRange,...(!drawing&&sharedAcquisition?{autoRecognize:prior.autoRecognize??true}:{}),...(sameFile&&prior.sheetReviews?{sheetReviews:prior.sheetReviews}:{}),fileId:prior.fileId,mapping:prior.mapping,defaults:prior.defaults,sheetName:prior.sheetName,headerRow:prior.headerRow}:{...next,...addressRule,...(sharedAcquisition?{autoRecognize:true}:{}),fileId:prior.fileId,defaults:prior.defaults};validateSetupFiles(data);const cleared=!drawing&&!sameFile?clearSequentialResolutions(data):0;edit(data);if(!drawing&&!sameFile){setPlan(null);setMessage(cleared?'点表已替换，顺序地址变更确认、工作表和字段映射已清除；请重新检查并核对。':'点表已替换，工作表和字段映射已重置；请核对编号、行顺序和默认值后重新检查。');}if(sharedAcquisition&&!drawing)await checkImportedFiles(data,[files[j]],active);}
+    try{if(drawing&&/\.dwg$/i.test(file.name))setMessage('正在转换并检查 DWG 原图…');const next=await readSetupFile(file,drawing,cadReadOptions());if(!active())return;const data=structuredClone(inputRef.current);const files=drawing?data.drawings:data.sources[index].files;const prior=files[j],sameFile=next.sha256===prior.sha256&&next.format===prior.format;const addressRule=!drawing&&sharedAcquisition&&(prior.ioaStart!==undefined||!sameFile)?{ioaStart:prior.ioaStart??1}:{};const rowRange=sameFile&&prior.dataEndRow!==undefined?{dataEndRow:prior.dataEndRow}:{};files[j]=sameFile||drawing?{...next,...addressRule,...rowRange,...(!drawing&&sharedAcquisition?{autoRecognize:prior.autoRecognize??true}:{}),...(sameFile&&prior.sheetReviews?{sheetReviews:prior.sheetReviews}:{}),fileId:prior.fileId,mapping:prior.mapping,defaults:prior.defaults,sheetName:prior.sheetName,headerRow:prior.headerRow}:{...next,...addressRule,...(sharedAcquisition?{autoRecognize:true}:{}),fileId:prior.fileId,defaults:prior.defaults};validateSetupFiles(data);
+      const commit=()=>{const cleared=!drawing&&!sameFile?clearSequentialResolutions(data):0;edit(data);if(!drawing&&!sameFile){setPlan(null);setMessage(cleared?'点表已替换，顺序地址变更确认、工作表和字段映射已清除；请重新检查并核对。':'点表已替换，工作表和字段映射已重置；请核对编号、行顺序和默认值后重新检查。');}};
+      if(sharedAcquisition&&!drawing)await checkImportedFiles(data,[files[j]],active,false,commit);else commit();}
     catch(error){if(active()){if(sharedAcquisition&&!drawing)importError(error,[file.name]);else errorMessage(error);}}finally{busyRef.current=false;if(current.current){setBusy(false);setImportProgress(null);}}
   }
   function removeSource(index){if(!inputRef.current?.sources?.[index])return;const data=structuredClone(inputRef.current);data.sources.splice(index,1);const cleared=clearSequentialResolutions(data);if(!data.sources.length)pendingQuickSource.current=newQuickSource();edit(data);if(cleared)setMessage('装置已移除，之前的顺序地址变更确认已清除；请重新检查并核对。');}
@@ -691,7 +699,7 @@ export function ProjectSetup({context}) {
     {importNotice&&<Dialog title={importNotice.title} onClose={()=>setImportNotice(null)} footer={<button type="button" className="eg-button eg-button-primary" onClick={()=>setImportNotice(null)}>知道了</button>}>
       <p>{importNotice.names.join('、')}</p><ul className="ps-import-issues">{importNotice.issues.map((issue,index)=><li key={index}>{issue.name&&importNotice.names.length>1?`${issue.name}：`:''}{issue.row>0?`第 ${issue.row} 行：`:''}{issueMessage(issue,business)}{adviceForIssue(issue,business)&&<small>{adviceForIssue(issue,business)}</small>}</li>)}</ul>
       {importNotice.issueCount>importNotice.issues.length&&<p>共 {importNotice.issueCount} 项问题，仅显示前 {importNotice.issues.length} 项。</p>}
-      <p>请替换点表，或在点表高级设置中调整后重新保存。</p>
+      <p>{importNotice.requiresSourceFix?'此次点表未导入，请在原 Excel 中补全连续序号后重新选择文件。':'请替换点表，或在点表高级设置中调整后重新保存。'}</p>
     </Dialog>}
     {centralHeaderSlot&&projectHeader&&createPortal(projectHeader,centralHeaderSlot)}
     <div className={`project-setup${sharedAcquisition?' project-setup--central':''}${context.auxiliarySetup?' pc-task-host':''}${context.localForward?' project-setup--local-forward':''}`}>

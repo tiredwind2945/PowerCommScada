@@ -344,6 +344,11 @@ private slots:
             QTest::newRow(name)<<file<<valid;
         };
         add("csv", "name,typeId,unit\nSwitch,1,\nVoltage,13,V\n", "csv",true);
+        add("point-number-gap",QStringLiteral("点号,sourcePointId,name,typeId\n7,p7,First,1\n9,p9,Second,1\n").toUtf8(),"csv",false);
+        add("ordinal-gap-manual-address",QStringLiteral("序号,sourcePointId,name,ioa,typeId\n7,p7,First,107,1\n9,p9,Second,109,1\n").toUtf8(),"csv",false,{{"autoRecognize",false}});
+        add("fixed-point-number",QStringLiteral("点号,sourcePointId,name,ioa,typeId\n7,p7,First,107,1\n8,p8,Second,109,1\n").toUtf8(),"csv",true);
+        add("zero-based-point-number",QStringLiteral("序号,点号,sourcePointId,name,typeId\n0,0,p0,First,1\n1,1,p1,Second,1\n").toUtf8(),"csv",true);
+        add("zero-based-gap",QStringLiteral("点号,sourcePointId,name,typeId\n0,p0,First,1\n2,p2,Second,1\n").toUtf8(),"csv",false);
         const QJsonObject review{{"sheetName",""},{"ruleVersion",pointNameRuleVersion()},{"units",QJsonArray{QJsonObject{{"signalId","temperature"},{"unit","℃"}}}},{"address",QJsonObject{{"mode","column"},{"column",0},{"offset",16385}}}};
         add("batch-reviewed",QStringLiteral("RTU地址,描述,typeId\n0,气室1:温度,13\n3,气室2:温度,13\n").toUtf8(),"csv",true,{{"sheetReviews",QJsonArray{review}}});
         add("batch-review-duplicate-address",QStringLiteral("RTU地址,描述,typeId\n0,气室1:温度,13\n0,气室2:温度,13\n").toUtf8(),"csv",false,{{"sheetReviews",QJsonArray{review}}});
@@ -357,14 +362,15 @@ private slots:
         add("broken-workbook", "not an XLSX workbook", "xlsx",false);
         for(const auto &[fixture,valid]:QList<QPair<QString,bool>>{
                 {"automatic-two-sheets.xlsx",true},{"device-channel-format.xlsx",true},
-                {"basic-point-number-headers.xlsx",true},{"basic-no-ordinal-headers.xlsx",true},{"basic-name-only.xlsx",true},
+                {"basic-point-number-headers.xlsx",false},{"basic-point-number-continuous.xlsx",true},{"basic-point-number-zero.xlsx",true},
+                {"basic-no-ordinal-headers.xlsx",true},{"basic-name-only.xlsx",true},
                 {"device-channel-unsupported-formula.xlsx",false},
                 {"automatic-multisheet-10000.xlsx",true},{"automatic-multisheet-10001.xlsx",false}}){
             QFile input(QFINDTESTDATA(qPrintable("../fixtures/pointtables/"+fixture)));QVERIFY(input.open(QIODevice::ReadOnly));
             add(qPrintable(fixture),input.readAll(),"xlsx",valid);
         }
         const auto yuren=qEnvironmentVariable("POWERCOMM_YUREN_SAMPLE_XLSX");
-        if(!yuren.isEmpty()){QFile input(yuren);QVERIFY(input.open(QIODevice::ReadOnly));add("real-yuren",input.readAll(),"xlsx",true);}
+        if(!yuren.isEmpty()){QFile input(yuren);QVERIFY(input.open(QIODevice::ReadOnly));add("real-yuren",input.readAll(),"xlsx",false);}
     }
     void acquisitionFileChecksMatchLocalImporterAcrossBusinesses() {
         QFETCH(QJsonObject,file);QFETCH(bool,valid);
@@ -683,6 +689,22 @@ private slots:
         QCOMPARE(wait(h.api.plan(h.planRequest())).status,403);QCOMPARE(h.s->factories.load(),0);
         {QMutexLocker lock(&h.s->mutex);h.s->authorization.bindings={binding(permissions(),identity::ScopeType::Point)};}
         QCOMPARE(wait(h.api.plan(h.planRequest())).status,403);QCOMPARE(h.s->factories.load(),0);
+    }
+    void sequenceGapBlocksGenerationUntilTheSourceIsFixed() {
+        for(const QString business:{"forward","auxiliary","central"}) {
+            Harness h({}, {},business);auto input=QJsonDocument::fromJson(h.s->snapshot.setup.setupJson).object();input["scheme"]=business;
+            auto sources=input["sources"].toArray();auto source=sources[0].toObject();auto file=source["files"].toArray().first().toObject();
+            auto replace=[&](int second){
+                const auto raw=QStringLiteral("点号,sourcePointId,name,typeId\n7,p7,First,1\n%1,p8,Second,1\n").arg(second).toUtf8();
+                file["contentBase64"]=QString::fromLatin1(raw.toBase64());file["sha256"]=QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+                file["mapping"]=QJsonObject{};file["defaults"]=QJsonObject{};file["autoRecognize"]=true;file["ioaStart"]=1;
+                source["files"]=QJsonArray{file};sources[0]=source;input["sources"]=sources;h.s->snapshot.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
+            };
+            replace(9);const auto response=wait(h.api.plan(h.planRequest()));QCOMPARE(response.status,200);const auto blocked=json(response);QVERIFY(!blocked["ready"].toBool());
+            bool gap=false;for(const auto &v:blocked["issues"].toArray())gap|=v.toObject()["code"]=="POINT_NUMBER_SEQUENCE_GAP";QVERIFY(gap);
+            const auto generated=wait(h.api.generate(h.generateRequest(blocked)));QCOMPARE(generated.status,422);QCOMPARE(json(generated)["code"],"ENGINEERING_NOT_READY");QCOMPARE(h.s->writes.load(),0);
+            replace(8);const auto fixed=json(wait(h.api.plan(h.planRequest())));QVERIFY2(fixed["ready"].toBool(),qPrintable(QString::fromUtf8(QJsonDocument(fixed).toJson())));QCOMPARE(h.s->writes.load(),0);
+        }
     }
     void realPlanHasNoSideEffectsAndCannotBeForgedOrUsedAcrossSessions() {
         Harness h;const auto response=wait(h.api.plan(h.planRequest()));QCOMPARE(response.status,200);const auto plan=json(response);QVERIFY(plan["ready"].toBool());QCOMPARE(h.s->writes.load(),0);QVERIFY(!h.s->wrongThread);

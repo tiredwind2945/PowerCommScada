@@ -389,13 +389,17 @@ struct Planner {
         const auto addressReview=sheetReview.value("address").toObject();
         bool headerSeen=false,pointNumberWarned=false,requiredSourceIoa=false;
         quint64 sequenceIndex=0;int excludedRows=0,ordinalColumn=-1,pointNumberColumn=-1,reportedNameColumn=-1;
+        EngineeringPointTableSequence sourceSequence;
         auto consume=[&](const Import::Record &record) {
             if(++scanRows>11000){inputReadIncomplete=true;issue("FILE_ROW_LIMIT",QStringLiteral("单份点表超过 11000 记录扫描预算"),"mapping",channelId,fileId,record.row);return false;}
             if(record.row<headerRow)return true;
             if(!headerSeen) {
                 headerSeen=true;headers=record.cells;
                 if(headers.isEmpty()){inputReadIncomplete=true;issue("HEADER_EMPTY",QStringLiteral("表头为空"),"mapping",channelId,fileId,record.row);return false;}
-                if(file.value("autoRecognize").toBool())for(int i=0;i<headers.size();++i)if(headers[i].trimmed()==QStringLiteral("序号")){if(ordinalColumn>=0){inputReadIncomplete=true;issue("HEADER_AMBIGUOUS",QStringLiteral("序号列不唯一，请明确核对点表"),"mapping",channelId,fileId,record.row);return false;}ordinalColumn=i;}
+                if (const auto error=sourceSequence.readHeader(headers)) {
+                    inputReadIncomplete=true;issue(error->code,error->message,"mapping",channelId,fileId,record.row);return false;
+                }
+                ordinalColumn=sourceSequence.ordinalColumn();
                 if(file.value("autoRecognize").toBool()&&file.value("format")=="xlsx"&&headerRow==1
                    &&(sheet==QStringLiteral("遥信")||sheet==QStringLiteral("遥测"))&&engineering_fields::isDeviceChannelPointTable(headers)) {
                     bool conventionalName=false;for(const auto &header:headers)conventionalName|=engineering_fields::headerMatches(u"name",header);
@@ -438,14 +442,15 @@ struct Planner {
             if(file.value("autoRecognize").toBool()&&ordinalColumn>=0&&record.errors.isEmpty()
                 &&(ordinal==QStringLiteral("编制")||ordinal==QStringLiteral("审核"))){++excludedRows;return true;}
             if(++fileRows>MaximumEngineeringFileRows){inputReadIncomplete=true;issue("ROW_LIMIT_EXCEEDED",QStringLiteral("单份点表超过 %1 行").arg(MaximumEngineeringFileRows),"mapping",channelId,fileId,record.row);return false;}
-            if(file.value("autoRecognize").toBool()&&ordinalColumn>=0) {
-                quint32 ordinalValue=0;if(!decimal(ordinal,1000000,&ordinalValue)||!ordinalValue){sourceIdentityIncomplete=true;issue("AUTO_ORDINAL_INVALID",QStringLiteral("数据行的序号不明确，请核对点表范围"),"mapping",channelId,fileId,record.row);return true;}
-            }
             ++sequenceIndex;
             if(++rowCount>engineeringQuickRowLimit(data["scheme"].toString())){inputReadIncomplete=true;issue("ROW_LIMIT",QStringLiteral("本次全部点表超过 %1 行").arg(engineeringQuickRowLimit(data["scheme"].toString())),"sources",channelId,fileId,record.row);return false;}
             if(samples.size()<5)samples.append(QJsonObject{{"row",record.row},{"cells",QJsonArray::fromStringList(record.cells)}});
             if(record.cells.size()!=headers.size()) {sourceIdentityIncomplete=true;issue("ROW_WIDTH",QStringLiteral("数据列数与表头不一致"),"mapping",channelId,fileId,record.row);return true;}
             if(!record.errors.isEmpty()) {sourceIdentityIncomplete=true;for(const auto &v:record.errors){const auto e=v.toObject();issue(e.value("code").toString(),e.value("message").toString(),"mapping",channelId,fileId,record.row);}return true;}
+            if (const auto error=sourceSequence.readRow(record.cells,record.row,sheet.isEmpty()?file.value("name").toString():sheet)) {
+                inputReadIncomplete=true;sourceIdentityIncomplete=true;
+                issue(error->code,error->message,"mapping",channelId,fileId,record.row);return true;
+            }
             auto sourceCell=[&](const QString &field) {
                 if(mapping.contains(field)){const int index=mapping.value(field).toInt();if(index>=0&&index<record.cells.size()&&!record.cells[index].trimmed().isEmpty())return record.cells[index].trimmed();}
                 return file.value("defaults").toObject().value(field).toString().trimmed();
@@ -487,7 +492,7 @@ struct Planner {
             quint32 sourceNumber=0;
             if(!pointNumberWarned&&pointNumberColumn>=0&&cell("ioa").isEmpty()&&file.contains("ioaStart")
                 &&decimal(record.cells.value(pointNumberColumn).trimmed(),16777215,&sourceNumber)
-                &&sourceNumber!=sequenceIndex&&numbered<=16777215) {
+                &&sourceNumber!=sequenceIndex&&sourceNumber+1!=sequenceIndex&&numbered<=16777215) {
                 pointNumberWarned=true;
                 warnings.append(QJsonObject{{"code","POINT_NUMBER_SEQUENCE_DIFFERENCE"},{"message",
                     QStringLiteral("%1 第 %2 行的点号为 %3，按当前数据行顺序生成的 IOA 为 %4。点号列未作为协议地址；请核对地址规则，如点号就是 IOA，请显式映射信息体地址列。")

@@ -1,0 +1,92 @@
+{
+  "loginVerified": true,
+  "checkRequests": 5,
+  "engineeringWrites": 0,
+  "results": [
+    {
+      "case": "yuren-original",
+      "valid": false,
+      "issueCodes": [
+        "POINT_NUMBER_SEQUENCE_GAP",
+        "POINT_NUMBER_SEQUENCE_GAP",
+        "POINT_NUMBER_SEQUENCE_GAP"
+      ],
+      "issueCount": 3,
+      "firstIssue": [
+        {
+          "channelId": "verify-channel",
+          "code": "POINT_NUMBER_SEQUENCE_GAP",
+          "field": "",
+          "fileId": "verify-point-number",
+          "message": "遥信 第 9 行的点号不连续：上一条为 7，本条为 9，缺少 8。请补全顺序后重新导入。",
+          "resolutionKey": "",
+          "row": 9,
+          "target": "mapping"
+        }
+      ]
+    },
+    {
+      "case": "gap-7-to-9",
+      "valid": false,
+      "issueCodes": [
+        "POINT_NUMBER_SEQUENCE_GAP"
+      ],
+      "issueCount": 1,
+      "firstIssue": [
+        {
+          "channelId": "verify-channel",
+          "code": "POINT_NUMBER_SEQUENCE_GAP",
+          "field": "",
+          "fileId": "verify-point-number",
+          "message": "gap-7-to-9.csv 第 3 行的点号不连续：上一条为 7，本条为 9，缺少 8。请补全顺序后重新导入。",
+          "resolutionKey": "",
+          "row": 3,
+          "target": "mapping"
+        }
+      ]
+    },
+    {
+      "case": "fixed-7-to-8",
+      "valid": true,
+      "issueCodes": [],
+      "issueCount": 0,
+      "firstIssue": []
+    },
+    {
+      "case": "excel-zero-based",
+      "valid": true,
+      "issueCodes": [],
+      "issueCount": 0,
+      "firstIssue": [],
+      "singlePointIoas": [
+        1,
+        2,
+        3
+      ],
+      "analogIoas": [
+        16385,
+        16386
+      ]
+    },
+    {
+      "case": "zero-based-gap",
+      "valid": false,
+      "issueCodes": [
+        "POINT_NUMBER_SEQUENCE_GAP"
+      ],
+      "issueCount": 1,
+      "firstIssue": [
+        {
+          "channelId": "verify-channel",
+          "code": "POINT_NUMBER_SEQUENCE_GAP",
+          "field": "",
+          "fileId": "verify-point-number",
+          "message": "zero-based-gap.csv 第 3 行的序号不连续：上一条为 0，本条为 2，缺少 1。请补全顺序后重新导入。",
+          "resolutionKey": "",
+          "row": 3,
+          "target": "mapping"
+        }
+      ]
+    }
+  ]
+}

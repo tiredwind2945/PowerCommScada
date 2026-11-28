@@ -1,5 +1,6 @@
 #include "EngineeringInspectionSemantics.h"
 #include "EngineeringPointFields.h"
+#include "powercommscada/project/EngineeringAutomaticPointTable.h"
 #include "powercomm/pointtable/PointTableImport.h"
 #include "powercomm/pointtable/XlsxPointTable.h"
 #include "powercomm/pointtable/XlsPointTable.h"
@@ -53,11 +54,13 @@ bool inspectEngineeringInputSemantics(EngineeringInspectionTask &task,const QJso
             const auto format=file["format"].toString(),fileId=file["fileId"].toString();
             const int headerRow=file["headerRow"].toInt();
             QJsonObject mapping;QStringList headers;int rows=0;bool headerSeen=false,consistent=true;
+            EngineeringPointTableSequence sourceSequence;
             auto consume=[&](const Import::Record &record) {
                 if(record.row>11000){consistent=false;return false;}
                 if(record.row<headerRow)return true;
                 if(!headerSeen) {
                     headerSeen=true;headers=record.cells;
+                    if(const auto error=sourceSequence.readHeader(headers))issue(error->code,error->message,record.row);
                     bool blank=true;for(const auto &h:headers)blank&=h.trimmed().isEmpty();
                     if(blank)issue("HEADER_EMPTY",QStringLiteral("表头为空，不能确定字段"),record.row);
                     mapping=resolveColumns(headers,file["mapping"].toObject(),[&](QString code,QString message,QString){
@@ -70,6 +73,9 @@ bool inspectEngineeringInputSemantics(EngineeringInspectionTask &task,const QJso
                 if(file.contains("dataEndRow")&&record.row>file["dataEndRow"].toInt())return true;
                 ++rows;if(++totalRows>100000){consistent=false;return false;}
                 if(record.cells.size()!=headers.size()||!record.errors.isEmpty())return true;
+                if(const auto error=sourceSequence.readRow(record.cells,record.row,report["sheetName"].toString().isEmpty()?file["name"].toString():report["sheetName"].toString())) {
+                    issue(error->code,error->message,record.row);return true;
+                }
                 auto cell=[&](const QString &field) {
                     const int column=mapping.value(field).toInt(-1);
                     if(column>=0&&column<record.cells.size()&&!record.cells[column].trimmed().isEmpty())return record.cells[column].trimmed();

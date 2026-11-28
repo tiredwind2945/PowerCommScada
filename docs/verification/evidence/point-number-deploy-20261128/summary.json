@@ -1,0 +1,57 @@
+{
+  "passed": true,
+  "packageId": "0.1.0-896047b99f22-20261128T010837Z",
+  "releaseEligible": false,
+  "productSource": {
+    "revision": "896047b99f2294a09b9d7ed54c4d9181c8b04164",
+    "dirty": true,
+    "workingDiffSha256": "f91d020ec9ed9300a3147e6ad2a0dd5cd579721da78988c18d9b01d772c5878e"
+  },
+  "frameworkSource": {
+    "revision": "49faf5da31f6c9be116d537f791d1eb7bd5753c0",
+    "dirty": false,
+    "workingDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "instance": [
+    "bf8d846b-5982-44a5-a1d9-501f3463cd20",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "mysql": {
+    "serverUuid": "c3479e81-ea89-11f1-be69-48ea624ba0e3",
+    "port": 56371,
+    "schema": 65
+  },
+  "counts": {
+    "projects": 1,
+    "revisions": 1,
+    "channels": 0,
+    "points": 0,
+    "published": 0
+  },
+  "unchangedEngineeringTables": [
+    "projects",
+    "project_revisions",
+    "project_channels",
+    "logical_points",
+    "project_equipment_directories",
+    "project_screen_scenes",
+    "project_engineering_setups",
+    "project_publication_tasks",
+    "project_publication_batches"
+  ],
+  "configAndCredentialsPreserved": true,
+  "sharedProcessesPreserved": true,
+  "servedResources": 61,
+  "healthChecks": 40,
+  "health": "ok",
+  "service": {
+    "MainPID": "2530843",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  }
+}

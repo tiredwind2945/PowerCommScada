@@ -33,13 +33,24 @@ def workbook(name, sheets):
             archive.writestr(f'xl/worksheets/sheet{index}.xml', f'<worksheet xmlns="{NS}"><dimension ref="A1:{chr(64 + width)}{len(rows)}"/><sheetData>{"".join(data)}</sheetData></worksheet>')
 
 
-workbook('basic-point-number-headers.xlsx', [
+basic_sheets = [
     ('遥信', [['Synthetic fixture title'], ['点号', '遥 信\n描 述', '备注'],
               [1, '温湿度传感器1_室内_通信中断', '0正常、1中断'], [3, '风机1_室内_工作状态', '0停机、1运行'], [4, '备用', '']]),
     ('遥测', [['点号', '遥测描述', '备注（单位）', '备注'],
               [1, '温湿度传感器1_室内_温度', '℃', '值来自设备'], [2, '温湿度传感器1_室内_湿度', '%', ''], [3, '水位传感器1_室内_水位值', 'mm', '']]),
     ('遥控', [['点号', '遥控描述'], [1, '风机1_室内_开机']]),
     ('遥调（备）', [['点号', '遥调描述'], [1, '空调1_室内_温度设定']]),
+]
+workbook('basic-point-number-headers.xlsx', basic_sheets)
+continuous_sheets = [(title, [list(row) for row in rows]) for title, rows in basic_sheets]
+continuous_sheets[0][1][3][0] = 2
+continuous_sheets[0][1][4][0] = 3
+workbook('basic-point-number-continuous.xlsx', continuous_sheets)
+workbook('basic-point-number-zero.xlsx', [
+    ('遥信', [['序号', '点号', '名称'], [0, 0, '风机1_运行状态'],
+              [1, 1, '风机1_故障状态'], [2, 2, '风机1_通信中断']]),
+    ('遥测', [['点号', '遥测描述', '单位'], [0, '温度传感器1_温度', '℃'],
+              [1, '温度传感器1_湿度', '%']]),
 ])
 workbook('basic-no-ordinal-headers.xlsx', [
     ('遥信', [['名称', '备注'], ['风机1_运行状态', '仅供核对']]),

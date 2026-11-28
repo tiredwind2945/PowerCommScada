@@ -6,6 +6,8 @@
 #include <QJsonDocument>
 #include <QTest>
 #include "powercommscada/project/PointNameRecognition.h"
+#include "powercommscada/project/EngineeringInspection.h"
+#include "powercommscada/project/EngineeringStaging.h"
 using namespace powercommscada;
 using namespace powercommscada::project;
 namespace {
@@ -35,13 +37,13 @@ class PointTableHeaderTest:public QObject {
     Q_OBJECT
 private slots:
     void basicWorkbookAcrossThreeSchemes() {
-        const auto raw=read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-headers.xlsx"));QVERIFY(!raw.isEmpty());const auto file=upload(raw);QJsonObject first;
+        const auto raw=read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-continuous.xlsx"));QVERIFY(!raw.isEmpty());const auto file=upload(raw);QJsonObject first;
         for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
             auto s=snapshot(file,scheme);auto plan=planEngineeringSetup(s,{"node-1"},EngineeringPlanDetail::Generation);
             QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));QCOMPARE(plan.projection.points.size(),6);
             int single=0,analog=0;for(const auto &p:plan.projection.points){single+=p.type==LogicalPointType::SinglePoint;analog+=p.type==LogicalPointType::Analog;QCOMPARE(p.iec104Inputs.size(),1);}
             QCOMPARE(single,3);QCOMPARE(analog,3);QVERIFY(has(plan.report,"CONTROL_SHEET_SKIPPED","warnings"));QVERIFY(has(plan.report,"SHEET_SKIPPED","warnings"));
-            QVERIFY(has(plan.report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
+            QVERIFY(!has(plan.report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
             const auto files=plan.report["files"].toArray();QCOMPARE(files.size(),2);QCOMPARE(files[0].toObject()["mapping"].toObject()["name"].toInt(),1);
             QCOMPARE(files[1].toObject()["mapping"].toObject()["unit"].toInt(),2);QVERIFY(!files[0].toObject()["mapping"].toObject().contains("ioa"));
             for(const auto &p:plan.projection.points){if(p.name.endsWith(QStringLiteral("_温度")))QCOMPARE(p.unit,QStringLiteral("℃"));if(p.name.endsWith(QStringLiteral("_水位值")))QCOMPARE(p.unit,QStringLiteral("mm"));if(p.name.startsWith(QStringLiteral("风机")))QCOMPARE(p.iec104Inputs[0].ioa,quint32(2));}
@@ -53,7 +55,109 @@ private slots:
         }
         auto checked=planEngineeringSetup(snapshot(file,"forward"),{"node-1"},EngineeringPlanDetail::PointFileCheck);
         const auto report=engineeringPointFileCheck(checked,file,u"channel-1");QVERIFY2(report["valid"].toBool(),qPrintable(QString::fromUtf8(QJsonDocument(report).toJson())));
-        QVERIFY(has(report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
+        QVERIFY(!has(report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
+    }
+    void workbookGapsBlockCheckingAndGenerationAcrossBusinesses() {
+        const auto file=upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-headers.xlsx")));
+        for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
+            for(const auto detail:{EngineeringPlanDetail::Full,EngineeringPlanDetail::Automatic,EngineeringPlanDetail::Generation,EngineeringPlanDetail::PointFileCheck}) {
+                const auto plan=planEngineeringSetup(snapshot(file,scheme),{"node-1"},detail);
+                QVERIFY(!plan.ready);QVERIFY(has(plan.report,"POINT_NUMBER_SEQUENCE_GAP"));
+                bool found=false;for(const auto &v:plan.report["issues"].toArray()) {
+                    const auto issue=v.toObject();if(issue["code"]!="POINT_NUMBER_SEQUENCE_GAP")continue;
+                    QCOMPARE(issue["fileId"],"file-1");QCOMPARE(issue["row"],4);
+                    QVERIFY(issue["message"].toString().contains(QStringLiteral("遥信")));
+                    QVERIFY(issue["message"].toString().contains(QStringLiteral("缺少 2")));
+                    QVERIFY(issue["message"].toString().contains(QStringLiteral("补全顺序后重新导入")));found=true;
+                }QVERIFY(found);
+                const auto report=engineeringPointFileCheck(plan,file,u"channel-1");
+                QVERIFY(!report["valid"].toBool());QVERIFY(!report["generationEligible"].toBool());
+            }
+        }
+    }
+    void zeroBasedExcelNumbersUseOneBasedSystemSequence() {
+        const auto file=upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-zero.xlsx")));
+        for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
+            const auto plan=planEngineeringSetup(snapshot(file,scheme),{"node-1"});
+            QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
+            QSet<quint32> single,analog;
+            for(const auto &point:plan.projection.points) {
+                const auto ioa=point.iec104Inputs.first().ioa;
+                if(point.type==LogicalPointType::SinglePoint)single.insert(ioa);else analog.insert(ioa);
+            }
+            QCOMPARE(single,(QSet<quint32>{1,2,3}));QCOMPARE(analog,(QSet<quint32>{16385,16386}));
+            QVERIFY(!has(plan.report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
+            const auto checked=planEngineeringSetup(snapshot(file,scheme),{"node-1"},EngineeringPlanDetail::PointFileCheck);
+            QVERIFY(checked.ready);const auto evidence=checked.report["files"].toArray().first().toObject();
+            QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["cells"].toArray().first(),QJsonValue("0"));
+            QCOMPARE(evidence["sampleRows"].toArray().first().toObject()["plannedIoa"],1);
+        }
+        auto gap=upload(QStringLiteral("序号,点号,sourcePointId,name,typeId\n0,0,p0,First,1\n2,2,p2,Second,1\n").toUtf8(),"csv");
+        const auto invalid=planEngineeringSetup(snapshot(gap),{"node-1"});
+        QVERIFY(!invalid.ready);QVERIFY(has(invalid.report,"POINT_NUMBER_SEQUENCE_GAP"));
+        QVERIFY(invalid.report["issues"].toArray().first().toObject()["message"].toString().contains(QStringLiteral("缺少 1")));
+    }
+    void gapsCannotBeBypassedByMappingOrAddressReview() {
+        for(const auto heading:{QStringLiteral("序号"),QStringLiteral("\" 点\n号 \"")})for(const bool automatic:{true,false}) {
+            auto file=upload((heading+QStringLiteral(",sourcePointId,name,address,typeId\n7,p7,First,107,1\n9,p9,Second,109,1\n")).toUtf8(),"csv");
+            file["autoRecognize"]=automatic;
+            for(int mode=0;mode<5;++mode) {
+                auto selected=file;
+                if(mode==1)selected["mapping"]=QJsonObject{{"ioa",3}};
+                if(mode==2)selected["defaults"]=QJsonObject{{"ioa","200"}};
+                if(mode>=3)selected["sheetReviews"]=QJsonArray{QJsonObject{{"sheetName",""},{"ruleVersion",pointNameRuleVersion()},{"units",QJsonArray{}},
+                    {"address",mode==3?QJsonObject{{"mode","column"},{"column",3},{"offset",0}}:QJsonObject{{"mode","sequence"},{"start",1}}}}};
+                for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
+                    const auto plan=planEngineeringSetup(snapshot(selected,scheme),{"node-1"});
+                    QVERIFY(!plan.ready);QVERIFY2(has(plan.report,"POINT_NUMBER_SEQUENCE_GAP"),qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
+                    const auto first=plan.report["issues"].toArray().first().toObject();
+                    QCOMPARE(first["code"],"POINT_NUMBER_SEQUENCE_GAP");QCOMPARE(first["row"],3);
+                    QVERIFY(first["message"].toString().contains(QStringLiteral("缺少 8")));
+                }
+            }
+        }
+    }
+    void sequenceChecksAllRowsAndBothColumns() {
+        const auto file=upload(QStringLiteral("序号,点号,sourcePointId,name,typeId\n1,7,p1,One,1\n2,8,p2,Two,1\n3,9,p3,Three,1\n4,10,p4,Four,1\n5,11,p5,Five,1\n6,13,p6,Six,1\n").toUtf8(),"csv");
+        const auto plan=planEngineeringSetup(snapshot(file),{"node-1"},EngineeringPlanDetail::PointFileCheck);
+        QVERIFY(!plan.ready);QVERIFY(has(plan.report,"POINT_NUMBER_SEQUENCE_GAP"));
+        QCOMPARE(plan.report["issues"].toArray().first().toObject()["row"],7);
+        for(const auto value:{QString("7"),QString("6"),QString(""),QString("bad")}) {
+            auto input=upload(QStringLiteral("点号,sourcePointId,name,typeId\n7,p1,First,1\n%1,p2,Second,1\n").arg(value).toUtf8(),"csv");
+            const auto invalid=planEngineeringSetup(snapshot(input),{"node-1"});QVERIFY(!invalid.ready);
+            QVERIFY(has(invalid.report,value.isEmpty()||value=="bad"?"POINT_NUMBER_INVALID":"POINT_NUMBER_SEQUENCE_GAP"));
+        }
+        const auto duplicate=upload(QStringLiteral("点号,点号,name,typeId\n1,1,First,1\n").toUtf8(),"csv");
+        QVERIFY(has(planEngineeringSetup(snapshot(duplicate),{"node-1"}).report,"HEADER_AMBIGUOUS"));
+        const auto fixed=upload(QStringLiteral("序号,点号,sourcePointId,name,ioa,typeId\n1,7,p1,First,107,1\n\n2,8,p2,Second,109,1\n").toUtf8(),"csv");
+        for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}) {
+            const auto valid=planEngineeringSetup(snapshot(fixed,scheme),{"node-1"});
+            QVERIFY2(valid.ready,qPrintable(QString::fromUtf8(QJsonDocument(valid.report).toJson())));
+            QCOMPARE(valid.projection.points.size(),2);
+        }
+    }
+    void auxiliaryStructureAndBatchedInspectionBlockGaps() {
+        auto file=upload(QStringLiteral("序号,点号,sourcePointId,name,ioa,typeId\n1,7,p7,First,107,1\n2,9,p9,Second,109,1\n").toUtf8(),"csv");
+        auto state=snapshot(file);auto input=QJsonDocument::fromJson(state.setup.setupJson).object();
+        input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed"},{"stationName","Site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};state.setup.setupJson=QJsonDocument(input).toJson();
+        const auto structure=business::auxiliary::planAuxiliaryStructure(state,{});
+        QVERIFY(!structure.ready);QVERIFY(has(structure.report,"POINT_NUMBER_SEQUENCE_GAP"));
+        file["autoRecognize"]=false;state=snapshot(file,"central");state.project.rowVersion=state.revision.rowVersion=1;
+        auto task=createEngineeringInspection(state,u"inspect-gap",u"actor");QVERIFY(task);
+        while(task->state=="pending") {task=advanceEngineeringInspection(*task,state);QVERIFY(task);}
+        const auto report=task->reports.first().toObject();QVERIFY(report["errorCount"].toInt()>0);
+        QVERIFY(has(report,"POINT_NUMBER_SEQUENCE_GAP"));QCOMPARE(report["issues"].toArray().first().toObject()["row"],3);
+        // Re-read an earlier successful inspection as well: an old report must
+        // not let the staging path bypass the current source sequence rule.
+        auto earlier=*task;auto earlierReport=earlier.reports.first().toObject();earlierReport["issues"]=QJsonArray{};earlierReport["errorCount"]=0;earlier.reports[0]=earlierReport;
+        QVERIFY(!parseEngineeringStagingChunk(state,earlier,0,0,[]{return false;}));
+        auto zero=upload(QStringLiteral("序号,sourcePointId,name,typeId\n0,p0,First,1\n1,p1,Second,1\n").toUtf8(),"csv");zero["autoRecognize"]=false;
+        state=snapshot(zero,"central");state.project.rowVersion=state.revision.rowVersion=1;
+        task=createEngineeringInspection(state,u"inspect-zero",u"actor");QVERIFY(task);
+        while(task->state=="pending"){task=advanceEngineeringInspection(*task,state);QVERIFY(task);}
+        QCOMPARE(task->reports.first().toObject()["errorCount"],0);
+        const auto chunk=parseEngineeringStagingChunk(state,*task,0,0,[]{return false;});QVERIFY(chunk);QCOMPARE(chunk->rows.size(),2);
+        QCOMPARE(chunk->rows[0].toObject()["ioa"],1);QCOMPARE(chunk->rows[1].toObject()["ioa"],2);
     }
     void headersNeedNoOrdinalAndExplicitAddressStillWins() {
         const auto file=upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-no-ordinal-headers.xlsx")));
@@ -181,7 +285,7 @@ private slots:
         file=upload(QStringLiteral("名称,备注,typeId\nTemperature,℃,13\n").toUtf8(),"csv");plan=planEngineeringSetup(snapshot(file),{"node-1"});QVERIFY(plan.ready);QVERIFY(plan.projection.points[0].unit.isEmpty());
     }
     void auxiliaryStructureUsesTheSameBasicNameHeadings() {
-        auto s=snapshot(upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-headers.xlsx"))));auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
+        auto s=snapshot(upload(read(QFINDTESTDATA("../fixtures/pointtables/basic-point-number-continuous.xlsx"))));auto input=QJsonDocument::fromJson(s.setup.setupJson).object();
         input["auxiliaryDraft"]=QJsonObject{{"schemaVersion",1},{"identitySeed","seed"},{"stationName","Site"},{"acquisitionMode","collect"},{"forwardingTargets",QJsonArray{}}};s.setup.setupJson=QJsonDocument(input).toJson(QJsonDocument::Compact);
         const auto plan=business::auxiliary::planAuxiliaryStructure(s,{});QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));
         QCOMPARE(plan.report["auxiliaryAnalysis"].toObject()["records"].toArray().size(),6);QVERIFY(plan.projection.points.isEmpty());
@@ -263,19 +367,16 @@ private slots:
     }
     void optionalRealYurenWorkbook() {
         const auto path=qEnvironmentVariable("POWERCOMM_YUREN_SAMPLE_XLSX");if(path.isEmpty())QSKIP("Set POWERCOMM_YUREN_SAMPLE_XLSX to the read-only original workbook");
-        const auto raw=read(path);QVERIFY(!raw.isEmpty());QCOMPARE(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex(),QByteArray("ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7"));QJsonObject baseline;
+        const auto raw=read(path);QVERIFY(!raw.isEmpty());QCOMPARE(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex(),QByteArray("ee6b56b81ad4c50c3c1c5d08b824e851060a0960dec2de69614648df405928d7"));
         for(const auto scheme:{QString("auxiliary"),QString("central"),QString("forward")}){
             const auto plan=planEngineeringSetup(snapshot(upload(raw),scheme),{"node-1"},EngineeringPlanDetail::Generation);
-            QVERIFY2(plan.ready,qPrintable(QString::fromUtf8(QJsonDocument(plan.report).toJson())));QCOMPARE(plan.projection.points.size(),801);QVERIFY(!has(plan.report,"AUTO_HEADER_REQUIRED"));
-            int single=0,analog=0,spare=0,units=0;for(const auto &p:plan.projection.points){single+=p.type==LogicalPointType::SinglePoint;analog+=p.type==LogicalPointType::Analog;spare+=p.name==QStringLiteral("备用");units+=!p.unit.isEmpty();}
-            QCOMPARE(single,556);QCOMPARE(analog,245);QCOMPARE(spare,103);QCOMPARE(units,208);QVERIFY(has(plan.report,"POINT_NUMBER_SEQUENCE_DIFFERENCE","warnings"));
-            if(scheme=="forward")QVERIFY(plan.projection.directory.equipment.isEmpty());
-            else {
-                QCOMPARE(plan.projection.directory.equipment.size(),181);int combined=0;
-                for(const auto &d:plan.projection.directory.equipment)if(d.name==QStringLiteral("双鉴1_消防泵房北")){QCOMPARE(d.pointBindings.size(),5);++combined;}
-                QCOMPARE(combined,1);
-            }
-            if(baseline.isEmpty())baseline=pointMap(plan);else QCOMPARE(pointMap(plan),baseline);
+            QVERIFY(!plan.ready);QVERIFY(has(plan.report,"POINT_NUMBER_SEQUENCE_GAP"));QVERIFY(!has(plan.report,"AUTO_HEADER_REQUIRED"));
+            const auto checked=planEngineeringPointFile(upload(raw),u"channel-1");
+            QVERIFY(!engineeringPointFileCheck(checked,upload(raw),u"channel-1")["valid"].toBool());
+            bool found=false;for(const auto &v:plan.report["issues"].toArray())if(v.toObject()["code"]=="POINT_NUMBER_SEQUENCE_GAP") {
+                const auto message=v.toObject()["message"].toString();
+                QVERIFY(message.contains(QStringLiteral("补全顺序后重新导入")));found=true;
+            }QVERIFY(found);
         }
         QCOMPARE(read(path),raw);
     }
