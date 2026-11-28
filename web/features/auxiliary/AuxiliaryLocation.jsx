@@ -5,17 +5,17 @@ import {createAuxiliaryLocationClient} from '../screens/client.mjs';
 import {SceneSvg} from '../screens/SceneSvg.jsx';
 import {isPdfOutlineBackground} from '../screens/cad-background.mjs';
 import {sceneCanvasHeight} from '../screens/scene-viewport.mjs';
-import {chooseLocation,loadLocationCatalog,locationEntry,locationZoom,locationPointIds,moduleDrawingViewport,scopedLocations,scopedLocationModels} from './location-model.mjs';
+import {chooseLocation,loadLocationCatalog,locationEntry,locationPointIds,moduleDrawingViewport,scopedLocations,scopedLocationModels} from './location-model.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
+import {locationDrawingFloor,locationFloorTitle} from './location-floor-title.mjs';
 import {auxiliaryAsset} from './native-assets.mjs';
 import {locationDevicePresentation,locationMarkers} from './location-presentation.mjs';
 import {authorizeOverviewLocation} from './overview-locations.mjs';
 import {auxiliaryPointBudget} from './point-budget.mjs';
-import {mapMarkerLayout} from './map-marker-layout.mjs';
 import {AuxiliaryMapMarker} from './AuxiliaryMapMarker.jsx';
 import {UnlocatedEquipment} from './UnlocatedEquipment.jsx';
 import {useLocationMapNavigation} from './use-location-map-navigation.mjs';
-import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame,locationMarkerPresentation} from './overview-room-markers.mjs';
+import {overviewRoomMarkers} from './overview-room-markers.mjs';
 import {locationAlarm,locationPriority,moduleLocationRooms,moduleLocationSummary,moduleRoomLayout,moduleRoomOutline} from './module-location-rooms.mjs';
 
 const emptyRoomFilter={type:'',alarmsOnly:false,query:'',order:[],entryFocus:null};
@@ -26,7 +26,7 @@ function clipIconPoint(point,frame,insetX,insetY){
     y:Math.max(frame.y+y,Math.min(frame.y+frame.height-y,point.y))};
 }
 
-export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,directoryControls,unlocatedHost,placementAccess,placementDraftId,pendingLocations,onDeviceLocated,mapIconPositions,onIconPositionChange,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false,canAdjust=false}){
+export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=[],readings,context,overviewGroup,directoryControls,unlocatedHost,placementAccess,placementDraftId,pendingLocations,onDeviceLocated,mapIconPositions,onIconPositionChange,onSelectDevice,onClearDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false}){
   const [loadedCatalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[storedScene,setScene]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const catalog=useMemo(()=>{
     if(!pendingLocations?.size)return loadedCatalog;
@@ -51,8 +51,9 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   const [adjustIcons,setAdjustIcons]=useState(false),[dragPreview,setDragPreview]=useState(null),iconDrag=useRef(null);
   const [catalogState,setCatalogState]=useState('loading');
   const [activeGroup,setActiveGroup]=useState(''),[roomKey,setRoomKey]=useState('');
+  const groupTrigger=useRef(null);
   const [roomFilter,setRoomFilter]=useState(emptyRoomFilter);
-  const priorSelection=useRef(context?.focus),groupPanel=useRef(null),selectedFloorTab=useRef(null);
+  const priorSelection=useRef(overviewGroup?undefined:context?.focus),groupPanel=useRef(null),selectedFloorTab=useRef(null);
   const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability};
   const scopeKey=JSON.stringify([context?.stationId,context?.equipmentIds||[]]);
   const choices=useMemo(()=>scopedLocations(catalog,context),[catalog,scopeKey]);
@@ -129,12 +130,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
     }).catch(error=>{if(!stopped){setMessage(error.message);callbacks.current.onPoints?.([]);if(error.status===401)callbacks.current.onSessionExpired?.();}});
     return()=>{stopped=true;controller.abort();callbacks.current.onLocationChange?.(null);};
   },[projectId,revisionId,selected,context?.reload,overviewGroup,preview]);
-  useEffect(()=>{
-    if(!overviewGroup||!scene)return;
-    const entry=overviewGroup.entries.find(entry=>entry.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup.entries[0];
-    callbacks.current.onLocationChange?.({projectId,revisionId,screenId:entry.screenId,screenName:entry.name});
-    return()=>callbacks.current.onLocationChange?.(null);
-  },[overviewGroup,scene,context?.selectedEquipmentId]);
+  useEffect(()=>overviewGroup?()=>callbacks.current.onLocationChange?.(null):undefined,[overviewGroup]);
   useEffect(()=>{
     const element=canvas.current;if(!element)return;
     const resize=()=>{if(element.clientWidth>0&&element.clientHeight>0)setSize(previous=>previous.width===element.clientWidth&&previous.height===element.clientHeight?previous:{width:element.clientWidth,height:element.clientHeight});};
@@ -148,12 +144,11 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   },[catalog,catalogState,devices,visibleModels,pendingLocations,unlocatedHost]);
   const markers=useMemo(()=>scene?locationMarkers(scene,devices).filter(marker=>visibleModels.has(marker.equipmentId)):[],[scene,devices,visibleModels]);
   const roomMarkers=useMemo(()=>scene?overviewRoomMarkers(scene,markers,visibleModels):[],[scene,markers,visibleModels]);
-  const rooms=useMemo(()=>!scene?[]:overviewGroup?locationRoomGroups(roomMarkers):moduleLocationRooms(scene,roomMarkers,devices,areas),[scene,overviewGroup,roomMarkers,devices,areas]);
+  const rooms=useMemo(()=>scene?moduleLocationRooms(scene,roomMarkers,devices,areas):[],[scene,roomMarkers,devices,areas]);
   const activeRoom=rooms.find(room=>room.key===roomKey);
-  const detailedMarkers=useMemo(()=>activeRoom?markers.filter(marker=>activeRoom.equipmentIds.includes(marker.equipmentId)):markers,[activeRoom,markers]);
-  const grouped=!!overviewGroup||!activeRoom;
-  const {displayed:overviewMarkers,unmatched,unmatchedCount}=useMemo(()=>locationMarkerPresentation(roomMarkers,detailedMarkers,activeRoom,grouped),[roomMarkers,detailedMarkers,activeRoom,grouped]);
-  const group=roomMarkers.find(marker=>marker.key===activeGroup);
+  const unmatched=roomMarkers.filter(marker=>marker.roomKey==='unmatched');
+  const unmatchedCount=unmatched.reduce((count,marker)=>count+marker.memberCount,0);
+  const group=unmatched.find(marker=>marker.key===activeGroup);
   const screenName=choices.find(item=>item.screenId===scene?.screenId)?.name??scene?.name;
   const directoryKey=JSON.stringify(rooms.map(({key,name,equipmentIds})=>({key,name,equipmentIds})));
   const roomMembers=new Map(activeRoom?.members?.map(member=>[member.device.id,member]));
@@ -166,35 +161,30 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
   });
   const listKey=JSON.stringify(directoryIds);
   useEffect(()=>{
-    if(!scene||overviewGroup)return;
-    callbacks.current.onLocationChange?.({projectId,revisionId,screenId:scene.screenId,screenName,roomGroups:JSON.parse(directoryKey),roomKey,directoryIds:JSON.parse(listKey),roomEntryFocus:roomFilter.entryFocus});
-  },[scene?.screenId,screenName,directoryKey,roomKey,listKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId]);
+    if(!scene)return;
+    const entry=overviewGroup?.entries.find(item=>item.equipmentIds.includes(context?.selectedEquipmentId))||overviewGroup?.entries[0];
+    callbacks.current.onLocationChange?.({projectId,revisionId,stationId:context?.stationId,overviewScope:overviewGroup?.id,
+      screenId:entry?.screenId||scene.screenId,screenName:entry?.name||screenName,roomGroups:JSON.parse(directoryKey),roomKey,
+      directoryIds:JSON.parse(listKey),roomEntryFocus:roomFilter.entryFocus});
+  },[scene?.screenId,screenName,directoryKey,roomKey,listKey,roomFilter.entryFocus,overviewGroup,projectId,revisionId,context?.stationId,context?.selectedEquipmentId]);
   useEffect(()=>{
     stopIconDrag();setAdjustIcons(false);setReferenceVisible(false);setActiveGroup('');setRoomKey('');setRoomFilter(emptyRoomFilter);
+    groupTrigger.current=null;
   },[scene?.screenId,revisionId]);
   useEffect(()=>{if(activeGroup)groupPanel.current?.focus();},[activeGroup]);
   useEffect(()=>{
-    if(!scene||overviewGroup||priorSelection.current===context?.focus)return;
+    if(!scene||priorSelection.current===context?.focus)return;
     const room=rooms.find(room=>room.equipmentIds.includes(context?.selectedEquipmentId));
     if(room){priorSelection.current=context?.focus;if(room.key!==roomKey)openRoom(room.key,'',true);}
   },[scene,focus,directoryKey,overviewGroup]);
   const art=scene?floorArtwork(locationEntry(scene,'')):null;
   const projectReference=scene&&locationEntry(scene,'')?.projectReference===true;
-  const summary=scene&&!overviewGroup&&!projectReference?moduleLocationSummary(scene,activeRoom,markers,devices,areas,visibleModels):null;
+  const summary=scene&&!projectReference?moduleLocationSummary(scene,activeRoom,markers,devices,areas,visibleModels):null;
   const height=scene?sceneCanvasHeight(scene,true):560;
-  const fitted=useMemo(()=>{
-    if(!scene)return {frame:null,zoom:1};
-    if(!overviewGroup)return moduleDrawingViewport(scene,size,height,!!mapFullscreen);
-    if(scene.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:compact-v1')){
-      const compact=roomLocationFrame(scene,null,roomMarkers.filter(group=>group.roomKey!=='unmatched'));
-      return {frame:compact,zoom:Math.max(.05,Math.min(2,(size.width-16)/compact.width,(size.height-16)/compact.height))};
-    }
-    return {frame:{x:0,y:0,width:scene.width,height},zoom:locationZoom(scene,size,height,0)};
-  },[scene,size,height,overviewGroup,roomMarkers,mapFullscreen]);
+  const fitted=useMemo(()=>scene?moduleDrawingViewport(scene,size,height,!!mapFullscreen):{frame:null,zoom:1},[scene,size,height,mapFullscreen]);
   const background=scene?{...scene,background:art?'transparent':scene.background,elements:scene.elements.filter(element=>!element.equipmentId&&!art)}:null;
   const onThisMap=scene?.elements.some(element=>element.equipmentId===context?.selectedEquipmentId);
-  const pending=(activeRoom&&!overviewGroup?detailedMarkers:markers).filter(marker=>marker.placementStatus==='provisional').length;
-  const sourceLayout=!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:source-v3');
+  const pending=markers.filter(marker=>marker.placementStatus==='provisional'&&(!activeRoom||activeRoom.equipmentIds.includes(marker.equipmentId))).length;
   const cadOutlineOnly=isPdfOutlineBackground(scene?.cadBackground);
   const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
   const floorIconKey=scene?JSON.stringify([projectId,revisionId,preview,scene.screenId]):'';
@@ -211,24 +201,29 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
     :scene&&context?.selectedEquipmentId?'所选设备未在本图定位':'';
   const referenceButton=reference&&<button type="button" className="link-button aux-location-source" aria-pressed={referenceVisible}
     onClick={()=>{stopIconDrag();setAdjustIcons(false);setReferenceVisible(value=>!value);}}>{referenceVisible?'返回轮廓平面':'原图对照'}</button>;
-  const topReferenceButton=summary?null:referenceButton;
   const topSource=reference?'':planSource;
-  const showPlanNote=(!overviewGroup||!scene||projectReference||pending>0||topReferenceButton)&&(planNote||topSource||topReferenceButton);
-  function closeGroup(){setActiveGroup('');selectedFloorTab.current?.focus({preventScroll:true});}
+  const showPlanNote=(!overviewGroup||!scene||projectReference||pending>0)&&(planNote||topSource);
+  function closeGroup(){
+    setActiveGroup('');
+    (groupTrigger.current||selectedFloorTab.current)?.focus({preventScroll:true});
+    groupTrigger.current=null;
+  }
   function openRoom(key,type='',fromDevice=false){
     const room=rooms.find(item=>item.key===key);
     const order=[...new Set(room?.members?.slice().sort((a,b)=>locationPriority(a.device)-locationPriority(b.device)).map(({device})=>device.id))];
     const entryFocus=key&&!fromDevice?context?.focus??null:null;
     setRoomKey(key);setRoomFilter({...emptyRoomFilter,type,order,entryFocus});setActiveGroup('');
   }
-  function leaveRoom(){onClearDevice?.();openRoom('');selectedFloorTab.current?.focus({preventScroll:true});}
+  function leaveRoom(){
+    onClearDevice?.();openRoom('');
+    const trigger=overviewGroup?(groupTrigger.current?.isConnected?groupTrigger.current:mapPanel.current):selectedFloorTab.current;
+    trigger?.focus({preventScroll:true});groupTrigger.current=null;
+  }
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const selectedDeviceId=activeRoom&&roomFilter.entryFocus===context?.focus?'':context?.selectedEquipmentId;
-  const layout=scene&&!overviewGroup?moduleRoomLayout(activeRoom?[activeRoom]:rooms,fitted.frame,fitted.zoom,selectedDeviceId,activeRoom?.key,iconPositions):null;
-  const displayedMarkers=layout?.individuals||overviewMarkers;
+  const layout=scene?moduleRoomLayout(activeRoom&&!overviewGroup?[activeRoom]:rooms,fitted.frame,fitted.zoom,selectedDeviceId,overviewGroup?undefined:activeRoom?.key,iconPositions):null;
   const roomOutline=moduleRoomOutline(scene,activeRoom,fitted.frame,fitted.zoom);
   const roomBounds=roomOutline?.box;
-  const iconOffsets=useMemo(()=>overviewGroup&&scene?mapMarkerLayout(overviewMarkers,zoom,scene.width,height):new Map(),[overviewGroup,overviewMarkers,zoom,scene?.width,height]);
   const setFilter=patch=>setRoomFilter(previous=>({...previous,...patch}));
   function startIconDrag(event,key,point){
     if(!adjustIcons||!event.isPrimary||event.button!==0||iconDrag.current)return;
@@ -271,6 +266,8 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
       event.stopPropagation();
       if(mapFullscreen==='window')setMapFullscreen('');
     }else if(adjustIcons){event.stopPropagation();stopIconDrag();setAdjustIcons(false);}
+    else if(group){event.stopPropagation();closeGroup();}
+    else if(overviewGroup&&(activeRoom||selectedDeviceId)){event.stopPropagation();leaveRoom();}
     else if(selectedDeviceId&&onClearDevice){event.stopPropagation();onClearDevice();}
     else if(activeRoom&&!activeGroup){event.stopPropagation();leaveRoom();}
   }
@@ -278,7 +275,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
     if(adjustIcons){stopIconDrag();setAdjustIcons(false);return;}
     if(activeRoom){leaveRoom();return;}
     onClearDevice?.();
-    if(activeGroup)closeGroup();
+    if(group)closeGroup();
   }
   async function toggleMapFullscreen(){
     const panel=mapPanel.current;
@@ -297,14 +294,16 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
       if(!active&&panel.isConnected)setMapFullscreen('window');
     }finally{fullscreenPending.current=false;}
   }
-  return <section ref={mapPanel} className="aux-location" data-map-fullscreen={mapFullscreen||undefined}
+  return <section ref={mapPanel} className="aux-location" tabIndex={overviewGroup?-1:undefined} data-map-fullscreen={mapFullscreen||undefined}
     onKeyDown={handleLocationKey} data-location-state={scene?'ready':catalogState==='loaded'&&!choices.length?'empty':catalogState} aria-label={preview?'草稿设备位置视图':projectReference?'已发布工程参考图':'已发布设备位置视图'}>
     {!overviewGroup&&<header className="panel-head">
-      <div className="floor-tabs" role="tablist" aria-label={preview?"草稿设备位置图":"已发布设备位置图"}>
+      <div className="floor-tabs location-floor-tabs" role="tablist" aria-label={preview?"草稿设备位置图":"已发布设备位置图"}>
+        {choices.length>0&&<span className="location-floor-label" aria-hidden="true">楼层图</span>}
         {choices.map(item=>{
-          const current=selected===item.screenId;
+          const current=selected===item.screenId,artwork=floorArtwork(item);
+          const title=locationFloorTitle(item.name,locationDrawingFloor(artwork?.tabLabel||item.name));
           return <button type="button" role="tab" key={item.screenId} ref={current?selectedFloorTab:null} aria-selected={current}
-            className={current?'active':''} disabled={item.overBudget} title={item.name} onClick={()=>selectLocation(item.screenId)}>{floorArtwork(item)?.label||item.name}</button>;
+            className={current?'active':''} disabled={item.overBudget} title={item.overBudget?`${title} · 图纸超过点位预算`:title} onClick={()=>selectLocation(item.screenId)}>{artwork?.label||item.name}</button>;
         })}
       </div>
       <div className="map-controls">
@@ -319,13 +318,12 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
     <div className="map-body aux-location-body" data-module-location={!overviewGroup||undefined}>
       {showPlanNote&&<div className="plan-top-note" role="status">
         {planNote&&<span>{planNote}</span>}
-        {overviewGroup&&canAdjust&&scene&&<button type="button" className="link-button" data-action="placement">调整位置</button>}
-        {topReferenceButton||(topSource&&<span className="aux-location-source">{topSource}</span>)}
+        {topSource&&<span className="aux-location-source">{topSource}</span>}
       </div>}
       <div ref={canvas} className="aux-location-canvas" data-map-zoomed={navigation.zoomed||undefined}
         data-map-panning={navigation.panning||undefined} onPointerMove={previewIconDrag}
         onPointerUpCapture={event=>stopIconDrag(event,true)} onPointerCancel={stopIconDrag} onLostPointerCapture={stopIconDrag}>
-        {scene&&(navigation.zoomed||adjustIcons||selectedDeviceId&&onClearDevice||activeRoom||activeGroup)&&<button type="button" tabIndex={-1}
+        {scene&&(navigation.zoomed||adjustIcons||selectedDeviceId&&onClearDevice||activeRoom||group)&&<button type="button" tabIndex={-1}
           className="aux-location-background-action" aria-label={adjustIcons?'结束调整图标位置':'清除图上选中'}
           onPointerDown={navigation.startPan} onPointerMove={navigation.movePan} onPointerUp={navigation.finishPan}
           onPointerCancel={navigation.stopPan} onLostPointerCapture={navigation.stopPan}
@@ -341,13 +339,17 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
             const label=`${room.name} · ${type.label} ${type.members.length} 台${alarms?`，其中 ${alarms} 台告警`:''}`;
             const selected=activeRoom?.key===room.key&&roomFilter.type===type.key;
             return <button key={type.key} type="button" title={label} aria-label={label} aria-pressed={selected} data-alarm={alarms>0||undefined}
-              onClick={()=>selected?leaveRoom():openRoom(room.key,type.key)}>
+              onClick={event=>{
+                if(selected){leaveRoom();return;}
+                if(overviewGroup)groupTrigger.current=event.currentTarget;
+                openRoom(room.key,type.key);
+              }}>
               <img className="icon" src={auxiliaryAsset(type.icon+'.svg')} alt=""/>×{type.members.length}
             </button>;
           })}
         </div>)}
-        {displayedMarkers.map(marker=>{
-          const device=visibleModels.get(marker.equipmentId),chosen=marker.key===activeGroup||marker.members?.some(member=>member.device.id===selectedDeviceId)||selectedDeviceId===marker.equipmentId;
+        {layout?.individuals.map(marker=>{
+          const device=visibleModels.get(marker.equipmentId),chosen=selectedDeviceId===marker.equipmentId;
           const view={...locationDevicePresentation(device),readings:[]},moved=iconPositions?.get(marker.key);
           const point=moved?clipIconPoint(moved,fitted.frame,18/fitted.zoom,18/fitted.zoom):marker;
           const x=point.x/scene.width*100,y=point.y/height*100;
@@ -356,24 +358,30 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
           const side=y<12?'bottom':y>88||nearRight?'top':x>85||nearAbove?'left':'right';
           return <AuxiliaryMapMarker key={marker.key} marker={marker} device={device} view={view} compactIcon showCode={false}
             showTooltip={!adjustIcons&&!navigation.panning} tooltipPassThrough dragging={movingIcon?.key===marker.key} chosen={chosen} x={x} y={y} side={side}
-            offset={iconOffsets.get(marker.key)} tooltipBoundary={overviewGroup?'[data-aux-overview-root]':undefined}
+            tooltipBoundary={overviewGroup?'[data-aux-overview-root]':undefined}
             onPointerDown={adjustIcons?event=>startIconDrag(event,marker.key,point):undefined}
-            onClick={()=>{
+            onClick={event=>{
               if(adjustIcons)return;
-              if(marker.memberCount>1){
-                if(marker.key===activeGroup)closeGroup();
-                else if(overviewGroup)setActiveGroup(marker.key);
-                else{setRoomKey(marker.roomKey||marker.room?.key||'unmatched');setActiveGroup(marker.key);}
-              }else if(chosen&&onClearDevice)onClearDevice();
-              else selectDevice(marker.equipmentId);
+              if(chosen){if(overviewGroup)leaveRoom();else onClearDevice?.();return;}
+              if(overviewGroup){
+                groupTrigger.current=event.currentTarget;
+                const room=rooms.find(item=>item.equipmentIds.includes(marker.equipmentId));
+                if(room)openRoom(room.key,'',true);
+              }
+              selectDevice(marker.equipmentId);
             }}/>;
         })}
-      </div></div>}{group?.members&&<section ref={groupPanel} className="aux-room-devices" role="dialog" aria-label="房间设备" tabIndex={-1} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeGroup();}}}><header><strong>{group.roomName} · {group.memberCount} 台{group.alarmCount>0?` · ${group.alarmCount} 台告警`:''}</strong><button type="button" aria-label="关闭房间设备" onClick={closeGroup}><img className="icon" src={auxiliaryAsset('close.svg')} alt=""/></button></header>{group.members.map(({device,view})=><button type="button" key={device.id} onClick={()=>{setActiveGroup('');selectDevice(device.id);}}><span>{device.displayName||device.name}</span><small>{view.status}</small></button>)}</section>}</div>
-      {scene&&unmatchedCount>0&&<section className="aux-unmatched-devices" aria-label="房间待匹配设备"><div><strong>房间待匹配 · {unmatchedCount} 台</strong><span>未标入房间 · 可查看清单或调整位置</span></div><div className="aux-unmatched-groups">{unmatched.map(marker=>{const view=locationDevicePresentation(visibleModels.get(marker.equipmentId));return <button type="button" key={marker.key} aria-label={`查看房间待匹配${marker.label}，${marker.memberCount}台`} aria-expanded={activeGroup===marker.key} onClick={()=>setActiveGroup(marker.key)}><img className="icon" src={auxiliaryAsset(view.icon+'.svg')} alt=""/>{marker.label}<b>{marker.memberCount}</b></button>;})}</div></section>}
-      {!overviewGroup&&!referenceVisible&&roomOutline?.estimated&&<div className="aux-room-summary">虚线表示设备分布范围</div>}
-      {scene&&overviewGroup&&<div className="aux-room-summary">{sourceLayout?`${markers.length} 台设备 · 点击图标查看设备详情`:`按房间与类型显示 ${displayedMarkers.length} 个图标 · 图纸关联 ${markers.length} 台设备${unmatchedCount?` · ${unmatchedCount} 台房间待匹配`:''} · 点击展开`}</div>}
+      </div></div>}{group?.members&&<section ref={groupPanel} className="aux-room-devices" role="dialog" aria-label="房间设备" tabIndex={-1} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeGroup();}}}><header><strong>{group.roomName} · {group.memberCount} 台{group.alarmCount>0?` · ${group.alarmCount} 台告警`:''}</strong><button type="button" aria-label="关闭房间设备" onClick={closeGroup}><img className="icon" src={auxiliaryAsset('close.svg')} alt=""/></button></header>{group.members.map(({device,view})=><button type="button" key={device.id} onClick={()=>{closeGroup();selectDevice(device.id);}}><span>{device.displayName||device.name}</span><small>{view.status}</small></button>)}</section>}</div>
+      {scene&&unmatchedCount>0&&<section className="aux-unmatched-devices" aria-label="房间待匹配设备"><div><strong>房间待匹配 · {unmatchedCount} 台</strong><span>未标入房间 · 可查看清单或调整位置</span></div><div className="aux-unmatched-groups">{unmatched.map(marker=>{
+        const view=locationDevicePresentation(visibleModels.get(marker.equipmentId)),type=JSON.stringify([view.visualId,view.icon]);
+        const shown=overviewGroup?roomKey==='unmatched'&&roomFilter.type===type:activeGroup===marker.key;
+        return <button type="button" key={marker.key} aria-label={`查看房间待匹配${marker.label}，${marker.memberCount}台`} aria-expanded={shown}
+          onClick={event=>{groupTrigger.current=event.currentTarget;if(overviewGroup){if(shown)leaveRoom();else openRoom('unmatched',type);}else setActiveGroup(marker.key);}}>
+          <img className="icon" src={auxiliaryAsset(view.icon+'.svg')} alt=""/>{marker.label}<b>{marker.memberCount}</b></button>;
+      })}</div></section>}
+      {!referenceVisible&&roomOutline?.estimated&&<div className="aux-room-summary">虚线表示设备分布范围</div>}
     </div>
-    {!overviewGroup&&scene&&<div className="map-summary" role="group" aria-label="位置图状态栏">
+    {scene&&<div className="map-summary" role="group" aria-label="位置图状态栏">
       <div className="aux-map-footer-counts">{summary&&<>
         <span><b>{summary.placed} / {summary.total}</b>已放置 / {summary.scopeLabel}</span>
         <span><b>{summary.alarms}</b>告警</span>
@@ -392,7 +400,9 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
         {referenceButton}
       </div>}
     </div>}
-    {directoryControls&&activeRoom&&createPortal(<div className="aux-room-directory-controls">
+    {directoryControls&&(activeRoom||overviewGroup&&selectedDeviceId)&&createPortal(<div className="aux-room-directory-controls">
+      {overviewGroup&&<button type="button" className="link-button" data-clear-overview-location onClick={leaveRoom}>返回总览面板</button>}
+      {activeRoom&&<>
       <input type="search" aria-label="搜索房间设备" placeholder="搜索设备名称或编号" value={roomFilter.query} onChange={event=>setFilter({query:event.target.value})}/>
       <div role="group" aria-label="房间设备筛选">
         <button type="button" aria-pressed={!roomFilter.alarmsOnly} onClick={()=>setFilter({alarmsOnly:false})}>全部</button>
@@ -400,7 +410,7 @@ export function AuxiliaryLocation({projectId,revisionId,devices,areas=[],models=
         {activeRoom.types.length>1&&<select aria-label="筛选房间设备类型" value={roomFilter.type} onChange={event=>setFilter({type:event.target.value})}>
           <option value="">全部类型</option>{activeRoom.types.map(type=><option key={type.key} value={type.key}>{type.label} · {type.members.length} 台</option>)}
         </select>}
-      </div>
+      </div></>}
     </div>,directoryControls)}
     {unlocatedHost&&createPortal(<UnlocatedEquipment devices={activeRoom?[]:unlocated} models={visibleModels} access={placementAccess}
       projectId={projectId} revisionId={revisionId} screenId={selected} preferredDraftId={placementDraftId}

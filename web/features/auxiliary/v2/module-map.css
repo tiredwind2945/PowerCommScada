@@ -62,18 +62,18 @@
     overflow:hidden;
     gap:14px;
   }
-  html[data-theme] .main.map-workspace .map-sidebar>.panel{display:flex;flex-direction:column;flex:1 1 0;min-height:0;height:auto;overflow:hidden}
+  html[data-theme] :is(.main.map-workspace .map-sidebar,.aux-overview-device-sidebar)>.panel{display:flex;flex-direction:column;flex:1 1 0;min-height:0;height:auto;overflow:hidden}
   html[data-theme] .main.map-workspace .map-sidebar:has(.module-events-panel)>.map-device-panel{flex:3 1 0}
   html[data-theme] .main.map-workspace .map-sidebar>.module-events-panel{flex:2 1 0}
-  html[data-theme] .main.map-workspace .map-sidebar .panel-head{flex:0 0 auto;padding:11px 14px;min-height:44px}
-  html[data-theme] .main.map-workspace .map-sidebar .panel-head h2{font-size:14px;line-height:1.4}
-  html[data-theme] .main.map-workspace .map-sidebar .panel-head .small{font-size:10px}
-  html[data-theme] .main.map-workspace .map-device-panel>.device-side-list{flex:1 1 0;min-height:0;padding:4px 12px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-  html[data-theme] .main.map-workspace .device-side-item{padding:10px 6px;gap:8px}
-  html[data-theme] .main.map-workspace .device-side-item>.icon+span{min-width:0;flex:1}
-  html[data-theme] .main.map-workspace .device-side-item strong{font-size:11px;line-height:1.4;overflow-wrap:anywhere}
-  html[data-theme] .main.map-workspace .device-side-item small{font-size:10px;line-height:1.4;margin-top:3px}
-  html[data-theme] .main.map-workspace .device-side-item .badge{flex:0 0 auto}
+  html[data-theme] :is(.main.map-workspace .map-sidebar,.aux-overview-device-sidebar) .panel-head{flex:0 0 auto;padding:11px 14px;min-height:44px}
+  html[data-theme] :is(.main.map-workspace .map-sidebar,.aux-overview-device-sidebar) .panel-head h2{font-size:14px;line-height:1.4}
+  html[data-theme] :is(.main.map-workspace .map-sidebar,.aux-overview-device-sidebar) .panel-head .small{font-size:10px}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .map-device-panel>.device-side-list{flex:1 1 0;min-height:0;padding:4px 12px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item{padding:10px 6px;gap:8px}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item>.icon+span{min-width:0;flex:1}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item strong{font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item small{font-size:10px;line-height:1.4;margin-top:3px}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item .badge{flex:0 0 auto}
   html[data-theme] .main.map-workspace .module-events-panel>.event-list{flex:1 1 0;min-height:0;padding:4px 14px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
   html[data-theme] .main.map-workspace .module-events-panel .event-row{padding:10px 0;gap:8px}
   html[data-theme] .main.map-workspace .module-events-panel .event-time{font-size:10px;min-width:48px}
@@ -86,8 +86,8 @@
   html[data-theme] .main.map-workspace .map-canvas-panel>.panel-head{min-height:42px;padding:8px 14px}
   html[data-theme] .main.map-workspace .map-canvas-panel>.map-body{padding:8px 12px}
   html[data-theme] .main.map-workspace .map-sidebar{gap:12px}
-  html[data-theme] .main.map-workspace .map-sidebar .panel-head{min-height:40px;padding:9px 12px}
-  html[data-theme] .main.map-workspace .device-side-item{padding:8px 5px}
+  html[data-theme] :is(.main.map-workspace .map-sidebar,.aux-overview-device-sidebar) .panel-head{min-height:40px;padding:9px 12px}
+  html[data-theme] :is(.main.map-workspace,.aux-overview-device-sidebar) .device-side-item{padding:8px 5px}
   html[data-theme] .main.map-workspace .module-events-panel .event-row{padding:8px 0}
 }
 @media(min-width:1001px) and (max-height:620px){

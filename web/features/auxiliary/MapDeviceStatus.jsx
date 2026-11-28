@@ -12,7 +12,7 @@ export function MapDeviceStatus({marker,device,view,passThrough=false}){
    <span className="aux-map-status-fields">{marker.members?.slice(0,6).map(({device:member,view:state})=><span className="aux-map-status-row" key={member.id}><span>{member.name}</span><b data-tone={state.tone}>{state.status||'数据未知'}</b></span>)}</span>
    <small>点击查看{marker.memberCount>6?'全部':''}设备</small>
   </>:<>
-   <span className="aux-map-status-code">{device.code||view.code}{view.typeLabel?' · '+view.typeLabel:''}</span>
+   {view.typeLabel&&<small>{view.typeLabel}</small>}
    <span className="aux-map-status-row"><span>设备状态</span><b data-tone={view.tone}>{view.status||'数据未知'}</b></span>
    {view.status==='草稿预览'&&<small>数据未知 · 草稿不读取运行数据</small>}
    {view.fields.length?<span className="aux-map-status-fields">{view.fields.map((field,index)=><span className="aux-map-status-row" key={index}><span>{field.label}</span><b>{field.value}</b></span>)}</span>:<small>未绑定可展示测点</small>}

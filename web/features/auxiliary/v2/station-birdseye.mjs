@@ -1,4 +1,5 @@
 import {binarySignalPresentation,compactSignalLabel} from '../summary-presentation.mjs';
+import {controlBuildingFloorName,locationDrawingFloor,locationFloorTitle} from '../location-floor-title.mjs';
 import {compareIntegerBoundary,integerKind} from '../../alarms/model.mjs';
 import {normalizePointName,recognizePointName} from '../../../shared/point-recognition/index.mjs';
 import {rankIncidentAlarms} from './incident-workflow.mjs';
@@ -19,20 +20,6 @@ const namesMainTransformer=text=>/主\s*[变變]/u.test(text?.normalize('NFKC')|
 const cn='一二三四五六七八九';
 const buildingAsset='station-overview-control-building.webp';
 const areaStatusTone={未接入:'unbound',异常:'warning',待同步:'pending',正常:'normal'};
-
-function drawingFloor(drawing){
- const label=drawing.label.normalize('NFKC').trim().replace(/^(?:控制楼|主控通信楼|主控楼)\s*/u,'');
- const match=label.match(/^(B\s*[1-9]\d?|(?:地下|负)\s*(?:[1-9]\d?|[一二三四五六七八九十]{1,3})\s*[F层楼]?|[-−]\s*[1-9]\d?\s*[F层楼]?|[1-9]\d?\s*[F层楼]|[一二三四五六七八九十]{1,3}[层楼]|屋面|屋顶)(?=$|[\s·:（(—-]|平面|布置|分布|设备|照明|消防)/iu);
- if(!match)return null;
- const name=match[1].replace(/\s/gu,'').toUpperCase();
- if(name==='屋面'||name==='屋顶')return {label:'屋面',level:null};
- const prefix=/^(?:地下|负|B|[-−])/u;
- const underground=prefix.test(name);
- const raw=name.replace(prefix,'').replace(/[F层楼]$/u,''),[tens,ones]=raw.split('十');
- const level=/^\d+$/u.test(raw)?Number(raw):ones===undefined?cn.indexOf(raw)+1:
-  (tens?cn.indexOf(tens)+1:1)*10+(ones?cn.indexOf(ones)+1:0);
- return level>0?underground?{label:'B'+level,level:-level}:{label:level+'F',level}:null;
-}
 
 function equipmentArea(device){
  if(device.locationContext?.source!=='directory')return '';
@@ -286,7 +273,7 @@ export function stationBirdseyeModel(drawings,devices,alarms,{allowProjectRefere
  });
  const floorMap=new Map(),unclassified=[];
  for(const drawing of drawings){
-  const floor=drawing.projectReference&&!allowProjectReferences?null:drawingFloor(drawing);
+  const floor=drawing.projectReference&&!allowProjectReferences?null:locationDrawingFloor(drawing.label);
   if(!floor){unclassified.push(drawing);continue;}
   if(!floorMap.has(floor.label))floorMap.set(floor.label,{...floor,drawings:[],abnormal:false});
   floorMap.get(floor.label).drawings.push(drawing);
@@ -326,17 +313,21 @@ function floorKeys(floor){
 
 export function renderBirdseyeTools({floors,unclassified},esc,selectedScope='station'){
  if(!floors.length)return '';
- const option=drawing=>`<button type="button" data-overview-scope="${esc(drawing.id)}" aria-pressed="${drawing.id===selectedScope}" ${drawing.disabled?'disabled':''} title="${esc(drawing.label)}">${esc(drawing.label)}</button>`;
- const picker=(label,drawings,key,abnormal=false)=>{
+ const floorsByDrawing=new Map(floors.flatMap(floor=>floor.drawings.map(drawing=>[drawing.id,floor])));
+ const drawingTitle=drawing=>locationFloorTitle(drawing.label,floorsByDrawing.get(drawing.id));
+ const option=drawing=>`<button type="button" data-overview-scope="${esc(drawing.id)}" aria-pressed="${drawing.id===selectedScope}" ${drawing.disabled?'disabled':''} title="${esc(drawingTitle(drawing))}">${esc(drawing.label)}</button>`;
+ const picker=(label,drawings,key,abnormal=false,hint=label)=>{
   const selected=drawings.find(drawing=>drawing.id===selectedScope);
-  return `<details class="station-drawing-picker birdseye-picker ${abnormal?'warning':''}" data-dom-key="birdseye-picker:${esc(key)}" data-birdseye-picker="${esc(key)}"><summary${selected?` aria-current="true" title="${esc(selected.label)}"`:''}><span>${esc(label)}</span></summary><div class="station-drawing-options" role="group" aria-label="${esc(label)}">${drawings.map(option).join('')}</div></details>`;
+  return `<details class="station-drawing-picker birdseye-picker ${abnormal?'warning':''}" data-dom-key="birdseye-picker:${esc(key)}" data-birdseye-picker="${esc(key)}"><summary${selected?' aria-current="true"':''} title="${esc(selected?drawingTitle(selected):hint)}"><span>${esc(label)}</span></summary><div class="station-drawing-options" role="group" aria-label="${esc(label)}">${drawings.map(option).join('')}</div></details>`;
  };
- const shortcuts=floors.length>4?picker('楼层图',floors.flatMap(floor=>floor.drawings),'all',floors.some(floor=>floor.abnormal)):floors.map(floor=>{
+ const shortcuts=floors.length>4?picker('选择楼层',floors.flatMap(floor=>floor.drawings),'all',floors.some(floor=>floor.abnormal),'控制楼楼层图'):floors.map(floor=>{
   const target=floorKeys(floor);
-  if(target.picker&&!target.disabled)return picker(floor.label,floor.drawings,floor.label,floor.abnormal);
-  return `<button type="button" class="button birdseye-floor-tab ${floor.abnormal?'warning':''}" aria-pressed="${target.scope===selectedScope}" ${target.disabled?'disabled':`data-overview-scope="${esc(target.scope)}"`} title="${esc(target.disabled?floor.label+' · 图纸超过总览预算':floor.drawings.find(drawing=>drawing.id===target.scope).label)}">${esc(floor.label)}</button>`;
+  const floorName=controlBuildingFloorName(floor.level);
+  if(target.picker&&!target.disabled)return picker(floor.label,floor.drawings,floor.label,floor.abnormal,floorName);
+  const title=target.disabled?`${floorName} · 图纸超过总览预算`:drawingTitle(floor.drawings.find(drawing=>drawing.id===target.scope));
+  return `<button type="button" class="birdseye-floor-tab ${floor.abnormal?'warning':''}" aria-pressed="${target.scope===selectedScope}" ${target.disabled?'disabled':`data-overview-scope="${esc(target.scope)}"`} title="${esc(title)}">${esc(floor.label)}</button>`;
  }).join('');
- return `<div class="birdseye-tools" aria-label="控制楼楼层"><strong>控制楼</strong>${shortcuts}${unclassified.length?picker('其他图纸',unclassified,'other'):''}</div>`;
+ return `<div class="birdseye-tools location-floor-tabs" role="group" aria-label="控制楼楼层"><span class="location-floor-label" aria-hidden="true">楼层图</span>${shortcuts}${unclassified.length?picker('其他图纸',unclassified,'other'):''}</div>`;
 }
 
 function buildingFaces(levelCount,roofFloor,asset){

@@ -59,7 +59,6 @@
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-view-switch .overview-tabs .icon {width:16px;height:16px;flex:none;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools {opacity:.75;gap:6px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools:has(.station-drawing-picker[open]) {opacity:1;}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station-tools .station-scopes button {font-size:12px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station>.station-central {background:transparent;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-view-body {padding:0;margin:0;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-scene-enriched {background:transparent url('../assets/home-tech-stage.png') center / cover no-repeat;grid-template-rows:minmax(180px,1fr) auto;gap:0;}
@@ -69,7 +68,7 @@
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-building-summary {background:#082f5be8;border:0;border-top:1px solid #185388;border-radius:0;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-building-summary>header {min-height:30px;padding:3px 12px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-building-summary>header strong {font-size:13px;}
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .map-legend {min-height:22px;padding:2px;font-size:10px;}
+.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-view-body>.map-legend {min-height:22px;padding:2px;font-size:10px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-focus {min-height:26px;padding:2px 12px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-station .station-filter select {height:24px;min-height:24px;}
 .aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .aux-home-overview>.v2-runtime-overview {height:var(--home-metrics-height);min-height:0;display:flex;justify-content:center;border-color:#118dd0;background:#0b3b72;box-shadow:inset 0 1px 12px #139ee522;}
@@ -202,7 +201,7 @@
 }
 
 /* Device filtering is relevant after opening an engineering region. */
-.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .station-central:not(:has(.station-region-content)) :is(.station-focus,.map-legend) {display:none;}
+.aux-app.aux-native[data-theme][data-presentation][data-home-overview=true] .station-central:not(:has(.station-region-content)) :is(.station-focus,.station-view-body>.map-legend) {display:none;}
 
 .aux-app.aux-native[data-home-overview=true] .birdseye-scene {
  flex:1 1 0;display:grid;place-items:center;min-height:0;container-type:size;
@@ -360,16 +359,13 @@
  .aux-app.aux-native .birdseye-building-focus {grid-template-columns:minmax(0,1fr) auto;gap:5px;padding-inline:6px}
  .aux-app.aux-native .birdseye-building-focus>.birdseye-card-icon {display:none}
 }
-.aux-app.aux-native .birdseye-tools {display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
-.aux-app.aux-native .birdseye-tools>strong {font-size:12px;white-space:nowrap;padding-inline:3px}
-.aux-app.aux-native .birdseye-tools .birdseye-floor-tab {min-height:30px;padding:4px 8px;white-space:nowrap}
+.aux-app.aux-native .birdseye-tools {flex-wrap:wrap;justify-content:flex-end}
 .aux-app.aux-native .birdseye-tools .birdseye-picker {width:auto}
 .aux-app.aux-native .birdseye-tools .birdseye-picker .station-drawing-options {inset-inline:auto 0;min-width:min(240px,80vw)}
-.aux-app.aux-native .birdseye-tools :is(.birdseye-floor-tab.warning,.birdseye-picker.warning>summary) {border-color:#bb884d;color:#ffd485;background:#3a2a24}
-.aux-app.aux-native .birdseye-back {white-space:nowrap}
-.aux-app.aux-native .birdseye-tools :is(.birdseye-floor-tab[aria-pressed=true],.birdseye-picker>summary[aria-current=true]) {
- border-color:var(--blue);box-shadow:inset 0 -2px var(--blue);
+.aux-app.aux-native .birdseye-tools :is(.birdseye-floor-tab.warning,.birdseye-picker.warning>summary)::before {
+ content:'';display:inline-block;flex:none;width:5px;height:5px;margin-inline-end:4px;border-radius:50%;background:var(--amber);vertical-align:middle;
 }
+.aux-app.aux-native .aux-home-station-tools>.birdseye-back {flex:none;margin-inline-start:12px;white-space:nowrap}
 .aux-app.aux-native .birdseye-area-detail {flex:none;max-height:56%;display:flex;flex-direction:column;border-bottom:1px solid var(--line-soft)}
 .aux-app.aux-native .birdseye-area-detail>.aux-home-panel-heading {flex:none}
 .aux-app.aux-native .birdseye-device-filters {display:flex;flex:none;flex-wrap:wrap;gap:5px;padding:6px 10px}

@@ -13,7 +13,7 @@
 .aux-map-status{display:grid;gap:7px;min-width:min(230px,calc(100vw - 56px));white-space:normal}
 .pc-tooltip:has(>.aux-map-status[data-map-pass-through=true]){pointer-events:none}
 .aux-map-status-name{font-size:14px;line-height:1.45}
-.aux-map-status-code,.aux-map-status small{color:var(--pc-muted,#60718a);font-size:12px}
+.aux-map-status small{color:var(--pc-muted,#60718a);font-size:12px}
 .aux-map-status-fields{display:grid;gap:6px;border-top:1px solid var(--pc-border,#d7e2f2);padding-top:7px}
 .aux-map-status-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
 .aux-map-status-row>span{min-width:0;overflow-wrap:anywhere}
