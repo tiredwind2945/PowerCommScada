@@ -20,6 +20,13 @@ const round=value=>Number(value.toFixed(1));
 const numberValue=device=>device.value!==null&&device.value!==undefined&&device.value!==''&&Number.isFinite(Number(device.value))?Number(device.value):null;
 export const stationRoomKey=(floor,room)=>`${floor}:${room}`;
 
+export function stationRoomBounds(floor, room){
+ const bounds=FLOOR_ROOMS[floor]?.find(([label])=>label===room);
+ if(!bounds)return null;
+ const [,left,top,right,bottom]=bounds;
+ return {left:left/9.6,top:top/5.6,width:(right-left)/9.6,height:(bottom-top)/5.6};
+}
+
 function roomPosition(floor,room){
  const bounds=FLOOR_ROOMS[floor]?.find(([label])=>label===room);
  if(!bounds)return null;

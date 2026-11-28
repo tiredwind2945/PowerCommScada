@@ -74,11 +74,5 @@ html[data-theme] .station-focus>.incident-filter-hidden{display:none}
 .incident-selected-actions .button{font-size:12px}
 html[data-theme] .site-plan.is-dense .plan-marker:not(.selected):not(.danger):not(.warning)>.marker-code{display:none}
 html[data-theme] .site-plan:not(.editable) .plan-marker.offline:not(.selected)>.marker-code{display:none}
-html[data-theme] .incident-room-group{position:absolute;z-index:8;transform:translate(-50%,-50%);display:flex;flex-direction:column;gap:5px;padding:8px 10px;min-width:126px;border:1px solid var(--line);border-radius:5px;background:var(--surface);box-shadow:0 2px 7px #1629450d;text-align:left;color:var(--ink)}
-.incident-room-group>span{display:flex;align-items:center;gap:6px;font-size:12px}
-.incident-room-group strong{font-weight:600}
-.incident-room-group .icon{width:15px;height:15px;filter:var(--icon-filter,none)}
-.incident-room-group small{font-size:11px;color:var(--muted)}
-html[data-theme] .incident-room-group:hover{border-color:var(--blue);background:var(--blue-soft)}
 html[data-theme] .site-plan .plan-marker.selected{z-index:30}
-.incident-tabs button:focus-visible,.incident-room-group:focus-visible,.incident-focus-strip button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.incident-tabs button:focus-visible,.incident-focus-strip button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}

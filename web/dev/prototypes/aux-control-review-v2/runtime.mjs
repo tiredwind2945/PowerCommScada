@@ -3,13 +3,14 @@ import {dataQuality,measurementInsight,sourceTimeText,latestSourceTimeText,DEVIC
 import {QUICK_CONTROL_GROUPS,controlState,summarizeQuickControl} from './quick-control-summary.mjs';
 import {deviceControlGroups,renderDeviceControlPanel} from './device-control-panel.mjs';
 import {createLightingScenes,lightingSceneSummary,planLightingScene} from './lighting-scenes.mjs';
-import {rankIncidentAlarms,incidentForDevice,relatedIncidentDevices,incidentDuration,densePlanGroups,incidentVerification} from './incident-workflow.mjs';
+import {rankIncidentAlarms,incidentForDevice,relatedIncidentDevices,incidentDuration,incidentVerification} from './incident-workflow.mjs';
+import {floorMapLayout} from './floor-map-layout.mjs';
 import {renderIncidentDrawer} from './incident-workflow-view.mjs';
 import {renderTemperatureHistory} from './trend-evidence.mjs';
 import {stationSceneMeasurements} from './station-workspace.mjs';
 import {monitoringOverview,monitoringItem} from './monitoring-presentation.mjs';
 import {renderMonitoringItems,renderMonitoringDetail} from './monitoring-view.mjs';
-import {buildStationRegions} from './station-regions.mjs';
+import {buildStationRegions,stationRoomBounds} from './station-regions.mjs';
 import {renderRegionStatus,renderStationRoomMarker,renderStationRegionWorkspace} from './station-regions-view.mjs';
 import {controlShortlist,unresolvedOperations,expandControlDemoDevices} from './control-usability.mjs';
 import {renderControlPicker,renderControlMode,renderPendingOperations} from './control-usability-view.mjs';
@@ -68,6 +69,7 @@ let incidentContext=null;
 let controlConfirmation=null;
 let pendingDeviceIds=[];
 const stationWorkspace={regionKey:null,site:'',tab:'summary',showAllDevices:false};
+let mapRoom=null, moduleMapWidth=960;
 listen(root,'click',event=>{
  if(incidentContext&&event.target.closest('[data-incident-drawer]')&&event.target.closest('[data-equipment-run],[data-equipment-adjust],[data-demo-control]'))incidentContext.returnTo=true;
  if(incidentContext&&event.target.closest('[data-action="close"]')&&!event.target.closest('[data-incident-drawer]'))incidentContext.returnTo=false;
@@ -97,18 +99,18 @@ function preferredModuleMode(v){return state.moduleModes[v]||state.defaultModule
 function setDefaultModuleMode(mode){
  if(!['cards','map'].includes(mode))return;
  state.defaultModuleMode=mode;state.moduleModes={};
- if(isModuleView()){state.mode=mode;state.region='all';state.selected=null;}
+ if(isModuleView()){state.mode=mode;state.region='all';state.selected=null;mapRoom=null;}
  saveReview();render();refreshAppearancePanel();
  root.querySelector(`[data-appearance-view="${mode}"]`)?.focus({preventScroll:true});
 }
-function setView(v,deviceId,scope={}){if(production){locationPoints=[];locationFocus++;}const original=v;if(production){v=deviceId?sectionForDevice(deviceById(deviceId)||{module:v}):sectionForModule(v);if(!['overview','alarms',...auxiliarySections.map(section=>section.id)].includes(v))v='overview';}else if(v!=='overview'&&v!=='alarms'&&!state.modules[state.site].includes(v))v='overview';if(!production)stationWorkspace.regionKey=null;state.equipmentCategory=production&&v==='equipment'&&equipmentCategories.includes(original)?original:'all';state.view=v;state.page=0;state.search='';state.region=scope.region||'all';state.environmentType=scope.environmentType||'all';state.abnormal=false;state.mode=scope.mode||preferredModuleMode(v);state.floor=deviceId?deviceById(deviceId)?.floor||1:1;state.selected=deviceId||null;state.drawer=null;if(!production)window.location.hash=v;render();closeOverlay();root.querySelector('main')?.scrollTo({top:0,behavior:'instant'});}
+function setView(v,deviceId,scope={}){if(production){locationPoints=[];locationFocus++;}const original=v;if(production){v=deviceId?sectionForDevice(deviceById(deviceId)||{module:v}):sectionForModule(v);if(!['overview','alarms',...auxiliarySections.map(section=>section.id)].includes(v))v='overview';}else if(v!=='overview'&&v!=='alarms'&&!state.modules[state.site].includes(v))v='overview';if(!production)stationWorkspace.regionKey=null;mapRoom=null;state.equipmentCategory=production&&v==='equipment'&&equipmentCategories.includes(original)?original:'all';state.view=v;state.page=0;state.search='';state.region=scope.region||'all';state.environmentType=scope.environmentType||'all';state.abnormal=false;state.mode=scope.mode||preferredModuleMode(v);state.floor=deviceId?deviceById(deviceId)?.floor||1:1;state.selected=deviceId||null;state.drawer=null;if(!production)window.location.hash=v;render();closeOverlay();root.querySelector('main')?.scrollTo({top:0,behavior:'instant'});}
 function titleDescription(){if(production)return state.view==='overview'?site().name:(MODULES[state.view]?.desc||'设备状态与量测');return {overview:site().name,environment:'按区域查看环境量测与设备状态',fire:'按楼层定位探测器、手报与异常设备',security:'按位置查看门磁、防区状态与近期事件',monitoring:'查看设备在线量测、数据质量与监测状态',lighting:'按区域查看照明回路与开关状态',water:'查看水位、排水泵与运行状态',alarms:'按设备定位异常，保留发生与确认状态'}[state.view];}
 function isModuleView(){return ['environment','fire','security','monitoring','lighting','water','power','general',...(production?['equipment']:[])].includes(state.view);}
 function usesMapLayout(){return isModuleView()&&state.mode==='map';}
 function runtimeReviewTools(){return `<details class="cfg-runtime-tools"><summary class="button">${icon('list')}运维作业</summary><div class="cfg-runtime-tools-menu"><button data-review-route="inspectionPlans">${icon('list')}巡检管理</button><button data-review-route="reportPlans">${icon('chart')}报表中心</button><button data-review-route="accessGrants">${icon('door')}通行管理</button></div></details>`;}
 function pendingControlButton(){const count=pendingCount();return `<button class="button v2-pending-trigger ${count?'has-pending':''}" data-pending-open aria-label="待核查操作 ${count} 项">${icon('list')}待核查 <b>${count}</b></button>`;}
 function renderHeader(){return `<header class="topbar"><div class="brand"><img src="${asset('brand.png')}" alt="PowerComm"><div class="brand-name">PowerComm<span>SCADA · 辅控监测</span></div></div><nav class="workspace" aria-label="工作区"><button class="${reviewWorkbench?.workspace==='engineering'?'':'active'}" data-action="workspace-ops">运行监控</button><button class="${reviewWorkbench?.workspace==='engineering'?'active':''}" data-action="config" ${production&&!options.onOpenEngineering?'disabled':''}>工程配置</button><button data-action="${production?'diagnostics':'scenarios'}" ${production&&!options.onOpenDiagnostics?'disabled':''}>调试维护</button></nav><div class="top-right">${production?`<button class="demo-tag" data-action="project-picker">${snapshot.preview?'草稿预览 · ':''}${esc(snapshot.projectName||site().name)}</button>`:'<span class="demo-tag">首页评审 v2 · 演示数据</span><a class="v2-original-link" href="/prototypes/aux-control-review/#overview" target="_blank" rel="noopener">查看原版</a>'}${!production?pendingControlButton():''}<button class="button appearance-trigger" data-action="appearance" aria-label="选择界面外观" title="${APPEARANCE_PRESETS[resolvedAppearance().theme].label}"><span class="appearance-swatch" aria-hidden="true"></span><span>外观</span></button><button class="button" data-action="scenarios" ${production&&snapshot.preview?'disabled':''}>${icon('eye')}${production?'运行功能':'演示场景'}</button><button class="button presentation-trigger" data-action="enter-presentation" aria-label="${state.presentation?'退出全屏':'全屏展示'}" aria-pressed="${state.presentation}" title="${state.presentation?'退出全屏':'全屏展示'}">${icon('expand')}<span class="presentation-trigger-label">${state.presentation?'退出全屏':'全屏'}</span></button>${production?`<button class="top-user" data-action="account"><div class="avatar">${esc((options.userName||'运').slice(0,1))}</div><span>${esc(options.userName||(snapshot.preview?'工程预览':'运行用户'))}</span></button>`:'<div class="top-user"><div class="avatar">运</div><span>运行查看员</span></div>'}</div></header><div class="presentation-controls" ${state.presentation?'':'hidden'}>${!production?pendingControlButton():''}<button class="button presentation-exit" data-action="exit-presentation" aria-label="退出全屏">${icon('expand')}退出全屏</button></div>`;}
-function render(layout=true){const regionPane=root.querySelector('.station-region-content'),regionScrollKey=regionPane?.dataset.domKey,regionScroll=regionPane?.scrollTop||0;const lightScroll=root.querySelector('.v2-control-regions')?.scrollTop||0;applyAppearance(layout);if(!production&&reviewWorkbench?.active){writeHTML($('#app'),`${renderHeader()}${reviewWorkbench.html()}`);if(layout)applyPresentation();return;}const ds=currentDevices(),as=currentAlarms(),pending=summarizeAuxiliaryAlarms(as).pending.length;writeHTML($('#app'),`${renderHeader()}<main class="main ${isModuleView()?'module-workspace':''} ${usesMapLayout()?'map-workspace':''} ${state.view==='overview'&&state.overviewLayout==='cards'?'card-overview-workspace':''}" tabindex="-1"><div class="context-row"><div><div class="breadcrumb">运行监控 <span>/</span> 辅控 <span>/</span> <span>${MODULES[state.view].label}</span></div><div class="page-heading"><div><h1>${MODULES[state.view].label}</h1><p>${esc(titleDescription())}</p></div></div></div><div class="heading-actions">${!production?runtimeReviewTools():''}${production?`<button class="button" data-action="toggle-card-motion" aria-pressed="${motionPaused}">${motionPaused?'恢复动效':'暂停动效'}</button>`:''}${state.view==='overview'?overviewSwitch():''}${isModuleView()?moduleToolbar():''}${button(production?'刷新':'刷新演示','refresh','refresh')}</div></div>${production&&snapshot.message?`<div class="notice offline-banner">${esc(snapshot.message)}</div>`:''}${state.offline?`<div class="notice offline-banner">${icon('offline')}演示连接中断 · 当前显示末次读数，实时状态未知，模块与设备继续保留。</div>`:''}${renderContent()}${production?productionPager():''}<div class="bottom-note"><span>${production?`${esc(snapshot.preview?'草稿预览 · 待发布':'已发布修订')} · ${esc(snapshot.revisionId)}`:`${site().code} · 数据快照 2026-10-14 09:42:18 · 全部设备、告警与位置为演示`}</span><span>${production?'PowerComm / 辅控运行监控':'PowerComm / 辅控首页评审 · v2'}</span></div></main>${renderBottomNav()}`,production);if(production)connectRendered();else{keepEquipmentSelectionVisible();const list=root.querySelector('.v2-control-regions');if(list)list.scrollTop=lightScroll;const regionPane=root.querySelector('.station-region-content');if(regionPane&&regionPane.dataset.domKey===regionScrollKey)regionPane.scrollTop=regionScroll;}if(layout)applyPresentation();}
+function render(layout=true){const regionPane=root.querySelector('.station-region-content'),regionScrollKey=regionPane?.dataset.domKey,regionScroll=regionPane?.scrollTop||0;const lightScroll=root.querySelector('.v2-control-regions')?.scrollTop||0;applyAppearance(layout);if(!production&&reviewWorkbench?.active){writeHTML($('#app'),`${renderHeader()}${reviewWorkbench.html()}`);if(layout)applyPresentation();return;}const ds=currentDevices(),as=currentAlarms(),pending=summarizeAuxiliaryAlarms(as).pending.length;writeHTML($('#app'),`${renderHeader()}<main class="main ${isModuleView()?'module-workspace':''} ${usesMapLayout()?'map-workspace':''} ${state.view==='overview'&&state.overviewLayout==='cards'?'card-overview-workspace':''}" tabindex="-1"><div class="context-row"><div><div class="breadcrumb">运行监控 <span>/</span> 辅控 <span>/</span> <span>${MODULES[state.view].label}</span></div><div class="page-heading"><div><h1>${MODULES[state.view].label}</h1><p>${esc(titleDescription())}</p></div></div></div><div class="heading-actions">${!production?runtimeReviewTools():''}${production?`<button class="button" data-action="toggle-card-motion" aria-pressed="${motionPaused}">${motionPaused?'恢复动效':'暂停动效'}</button>`:''}${state.view==='overview'?overviewSwitch():''}${isModuleView()?moduleToolbar():''}${button(production?'刷新':'刷新演示','refresh','refresh')}</div></div>${production&&snapshot.message?`<div class="notice offline-banner">${esc(snapshot.message)}</div>`:''}${state.offline?`<div class="notice offline-banner">${icon('offline')}演示连接中断 · 当前显示末次读数，实时状态未知，模块与设备继续保留。</div>`:''}${renderContent()}${production?productionPager():''}<div class="bottom-note"><span>${production?`${esc(snapshot.preview?'草稿预览 · 待发布':'已发布修订')} · ${esc(snapshot.revisionId)}`:`${site().code} · 数据快照 2026-10-14 09:42:18 · 全部设备、告警与位置为演示`}</span><span>${production?'PowerComm / 辅控运行监控':'PowerComm / 辅控首页评审 · v2'}</span></div></main>${renderBottomNav()}`,production||usesMapLayout());if(production)connectRendered();else{keepEquipmentSelectionVisible();const list=root.querySelector('.v2-control-regions');if(list)list.scrollTop=lightScroll;const regionPane=root.querySelector('.station-region-content');if(regionPane&&regionPane.dataset.domKey===regionScrollKey)regionPane.scrollTop=regionScroll;}if(layout)applyPresentation();}
 function isNativeFullscreen(){return document.fullscreenElement===appearanceRoot||appearanceRoot.getRootNode().fullscreenElement===appearanceRoot;}
 function applyPresentation(){
  const target=appearanceRoot,native=isNativeFullscreen(),active=state.presentation||native;
@@ -242,21 +244,38 @@ function telemetryReadings(d){
 function deviceReadingText(d){const readings=telemetryReadings(d);return readings.length?readings.map(r=>(r.value??'—')+(r.unit&&!['℃','%'].includes(r.unit)?' ':'')+r.unit).join(' · '):deviceSignal(d);}
 function telemetryMarker(d,readings){const unknown=effectiveStatus(d)==='offline';return `<span class="marker-telemetry"><span class="marker-telemetry-head"><span class="marker-code">${deviceCode(d)}</span>${state.selected===d.id?`<span class="marker-name">${esc(deviceDisplayName(d))}</span>`:''}</span><span class="marker-values">${readings.map(r=>`<span class="marker-reading" aria-label="${r.label}"><strong>${esc(r.value??'—')}</strong><small>${esc(r.unit)}</small></span>`).join('')}</span>${unknown?'<span class="marker-quality">末次值 · 待同步</span>':''}</span>`;}
 function roomGroupMarkup(group){
- const hint=group.excess>0?badge('超 '+group.excess+'℃','warning'):group.abnormal?badge(group.abnormal+' 异常','warning'):group.unknown?badge(group.unknown+' 未知','neutral'):'';
- const reading=group.peak===null?'数据待同步':'最高 '+Number(group.peak.toFixed(1))+'℃';
- const quality=group.unknown&&group.peak!==null?' · '+group.unknown+'台未知':'';
- return `<button class="incident-room-group ${group.status}" style="left:${group.x}%;top:${group.y}%" data-env-region="${esc(group.floor+':'+group.room)}" aria-label="查看${esc(group.room)}全部${group.total}台温湿度设备，${esc(reading)}，${group.abnormal}台异常，${group.unknown}台数据未知"><span>${icon('environment')}<strong>${esc(group.room)}</strong>${hint}</span><small>${group.total}台温湿度 · ${esc(reading)}${quality}</small></button>`;
+ const room=esc(group.room),details=[`${group.total} 台设备`],selected=mapRoom?.name===group.room;
+ if(group.peak!==null)details.push(`最高 ${Number(group.peak.toFixed(1))}℃`);
+ if(group.unknown)details.push(`${group.unknown} 台未知`);
+ return `<div class="map-room-marker" data-dom-key="room:${room}" style="left:${group.x}%;top:${group.y}%">
+   <button type="button" class="map-room-entry" data-map-room="${room}" aria-pressed="${selected}" title="${selected?'返回整层':'查看房间设备'}">
+     <strong>${room}</strong><small>${details.join(' · ')}</small>
+   </button>${group.alarms?`<button type="button" class="map-room-alert" data-map-room="${room}" data-map-room-alerts aria-label="查看${room} ${group.alarms} 台告警设备">${group.alarms} 台告警</button>`:''}
+ </div>`;
 }
-function plan(ds,floor,editable=false){
+function mapTypeLabel(type){
+ return ({sensor:'温湿度',water:'水浸',smoke:'烟感',manual:'手报',infrared:'红外',ups:'UPS',light:'照明'})[type]||DEVICE_TYPE_LABELS[type]||'其他设备';
+}
+function typeMarkerMarkup(marker){
+ const room=esc(marker.room),type=esc(marker.type),label=esc(mapTypeLabel(marker.type));
+ const text=`${room} ${label} ${marker.total} 台${marker.alarms?`，其中 ${marker.alarms} 台告警`:''}`;
+ return `<button type="button" class="map-type-marker" style="left:${marker.x}%;top:${marker.y}%" data-dom-key="type:${room}:${type}"
+   data-map-room="${room}" data-map-room-type="${type}" title="${text}" aria-label="查看${text}"
+   aria-pressed="${mapRoom?.name===marker.room&&mapRoom.type===marker.type}">
+   <span class="map-type-count">${icon(marker.icon)}<b>×${marker.total}</b></span><small>${label}</small>
+   ${marker.alarms?`<span class="map-type-alarm" aria-hidden="true">${marker.alarms} 告警</span>`:''}
+ </button>`;
+}
+function plan(ds,floor,editable=false,floorLayout){
  if(production)return `<div ${state.view==='overview'?'data-aux-overview-root':'data-aux-location-root'} data-dom-key="location:${esc(state.site)}:${state.view}:${state.overviewScope}"></div>`;
  ds=ds.filter(d=>d.placed!==false);
  const home=!editable&&state.view==='overview'&&state.overviewLayout==='station';
  const catalog=home?stationRegionCatalog():null;
  const visible=home?stationFloorLayer(ds,floor,catalog).visible:ds;
- const dense=!editable&&ds.length>=12,model=home?{individuals:visible,groups:[]}:editable?{individuals:ds,groups:[]}:densePlanGroups(ds,state.selected,effectiveStatus);
- return `<div class="site-plan ${editable?'editable':''} ${dense?'is-dense':''}" data-plan-floor="${floor}"><img src="${asset(`station-floor-${floor}.svg`)}" alt="控制楼${floor}层平面示意图">${editable?'<span class="layout-hint">拖动设备标记调整位置 · 仅保存原型副本</span>':''}${home?catalog.rooms.filter(region=>region.floor===floor&&region.position).map(region=>renderStationRoomMarker(region,stationRegionAPI())).join(''):model.groups.map(roomGroupMarkup).join('')}${model.individuals.map(d=>{
+ const dense=!editable&&ds.length>=12,model=floorLayout||{individuals:visible,groups:[]};
+ return `<div class="site-plan ${editable?'editable':''} ${dense?'is-dense':''}" data-plan-floor="${floor}"><img src="${asset(`station-floor-${floor}.svg`)}" alt="控制楼${floor}层平面示意图">${editable?'<span class="layout-hint">拖动设备标记调整位置 · 仅保存原型副本</span>':''}${floorLayout?.highlight?roomOutline(floorLayout.highlight):''}${home?catalog.rooms.filter(region=>region.floor===floor&&region.position).map(region=>renderStationRoomMarker(region,stationRegionAPI())).join(''):model.groups.map(roomGroupMarkup).join('')}${(model.typeMarkers||[]).map(typeMarkerMarkup).join('')}${model.individuals.map(d=>{
   const risk=home?catalog.building.businessAlarms.find(alarm=>alarm.device===d.id):null,unknown=effectiveStatus(d)==='offline';
-  const status=risk?.severity||effectiveStatus(d),select=!editable&&(usesMapLayout()||state.view==='overview'&&state.overviewLayout==='station'),expanded=!editable&&(state.selected===d.id||['danger','warning'].includes(status)),readings=select&&usesMapLayout()&&expanded?telemetryReadings(d):[];
+  const status=risk?.severity||effectiveStatus(d),select=!editable&&(usesMapLayout()||state.view==='overview'&&state.overviewLayout==='station'),expanded=!editable&&(state.selected===d.id||['danger','warning'].includes(status)),readings=select&&usesMapLayout()&&expanded&&(state.selected===d.id||!model.groups.some(group=>group.room===d.room))?telemetryReadings(d):[];
   const side=d.y<12?'bottom':d.y>85?'top':d.x>80?'left':'right';
   return `<button class="plan-marker ${status} ${state.selected===d.id?'selected':''} ${d.y>85?'label-above':''} ${d.x>80?'label-left':''} ${readings.length?'has-telemetry':''}" style="left:${d.x}%;top:${d.y}%" ${select?`data-select-device="${esc(d.id)}" aria-pressed="${state.selected===d.id}"`:`data-device="${esc(d.id)}"`} ${readings.length?`data-telemetry-side="${side}"`:''} data-marker="${esc(d.id)}" data-label="${esc(deviceDisplayName(d))}" aria-label="${esc(deviceDisplayName(d))}，${unknown?'当前数据未知，末次记录 ':''}${esc(risk?.title||deviceReadingText(d))}">${icon(d.icon)}${home&&unknown?'<span class="station-marker-unknown">未知</span>':''}${editable?'':readings.length?telemetryMarker(d,readings):`<span class="marker-code">${esc(deviceCode(d))}</span>${state.selected===d.id&&!home?`<span class="marker-name">${esc(deviceDisplayName(d))}</span>`:''}`}</button>`;
  }).join('')}</div>`;
@@ -265,7 +284,139 @@ function legend(){return `<div class="map-legend"><span><span class="dot"></span
 function moduleToolbar(){if(production)return productionToolbar();return `<div class="toolbar"><div class="tabs"><button class="${state.mode==='cards'?'active':''}" data-mode="cards">${icon('list')}设备列表</button><button class="${state.mode==='map'?'active':''}" data-mode="map">${icon('pin')}位置视图</button></div>${state.mode==='cards'?`<select class="filter-select" aria-label="筛选区域" data-change="region"><option value="all">全部区域</option>${[...new Set(currentDevices(state.view).map(d=>d.room))].map(r=>`<option value="${esc(r)}" ${state.region===r?'selected':''}>${esc(r)}</option>`).join('')}</select>`:''}<label class="check-label"><input type="checkbox" data-change="abnormal" ${state.abnormal?'checked':''}>只看异常与未知</label><div class="toolbar-right"><span class="small muted">${currentDevices(state.view).length} 台已配置设备</span>${state.mode==='map'?button('调整位置','placement','edit'):''}</div></div>`;}
 function filteredDevices(){if(production)return pageDevices();return currentDevices(state.view).filter(d=>(state.region==='all'||d.room===state.region||state.view==='environment'&&d.locationContext?.key===state.region)&&(!state.abnormal||effectiveStatus(d)!=='normal'));}
 function selectedDeviceSummary(d){if(production)return productionSelected(d);if(!d)return `<section class="panel map-selected-panel"><div class="panel-head"><h2>设备摘要</h2></div><div class="selected-device-body empty">本层没有符合筛选条件的设备</div></section>`;const unknown=effectiveStatus(d)==='offline';return `<section class="panel map-selected-panel"><div class="panel-head"><h2>所选设备</h2>${statusBadge(d)}</div><div class="selected-device-body"><strong class="selected-device-title">${esc(deviceDisplayName(d))}</strong><div class="selected-device-location">${production?esc(d.room):`控制楼 / ${production?esc(d.room):`${d.floor}F / ${esc(d.room)}`} `}  · ${deviceCode(d)}${d.placed===false?' · 未放置':''}</div><div class="selected-device-signal">${unknown?`<span class="reading-label">末次读数</span>`:''}<strong>${esc(deviceReadingText(d))}</strong></div><div class="selected-device-quality"><span class="dot ${unknown?'gray':''}"></span>${esc(currentQuality(d).label)}${unknown?'，当前业务状态未知':''}</div><div class="selected-device-time">${unknown?'末次源时间':'源时间'} ${sourceClock(d)}</div><div class="incident-selected-actions"><button class="button" data-device="${d.id}">${icon('eye')}查看设备详情</button>${incidentForDevice(currentAlarms().filter(alarm=>alarm.state==='active'||!alarm.ack),d.id)?`<button class="button primary" data-incident-device="${esc(d.id)}">判断与处理</button>`:''}</div></div></section>`;}
-function mapPanel(){if(production)return productionMap();const ds=filteredDevices().filter(d=>d.floor===state.floor),all=currentDevices(state.view).filter(d=>d.floor===state.floor);if(!ds.some(d=>d.id===state.selected))state.selected=(ds.find(d=>effectiveStatus(d)==='danger')||ds.find(d=>effectiveStatus(d)!=='normal')||ds[0])?.id||null;const selected=ds.find(d=>d.id===state.selected);return `<div class="map-layout"><section class="panel map-canvas-panel"><div class="panel-head"><div class="floor-tabs"><button class="${state.floor===1?'active':''}" data-floor="1">控制楼 · 一层</button><button class="${state.floor===2?'active':''}" data-floor="2">控制楼 · 二层</button></div><div class="map-controls"><span class="badge blue">${state.floor===1?'F1':'F2'}</span>${button('适应画面','fit','expand')}</div></div><div class="map-body"><div class="plan-top-note"><span>同区域温湿度聚合显示 · 点击标记或清单查看单设备</span><span>示意布局</span></div>${plan(ds,state.floor)}${legend()}</div><div class="map-summary"><span><b>${all.filter(d=>d.placed!==false).length} / ${all.length}</b>已放置 / 本层设备</span><span><b>${all.filter(d=>['danger','warning'].includes(effectiveStatus(d))).length}</b>异常</span><span><b>${all.filter(d=>effectiveStatus(d)==='offline').length}</b>数据未知</span></div></section><aside class="map-sidebar"><section class="panel map-device-panel"><div class="panel-head"><h2>本层设备</h2><span class="small muted">${ds.length} 台</span></div><div class="device-side-list">${ds.map(d=>`<button class="device-side-item ${state.selected===d.id?'selected':''}" data-select-device="${d.id}" aria-pressed="${state.selected===d.id}"><span class="device-code">${deviceCode(d)}</span><span><strong>${esc(deviceDisplayName(d))}</strong><small>${d.placed===false?'未放置 · ':''}${esc(d.room)} · ${effectiveStatus(d)==='offline'?'末次值：'+esc(deviceReadingText(d)):esc(deviceReadingText(d))}</small></span>${statusBadge(d)}</button>`).join('')||'<div class="empty">本层没有符合条件的设备</div>'}</div></section>${selectedDeviceSummary(selected)}${['fire','security'].includes(state.view)?moduleEventsPanel():''}</aside></div>`;}
+function mapAlarmFilter(){
+ const active=new Set(currentAlarms().filter(alarm=>alarm.state==='active').map(alarm=>alarm.device));
+ return device=>active.has(device.id)||effectiveStatus(device)==='danger';
+}
+function roomOutline(bounds){
+ return `<div class="map-room-outline" aria-hidden="true" style="left:${bounds.left}%;top:${bounds.top}%;width:${bounds.width}%;height:${bounds.height}%"></div>`;
+}
+function mapDeviceRow(device){
+ const selected=state.selected===device.id,unknown=effectiveStatus(device)==='offline';
+ return `<button type="button" class="device-side-item ${selected?'selected':''}" data-select-device="${esc(device.id)}" aria-pressed="${selected}">
+   <span class="device-code">${esc(deviceCode(device))}</span>
+   <span><strong>${esc(deviceDisplayName(device))}</strong>
+     <small>${device.placed===false?'未放置 · ':''}${esc(device.room)} · ${unknown?'末次值：':''}${esc(deviceReadingText(device))}</small></span>
+   ${statusBadge(device)}
+ </button>`;
+}
+function mapRoomControls(room, alarms){
+ return `<div class="map-room-controls">
+   <label class="map-room-search">${icon('search')}<input type="search" data-input="map-room-search"
+     aria-label="搜索房间设备" placeholder="搜索名称或编号" value="${esc(room.query)}"></label>
+   <div class="map-room-filters" role="group" aria-label="房间设备筛选">
+     <button type="button" data-map-room-filter="all" aria-pressed="${!room.alertsOnly}">全部</button>
+     <button type="button" data-map-room-filter="alarms" aria-pressed="${room.alertsOnly}">告警 ${alarms}</button>
+     ${room.type?`<button type="button" class="map-room-type-filter" data-map-room-clear-type aria-label="清除${esc(mapTypeLabel(room.type))}筛选">${esc(mapTypeLabel(room.type))} ×</button>`:''}
+   </div>
+ </div>`;
+}
+function mapPanel(){
+ if(production)return productionMap();
+ const all=currentDevices(state.view).filter(device=>device.floor===state.floor);
+ const visible=filteredDevices().filter(device=>device.floor===state.floor);
+ const room=mapRoom, isAlarm=mapAlarmFilter();
+ const members=room?all.filter(device=>device.room===room.name):all;
+ const scoped=room?visible.filter(device=>device.room===room.name):visible;
+ if(!scoped.some(device=>device.id===state.selected)){
+  state.selected=room?null:(scoped.find(isAlarm)||scoped.find(device=>effectiveStatus(device)!=='normal')||scoped[0])?.id||null;
+ }
+ const selected=scoped.find(device=>device.id===state.selected);
+ const layout=floorMapLayout(members,scoped,{width:moduleMapWidth,selectedId:state.selected,isAlarm,statusOf:effectiveStatus});
+ if(room)layout.highlight=stationRoomBounds(state.floor,room.name);
+ const query=room?.query.trim().toLocaleLowerCase()||'';
+ const listed=room?scoped.filter(device=>(!room.type||device.type===room.type)&&(!room.alertsOnly||isAlarm(device))
+  && (!query||`${deviceDisplayName(device)} ${deviceCode(device)}`.toLocaleLowerCase().includes(query)))
+  .sort((a,b)=>(room.order.get(a.id)??room.order.size)-(room.order.get(b.id)??room.order.size)):scoped;
+ const alarmCount=members.filter(isAlarm).length,unknownCount=members.filter(device=>effectiveStatus(device)==='offline').length;
+ const roomTitle=room?esc(room.name)+'设备':'本层设备';
+ return `<div class="map-layout">
+   <section class="panel map-canvas-panel">
+     <div class="panel-head"><div class="floor-tabs">
+       <button class="${state.floor===1?'active':''}" data-floor="1">控制楼 · 一层</button>
+       <button class="${state.floor===2?'active':''}" data-floor="2">控制楼 · 二层</button>
+     </div><div class="map-controls"><span class="badge blue">F${state.floor}</span>
+       ${room?`<button type="button" class="button" data-map-room-back>${icon('arrow')}返回整层</button>`:''}
+       ${button('适应画面','fit','expand')}
+     </div></div>
+     <div class="map-body"><div class="plan-top-note">
+       <span>${room?`${esc(room.name)} · 再点房间名或图上空白返回整层`:layout.typeMarkers.length?'点击类型图标筛选设备，点击房间摘要查看全部':layout.groups.length?'点击房间摘要查看设备，点击告警数量直达告警清单':'点击设备标记或清单查看位置和摘要'}</span><span>示意布局</span>
+     </div>${plan(scoped,state.floor,false,layout)}${legend()}</div>
+     <div class="map-summary">
+       <span><b>${members.filter(device=>device.placed!==false).length} / ${members.length}</b>已放置 / ${room?'房间设备':'本层设备'}</span>
+       <span><b>${alarmCount}</b>告警</span><span><b>${members.filter(device=>!isAlarm(device)&&effectiveStatus(device)==='warning').length}</b>异常</span>
+       <span><b>${unknownCount}</b>数据未知</span>
+     </div>
+   </section>
+   <aside class="map-sidebar ${room?'is-room-scoped':''}">
+     <section class="panel map-device-panel">
+       <div class="panel-head"><h2>${roomTitle}</h2><span class="small muted">${listed.length!==members.length?`${listed.length} / `:''}${members.length} 台</span></div>
+       ${room?mapRoomControls(room,room.type?members.filter(device=>device.type===room.type&&isAlarm(device)).length:alarmCount):''}
+       <div class="device-side-list" data-dom-key="map-list:${state.floor}:${esc(room?.name||'floor')}">
+         ${listed.map(mapDeviceRow).join('')||'<div class="empty">没有符合筛选条件的设备</div>'}
+       </div>
+     </section>
+     ${selected||!room?selectedDeviceSummary(selected):''}
+     ${!room&&['fire','security'].includes(state.view)?moduleEventsPanel():''}
+   </aside>
+ </div>`;
+}
+
+function leaveMapRoom(){
+ const name=mapRoom.name;
+ mapRoom=null;
+ render();
+ const entry=[...root.querySelectorAll('.map-room-entry')].find(button=>button.dataset.mapRoom===name);
+ (entry||root.querySelector('.floor-tabs .active'))?.focus({preventScroll:true});
+}
+
+listen(root,'click',event=>{
+ if(production||!usesMapLayout())return;
+ const target=event.target;
+ const entry=target.closest('[data-map-room],[data-map-room-back],[data-map-room-filter],[data-map-room-clear-type]');
+ if(!entry){
+  const onMap=target.matches('.map-canvas-panel > .map-body')||target.closest('.map-canvas-panel .site-plan:not(.editable)');
+  if(mapRoom&&onMap&&!target.closest('button, a'))leaveMapRoom();
+  return;
+ }
+ if(entry.hasAttribute('data-map-room-back')&&mapRoom){leaveMapRoom();return;}
+ if(entry.hasAttribute('data-map-room-clear-type')&&mapRoom){
+  mapRoom.type='';render();root.querySelector('[data-input="map-room-search"]')?.focus({preventScroll:true});return;
+ }
+ if(entry.dataset.mapRoomFilter&&mapRoom){
+  mapRoom.alertsOnly=entry.dataset.mapRoomFilter==='alarms';
+  const list=root.querySelector('.is-room-scoped .device-side-list');
+  if(list)list.scrollTop=0;
+  render();
+  return;
+ }
+ if(!entry.dataset.mapRoom)return;
+ const name=entry.dataset.mapRoom;
+ if(mapRoom?.name===name&&entry.matches('.map-room-entry')){leaveMapRoom();return;}
+ const isAlarm=mapAlarmFilter();
+ const roomDevices=currentDevices(state.view).filter(device=>device.floor===state.floor&&device.room===name);
+ if(!roomDevices.length)return;
+ const rank=device=>isAlarm(device)?0:{warning:1,offline:2,normal:3}[effectiveStatus(device)]??3;
+ roomDevices.sort((a,b)=>rank(a)-rank(b));
+ mapRoom={name,query:'',type:entry.dataset.mapRoomType||'',alertsOnly:entry.hasAttribute('data-map-room-alerts'),order:new Map(roomDevices.map((device,index)=>[device.id,index]))};
+ state.selected=null;
+ render();
+ root.querySelector('[data-input="map-room-search"]')?.focus({preventScroll:true});
+});
+
+function filterRoomDevices(input){
+ mapRoom.query=input.value;
+ const list=root.querySelector('.is-room-scoped .device-side-list');
+ if(list)list.scrollTop=0;
+ render();
+}
+listen(root,'input',event=>{
+ if(mapRoom&&event.target.dataset.input==='map-room-search'&&!event.isComposing)filterRoomDevices(event.target);
+});
+listen(root,'compositionend',event=>{
+ if(mapRoom&&event.target.dataset.input==='map-room-search')filterRoomDevices(event.target);
+});
+
 function moduleListSignal(d){
  if(!production)return deviceReadingText(d);
  if(d.card.sample.unknown)return '未知';
@@ -301,15 +452,28 @@ function openProjectDisplaySettings(){if(production){options.onOpenEngineering?.
 function openScenarios(){if(production){openRuntimeTools();return;}modal('切换演示场景',`<div class="config-title">验证不同数据状态下的页面表现</div><label class="field">采集连接<select id="scenario-connection"><option value="online" ${!state.offline?'selected':''}>连接正常 · 按设备快照显示</option><option value="offline" ${state.offline?'selected':''}>连接中断 · 保留末次读数，状态未知</option></select></label><label class="field">UPS 工作模式<select id="scenario-ups"><option value="mains" ${state.powerMode==='mains'?'selected':''}>市电供电</option><option value="battery" ${state.powerMode==='battery'?'selected':''}>电池供电</option><option value="unknown" ${state.powerMode==='unknown'?'selected':''}>模式信号未知</option></select></label><label class="field">控制执行结果<select id="scenario-control-outcome" aria-label="控制执行结果"><option value="success" ${state.controlOutcome==='success'?'selected':''}>全部成功</option><option value="partial" ${state.controlOutcome==='partial'?'selected':''}>部分失败 / 未响应</option></select></label><label class="field">设备规模<select id="scenario-density" aria-label="演示设备规模"><option value="standard" ${state.controlDensity==='standard'?'selected':''}>${state.site==='north'?'当前样例 · 7 回路照明 / 4 台空调':'南溪站当前样例'}</option><option value="dense" ${state.controlDensity==='dense'?'selected':''}>北山站规模评审 · 30 回路照明 / 12 台空调</option></select></label><div class="notice">${icon('info')}演示场景只影响本页显示，不产生设备命令。</div><div class="section-label">建议评审路径</div><p class="small muted" style="line-height:2">1. 首页烟雾告警 → 消防位置图 → 设备详情。<br>2. 环境高温设备 → 趋势 → 切换连接中断。<br>3. UPS 市电 / 电池 / 未知 → 观察供电路径。<br>4. 切换南溪站 → 查看只有环境监测和给排水的工程。</p>`,`${button('取消','close')}${button('应用演示场景','save-scenario','check','primary')}`);}
 function locateDevice(id,open=true){const d=deviceById(id);if(!d)return;if(!production&&d.placed===false)notify('该设备尚未放置，已打开所属楼层与设备信息。');setView(d.module,id);state.mode='map';state.floor=d.floor;state.selected=id;render();if(open)openDevice(id);}
 function ack(ids){if(production){void acknowledge(ids);return;}let count=0;for(const a of currentAlarms())if(ids.includes(a.id)&&!a.ack){a.ack=true;count++;}state.alarmSelection.clear();const opened=state.drawer;render();if(opened)openDevice(opened);notify(count?`已演示确认 ${count} 条告警，发生状态保持不变。`:'没有选中未确认的告警。');}
-listen(root,'click',event=>{const el=event.target.closest('[data-appearance-view],[data-appearance-preset],[data-appearance-nav],[data-appearance-card],[data-action],[data-view],[data-device],[data-locate],[data-mode],[data-floor],[data-ack],[data-trend],[data-overview-layout],[data-overview-scope],[data-select-device]');if(!el)return;if(el.dataset.appearanceView){setDefaultModuleMode(el.dataset.appearanceView);return;}if(el.dataset.appearancePreset){setAppearancePreset(el.dataset.appearancePreset);return;}if(el.dataset.appearanceNav){setAppearanceVariant('navStyle',el.dataset.appearanceNav);return;}if(el.dataset.appearanceCard){setAppearanceVariant('cardStyle',el.dataset.appearanceCard);return;}if(el.dataset.overviewLayout){stationWorkspace.regionKey=null;state.overviewLayout=el.dataset.overviewLayout;saveReview();render();return;}if(el.dataset.overviewScope){if(el.disabled)return;state.overviewScope=el.dataset.overviewScope;stationWorkspace.regionKey=null;state.selected=null;render();root.querySelector(`.station-canvas-toolbar [data-overview-scope="${state.overviewScope}"]`)?.focus({preventScroll:true});return;}if(el.dataset.selectDevice){state.selected=el.dataset.selectDevice;locationFocus++;render();requestAnimationFrame(()=>root.querySelector(`[data-select-device="${state.selected}"]`)?.focus({preventScroll:true}));return;}if(el.dataset.device){if(el.closest('.editable'))return;openDevice(el.dataset.device);return;}if(el.dataset.view){if(el.hasAttribute('data-health-pending')){if(el.disabled)return;state.alarmModule='all';state.alarmStatus='pending';state.alarmSearch='';state.alarmSelection.clear();}setView(el.dataset.view);return;}if(el.dataset.locate){locateDevice(el.dataset.locate);return;}if(el.dataset.mode){state.mode=el.dataset.mode;state.moduleModes[state.view]=state.mode;if(state.view!=='environment')state.region='all';saveReview();render();return;}if(el.dataset.floor){state.floor=Number(el.dataset.floor);state.selected=null;render();return;}if(el.dataset.ack){ack([el.dataset.ack]);return;}if(el.dataset.trend){state.trendPeriod=el.dataset.trend;openDevice(state.drawer);return;}const a=el.dataset.action;if(production&&handleProductionAction(a,el))return;if(a==='close')closeOverlay();else if(a==='enter-presentation')void enterPresentation();else if(a==='exit-presentation')void exitPresentation();else if(a==='workspace-ops'){if(reviewWorkbench?.active)reviewWorkbench.close();else closeOverlay();}else if(a==='appearance')openAppearance();else if(a==='appearance-card-preview')previewModuleCards();else if(a==='appearance-default'){state.appearance=null;saveReview();applyAppearance();refreshAppearancePanel();$('#appearance-default')?.focus();}else if(a==='config')openConfig();else if(a==='scenarios')openScenarios();else if(a==='placement')openPlacement();else if(a==='fit'){state.selected=null;render();notify('已适应当前楼层画面。');}else if(a==='refresh'){if(production)options.onRefresh?.();else{render();notify('已重新载入当前演示快照。');}}else if(a==='save-config'){state.projectThemes[state.site]=$('#project-theme').value;state.modules[state.site]=[...root.querySelectorAll('input[name="module"]:checked')].map(i=>i.value);if(!state.modules[state.site].includes(state.overviewModule))state.overviewModule='all';if(!state.modules[state.site].includes(state.alarmModule))state.alarmModule='all';saveReview();closeOverlay();if(!['overview','alarms'].includes(state.view)&&!state.modules[state.site].includes(state.view))setView('overview');else{const top=root.querySelector('main')?.scrollTop||0;render();root.querySelector('main')?.scrollTo({top,behavior:'instant'});}notify('工程显示配置已应用到原型，并保存为本浏览器副本。');}else if(a==='reset'){state.modules={north:[...SITES.north.modules],south:[...SITES.south.modules]};state.placements={};state.controlValues={};state.controlFeedback='';state.controlResults={};lightingTrials.clear();localOperations.clear();state.controlDensity='standard';incidentContext=null;equipmentControl.feedback={};equipmentControl.shortcuts={};state.controlOutcome='success';state.moduleModes={};state.defaultModuleMode='map';state.offline=false;state.powerMode='mains';state.overviewLayout='station';state.appearance=null;state.projectThemes={north:'light',south:'light'};for(const al of ALARMS)al.ack=['a4','a6','a7'].includes(al.id);saveReview();closeOverlay();setView('overview');notify('已恢复默认评审数据和布局。');}else if(a==='save-scenario'){state.offline=$('#scenario-connection').value==='offline';state.powerMode=$('#scenario-ups').value;state.controlOutcome=$('#scenario-control-outcome').value;const density=$('#scenario-density').value;if(density!==state.controlDensity){const trials=(lightingTrials.get(state.site)||[]).filter(scene=>scene.trial);state.controlDensity=density;lightingTrials.set(state.site,[...createLightingScenes(controlDevices('light')),...trials]);}closeOverlay();render();notify('演示场景已切换。');}else if(a==='locate-detail'){const id=state.drawer;closeOverlay();locateDevice(id,false);}else if(a==='alarms-detail'){const d=deviceById(state.drawer);state.alarmModule=d.module;state.alarmStatus='all';state.alarmSearch=d.name;setView('alarms');}else if(a==='ack-detail'){const al=currentAlarms().find(x=>x.device===state.drawer&&x.state==='active');if(al)ack([al.id]);}else if(a==='ack-selected')ack([...state.alarmSelection]);});
+listen(root,'click',event=>{const el=event.target.closest('[data-appearance-view],[data-appearance-preset],[data-appearance-nav],[data-appearance-card],[data-action],[data-view],[data-device],[data-locate],[data-mode],[data-floor],[data-ack],[data-trend],[data-overview-layout],[data-overview-scope],[data-select-device]');if(!el)return;if(el.dataset.appearanceView){setDefaultModuleMode(el.dataset.appearanceView);return;}if(el.dataset.appearancePreset){setAppearancePreset(el.dataset.appearancePreset);return;}if(el.dataset.appearanceNav){setAppearanceVariant('navStyle',el.dataset.appearanceNav);return;}if(el.dataset.appearanceCard){setAppearanceVariant('cardStyle',el.dataset.appearanceCard);return;}if(el.dataset.overviewLayout){stationWorkspace.regionKey=null;state.overviewLayout=el.dataset.overviewLayout;saveReview();render();return;}if(el.dataset.overviewScope){if(el.disabled)return;state.overviewScope=el.dataset.overviewScope;stationWorkspace.regionKey=null;state.selected=null;render();root.querySelector(`.station-canvas-toolbar [data-overview-scope="${state.overviewScope}"]`)?.focus({preventScroll:true});return;}if(el.dataset.selectDevice){
+  const id=el.dataset.selectDevice,area=el.closest('.device-side-list')?'.device-side-list':'.site-plan';
+  state.selected=id;locationFocus++;render();
+  requestAnimationFrame(()=>root.querySelector(`${area} [data-select-device="${CSS.escape(id)}"]`)?.focus({preventScroll:true}));
+  return;
+ }if(el.dataset.device){if(el.closest('.editable'))return;openDevice(el.dataset.device);return;}if(el.dataset.view){if(el.hasAttribute('data-health-pending')){if(el.disabled)return;state.alarmModule='all';state.alarmStatus='pending';state.alarmSearch='';state.alarmSelection.clear();}setView(el.dataset.view);return;}if(el.dataset.locate){locateDevice(el.dataset.locate);return;}if(el.dataset.mode){mapRoom=null;state.mode=el.dataset.mode;state.moduleModes[state.view]=state.mode;if(state.view!=='environment')state.region='all';saveReview();render();return;}if(el.dataset.floor){mapRoom=null;state.floor=Number(el.dataset.floor);state.selected=null;render();return;}if(el.dataset.ack){ack([el.dataset.ack]);return;}if(el.dataset.trend){state.trendPeriod=el.dataset.trend;openDevice(state.drawer);return;}const a=el.dataset.action;if(production&&handleProductionAction(a,el))return;if(a==='close')closeOverlay();else if(a==='enter-presentation')void enterPresentation();else if(a==='exit-presentation')void exitPresentation();else if(a==='workspace-ops'){if(reviewWorkbench?.active)reviewWorkbench.close();else closeOverlay();}else if(a==='appearance')openAppearance();else if(a==='appearance-card-preview')previewModuleCards();else if(a==='appearance-default'){state.appearance=null;saveReview();applyAppearance();refreshAppearancePanel();$('#appearance-default')?.focus();}else if(a==='config')openConfig();else if(a==='scenarios')openScenarios();else if(a==='placement')openPlacement();else if(a==='fit'){scheduleFit();notify('已适应当前楼层画面。');}else if(a==='refresh'){if(production)options.onRefresh?.();else{render();notify('已重新载入当前演示快照。');}}else if(a==='save-config'){state.projectThemes[state.site]=$('#project-theme').value;state.modules[state.site]=[...root.querySelectorAll('input[name="module"]:checked')].map(i=>i.value);if(!state.modules[state.site].includes(state.overviewModule))state.overviewModule='all';if(!state.modules[state.site].includes(state.alarmModule))state.alarmModule='all';saveReview();closeOverlay();if(!['overview','alarms'].includes(state.view)&&!state.modules[state.site].includes(state.view))setView('overview');else{const top=root.querySelector('main')?.scrollTop||0;render();root.querySelector('main')?.scrollTo({top,behavior:'instant'});}notify('工程显示配置已应用到原型，并保存为本浏览器副本。');}else if(a==='reset'){state.modules={north:[...SITES.north.modules],south:[...SITES.south.modules]};state.placements={};state.controlValues={};state.controlFeedback='';state.controlResults={};lightingTrials.clear();localOperations.clear();state.controlDensity='standard';incidentContext=null;equipmentControl.feedback={};equipmentControl.shortcuts={};state.controlOutcome='success';state.moduleModes={};state.defaultModuleMode='map';state.offline=false;state.powerMode='mains';state.overviewLayout='station';state.appearance=null;state.projectThemes={north:'light',south:'light'};for(const al of ALARMS)al.ack=['a4','a6','a7'].includes(al.id);saveReview();closeOverlay();setView('overview');notify('已恢复默认评审数据和布局。');}else if(a==='save-scenario'){state.offline=$('#scenario-connection').value==='offline';state.powerMode=$('#scenario-ups').value;state.controlOutcome=$('#scenario-control-outcome').value;const density=$('#scenario-density').value;if(density!==state.controlDensity){const trials=(lightingTrials.get(state.site)||[]).filter(scene=>scene.trial);state.controlDensity=density;lightingTrials.set(state.site,[...createLightingScenes(controlDevices('light')),...trials]);}closeOverlay();render();notify('演示场景已切换。');}else if(a==='locate-detail'){const id=state.drawer;closeOverlay();locateDevice(id,false);}else if(a==='alarms-detail'){const d=deviceById(state.drawer);state.alarmModule=d.module;state.alarmStatus='all';state.alarmSearch=d.name;setView('alarms');}else if(a==='ack-detail'){const al=currentAlarms().find(x=>x.device===state.drawer&&x.state==='active');if(al)ack([al.id]);}else if(a==='ack-selected')ack([...state.alarmSelection]);});
 listen(root,'change',e=>{const el=e.target,a=el.dataset.change;if(a==='overview-drawing'){if(!overviewLocations.some(item=>item.id===el.value&&!item.disabled))return;state.overviewScope=el.value;state.selected=null;render();}else if(a==='site'){state.site=el.value;state.drawer=null;state.page=0;state.overviewModule='all';state.alarmModule='all';state.alarmSearch='';state.alarmStatus='pending';state.alarmSelection.clear();setView(state.view);}else if(a==='region'){state.region=el.value;render();}else if(a==='abnormal'){state.abnormal=el.checked;render();}else if(a==='power-mode'){state.powerMode=el.value;render();}else if(a==='overview-module'){state.overviewModule=el.value;state.selected=null;render();}else if(a==='alarm-module'){state.alarmModule=el.value;render();}else if(a==='alarm-status'){state.alarmStatus=el.value;render();}else if(a==='alarm-all'){for(const al of filteredAlarms())if(el.checked)state.alarmSelection.add(al.id);else state.alarmSelection.delete(al.id);writeHTML($('#alarm-results'),alarmResults());}else if(el.dataset.alarmCheck){if(el.checked)state.alarmSelection.add(el.dataset.alarmCheck);else state.alarmSelection.delete(el.dataset.alarmCheck);}});
 listen(root,'input',e=>{const el=e.target;if(el.dataset.input==='alarm-search'){state.alarmSearch=el.value;writeHTML($('#alarm-results'),alarmResults());}});
-listen(root,'keydown',e=>{if(e.key==='Escape'){if(incidentContext)incidentContext.returnTo=false;if(placement?.isOpen){placement?.close();return;}if($('#overlay').children.length){e.preventDefault();closeOverlay();return;}if(state.presentation||isNativeFullscreen()){e.preventDefault();void exitPresentation();}}if(e.key==='Tab'&&$('#overlay').children.length){const nodes=[...$('#overlay').querySelectorAll('button,input,select,a[href]')].filter(n=>!n.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&activeElement()===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&activeElement()===last){e.preventDefault();first.focus();}}});
+listen(root,'keydown',e=>{if(e.key==='Escape'){if(incidentContext)incidentContext.returnTo=false;if(placement?.isOpen){placement?.close();return;}if($('#overlay').children.length){e.preventDefault();closeOverlay();return;}if(mapRoom&&usesMapLayout()){e.preventDefault();leaveMapRoom();return;}if(state.presentation||isNativeFullscreen()){e.preventDefault();void exitPresentation();}}if(e.key==='Tab'&&$('#overlay').children.length){const nodes=[...$('#overlay').querySelectorAll('button,input,select,a[href]')].filter(n=>!n.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&activeElement()===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&activeElement()===last){e.preventDefault();first.focus();}}});
 listen(window,'hashchange',()=>{const v=window.location.hash.slice(1);if(!production&&MODULES[v]&&v!==state.view)setView(v);});
 placement=production?null:installPlacementWorkbench({root,state,MODULES,$,currentDevices,devicePointSlots,esc,icon,badge,site,statusBadge,openOverlay,closeOverlay,deviceCode,saveReview,render,notify,asset,listen});
 if(production)applySnapshot(snapshot,false);
 reviewWorkbench=production?null:createConfigurationWorkbench({root,window,listen,getContext:()=>({siteId:state.site,siteName:site().name,devices:currentDevices(),getQuality:currentQuality,moduleLabel:module=>MODULES[module]?.label||module,openDevice}),renderHost:render,closeOverlay,notify,modal,openDisplaySettings:openProjectDisplaySettings,openPosition:openPlacement,onTryLightingScene:scene=>{const scenes=lightingScenes();lightingTrials.set(state.site,[{...scene,trial:true},...scenes.filter(item=>item.id!==scene.id)]);state.view='overview';},beforeOpen:()=>{if(state.presentation)void exitPresentation();},esc,icon});
-loadReview();reviewWorkbench?.restoreHash(false);const initialView=production?'overview':window.location.hash.slice(1);if(MODULES[initialView]&&(initialView==='overview'||initialView==='alarms'||state.modules[state.site].includes(initialView))){state.view=initialView;state.mode=preferredModuleMode(initialView);}render();
+loadReview();
+if(options.denseRoom&&!state.modules.north.includes('environment'))state.modules.north.push('environment');
+reviewWorkbench?.restoreHash(false);
+const initialView=production?'overview':window.location.hash.slice(1)||(options.denseRoom?'environment':'');
+if(MODULES[initialView]&&(initialView==='overview'||initialView==='alarms'||state.modules[state.site].includes(initialView))){
+ state.view=initialView;
+ state.mode=options.denseRoom&&initialView==='environment'?'map':preferredModuleMode(initialView);
+}
+render();
 function overview(){return overviewStatusBar()+(state.overviewLayout==='station'?stationOverview():`<div class="v2-card-controls">${accessControlPanel()}${quickControlPanel()}${equipmentControlPanel()}</div>`+cardOverview());}
 function overviewStatusBar(){
  const devices=currentDevices(),unknown=devices.filter(device=>effectiveStatus(device)==='offline').length;
@@ -902,6 +1066,8 @@ function fitOverviewScenes(){
   const width=Math.max(0,Math.min(body.clientWidth-paddingX,height*ratio));
   if(matchMedia('(min-width:1001px)').matches){canvas.style.width=width+'px';canvas.style.height=width/ratio+'px';canvas.style.flex='0 0 auto';}
   else{canvas.style.removeProperty('width');canvas.style.removeProperty('height');canvas.style.removeProperty('flex');}
+  const measured=Math.round(canvas.getBoundingClientRect().width);
+  if(!production&&measured>0&&moduleMapWidth!==measured){moduleMapWidth=measured;render(false);}
  }
 }
 listen(window,'resize',()=>requestAnimationFrame(fitOverviewScenes));

@@ -1,5 +1,4 @@
 // Local review projections only: no command dispatch or inferred alarm recovery.
-import {roomMeasurementSummary} from './station-workspace.mjs';
 const severityRank={danger:0,warning:1,neutral:2};
 const timeValue=alarm=>Number.isFinite(Date.parse(alarm.occurredAt))?Date.parse(alarm.occurredAt):String(alarm.time||'');
 export function rankIncidentAlarms(alarms){
@@ -26,25 +25,6 @@ export function incidentDuration(alarm,device,known){
  if(!Number.isFinite(end)||!Number.isFinite(start)||end<start)return '持续时间待核查';
  const seconds=Math.floor((end-start)/1000),minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
  return `持续 ${hours?hours+'小时':''}${minutes%60}分${seconds%60}秒 · 截至样本 ${device.receivedTime.match(/\d{2}:\d{2}:\d{2}/)?.[0]||'—'}`;
-}
-
-export function densePlanGroups(devices,selectedId,statusOf){
- if(devices.length<12)return {individuals:devices,groups:[]};
- const candidates=new Map();
- for(const device of devices){
-  const status=statusOf(device);
-  if(device.type!=='sensor'||device.id===selectedId||!['normal','offline'].includes(status))continue;
-  const key=`${device.floor}:${device.room}`;
-  if(!candidates.has(key))candidates.set(key,[]);candidates.get(key).push(device);
- }
- const groups=[...candidates.entries()].filter(([,items])=>items.length>=3).map(([key,items])=>{
-  const y=items.reduce((sum,item)=>sum+item.y,0)/items.length;
-  const summary=roomMeasurementSummary(devices.filter(device=>device.floor===items[0].floor&&device.room===items[0].room),statusOf);
-  return {key,devices:items,floor:items[0].floor,room:items[0].room,...summary,
-   x:items.reduce((sum,item)=>sum+item.x,0)/items.length,y:Math.max(8,y-(y>50?12:5))};
- });
- const grouped=new Set(groups.flatMap(group=>group.devices.map(device=>device.id)));
- return {individuals:devices.filter(device=>!grouped.has(device.id)),groups};
 }
 
 export function incidentVerification(alarm,known,operations){

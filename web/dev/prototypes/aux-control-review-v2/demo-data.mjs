@@ -89,4 +89,23 @@ for(const device of DEVICES){
  }
 }
 
+export function denseRoomDemo(overlappingAlarms=false){
+ const room='继保室';
+ const devices=DEVICES.filter(device=>device.module==='environment'&&device.floor===1&&device.room===room);
+ const templates={sensor:devices.find(d=>d.type==='sensor'),water:devices.find(d=>d.type==='water'),fan:DEVICES.find(d=>d.type==='fan')};
+ const prefixes={sensor:'th',water:'wl',fan:'fan'},labels={sensor:'温湿度',water:'水浸',fan:'排风机'};
+ const added=Array.from({length:20-devices.length},(_,index)=>{
+  const type=index<8?'sensor':index<11?'water':'fan';
+  const code=String(index+1).padStart(2,'0'),alarm=index<2;
+  return {...templates[type],room,floor:1,id:`${prefixes[type]}-${code}`,name:`${room} ${labels[type]} ${code}`,
+   x:alarm?(index===0?37.5:overlappingAlarms?38.5:61.5):43+2*(index%5),y:alarm?37.5:28+3*Math.floor(index/5),
+   status:alarm?'danger':'normal',quality:'good',
+   ...(type==='sensor'?{temperature:alarm?36.2+index:25.6+(index%4)*.5,humidity:51+index%6,
+    issue:alarm?'温度超过 32℃ 上限':'',history:[]}:{}),
+  };
+ });
+ const alarms=added.slice(0,2).map((device,index)=>({id:`dense-room-alarm-${index}`,device:device.id,title:'继保室温度超限',severity:'danger',time:'09:42:16',state:'active',ack:false}));
+ return {SITES,DEVICES:[...DEVICES,...added],ALARMS:[...ALARMS,...alarms]};
+}
+
 export {SITES,DEVICES,ALARMS};
