@@ -683,6 +683,7 @@ export function ProjectSetup({context}) {
   const cadFiles = <div className="ps-field"><label htmlFor="ps-cad">CAD 文件 <span>可选</span></label><input id="ps-cad" type="file" multiple accept=".dxf,.dwg" disabled={disabled} onChange={e=>{void addFiles([...e.target.files],undefined,true);e.target.value='';}}/><small>DXF / DWG · 单份 2 MiB，原始文件合计 8 MiB。DWG 由服务器转换，保留原件；生成后配置图层、底图与设备位置。</small>{data.drawings.map((f,j)=><div className="ps-drawing" key={f.fileId}><span>{f.name}{!f.contentBase64&&<a href={'/api/v1/engineering/file?'+new URLSearchParams({projectId:project.projectId,revisionId:revision.current,fileId:f.fileId})}> 下载原图</a>}</span><label className="ps-file-action">替换原图<input type="file" accept=".dxf,.dwg" disabled={disabled} aria-label={`替换原图 ${f.name}`} onChange={e=>{void replaceFile(e.target.files[0],undefined,j,true);e.target.value='';}}/></label><button type="button" disabled={disabled} onClick={()=>{const next=structuredClone(data);next.drawings.splice(j,1);edit(next);}}>移除</button></div>)}</div>;
   const applyBlocked=context.localForward?pointPage||statePage||quickActionBlocked||!dirty:(statePage?disabled||stateNavigationBlocked:pointPage?disabled||pointEditing:quickActionBlocked)||context.publicationDenied;
   const showBuildPath=buildAcquisition&&ready&&!context.loading&&!chooseDraft;
+  const importingBuildPoints=showBuildPath&&!context.buildPublishing&&!stationEditing;
   const continueBuild=()=>{
     if(!data.sources.length)addSource();
     else if(buildReady)callbacks.current.openBuildEquipment?.(context.revisionId);
@@ -706,6 +707,9 @@ export function ProjectSetup({context}) {
     {showBuildPath&&<AuxiliaryBuildPath step={context.buildPublishing?5:stationEditing?1:2}
       canOpen={step=>step===1&&!context.buildPublishing&&!buildNavigationBlocked&&!dirty&&!!loaded?.setup}
       onStep={()=>setStationEditing(true)}
+      secondaryAction={importingBuildPoints&&data.sources.length>0&&<button type="button"
+        disabled={buildNavigationBlocked||data.sources.length>=setupInputLimits(scheme).sources}
+        onClick={addSource}>继续导入点表</button>}
       action={context.buildPublishing
         ?buildReady&&context.canOpenBuildEquipment&&!buildNavigationBlocked&&<button type="button" onClick={()=>callbacks.current.openBuildEquipment?.(context.revisionId)}>返回设备与图纸</button>
         :!stationEditing&&<button type="button" className="ps-primary"
@@ -716,7 +720,7 @@ export function ProjectSetup({context}) {
       {context.buildPublishing?'启用完成后进入本站监控。':stationEditing?null:buildReady?'已读取当前草稿中的采集配置，可继续核对设备。':'为采集装置导入点表、填写 IP，检查通过后进入设备核对。'}
     </AuxiliaryBuildPath>}
     {(pointPage||statePage)&&!centralHeaderSlot&&projectHeader}
-    {sharedAcquisition&&ready&&!chooseDraft&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={!context.revisionId||pageNavigationBlocked||dirty}
+    {sharedAcquisition&&ready&&!chooseDraft&&!importingBuildPoints&&<AcquisitionHeader page={pointPage?'points':statePage||auxiliaryPage?'advanced':'acquisition'} blocked={pageNavigationBlocked} pointsDisabled={!context.revisionId||pageNavigationBlocked||dirty}
       onAcquisition={()=>{setPointPage(false);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       onPoints={()=>{if(!pointPage)setPointChannel(pointGroups[0]?.items[0]?.channelId||'');setPointPage(true);setStatePage(false);if(auxiliaryPage)closeAuxiliary();}}
       actions={<AcquisitionChannelActions sources={data.sources} disabled={disabled||!!channelEditor||!!channelRemoval||batchImport} limit={setupInputLimits(scheme).sources}

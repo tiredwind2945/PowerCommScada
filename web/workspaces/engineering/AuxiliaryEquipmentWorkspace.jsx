@@ -37,10 +37,11 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  const [roomChoice,setRoomChoice]=useState(null);
  const [pdfOpen,setPdfOpen]=useState(false),[pdfLocation,setPdfLocation]=useState({key:0,screenId:''});
  const [matchReview,setMatchReview]=useState(null),[publishIntent,setPublishIntent]=useState(null);
+ const [buildReview,setBuildReview]=useState(false);
  const [deferredMatch,setDeferredMatch]=useState(null);
  const scope=JSON.stringify([context.projectId,context.revisionId,context.actorUserId,context.epoch,context.csrfToken]);
  const latestScope=useRef(scope);latestScope.current=context.visible?scope:null;
- useEffect(()=>{setMatchReview(null);setPublishIntent(null);},[scope,context.visible]);
+ useEffect(()=>{setMatchReview(null);setPublishIntent(null);setBuildReview(false);},[scope,context.visible]);
  const pointRequest=useRef(''),locationRef=useRef(null),alive=useRef(true),working=useRef(false),tabRefs=useRef([]),resettingReference=useRef(false);
  const deviceList=useRef(null),nextEquipmentSelection=useRef('');
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -154,7 +155,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
    if(!keepDevice&&!selectionLocked)changeFilters({filter:defaultFilter(next)});
    else setFilter(keepDevice?'all':defaultFilter(next));
   }
-  setTab(next);setAdvancedOpen(false);
+  setTab(next);setBuildReview(false);setAdvancedOpen(false);
  }
  function changeFilters(values){
   if(selectionLocked)return;
@@ -223,19 +224,22 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
   }catch(error){if(alive.current)setFeedback(error.message||'保存未完成，请核对当前版本。');}finally{working.current=false;coordination.current.saving=false;if(coordination.current.changed){coordination.current.changed=false;context.onChanged?.(context.revisionId);}if(alive.current)setSaving(false);}
  }
  async function checkAndEnable(){
-  if(blocked||!context.canPublish||!location.loaded||location.failure)return;
+  if(blocked||context.locked||!context.canPublish||!location.loaded||location.failure)return;
+  if(context.buildPath&&!location.screenChoices?.length)return;
   const clickedScope=scope;
   if(dirty&&!await save())return;
   if(alive.current&&latestScope.current===clickedScope)setPublishIntent(clickedScope);
  }
  async function advanceBuild(){
-  if(!editable||!directory)return;
+  if(!editable||context.locked||!directory)return;
+  if(tab==='location'&&(!knownLocations||!location.screenChoices?.length))return;
   if(dirty&&!await save())return;
   if(!alive.current||latestScope.current!==scope)return;
+  if(tab==='location'){setBuildReview(true);return;}
   enterBuildLocation(completePoints?matching.candidates.length+matching.unmatched.length:null);
  }
  async function openBuildPdf(){
-  if(!editable||!directory||!knownLocations)return;
+  if(!editable||context.locked||!directory||!knownLocations)return;
   if(dirty&&!await save())return;
   if(!alive.current||latestScope.current!==scope)return;
   setFeedback('');setPdfOpen(true);
@@ -254,23 +258,20 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
  },[publishIntent,scope,context.visible,context.readOnly,context.canPublish,context.onPublish,saving,m.busy,location.busy,dirty,location.loaded,location.blocked,location.failure,m.conflict,m.unknown]);
  useEffect(()=>{if(!dirty&&!location.blocked&&!pdfOpen)return;const warn=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,location.blocked,pdfOpen]);
  const buildPath=context.buildPath&&!context.readOnly;
- const buildStep=tab==='config'?3:4;
+ const planCount=location.screenChoices?.length||0;
+ useEffect(()=>{if(!knownLocations||!planCount)setBuildReview(false);},[knownLocations,planCount]);
+ const buildStep=tab==='config'?3:buildReview?5:4;
  const showBuildMatchAction=buildPath&&buildStep===3&&completePoints&&(matching.candidates.length>0||matching.unmatched.length>0);
  const deferredMatchNotice=deferredMatch?.scope!==scope?'':deferredMatch.remaining===null
   ?'设备自动匹配待核对。':`还有 ${deferredMatch.remaining} 台设备的业务匹配待核对。`;
- const planCount=location.screenChoices?.length||0;
  const buildPdfEntry=buildPath&&buildStep===4&&!planCount;
- const showEnableStep=buildStep===4&&!buildPdfEntry;
+ const showEnableStep=buildStep===5;
+ const buildPdfReason=context.locked?'请先处理当前操作':!editable||!directory||!knownLocations?pdfReason||'请先完成设备与位置资料读取':'';
  const positionCounts=`未定位 ${totalCounts?.unplaced??'—'} 台${totalCounts?.provisional?`，位置待复核 ${totalCounts.provisional} 台`:''}。`;
  const drawingHint=knownLocations
-  ?(planCount?`已有 ${planCount} 张位置图。${positionCounts}`:'可导入 PDF 并自动定位设备，也可先启用。')
+  ?(planCount?`已有 ${planCount} 张位置图。${positionCounts}`:'点击中间 PDF 区域导入平面图，完成后进入下一步。')
   :location.failure?'请重新读取位置图。':'正在读取位置图…';
- const nextBuildDisabled=!editable||!directory||(buildStep!==3&&!knownLocations);
- const nextBuildLabel=buildStep===3?'下一步':dirty?'保存并从 PDF 生成平面图':'从 PDF 生成平面图';
- function runBuildAction(){
-  if(buildPdfEntry)void openBuildPdf();
-  else void advanceBuild();
- }
+ const nextBuildDisabled=!editable||context.locked||!directory||(buildStep!==3&&(!knownLocations||!planCount));
  const positionLegend=[['ready','已定位'],['pending',totalCounts?.provisional?'未定位或待复核':'未定位']];
  const status=context.readOnly?'已发布配置 · 只读':saving?'正在保存…':m.unknown||location.blocked?'结果待核验':dirty?'有未保存修改':'当前草稿';
  return <section className="ae-workspace" aria-label="设备配置与位置">
@@ -278,19 +279,18 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     canOpen={step=>step<buildStep&&!blocked&&(step>2||(!dirty&&context.canOpenBuildSetup))}
     onStep={step=>step<3?context.openBuildSetup?.(context.revisionId,step):switchTab(step===3?'config':'location')}
     secondaryAction={showBuildMatchAction?<button type="button" className="ae-link ae-match-action" disabled={!editable}
-      onClick={()=>openMatchReview(true)}>核对业务匹配建议（可选）</button>
-      :buildPdfEntry&&context.canPublish&&<button type="button" disabled={nextBuildDisabled} onClick={()=>void checkAndEnable()}>先启用，稍后补图</button>}
+      onClick={()=>openMatchReview(true)}>核对业务匹配建议（可选）</button>:undefined}
     enableAction={showEnableStep?{disabled:nextBuildDisabled||!context.canPublish,onClick:checkAndEnable}:undefined}
-    action={!showEnableStep&&<button type="button" className="ae-primary" disabled={nextBuildDisabled}
-      onClick={runBuildAction}>{nextBuildLabel}<ArrowRight size={17} aria-hidden="true"/></button>}>
-    {buildStep===3?(dirty?'保存当前修改后，进入设备位置导入图纸。':'进入设备位置导入图纸。')
-      :drawingHint+deferredMatchNotice}
+    action={!showEnableStep&&<button type="button" className="ae-primary" disabled={nextBuildDisabled} aria-busy={saving}
+      title="保存当前修改后进入下一步" onClick={()=>void advanceBuild()}>{saving?'正在保存…':'下一步'}<ArrowRight size={17} aria-hidden="true"/></button>}>
+    {buildStep===3?(dirty?'点击“下一步”保存当前修改并进入设备位置。':'进入设备位置导入图纸。')
+      :drawingHint+(buildStep===4&&dirty?'点击“下一步”保存当前修改。':'')+deferredMatchNotice}
   </AuxiliaryBuildPath>}
   <div className="ae-tabsbar"><div role="tablist" aria-label="设备工作区">{[['config','设备配置',Devices],['location','设备位置',MapPin]].map(([id,label,Icon],i)=><button ref={el=>tabRefs.current[i]=el} key={id} id={`ae-${id}-tab`} type="button" role="tab" aria-selected={tab===id} aria-controls={`ae-${id}-panel`} tabIndex={tab===id?0:-1} disabled={buildPath&&saving} onKeyDown={e=>tabKeys(e,i)} onClick={()=>switchTab(id)}><Icon size={18}/>{label}</button>)}</div>
    <div className="ae-metrics" aria-label={tab==='config'?'设备绑定统计':'设备房间统计'}>{filters.map(([id,label])=><span key={id}>
     {id==='all'?'设备':label} <b className={id==='unbound'||id==='unassigned'?'ae-amber':undefined}>{directory?filterState.counts[id]:'—'}</b>
    </span>)}</div>
-   <div className="ae-save"><span className={dirty?'ae-amber':''} role="status">{status}</span>{context.readOnly?<button type="button" className="ae-primary" disabled={blocked||!context.canStartEditing} onClick={context.onStartEditing}>开始编辑</button>:<><button type="button" disabled={blocked||!dirty||!m.editable} onClick={()=>void save()}><Check size={17}/>保存草稿</button>{!buildPath&&context.onPublish&&<button type="button" className="ae-primary" disabled={blocked||!context.canPublish||!location.loaded||!!location.failure} title="保存当前修改，检查并发布整个工程草稿" onClick={()=>void checkAndEnable()}>检查并启用<ArrowRight size={17}/></button>}</>}</div>
+   <div className="ae-save"><span className={dirty?'ae-amber':''} role="status">{status}</span>{context.readOnly?<button type="button" className="ae-primary" disabled={blocked||!context.canStartEditing} onClick={context.onStartEditing}>开始编辑</button>:<>{!buildPath&&<button type="button" disabled={blocked||!dirty||!m.editable} onClick={()=>void save()}><Check size={17}/>保存草稿</button>}{!buildPath&&context.onPublish&&<button type="button" className="ae-primary" disabled={blocked||!context.canPublish||!location.loaded||!!location.failure} title="保存当前修改，检查并发布整个工程草稿" onClick={()=>void checkAndEnable()}>检查并启用<ArrowRight size={17}/></button>}</>}</div>
   </div>
   {!context.readOnly&&tab==='config'&&directory&&!showBuildMatchAction&&(!completePoints||matching.candidates.length>0||matching.unmatched.length>0)&&<div className="ae-matching">
    <span role="status">{completePoints?'设备业务匹配建议'
@@ -341,7 +341,7 @@ function EquipmentEditor({context,model:m,advanced,coordination,onLocationPendin
     {(device||['stations','areas'].includes(m.selection?.list))&&<details className="ae-advanced" open={advancedOpen} onToggle={e=>setAdvancedOpen(e.currentTarget.open)}><summary>高级配置 <span>站点、区域、设备属性与专用配置</span></summary>{advancedOpen&&<div className="ae-advanced-content">{advanced}</div>}</details>}
    </section>
    <section id="ae-location-panel" role="tabpanel" aria-labelledby="ae-location-tab" hidden={tab!=='location'} className="ae-location">
-    <CadEngineeringPanel key={pdfLocation.key} context={{...context,...(pdfLocation.screenId?{openReference:{screenId:pdfLocation.screenId}}:{}),placement:true,canCoordinateSave:context.editable&&!context.readOnly&&!context.locked,locked:context.locked||context.readOnly||pdfOpen||saving||!m.editable,sharedEquipmentSelection:true,sharedEquipmentId:device?.equipmentId||'',onEquipmentSelected:selectFromMap,canPositionEquipment,onPositionPlaced}} workspaceRef={locationRef} onPendingChange={onLocationPending} onWorkspaceState={setLocation} onSaved={()=>{coordination.current.changed=true;}} renderWorkspace={loc=><LocationEditor loc={loc} device={device} directory={directory} editable={editable} roomEditable={roomEditable} roomId={roomForPosition(device)} onRoomChange={changePositionRoom} onPositionPlaced={onPositionPlaced} onPdf={openPdf} pdfReason={pdfReason} buildPdfEntry={buildPdfEntry}/>}/>
+    <CadEngineeringPanel key={pdfLocation.key} context={{...context,...(pdfLocation.screenId?{openReference:{screenId:pdfLocation.screenId}}:{}),placement:true,canCoordinateSave:context.editable&&!context.readOnly&&!context.locked,locked:context.locked||context.readOnly||pdfOpen||saving||!m.editable,sharedEquipmentSelection:true,sharedEquipmentId:device?.equipmentId||'',onEquipmentSelected:selectFromMap,canPositionEquipment,onPositionPlaced}} workspaceRef={locationRef} onPendingChange={onLocationPending} onWorkspaceState={setLocation} onSaved={()=>{coordination.current.changed=true;}} renderWorkspace={loc=><LocationEditor loc={loc} device={device} directory={directory} editable={editable} roomEditable={roomEditable} roomId={roomForPosition(device)} onRoomChange={changePositionRoom} onPositionPlaced={onPositionPlaced} onPdf={buildPdfEntry?()=>void openBuildPdf():openPdf} pdfReason={buildPdfEntry?buildPdfReason:pdfReason} buildPdfEntry={buildPdfEntry}/>}/>
    </section>
   </div></div>}
   <footer className="ae-foot"><span>{context.readOnly?'当前已发布版本':'保存草稿后，需发布才在运行页生效'}{context.openReference?.equipmentId&&context.onReturn&&<button disabled={dirty||blocked} onClick={context.onReturn}>返回设备详情</button>}</span><details><summary>版本与恢复</summary><p>{m.page?.revisionId} · 修订 {m.page?.revisionRowVersion} · 目录 {m.page?.rowVersion}</p><button disabled={blocked||m.dirty||location.dirty} onClick={()=>{void m.load();void locationRef.current?.load();}}>刷新配置与位置</button>{m.dirty&&<button disabled={saving||m.busy} onClick={()=>void m.load()}>放弃设备配置修改</button>}</details></footer>
@@ -401,7 +401,7 @@ function LocationEditor({loc:l,device,directory,editable,roomEditable,roomId,onR
   onPositionPlaced(device.equipmentId);
  }
  return <div className="ae-location-editor"><div className="ae-map-workspace"><div className="ae-map-toolbar"><label>位置图<select aria-label="配置位置画面" value={l.scene?.screenId||l.screenId} disabled={l.busy||l.dirty||l.blocked} onChange={e=>l.chooseFloor(e.target.value)}><option value="">选择位置图</option>{l.screenChoices.map(s=><option key={s.screenId} value={s.screenId}>{s.name}</option>)}</select></label>{!buildPdfEntry&&<button className="ae-pdf-button" type="button" disabled={!!pdfReason} title={pdfReason||'从 PDF 平面图生成位置底图并匹配已有设备'} onClick={onPdf}><FilePdf size={16}/>从 PDF 生成</button>}<label>缩放<select aria-label="底图缩放" value={l.zoom} onChange={e=>l.setZoom(e.target.value)}><option value="fit">适应画布</option>{[.5,.75,1,1.5].map(n=><option key={n} value={String(n)}>{n*100}%</option>)}</select></label></div>
-  {l.scene?l.mapCanvas:l.failure||l.busy?<div className="ae-empty" role="status">{l.message}</div>:<div className="ae-pdf-empty"><FilePdf size={44}/><h3>先建立位置底图，再精确定位设备</h3>{!buildPdfEntry&&<><p>从 PDF 平面图生成楼层底图和大致设备位置，<br/>生成后可拖动设备或输入坐标继续调整。</p><button className="ae-primary" disabled={!!pdfReason} title={pdfReason} onClick={onPdf}><FilePdf size={17}/>从 PDF 快速生成</button><small>{pdfReason||'保留已有设备、人工位置和测点绑定'}</small></>}</div>}
+  {l.scene?l.mapCanvas:l.failure||l.busy?<div className="ae-empty" role="status">{l.message}</div>:<div className="ae-pdf-empty"><FilePdf size={44} aria-hidden="true"/><h3>先建立位置底图，再精确定位设备</h3><p>从 PDF 平面图生成楼层底图和大致设备位置，<br/>生成后可拖动设备或输入坐标继续调整。</p><button type="button" className={`ae-primary${buildPdfEntry?' ae-pdf-empty-target':''}`} disabled={!!pdfReason} title={pdfReason} onClick={onPdf}><FilePdf size={18} aria-hidden="true"/>{buildPdfEntry?'从 PDF 生成平面图':'从 PDF 快速生成'}</button><small>{pdfReason||'保留已有设备、人工位置和测点绑定'}</small></div>}
   <div className="ae-map-foot"><span>{l.scene?`${l.located.size} 台设备已定位`:'请先从工程图纸生成位置底图'}</span><label><input type="checkbox" checked={l.showLabels} onChange={e=>l.setShowLabels(e.target.checked)}/>显示编号</label></div>
  </div><aside className="ae-position-card"><h3>设备位置</h3><span className="ae-note">{device?.name||'请选择设备'}</span>
   {provisional&&<><p className="ae-note ae-amber" role="status">临时位置 · 待复核</p>
