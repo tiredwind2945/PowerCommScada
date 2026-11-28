@@ -20,7 +20,8 @@ export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,mod
   const contextKey=JSON.stringify([context?.stationId,context?.equipmentIds]);
   useEffect(()=>{callbacks.current.onCatalog?.({projectId,revisionId,entries:loaded?.scope===scope?loaded.entries.map(({scene,backgroundKey,...entry})=>entry):[]});},[loaded,scope,projectId,revisionId]);
   const groups=useMemo(()=>overviewLocations(loaded?.scope===scope?loaded.entries:[],devices,context,floorArtwork),[loaded,scope,devices,contextKey]);
-  useEffect(()=>{callbacks.current.onChoices?.(groups.map(group=>({id:group.id,label:group.label,disabled:group.overBudget,projectReference:group.projectReference})));},[groups]);
+  useEffect(()=>{callbacks.current.onChoices?.(groups.map(group=>({id:group.id,label:group.label,disabled:group.overBudget,
+    projectReference:group.projectReference,equipmentIds:[...new Set(group.entries.flatMap(entry=>entry.equipmentIds))]})));},[groups]);
   const selected=groups.find(group=>group.id===context?.overviewScope);
   if(!host)return null;
   if(!selected||selected.overBudget)return createPortal(<p className="empty" role="status">{selected?.overBudget?'此楼层超过总览点位预算，请按模块查看。':message}</p>,host);
