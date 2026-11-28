@@ -11,6 +11,46 @@
 @import './monitor-navigation.css';
 @import '../../../shared/ui/scrollbars.css';
 
+.aux-app.aux-native .aux-monitor-notice:has(>.aux-monitor-retry) {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.aux-app.aux-native .aux-monitor-retry {flex:none;white-space:nowrap;}
+
+.aux-app.aux-native .modal:has(>.modal-body>.aux-monitor-menu) {width:520px;border:1px solid var(--line);}
+.aux-app.aux-native .modal:has(>.modal-body>.aux-monitor-menu>section:only-child) {width:300px;}
+.aux-app.aux-native .modal:has(>.modal-body>.aux-monitor-menu)>.modal-header {padding:13px 20px;}
+.aux-app.aux-native .modal-body:has(>.aux-monitor-menu) {padding:15px 20px 20px;}
+.aux-app.aux-native .aux-monitor-menu {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+.aux-app.aux-native .aux-monitor-menu:has(>section:only-child) {grid-template-columns:minmax(0,1fr);}
+.aux-app.aux-native .aux-monitor-menu h3 {margin:0 0 8px;color:var(--muted);font-size:12px;font-weight:600;}
+.aux-app.aux-native .aux-monitor-menu .config-rows {gap:6px;}
+.aux-app.aux-native .aux-monitor-menu .config-row {
+ min-height:42px;padding:8px 10px;gap:9px;border-color:var(--line-soft);background:var(--surface-soft);color:var(--ink);text-align:left;
+}
+.aux-app.aux-native .aux-monitor-menu .config-row .icon {width:18px;height:18px;flex:none;filter:var(--icon-filter);}
+.aux-app.aux-native .aux-monitor-menu .config-row:enabled:is(:hover,:focus-visible) {border-color:var(--nav-active-border);background:var(--surface-hover);}
+@media(max-width:420px){
+ .aux-app.aux-native .aux-monitor-menu {grid-template-columns:minmax(0,1fr);gap:13px;}
+}
+
+.aux-app.aux-native .modal:has(>.modal-body>.aux-runtime-tools) {width:500px;border:1px solid var(--line);}
+.aux-app.aux-native .modal:has(>.modal-body>.aux-runtime-tools)>.modal-header {padding:13px 20px;}
+.aux-app.aux-native .modal-body:has(>.aux-runtime-tools) {padding:16px 20px 20px;}
+.aux-app.aux-native .aux-runtime-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+.aux-app.aux-native .aux-runtime-tool {
+ display:grid;grid-template-columns:34px minmax(0,1fr) 16px;align-items:center;gap:10px;
+ min-height:62px;padding:9px 12px;border:1px solid var(--line);border-radius:7px;
+ background:var(--surface-soft);color:var(--ink);text-align:left;font-size:14px;font-weight:550;
+}
+.aux-app.aux-native .aux-runtime-tool:last-child {grid-column:1/-1;}
+.aux-app.aux-native .aux-runtime-tool:is(:hover,:focus-visible) {border-color:var(--nav-active-border);background:var(--surface-hover);}
+.aux-app.aux-native .aux-runtime-tool:focus-visible {outline:2px solid var(--blue);outline-offset:1px;}
+.aux-app.aux-native .aux-runtime-tool-icon {display:grid;place-items:center;width:34px;height:34px;border-radius:6px;background:var(--blue-soft);}
+.aux-app.aux-native .aux-runtime-tool-icon .icon {width:18px;height:18px;filter:var(--icon-filter);}
+.aux-app.aux-native .aux-runtime-tool-arrow {width:16px;height:16px;opacity:.65;filter:var(--icon-filter);}
+.aux-app.aux-native .aux-runtime-tool:is(:hover,:focus-visible) .aux-runtime-tool-arrow {opacity:1;}
+@media(max-width:390px){
+ .aux-app.aux-native .aux-runtime-tools {grid-template-columns:minmax(0,1fr);}
+}
+
 .aux-app.aux-native[data-theme] .site-plan.aux-location-plan > .plan-marker > :is(.icon, .equipment-map-symbol) {
   width: 20px;
   height: 20px;

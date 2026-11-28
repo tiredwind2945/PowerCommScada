@@ -1,5 +1,20 @@
 /* Shared header for all six module pages, across cards, lists and position views. */
 .main.module-workspace .breadcrumb{display:none}
+
+html[data-theme] .module-view-tabs{background:var(--surface);border:1px solid var(--line-soft)}
+html[data-theme] .module-view-tabs>button{background:transparent;color:var(--muted)}
+html[data-theme] .module-view-tabs>button::before{
+  content:'';inline-size:15px;block-size:15px;flex:none;background:currentColor;
+  mask:var(--view-icon) center / contain no-repeat;
+}
+.module-view-tabs>[data-mode=cards]{--view-icon:url('./assets/list.svg')}
+.module-view-tabs>[data-mode=map]{--view-icon:url('./assets/pin.svg')}
+html[data-theme] .module-view-tabs>button[aria-pressed=false]:hover{background:var(--surface-soft);color:var(--ink)}
+html[data-theme] .module-view-tabs>button[aria-pressed=true]{
+  background:var(--blue-soft);color:var(--blue);box-shadow:none;font-weight:600;
+}
+html[data-theme] .module-view-tabs>button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+
 @media(min-width:1001px){
   html[data-theme] .main.module-workspace{padding-top:16px;padding-bottom:16px}
   html[data-theme] .main.module-workspace>.context-row{

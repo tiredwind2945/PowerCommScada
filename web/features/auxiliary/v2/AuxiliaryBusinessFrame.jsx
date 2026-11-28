@@ -5,7 +5,7 @@ import './frame.css';
 export function AuxiliaryBusinessFrame({children,path,context,state={},onAction,onPassword,onLogout,onSystemInfo,appearance}){
  const monitoring=path==='/ops'&&(!state.opsView||state.opsView==='screen');
  const workspaces=context.workspaces||[],has=entry=>workspaces.some(workspace=>workspace.entryPath===entry);
- return <section className={monitoring?'aux-app aux-v2-frame':undefined} data-theme={monitoring?(appearance?.theme||"tech"):undefined} data-nav-style={monitoring?(appearance?.navStyle||"angled"):undefined} data-card-style={monitoring?(appearance?.cardStyle||"summary"):undefined}>
+ return <section className={monitoring?'aux-app aux-v2-frame':undefined} data-theme={monitoring?(appearance?.theme||"tech"):undefined} data-nav-style={monitoring?(appearance?.navStyle||"segmented"):undefined} data-card-style={monitoring?(appearance?.cardStyle||"illustrated"):undefined}>
   <div className={monitoring?'aux-v2-runtime-workspace':undefined}>
    <div className={monitoring?'aux-v2-connected-runtime':undefined}>{children}</div>
   </div>

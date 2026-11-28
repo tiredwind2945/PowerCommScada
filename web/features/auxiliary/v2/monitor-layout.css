@@ -74,6 +74,35 @@
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace .table-wrap {max-height:none;overflow-x:auto;overflow-y:visible;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace table td {padding-block:14px;}
 
+.aux-app.aux-native[data-theme][data-presentation] .device-list-workspace .aux-device-list td {
+ height:44px;padding-block:7px;font-size:13px;vertical-align:middle;
+}
+.aux-app.aux-native[data-theme] .aux-device-list th {font-size:12px;}
+.aux-app.aux-native[data-theme] .aux-device-list td:nth-child(6) {font-variant-numeric:tabular-nums;}
+.aux-app.aux-native[data-theme] .aux-device-list .table-actions {white-space:nowrap;}
+.aux-app.aux-native[data-theme] .aux-device-list .table-actions button {font-size:12px;min-height:28px;}
+.aux-app.aux-native[data-theme] .aux-device-list .table-foot {
+ flex:none;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 16px;color:var(--muted);font-size:12px;
+}
+.aux-app.aux-native[data-theme] .aux-device-list .table-foot nav {display:flex;align-items:center;gap:12px;}
+.aux-app.aux-native[data-theme] .aux-device-list .table-foot .button {min-height:32px;padding:4px 10px;}
+
+@media(min-width:1001px){
+ .aux-app.aux-native[data-theme][data-presentation] .main.device-list-workspace {display:flex;flex-direction:column;}
+ .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>:not(.aux-device-list) {flex:none;}
+ .aux-app.aux-native[data-theme][data-presentation] .device-list-workspace>.aux-device-list {
+  display:flex;flex:1 1 0;flex-direction:column;min-height:114px;overflow:hidden;
+ }
+ .aux-app.aux-native[data-theme][data-presentation] .aux-device-list>.table-wrap {
+  --device-list-row-height:44px;
+  flex:1 1 0;min-height:0;overflow:auto;scroll-padding-top:44px;
+ }
+ .aux-app.aux-native[data-theme][data-presentation] .aux-device-list td {height:var(--device-list-row-height);}
+ .aux-app.aux-native[data-theme] .aux-device-list thead th {position:sticky;top:0;z-index:1;}
+ .aux-app.aux-native[data-theme] .device-list-workspace>.module-events-panel {margin-top:12px;}
+ .aux-app.aux-native[data-theme] .device-list-workspace .module-events-panel .event-list {max-height:min(22vh,200px);overflow:auto;}
+}
+
 /* The desktop map fills the main row between the toolbar and bottom navigation. */
 @media(min-width:1001px){
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main.map-workspace {display:flex;flex-direction:column;}

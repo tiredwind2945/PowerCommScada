@@ -115,25 +115,30 @@
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-published-scene-status {grid-column:1/-1;margin:0;font-size:11px;line-height:16px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-panel .panel-head>.v2-equipment-tabs {order:0;flex:0 1 auto;min-height:28px;align-self:center;gap:4px;margin:0;border:0;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-tabs>button {height:28px;min-height:28px;padding:4px;font-size:12px;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-body {display:flex;flex:1;flex-direction:column;min-height:0;height:auto;max-height:none;padding:6px 10px;gap:4px;overflow:auto;scrollbar-width:thin;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:36px;align-content:start;flex:0 0 78px;height:78px;min-height:78px;max-height:78px;gap:6px;padding:0;overflow:auto;scrollbar-width:thin;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-device {display:flex;align-items:center;min-height:36px;height:36px;gap:4px;padding:3px 5px;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-icon {flex:0 0 18px;width:18px;height:24px;background:transparent;}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-body {display:flex;flex:1;flex-direction:column;min-height:0;height:auto;max-height:none;padding:6px 10px 8px;gap:6px;overflow:auto;scrollbar-width:thin;}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-list {
+ --equipment-card-height:42px;--equipment-card-gap:6px;
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:var(--equipment-card-height);align-content:start;
+ flex:none;height:calc(2 * var(--equipment-card-height) + var(--equipment-card-gap));min-height:0;max-height:none;
+ gap:var(--equipment-card-gap);padding:0;overflow:auto;scrollbar-width:thin;
+}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-device {
+ display:grid;grid-template-columns:18px minmax(0,1fr);align-content:center;align-items:center;
+ min-width:0;min-height:0;height:100%;gap:0 6px;padding:3px 6px;
+}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-icon {grid-row:1/3;width:18px;height:24px;background:transparent;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-icon .icon {width:16px;height:16px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-copy {display:block;flex:1;min-width:0;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-copy strong {display:block;font-size:12px;line-height:18px;}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-copy strong {display:block;font-size:12px;line-height:16px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-copy small {display:none;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-state {flex:none;font-size:11px;}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-state {grid-column:2;min-width:0;font-size:11px;line-height:14px;overflow:hidden;text-overflow:ellipsis;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-selected {display:flex;flex:none;flex-direction:column;min-height:0;max-height:none;height:auto;overflow:visible;gap:4px;padding-top:5px;border-top:1px solid var(--line-soft);}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-target-name {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-snapshot {display:flex;align-items:center;min-height:22px;gap:6px;}
+.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-snapshot>.v2-equipment-object {flex-direction:row;align-items:center;gap:8px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-target-params {flex-wrap:wrap;gap:4px 8px;font-size:11px;line-height:16px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-snapshot>.link-button {font-size:11px;white-space:nowrap;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-actions {gap:6px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-actions .v2-control-button {height:28px;min-height:28px;padding:3px 6px;font-size:12px;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-overview .aux-home-controls .v2-equipment-feedback {display:flex;flex:none;align-items:center;flex-wrap:nowrap;height:24px;min-height:24px;max-height:24px;padding:3px 10px;border-top:1px solid var(--line-soft);gap:6px;overflow:hidden;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-feedback>.v2-policy-link {max-width:55%;font-size:11px;}
-.aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-equipment-feedback>span {min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-station-control-empty {display:flex;align-items:center;justify-content:center;flex-direction:column;flex-wrap:wrap;gap:10px;padding:8px;font-size:12px;line-height:18px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-station-control-empty strong {font-size:13px;}
 .aux-app.aux-native[data-theme][data-presentation] .aux-home-controls .v2-station-control-empty p {display:none;}
