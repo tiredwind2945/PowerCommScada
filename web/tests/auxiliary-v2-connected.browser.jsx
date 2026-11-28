@@ -77,7 +77,9 @@ function App(){
    const settings=header.querySelector('[data-action="home-menu"]');
    check(label+'去除工程名并将设置放在刷新左侧',!header.querySelector('[data-action="project-picker"]')&&settings.closest('.aux-home-header-end')&&settings.nextElementSibling?.dataset.action==='refresh'&&settings.getBoundingClientRect().left>host.getBoundingClientRect().width/2);
    check(label+'菜单刷新全屏入口保持且正文位于标题下方',!!header?.querySelector('[data-action="home-menu"]')&&!!header?.querySelector('[data-action="refresh"]')&&!!header?.querySelector('.presentation-trigger')&&main.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1);
-   check(label+'底部按钮组与首页布局一致且只选中当前页',navigationStyle()===baselineNavigation&&host.querySelectorAll('.bottom-navigation [aria-current="page"]').length===1&&host.querySelector('.bottom-navigation [aria-current="page"]').dataset.view===id&&getComputedStyle(host.querySelector('.bottom-navigation [aria-current="page"]')).borderBottomColor==='rgb(54, 220, 255)');
+   const activeButtons=host.querySelectorAll('.bottom-navigation [aria-current="page"]');
+   const underline=activeButtons.length===1?getComputedStyle(activeButtons[0],'::after'):null;
+   check(label+'底部按钮组与首页布局一致且只选中当前页',navigationStyle()===baselineNavigation&&activeButtons[0]?.dataset.view===id&&underline?.display==='block'&&underline.backgroundColor==='rgb(54, 220, 255)'&&underline.left==='8px'&&underline.right==='8px');
    page.current.update(snapshot(false));
    check(label+'量测更新不重建标题栏',header.isConnected&&host.querySelector('.aux-home-masthead')===header&&title.textContent===label);
   }
