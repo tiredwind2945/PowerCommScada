@@ -49,9 +49,24 @@ export function scopedLocations(entries, context) {
     ||entry.projectReference===true);
 }
 
-export function chooseLocation(entries, context, preferred='') {
+function floorLabel(entry) {
+  // PDF generation prefixes its recognized floor labels to the drawing names.
+  return entry.name.normalize('NFKC').trim().toUpperCase().match(/^(?:[1-9]\d?F|B[1-9]\d?|屋面)(?=$|[\s·(])/u)?.[0]||'';
+}
+
+export function chooseLocation(entries, context, preferred='', followFloor=false) {
   const usable=scopedLocations(entries,context).filter(entry=>!entry.overBudget);
   if(usable.some(entry=>entry.screenId===preferred))return preferred;
+  if(followFloor){
+    const belongsToStation=entry=>!entry.projectReference&&(!entry.stationId||entry.stationId===context?.stationId);
+    const source=entries.find(entry=>entry.screenId===preferred&&belongsToStation(entry));
+    if(source){
+      const floor=floorLabel(source);
+      const matches=usable.filter(entry=>belongsToStation(entry)&&(
+        source.backgroundKey&&source.backgroundKey===entry.backgroundKey||floor&&floor===floorLabel(entry)));
+      if(matches.length===1)return matches[0].screenId;
+    }
+  }
   const focused=usable.find(entry=>entry.equipmentIds.includes(context?.selectedEquipmentId));
   if(focused)return focused.screenId;
   const ids=new Set(context?.equipmentIds||[]);

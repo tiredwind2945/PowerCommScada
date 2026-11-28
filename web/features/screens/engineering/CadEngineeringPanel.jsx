@@ -6,7 +6,7 @@ import {SceneSvg} from '../SceneSvg.jsx';
 import NumericField from '../NumericField.jsx';
 import {validateScene} from '../model.mjs';
 import {semanticEqual} from '../common-selection-value.mjs';
-import {fitCadTransform,refitCadScene,cadToScene} from '../cad-background.mjs';
+import {fitCadTransform,refitCadScene,cadToScene,isPdfOutlineBackground} from '../cad-background.mjs';
 import {fetchEngineeringDrawing,makeCadScene,placeCadEquipment,placeAuxiliaryEquipment,removeCadEquipment,moveCadEquipment} from './cad-engineering.mjs';
 import {auxiliaryModules,moduleFor} from '../../auxiliary/model.mjs';
 import {projectAuxiliarySnapshot} from '../../auxiliary/projection.mjs';
@@ -31,6 +31,7 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
   callbacks.current={context,onSaved,onPendingChange};
   const file=drawings.find(f=>f.fileId===fileId),client=useMemo(()=>(context.business==='auxiliary'?createAuxiliaryLocationClient:createScreenClient)(context),[context.business,context.projectId,context.revisionId,context.csrfToken]);
   const schematic=placement&&scene?.cadBackground?.plan.layers.some(layer=>['pdf:schematic-v2','pdf:source-v3'].includes(layer.name));
+  const cadOutlineOnly=placement&&isPdfOutlineBackground(scene?.cadBackground);
   useEffect(()=>{setShowLabels(!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:source-v3'));},[scene?.screenId]);
   const sourcePreview=placement&&scene?.resources?.find(r=>r.id===scene.screenId+'-ref'&&r.mediaType==='image/jpeg');
   const markerModels=useMemo(()=>new Map(directory?projectAuxiliarySnapshot({directory,revisionId:context.revisionId,preview:true}).devices.map(d=>[d.id,d]):[]),[directory,context.revisionId]);
@@ -170,11 +171,11 @@ export function CadEngineeringPanel({context,drawings=[],onSaved,onPendingChange
     setStation(selected.stationId);setEditorModule('');setEditorRoomKey('');selectEditorDevice(selected);
   },[context.sharedEquipmentSelection,context.sharedEquipmentId,directory,scene?.screenId,dirty]);
   useEffect(()=>{onWorkspaceState?.({dirty,busy,blocked,failure,scene,screenChoices,provisionalIds:Object.values({...provisionalCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId&&e.placementStatus==='provisional').map(e=>e.equipmentId)}:{})}).flat(),loaded:!!directory&&placementCatalog!==null,locatedIds:placementCatalog?Object.entries({...placementCatalog,...(scene?{[scene.screenId]:scene.elements.filter(e=>e.equipmentId).map(e=>e.equipmentId)}:{})}).flatMap(([,ids])=>ids):[]});},[dirty,busy,blocked,failure,scene,screenChoices,directory,placementCatalog,provisionalCatalog]);
-  const mapCanvas = scene&&<div className="cad-canvas" ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+  const mapCanvas = scene&&<div className="cad-canvas" data-cad-outline={cadOutlineOnly||undefined} ref={canvas} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();place(e.dataTransfer.getData('application/x-powercomm-equipment'),svgPoint(e));}} onPointerMove={dragMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
         {schematic?<div className="cad-room-window" style={{width:editorFrame.width*displayZoom,height:editorFrame.height*displayZoom}}><div className="aux-app aux-native cad-prototype-plan" data-theme="light" style={{width:scene.width*displayZoom,height:scene.height*displayZoom,position:'absolute',left:-editorFrame.x*displayZoom,top:-editorFrame.y*displayZoom}}><div className="site-plan aux-location-plan" data-compact-markers={!showLabels?'true':undefined} style={{width:'100%',height:'100%',minHeight:0,maxHeight:'none',maxWidth:'none',aspectRatio:'auto',margin:0}}>
-          <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
+          <SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!e.equipmentId)}} zoom={displayZoom} cadOutlineOnly={cadOutlineOnly} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>
           {visibleEditorMarkers.map(marker=>{const model=markerModels.get(marker.equipmentId);if(!model)return null;const view=locationDevicePresentation(model),element=scene.elements.find(e=>e.equipmentId===marker.equipmentId);return <AuxiliaryMapMarker key={marker.key} marker={marker} offset={iconOffsets.get(marker.key)} device={model} view={{...view,readings:[]}} x={marker.x/scene.width*100} y={marker.y/scene.height*100} chosen={deviceId===marker.equipmentId} onPointerDown={e=>pointer(e,element)} onClick={e=>pointer(e,element)}/>;})}
-        </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
+        </div></div></div>:<SceneSvg scene={{...scene,elements:scene.elements.filter(e=>!placement||!e.equipmentId||inRoom.has(e.equipmentId))}} isElementInteractive={element=>!!element.equipmentId} zoom={zoom==='fit'?fitZoom:Number(zoom)} cadOutlineOnly={cadOutlineOnly} selection={scene.elements.filter(e=>e.equipmentId===deviceId).map(e=>e.id)} onElementPointer={pointer} onCanvasPointer={e=>{if(deviceId&&!located.has(deviceId))place(deviceId,svgPoint(e));}}/>}
       </div>;
   const workspace={scene,directory,deviceScreenId:Object.entries(placementCatalog||{}).find(([,ids])=>ids.includes(context.sharedEquipmentId))?.[0],screenChoices,device,deviceId,position,zoom,showLabels,locked,busy,dirty,blocked,message,failure,mapCanvas,editorRooms,editorRoom,screenId,chooseFloor,setEditorRoomKey,setZoom,setShowLabels,setPosition,place,change,located,save:version=>save(version,true),load};
   if(workspaceRef)workspaceRef.current=workspace;

@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {FilePdf,FolderOpen,UploadSimple,MapPin,Check,ArrowRight,Trash} from '@phosphor-icons/react';
 import {Dialog} from '../../../shared/ui/engineering-ui.jsx';
+import {Tooltip} from '../../../shared/ui/Tooltip.jsx';
 import {createSetupClient} from '../../project/setup-client.mjs';
 import {createEquipmentClient} from '../../equipment/client.mjs';
 import {CadBackgroundSvg} from '../../screens/CadBackgroundSvg.jsx';
@@ -64,8 +65,11 @@ export function PdfLocationDialog({context,stationId,onClose,onChanged,onPending
    <p className="ae-pdf-note">预览会将所选原件保存到草稿。确认生成后写入位置图，发布后用于运行监控。</p>
   </div>:<div className="ae-pdf-preview">
    <div className="ae-pdf-counts">{[[analysis.pages.length,'平面图'],[analysis.matched,'自动定位'],[analysis.preserved,'保留已有位置'],[analysis.pending,'未定位']].map(([n,label])=><div key={label}><b>{n}</b><span>{label}</span></div>)}</div>
-   <div className="ae-pdf-preview-layout"><div className="ae-pdf-plan"><div className="ae-pdf-page-list" aria-label="识别出的平面图">{pageCatalog.map(p=><div key={p.screenId}><input aria-label={`生成${p.name}`} type="checkbox" disabled={locked} checked={selectedPages.includes(locationPageKey(p))} onChange={e=>setSelectedPages(old=>e.target.checked?[...old,locationPageKey(p)]:old.filter(k=>k!==locationPageKey(p)))}/><button aria-pressed={page?.screenId===p.screenId} onClick={()=>setActivePage(locationPageKey(p))}>{p.name}</button></div>)}</div>
-    {page&&<><svg className="ae-pdf-map" role="img" aria-label={`${page.name}生成预览`} viewBox={`0 0 ${page.preview.width} ${page.preview.height}`}><CadBackgroundSvg background={page.preview.cadBackground}/>{page.preview.elements.filter(e=>e.equipmentId).map(e=>{
+   <div className="ae-pdf-preview-layout"><div className="ae-pdf-plan"><div className="ae-pdf-page-list" role="group" aria-label="识别出的平面图">{pageCatalog.map(p=><div className={`ae-pdf-page-option ${page?.screenId===p.screenId?'is-active':''}`} key={p.screenId}>
+    <label className="ae-pdf-page-check" title={`纳入生成：${p.name}`}><input aria-label={`生成${p.name}`} type="checkbox" disabled={locked} checked={selectedPages.includes(locationPageKey(p))} onChange={e=>setSelectedPages(old=>e.target.checked?[...old,locationPageKey(p)]:old.filter(k=>k!==locationPageKey(p)))}/><span className="ae-pdf-page-mark" aria-hidden="true"><Check size={12} weight="bold"/></span></label>
+    <Tooltip content={`预览：${p.name}`} asChild><button aria-pressed={page?.screenId===p.screenId} onClick={()=>setActivePage(locationPageKey(p))}>{p.name}</button></Tooltip>
+   </div>)}</div>
+    {page&&<><svg className="ae-pdf-map" role="img" aria-label={`${page.name}生成预览`} viewBox={`0 0 ${page.preview.width} ${page.preview.height}`}><CadBackgroundSvg background={page.preview.cadBackground} outlineOnly/>{page.preview.elements.filter(e=>e.equipmentId).map(e=>{
      const device=equipmentById.get(e.equipmentId),added=device?.status==='matched';
      return <circle key={e.id} cx={e.x+e.width/2} cy={e.y+e.height/2} r="11" fill={added?'#246257':'#14577b'} stroke={added?'#55d9bd':'#6fb3db'} strokeWidth="2"><title>{device?.name||e.text}</title></circle>;
     })}</svg><p className="ae-pdf-legend">{!selectedPages.includes(locationPageKey(page))&&<span>当前平面未选入本次生成</span>}<span>● 保留已有位置</span><span>● 自动定位</span></p></>}

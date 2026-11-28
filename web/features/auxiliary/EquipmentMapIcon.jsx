@@ -13,8 +13,8 @@ const symbols={
   oil:<><path d="M7 4h10l3 6v10H4V10ZM7 8h10m-5 3c-1 2-3 3-3 5a3 3 0 0 0 6 0c0-2-2-3-3-5Z"/></>,
   firePanel:<><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h10v5H7ZM7 16h2m6 0h2m-10 3h2m6 0h2"/></>,
 };
-export function EquipmentMapIcon({view}){
-  const asset=equipmentMapAssets[view.visualId];
+export function EquipmentMapIcon({view,compact=false}){
+  const asset=compact?null:equipmentMapAssets[view.visualId];
   if(asset)return <img className="equipment-map-artwork" data-device-symbol={view.visualId} data-asset-source="powercommassets" src={auxiliaryAsset(asset)} alt="" draggable={false}/>;
   const symbol=symbols[view.visualId];
   return symbol?<svg className="equipment-map-symbol" data-device-symbol={view.visualId} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{symbol}</svg>:<img className="icon" data-device-symbol={view.visualId||'generic'} src={auxiliaryAsset(view.icon+'.svg')} alt=""/>;

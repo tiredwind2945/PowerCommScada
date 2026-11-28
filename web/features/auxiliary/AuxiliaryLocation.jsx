@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createAuxiliaryLocationClient} from '../screens/client.mjs';
 import {SceneSvg} from '../screens/SceneSvg.jsx';
+import {isPdfOutlineBackground} from '../screens/cad-background.mjs';
 import {sceneCanvasHeight} from '../screens/scene-viewport.mjs';
 import {chooseLocation,loadLocationCatalog,locationEntry,locationZoom,locationPointIds,scopedLocations,scopedLocationModels} from './location-model.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
@@ -12,14 +13,14 @@ import {mapMarkerLayout} from './map-marker-layout.mjs';
 import {AuxiliaryMapMarker} from './AuxiliaryMapMarker.jsx';
 import {overviewRoomMarkers,locationRoomGroups,roomLocationFrame,locationMarkerPresentation} from './overview-room-markers.mjs';
 
-export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,overviewGroup,onSelectDevice,onPoints,onSessionExpired,onLocationChange,onAvailability,preview=false,canAdjust=false}){
+export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readings,context,overviewGroup,onSelectDevice,onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability,preview=false,canAdjust=false}){
   const [catalog,setCatalog]=useState([]),[selected,setSelected]=useState(''),[scene,setScene]=useState(null),[message,setMessage]=useState('正在读取工程位置图目录…');
   const canvas=useRef(null),[size,setSize]=useState({width:320,height:240}),[fit,setFit]=useState(0);
   const [referenceVisible,setReferenceVisible]=useState(false);
   const [catalogState,setCatalogState]=useState('loading');
   const [activeGroup,setActiveGroup]=useState(''),[roomKey,setRoomKey]=useState(''),[showLabels,setShowLabels]=useState(false);
   const priorSelection=useRef(context?.selectedEquipmentId),groupPanel=useRef(null),roomPicker=useRef(null);
-  const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange,onAvailability};
+  const callbacks=useRef({});callbacks.current={onPoints,onSessionExpired,onLocationChange,onLocationSelection,onAvailability};
   const scopeKey=JSON.stringify([context?.stationId,context?.equipmentIds||[]]);
   const choices=useMemo(()=>scopedLocations(catalog,context),[catalog,scopeKey]);
   const focus=JSON.stringify([context?.selectedEquipmentId,context?.focus]),previousFocus=useRef('');
@@ -42,8 +43,19 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   useEffect(()=>{
     if(overviewGroup||catalogState!=='loaded')return;
     const changed=previousFocus.current!==focus;previousFocus.current=focus;
-    setSelected(previous=>chooseLocation(catalog,context,changed?(context?.preferredScreenId||''):previous));
+    const followScreenId=changed&&!context?.preferredScreenId?context?.followScreenId:'';
+    setSelected(previous=>chooseLocation(catalog,context,changed?(context?.preferredScreenId||followScreenId||''):previous,!!followScreenId));
   },[catalog,catalogState,scopeKey,focus,overviewGroup]);
+  function reportLocationSelection(screenId){
+    callbacks.current.onLocationSelection?.({projectId,revisionId,stationId:context?.stationId,module:context?.module,focus:context?.focus,screenId});
+  }
+  useEffect(()=>{
+    if(!overviewGroup&&choices.some(choice=>choice.screenId===selected&&!choice.overBudget))reportLocationSelection(selected);
+  },[overviewGroup,choices,selected,focus]);
+  function selectLocation(screenId){
+    if(!choices.some(choice=>choice.screenId===screenId&&!choice.overBudget))return;
+    reportLocationSelection(screenId);setSelected(screenId);
+  }
   useEffect(()=>{
     if(overviewGroup)return;
     setScene(null);callbacks.current.onPoints?.([]);callbacks.current.onLocationChange?.(null);if(!selected){if(catalog.length)setMessage('当前筛选没有可用的设备位置图。');return;}
@@ -107,16 +119,16 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
   const onThisMap=scene?.elements.some(element=>element.equipmentId===context?.selectedEquipmentId);
   const pending=(activeRoom&&!overviewGroup?detailedMarkers:markers).filter(marker=>marker.placementStatus==='provisional').length;
   const sourceLayout=!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:source-v3');
-  const generatedLayout=!!scene?.cadBackground?.plan.layers.some(layer=>layer.name==='pdf:wall');
-  const reference=generatedLayout?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
+  const cadOutlineOnly=isPdfOutlineBackground(scene?.cadBackground);
+  const reference=cadOutlineOnly?scene.resources.find(resource=>['image/jpeg','image/png'].includes(resource.mediaType)):null;
   function closeGroup(){setActiveGroup('');roomPicker.current?.focus();}
   function openRoom(key){setRoomKey(key);setActiveGroup('');}
   const selectDevice=id=>{const device=devices.find(item=>item.equipmentId===id);if(device)onSelectDevice(device);};
   const iconOffsets=useMemo(()=>scene?mapMarkerLayout(displayedMarkers,zoom,scene.width,height):new Map(),[displayedMarkers,zoom,scene?.width,height]);
   return <section className="aux-location" data-location-state={scene?'ready':catalogState==='loaded'&&!choices.length?'empty':catalogState} aria-label={preview?'草稿设备位置视图':projectReference?'已发布工程参考图':'已发布设备位置视图'}>
     {!overviewGroup&&<header className="panel-head">
-      {choices.length<=3?<div className="floor-tabs" role="tablist" aria-label={preview?"草稿设备位置图":"已发布设备位置图"}>{choices.map(item=><button type="button" role="tab" key={item.screenId} aria-selected={selected===item.screenId} className={selected===item.screenId?'active':''} disabled={item.overBudget} title={item.name} onClick={()=>setSelected(item.screenId)}>{floorArtwork(item)?.label||item.name}</button>)}</div>
-      :<label className="aux-location-picker">位置图<select aria-label={preview?"草稿设备位置图":"已发布设备位置图"} value={selected} onChange={event=>setSelected(event.target.value)}>{choices.map(item=><option key={item.screenId} value={item.screenId} disabled={item.overBudget}>{item.name}</option>)}</select></label>}
+      {choices.length<=3?<div className="floor-tabs" role="tablist" aria-label={preview?"草稿设备位置图":"已发布设备位置图"}>{choices.map(item=><button type="button" role="tab" key={item.screenId} aria-selected={selected===item.screenId} className={selected===item.screenId?'active':''} disabled={item.overBudget} title={item.name} onClick={()=>selectLocation(item.screenId)}>{floorArtwork(item)?.label||item.name}</button>)}</div>
+      :<label className="aux-location-picker">位置图<select aria-label={preview?"草稿设备位置图":"已发布设备位置图"} value={selected} onChange={event=>selectLocation(event.target.value)}>{choices.map(item=><option key={item.screenId} value={item.screenId} disabled={item.overBudget}>{item.name}</option>)}</select></label>}
       <div className="map-controls">{art&&<span className="badge blue">{art.badge}</span>}{scene&&<button type="button" className="button" onClick={()=>setFit(value=>value+1)}><img className="icon" src={auxiliaryAsset('expand.svg')} alt=""/>适应画面</button>}</div>
     </header>}
     <div className="map-body aux-location-body">
@@ -128,15 +140,15 @@ export function AuxiliaryLocation({projectId,revisionId,devices,models=[],readin
       </div>}
 
       {(!overviewGroup||!scene||projectReference||pending>0||reference)&&<div className="plan-top-note" role="status"><span>{scene?pending?`${pending} 台设备为临时位置 · 在“调整位置”中拖动后保存`:projectReference?'工程参考图 · 设备位置尚未匹配':'点击编号或清单查看设备摘要':message}</span>{canAdjust&&scene&&<button type="button" className="link-button" data-action="placement">调整位置</button>}{reference?<button type="button" className="link-button" aria-pressed={referenceVisible} onClick={()=>setReferenceVisible(value=>!value)}>{referenceVisible?'返回轮廓平面':'原图对照'}</button>:<span>{scene&&!projectReference&&(onThisMap||!context?.selectedEquipmentId)?art?'示意布局':preview?'草稿位置图':'已发布位置图':scene&&context?.selectedEquipmentId?'所选设备未在本图定位':''}</span>}</div>}
-      <div ref={canvas} className="aux-location-canvas">{!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:scene&&<div className="aux-location-window" style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-published-location={String(!preview)} data-compact-markers={!showLabels?'true':undefined} role="group" aria-label={screenName} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
+      <div ref={canvas} className="aux-location-canvas">{!overviewGroup&&catalogState==='loaded'&&!choices.length&&<div className="aux-location-empty"><strong>当前设备尚未配置位置图</strong><p>可先通过设备列表查看全部信号和量测。</p><button type="button" className="button" data-mode="cards">查看设备列表</button></div>}{scene&&referenceVisible&&reference?<img className="aux-plan-reference" src={`data:${reference.mediaType};base64,${reference.dataBase64}`} alt={screenName+'原图对照'}/>:scene&&<div className="aux-location-window" data-cad-outline={cadOutlineOnly||undefined} style={{width:frame.width*zoom,height:frame.height*zoom}}><div className="site-plan aux-location-plan" data-published-location={String(!preview)} data-compact-markers={!showLabels?'true':undefined} role="group" aria-label={screenName} style={{width:scene.width*zoom,height:height*zoom,position:'absolute',left:-frame.x*zoom,top:-frame.y*zoom}}>
         {art&&<img src={art.src} alt={art.label+'平面示意图'}/>}
-        {(!art||background.elements.length>0)&&<SceneSvg scene={background} readings={readings} zoom={zoom} hideNavigation isElementInteractive={element=>devices.some(device=>device.equipmentId===element.equipmentId)} onElementPointer={activate} onElementActivate={activate}/>}
+        {(!art||background.elements.length>0)&&<SceneSvg scene={background} readings={readings} zoom={zoom} hideNavigation cadOutlineOnly={cadOutlineOnly} isElementInteractive={element=>devices.some(device=>device.equipmentId===element.equipmentId)} onElementPointer={activate} onElementActivate={activate}/>}
         {displayedMarkers.map(marker=>{
           const device=visibleModels.get(marker.equipmentId),chosen=marker.key===activeGroup||marker.members?.some(member=>member.device.id===context?.selectedEquipmentId)||context?.selectedEquipmentId===marker.equipmentId,presentation=locationDevicePresentation(device),view={...presentation,readings:[]},x=marker.x/scene.width*100,y=marker.y/height*100;
           const nearAbove=view.readings.length&&markers.some(other=>other.key!==marker.key&&marker.y>other.y&&marker.y-other.y<scene.height*.12&&Math.abs(marker.x-other.x)<scene.width*.18);
           const nearRight=view.readings.length&&markers.some(other=>other.key!==marker.key&&other.x>marker.x&&other.x-marker.x<scene.width*.2&&Math.abs(other.y-marker.y)<scene.height*.05);
           const side=y<12?'bottom':y>88||nearRight?'top':x>85||nearAbove?'left':'right';
-          return <AuxiliaryMapMarker key={marker.key} marker={marker} device={device} view={view} chosen={chosen} x={x} y={y} side={side} offset={iconOffsets.get(marker.key)} tooltipBoundary={overviewGroup?'[data-aux-overview-root]':undefined} onClick={()=>{if(marker.members&&marker.memberCount>1){if(overviewGroup)setActiveGroup(marker.key);else{setRoomKey(marker.roomKey||marker.room?.key||'unmatched');setActiveGroup(marker.key);}}else selectDevice(marker.equipmentId);}}/>;
+          return <AuxiliaryMapMarker key={marker.key} marker={marker} device={device} view={view} compactIcon chosen={chosen} x={x} y={y} side={side} offset={iconOffsets.get(marker.key)} tooltipBoundary={overviewGroup?'[data-aux-overview-root]':undefined} onClick={()=>{if(marker.members&&marker.memberCount>1){if(overviewGroup)setActiveGroup(marker.key);else{setRoomKey(marker.roomKey||marker.room?.key||'unmatched');setActiveGroup(marker.key);}}else selectDevice(marker.equipmentId);}}/>;
         })}
       </div></div>}{group?.members&&<section ref={groupPanel} className="aux-room-devices" role="dialog" aria-label="房间设备" tabIndex={-1} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();closeGroup();}}}><header><strong>{group.roomName} · {group.memberCount} 台{group.alarmCount>0?` · ${group.alarmCount} 台告警`:''}</strong><button type="button" aria-label="关闭房间设备" onClick={closeGroup}><img className="icon" src={auxiliaryAsset('close.svg')} alt=""/></button></header>{group.members.map(({device,view})=><button type="button" key={device.id} onClick={()=>{setActiveGroup('');selectDevice(device.id);}}><span>{device.displayName||device.name}</span><small>{view.status}</small></button>)}</section>}</div>
       {scene&&unmatchedCount>0&&<section className="aux-unmatched-devices" aria-label="房间待匹配设备"><div><strong>房间待匹配 · {unmatchedCount} 台</strong><span>未标入房间 · 可查看清单或调整位置</span></div><div className="aux-unmatched-groups">{unmatched.map(marker=>{const view=locationDevicePresentation(visibleModels.get(marker.equipmentId));return <button type="button" key={marker.key} aria-label={`查看房间待匹配${marker.label}，${marker.memberCount}台`} aria-expanded={activeGroup===marker.key} onClick={()=>setActiveGroup(marker.key)}><img className="icon" src={auxiliaryAsset(view.icon+'.svg')} alt=""/>{marker.label}<b>{marker.memberCount}</b></button>;})}</div></section>}

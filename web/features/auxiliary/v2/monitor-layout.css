@@ -73,25 +73,18 @@
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace>.panel {flex:none;min-height:0;height:auto;overflow:visible;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace .table-wrap {max-height:none;overflow-x:auto;overflow-y:visible;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-workspace table td {padding-block:14px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout {height:auto;min-height:480px;max-height:none;flex:none;overflow:visible;grid-template-columns:minmax(0,1fr) 320px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-sidebar {max-height:none;height:auto;overflow:visible;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout .map-sidebar .map-device-panel {height:auto;min-height:0;max-height:none;flex:none;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-selected-panel {height:auto;min-height:0;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-body {height:auto;min-height:0;}
+
+/* The desktop map fills the main row between the toolbar and bottom navigation. */
+@media(min-width:1001px){
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main.map-workspace {display:flex;flex-direction:column;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main.map-workspace>:is(.context-row,.notice) {flex:none;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main.map-workspace>.map-layout {flex:1 0 0;min-height:360px;grid-template-columns:minmax(0,1fr) 320px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-selected-panel>.selected-device-body {flex:1 1 auto;min-height:0;overflow:auto;}
+}
+
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-fields:empty {display:none;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .selected-device-body>.button {margin-top:12px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-device-panel .device-side-list {height:auto;max-height:400px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) {display:block;height:auto;min-height:0;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-canvas-panel {display:block;height:auto;min-height:0;overflow:visible;margin-bottom:16px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) [data-aux-location-root] {display:block;height:auto;flex:none;overflow:visible;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] {display:block;height:auto;min-height:0;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-body {display:block;height:auto;flex:none;overflow:visible;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .plan-top-note {display:none;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-device-panel {display:block;height:auto;max-height:none;min-height:0;overflow:visible;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .device-side-list {height:auto;max-height:none;overflow:visible;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-sidebar {display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px;align-items:start;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-canvas {display:block;flex:none;min-height:0;height:auto;overflow:visible;padding:20px;}
-.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty]>.panel-head {display:none;}
+.aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] :is(.panel-head,.plan-top-note) {display:none;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .aux-location-empty {text-align:center;line-height:1.6;}
 .aux-app.aux-native[data-theme]:not([data-presentation=true]) .aux-location-empty p {color:var(--muted);margin:6px 0 12px;}
 
@@ -124,7 +117,20 @@
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard {grid-template-columns:minmax(0,1fr);}
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .station-dashboard>.station-column.left {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;}
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .module-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
- .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout {grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout {height:auto;min-height:480px;max-height:none;flex:none;overflow:visible;grid-template-columns:minmax(0,1fr);}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-sidebar {max-height:none;height:auto;overflow:visible;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout .map-sidebar .map-device-panel {height:auto;min-height:0;max-height:none;flex:none;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) :is(.map-selected-panel,.selected-device-body) {height:auto;min-height:0;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-device-panel .device-side-list {height:auto;max-height:400px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) {display:block;height:auto;min-height:0;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-canvas-panel {display:block;height:auto;min-height:0;overflow:visible;margin-bottom:16px;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) [data-aux-location-root] {display:block;height:auto;flex:none;overflow:visible;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] {display:block;height:auto;min-height:0;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-body {display:block;height:auto;flex:none;overflow:visible;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-device-panel {display:block;height:auto;max-height:none;min-height:0;overflow:visible;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .device-side-list {height:auto;max-height:none;overflow:visible;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) .map-layout:has([data-location-state=empty]) .map-sidebar {display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px;align-items:start;}
+ .aux-app.aux-native[data-theme]:not([data-presentation=true]) [data-location-state=empty] .aux-location-canvas {display:block;flex:none;min-height:0;height:auto;overflow:visible;padding:20px;}
 }
 @media(max-width:760px){
  .aux-app.aux-native[data-theme]:not([data-presentation=true]) .main {padding:16px 12px;}

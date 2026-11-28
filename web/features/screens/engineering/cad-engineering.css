@@ -8,6 +8,8 @@
 .cad-engineering .cad-density-toolbar select{width:auto;max-width:260px}
 .cad-engineering .cad-label-toggle input{width:auto;margin:0}
 .cad-room-window{position:relative;overflow:hidden;margin:auto;background:#fff}
+.cad-canvas[data-cad-outline=true] :is(.cad-room-window,.cad-prototype-plan,.site-plan,svg){background:transparent}
+.cad-canvas[data-cad-outline=true] .sc-scene{box-shadow:none}
 .cad-other-devices{margin-top:16px;border-top:1px solid #dce4ee;padding-top:12px}
 .cad-other-devices summary{cursor:pointer;font-size:12px;color:#536780;line-height:1.7}
 .cad-other-devices summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px}

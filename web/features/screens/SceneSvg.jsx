@@ -265,7 +265,7 @@ export function ElementGraphic({element: e, reading, resource, compact = false, 
 const MemoElementGraphic = memo(ElementGraphic, (a,b)=>a.element===b.element&&a.reading===b.reading&&a.resource===b.resource&&a.compact===b.compact&&a.dense===b.dense&&a.showTerminals===b.showTerminals&&a.paintId===b.paintId&&(!a.element.statusBindings||Object.values(a.element.statusBindings).every(binding=>a.readings?.[JSON.stringify([binding.nodeId,binding.pointId])]===b.readings?.[JSON.stringify([binding.nodeId,binding.pointId])])));
 
 export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId = '', showGrid = false, onElementPointer,isElementInteractive,
-  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false}) {
+  onElementActivate, onCanvasPointer, onResizePointer, onWirePointPointer, marquee, wirePreview, showTerminals = false, zoom = 1, hideNavigation = false, cadOutlineOnly = false}) {
   const gridId = useId().replaceAll(':', '');
   const detailIds=collectorDetailIds(scene);
   const selected = new Set(selectedElementIds(scene, selection));
@@ -284,8 +284,8 @@ export function SceneSvg({scene, readings = {}, selection = [], highlightGroupId
       <path d={`M ${scene.gridSize} 0 L 0 0 0 ${scene.gridSize}`} fill="none" stroke="#cbd5e1" strokeWidth=".5" />
       <circle cx="0" cy="0" r=".8" fill="#94a3b8" />
     </pattern></defs>
-    <rect width={scene.width} height={scene.height} fill={scene.background} />
-    <CadBackgroundSvg background={scene.cadBackground}/>
+    <rect width={scene.width} height={scene.height} fill={cadOutlineOnly?'transparent':scene.background} />
+    <CadBackgroundSvg background={scene.cadBackground} outlineOnly={cadOutlineOnly}/>
     {showGrid && <rect width={scene.width} height={scene.height} fill={`url(#${gridId})`} />}
     {scene.elements.filter(e => !detailIds.has(e.id) && !(hideNavigation && scene.navigation && e.groupId === scene.navigation.groupId))
       .sort((a, b) => a.layer - b.layer).map(e => {

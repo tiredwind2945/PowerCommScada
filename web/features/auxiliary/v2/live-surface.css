@@ -11,6 +11,13 @@
 @import './monitor-navigation.css';
 @import '../../../shared/ui/scrollbars.css';
 
+.aux-app.aux-native[data-theme] .site-plan.aux-location-plan > .plan-marker > :is(.icon, .equipment-map-symbol) {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
 /* The copied host frame owns the one v2 topbar in embedded mode. */
 .aux-app[data-shell-embedded="true"]:not([data-presentation="true"]) .topbar.embedded-business-toolbar {display:none;}
 .aux-app[data-shell-embedded="true"] .main {margin-top:0;}

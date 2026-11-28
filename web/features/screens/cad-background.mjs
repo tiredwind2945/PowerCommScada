@@ -2,6 +2,7 @@ import {validateCadPlan} from './cad-layout.mjs';
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value, fields) => object(value) && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value,key));
 const id = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
+export const isPdfOutlineBackground = background => !!background?.plan.layers.some(layer=>layer.name==='pdf:wall');
 export function validateCadBackground(value) {
   if (!exact(value,['schemaVersion','sourceFileId','sourceSha256','sourceName','stationId','areaId','unitsConfirmed','transform','plan'])) return ['CAD 底图字段不完整或含未知字段。'];
   const errors=[];
