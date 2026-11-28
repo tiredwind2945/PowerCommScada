@@ -14,10 +14,15 @@ import deploy
 import installer
 import managed_mysql
 import runtime
+import pdf_runtime
+import pdf_permissions
 
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
+        permissions = patch.object(pdf_permissions, 'prepare')
+        permissions.start()
+        self.addCleanup(permissions.stop)
         self.temporary = tempfile.TemporaryDirectory(prefix='pc-installer-tests-')
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
@@ -115,6 +120,51 @@ class InstallerTests(unittest.TestCase):
         with patch.object(installer,'read_identity',return_value=('new-id','1')), patch.object(managed_mysql,'ensure') as ensure:
             installer.prepare_storage(record,self.package)
             ensure.assert_not_called()
+
+    def test_auxiliary_pdf_preflight_failure_preserves_old_service_directory(self):
+        self.root.mkdir()
+        sentinel = self.root / 'project'
+        sentinel.write_text('old project')
+        with patch.object(managed_mysql, 'tools'), patch.object(installer.database_permissions, 'prepare'), \
+             patch.object(pdf_runtime, 'prepare', side_effect=ValueError('PDF self-check failed')), \
+             patch.object(installer, 'erase_instance') as erase:
+            with self.assertRaisesRegex(ValueError, 'PDF self-check failed'):
+                installer.install(self.package, self.root, 'auxiliary', 18081, 'process')
+            erase.assert_not_called()
+        self.assertEqual(sentinel.read_text(), 'old project')
+
+    def test_forward_and_central_install_do_not_prepare_pdf(self):
+        for business in ('forward', 'central'):
+            with self.subTest(business=business), patch.object(managed_mysql, 'tools'), \
+                 patch.object(installer.database_permissions, 'prepare'), \
+                 patch.object(pdf_runtime, 'prepare') as prepare, \
+                 patch.object(installer, 'erase_instance', side_effect=ValueError('stop before mutation')):
+                with self.assertRaisesRegex(ValueError, 'stop before mutation'):
+                    installer.install(self.package, self.root, business, 18081, 'process')
+                prepare.assert_not_called()
+
+    def test_user_service_pdf_preflight_failure_preserves_old_instance(self):
+        self.root.mkdir()
+        sentinel = self.root / 'project'; sentinel.write_text('old project')
+        with patch.object(managed_mysql, 'tools'), patch.object(installer.database_permissions, 'prepare'), \
+             patch.object(pdf_runtime, 'prepare', return_value=self.base / 'environment'), \
+             patch.object(installer, 'user_systemctl'), \
+             patch.object(pdf_runtime, 'check_user_service_environment', side_effect=ValueError('service sandbox denied')), \
+             patch.object(installer, 'erase_instance') as erase:
+            with self.assertRaisesRegex(ValueError, 'service sandbox denied'):
+                installer.install(self.package, self.root, 'auxiliary', 18081, 'user')
+        erase.assert_not_called()
+        self.assertEqual(sentinel.read_text(), 'old project')
+
+    def test_auxiliary_configures_pdf_before_native_initialization(self):
+        events = []
+        plan = deploy.instance_plan('auxiliary', self.root, 18081)
+        with patch.object(pdf_runtime, 'prepare', return_value=self.base / 'prepared'), \
+             patch.object(pdf_runtime, 'configure', side_effect=lambda *a, **k: events.append('pdf')), \
+             patch.object(deploy, 'provision_local_node'), \
+             patch.object(deploy.subprocess, 'run', side_effect=lambda *a, **k: events.append('native')):
+            deploy.install_package(self.package, plan, check_runtime=False)
+        self.assertEqual(events, ['pdf', 'native'])
 
     def test_fixed_instances_refuse_the_old_mysql_recovery_workflow(self):
         from instance_backup import BackupError

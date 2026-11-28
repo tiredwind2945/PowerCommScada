@@ -15,6 +15,7 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   QT_ROOT                         Qt 6.10 安装目录；未设置时尝试复用 .build/linux 的 Qt 配置
   POWERCOMMSCADA_QT_SQL_PLUGIN_PATH  Qt SQL 插件目录，按需指定
   POWERCOMM_PACKAGE_JOBS          并行构建数，默认 2
+  POWERCOMM_PDF_WHEELHOUSE        可选的 PDF 离线 wheel 目录；缺省在构建阶段下载锁定依赖
 EOF
     exit 0
 fi

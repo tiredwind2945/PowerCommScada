@@ -16,6 +16,7 @@ import tempfile
 
 from package import verify_package
 from compatibility import compatibility_evidence
+import pdf_runtime
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
@@ -152,6 +153,7 @@ def stage_payload(root: Path, build: Path, qt: Path, stage: Path) -> tuple[dict,
                 if dependency not in build_support.SYSTEM_LIBRARIES:
                     build_support.copy_library(dependency_source, dependency, library_dir, origins)
                     owners.setdefault("lib/" + dependency, set()).add(component)
+    pdf_runtime.collect_payload(root, build, materialize)
     return owners, origins
 
 
@@ -223,6 +225,11 @@ def main(argv=None) -> int:
             raise ValueError("Forward and SCADA component versions differ")
         runtime = {component: build_support.command(str(stage / "bin/powercomm-product-runtime-probe"),
                                             "--component", component, env=environment) for component in COMPONENTS}
+        pdf_environment = Path(temporary) / 'pdf-check-environment'
+        pdf_runtime.prepare(stage, pdf_environment)
+        pdf_probe = json.loads((pdf_environment / pdf_runtime.MARKER).read_text())
+        shutil.rmtree(pdf_environment)
+        runtime['Scada'] += '; offline PDF parser and OCR models ready'
         if any(f"Qt {lock['qtSeries']}." not in report for report in runtime.values()):
             raise ValueError("Packaged Qt runtime does not match the locked series")
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -242,6 +249,9 @@ def main(argv=None) -> int:
                                  ("ONE-CLICK.md", "one_click.py", "business_init.py", "https_proxy.py", "https_verify.py",
                                   "preflight.py", "prepare_mysql.py", "managed_mysql.py", "installer.py", "database_permissions.py"))
         required["Scada"].append("install/bin/install.py")
+        required['Scada'].extend(str(path) for path in (
+            Path('share/powercomm/product/pdf_runtime.py'), Path('share/powercomm/product/pdf_permissions.py'), pdf_runtime.WORKER,
+            pdf_runtime.PAYLOAD / 'requirements.lock', pdf_runtime.PAYLOAD / 'wheels.json'))
         required["Scada"].extend("share/powercomm/ops/" + name for name in
                                  ("audit_archive.py", "audit_spool.py", "audit_maintenance.py", "audit-event.schema.json", "audit-retention.example.json", "AUDIT_RETENTION.md",
                                   "audit-maintenance.schema.json", "audit-maintenance.example.json", "audit-archive-query-response.schema.json", "audit-archive-set.schema.json", "audit-archive-set-query-response.schema.json", "powercomm-audit-maintenance.service.example", "powercomm-audit-maintenance.timer.example"))
@@ -283,7 +293,7 @@ def main(argv=None) -> int:
         installer_digest = write_installer_sha256(installer)
         build_support.assert_unchanged_sources(directories, sources)
         print(json.dumps({"package": str(destination), "sha256": digest, "installer": str(installer), "installerSha256": installer_digest, "releaseEligible": eligible,
-                          "components": list(COMPONENTS), "runtime": runtime}, ensure_ascii=False))
+                          "components": list(COMPONENTS), "runtime": runtime, "pdfRuntime": pdf_probe}, ensure_ascii=False))
     return 0
 
 

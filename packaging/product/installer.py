@@ -21,6 +21,8 @@ sys.dont_write_bytecode = True
 import deploy
 import database_permissions
 import managed_mysql
+import pdf_runtime
+import pdf_permissions
 import runtime
 from package import extract_package, verify_package
 
@@ -220,8 +222,15 @@ def install(package: Path, root: Path, business: str, port: int, service: str = 
         if business != 'forward':
             managed_mysql.tools()
             database_permissions.prepare(root, source/'share/powercomm/product/database_permissions.py')
+        prepared_pdf = None
+        if business == 'auxiliary':
+            print('正在预检辅控 PDF 离线解析环境…', flush=True)
+            pdf_permissions.prepare(source / 'share/powercomm/product/pdf_permissions.py')
+            prepared_pdf = pdf_runtime.prepare(source, Path(temporary) / 'pdf-environment')
         if service == 'user':
             user_systemctl('show-environment')
+            if prepared_pdf is not None:
+                pdf_runtime.check_user_service_environment(source, prepared_pdf)
         lock_path = Path(tempfile.gettempdir()) / ('powercomm-install-' + str(os.geteuid()) + '-'
                     + hashlib.sha256(str(root).encode()).hexdigest() + '.lock')
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -233,7 +242,7 @@ def install(package: Path, root: Path, business: str, port: int, service: str = 
             journal = root / 'installation.json'
             runtime.atomic_json(journal, {'schemaVersion':1, 'business':business, 'phase':'installing'})
             try:
-                record = deploy.install_package(source, plan, check_runtime=False)
+                record = deploy.install_package(source, plan, check_runtime=False, prepared_pdf=prepared_pdf)
                 release = (Path(record['prefix']) / 'current').resolve()
                 print('正在初始化业务存储…', flush=True)
                 prepare_storage(record, release)

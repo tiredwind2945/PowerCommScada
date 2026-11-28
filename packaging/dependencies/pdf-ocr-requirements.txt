@@ -1,5 +1,5 @@
-# Optional offline PDF/CAD label recognition. Install into the explicitly
-# configured pdfImport.pythonEnvironmentPath before enabling PDF imports.
+# PDF/CAD label recognition inputs. The Linux auxiliary installer prepares its
+# private environment from the bundled pdf-ocr.lock.txt and offline wheels.
 # Models are packaged locally; the isolated worker has no network access.
 pymupdf==2.2
 rapidocr-onnxruntime==1.4.4

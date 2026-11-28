@@ -733,14 +733,24 @@ QFuture<transport::HttpResponse> EngineeringHttpApi::handle(const transport::Htt
                 const bool locationStage=body.value("stage")=="locations";
                 const bool layoutStage=body.value("stage")=="layout"||locationStage;
                 const bool runtimeStage=!layoutStage&&(data.value("auxiliaryDraft").toObject().contains("runtime")||body.value("stage")=="runtime");
+                QList<QJsonObject> pdfs;
                 for(const auto &drawing:runtimeStage?QJsonArray{}:data.value("drawings").toArray()) {
-                    const auto file=drawing.toObject();if(file.value("format")!="pdf")continue;
+                    auto file=drawing.toObject();
+                    if(file.value("format")=="pdf")pdfs.append(std::move(file));
+                }
+                if(!pdfs.isEmpty()){
                     if(!m_pdfReader)return publicError(context,503,"PDF_READER_UNAVAILABLE",QStringLiteral("PDF解析服务尚未启用，原始资料已保存"));
-                    const auto raw=QByteArray::fromBase64(file.value("contentBase64").toString().toLatin1());
-                    auto result=m_pdfReader(raw,[&]{return allowed(current(),projectId,true,false);});
+                    auto result=integration::cad::readPdfBatch(m_pdfReader,pdfs.size(),[&](qsizetype index){
+                        return QByteArray::fromBase64(pdfs.at(index).value("contentBase64").toString().toLatin1());
+                    },[&]{return allowed(current(),projectId,true,false);});
                     if(deadline.hasExpired())return publicError(context,504,"PDF_READER_TIMEOUT",QStringLiteral("本次图纸解析超时，请减少选择的文件后重试；原件仍保留"));
                     if(result.status!=200)return publicError(context,result.status,result.code,QStringLiteral("PDF解析未完成：文件可能损坏、超限或当前解析服务不可用；原始资料仍保留"));
-                    result.document["fileId"]=file.value("fileId");result.document["sourceSha256"]=file.value("sha256");documents.append(result.document);
+                    for(qsizetype i=0;i<pdfs.size();++i){
+                        auto &document=result.documents[i];
+                        document["fileId"]=pdfs.at(i).value("fileId");
+                        document["sourceSha256"]=pdfs.at(i).value("sha256");
+                        documents.append(std::move(document));
+                    }
                 }
                 plan=locationStage?business::auxiliary::planAuxiliaryLocations(snapshot,documents,body.value("stationId").toString(),body.value("locationPages").toArray()):business::auxiliary::planAuxiliaryStructure(snapshot,documents,nodes,layoutStage);
                 if(runtimeStage&&!data.value("auxiliaryDraft").toObject().contains("runtime")){

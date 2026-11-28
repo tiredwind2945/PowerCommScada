@@ -1,0 +1,338 @@
+{
+  "passed": true,
+  "date": "2026-11-28",
+  "packageId": "0.1.0-896047b99f22-20261128T023458Z",
+  "tests": {
+    "productPassed": 277,
+    "pdfPackagingPassed": 16,
+    "nativeDesktopPassed": 8,
+    "nativeUserServicePassed": 8,
+    "nativeSkipped": 0
+  },
+  "diagnosis": {
+    "originalFiles": 18,
+    "sourcePages": 49,
+    "allOriginalsParsedIndependently": true,
+    "beforeHttp": {
+      "passed": false,
+      "error": "PDF解析未完成：文件可能损坏、超限或当前解析服务不可用；原始资料仍保留",
+      "status": 422,
+      "code": "PDF_PARSE_FAILED",
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/api/v1/auth/login",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/projects",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/draft-revisions/list",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/engineering/setup",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/equipment/draft",
+          "status": 200
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/engineering/plan",
+          "status": 422
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/auth/logout",
+          "status": 200
+        }
+      ]
+    },
+    "sandboxFailure": "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted",
+    "policy": {
+      "path": "/etc/apparmor.d/powercomm-pdf-bwrap",
+      "rootOwned": true,
+      "mode": "0o644",
+      "rulesMatch": true,
+      "preparationRequired": false,
+      "hostUsernsRestriction": "1"
+    },
+    "workerProfiles": [
+      {
+        "pid": 2585288,
+        "profile": "powercomm-pdf-bwrap (unconfined)"
+      },
+      {
+        "pid": 2585289,
+        "profile": "powercomm-pdf-bwrap (unconfined)"
+      }
+    ]
+  },
+  "livePlan": {
+    "passed": true,
+    "ready": true,
+    "pages": 4,
+    "matched": 97,
+    "preserved": 0,
+    "pending": 84,
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/draft-revisions/list",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/engineering/setup",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/equipment/draft",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/engineering/plan",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/auth/logout",
+        "status": 200
+      }
+    ]
+  },
+  "browser": {
+    "passed": true,
+    "desktopWidths": [
+      1366,
+      1920
+    ],
+    "previewFromSavedOriginals": true,
+    "savedOriginals": 18,
+    "previewPages": 4,
+    "matched": 97,
+    "pending": 84,
+    "finalSetupReadStatus": 200,
+    "engineeringWrites": 0,
+    "blocked": [],
+    "scriptErrors": [],
+    "expectedHttpResponses": [
+      {
+        "status": 401,
+        "path": "/api/v1/auth/me",
+        "code": "AUTH_SESSION_INVALID"
+      },
+      {
+        "status": 404,
+        "path": "/api/v1/publication-tasks",
+        "code": "PUBLICATION_TASK_NOT_FOUND"
+      }
+    ],
+    "requests": 29
+  },
+  "freshDefaultUserService": {
+    "passed": true,
+    "defaultService": "user",
+    "service": {
+      "MainPID": "2584069",
+      "NRestarts": "0",
+      "ActiveState": "active",
+      "SubState": "running",
+      "UnitFileState": "enabled"
+    },
+    "instanceId": "7f896c1c-1cba-455d-bc04-98a118603da1",
+    "pdfEnabled": true,
+    "packageId": "0.1.0-896047b99f22-20261128T023458Z",
+    "sourcePackageStillVerified": true
+  },
+  "freshFullImport": {
+    "passed": true,
+    "pdfImportEnabled": true,
+    "originalFiles": 18,
+    "equipment": 181,
+    "pages": 4,
+    "matched": 97,
+    "pointCount": 0,
+    "published": false,
+    "requests": 33,
+    "instanceId": "7f896c1c-1cba-455d-bc04-98a118603da1",
+    "defaultUserService": true,
+    "isolatedEquipmentUsesOriginalNamesAndCodesOnly": true
+  },
+  "freshRestart": {
+    "passed": true,
+    "restart": true,
+    "pdfImportEnabled": true,
+    "screens": 4,
+    "published": false
+  },
+  "freshCleanup": {
+    "removed": "/tmp/pc-pdf-fd-trial-3emt8g9o/instance",
+    "serviceRemoved": true,
+    "passed": true
+  },
+  "programSwitch": {
+    "packageId": "0.1.0-896047b99f22-20261128T023458Z",
+    "elapsedSeconds": 7.989,
+    "rollback": false,
+    "serverBinaryUnchanged": true,
+    "pdfWorkerUnchanged": true
+  },
+  "finalServiceProbe": {
+    "passed": true,
+    "packageRemainsVerified": true,
+    "proof": {
+      "versions": {
+        "pymupdf": "2.2",
+        "rapidocr-onnxruntime": "1.4.4",
+        "onnxruntime": "1.32.0"
+      },
+      "sandbox": "/usr/bin/bwrap",
+      "pageCount": 1
+    }
+  },
+  "installer": {
+    "path": "/home/epacs/Code/powercommscada/install/bin/powercommscada-installer.pyz",
+    "sha256": "336497aacc07b67377d00e6b6cd3768ebde395eb82eb873834fdb91bd5cde78c",
+    "bytes": 278567385
+  },
+  "package": {
+    "sha256": "aa8844b77e4af593576837675d8b9a865094cfff6d28455c49860c2dd5bd5e67",
+    "installerSha256": "336497aacc07b67377d00e6b6cd3768ebde395eb82eb873834fdb91bd5cde78c",
+    "releaseEligible": false,
+    "runtime": {
+      "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+      "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl; offline PDF parser and OCR models ready"
+    },
+    "pdfRuntime": {
+      "schemaVersion": 1,
+      "payloadSha256": "dc22cfb6803a948a5f38e2cd187e51419c07b1f0e3ff0ffea6c61e956448c198",
+      "implementation": "cpython",
+      "python": "3.12",
+      "machine": "x86_64",
+      "versions": {
+        "pymupdf": "2.2",
+        "rapidocr-onnxruntime": "1.4.4",
+        "onnxruntime": "1.32.0"
+      },
+      "sandbox": "/usr/bin/bwrap",
+      "pageCount": 1
+    }
+  },
+  "preservation": {
+    "instance": [
+      "bf8d846b-5982-44a5-a1d9-501f3463cd20",
+      "auxiliary",
+      1,
+      "running"
+    ],
+    "mysql": {
+      "serverUuid": "c3479e81-ea89-11f1-be69-48ea624ba0e3",
+      "port": 56371,
+      "schema": 65
+    },
+    "counts": {
+      "projects": 1,
+      "revisions": 1,
+      "channels": 1,
+      "points": 801,
+      "published": 0
+    },
+    "beforeFinalUpdateTableSha256": {
+      "projects": "779da8a57689dfcb3d13bd107811971d6cf7bb850f20cee17fc9d0c3a0ce9f10",
+      "project_revisions": "7a0f30af0f5cff0d3f173f0ab70eaf57c7e0bbe16c4ac2fb09045d570accf4ca",
+      "project_channels": "09f7f3d450fbca5b1d37d790ec55e477f0c1d8481941397d00da3846853e232d",
+      "logical_points": "c01a52e5c2d78984656f5123be4bfd6b8c4b0036384af9490e2215b84625c50e",
+      "project_equipment_directories": "27741093d83d526ab7aee6a785bc85bf2e427db9de6feeec834190bcb112a945",
+      "project_screen_scenes": "620a83455ea77c193e11a824b8e8edd60addab8d4f0ddb1ba2225161c4b43451",
+      "project_engineering_setups": "6632af826dc657315b71de45213377446f0d984babb480021acd437b4980a24c",
+      "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "afterFinalUpdateTableSha256": {
+      "projects": "779da8a57689dfcb3d13bd107811971d6cf7bb850f20cee17fc9d0c3a0ce9f10",
+      "project_revisions": "7a0f30af0f5cff0d3f173f0ab70eaf57c7e0bbe16c4ac2fb09045d570accf4ca",
+      "project_channels": "09f7f3d450fbca5b1d37d790ec55e477f0c1d8481941397d00da3846853e232d",
+      "logical_points": "c01a52e5c2d78984656f5123be4bfd6b8c4b0036384af9490e2215b84625c50e",
+      "project_equipment_directories": "27741093d83d526ab7aee6a785bc85bf2e427db9de6feeec834190bcb112a945",
+      "project_screen_scenes": "620a83455ea77c193e11a824b8e8edd60addab8d4f0ddb1ba2225161c4b43451",
+      "project_engineering_setups": "6632af826dc657315b71de45213377446f0d984babb480021acd437b4980a24c",
+      "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tablesMatchedAcrossFinalUpdate": true,
+    "stableTablesThroughout": [
+      "projects",
+      "project_channels",
+      "logical_points",
+      "project_publication_tasks",
+      "project_publication_batches"
+    ],
+    "otherConfigMatched": true,
+    "credentialsMatched": true,
+    "sharedMysqlIdentitiesMatched": true,
+    "previewIdentityMatched": true
+  },
+  "concurrentEngineeringChange": {
+    "action": "generate",
+    "operationId": "op-e9e1e430-b8a9-4b5b-84e2-cc042cddb557",
+    "createdAtUtc": "2026-11-28T02:38:19.641423Z",
+    "tablesChangedSinceInitialSnapshot": [
+      "project_revisions",
+      "project_equipment_directories",
+      "project_screen_scenes",
+      "project_engineering_setups"
+    ],
+    "initiatedByThisTask": false,
+    "keptByFinalUpdate": true,
+    "readOnlyVerification": {
+      "passed": true,
+      "points": 801,
+      "equipment": 181,
+      "stableEquipmentIdsNamesSlotsAndBindings": true,
+      "originalPdfBytesPreserved": 18,
+      "savedLocationScreens": 4,
+      "setupRowVersion": "8",
+      "revisionRowVersion": "8",
+      "engineeringWrites": 0,
+      "requests": 25
+    }
+  },
+  "service": {
+    "MainPID": "2586907",
+    "NRestarts": "0",
+    "ExecMainStatus": "0",
+    "ActiveState": "active",
+    "SubState": "running",
+    "UnitFileState": "enabled"
+  },
+  "serviceErrors": 0,
+  "healthyChecks": 40,
+  "servedResourcesMatched": 61,
+  "livePdfConfiguration": {
+    "enabled": true,
+    "pythonEnvironmentPath": "/home/epacs/powercommscada-instance-20261125/config/scada/pdf-runtime-dc22cfb6803a948a",
+    "workerPath": "/home/epacs/powercommscada-instance-20261125/install/releases/0.1.0-896047b99f22-20261128T023458Z/share/powercommscada/import/pdf_structure_worker.py",
+    "bubblewrapPath": "/usr/bin/bwrap"
+  }
+}

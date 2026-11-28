@@ -114,6 +114,9 @@ def instance_plan(business: str, root: Path, port: int = 18080) -> dict:
     plan["requirements"]["Scada"] = ["qt-tls-openssl3", "sqlite-driver", "private-state-directory"]
     if business != "forward":
         plan["requirements"]["Scada"] += ["local-mysql-server", "qmysql-driver", "instance-owned-mysql"]
+    if business == 'auxiliary':
+        plan['requirements']['Scada'] += ['matching-python3-venv', 'bubblewrap-user-namespaces', 'offline-pdf-runtime']
+        plan['operations'].append('prepare-and-enable-pdf-import')
     plan["operations"] += ["initialize-fixed-business", "prepare-business-storage", "verify-runtime-ready"]
     plan["modifiesDatabase"] = True
     return plan
@@ -316,6 +319,7 @@ def provision_system(record: dict, unit_dir: Path) -> None:
 def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                     provision_system_services: bool = False,
                     allow_unconfigured: bool = False,
+                    prepared_pdf: Path | None = None,
                     unit_dir: Path = Path("/etc/systemd/system")) -> dict:
     prefix, config_dir, data_dir = [Path(plan["directories"][key]) for key in ("prefix", "config", "data")]
     expected = (instance_plan(plan["scenario"], prefix.parent, plan["entryPort"]) if plan["schemaVersion"] == 5 else
@@ -346,6 +350,12 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
             raise ValueError("Unified entry installation requires layoutVersion 2; legacy packages are verify-only")
         if set(manifest["components"]) != {"Forward", "Scada"} or "sourceManifestSha256" in manifest:
             raise ValueError("First install requires a complete product source archive")
+        auxiliary_pdf = plan['schemaVersion'] == 5 and plan['scenario'] == 'auxiliary'
+        if auxiliary_pdf and prepared_pdf is None:
+            import pdf_runtime
+            import pdf_permissions
+            pdf_permissions.prepare(source / 'share/powercomm/product/pdf_permissions.py')
+            prepared_pdf = pdf_runtime.prepare(source, Path(temporary) / 'pdf-environment')
         # Heavy verification happens before the exclusive installation boundary.
         # Re-claim every destination; an existing empty directory is not ours to chmod.
         claim_directory(prefix, 0o755)
@@ -372,6 +382,9 @@ def install_package(package: Path, plan: dict, *, check_runtime: bool = True,
                       "installedAt": datetime.now(timezone.utc).isoformat()}
             if record['schemaVersion'] == 5:
                 record['entryPort'] = plan['entryPort']
+            if auxiliary_pdf:
+                import pdf_runtime
+                pdf_runtime.configure(record, release, prepared=prepared_pdf)
             if record['schemaVersion'] in {4, 5}:
                 arguments = runtime.instance_arguments(record, initializing=True)
                 subprocess.run([str(release/'bin/powercommscada-server'), *arguments,

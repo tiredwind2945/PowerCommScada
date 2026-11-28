@@ -1,0 +1,210 @@
+{
+  "passed": true,
+  "date": "2026-11-28",
+  "packageId": "0.1.0-896047b99f22-20261128T020236Z",
+  "validation": {
+    "productTestsPassed": 269,
+    "nativePdfTestsPassed": 7,
+    "nativePdfTestsSkipped": 0,
+    "productionModules": 753
+  },
+  "freshInstall": {
+    "passed": true,
+    "pdfImportEnabled": true,
+    "realPdf": "PW3586BS-BD0207-07_%%p0.000m层智能辅控系统平面布置图.pdf",
+    "pages": 1,
+    "matched": 1,
+    "pointCount": 0,
+    "published": false,
+    "requests": 16
+  },
+  "freshRestart": {
+    "passed": true,
+    "restart": true,
+    "pdfImportEnabled": true,
+    "screens": 1,
+    "published": false
+  },
+  "trialCleanup": {
+    "removedTrial": "/tmp/pc-pdf-default-trial-ent23tnt/instance",
+    "originalInstanceUntouched": true
+  },
+  "liveApi": {
+    "passed": true,
+    "pdfImportEnabled": true,
+    "temporaryUploadStatus": 200,
+    "temporaryUploadComplete": true,
+    "points": 801,
+    "equipment": 181,
+    "engineeringSaves": 0,
+    "publicationCalls": 0,
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/projects",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/draft-revisions/list",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/engineering/setup",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/equipment/draft",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/engineering/pdf-upload",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/auth/logout",
+        "status": 200
+      }
+    ]
+  },
+  "liveBrowser": {
+    "passed": true,
+    "desktopWidths": [
+      1366,
+      1920
+    ],
+    "emptyNextDisabled": true,
+    "pdfCenterMouseAndKeyboard": true,
+    "cancelKeepsNextDisabled": true,
+    "engineeringWrites": 0,
+    "blocked": [],
+    "scriptErrors": [],
+    "expectedHttpResponses": [
+      {
+        "status": 401,
+        "path": "/api/v1/auth/me",
+        "code": "AUTH_SESSION_INVALID"
+      },
+      {
+        "status": 404,
+        "path": "/api/v1/publication-tasks",
+        "code": "PUBLICATION_TASK_NOT_FOUND"
+      }
+    ]
+  },
+  "programSwitch": {
+    "packageId": "0.1.0-896047b99f22-20261128T020236Z",
+    "elapsedSeconds": 8.432,
+    "rollback": false
+  },
+  "installer": {
+    "path": "/home/epacs/Code/powercommscada/install/bin/powercommscada-installer.pyz",
+    "sha256": "558c8d844d103327824d54972728783f209fcdc7bdab1b42be0ddb333755957e",
+    "bytes": 278561834,
+    "copied": true
+  },
+  "package": {
+    "sha256": "314d25ca6ae3c8f251279a705468ccf33a686476098ad56948f73a1f1279f8dc",
+    "installerSha256": "558c8d844d103327824d54972728783f209fcdc7bdab1b42be0ddb333755957e",
+    "releaseEligible": false,
+    "runtime": {
+      "Forward": "Qt 6.10.0; QSQLITE driver ready; TLS backend openssl",
+      "Scada": "Qt 6.10.0; QMYSQL driver ready; TLS backend openssl; offline PDF parser and OCR models ready"
+    },
+    "pdfRuntime": {
+      "schemaVersion": 1,
+      "payloadSha256": "dc22cfb6803a948a5f38e2cd187e51419c07b1f0e3ff0ffea6c61e956448c198",
+      "implementation": "cpython",
+      "python": "3.12",
+      "machine": "x86_64",
+      "versions": {
+        "pymupdf": "2.2",
+        "rapidocr-onnxruntime": "1.4.4",
+        "onnxruntime": "1.32.0"
+      },
+      "sandbox": "/usr/bin/bwrap",
+      "pageCount": 1
+    }
+  },
+  "instance": [
+    "bf8d846b-5982-44a5-a1d9-501f3463cd20",
+    "auxiliary",
+    1,
+    "running"
+  ],
+  "mysql": {
+    "serverUuid": "c3479e81-ea89-11f1-be69-48ea624ba0e3",
+    "port": 56371,
+    "schema": 65
+  },
+  "counts": {
+    "projects": 1,
+    "revisions": 1,
+    "channels": 1,
+    "points": 801,
+    "published": 0
+  },
+  "dataPreservation": {
+    "before": {
+      "projects": "aadea7f7837935be8066af6be073c159729b287644c9dca8b77817c845452a29",
+      "project_revisions": "451206bc14048da17cf0588810341da76f733fd7a8d9d227f32b4c8c81899a5a",
+      "project_channels": "7d13540f6ebe207ae259b63ac687a63c09b93c8c625d1c6b32879da77ed856da",
+      "logical_points": "96d1fbbb2e6f354ac17d90d4118d93d875a7b5ce6d6290d4ec1a4a322941be6f",
+      "project_equipment_directories": "3f269dc8f57b109262fc86e5ee8ec928c2018905d425bcf384c61eb6b2540062",
+      "project_screen_scenes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_engineering_setups": "8318e2bcf9c32ef7db43b188d9932a284f098456fb29edcb6e2b39fee6771f32",
+      "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after": {
+      "projects": "aadea7f7837935be8066af6be073c159729b287644c9dca8b77817c845452a29",
+      "project_revisions": "451206bc14048da17cf0588810341da76f733fd7a8d9d227f32b4c8c81899a5a",
+      "project_channels": "7d13540f6ebe207ae259b63ac687a63c09b93c8c625d1c6b32879da77ed856da",
+      "logical_points": "96d1fbbb2e6f354ac17d90d4118d93d875a7b5ce6d6290d4ec1a4a322941be6f",
+      "project_equipment_directories": "3f269dc8f57b109262fc86e5ee8ec928c2018905d425bcf384c61eb6b2540062",
+      "project_screen_scenes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_engineering_setups": "8318e2bcf9c32ef7db43b188d9932a284f098456fb29edcb6e2b39fee6771f32",
+      "project_publication_tasks": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "project_publication_batches": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "matched": true,
+    "configChangedKeys": [
+      "pdfImport"
+    ],
+    "remainingSettingsMatched": true,
+    "otherConfigSha256Matched": true,
+    "mysqlAdminSha256Matched": true,
+    "sharedMysqlIdentitiesMatched": true,
+    "previewIdentityMatched": true
+  },
+  "service": {
+    "serviceErrors": 0,
+    "service": {
+      "MainPID": "2564281",
+      "NRestarts": "0",
+      "ExecMainStatus": "0",
+      "ActiveState": "active",
+      "SubState": "running",
+      "UnitFileState": "enabled"
+    },
+    "pdfEnabled": true,
+    "healthChecks": 40
+  },
+  "servedResourcesMatched": 61,
+  "allHealthChecksOk": true,
+  "livePdfConfig": {
+    "enabled": true,
+    "pythonEnvironmentPath": "/home/epacs/powercommscada-instance-20261125/config/scada/pdf-runtime-dc22cfb6803a948a",
+    "workerPath": "/home/epacs/powercommscada-instance-20261125/install/releases/0.1.0-896047b99f22-20261128T020236Z/share/powercommscada/import/pdf_structure_worker.py",
+    "bubblewrapPath": "/usr/bin/bwrap"
+  }
+}
