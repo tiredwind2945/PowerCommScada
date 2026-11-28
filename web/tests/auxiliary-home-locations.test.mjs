@@ -7,7 +7,7 @@ const context={stationId:'s',equipmentIds:['environment']};
 const catalog=[3,1,2].map(n=>({screenId:'floor-'+n,name:`控制楼 ${n}F`,equipmentIds:['environment'],overBudget:false}));
 const esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const systems=homeSystems([],{alarmReady:true},[]);
-const render=extra=>renderHomeNavigation({systems,query:'',expandedId:'environment',locationExpandedId:'environment',locationsBySystem:{environment:homeLocationChoices(catalog,context)},esc,icon:()=>'',...extra});
+const render=extra=>renderHomeNavigation({systems,query:'',expandedId:'environment',locationsBySystem:{environment:homeLocationChoices(catalog,context)},esc,icon:()=>'',...extra});
 test('tree floor choices match the existing location view without inventing or broadening associations',()=>{
  const entries=[...catalog,{screenId:'foreign',name:'其他站三层',equipmentIds:['elsewhere']},{screenId:'empty-station',name:'本站图',stationId:'s',equipmentIds:[]},{screenId:'reference',name:'工程参考图',projectReference:true,equipmentIds:[]}];
  const before=structuredClone(entries),choices=homeLocationChoices(entries,context);
@@ -25,10 +25,10 @@ test('every subsystem gets one location entry and actual floor children retain t
  assert.match(html,/data-home-location="emergency" disabled/);
  const empty=render({locationsBySystem:{}});assert.equal((empty.match(/<span>位置视图<\/span>/g)||[]).length,8);assert.doesNotMatch(empty,/data-home-screen=/);
 });
-test('floor search opens the matching module and location branch and escapes drawing labels',()=>{
- const html=render({query:'3F',expandedId:null,locationExpandedId:null});
+test('floor search opens the matching module, shows the matching floor directly and escapes drawing labels',()=>{
+ const html=render({query:'3F',expandedId:null});
  assert.match(html,/aria-label="收起环境监控" aria-expanded="true"/);
- assert.match(html,/aria-label="收起环境监控位置视图" aria-expanded="true"/);
+ assert.match(html,/class="aux-home-location-children"><button[^>]+data-home-screen="floor-3"/);
  assert.match(html,/data-home-screen="floor-3"/);assert.doesNotMatch(html,/data-home-screen="floor-1"|data-home-diagram=/);
  const malicious=render({locationsBySystem:{environment:[{screenId:'floor-safe',label:'<img onerror="bad">',disabled:true}]}});
  assert.doesNotMatch(malicious,/<img onerror=/);assert.match(malicious,/&lt;img onerror=&quot;bad&quot;>/);

@@ -71,7 +71,7 @@ const APPEARANCE_PRESETS={
  dark:{label:'深色监控',desc:'石墨底色与清晰对比，适合长时间值守',navStyle:'segmented',cardStyle:'summary'},
  tech:{label:'科技蓝大屏',desc:'深海蓝与青蓝边线，突出站区和设备',navStyle:'angled',cardStyle:'illustrated'}
 };
-const state={linkedRequest:0,linkedOpen:false,linkedPage:0,linkedReturn:null,topology:emptyTopologyFilters(),topologyOpen:false,professional:emptyProfessionalFilters(),professionalOpen:false,page:0,search:'',slotPage:0,site:production?Object.keys(SITES)[0]:'north',view:'overview',modules:production?Object.fromEntries(Object.entries(SITES).map(([id,site])=>[id,[...site.modules]])):{north:[...SITES.north.modules],south:[...SITES.south.modules]},floor:1,region:'all',mode:'map',defaultModuleMode:'map',moduleModes:{},abnormal:false,selected:null,drawer:null,offline:false,controlValues:{},controlFeedback:'',controlResults:{},controlOutcome:'success',controlDensity:'standard',powerMode:'mains',placements:{},trendPeriod:'8h',homeSearch:'',homeExpanded:'security',homeLocationExpanded:null,homeDiagram:null,overviewLayout:'station',overviewScope:'station',overviewModule:'all',envOverviewFilter:'all',environmentType:'all',equipmentCategory:'all',appearance:null,projectThemes:production?Object.fromEntries(Object.keys(SITES).map(id=>[id,'tech'])):{north:'light',south:'light'},appearanceOpen:false,presentation:false};
+const state={linkedRequest:0,linkedOpen:false,linkedPage:0,linkedReturn:null,topology:emptyTopologyFilters(),topologyOpen:false,professional:emptyProfessionalFilters(),professionalOpen:false,page:0,search:'',slotPage:0,site:production?Object.keys(SITES)[0]:'north',view:'overview',modules:production?Object.fromEntries(Object.entries(SITES).map(([id,site])=>[id,[...site.modules]])):{north:[...SITES.north.modules],south:[...SITES.south.modules]},floor:1,region:'all',mode:'map',defaultModuleMode:'map',moduleModes:{},abnormal:false,selected:null,drawer:null,offline:false,controlValues:{},controlFeedback:'',controlResults:{},controlOutcome:'success',controlDensity:'standard',powerMode:'mains',placements:{},trendPeriod:'8h',homeSearch:'',homeExpanded:'security',homeDiagram:null,overviewLayout:'station',overviewScope:'station',overviewModule:'all',envOverviewFilter:'all',environmentType:'all',equipmentCategory:'all',appearance:null,projectThemes:production?Object.fromEntries(Object.keys(SITES).map(id=>[id,'tech'])):{north:'light',south:'light'},appearanceOpen:false,presentation:false};
 const controlFavorites={};
 try{const stored=JSON.parse(window.localStorage.getItem('powercomm.aux-review.v2.favorites')||'{}');for(const [key,ids] of Object.entries(stored))if(/^(north|south):(light|air|pump|dehumidifier|heater)$/.test(key)&&Array.isArray(ids))controlFavorites[key]=ids.filter(id=>typeof id==='string').slice(0,100);}catch{}
 let controlPicker=null;
@@ -357,7 +357,7 @@ reviewWorkbench=production?null:createConfigurationWorkbench({root,window,listen
 loadReview();reviewWorkbench?.restoreHash(false);const initialView=production?'overview':window.location.hash.slice(1);if(MODULES[initialView]&&(initialView==='overview'||initialView==='alarms'||state.modules[state.site].includes(initialView))){state.view=initialView;state.mode=preferredModuleMode(initialView);}render();
 function overview(){
  const devices=currentDevices(),systems=homeSystems(devices,snapshot,state.modules[state.site]);
- return renderHomeOverview({systems,layout:state.overviewLayout,query:state.homeSearch,expandedId:state.homeExpanded,locationExpandedId:state.homeLocationExpanded,locationsBySystem:Object.fromEntries(homeSystemDefinitions.map(system=>[system.id,homeLocationChoices(locationCatalog,{stationId:state.site,equipmentIds:sectionDevices(currentDevices(),system.id,state.modules[state.site]).map(device=>device.id)})])),diagram:state.homeDiagram,diagramHTML:renderHomeDiagram(state.homeDiagram,{systemLabel:homeSystemDefinitions.find(system=>system.id===state.homeDiagram?.systemId)?.label||'',esc}),statusHTML:overviewStatusBar(),tabsHTML:overviewSwitch(),stationHTML:state.overviewLayout==='station'?stationOverview():'',stationToolsHTML:homeStationTools(),alarmsHTML:homeAlarmSummary(),lightingHTML:quickControlPanel(),airHTML:equipmentControlPanel(),preview:snapshot.preview,esc,icon});
+ return renderHomeOverview({systems,layout:state.overviewLayout,query:state.homeSearch,expandedId:state.homeExpanded,locationsBySystem:Object.fromEntries(homeSystemDefinitions.map(system=>[system.id,homeLocationChoices(locationCatalog,{stationId:state.site,equipmentIds:sectionDevices(currentDevices(),system.id,state.modules[state.site]).map(device=>device.id)})])),diagram:state.homeDiagram,diagramHTML:renderHomeDiagram(state.homeDiagram,{systemLabel:homeSystemDefinitions.find(system=>system.id===state.homeDiagram?.systemId)?.label||'',esc}),statusHTML:overviewStatusBar(),tabsHTML:overviewSwitch(),stationHTML:state.overviewLayout==='station'?stationOverview():'',stationToolsHTML:homeStationTools(),alarmsHTML:homeAlarmSummary(),lightingHTML:quickControlPanel(),airHTML:equipmentControlPanel(),preview:snapshot.preview,esc,icon});
 }
 function homeAlarmSummary(){
  const known=!snapshot.preview&&snapshot.alarmReady&&!snapshot.alarmUncertain,summary=summarizeAuxiliaryAlarms(currentAlarms());
@@ -423,14 +423,12 @@ listen(root,'change',event=>{if(!production&&event.target.matches('[data-station
 listen(root,'click',event=>{
  const expand=event.target.closest('[data-home-expand]');
  if(expand){const id=expand.dataset.homeExpand;if(!homeSystemDefinitions.some(system=>system.id===id))return;state.homeExpanded=expand.getAttribute('aria-expanded')==='true'?'':id;render();root.querySelector(`[data-home-expand="${id}"]`)?.focus({preventScroll:true});return;}
- const locationExpand=event.target.closest('[data-home-location-expand]');
- if(locationExpand){const id=locationExpand.dataset.homeLocationExpand;if(!homeSystemDefinitions.some(system=>system.id===id))return;state.homeLocationExpanded=locationExpand.getAttribute('aria-expanded')==='true'?'':id;render();root.querySelector(`[data-home-location-expand="${id}"]`)?.focus({preventScroll:true});return;}
  const location=event.target.closest('[data-home-location]');
  if(location){
   const system=homeSystemDefinitions.find(system=>system.id===location.dataset.homeLocation);if(location.disabled||!system||system.deferred)return;
   const screenId=location.dataset.homeScreen||'',choices=homeLocationChoices(locationCatalog,{stationId:state.site,equipmentIds:sectionDevices(currentDevices(),system.id,state.modules[state.site]).map(device=>device.id)});
   if(screenId&&!choices.some(choice=>choice.screenId===screenId&&!choice.disabled))return;
-  state.homeExpanded=system.id;state.homeLocationExpanded=system.id;
+  state.homeExpanded=system.id;
   setView(system.id,undefined,{mode:'map',screenId});return;
  }
  const child=event.target.closest('[data-home-diagram]');if(!child)return;
@@ -438,7 +436,7 @@ listen(root,'click',event=>{
  state.homeDiagram=reference;state.homeExpanded=reference.systemId;state.view='overview';state.drawer=null;state.selected=null;stationWorkspace.regionKey=null;locationPoints=[];locationFocus++;closeOverlay();render();
  root.querySelector(`[data-home-diagram="${reference.kind}"][data-home-system="${reference.systemId}"]`)?.focus({preventScroll:true});
 });
-listen(root,'input',event=>{if(!event.target.matches('[data-home-search]'))return;state.homeSearch=event.target.value;state.homeExpanded=null;state.homeLocationExpanded=null;render();});
+listen(root,'input',event=>{if(!event.target.matches('[data-home-search]'))return;state.homeSearch=event.target.value;state.homeExpanded=null;render();});
 listen(root,'click',event=>{if(event.target.closest('[data-home-clear]')){state.homeSearch='';render();root.querySelector('[data-home-search]')?.focus();}});
 listen(root,'keydown',event=>{
  const tab=event.target.closest('.station-region-tabs [data-station-region-tab]');if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -1100,7 +1098,7 @@ function applySnapshot(next,redraw){
  for(const id of Object.keys(SITES))state.projectThemes[id]||='light';
  if(!Object.hasOwn(SITES,state.site)){state.site=Object.keys(SITES)[0];state.drawer=null;state.selected=null;}
  if(!['overview',...auxiliarySections.map(section=>section.id)].includes(state.view)){state.view='overview';state.homeDiagram=null;}
- if(previousSite!==state.site||previousProject!==next.projectId||previousRevision!==next.revisionId){state.homeDiagram=null;preferredScreenId='';moduleScreenId='';followedFloor=null;state.homeLocationExpanded=null;if(previousProject!==next.projectId||previousRevision!==next.revisionId)locationCatalog=[];}
+ if(previousSite!==state.site||previousProject!==next.projectId||previousRevision!==next.revisionId){state.homeDiagram=null;preferredScreenId='';moduleScreenId='';followedFloor=null;if(previousProject!==next.projectId||previousRevision!==next.revisionId)locationCatalog=[];}
  if(state.equipmentCategory!=='all'&&!state.modules[state.site].includes(state.equipmentCategory))state.equipmentCategory='all';
  if(state.environmentType!=='all'&&!environmentOverview(currentDevices('environment')).types.some(type=>type.id===state.environmentType))state.environmentType='all';
  if(!redraw)return;
