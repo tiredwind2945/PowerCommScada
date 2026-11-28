@@ -40,7 +40,6 @@
  min-height:62px;padding:9px 12px;border:1px solid var(--line);border-radius:7px;
  background:var(--surface-soft);color:var(--ink);text-align:left;font-size:14px;font-weight:550;
 }
-.aux-app.aux-native .aux-runtime-tool:last-child {grid-column:1/-1;}
 .aux-app.aux-native .aux-runtime-tool:is(:hover,:focus-visible) {border-color:var(--nav-active-border);background:var(--surface-hover);}
 .aux-app.aux-native .aux-runtime-tool:focus-visible {outline:2px solid var(--blue);outline-offset:1px;}
 .aux-app.aux-native .aux-runtime-tool-icon {display:grid;place-items:center;width:34px;height:34px;border-radius:6px;background:var(--blue-soft);}

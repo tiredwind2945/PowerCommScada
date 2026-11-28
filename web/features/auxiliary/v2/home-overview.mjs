@@ -32,13 +32,13 @@ export function renderHomeNavigation({systems,query,expandedId=null,locationsByS
  }).join('')||'<p class="empty">没有匹配的子系统</p>'}</nav></aside>`;
 }
 
-export function renderHomeOverview({systems,layout,query,expandedId=null,locationsBySystem={},diagram=null,diagramHTML='',statusHTML,tabsHTML,stationHTML,stationToolsHTML='',stationAreaHTML='',alarmsHTML,lightingHTML='',airHTML='',fanHTML='',esc,icon}){
+export function renderHomeOverview({systems,layout,query,expandedId=null,locationsBySystem={},diagram=null,diagramHTML='',statusHTML,tabsHTML,stationHTML,stationToolsHTML='',stationAreaHTML='',alarmsHTML,lightingHTML='',airHTML='',fanHTML='',controlStatusHTML='',esc,icon}){
  const systemImage=system=>`<img class="aux-home-system-icon" src="aux-asset:home-${system.image}.png" alt="" aria-hidden="true">`;
  const controlsHTML=lightingHTML+airHTML+fanHTML;
  return `<div class="aux-home-overview" data-dom-key="aux-home-overview">
   ${renderHomeNavigation({systems,query,expandedId,locationsBySystem,diagram,esc,icon})}
   <div class="aux-home-center"><div class="aux-home-view-switch">${tabsHTML}${!diagram&&layout==='station'?stationToolsHTML:''}</div>${diagramHTML|| (layout==='station'?`<div class="station-column center aux-home-station">${stationHTML}</div>`:`<section class="panel aux-home-systems" aria-labelledby="aux-home-systems-title"><div class="aux-home-panel-heading"><h2 id="aux-home-systems-title">分系统运行状态</h2></div><div class="aux-home-system-grid">${systems.map(system=>`<button type="button" class="aux-home-system-card is-${system.tone}" title="${esc(system.description)}" ${system.deferred?'disabled':`data-view="${system.id}"`}><span class="aux-home-system-main">${systemImage(system)}<span><strong>${esc(system.label)}</strong></span><span class="aux-home-system-status">${esc(system.status)}</span></span><span class="aux-home-system-footer">${system.deferred?'<span>功能待接入</span>':`<span><b>${system.total}</b><small>设备</small></span><span><b>${system.current}/${system.total}</b><small>采集可用</small></span><span><b>${system.abnormal===null?'—':system.abnormal}</b><small>异常${system.abnormal===null?'待同步':''}</small></span>`}<span class="aux-home-system-entry">${system.deferred?'':`进入 ${icon('arrow')}`}</span></span></button>`).join('')}</div></section>`)}</div>
   ${statusHTML}
-  <aside class="aux-home-right" aria-label="告警与常用设备">${stationAreaHTML||(controlsHTML?`<div class="v2-card-controls aux-home-controls">${controlsHTML}</div>`:'')}${alarmsHTML}</aside>
+  <aside class="aux-home-right" aria-label="告警与常用设备">${stationAreaHTML||(controlsHTML?`${controlStatusHTML}<div class="v2-card-controls aux-home-controls">${controlsHTML}</div>`:'')}${alarmsHTML}</aside>
  </div>`;
 }

@@ -1,14 +1,14 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createControlClient} from './client.mjs';
 import {actionLabels,sceneCommandId,validId,uncertainError} from './model.mjs';
-import {sceneExecutable,runScene} from './scene-run.mjs';
+import {createSceneRun,sceneExecutable,sceneRunStorageKey,runScene} from './scene-run.mjs';
 import {commandStatusLabel} from './presentation.mjs';
 import {publishedLightingScenes} from './intent.mjs';
 import {persistPendingCommand,clearPendingCommand} from './pending.mjs';
 export function SceneRuntime({context,page,onCommand,sceneId='',equipmentIds,blocked=false,onPendingChange}){
  const [accessDenied,setAccessDenied]=useState(false);
  const [selected,setSelected]=useState(''),[run,setRun]=useState(null),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
- const key=`powercomm.control.scene.${context.actorUserId}.${context.projectId}`,serial=useRef(0),abort=useRef(null),visible=useRef(false),latestPage=useRef(page),callbacks=useRef({onCommand,context});latestPage.current=page;callbacks.current={onCommand,context};
+ const key=sceneRunStorageKey(context),serial=useRef(0),abort=useRef(null),visible=useRef(false),latestPage=useRef(page),callbacks=useRef({onCommand,context});latestPage.current=page;callbacks.current={onCommand,context};
  visible.current=!!context.visible&&!context.preview&&!globalThis.document?.hidden;
  const client=useMemo(()=>createControlClient(context),[context.projectId,context.csrfToken]);
  const automatic=equipmentIds?[]:(page?.targetSet.scenes||[]).filter(s=>s.trigger),scenes=equipmentIds?publishedLightingScenes(page,equipmentIds):(page?.targetSet.scenes||[]).filter(s=>!s.trigger),scene=scenes.find(s=>s.sceneId===(run?.sceneId||selected));
@@ -23,8 +23,9 @@ export function SceneRuntime({context,page,onCommand,sceneId='',equipmentIds,blo
  function prepare(){if(!visible.current||busy||!eligible)return;setConfirm(true);}
  async function execute(){
   if(!visible.current||busy||!confirm||!eligible)return;
+  try{const stored=JSON.parse(sessionStorage.getItem(key)||'null');if((stored?.runId||'')!==(run?.runId||'')){setConfirm(false);setMessage('场景状态已变化，请重新打开后核查原运行。');return;}}catch{setConfirm(false);setMessage('无法读取原场景运行标识。');return;}
   setConfirm(false);const n=++serial.current;abort.current=new AbortController();setBusy(true);
-  const current=run||{schemaVersion:1,sceneId:scene.sceneId,runId:crypto.randomUUID().replaceAll('-',''),stepIndex:0,configRevision:page.targetSet.revisionId,deadline:new Date(Date.now()+120000).toISOString(),submitted:false};
+  const current=run||createSceneRun(scene.sceneId,page.targetSet.revisionId);
   if(current.configRevision!==page.targetSet.revisionId){setMessage('发布版本已变化，原场景不能继续，请查证已提交命令。');setBusy(false);return;}
   try{
    const revision=page.targetSet.revisionId,sceneSnapshot=JSON.stringify(scene);

@@ -33,6 +33,7 @@ export function mountScadaController({container, views: ui, ...initial}) {
   const unifiedNavigation = ['forward','auxiliary','central'].includes(initial.context?.business);
   const originalOpsTabOrder = opsTabs ? [...opsTabs.children] : [];
   const centralLabels = {realtime:'实时数据', screen:initial.context?.business==='central'?'接线图':'监控画面', history:'历史数据'};
+  if (initial.context?.business === 'auxiliary') centralLabels.control = '控制记录与审批';
   const originalOpsTabLabels = new Map();
   if (unifiedNavigation && opsTabs && centralRuntimeSlot) {
     for (const view of Object.keys(centralRuntimeCapabilities)) {
@@ -3052,8 +3053,8 @@ function renderRoute() {
     visible:currentPath==='/ops'&&!!state.session,onSessionExpired:expireSession,
     settingsTarget:dom.querySelector('#ops-alarm-reminder-settings'), badgeTarget:dom.querySelector('#ops-alarm-reminder-status')});
   ui?.updateControlRuntime?.({business:callbacks.context?.business,epoch:state.epoch,visible:currentPath==="/ops"&&!!state.session&&state.opsView==="control",projectId:state.opsProjectId,
-    actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
-  ui?.updateEquipmentRuntime?.({business:callbacks.context?.business,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
+    recordsOnly:callbacks.context?.business==='auxiliary',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,onProjectChanged:selectOpsProject,onSessionExpired:expireSession});
+  if (callbacks.context?.business !== 'auxiliary') ui?.updateEquipmentRuntime?.({business:callbacks.context?.business,epoch: state.epoch, visible: currentPath === "/ops" && !!state.session && state.opsView === "equipment",
     projectId: state.opsProjectId, onProjectChanged: selectOpsProject, onSessionExpired: expireSession,
     onOpenPoint: reference => {state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference, nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();}});
   ui?.updateAlarmRuntime?.({business:callbacks.context?.business,workspaceReminder:true,onProjectChanged:selectOpsProject,onOpenConfiguration:workspaces().some(w=>w.entryPath==='/engineering')?()=>navigate('/engineering'):undefined,epoch: state.epoch, actorUserId:state.session?.user?.userId, csrfToken: state.csrfToken, visible: currentPath === "/ops" && !!state.session && state.opsView === "alarms" && !!dom.querySelector("#ops-alarm-tools")?.open, projectId:state.opsProjectId, onSessionExpired: expireSession});
@@ -3062,7 +3063,7 @@ function renderRoute() {
     openReference:state.opsReturnReference,onOpenPoint: reference => {state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,nonce:++state.opsOpenNonce};state.opsView=reference.history?"history":"realtime";renderRoute();},
     onOpenAlarms: () => {state.opsView="alarms";renderRoute();},
     userName:state.session?.user?.displayName||state.session?.user?.username||'',actorUserId:state.session?.user?.userId,csrfToken:state.csrfToken,
-    onOpenOpsView: view=>{if(["realtime","history","alarms","control","equipment","reports"].includes(view)){state.opsView=view;renderRoute();}},
+    onOpenOpsView: view=>{if(["realtime","history","alarms","control","reports"].includes(view)){state.opsView=view;renderRoute();}},
     onOpenDiagnostics:activeModules.has('pointDiagnostics')?reference=>{if(!reference?.pointId)return;state.opsReturnReference=reference;state.opsProjectId=reference.projectId;state.opsOpenPoint={...reference,diagnostics:true,history:false,nonce:++state.opsOpenNonce};state.opsView='realtime';renderRoute();}:undefined,
     onOpenWorkspaces:()=>void navigate('/workspaces'),onOpenPassword:()=>void navigate('/password'),onLogout:()=>callbacks.onLogout?.(),
     onOpenEngineering: workspaces().some(workspace=>workspace.entryPath==='/engineering') ? openAuxiliaryEngineering : undefined});
@@ -3081,7 +3082,9 @@ dom.querySelector("#ops-alarm-tools")?.addEventListener("toggle", () => {
     onSessionExpired: expireSession});
 });
 for (const view of ["screen", "realtime", "history", "alarms", "equipment", "control", "reports"]) {
-  dom.querySelector(`#ops-tab-${view}`)?.addEventListener("click", () => {
+  const tab = dom.querySelector(`#ops-tab-${view}`);
+  tab?.addEventListener("click", () => {
+    if (tab.hidden) return;
     const select = () => {
       state.opsView = view; state.opsOpenPoint = null;
       if(view==='realtime')state.opsRealtimeOverviewRequest=(state.opsRealtimeOverviewRequest||0)+1;
@@ -3089,7 +3092,7 @@ for (const view of ["screen", "realtime", "history", "alarms", "equipment", "con
     };
     if (currentPath === '/ops') select(); else navigate('/ops', select);
   });
-  dom.querySelector(`#ops-tab-${view}`)?.addEventListener("keydown", event => {
+  tab?.addEventListener("keydown", event => {
     const order = centralRuntimeSlot ? Object.keys(centralRuntimeCapabilities) : ["screen", "realtime", "history", "alarms", "control", "equipment", "reports"];
     const views = order.filter(id => !dom.querySelector(`#ops-tab-${id}`).hidden && (!centralMoreRuntime || centralMoreRuntime.open || !['control','equipment'].includes(id)));
     let next;
@@ -3390,15 +3393,17 @@ dom.querySelector("#load-more-projects").addEventListener("click", () =>
     if (changedWorkspace && nextPath === '/engineering' && next.context?.business === 'forward' && state.engineering.flow.phase === 'completed') {
       state.engineering.view = 'setup'; state.engineering.showCompletedPublication = false;
     }
-    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:callbacks.context?.business==='auxiliary'?'equipment':'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(callbacks.context?.business)?{reports:'monitoring'}:{})};
-    if (!activeModules.has(opsCapabilities[state.opsView]))
+    const auxiliary = callbacks.context?.business === 'auxiliary';
+    const opsCapabilities = callbacks.context?.business==='central' ? centralRuntimeCapabilities : {screen:auxiliary?'equipment':'screens', realtime:'monitoring', history:'history', alarms:'alarms', control:'control', equipment:'equipment', ...(supportsReports(callbacks.context?.business)?{reports:'monitoring'}:{})};
+    const availableOpsViews = Object.keys(opsCapabilities).filter(view => !(auxiliary && view === 'equipment') && activeModules.has(opsCapabilities[view]));
+    if (!availableOpsViews.includes(state.opsView))
       state.opsView = (callbacks.context?.business === 'central' ? centralRuntimeDefault(activeModules) : runtimeEntry(callbacks.context?.business, activeModules)?.view)
-        || Object.keys(opsCapabilities).find(view=>activeModules.has(opsCapabilities[view])) || 'screen';
-    for (const [view, capability] of Object.entries(opsCapabilities))
-      dom.querySelector(`#ops-tab-${view}`).hidden = callbacks.context?.business === 'auxiliary' && view === 'history' || !activeModules.has(capability);
+        || availableOpsViews[0] || 'screen';
+    for (const view of Object.keys(opsCapabilities))
+      dom.querySelector(`#ops-tab-${view}`).hidden = (auxiliary && view === 'history') || !availableOpsViews.includes(view);
     if (realtimeNavigationGroup) realtimeNavigationGroup.hidden = !activeModules.has('monitoring');
-    if (centralMoreRuntime) centralMoreRuntime.hidden = !activeModules.has('control') && !activeModules.has('equipment');
-    dom.querySelector('.ops-tabs').hidden = Object.values(opsCapabilities).filter(capability => activeModules.has(capability)).length < (unifiedNavigation ? 1 : 2);
+    if (centralMoreRuntime) centralMoreRuntime.hidden = !availableOpsViews.includes('control') && !availableOpsViews.includes('equipment');
+    dom.querySelector('.ops-tabs').hidden = availableOpsViews.length < (unifiedNavigation ? 1 : 2);
     if (unifiedNavigation && nextPath !== '/engineering') renderEngineeringView();
     renderRoute();
     const runtimeData=state.engineering;

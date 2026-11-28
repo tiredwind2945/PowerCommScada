@@ -14,7 +14,7 @@ export function deviceControlGroups(devices,{includeAir=false,includeFan=false}=
   .filter(group=>group.devices.length||includeAir&&group.type==='air'||includeFan&&group.type==='fan');
 }
 
-export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,favorites=[],shortcuts,getStatus,getQuality,isBlocked=()=>false,production=false,canControl=false,canConfigure=false,unconfiguredCount=0,esc,icon}){
+export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,favorites=[],shortcuts,getStatus,getQuality,isBlocked=()=>false,production=false,canControl=false,canConfigure=false,runBusy=false,unconfiguredCount=0,esc,icon}){
  const group=groups.find(group=>group.type===activeType)||groups[0];
  if(!group)return '';
  const selected=group.devices.find(device=>device.id===selectedId)||group.devices[0];
@@ -29,7 +29,7 @@ export function renderDeviceControlPanel({groups,activeType,selectedId,feedback,
  const quality=getQuality(selected),control=selected.control||{},known=quality.valid&&getStatus(selected)!=='offline';
  const writable=production?canControl&&known&&getStatus(selected)==='normal':known&&getStatus(selected)==='normal'&&control.writable===true;
  const on=['运行','开启'].includes(selected.value),manualRequired=selected.type==='pump'&&control.mode!=='手动';
- const disabled=!writable||(!production&&manualRequired);
+ const disabled=runBusy||!writable||(!production&&manualRequired);
  const blocked=isBlocked(selected);
  const feedbackText=blocked?'结果未知 · 操作已锁定':!known?'数据待同步，暂不可控制':getStatus(selected)!=='normal'?'设备异常，请先核查状态':feedback||(control.writable!==true?'仅监视':manualRequired?'自动模式 · 调整为手动后可启停':'定时策略未接入');
  const showMode=!production||(known&&control.mode&&control.mode!=='待同步');

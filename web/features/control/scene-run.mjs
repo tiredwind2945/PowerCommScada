@@ -1,5 +1,11 @@
 import {canRequestControl,sceneCommandId} from './model.mjs';
 
+export const sceneRunStorageKey=context=>`powercomm.control.scene.${context.actorUserId}.${context.projectId}`;
+
+export function createSceneRun(sceneId,configRevision){
+ return {schemaVersion:1,sceneId,runId:globalThis.crypto.randomUUID().replaceAll('-',''),stepIndex:0,configRevision,deadline:new Date(Date.now()+120000).toISOString(),submitted:false};
+}
+
 export function sceneExecutable(page,scene){
  if(!scene?.enabled||scene.trigger||!page?.enabled)return false;
  const targets=scene.steps.map(step=>page.targetSet.targets.find(target=>target.targetId===step.targetId));
