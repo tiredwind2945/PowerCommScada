@@ -82,7 +82,7 @@ const lightingTrials=new Map();
 let incidentContext=null;
 let controlConfirmation=null;
 let pendingDeviceIds=[];
-const stationWorkspace={regionKey:null,site:'',tab:'summary',showAllDevices:false,birdseyeEquipmentId:''};
+const stationWorkspace={regionKey:null,site:'',tab:'summary',showAllDevices:false,birdseyeEquipmentId:'',birdseyeFilter:'all'};
 listen(root,'click',event=>{
  if(incidentContext&&event.target.closest('[data-incident-drawer]')&&event.target.closest('[data-equipment-run],[data-equipment-adjust],[data-demo-control]'))incidentContext.returnTo=true;
  if(incidentContext&&event.target.closest('[data-action="close"]')&&!event.target.closest('[data-incident-drawer]'))incidentContext.returnTo=false;
@@ -383,7 +383,7 @@ function overview(){
   devices:diagramSystem.deferred?[]:sectionDevices(devices,diagramSystem.id,state.modules[state.site]),
   snapshot,deferred:diagramSystem.deferred,esc,
  }):'';
- return renderHomeOverview({systems,layout:state.overviewLayout,query:state.homeSearch,expandedId:state.homeExpanded,locationsBySystem:Object.fromEntries(homeSystemDefinitions.map(system=>[system.id,homeLocationChoices(locationCatalog,{stationId:state.site,equipmentIds:sectionDevices(devices,system.id,state.modules[state.site]).map(device=>device.id)})])),diagram:state.homeDiagram,diagramHTML,statusHTML:overviewStatusBar(),tabsHTML:overviewSwitch(),stationHTML:state.overviewLayout==='station'?stationOverview(birdseye,selectedArea):'',stationToolsHTML:homeStationTools(birdseye),stationAreaHTML:selectedArea?renderBirdseyeArea(selectedArea,stationWorkspace.birdseyeEquipmentId,birdseye.abnormalIds,{esc,deviceName:deviceDisplayName,icon}):'',alarmsHTML:homeAlarmSummary(birdseye),lightingHTML:quickControlPanel(),airHTML:equipmentControlPanel(),preview:snapshot.preview,esc,icon});
+ return renderHomeOverview({systems,layout:state.overviewLayout,query:state.homeSearch,expandedId:state.homeExpanded,locationsBySystem:Object.fromEntries(homeSystemDefinitions.map(system=>[system.id,homeLocationChoices(locationCatalog,{stationId:state.site,equipmentIds:sectionDevices(devices,system.id,state.modules[state.site]).map(device=>device.id)})])),diagram:state.homeDiagram,diagramHTML,statusHTML:overviewStatusBar(),tabsHTML:overviewSwitch(),stationHTML:state.overviewLayout==='station'?stationOverview(birdseye,selectedArea):'',stationToolsHTML:homeStationTools(birdseye),stationAreaHTML:selectedArea?renderBirdseyeArea(selectedArea,stationWorkspace.birdseyeEquipmentId,birdseye.abnormalIds,{esc,deviceName:deviceDisplayName,icon,filter:stationWorkspace.birdseyeFilter}):'',alarmsHTML:homeAlarmSummary(birdseye),lightingHTML:quickControlPanel(),airHTML:equipmentControlPanel(),preview:snapshot.preview,esc,icon});
 }
 function homeBirdseye(devices=currentDevices()){
  if(!production||state.view!=='overview'||state.overviewLayout!=='station'||state.homeDiagram)return null;
@@ -420,7 +420,7 @@ function stationFilterMarkup(devices,modules){
  return `<div class="station-filter ${stationHasSelection()?'incident-filter-hidden':''}"><label for="station-module-filter" title="仅筛选楼层设备，区域风险始终汇总全部系统">${production?'设备图层':'设备类别'}</label><select id="station-module-filter" data-change="overview-module" class="filter-select" aria-label="选择站区设备类别"><option value="all">${production?'全部模块':'全部类别'}</option>${modules.map(module=>`<option value="${module}" ${state.overviewModule===module?'selected':''}>${MODULES[module].label}</option>`).join('')}</select>${layer?`<span class="station-filter-count" role="status" aria-live="polite" title="当前楼层、当前类别的已定位设备；勾选显示全部设备可查看正常设备">已显示 <b>${layer.visible.length}</b> / ${layer.located.length} 台</span>`:''}</div>`;
 }
 function stationCanvasMarkup(devices,birdseye,selectedArea){
- if(birdseye&&state.overviewScope==='station')return renderStationBirdseye(birdseye,selectedArea?.id,{asset,esc});
+ if(birdseye&&state.overviewScope==='station')return renderStationBirdseye(birdseye,selectedArea?.id,{asset,esc,icon});
  const catalog=stationRegionCatalog(),region=currentStationRegion(catalog);
  if(region)return renderStationRegionWorkspace(region,catalog,stationWorkspace.tab,stationRegionAPI());
  const canvas=state.overviewScope==='station'?stationScene():plan(devices.filter(device=>device.floor===(state.overviewScope==='floor2'?2:1)&&(state.overviewModule==='all'||device.module===state.overviewModule)),state.overviewScope==='floor2'?2:1);
@@ -496,8 +496,9 @@ function selectOverviewScope(id,picker,equipmentId=null){
  state.selected=equipmentId;
  if(equipmentId){state.overviewModule='all';locationFocus++;}
  render();
- const target=picker?root.querySelector('.station-drawing-picker summary'):
-  root.querySelector(`:is(.station-canvas-toolbar,.aux-home-station-tools) [data-overview-scope="${id}"]`);
+ const target=(picker?.isConnected?picker.querySelector('summary'):null)
+  ||root.querySelector(`:is(.station-canvas-toolbar,.aux-home-station-tools) [data-overview-scope="${id}"]`)
+  ||(id==='station'?root.querySelector('[data-overview-layout="station"]'):null);
  target?.focus({preventScroll:true});
 }
 listen(document,'pointerdown',event=>{
@@ -526,19 +527,33 @@ listen(root,'keydown',event=>{
  const destinations={Home:0,End:last,ArrowDown:Math.min(index+1,last),ArrowUp:index<0?last:Math.max(0,index-1)};
  options[destinations[event.key]]?.focus();
 });
-function homeStationTools(birdseye){const floors=birdseye&&state.overviewScope==='station'?renderBirdseyeTools(birdseye,esc):'';
- return `<div class="aux-home-station-tools">${floors||`<div class="station-scopes">${stationScopeSwitch()}</div>`}${production?`<button class="button" data-action="placement">${icon('pin')}位置配置</button>`:''}</div>`;}
+function homeStationTools(birdseye){
+ const floors=birdseye?renderBirdseyeTools(birdseye,esc,state.overviewScope):'';
+ const back=floors&&state.overviewScope!=='station'
+  ?'<button type="button" class="button birdseye-back" data-overview-scope="station">返回鸟瞰</button>':'';
+ return `<div class="aux-home-station-tools">${back}${floors||`<div class="station-scopes">${stationScopeSwitch()}</div>`}${production?`<button class="button" data-action="placement">${icon('pin')}位置配置</button>`:''}</div>`;
+}
 function stationOverview(birdseye,selectedArea){const ds=currentDevices(),modules=state.modules[state.site];return `<section class="panel station-central" aria-label="站区视图"><div class="station-view-body">${stationCanvasMarkup(ds,birdseye,selectedArea)}</div><div class="station-focus ${!production&&state.overviewScope!=='station'&&!currentStationRegion()?'station-floor-focus':''}">${stationSelectionMarkup()}${stationFilterMarkup(ds,modules)}<span class="station-strip-note ${stationHasSelection()?'incident-filter-hidden':''}">${production?(state.overviewScope==='station'?'概念站区示意 · 实际位置见工程底图':snapshot.preview?'工程草稿底图 · 位置待调整':'已发布工程底图 · 按原图显示'):state.overviewScope==='station'?'概念站区示意 · 演示数据':(stationWorkspace.showAllDevices?'显示全部已定位设备':'仅显示异常 / 选中设备')+' · 区域风险汇总全部系统'}</span>${production||state.overviewScope==='station'?`<span class="station-aggregation ${stationHasSelection()?'incident-filter-hidden':''}">${state.overviewScope==='station'?'站区图标按区域聚合':overviewLocations.find(item=>item.id===state.overviewScope)?.projectReference?'工程参考图 · 待定位':production?'按房间及设备类型聚合':'楼层图展示单个设备'}</span>`:``}</div></section>`;}
 
 listen(root,'click',event=>{
- const target=event.target.closest('[data-birdseye-area],[data-birdseye-back],[data-birdseye-floor],[data-birdseye-alarm]');
+ const target=event.target.closest('[data-birdseye-area],[data-birdseye-back],[data-birdseye-floor],[data-birdseye-alarm],[data-birdseye-filter]');
  if(!target)return;
  const birdseye=homeBirdseye();
  if(!birdseye)return;
+ if(target.dataset.birdseyeFilter){
+  const filter=target.dataset.birdseyeFilter;
+  if(!['all','abnormal','unknown'].includes(filter)||filter===stationWorkspace.birdseyeFilter)return;
+  stationWorkspace.birdseyeFilter=filter;
+  render();
+  const list=root.querySelector('.birdseye-area-members');
+  if(list)list.scrollTop=0;
+  return;
+ }
  if(target.hasAttribute('data-birdseye-back')){
   const key=stationWorkspace.regionKey;
   stationWorkspace.regionKey=null;
   stationWorkspace.birdseyeEquipmentId='';
+  stationWorkspace.birdseyeFilter='all';
   render();
   if(key?.startsWith('birdseye:'))root.querySelector(`button[data-birdseye-area="${key.slice(9)}"]`)?.focus({preventScroll:true});
   return;
@@ -560,6 +575,7 @@ listen(root,'click',event=>{
  state.overviewScope='station';
  state.selected=null;
  stationWorkspace.site=state.site;
+ if(stationWorkspace.regionKey!=='birdseye:'+area||alarm)stationWorkspace.birdseyeFilter='all';
  stationWorkspace.regionKey='birdseye:'+area;
  stationWorkspace.birdseyeEquipmentId=alarm?.device||'';
  render();

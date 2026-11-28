@@ -2,14 +2,23 @@ import {projectMonitoring} from './monitoring.mjs';
 import {equipmentLocation} from '../equipment/model.mjs';
 import {uniqueSource,formatPointTime,qualityLabel} from '../data/model.mjs';
 import {auxiliaryModules,moduleFor,slotRows,slotReading,scopedAlarms,enabledModulesFor} from './model.mjs';
-import {conditionNames,severityLabel} from '../alarms/model.mjs';
+import {conditionNames,numericKind,severityLabel} from '../alarms/model.mjs';
 import {compactSignalLabel,binarySignalPresentation} from './summary-presentation.mjs';
 import {projectDeviceCard} from './device-cards/projection.mjs';
 import {createLocationContext} from './environment-overview.mjs';
 export function projectAuxiliarySnapshot({directory,revisionId,projectName='',points=[],readings={},summaries={},alarms=null,alarmMessage='',message='',preview=false}){
   const pointMap=new Map(points.map(point=>[point.pointId,point])),locate=createLocationContext(directory);
+  const limitsByPoint=new Map();
+  for(const {rule,enabled} of alarms||[]){
+    if(!enabled||!numericKind(rule.kind)||!Number.isFinite(rule.threshold))continue;
+    const limits=limitsByPoint.get(rule.pointId)||[];
+    limits.push({kind:rule.kind,threshold:rule.threshold,nodeId:rule.nodeId});
+    limitsByPoint.set(rule.pointId,limits);
+  }
   const devices=directory.equipment.map(device=>{
-    const values=slotRows(device).map(row=>{const value=slotReading(row,pointMap,readings,preview),point=pointMap.get(row.pointId),source=point&&uniqueSource(point);return {slotId:row.slot.slotId,allowedPointTypes:row.slot.allowedPointTypes,typedValue:value.state?.point?.value||null,label:row.slot.name,pointId:row.pointId,pointName:point?.name||'',nodeId:source?.nodeId||'',value:value.value,valueKind:value.state?.point?.value?.kind||'',unit:row.slot.unit||'',status:value.status,current:value.tone==='current',sourceTime:value.state?formatPointTime(value.state.point.sourceTime):'未提供',receivedTime:value.state?formatPointTime(value.state.point.receivedTime):'—',quality:value.state?qualityLabel(value.state.point.quality):'待同步',analog:row.slot.allowedPointTypes?.includes('analog')===true};});
+    const values=slotRows(device).map(row=>{const value=slotReading(row,pointMap,readings,preview),point=pointMap.get(row.pointId),source=point&&uniqueSource(point);
+      const limits=limitsByPoint.get(row.pointId)?.filter(limit=>!limit.nodeId||limit.nodeId===source?.nodeId);
+      return {slotId:row.slot.slotId,allowedPointTypes:row.slot.allowedPointTypes,typedValue:value.state?.point?.value||null,label:row.slot.name,pointId:row.pointId,pointName:point?.name||'',nodeId:source?.nodeId||'',value:value.value,valueKind:value.state?.point?.value?.kind||'',unit:row.slot.unit||'',status:value.status,current:value.tone==='current',sourceTime:value.state?formatPointTime(value.state.point.sourceTime):'未提供',receivedTime:value.state?formatPointTime(value.state.point.receivedTime):'—',quality:value.state?qualityLabel(value.state.point.quality):'待同步',analog:row.slot.allowedPointTypes?.includes('analog')===true,...(limits?.length?{measurementLimits:limits}:{})};});
     // The prototype's sensor layout is chosen by explicit slot units/types, never
     // by equipment names; point identity and raw typed-value formatting stay intact.
     const temperature=values.find(row=>row.analog&&['C','℃','°C'].includes(row.unit)),humidity=values.find(row=>row.analog&&row.unit==='%');
