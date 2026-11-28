@@ -6,11 +6,14 @@
 .pc-app-shell:has(.aux-v2-frame) > .pc-workspace-layout > #workspace-navigation {display:none;}
 .pc-app-shell:has(.aux-v2-frame) > .pc-workspace-layout > .pc-workspace-main {padding:0; overflow:hidden;}
 .aux-v2-frame {height:100dvh;min-height:0;display:flex;flex-direction:column;background:var(--bg);}
-.aux-v2-frame > .topbar {position:relative;flex-shrink:0;z-index:60;}
-.aux-v2-frame .top-right {position:relative;}
-.aux-v2-frame .aux-v2-account {position:absolute;right:0;top:48px;z-index:80;display:grid;min-width:150px;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow);}
-.aux-v2-frame .aux-v2-account button {padding:10px 14px;text-align:left;color:var(--ink);}
 .aux-v2-frame .aux-v2-runtime-workspace {flex:1;min-height:0;}
+.aux-v2-frame > .aux-v2-monitor-recovery {display:none;}
+.aux-v2-frame:has(.aux-monitor[data-monitor-state=unavailable],.aux-prototype-host[data-monitor-style-error],#scada-capability-unavailable:not([hidden])) > .aux-v2-monitor-recovery {
+ display:block;padding:12px;color:var(--ink);
+}
+.aux-v2-monitor-recovery > summary {display:list-item;width:max-content;margin-inline:auto;list-style-position:inside;}
+.aux-v2-monitor-recovery > nav {display:none;}
+.aux-v2-monitor-recovery[open] > nav {display:flex;justify-content:center;flex-wrap:wrap;gap:8px;padding-top:8px;}
 .aux-v2-frame :is(.aux-v2-connected-runtime,.scada-workspace,#workspace-panel,#ops-panel,#ops-screen-pane,#screen-runtime-root,.aux-monitor) {height:100%;min-height:0;}
 .aux-v2-frame .aux-v2-connected-main {overflow:auto;padding-bottom:24px;}
 .aux-v2-frame .scada-workspace .scada-business-views {padding:0;border:0;}
@@ -18,7 +21,8 @@
 .aux-v2-frame .scada-workspace #engineering-layout {display:block;}
 .aux-v2-frame .scada-workspace #engineering-main {padding:0;overflow:visible;}
 .aux-v2-frame .aux-monitor {margin:0;}
-.aux-v2-frame .aux-prototype-host {height:100%;min-height:0;}
+.aux-v2-frame .aux-monitor-startup {display:grid;align-content:center;justify-items:center;gap:12px;min-height:100%;padding:24px;color:var(--ink);text-align:center;}
+.aux-v2-frame .aux-prototype-host {height:100%;min-height:0;background:var(--bg);color:var(--ink);}
 .aux-v2-frame .aux-v2-connected-runtime > .scada-workspace:not([data-workspace="ops"]) {padding:24px;}
 .aux-v2-frame .cfg-sidebar .cfg-nav-group button:disabled {opacity:.5;cursor:not-allowed;}
 .aux-v2-frame .cfg-lighting-editor {display:flex;flex-direction:column;gap:14px;min-width:0;}
@@ -31,15 +35,6 @@
 .aux-v2-frame .cfg-light-scene-target>label select {max-width:100%;}
 .aux-v2-frame .cfg-light-scene-target .cfg-scene-action-group {flex-shrink:0;}
 @media(max-width:760px){
- .aux-v2-frame .topbar {height:auto;min-height:68px;flex-wrap:wrap;gap:6px;padding:8px 12px;}
- .aux-v2-frame .brand {margin-right:auto;}
- .aux-v2-frame .brand-name {font-size:16px;}
- .aux-v2-frame .workspace {display:flex;order:3;width:100%;height:auto;justify-content:center;}
- .aux-v2-frame .top-user {display:flex;}
- .aux-v2-frame .top-right>.button {display:inline-flex;min-height:34px;padding:6px;font-size:0;}
- .aux-v2-frame .top-right>.button .icon {width:18px;height:18px;}
- .aux-v2-frame .top-right>.button>span:not(.appearance-swatch) {display:none;}
- .aux-v2-frame .workspace button {padding:8px 14px;height:auto;min-height:38px;}
  .aux-v2-frame .review-workspace {display:flex;flex-direction:column;margin-top:116px;height:auto;min-height:calc(100dvh - 116px);}
  .aux-v2-frame .cfg-sidebar {border-right:0;border-bottom:1px solid var(--line);padding:10px;}
  .aux-v2-frame .cfg-project,.aux-v2-frame .cfg-sidebar-bottom {display:none;}
@@ -50,5 +45,3 @@
  .aux-v2-frame .cfg-main {padding:12px;}
 }
 
-/* Monitoring pages share one masthead with workspace and fullscreen actions. */
-.aux-v2-frame:has(.aux-prototype-host[data-monitor-masthead="true"]) > .topbar {display:none;}

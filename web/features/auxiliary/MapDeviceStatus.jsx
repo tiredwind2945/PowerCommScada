@@ -1,11 +1,11 @@
 import React from 'react';
 
-export function MapDeviceStatus({marker,device,view}){
+export function MapDeviceStatus({marker,device,view,passThrough=false}){
  const group=marker.memberCount>1;
  const location=device.locationContext;
  const room=(marker.room?.name!=='图内房间'?marker.room?.name:'')||(location?.source==='directory'||location?.source==='name'?location.label:'');
  const inferred=!marker.room&&location?.source==='name';
- return <span className="aux-map-status">
+ return <span className="aux-map-status" data-map-pass-through={passThrough||undefined}>
   <strong className="aux-map-status-name">{group?marker.groupLabel:device.name}</strong>
   {group?<>
    <span>{marker.memberCount} 台设备 · {marker.alarmCount||0} 台告警</span>

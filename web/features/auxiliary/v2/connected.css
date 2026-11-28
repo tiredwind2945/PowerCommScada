@@ -177,6 +177,10 @@
 .aux-native .aux-location>p{padding:12px 14px;color:var(--muted);font-size:12px}
 
 .aux-app.aux-native[data-theme] .aux-location{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
+.aux-app.aux-native[data-theme] .aux-location:is(:fullscreen,[data-map-fullscreen=window]){
+  position:fixed;inset:0;z-index:100;width:100%;height:100%;max-width:none;max-height:none;
+  margin:0;background:var(--surface-soft);
+}
 
 .aux-native .aux-location>header,.aux-native .aux-location>p{flex:0 0 auto}
 
@@ -247,6 +251,14 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 }
 
 /* Position views reuse the source prototype's artwork, markers and tokens. */
+.aux-app.aux-native[data-theme] .main.module-workspace>.aux-module-toolbar>.heading-actions>.toolbar{
+  justify-content:flex-start;gap:8px;margin:0;
+}
+
+.aux-app.aux-native[data-theme] .main.module-workspace>.aux-module-toolbar>.heading-actions>.toolbar>.toolbar-right{
+  margin-inline-start:auto;
+}
+
 .aux-app.aux-native[data-theme] .map-canvas-panel>[data-aux-location-root]{display:flex;flex:1 1 0;min-height:0;width:100%;overflow:hidden}
 
 .aux-app.aux-native[data-theme] .aux-location>header.panel-head{height:46px;min-height:46px;padding:7px 16px;flex-wrap:nowrap;justify-content:space-between}
@@ -255,25 +267,102 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 
 .aux-native .aux-location .map-controls .button .icon{width:14px;height:14px}
 
-.aux-native .aux-location .floor-tabs{min-width:0;overflow:auto;scrollbar-width:thin}
+.aux-app.aux-native[data-theme] .aux-location .floor-tabs{
+  min-width:0;display:flex;align-items:center;gap:18px;overflow-x:auto;scrollbar-width:thin;
+}
 
-.aux-native .aux-location .floor-tabs button{white-space:nowrap}
+.aux-app.aux-native[data-theme] .aux-location .floor-tabs button{
+  flex:none;max-inline-size:min(65vw,18rem);padding:3px 1px;border-bottom:2px solid transparent;
+  background:transparent;color:var(--muted);font-size:12px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 
+.aux-app.aux-native[data-theme] .aux-location .floor-tabs button[aria-selected=true]{
+  color:var(--blue);font-weight:600;border-bottom-color:currentColor;
+}
+
+.aux-app.aux-native[data-theme] .aux-location .floor-tabs button:focus-visible{outline-offset:-2px}
+.aux-app.aux-native[data-theme] .aux-location .floor-tabs button:disabled{opacity:.5;cursor:not-allowed}
 .aux-native .aux-location .map-controls{flex:0 0 auto}
 
-.aux-native .aux-location-picker{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px}
+.aux-app.aux-native[data-theme] .aux-location>.map-summary{
+  flex:none;display:grid;grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr);
+  align-items:center;gap:10px;min-height:36px;padding:6px 12px;
+  background:var(--surface-soft);border-top:1px solid var(--line);color:var(--muted);font-size:11px;line-height:1.4;
+}
 
-.aux-native .aux-location-picker select{max-width:220px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
+.aux-native .aux-map-footer-counts{display:flex;align-items:center;flex-wrap:wrap;gap:3px 14px}
+.aux-native .aux-map-footer-counts>span{white-space:nowrap}
+.aux-native .aux-map-footer-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:3px 12px;justify-self:end}
+.aux-native .aux-map-footer-actions .link-button{min-height:24px;white-space:nowrap}
+.aux-native .aux-map-footer-actions .link-button[aria-pressed=true]{background:var(--blue-soft);border-radius:4px;padding-inline:5px}
+.aux-native .aux-map-footer-actions .link-button:disabled{opacity:.45}
+.aux-app.aux-native[data-theme] .aux-location>.map-summary b{color:var(--ink);font-size:14px;line-height:1.3;font-variant-numeric:tabular-nums}
+.aux-app.aux-native[data-theme] .aux-location>.map-summary>.map-legend{
+  display:flex;align-items:center;justify-content:center;flex-wrap:nowrap;gap:12px;
+  height:auto;min-height:0;margin:0;padding:0;font-size:11px;white-space:nowrap;
+}
 
 .aux-app.aux-native[data-theme] .aux-location-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0;width:100%;padding:10px 14px;gap:6px;overflow:hidden;background:var(--surface-soft)}
+.aux-app.aux-native[data-theme] .aux-location-body[data-module-location=true]{padding:6px 8px}
 
 .aux-app.aux-native[data-theme] .aux-location-canvas{position:relative;flex:1 1 0;width:100%;padding:0;min-height:0;overflow:hidden}
+.aux-native .aux-location-canvas>.aux-location-background-action{position:absolute;inset:0;z-index:1;border:0;background:transparent;cursor:default}
+.aux-native .aux-location-canvas[data-map-zoomed=true]>.aux-location-background-action{cursor:grab;touch-action:none}
+.aux-native .aux-location-canvas[data-map-panning=true]>.aux-location-background-action{cursor:grabbing}
+.aux-native .aux-location-canvas>.aux-location-window{z-index:2;pointer-events:none}
 
 .aux-app.aux-native[data-theme] .aux-location-plan.site-plan{flex:none;min-height:0;max-height:none;max-width:none;aspect-ratio:auto;margin:auto;box-shadow:none}
 
 .aux-native .aux-location-plan>.sc-scene{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none;background:transparent}
 
-.aux-native .aux-location-plan>.plan-marker{cursor:pointer}
+.aux-native .aux-location-plan>.plan-marker{cursor:pointer;pointer-events:auto}
+.aux-app.aux-native[data-theme] .aux-location-plan[data-adjust-icons=true]>.plan-marker{cursor:grab}
+.aux-app.aux-native[data-theme] .aux-location-plan[data-adjust-icons=true]>.plan-marker[data-icon-dragging=true]{cursor:grabbing;z-index:35}
+
+.aux-native .aux-room-map-cluster{position:absolute;z-index:8;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:7px;pointer-events:none}
+.aux-native .aux-room-focus-outline{position:absolute;z-index:5;pointer-events:none;border:2px solid var(--blue);background:color-mix(in srgb,var(--blue) 10%,transparent)}
+.aux-native .aux-room-focus-outline[data-estimated=true]{border-style:dashed}
+.aux-native .aux-room-map-cluster>button{box-sizing:border-box;display:flex;flex:0 0 50px;align-items:center;justify-content:center;height:32px;gap:3px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink);font-size:11px;white-space:nowrap;pointer-events:auto}
+.aux-native .aux-room-map-cluster>button[data-alarm=true]{border-color:var(--red-line);color:var(--red)}
+.aux-native .aux-room-map-cluster .icon{width:19px;height:19px;filter:var(--icon-filter,none)}
+.aux-native .aux-room-directory-controls button{color:var(--ink);border:1px solid transparent;border-radius:4px}
+.aux-native :is(.aux-room-map-cluster,.aux-room-directory-controls) button:is(:hover,[aria-pressed=true]){border-color:var(--blue);background:var(--blue-soft)}
+.aux-native :is(.aux-room-map-cluster,.aux-room-directory-controls) :is(button,input):focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.aux-native [data-aux-location-controls]:empty{display:none}
+.aux-native [data-aux-location-controls]{flex:none}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters{flex:none;padding:4px 12px;border-bottom:1px solid var(--line-soft)}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters summary{width:fit-content;padding:4px 0;color:var(--muted);font-size:11px;cursor:pointer}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters summary:is(:hover,:focus-visible){color:var(--blue)}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters>div{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:2px 0 6px}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters :is(.filter-select,.search){width:100%;max-width:none;min-height:30px;font-size:11px}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters select{padding-block:4px}
+.aux-app.aux-native[data-theme] .aux-map-directory-filters input{min-width:0;width:100%;font-size:inherit}
+.aux-native .aux-room-directory-controls{padding:6px 12px;display:grid;gap:5px;border-bottom:1px solid var(--line-soft)}
+.aux-native .aux-room-directory-controls input{width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface-soft);color:var(--ink);font:inherit}
+.aux-native .aux-room-directory-controls>[role=group]{display:flex;flex-wrap:wrap;gap:5px}
+.aux-native .aux-room-directory-controls button{min-height:29px;padding:3px 7px;border-color:var(--line);font-size:11px}
+.aux-native .aux-room-directory-controls select{margin-inline-start:auto;min-width:0;max-width:100%;padding:3px 6px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:11px}
+@media(min-width:1001px){
+  .aux-app.aux-native[data-theme] .main.map-workspace .map-layout>.aux-position-sidebar{
+    --selected-device-card-height:216px;
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:var(--selected-device-card-height) minmax(0,1fr);
+  }
+  .aux-app.aux-native[data-theme] .main.map-workspace .map-layout>.aux-position-sidebar:has(>.module-events-panel){
+    grid-template-rows:var(--selected-device-card-height) minmax(0,3fr) minmax(0,2fr);
+  }
+  .aux-app.aux-native[data-theme] .main.map-workspace .map-layout>.aux-position-sidebar>.panel{
+    min-height:0;
+    max-height:none;
+  }
+  .aux-app.aux-native[data-theme] .main.map-workspace .aux-position-sidebar :is(.selected-device-body,.device-side-list,.event-list){
+    flex:1 1 0;
+    min-height:0;
+    overflow:auto;
+  }
+}
 
 .aux-native .plan-marker>.marker-group-count{position:absolute;right:-6px;top:-14px;min-width:16px;height:16px;padding:0 3px;border:1px solid #c5d4e6;border-radius:8px;background:#fff;color:#43617f;font-size:9px;line-height:14px;font-weight:600}
 
@@ -289,11 +378,8 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-room-devices>button{display:flex;justify-content:space-between;gap:8px;width:100%;padding:9px 2px;text-align:left;border-bottom:1px solid var(--line);font-size:11px}
 .aux-native .aux-room-devices>button small{color:var(--muted);white-space:nowrap}
 
-.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker:not([data-room-group=true]):not(:hover):not(:focus-visible):not(.selected)>.marker-code{display:none}
-
 .aux-app.aux-native[data-theme] .aux-location-body>.plan-top-note{flex:0 0 auto;margin:0;font-size:10px;line-height:1.4;gap:8px}
-
-.aux-app.aux-native[data-theme] .aux-location-body>.map-legend{flex:0 0 auto;width:100%;height:25px;margin:0;padding:0;gap:18px;align-items:center;font-size:10px}
+.aux-native .aux-location-source{margin-inline-start:auto}
 
 .aux-native .device-side-item>.device-code{flex:0 0 auto;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -319,21 +405,7 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-location-window[data-cad-outline=true]{background:transparent;--cad-outline-line:var(--muted);--cad-outline-label:var(--ink)}
 .aux-app.aux-native[data-theme] .aux-location-window[data-cad-outline=true]>.site-plan{background:transparent}
 
-.aux-native .aux-room-toolbar{display:flex;align-items:center;gap:10px;flex:0 0 auto;min-height:32px;font-size:11px;flex-wrap:wrap}
-
-.aux-native .aux-room-toolbar label{display:flex;align-items:center;gap:6px;margin:0}
-
-.aux-native .aux-room-toolbar select{max-width:240px;padding:5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink)}
-
-.aux-native .aux-room-toolbar>span{color:var(--muted)}
-
-.aux-native .aux-room-toolbar .aux-label-toggle{margin-left:auto;white-space:nowrap}
-
-.aux-native .aux-room-toolbar .button{padding:5px 8px;font-size:11px}
-
 .aux-native .plan-marker .marker-alarm-count{position:absolute;top:-18px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px;padding:1px 4px;background:var(--red,#d53448);color:#fff;border-radius:3px;pointer-events:none}
-
-.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker.danger>.marker-code{display:block}
 
 .aux-native .aux-directory-room{border-bottom:1px solid var(--line);padding:4px 0}
 
@@ -341,10 +413,13 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 
 .aux-native .aux-directory-room summary span{float:right;font-size:11px;font-weight:400;color:var(--muted)}
 
-.aux-native .aux-directory-room summary:focus-visible,.aux-native .aux-room-toolbar select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.aux-native .aux-directory-room summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
 
-.aux-native .aux-location-window .plan-marker>.marker-name{display:none}
+.aux-app.aux-native[data-theme] .aux-location-plan .plan-marker>.marker-name{
+  top:calc(100% + 3px);max-width:180px;padding:2px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.aux-app.aux-native[data-theme] .aux-location-plan .plan-marker.label-above>.marker-name{top:auto;bottom:calc(100% + 3px)}
 
 .aux-native .aux-unmatched-devices{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--line);border-radius:5px;background:var(--surface);font-size:11px}
 

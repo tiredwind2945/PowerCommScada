@@ -16,7 +16,7 @@ try {
 } finally {await rm(directory,{recursive:true,force:true});}
 const render=(path,opsView)=>renderToStaticMarkup(React.createElement(Frame,{path,state:{opsView},context:{business:'auxiliary',workspaces:[]},session:{}},React.createElement('div',{id:'shared-controller-content'},'正式业务页面')));
 test('the auxiliary prototype frame is limited to its monitoring screen',()=>{
- const html=render('/ops','screen');assert.match(html,/aux-app aux-v2-frame/);assert.match(html,/运行监控/);assert.match(html,/选择界面外观/);assert.match(html,/shared-controller-content/);assert.doesNotMatch(html,/cfg-sidebar|review-workspace/);
+ const html=render('/ops','screen');assert.match(html,/aux-app aux-v2-frame/);assert.match(html,/<details class="aux-v2-monitor-recovery">/);assert.match(html,/shared-controller-content/);assert.doesNotMatch(html,/topbar|选择界面外观|cfg-sidebar|review-workspace/);
 });
 test('engineering, maintenance, system information and other runtime views keep shared content without a prototype shell',()=>{
  for(const [path,view] of [['/engineering','screen'],['/diagnostics','screen'],['/system-info','screen'],['/ops','realtime'],['/ops','history'],['/ops','control']]){

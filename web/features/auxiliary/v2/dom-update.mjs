@@ -8,18 +8,19 @@ function key(node){
   return '';
 }
 function compatible(current,next){return current.nodeType===next.nodeType&&current.nodeName===next.nodeName&&key(current)===key(next);}
+const assetAttribute=node=>node.localName==='image'?'href':'src';
 function materialize(node,resolveAsset){
-  for(const image of [node,...node.querySelectorAll?.('[data-aux-asset]')||[]])if(image.nodeType===1&&image.hasAttribute('data-aux-asset'))image.setAttribute('src',resolveAsset(image.getAttribute('data-aux-asset')));
+  for(const image of [node,...node.querySelectorAll?.('[data-aux-asset]')||[]])if(image.nodeType===1&&image.hasAttribute('data-aux-asset'))image.setAttribute(assetAttribute(image),resolveAsset(image.getAttribute('data-aux-asset')));
 }
 function patchNode(current,next,resolveAsset){
   if(current.nodeType!==1){if(current.nodeValue!==next.nodeValue)current.nodeValue=next.nodeValue;return;}
-  const asset=next.getAttribute('data-aux-asset'),assetChanged=asset!==current.getAttribute('data-aux-asset');
-  for(const attr of [...current.attributes])if(attr.name!=='style'&&!(attr.name==='src'&&asset)&&!(current.nodeName==='DETAILS'&&attr.name==='open')&&!next.hasAttribute(attr.name))current.removeAttribute(attr.name);
+  const asset=next.getAttribute('data-aux-asset'),assetChanged=asset!==current.getAttribute('data-aux-asset'),source=assetAttribute(current);
+  for(const attr of [...current.attributes])if(attr.name!=='style'&&!(attr.name===source&&asset)&&!(current.nodeName==='DETAILS'&&attr.name==='open')&&!next.hasAttribute(attr.name))current.removeAttribute(attr.name);
   for(const attr of next.attributes)if(attr.name!=='style'&&current.getAttribute(attr.name)!==attr.value)current.setAttribute(attr.name,attr.value);
   const style=templateStyles.get(next);
   if(templateStyles.get(current)!==style){current.style.cssText=style||'';templateStyles.set(current,style);}
-  if(asset&&assetChanged)current.setAttribute('src',resolveAsset(asset));
-  if(current.hasAttribute('data-aux-location-root')||current.hasAttribute('data-aux-overview-root')||current.hasAttribute('data-aux-project-picker')||current.hasAttribute('data-aux-events-root')||current.hasAttribute('data-aux-linkage-root')||current.hasAttribute('data-aux-control-root')||current.hasAttribute('data-aux-lighting-root'))return;
+  if(asset&&assetChanged)current.setAttribute(source,resolveAsset(asset));
+  if(current.hasAttribute('data-aux-location-root')||current.hasAttribute('data-aux-location-controls')||current.hasAttribute('data-aux-unlocated-root')||current.hasAttribute('data-aux-overview-root')||current.hasAttribute('data-aux-project-picker')||current.hasAttribute('data-aux-events-root')||current.hasAttribute('data-aux-linkage-root')||current.hasAttribute('data-aux-control-root')||current.hasAttribute('data-aux-lighting-root'))return;
   patchChildren(current,next,resolveAsset);
   // A focused input may contain an in-progress IME composition. Its input event
   // commits the filter; point updates must not overwrite the editor's value.
@@ -53,8 +54,11 @@ export function writeAuxiliaryHTML(target,html,{patch=false,resolveAsset=name=>n
   }
   // Production assets are embedded data URLs. Parse only their short names on
   // updates; resolve the multi-MiB station image once when its node is inserted.
-  for(const node of template.content.querySelectorAll('[src^="aux-asset:"]')){
-    node.setAttribute('data-aux-asset',node.getAttribute('src').slice(10));node.removeAttribute('src');
+  for(const node of template.content.querySelectorAll('[src^="aux-asset:"],image[href^="aux-asset:"]')){
+    const source=assetAttribute(node),url=node.getAttribute(source);
+    if(url?.startsWith('aux-asset:')){
+      node.setAttribute('data-aux-asset',url.slice(10));node.removeAttribute(source);
+    }
   }
   if(patch)patchChildren(target,template.content,resolveAsset);else {materialize(template.content,resolveAsset);target.replaceChildren(template.content);}
 }

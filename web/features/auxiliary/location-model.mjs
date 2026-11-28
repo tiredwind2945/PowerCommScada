@@ -1,4 +1,6 @@
 import {collectBindings} from '../screens/model.mjs';
+import {cadToScene} from '../screens/cad-background.mjs';
+import {elementBounds} from '../screens/geometry.mjs';
 import {floorBackgroundKey} from './floor-geometry.mjs';
 
 export function locationEntry(scene, rowVersion) {
@@ -27,13 +29,13 @@ export async function loadLocationCatalog(client, revisionId, signal, {retainSce
       const item=listing.screens[cursor++];
       try{
         const body=await client.get(item.screenId,published,signal);
-        if(body.revisionId!==revisionId||body.rowVersion!==item.rowVersion)throw new Error('位置图版本已变化，请重新读取工程。');
+        if(body.revisionId!==revisionId||body.rowVersion!==item.rowVersion||!published&&body.revisionRowVersion!==listing.revisionRowVersion)throw new Error('位置图版本已变化，请重新读取工程。');
         bytes+=new TextEncoder().encode(JSON.stringify(body.scene)).length;
         if(bytes>16*1024*1024)throw new Error('工程位置图读取超过16MiB，请拆分工程画面。');
         const entry=locationEntry(body.scene,body.rowVersion);
         if(entry){
           entry.name=item.name??entry.name;
-          entries.push(retainScenes?{...entry,scene:body.scene}:entry);
+          entries.push(retainScenes?{...entry,scene:body.scene,...(!published?{revisionRowVersion:listing.revisionRowVersion}:{})}:entry);
         }
       }catch(error){failed=true;throw error;}
     }
@@ -76,6 +78,29 @@ export function chooseLocation(entries, context, preferred='', followFloor=false
 
 export function locationZoom(scene, size, height=scene.height, padding=16) {
   return Math.max(.05,Math.min(1,Math.max(1,size.width-padding)/scene.width,Math.max(1,size.height-padding)/height));
+}
+
+export function moduleDrawingViewport(scene,size,height,fullscreen=false){
+  const full={x:0,y:0,width:scene.width,height};
+  const width=Math.max(1,size.width),availableHeight=Math.max(1,size.height);
+  const fullZoom=fullscreen?Math.min(width/full.width,availableHeight/full.height):locationZoom(scene,size,height,0);
+  const background=scene.cadBackground;
+  if(!background)return {frame:full,zoom:fullZoom};
+  const [minX,minY,maxX,maxY]=background.plan.bounds;
+  const upper=cadToScene([minX,maxY],background.transform),lower=cadToScene([maxX,minY],background.transform);
+  let left=upper.x,top=upper.y,right=lower.x,bottom=lower.y;
+  for(const element of scene.elements){
+    if(scene.navigation&&element.groupId===scene.navigation.groupId)continue;
+    const bounds=elementBounds(element);
+    left=Math.min(left,bounds.left);top=Math.min(top,bounds.top);
+    right=Math.max(right,bounds.right);bottom=Math.max(bottom,bounds.bottom);
+  }
+  left=Math.max(0,left);top=Math.max(0,top);right=Math.min(scene.width,right);bottom=Math.min(height,bottom);
+  if(!(right>left&&bottom>top))return {frame:full,zoom:fullZoom};
+  const margin=18;
+  const zoom=Math.max(.05,Math.min(fullscreen?Infinity:1.6,Math.max(1,width-2*margin)/(right-left),Math.max(1,availableHeight-2*margin)/(bottom-top)));
+  const padding=margin/zoom,x=Math.max(0,left-padding),y=Math.max(0,top-padding);
+  return {frame:{x,y,width:Math.min(scene.width,right+padding)-x,height:Math.min(height,bottom+padding)-y},zoom};
 }
 
 export function locationPointIds(scene,devices){

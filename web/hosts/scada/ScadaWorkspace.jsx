@@ -30,5 +30,5 @@ export default function ScadaWorkspace(props) {
   }, [props.session, props.context, props.workspace, props.path, props.visible, props.onNavigate, props.onLogout,
       props.onSessionExpired, props.onPassword]);
   const content=<><div ref={container} className="scada-workspace" data-workspace={props.workspace} hidden={systemInfo}/>{systemInfo && props.visible && <SystemInfoWorkspace context={props.context} onSessionExpired={props.onSessionExpired}/>}</>;
-  return props.context?.business==='auxiliary'?<AuxiliaryBusinessFrame {...props} state={auxiliaryState} appearance={auxiliaryAppearance} onRuntimeAction={action=>container.current?.querySelector('.aux-prototype-host')?.shadowRoot?.querySelector(`[data-action="${action}"]`)?.click()} onAction={action=>controller.current?.auxiliaryNavigate(action)} onSystemInfo={()=>props.onNavigate('/system-info')}>{content}</AuxiliaryBusinessFrame>:content;
+  return props.context?.business==='auxiliary'?<AuxiliaryBusinessFrame {...props} state={auxiliaryState} appearance={auxiliaryAppearance} onAction={action=>controller.current?.auxiliaryNavigate(action)} onSystemInfo={()=>props.onNavigate('/system-info')}>{content}</AuxiliaryBusinessFrame>:content;
 }

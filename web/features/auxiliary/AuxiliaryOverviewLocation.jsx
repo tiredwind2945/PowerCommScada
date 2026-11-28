@@ -6,7 +6,7 @@ import {overviewLocations} from './overview-locations.mjs';
 import {floorArtwork} from './floor-artwork.mjs';
 import {AuxiliaryLocation} from './AuxiliaryLocation.jsx';
 
-export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,models,readings,context,onChoices,onCatalog,onPoints,onSelectDevice,onSessionExpired,onLocationChange,preview=false,canAdjust=false}){
+export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,models,readings,context,onChoices,onCatalog,onPoints,onSelectDevice,onClearDevice,onSessionExpired,onLocationChange,preview=false,canAdjust=false}){
   const [loaded,setLoaded]=useState(null),[message,setMessage]=useState('正在读取已发布楼层…');
   const callbacks=useRef({});callbacks.current={onChoices,onCatalog,onSessionExpired};
   const scope=JSON.stringify([projectId,revisionId,preview,context?.reload||0]);
@@ -24,5 +24,5 @@ export function AuxiliaryOverviewLocation({host,projectId,revisionId,devices,mod
   const selected=groups.find(group=>group.id===context?.overviewScope);
   if(!host)return null;
   if(!selected||selected.overBudget)return createPortal(<p className="empty" role="status">{selected?.overBudget?'此楼层超过总览点位预算，请按模块查看。':message}</p>,host);
-  return createPortal(<AuxiliaryLocation canAdjust={canAdjust} preview={preview} projectId={projectId} revisionId={revisionId} devices={devices} models={models} readings={readings} context={context} overviewGroup={selected} onPoints={onPoints} onSelectDevice={onSelectDevice} onSessionExpired={onSessionExpired} onLocationChange={onLocationChange}/>,host);
+  return createPortal(<AuxiliaryLocation canAdjust={canAdjust} preview={preview} projectId={projectId} revisionId={revisionId} devices={devices} models={models} readings={readings} context={context} overviewGroup={selected} onPoints={onPoints} onSelectDevice={onSelectDevice} onClearDevice={onClearDevice} onSessionExpired={onSessionExpired} onLocationChange={onLocationChange}/>,host);
 }

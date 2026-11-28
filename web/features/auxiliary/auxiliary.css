@@ -148,8 +148,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-location .floor-tabs{min-width:0;overflow:auto;scrollbar-width:thin}
 .aux-native .aux-location .floor-tabs button{white-space:nowrap}
 .aux-native .aux-location .map-controls{flex:0 0 auto}
-.aux-native .aux-location-picker{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px}
-.aux-native .aux-location-picker select{max-width:220px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
 .aux-app.aux-native[data-theme] .aux-location-body{display:flex;flex:1 1 0;flex-direction:column;min-height:0;width:100%;padding:10px 14px;gap:6px;overflow:hidden;background:var(--surface-soft)}
 .aux-app.aux-native[data-theme] .aux-location-canvas{position:relative;flex:1 1 0;width:100%;padding:0;min-height:0;overflow:hidden}
 .aux-app.aux-native[data-theme] .aux-location-plan.site-plan{flex:none;min-height:0;max-height:none;max-width:none;aspect-ratio:auto;margin:auto;box-shadow:none}
@@ -161,7 +159,6 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-native .aux-room-devices header{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
 .aux-native .aux-room-devices header button{padding:3px}.aux-native .aux-room-devices .icon{width:16px;height:16px}
 .aux-native .aux-room-devices>button{display:flex;justify-content:space-between;gap:8px;width:100%;padding:9px 2px;text-align:left;border-bottom:1px solid var(--line);font-size:11px}.aux-native .aux-room-devices>button small{color:var(--muted);white-space:nowrap}
-.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker:not([data-room-group=true]):not(:hover):not(:focus-visible):not(.selected)>.marker-code{display:none}
 .aux-app.aux-native[data-theme] .aux-location-body>.plan-top-note{flex:0 0 auto;margin:0;font-size:10px;line-height:1.4;gap:8px}
 .aux-app.aux-native[data-theme] .aux-location-body>.map-legend{flex:0 0 auto;width:100%;height:25px;margin:0;padding:0;gap:18px;align-items:center;font-size:10px}
 .aux-native .device-side-item>.device-code{flex:0 0 auto;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -177,20 +174,12 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 
 /* Room overview and detail use the same persisted scene coordinates. */
 .aux-native .aux-location-window{position:relative;flex:none;overflow:hidden;margin:auto;background:var(--surface)}
-.aux-native .aux-room-toolbar{display:flex;align-items:center;gap:10px;flex:0 0 auto;min-height:32px;font-size:11px;flex-wrap:wrap}
-.aux-native .aux-room-toolbar label{display:flex;align-items:center;gap:6px;margin:0}
-.aux-native .aux-room-toolbar select{max-width:240px;padding:5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink)}
-.aux-native .aux-room-toolbar>span{color:var(--muted)}
-.aux-native .aux-room-toolbar .aux-label-toggle{margin-left:auto;white-space:nowrap}
-.aux-native .aux-room-toolbar .button{padding:5px 8px;font-size:11px}
 .aux-native .plan-marker .marker-alarm-count{position:absolute;top:-18px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px;padding:1px 4px;background:var(--red,#d53448);color:#fff;border-radius:3px;pointer-events:none}
-.aux-native .aux-location-plan[data-compact-markers=true] .plan-marker.danger>.marker-code{display:block}
 .aux-native .aux-directory-room{border-bottom:1px solid var(--line);padding:4px 0}
 .aux-native .aux-directory-room summary{cursor:pointer;padding:9px 4px;font-size:12px;font-weight:600;color:var(--ink)}
 .aux-native .aux-directory-room summary span{float:right;font-size:11px;font-weight:400;color:var(--muted)}
-.aux-native .aux-directory-room summary:focus-visible,.aux-native .aux-room-toolbar select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.aux-native .aux-directory-room summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
-.aux-native .aux-location-window .plan-marker>.marker-name{display:none}
 .aux-native .aux-unmatched-devices{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:8px 10px;border:1px dashed var(--line);border-radius:5px;background:var(--surface);font-size:11px}
 .aux-native .aux-unmatched-devices>div:first-child{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
 .aux-native .aux-unmatched-devices strong{font-weight:600;color:var(--ink)}
@@ -314,3 +303,11 @@ body:has(.aux-monitor .aux-prototype-host[data-preview=false]:not([data-shell-em
 .aux-linked-pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 
 .aux-prototype-host[data-shell-embedded=true] {height:100%;min-height:0;}
+.aux-quick-placement .eg-dialog-body{display:grid;gap:10px}
+.aux-quick-placement .eg-dialog-body p{margin:0}
+.aux-quick-placement .eg-dialog-body label{display:flex;align-items:center;gap:10px}
+.aux-quick-placement .eg-dialog-body select{min-width:0;max-width:100%;padding:5px 8px}
+.aux-quick-placement-plan{position:relative;width:min(100%,68vh * 1.6);margin-inline:auto;overflow:hidden;border:1px solid var(--pc-border,#d7e2f2);border-radius:5px;background:var(--pc-surface,#f5f8fd)}
+.aux-quick-placement-plan>.sc-scene{display:block;width:100%;height:100%;margin:0;cursor:crosshair}
+.aux-quick-placement-plan>span{position:absolute;width:16px;height:16px;border:2px solid #1679ee;border-radius:50%;background:#1679ee35;transform:translate(-50%,-50%);pointer-events:none}
+.aux-prototype-host[data-map-window-expanded=true]{position:fixed;inset:0;z-index:1000;width:100%;height:100%;max-height:none}

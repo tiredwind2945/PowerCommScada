@@ -7,7 +7,7 @@
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] :is(.bottom-module,.bottom-overview) {height:54px;min-height:54px;clip-path:none;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;box-shadow:none;transform:none;color:#e1efff;gap:8px;padding:6px 8px;}
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] :is(.bottom-module,.bottom-overview):before,
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] :is(.bottom-module,.bottom-overview):after {display:none;}
-.aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] .bottom-module {border-right:1px solid #19558a;}
+.aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] :is(.bottom-module,.bottom-overview) {border-right:1px solid #19558a;}
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] .bottom-item-label {font-size:18px;white-space:nowrap;display:flex;align-items:center;gap:5px;}
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] :is(.bottom-module,.bottom-overview)[aria-current=page] {color:#36dcff;border-bottom-color:#36dcff;font-weight:600;}
 .aux-app.aux-native[data-theme][data-presentation][data-monitor-masthead=true] .bottom-overview strong {font-size:23px;letter-spacing:0;}
