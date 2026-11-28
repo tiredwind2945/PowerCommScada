@@ -16,7 +16,8 @@ test('业务目录中的给排水、安防和照明设备在无鸟瞰位置时�
  const result=model([
   device('pump','water'),
   device('gate','security'),
-  device('indoor-light','lighting',at('控制楼 / 一层 / 走廊')),
+  device('indoor-light','lighting',{...at('控制楼 / 一层 / 走廊'),
+   readings:[{label:'电流',value:'0.85',unit:'A',analog:true,current:true,valueKind:'float64'}]}),
   device('yard-light','lighting',at('室外 / 道路照明')),
  ]);
  assert.deepEqual(ids(area(result,'drainage').members),['pump']);
@@ -24,8 +25,9 @@ test('业务目录中的给排水、安防和照明设备在无鸟瞰位置时�
  assert.deepEqual(ids(area(result,'lighting').members),['indoor-light','yard-light']);
  assert.deepEqual([...area(result,'lighting').subsystemOnly],['indoor-light']);
  assert.equal(area(result,'transformers').status,'未接入');
- const detail=renderBirdseyeArea(area(result,'lighting'),'',result.abnormalIds,{esc,deviceName:d=>d.name,reading:()=>''});
- assert.match(detail,/控制楼 \/ 一层 \/ 走廊/u);
+ const detail=renderBirdseyeArea(area(result,'lighting'),'',result.abnormalIds,{esc,deviceName:d=>d.name});
+ assert.match(detail,/电流 0\.85 A/u);
+ assert.doesNotMatch(detail,/控制楼 \/ 一层 \/ 走廊|区域待配置/u);
 });
 
 test('主变使用明确的名称、工程区域及关联设备，同时保留其他业务汇总',()=>{

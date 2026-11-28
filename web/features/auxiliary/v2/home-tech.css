@@ -191,6 +191,17 @@
 .aux-app.aux-native .birdseye-floor-label text {fill:#e8f4ff;stroke:none;font:600 26px sans-serif}
 .aux-app.aux-native .birdseye-floor.warning .birdseye-floor-label {stroke:#ffd485}
 .aux-app.aux-native .birdseye-floor.warning .birdseye-floor-label rect {fill:#503222}
+.aux-app.aux-native .birdseye-basements {
+ position:absolute;top:74.6%;left:65%;right:8.8%;display:flex;justify-content:center;gap:4px;
+ padding:2px;border:1px dashed #9cd9ed;border-radius:5px;background:#08264ded;overflow:auto;
+}
+.aux-app.aux-native .birdseye-basement-button {
+ min-height:26px;padding:2px 7px;border:1px solid transparent;border-radius:3px;background:transparent;
+ color:#e4f7ff;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;
+}
+.aux-app.aux-native .birdseye-basement-button.warning {color:#ffd485}
+.aux-app.aux-native .birdseye-basement-button:hover:not(:disabled) {background:#145575;border-color:#9cd9ed}
+.aux-app.aux-native .birdseye-basement-button:disabled {opacity:.65;cursor:default}
 .aux-app.aux-native .birdseye-area {
  position:absolute;transform:translate(-50%,-50%);display:grid;gap:1px;min-height:40px;
  padding:4px 9px;border:1px solid #92d0e7;border-radius:5px;background:#072c4ff2;
@@ -210,9 +221,23 @@
 .aux-app.aux-native .birdseye-area-detail>.aux-home-panel-heading {flex:none}
 .aux-app.aux-native .birdseye-area-members {min-height:0;overflow:auto;padding:0 10px 8px}
 .aux-app.aux-native .birdseye-area-members p {margin:7px 4px;color:var(--muted);font-size:12px}
-.aux-app.aux-native .birdseye-device {display:grid;width:100%;min-height:40px;padding:5px 7px;text-align:left;border:0;border-top:1px solid var(--line-soft);background:transparent;color:var(--ink)}
-.aux-app.aux-native .birdseye-device small {color:var(--muted);overflow-wrap:anywhere}
-.aux-app.aux-native .birdseye-device.warning small {color:#ffd485}
+.aux-app.aux-native .birdseye-device {
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;
+ width:100%;min-height:46px;padding:5px 7px;text-align:left;border:0;border-top:1px solid var(--line-soft);background:transparent;color:var(--ink);
+}
+.aux-app.aux-native .birdseye-device-copy {display:grid;gap:2px;min-width:0}
+.aux-app.aux-native .birdseye-device-copy>* {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aux-app.aux-native .birdseye-device-copy small {color:var(--muted);line-height:1.4;font-variant-numeric:tabular-nums}
+.aux-app.aux-native .birdseye-device-state {
+ display:inline-flex;align-items:center;gap:4px;max-width:110px;min-height:24px;padding:2px 6px;border-radius:5px;
+ color:var(--muted);background:var(--surface-hover);font-size:12px;
+}
+.aux-app.aux-native .birdseye-device-state .icon {width:14px;height:14px;flex:none;filter:brightness(0) invert(1);opacity:.85}
+.aux-app.aux-native .birdseye-device-state.is-running {background:var(--blue-soft);color:var(--blue)}
+.aux-app.aux-native .birdseye-device-state.is-normal {background:var(--green-soft);color:var(--green)}
+.aux-app.aux-native .birdseye-device-state.is-warning {background:var(--amber-soft);color:var(--amber)}
+.aux-app.aux-native .birdseye-device-state.is-danger {background:var(--red-soft);color:var(--red)}
+.aux-app.aux-native .birdseye-device-state.is-unknown {background:var(--unknown-soft);color:var(--unknown)}
 .aux-app.aux-native .birdseye-device:is(:hover,.active) {background:var(--surface-hover)}
 @media(max-width:760px){
  .aux-app.aux-native .birdseye-area {padding-inline:5px;font-size:11px}
