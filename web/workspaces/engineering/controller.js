@@ -1,11 +1,9 @@
-import {readPublicationCache,publicationCacheKey} from '../../features/project/publication-cache.mjs';
-import {withPendingWriteLock} from '../../features/project/pending-write.mjs';
 import {recoverPublicationRead} from '../../features/project/publication-read.mjs';
 import {invalidateChangedAuthority} from '../../shared/lifecycle/authority-events.mjs';
 import {hasBundlePublication,readBundlePublication} from '../../features/publication/bundle-workflow.mjs';
 import {findScreenBatches} from '../../features/screens/batch-save.mjs';
 import {findPendingEquipmentOperations} from '../../features/equipment/pending.mjs';
-import {createPublicationRecovery, createPublicationState, publicationEditingLocked, publicationDispatchRejected, publicationRecoveryStatus, publicationStatusNames, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
+import {createPublicationRecovery, createPublicationState, publicationEditingLocked, publicationRecoveryStatus, publicationStatusNames, resolvePublicationReviewFailure} from '../../features/project/publication-recovery.mjs';
 import {publishFromExplicitClick} from '../../features/project/publish-from-click.mjs';
 import {publicationPresentation,publicationVersions,singlePageView} from '../../features/project/publication-presentation.mjs';
 import {renderMappingReview} from '../../features/forwarding/forward-mapping-review.mjs';
@@ -123,7 +121,8 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   const listeners = new AbortController();
   const listen = (element, type, handler) => element.addEventListener(type, handler, {signal:listeners.signal});
 
-  const {apply:applySimpleTask, remember:rememberSimplePublication, restore:restoreSimplePublication,
+  const {apply:applySimpleTask, lookup:lookupPublication, submit:submitPublication,
+    remember:rememberSimplePublication, restore:restoreSimplePublication,
     related:recoverRelatedPublication, poll:pollSimplePublication, reconcile:reconcileSimplePublication,
     stop:stopSimplePolling} = createPublicationRecovery({
     scope:() => {
@@ -886,12 +885,13 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
 
   async function loadPublicationTask() {
     const data = engineering;
-    const legacyTask = data.flow.legacyAwaiting ? data.flow.task : null;
-    const publicationId = legacyTask?.publicationId || dom.querySelector("#publication-task-id").value.trim();
+    const flow = data.flow;
+    const original = flow.dispatchAttempted && simpleFlowLocked(data) ? flow.task : null;
+    const publicationId = original?.publicationId || dom.querySelector("#publication-task-id").value.trim();
     const projectId = data.selectedProjectId;
     if (!projectId || data.loadingPublication) return;
-    if (legacyTask && legacyTask.projectId !== projectId) return;
-    if (legacyTask) dom.querySelector("#publication-task-id").value = publicationId;
+    if (original && (original.projectId !== projectId || flow.querying)) return;
+    if (original) dom.querySelector("#publication-task-id").value = publicationId;
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(publicationId)) {
       data.publication = null;
       data.publicationMessage = "请输入有效的任务 ID";
@@ -905,22 +905,14 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
     data.publicationMessage = "正在读取发布任务…";
     renderEngineering();
     try {
-      const client = simpleClient();
-      if (!client) throw Error('发布组件暂时不可用。');
-      const payload = legacyTask ? await client.query(legacyTask) : await client.queryById(publicationId);
-      if (epoch !== host.epoch || serial !== data.publicationLookupSerial || projectId !== data.selectedProjectId) return;
+      const payload = await lookupPublication(publicationId);
+      if (!payload || epoch !== host.epoch || serial !== data.publicationLookupSerial || projectId !== data.selectedProjectId) return;
       data.publication = payload;
       data.publicationMessage = payload.status === "actual_unknown"
         ? "节点实际版本待核对，可执行只读核查；核查不会重新激活配置。"
         : payload.status === "completed"
           ? "发布已完成。"
           : "已读取任务的持久状态";
-      if (legacyTask && data.flow.legacyAwaiting && data.flow.task === legacyTask) {
-        data.flow.legacyAwaiting = false;
-        data.flow.client = client;
-        applySimpleTask(payload);
-        if (data.flow.phase === 'publishing') void pollSimplePublication();
-      }
       if (payload.status === "completed") {
         if (payload.revisionId === data.channelRevisionId) {
           data.sealedRevisionId = payload.revisionId;
@@ -1420,57 +1412,23 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   }
 
   async function dispatchPublicationTask() {
-    const data = engineering, task = data.publication, epoch = host.epoch, actor = host.session?.user?.userId;
-    if (data.pendingEdits || simpleFlowLocked(data) || data.creatingDraft || data.discoveringDrafts || data.flow.publishDenied
-        || data.flow.task?.publicationId === task?.publicationId || !actor) return;
-    if (!task || !['pending_authorization','actual_unknown'].includes(task.status)
-        || data.dispatchingPublication || data.loadingPublication || task.projectId !== data.selectedProjectId) return;
-    const client = simpleClient();
-    if (!client) return;
-    const current = () => !disposed && epoch === host.epoch && data === engineering && task.projectId === data.selectedProjectId;
+    const data = engineering, task = data.publication, epoch = host.epoch;
+    const current = () => !disposed && epoch === host.epoch && data === engineering && task?.projectId === data.selectedProjectId;
+    const eligible = () => current() && data.publication === task && !data.pendingEdits && !simpleFlowLocked(data)
+      && !data.creatingDraft && !data.discoveringDrafts && !data.flow.publishDenied
+      && data.flow.task?.publicationId !== task?.publicationId && !data.loadingPublication;
+    if (!host.session?.user?.userId || !eligible() || data.dispatchingPublication
+        || !['pending_authorization','actual_unknown'].includes(task?.status)) return;
     const reconcile = task.status === 'actual_unknown';
     data.dispatchingPublication = true;
     data.publicationMessage = reconcile ? '正在受理只读核查…' : '正在受理派发…';
     renderEngineering();
     try {
-      await withPendingWriteLock(publicationCacheKey(actor, task.projectId), async () => {
-        if (!current()) return;
-        const cached = readPublicationCache(actor, task.projectId);
-        if (!reconcile && cached?.publicationId === task.publicationId && cached.dispatchAttempted && !cached.dispatchRejection) {
-          retainLegacyPublicationTask(task, client, '原任务已经提交过下发，请查询原任务。', cached);
-          return;
-        }
-        const flow = retainLegacyPublicationTask(task, client, '请求结果待核验，请查询原任务。');
-        try {
-          await (reconcile ? client.reconcile(task) : client.dispatchTask(task));
-          if (!current()) return;
-          flow.dispatchFailure = '';
-          data.publicationMessage = flow.message = reconcile ? '已受理核查，请查询原任务确认结果。' : '已受理派发，请查询原任务确认结果。';
-        } catch (error) {
-          if (!current() || !flowFailure(error, '请求结果待核验。')) return;
-          flow.dispatchFailure = error.message || flow.dispatchFailure;
-          flow.dispatchRejection = publicationDispatchRejected(error) ? {status:error.status,code:error.code} : null;
-          data.publicationMessage = flow.message = `${flow.dispatchFailure} 请查询原任务。`;
-        }
-        rememberSimplePublication(task);
-      });
-    } catch (error) {
-      if (current()) data.publicationMessage = error.message || '原任务需要核查。';
+      await submitPublication({task, reconcile, manual:true, eligible});
+      if (current() && data.flow.task) data.publicationMessage = data.flow.message;
     } finally {
       if (current()) {data.dispatchingPublication = false; renderEngineering();}
     }
-  }
-
-  function retainLegacyPublicationTask(task, client, message, cached) {
-    const data = engineering;
-    stopSimplePolling();
-    const flow = {...createPublicationState(data.flow.generation + 1), phase:'waiting', task, client, legacyAwaiting:true,
-      dispatchAttempted:true, dispatchFailure:cached?.dispatchFailure ?? message, message};
-    rememberSimplePublication(task, flow);
-    data.flow = flow;
-    data.publicationMessage = message;
-    dom.querySelector('#publication-task-id').value = task.publicationId;
-    return flow;
   }
 
   function simpleFlowLocked(data = engineering) {
@@ -1781,7 +1739,7 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   function checkOriginalPublication() {
     const flow = engineering.flow;
     if (flow.phase === 'restore_error' || flow.publishDenied) void restoreSimplePublication();
-    else if (flow.legacyAwaiting) void loadPublicationTask();
+    else if (flow.manual && flow.phase === 'waiting') void loadPublicationTask();
     else if (flow.relatedPublicationId) void recoverRelatedPublication();
     else if (flow.phase === 'unknown') void reconcileSimplePublication();
     else if (['publishing','waiting'].includes(flow.phase)
@@ -1849,36 +1807,12 @@ export function mountEngineeringWorkspace({container, views, unifiedNavigation, 
   }
 
   async function confirmSimplePublication() {
-    const actor=host.session?.user?.userId,project=engineering.selectedProjectId;
-    try{return await withPendingWriteLock(publicationCacheKey(actor,project),()=>confirmSimplePublicationLocked());}
-    catch(error){engineering.flow.phase='restore_error';engineering.flow.message=error.message||'原任务需要核查，尚未发送新的下发请求。';renderEngineering();}
-  }
-  async function confirmSimplePublicationLocked() {
-    const data = engineering;
-    const flow = data.flow;
-    if (flow.publishDenied || flow.phase !== "review" || !flow.review || data.pendingEdits || flow.review.task.revisionId !== data.channelRevisionId) return;
-    const review = flow.review;
-    const cached=readPublicationCache(host.session.user.userId,data.selectedProjectId);
-    if(cached?.publicationId===review.task.publicationId&&cached.dispatchAttempted&&!cached.dispatchRejection)throw Error('原任务已经提交过下发，请查询原任务。');
-    flow.dispatchFailure = ''; flow.dispatchRejection = null; flow.nodeOffline = false;
-    flow.enterRuntimeOnComplete = true;
+    const data = engineering, flow = data.flow, review = flow.review;
+    const eligible = () => flow.phase === 'review' && flow.review === review && !data.pendingEdits
+      && !flow.publishDenied && review?.task?.revisionId === data.channelRevisionId;
+    if (!eligible()) return;
     data.showCompletedPublication = false;
-    flow.dispatchAttempted = true;
-    rememberSimplePublication({...review.task, projectId: data.selectedProjectId});
-    flow.phase = "submitting"; flow.message = "正在受理发布…"; renderEngineering();
-    try {
-      await flow.client.dispatch(review);
-      if (data !== engineering) return;
-      flow.phase = "publishing"; flow.message = "发布已受理，正在等待节点回执…";
-    } catch (error) {
-      if (data !== engineering || !flowFailure(error, "下发结果待核验。")) return;
-      flow.dispatchFailure = error.message || '下发结果待核验。';
-      flow.dispatchRejection = publicationDispatchRejected(error) ? {status:error.status,code:error.code} : null;
-      rememberSimplePublication({...review.task, projectId:data.selectedProjectId});
-      flow.phase = "publishing"; flow.message = `${flow.dispatchFailure} 正在查询原任务；不会重复下发。`;
-    }
-    flow.review = null; renderEngineering();
-    await pollSimplePublication();
+    await submitPublication({task:review.task, review, eligible});
   }
 
   async function completePublicationRuntime(result,target) {

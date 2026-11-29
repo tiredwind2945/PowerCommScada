@@ -78,20 +78,43 @@ export function publicationRecoveryStatus(flow) {
       && (flow.phase === 'review' || !publicationEditingLocked(flow))};
 }
 
-/** Owns the original task, its durable hint, and read-only polling for the current engineering scope. */
+const taskIdentity = ['publicationId', 'revisionId', 'nodeId'];
+const sameTask = (left, right) => !!left && !!right && taskIdentity.every(key => left[key] === right[key]);
+const finishedTask = status => ['completed', 'failed', 'rejected', 'expired'].includes(status);
+const readTask = (client, reference) => typeof reference === 'string' ? client.queryById(reference) : client.query(reference);
+
+/** Owns single-node task reads, explicit actions and recovery for the current engineering scope. */
 export function createPublicationRecovery({scope, createClient, hasPartitionTask, onChange, onTask, onError, onSessionExpired}) {
   function stop(flow = scope().flow) {
     clearTimeout(flow.pollTimer);
     flow.pollTimer = null;
   }
 
-  function remember(task, flow = scope().flow) {
+  function remember(task, flow = scope().flow, replaceAttempted = false) {
     const {actor} = scope();
     if (!actor) return;
-    const sameTask = flow.task?.publicationId === task.publicationId;
+    const cached = readPublicationCache(actor, task.projectId);
+    const tracked = sameTask(flow.task, task);
+    const dispatchAttempted = tracked && flow.dispatchAttempted === true;
+    if (cached?.dispatchAttempted && !replaceAttempted
+        && (!sameTask(cached, task) || (!dispatchAttempted && !publicationDispatchRejected(flow.dispatchRejection)))) return;
     rememberPublicationCache(actor, task.projectId, {publicationId:task.publicationId, revisionId:task.revisionId, nodeId:task.nodeId,
-      dispatchAttempted:sameTask && flow.dispatchAttempted === true, autoRuntime:sameTask && flow.enterRuntimeOnComplete === true,
+      dispatchAttempted, autoRuntime:tracked && flow.enterRuntimeOnComplete === true,
       runtimeTarget:flow.runtimeTarget, inline:flow.inline === true, dispatchFailure:flow.dispatchFailure || '', dispatchRejection:flow.dispatchRejection || null});
+  }
+
+  function restoreHint(flow, task, cached) {
+    flow.dispatchAttempted = sameTask(flow.task, task) && !!flow.dispatchAttempted
+      || sameTask(cached, task) && cached.dispatchAttempted === true;
+    if (!sameTask(cached, task)) return;
+    flow.enterRuntimeOnComplete = flow.dispatchAttempted && cached.autoRuntime === true;
+    flow.inline = cached.inline === true;
+    flow.runtimeTarget = null;
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(cached.runtimeTarget?.channelId || '')
+        && (!cached.runtimeTarget.nodeId || cached.runtimeTarget.nodeId === task.nodeId))
+      flow.runtimeTarget = {channelId:cached.runtimeTarget.channelId, nodeId:task.nodeId};
+    flow.dispatchFailure = typeof cached.dispatchFailure === 'string' ? cached.dispatchFailure : '';
+    flow.dispatchRejection = publicationDispatchRejected(cached.dispatchRejection) ? cached.dispatchRejection : null;
   }
 
   function apply(task) {
@@ -105,7 +128,8 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     if (task.status === 'expired') {
       Object.assign(flow, {task:null, review:null, phase:'idle', dispatchAttempted:false, enterRuntimeOnComplete:false,
         message:'未发布任务已取消，已保存配置保持不变。'});
-      clearPublicationCache(actor, projectId);
+      const cached = readPublicationCache(actor, projectId);
+      if (sameTask(cached, task)) clearPublicationCache(actor, projectId);
     } else if (task.status === 'completed') {
       flow.phase = 'completed';
       flow.message = '发布完成，节点已确认此版本；设备连接和实时数据请在运行监控查看。';
@@ -139,7 +163,8 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     flow.phase = 'restoring'; flow.message = '正在读取原发布任务状态…'; onChange();
     try {
       cached = readPublicationCache(actor, projectId);
-      const task = retry && flow.task ? await client.query(flow.task) : await client.restoreTask(cached);
+      const original = retry && (cached?.dispatchAttempted ? cached : flow.task);
+      const task = original ? await readTask(client, original) : await client.restoreTask(cached);
       if (!current()) return;
       if (!task && cached) {
         await withPendingWriteLock(publicationCacheKey(actor, projectId), () => {
@@ -153,18 +178,7 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
       }
       Object.assign(flow, {client, publishDenied:false});
       if (!task) {Object.assign(flow, {restored:true, phase:'idle', message:''}); onChange(); return;}
-      flow.dispatchAttempted = flow.task?.publicationId === task.publicationId && flow.dispatchAttempted
-        || cached?.publicationId === task.publicationId && cached.dispatchAttempted === true;
-      if (cached?.publicationId === task.publicationId) {
-        flow.enterRuntimeOnComplete = flow.dispatchAttempted && cached.autoRuntime === true
-          && cached.revisionId === task.revisionId && cached.nodeId === task.nodeId;
-        flow.inline = cached.inline === true;
-        if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(cached.runtimeTarget?.channelId || '')
-            && (!cached.runtimeTarget.nodeId || cached.runtimeTarget.nodeId === task.nodeId))
-          flow.runtimeTarget = {channelId:cached.runtimeTarget.channelId, nodeId:task.nodeId};
-        flow.dispatchFailure = typeof cached.dispatchFailure === 'string' ? cached.dispatchFailure : '';
-        flow.dispatchRejection = publicationDispatchRejected(cached.dispatchRejection) ? cached.dispatchRejection : null;
-      }
+      restoreHint(flow, task, cached);
       apply(task);
       flow.restored = true;
       if (flow.phase === 'publishing') void poll();
@@ -178,6 +192,32 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     }
   }
 
+  async function lookup(publicationId) {
+    const {flow, current} = scope();
+    const original = flow.task?.publicationId === publicationId ? flow.task : null;
+    if (!current() || (original && flow.querying)) return;
+    const client = createClient();
+    if (!client) throw Error('发布组件暂时不可用。');
+    if (original) {
+      stop(flow);
+      flow.querying = true;
+    }
+    try {
+      const task = await readTask(client, original || publicationId);
+      if (!current()) return;
+      if (original && sameTask(flow.task, original)) {
+        Object.assign(flow, {client, polls:0, pollFailures:0, startedAt:Date.now()});
+        apply(task);
+      }
+      return task;
+    } finally {
+      if (original) {
+        flow.querying = false;
+        if (current() && flow.phase === 'publishing') void poll();
+      }
+    }
+  }
+
   async function related() {
     const {flow, current} = scope();
     const publicationId = flow.relatedPublicationId;
@@ -185,7 +225,7 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     Object.assign(flow, {querying:true, phase:'waiting', message:'已有发布任务尚未结束，正在读取原任务状态。'});
     onChange();
     try {
-      const task = await flow.client.queryById(publicationId);
+      const task = await readTask(flow.client, publicationId);
       if (!current()) return;
       Object.assign(flow, {relatedPublicationId:'', review:null});
       remember(task);
@@ -216,7 +256,7 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     const withinBudget = () => flow.polls < 900 && (!flow.startedAt || Date.now() - flow.startedAt < 30 * 60 * 1000);
     const schedule = delay => {flow.pollTimer = setTimeout(() => {flow.pollTimer = null; if (current()) void poll();}, delay);};
     try {
-      const updated = await flow.client.query(flow.task);
+      const updated = await readTask(flow.client, flow.task);
       if (!current()) return;
       flow.pollFailures = 0;
       apply(updated);
@@ -239,24 +279,82 @@ export function createPublicationRecovery({scope, createClient, hasPartitionTask
     }
   }
 
-  async function reconcile() {
-    const {flow, current} = scope();
-    if (flow.phase !== 'unknown' || flow.task?.status !== 'actual_unknown' || !current()) return;
-    const client = flow.client || createClient();
+  async function submit({task, review, reconcile = false, manual = false, eligible = () => true}) {
+    const {flow, actor, projectId, current} = scope();
+    if (!actor || task?.projectId !== projectId || !current()
+        || task?.status !== (reconcile ? 'actual_unknown' : 'pending_authorization')) return;
+    const client = review ? flow.client : createClient();
     if (!client) return;
-    Object.assign(flow, {client, phase:'submitting', message:'正在核查节点实际配置…'});
-    onChange();
+    const active = () => current() && eligible() && !flow.publishDenied && !flow.querying && flow.phase !== 'submitting';
+    let pollAfter = false;
     try {
-      await client.reconcile(flow.task);
-      if (!current()) return;
-      flow.phase = 'publishing';
-      await poll({restart:true});
+      await withPendingWriteLock(publicationCacheKey(actor, projectId), async () => {
+        if (!active()) return;
+        const cached = readPublicationCache(actor, projectId);
+        const matching = sameTask(cached, task);
+        if (cached?.publicationId === task.publicationId && !matching)
+          throw Error('原任务的草稿或节点与当前记录不一致，请查询原任务。');
+        let previous;
+        if (cached?.dispatchAttempted && !matching) {
+          previous = await readTask(client, cached);
+          if (!active()) return;
+        }
+        if ((previous && !finishedTask(previous.status)) || (cached?.dispatchAttempted && matching && !reconcile
+            && !publicationDispatchRejected(cached.dispatchRejection))) {
+          const original = previous || task;
+          restoreHint(flow, original, cached);
+          Object.assign(flow, {task:original, client, manual, review:null, phase:'waiting',
+            message:'原任务已经提交过下发，请查询原任务。'});
+          if (previous) apply(previous);
+          else onChange();
+          pollAfter = !manual && flow.phase !== 'unknown';
+          return;
+        }
+        stop(flow);
+        if (manual) Object.assign(flow, {manual:true, inline:false, runtimeTarget:null, enterRuntimeOnComplete:false});
+        else if (!reconcile) Object.assign(flow, {manual:false, enterRuntimeOnComplete:true});
+        Object.assign(flow, {task, client, dispatchAttempted:true, dispatchFailure:'', dispatchRejection:null,
+          nodeOffline:false, phase:'submitting', message:reconcile ? '正在核查节点实际配置…' : '正在受理发布…'});
+        remember(task, flow, !!previous);
+        onChange();
+        try {
+          if (reconcile) await client.reconcile(task);
+          else if (review) await client.dispatch(review);
+          else await client.dispatchTask(task);
+          if (!current()) return;
+          flow.phase = manual ? 'waiting' : 'publishing';
+          flow.message = manual ? (reconcile ? '已受理核查，请查询原任务确认结果。' : '已受理派发，请查询原任务确认结果。')
+            : '发布已受理，正在等待节点回执…';
+          pollAfter = !manual;
+        } catch (error) {
+          if (!current() || !onError(error, '下发结果待核验。')) return;
+          flow.dispatchFailure = error.message || '请求结果待核验。';
+          flow.dispatchRejection = !reconcile && publicationDispatchRejected(error) ? {status:error.status, code:error.code} : null;
+          flow.phase = manual ? 'waiting' : reconcile ? 'unknown' : 'publishing';
+          flow.message = manual ? `${flow.dispatchFailure} 请查询原任务。`
+            : reconcile ? flow.dispatchFailure : `${flow.dispatchFailure} 正在查询原任务；不会重复下发。`;
+          remember(task);
+          pollAfter = !manual && !reconcile;
+        } finally {
+          if (current()) {flow.review = null; onChange();}
+        }
+      });
     } catch (error) {
-      if (current() && onError(error, '核查结果待确认。')) {
-        Object.assign(flow, {phase:'unknown', message:error.message}); onChange();
+      if (current()) {
+        if (error.status === 401) {onSessionExpired(); return;}
+        if (error.stale) return;
+        Object.assign(flow, {phase:'restore_error', message:error.message || '原任务需要核查，尚未发送新的下发请求。'});
+        onChange();
       }
     }
+    if (pollAfter && current()) await poll({restart:true});
   }
 
-  return {apply, remember, restore, related, poll, reconcile, stop};
+  function reconcile() {
+    const {flow} = scope();
+    return submit({task:flow.task, reconcile:true,
+      eligible:() => flow.phase === 'unknown' && flow.task?.status === 'actual_unknown'});
+  }
+
+  return {apply, lookup, remember, restore, related, poll, submit, reconcile, stop};
 }
