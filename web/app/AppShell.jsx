@@ -15,7 +15,7 @@ import './central-theme.css';
 import './central-navigation.css';
 import './central-unified.css';
 import '../shared/ui/controls.css';
-import './auxiliary-theme.css';
+import './technology-blue-theme.css';
 import '../shared/ui/scrollbars.css';
 
 const contextUnavailableNotice = '暂时无法核验工作区权限，系统将自动重试。';

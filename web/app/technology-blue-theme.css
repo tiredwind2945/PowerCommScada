@@ -1,0 +1,48 @@
+@import '../shared/ui/technology-blue.css';
+
+/* Shared management palette for forward and auxiliary workspaces. */
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) {
+ --pc-canvas:var(--pc-theme-surface-strong);
+ --pc-surface:var(--pc-theme-surface);
+ --pc-surface-subtle:var(--pc-theme-surface-subtle);
+ --pc-ink:var(--pc-theme-ink);
+ --pc-muted:var(--pc-theme-muted);
+ --pc-border:var(--pc-theme-line);
+ --pc-control-border:#3878a8;
+ --pc-accent:var(--pc-theme-link);
+ --pc-accent-soft:var(--pc-theme-accent-soft);
+ --pc-focus:var(--pc-theme-link);
+ --pc-success:var(--pc-theme-success);
+ --pc-danger:var(--pc-theme-danger);
+ background:var(--pc-canvas);color:var(--pc-ink);
+}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) .pc-brand-bar {
+ background:linear-gradient(110deg,#05244b,#093963 55%,#062650);
+ color:var(--pc-ink);border-color:var(--pc-border);box-shadow:0 1px 0 #33b5ec22;
+}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-brand,.pc-brand strong,.pc-session-tools button,.pc-navigation-clock strong) {color:var(--pc-ink)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-brand>span:last-child,.pc-session-tools,.pc-context-notice) {color:var(--pc-muted)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-workspace-main,.scada-workspace) {background:var(--pc-canvas)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-brand-mark,.pc-business-fixed) {background:var(--pc-accent-soft);color:var(--pc-theme-link)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(input,select,textarea) {color-scheme:dark;accent-color:var(--pc-accent)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) input::placeholder {color:var(--pc-muted);opacity:.8}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(dialog,.pc-login-card,.pc-bootstrap-state) {background:var(--pc-surface);color:var(--pc-ink);border-color:var(--pc-border)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) dialog::backdrop {background:#010e24b8}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-password-card input,.pc-password-card button) {background:var(--pc-surface-subtle);color:var(--pc-ink);border-color:var(--pc-border)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) .pc-workspace-selector {color:var(--pc-ink)}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) .eg-icon {filter:brightness(0) saturate(100%) invert(88%) sepia(18%) saturate(647%) hue-rotate(173deg)}
+/* Shared links stay visibly distinct from filled primary actions. */
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.pc-control--text,.eg-text-button,.eg-row-link,.sf-name-link,.pc-log-object) {color:var(--pc-theme-link)}
+body:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary])) > .pc-tooltip {background:#0a3264;color:#edf7ff;border:1px solid #3878a8;box-shadow:0 6px 24px #00071466}
+
+html:has(.pc-app-shell:is([data-business=forward],[data-business=auxiliary])) {background:#062650;color-scheme:dark}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) .pc-data-app {color-scheme:dark}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(input,select,textarea):is(:disabled,[readonly]) {background:var(--pc-theme-surface-subtle);color:var(--pc-theme-muted)}
+
+/* Segmented tabs and search fields inherit the workspace palette. */
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) .pc-tabs>.pc-tab:is([aria-selected=true],[aria-pressed=true],[aria-current=page]) {
+ background:var(--pc-theme-accent-soft);border-color:var(--pc-theme-link);color:var(--pc-theme-link);box-shadow:none;
+}
+.pc-app-shell:is([data-business=forward],[data-business=auxiliary]) :is(.oc-search,.pc-data-search):focus-within {
+ border-color:var(--pc-theme-link);outline:2px solid var(--pc-theme-link);outline-offset:2px;
+}
