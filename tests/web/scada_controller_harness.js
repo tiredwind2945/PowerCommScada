@@ -5,23 +5,52 @@ const path = require('node:path');
 const modules = ['acquisition','points','forwarding','configuration','communication','monitoring',
   'equipment','screens','alarms','history','control','identity','pointDiagnostics'];
 function controllerSource() {
-  const source = fs.readFileSync(path.join(__dirname, '../../web/hosts/scada/controller.js'), 'utf8');
-  const opening = 'export function mountScadaController({container, views: ui, ...initial}) {';
-  const start = source.indexOf(opening);
-  const end = source.lastIndexOf('  return {update, canNavigate, deactivate, dispose');
-  if (start < 0 || end < start) throw Error('SCADA controller factory contract changed');
-  // Flatten only the factory boundary for its existing white-box VM assertions;
-  // production still has a scoped mount with no exported application state.
-  const imports = source.slice(0, start).match(/^import .*;$/gm).join('\n');
-  const names = [...imports.matchAll(/import\s*\{([^}]+)\}/g)].flatMap(match => match[1].split(',').map(name=>name.trim()));
-  const {buildSync} = require(require.resolve('esbuild', {paths:[path.join(__dirname,'../../web')]}));
-  const dependencies = buildSync({stdin:{contents:imports+`\nexport {${names.join(',')}};`,resolveDir:path.join(__dirname,'../../web/hosts/scada')},bundle:true,write:false,format:'iife',globalName:'controllerDependencies',platform:'browser',logLevel:'silent'}).outputFiles[0].text;
-  return dependencies + `\nconst {${names.join(',')}} = controllerDependencies;\nconst initial = controllerInitial; const container = initial.container;
-let ui = Object.assign({reset(){}, dispose(){}}, initial.views);
-` + source.slice(start + opening.length, end);
+  const webRoot = path.join(__dirname, '../../web');
+  const imports = new Set();
+  const bindings = (names, writable = []) => `Object.defineProperties(globalThis, {
+    ${names.map(name => `${name}: {get: () => ${name}}`).concat(
+      writable.map(name => `${name}: {get: () => ${name}, set: value => { ${name} = value; }}`)).join(',\n')}
+  });`;
+  function instrument(relative, marker, source) {
+    const file = path.join(webRoot, relative);
+    const code = fs.readFileSync(file, 'utf8').replace(/^import \{([^}]+)\} from '([^']+)';\n/gm, (_, names, specifier) => {
+      if (names !== 'mountEngineeringWorkspace') {
+        imports.add(`import {${names}} from ${JSON.stringify(path.resolve(path.dirname(file), specifier))};`);
+      }
+      return '';
+    });
+    if (!code.includes(marker)) throw Error(`Missing fixture hook in ${relative}`);
+    return code.replace('export function ', 'function ').replace(marker, source + '\n' + marker);
+  }
+  // Bind white-box assertions to the real factory scopes in this VM only.
+  const engineering = instrument('workspaces/engineering/controller.js', '  return {canNavigate, leave,', `
+    Object.defineProperty(globalThis, 'engineeringState', {get: () => engineering});
+    ${bindings(['adoptEngineeringDraft', 'applySimpleTask', 'canSelectEngineeringView', 'engineeringPendingChanged', 'flowFailure', 'openAuxiliaryEngineering',
+      'pollSimplePublication', 'prepareSimplePublication', 'publishSimpleConfiguration', 'renderEngineering',
+      'renderEngineeringView', 'renderSimpleEngineering', 'singlePageEngineering', 'stopSimplePolling'], ['forwardingLeaveHandler'])}
+  `);
+  const host = instrument('hosts/scada/controller.js', '  update(initial);', `
+    Object.defineProperty(state, 'engineering', {get: () => globalThis.engineeringState});
+    ${bindings(['activeModules', 'callbacks', 'canNavigate', 'deactivate', 'dispose', 'historyPlotModel', 'navigate',
+      'openOpsHistory', 'renderRoute', 'returnToAuxiliaryDevice', 'state', 'trendPlotModel', 'ui', 'update'], ['currentPath', 'sessionBusiness'])}
+  `);
+  const dependencies = [...imports].join('\n');
+  const names = [...dependencies.matchAll(/import\s*\{([^}]+)\}/g)]
+    .flatMap(match => match[1].split(',').map(name => name.trim()));
+  const {buildSync} = require(require.resolve('esbuild', {paths:[webRoot]}));
+  const bundled = buildSync({stdin:{contents:dependencies + `\nexport {${names.join(',')}};`, resolveDir:webRoot},
+    bundle:true, write:false, format:'iife', globalName:'controllerDependencies', platform:'browser',
+    logLevel:'silent'}).outputFiles[0].text;
+  return `${bundled}\nconst {${names.join(',')}} = controllerDependencies;\n${engineering}\n${host}
+globalThis.addEventListener ??= window.addEventListener.bind(window);
+globalThis.removeEventListener ??= () => {};
+globalThis.setTimeout ??= window.setTimeout.bind(window);
+globalThis.clearTimeout ??= window.clearTimeout?.bind(window) ?? (() => {});
+mountScadaController({...controllerInitial, views:{reset(){}, dispose(){}, ...controllerInitial.views}});
+`;
 }
 function initialController({element, session, window, views = {}, workspace = 'engineering', onSessionExpired}) {
-  const initial = {container:{querySelector:element}, views, session, workspace, visible:true,
+  const initial = {container:{querySelector:element, toggleAttribute() {}}, views, session, workspace, visible:true,
     context:{modules, workspaces:session.availableWorkspaces || [], requestGeneration:1},
     onSessionExpired: onSessionExpired || (() => {window.location.pathname='/login';}),
     onNavigate(path) {window.location.pathname=path; initial.workspace=path.slice(1);

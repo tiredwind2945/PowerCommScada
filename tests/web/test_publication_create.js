@@ -21,13 +21,14 @@ function element(selector) {
   if (!elements.has(selector)) {
     const listeners = new Map();
     elements.set(selector, {
-      hidden: false, value: "", textContent: "", disabled: false, checked: false,
+      hidden: false, value: "", textContent: "", disabled: false, checked: false, children: [], dataset: {},
       insertBefore(child) {child.parentNode=this;},
       classList: {toggle() {}},
       addEventListener(type, fn) { listeners.set(type, fn); },
       trigger(type) { listeners.get(type)?.({preventDefault() {}, currentTarget: this}); },
       querySelector() { return element(`${selector} span`); },
-      replaceChildren() {}, append() {}, setAttribute() {}
+      prepend(child) { child.parentNode = this; },
+      replaceChildren() {}, append() {}, setAttribute() {}, removeAttribute() {}
     });
   }
   return elements.get(selector);

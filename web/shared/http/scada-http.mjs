@@ -30,3 +30,15 @@ export function createScadaRequester(fetcher = globalThis.fetch, {timeoutMs = 15
 
   return request;
 }
+
+export async function responseJson(response) {
+  try { return await response.json(); } catch (_) { return {}; }
+}
+
+export function publicError(payload, fallback) {
+  if (payload && typeof payload.message === "string" && payload.message.length > 0)
+    return payload.message;
+  return fallback;
+}
+
+export const pointIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;

@@ -32,8 +32,7 @@ import {engineeringIcons as icons} from '../../shared/ui/engineering-ui.jsx';
 import {createEngineeringWorkflow} from '../../features/project/workflow.mjs';
 export {icons, createEngineeringWorkflow};
 
-/** Scoped business-view adapters. Identity and routing belong to AppShell. */
-export function createScadaViews(container) {
+function createViewRoots(container) {
   const roots = new Map();
   let disposed = false;
   let resetting = false;
@@ -58,33 +57,42 @@ export function createScadaViews(container) {
     finally { resetting = false; }
   }
   function dispose() { disposed = true; reset(); }
+  return {render, reset, dispose};
+}
+
+/** Scoped business-view adapters. Identity and routing belong to AppShell. */
+export function createScadaViews(container) {
+  const {render, reset, dispose} = createViewRoots(container);
+  const engineering = createViewRoots(container);
+  const renderEngineering = engineering.render;
   return {icons, createEngineeringWorkflow, reset, dispose,
-    updatePublicationBatch(context) { render("publication-batch-root", context.partitioned?PartitionPublicationEditor:PublicationBatchEditor, context, `${context.epoch}:${context.projectId}`); },
-    updateEquipmentPlacement(context) { render("equipment-placement-root", EquipmentPlacement, context, `${context.epoch}:${context.project?.projectId||""}`); },
-    updatePublishedConfiguration(context) { render("engineering-published-root", PublishedConfiguration, context, `${context.epoch}:${context.project?.projectId||""}`); },
-    updateProjectSetup(context) { render("engineering-setup-root", ProjectSetup, context, `${context.epoch}:${context.project?.projectId||""}`); },
+    resetEngineering: engineering.reset, disposeEngineering: engineering.dispose,
+    updatePublicationBatch(context) { renderEngineering("publication-batch-root", context.partitioned?PartitionPublicationEditor:PublicationBatchEditor, context, `${context.epoch}:${context.projectId}`); },
+    updateEquipmentPlacement(context) { renderEngineering("equipment-placement-root", EquipmentPlacement, context, `${context.epoch}:${context.project?.projectId||""}`); },
+    updatePublishedConfiguration(context) { renderEngineering("engineering-published-root", PublishedConfiguration, context, `${context.epoch}:${context.project?.projectId||""}`); },
+    updateProjectSetup(context) { renderEngineering("engineering-setup-root", ProjectSetup, context, `${context.epoch}:${context.project?.projectId||""}`); },
     updatePointDiagnostics(context) { render("point-diagnostics-root", DiagnosticsWorkspace, context, context.epoch); },
-    updateIdentity(context) { render("identity-management-root", IdentityAdmin, context, `${context.epoch}:${context.projectId}`); },
+    updateIdentity(context) { renderEngineering("identity-management-root", IdentityAdmin, context, `${context.epoch}:${context.projectId}`); },
     updateIdentityAudit(context) { render("identity-audit-root", IdentityAuditWorkspace, context, context.epoch); },
-    updateForwarding(context) { render("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
-    updateEquipment(context) { render("equipment-management-root", context.business==='auxiliary'?AuxiliaryEquipmentWorkspace:EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateForwarding(context) { renderEngineering("forwarding-management-root", ForwardingEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateEquipment(context) { renderEngineering("equipment-management-root", context.business==='auxiliary'?AuxiliaryEquipmentWorkspace:EquipmentWorkspace, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateEquipmentRuntime(context) { render("equipment-runtime-root", EquipmentRuntime, context, context.epoch); },
     updateReports(context) { render("reports-root", Reports, context, `${context.epoch}:${context.projectId||""}`); },
     updateDataBrowser(context) { render("data-browser-root", context.mode !== 'history' ? RealtimeDataWorkspace : DataBrowser, context, `${context.epoch}:${context.refreshVersion||0}`); },
-    updateAlarms(context) { render("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateAlarms(context) { renderEngineering("alarm-management-root", AlarmEditor, context, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateAlarmRuntime(context) {
       const tabsTarget = container.querySelector('#ops-alarm-view-tabs');
       render('alarm-runtime-root', AlarmRuntime, {...context, tabsTarget}, `${context.epoch}:${context.projectId||''}`);
     },
-    updateScreens(context) { render("screen-management-root", ScreenEditor, {...context,visible:context.visible!==false&&context.business==='central'}, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
+    updateScreens(context) { renderEngineering("screen-management-root", ScreenEditor, {...context,visible:context.visible!==false&&context.business==='central'}, `${context.epoch}:${context.projectId}:${context.revisionId}`); },
     updateScreenRuntime(context) { render("screen-runtime-root", MonitorWorkspace, context, context.epoch); },
-    updateAcquisition(context) { render("acquisition-management-root", ScadaAcquisition, context, `${context.channel.epoch}:${context.channel.projectId}:${context.channel.revisionId}`); },
-    update(context) { render("channel-management-root", ScadaChannels, context, `${context.epoch}:${context.projectId}`); },
-    updatePoints(context) { render("point-management-root", ScadaPoints, context, `${context.epoch}:${context.projectId}`); },
-    updateBindings(context) { render("binding-management-root", ScadaBindings, context, `${context.epoch}:${context.projectId}`); },
+    updateAcquisition(context) { renderEngineering("acquisition-management-root", ScadaAcquisition, context, `${context.channel.epoch}:${context.channel.projectId}:${context.channel.revisionId}`); },
+    update(context) { renderEngineering("channel-management-root", ScadaChannels, context, `${context.epoch}:${context.projectId}`); },
+    updatePoints(context) { renderEngineering("point-management-root", ScadaPoints, context, `${context.epoch}:${context.projectId}`); },
+    updateBindings(context) { renderEngineering("binding-management-root", ScadaBindings, context, `${context.epoch}:${context.projectId}`); },
     updateControl(context) {
       const footerActions = container.querySelector('.engineering-project-bar:not([hidden]) #engineering-control-footer-actions');
-      render("control-management-root", context.business==='auxiliary'?AuxiliaryControlEditor:ControlEditor, {...context, footerActions}, `${context.epoch}:${context.projectId}:${context.revisionId}`);
+      renderEngineering("control-management-root", context.business==='auxiliary'?AuxiliaryControlEditor:ControlEditor, {...context, footerActions}, `${context.epoch}:${context.projectId}:${context.revisionId}`);
     },
     updateControlRuntime(context) { render("control-runtime-root", ControlRuntime, context, context.epoch); },
     updateWorkspaceAlarmReminder(context) { render("workspace-alarm-reminder-root", WorkspaceAlarmReminder, context, `${context.epoch}:${context.projectId||""}`); },
