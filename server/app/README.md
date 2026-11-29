@@ -9,6 +9,8 @@
 
 `BusinessRuntimeProfile` 提供诊断用模块清单。组合根完成实际服务启动后，健康报告中的 `module-lifecycle` 才显示就绪。
 
+实时、历史和告警的路由与健康检查在 `src/composition` 下按领域装配。 `Application::registerRoutes()` 在原有业务条件下调用各领域装配，统一注册健康端点并定义 `data-pipeline` 汇总。启动、停机、队列排空和审计仍由组合根协调。
+
 启动失败与正常停机共用按依赖顺序执行的清理。HTTP 和受管入口先关闭，再排空各队列并收集原有审计缺口。重启会重新建立运行期审计和批次处理对象，HTTP 路由沿用同一份注册。
 
 计算运行时通过必需的 Loader 接收配置，MySQL 和秘密解析放在 `CalculationComposition`；点值 JSON 编码共用于 `server/realtime`。本轮没有把全部运行协调器迁出 app，也没有将目录分组变成新进程或独立库。后续拆分应按依赖和生命周期边界推进，避免仅为目录名新增抽象。

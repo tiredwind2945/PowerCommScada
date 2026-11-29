@@ -114,6 +114,9 @@ add_library(powercommscada_app STATIC
     include/powercommscada/app/ScopeRuntime.h
     include/powercommscada/app/EquipmentScopeHttpApi.h
     src/composition/Application.cpp
+    src/composition/AlarmRouteComposition.cpp
+    src/composition/HistoryRouteComposition.cpp
+    src/composition/RealtimeRouteComposition.cpp
     src/runtime/HealthService.cpp
     src/composition/SecretProvider.cpp
     src/http/TrustedRequestSource.cpp

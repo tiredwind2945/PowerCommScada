@@ -1,3 +1,5 @@
+#include "HistoryRepositoryConnection.h"
+
 #include "powercommscada/app/BusinessSelectionHttpApi.h"
 #include "powercommscada/app/InstanceRequestFence.h"
 #include "powercommscada/app/SystemInfoService.h"
@@ -52,7 +54,6 @@
 #include "powercommscada/app/RuntimeCatalogHttpApi.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 #include "powercommscada/app/ReportHttpApi.h"
-#include "powercommscada/app/HistoryReadComposition.h"
 #include "powercommscada/app/RecoveryObservationComposition.h"
 #include "powercommscada/app/HistoryEventComposition.h"
 #include "powercommscada/app/RealtimePointWebSocketApi.h"
@@ -77,7 +78,6 @@
 #include "powercommscada/persistence/mysql/MySqlLogicalPointRepository.h"
 #include "powercommscada/persistence/mysql/MySqlProjectRepository.h"
 #include "powercommscada/persistence/mysql/MySqlPointCheckpointRepository.h"
-#include "powercommscada/persistence/mysql/MySqlHistorySampleRepository.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -137,11 +137,6 @@ const QString kDraftPointPath = QStringLiteral("/api/v1/draft-points");
 const QString kDraftPointListPath = QStringLiteral("/api/v1/draft-points/list");
 const QString kDraftPointRevisionPath =
     QStringLiteral("/api/v1/draft-points/revision");
-const QString kRealtimePointPath = QStringLiteral("/api/v1/realtime/points/latest");
-const QString kHistoryPointPath = QStringLiteral("/api/v1/history/points");
-const QString kHistoryTrendsPath = QStringLiteral("/api/v1/history/trends");
-const QString kRealtimeSubscribePath =
-    QStringLiteral("/api/v1/realtime/points/subscribe");
 const QString kPublicationDispatchPath =
     QStringLiteral("/api/v1/publication-tasks/dispatch");
 using CheckpointRepository = persistence::mysql::MySqlPointCheckpointRepository;
@@ -174,51 +169,6 @@ CheckpointConnection connectCheckpointRepository(
     connection.username = settings.mysql.username;
     connection.connectOptions = settings.mysql.connectOptions;
     auto repository = CheckpointRepository::connect(connection, password);
-    password.fill(QChar{});
-    password.clear();
-    return repository;
-}
-
-persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>
-connectHistoryRepository(
-    const AppConfig::IdentitySettings &settings,
-    QStringView password)
-{
-    using Repository = persistence::mysql::MySqlHistorySampleRepository;
-    using Result = persistence::DbResult<std::unique_ptr<Repository>>;
-    if (!settings.enabled)
-        return Result::failure({persistence::DbErrorCode::Unavailable,
-            QStringLiteral("历史样本需要身份数据库连接"),
-            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
-    persistence::mysql::MySqlProbeConfig connection;
-    connection.host = settings.mysql.host;
-    connection.port = settings.mysql.port;
-    connection.databaseName = settings.mysql.databaseName;
-    connection.username = settings.mysql.username;
-    connection.connectOptions = settings.mysql.connectOptions;
-    return Repository::connect(connection, password);
-}
-
-persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>
-connectHistoryRepository(
-    const AppConfig::IdentitySettings &settings,
-    const std::shared_ptr<const ISecretProvider> &secrets)
-{
-    using Result = persistence::DbResult<std::unique_ptr<persistence::mysql::MySqlHistorySampleRepository>>;
-    if (!settings.enabled || !secrets)
-        return Result::failure({persistence::DbErrorCode::Unavailable,
-            QStringLiteral("历史样本需要身份数据库连接"),
-            QStringLiteral("HISTORY_DATABASE_UNCONFIGURED"), false});
-    QString password;
-    if (!settings.mysql.allowEmptyPassword) {
-        const auto secret = secrets->resolve(settings.mysql.passwordSecretRef);
-        if (!secret.succeeded())
-            return Result::failure({persistence::DbErrorCode::Unavailable,
-                QStringLiteral("无法解析历史数据库口令引用"),
-                QStringLiteral("HISTORY_SECRET_UNAVAILABLE"), true});
-        password = QString::fromUtf8(secret.value->bytes());
-    }
-    auto repository = connectHistoryRepository(settings, QStringView{password});
     password.fill(QChar{});
     password.clear();
     return repository;
@@ -1217,60 +1167,8 @@ void Application::registerRoutes()
                 QString::fromUtf8(QJsonDocument(s).toJson(QJsonDocument::Compact))};
         });
         }
-        m_health.addCheck(QStringLiteral("realtime-storage"), [this]() {
-            if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("Forward入口不可用")};
-            const auto metrics = m_forwardIngress->pointStoreMetrics();
-            return HealthCheckResult{metrics.capacityRejections ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("residentRoots=%1; residentPages=%2; copiedPages=%3; capacityRejections=%4; materializations=%5")
-                    .arg(metrics.residentRoots).arg(metrics.residentPages).arg(metrics.copiedPages)
-                    .arg(metrics.capacityRejections).arg(metrics.materializations)};
-        });
-        m_health.addCheck(QStringLiteral("realtime-partitions"), [this]() {
-            if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("Forward入口不可用")};
-            const auto s = m_forwardIngress->partitionStats();
-            return HealthCheckResult{(s.unloadedRoutes || s.status.stale || s.status.missing)
-                    ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("routes=%1; unloadedRoutes=%2; partitions=%3; current=%4; stale=%5; missing=%6; points=%7; applied=%8; rejected=%9; resynchronizations=%10")
-                    .arg(s.routes).arg(s.unloadedRoutes).arg(s.status.partitions).arg(s.status.current)
-                    .arg(s.status.stale).arg(s.status.missing).arg(s.status.points).arg(s.status.applied)
-                    .arg(s.status.rejected).arg(s.status.resynchronizations)};
-        });
-        m_health.addCheck(QStringLiteral("point-checkpoints"), [this]() {
-            if (!m_pointCheckpointService)
-                return HealthCheckResult{QStringLiteral("failed"),
-                    QStringLiteral("实时检查点写入服务未装配")};
-            const bool backlogAfterFailure = m_pointCheckpointService->failureCount() > 0
-                && m_pointCheckpointService->pendingStreams() > 0;
-            const bool rejected = m_pointCheckpointService->rejectedCount() > 0;
-            return HealthCheckResult{backlogAfterFailure || rejected
-                    ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("saved=%1; pending=%2; failures=%3; rejected=%4; coalesced=%5; maxPendingStreams=%6")
-                    .arg(m_pointCheckpointService->savedCount())
-                    .arg(m_pointCheckpointService->pendingStreams())
-                    .arg(m_pointCheckpointService->failureCount())
-                    .arg(m_pointCheckpointService->rejectedCount())
-                    .arg(m_pointCheckpointService->coalescedCount())
-                    .arg(PointCheckpointService::MaximumPendingStreams)};
-        });
-        m_health.addCheck(QStringLiteral("history-batches"), [this]() {
-            if (!m_historyBatchQueue)
-                return HealthCheckResult{QStringLiteral("failed"),
-                    QStringLiteral("历史批量写入服务未装配")};
-            const bool degraded = m_historyBatchQueue->rejectedCount() > 0
-                || (m_historyBatchQueue->failureCount() > 0
-                    && m_historyBatchQueue->pendingBatches() > 0);
-            return HealthCheckResult{
-                degraded ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("committedBatches=%1; samples=%2; pendingBatches=%3; pendingUpdates=%4; failures=%5; rejected=%6; maxPendingBatches=%7; maxPendingUpdates=%8")
-                    .arg(m_historyBatchQueue->committedBatches())
-                    .arg(m_historyBatchQueue->committedSamples())
-                    .arg(m_historyBatchQueue->pendingBatches())
-                    .arg(m_historyBatchQueue->pendingUpdates())
-                    .arg(m_historyBatchQueue->failureCount())
-                    .arg(m_historyBatchQueue->rejectedCount())
-                    .arg(history::HistoryBatchQueue::MaximumPendingBatches)
-                    .arg(history::HistoryBatchQueue::MaximumPendingUpdates)};
-        });
+        registerRealtimeHealthChecks();
+        registerHistoryBatchHealthCheck();
         QStringList stages{QStringLiteral("forward-ingress"),
                            QStringLiteral("forward-channel-states"),
                            QStringLiteral("realtime-storage"),
@@ -1416,17 +1314,7 @@ void Application::registerRoutes()
             createMySqlForwardingHttpBackendFactory(m_config.identity, m_secrets),
             [this](QStringView node,QStringView project,QStringView revision){if(m_forwardIngress)return m_forwardIngress->forwardingState(node,project,revision);auto value=ForwardChannelStateMonitor::unknown();value["runtimeStatistics"]=QJsonArray{};return value;});
         if (m_businessProfile.fullScada()) {
-        m_observationRecoveryHttpApi=std::make_unique<ObservationRecoveryHttpApi>(*m_authentication,policy,m_config.identity,m_secrets,
-            [this](QString project,QString node,QString revision,QString operation,QString installation,std::function<bool()> authorized,QString actor,identity::audit::AuditContext audit){
-                using Result=persistence::DbResult<AlarmObservationInstallResult>;
-                if(!m_alarmPipeline)return QtFuture::makeReadyValueFuture(Result::failure({persistence::DbErrorCode::Unavailable,{},"RECOVERY_PIPELINE_UNAVAILABLE",false}));
-                return m_alarmPipeline->installObservationRecovery(std::move(project),std::move(node),std::move(revision),std::move(operation),std::move(installation),std::move(authorized),std::move(actor),std::move(audit));
-            });
-        m_transport->addAsyncRoute("GET","/api/v1/alarms/observation-recovery/boundaries",[this](const auto &r){return m_observationRecoveryHttpApi->boundaries(r);});
-        m_transport->addAsyncRoute("POST","/api/v1/alarms/observation-recovery/prepare",[this](const auto &r){return m_observationRecoveryHttpApi->prepare(r);});
-        m_transport->addAsyncRoute("POST","/api/v1/alarms/observation-recovery/install",[this](const auto &r){return m_observationRecoveryHttpApi->install(r);});
-        m_transport->addAsyncRoute("GET","/api/v1/alarms/observation-recovery/operation",[this](const auto &r){return m_observationRecoveryHttpApi->operation(r);});
-        m_transport->addAsyncRoute("GET","/api/v1/alarms/observation-recovery/installation",[this](const auto &r){return m_observationRecoveryHttpApi->installation(r);});
+        registerAlarmObservationRecoveryRoutes(policy);
         m_calculationHttpApi = std::make_unique<CalculationHttpApi>(*m_authentication, policy,
             createMySqlCalculationHttpBackendFactory(m_config.identity, m_secrets));
         m_calculationRuntime = std::make_unique<CalculationRuntime>(
@@ -1451,9 +1339,7 @@ void Application::registerRoutes()
                 const auto stamp=scopes?scopes->currentStamp(project):std::nullopt;return proof()&&stamp&&stamp->revisionId==revision&&scopes->isOpen(project);
             },view->boundary);
         });
-        m_health.addCheck("calculated-alarms",[this]{return HealthCheckResult{
-            m_calculatedAlarms&&!m_calculatedAlarms->failureCount()&&!m_calculatedAlarms->rejectedCount()?QStringLiteral("ok"):QStringLiteral("degraded"),
-            QStringLiteral("rejected=%1; failed=%2").arg(m_calculatedAlarms?m_calculatedAlarms->rejectedCount():0).arg(m_calculatedAlarms?m_calculatedAlarms->failureCount():0)};});
+        registerCalculatedAlarmHealthCheck();
         m_calculationHistoryWriter=std::make_unique<CalculationHistoryWriter>(m_config.identity,m_secrets);
         connect(m_calculationHistoryWriter.get(),&CalculationHistoryWriter::sampleRejected,this,
             [](const QString &project,const QString &point,const QString &code){
@@ -1463,11 +1349,7 @@ void Application::registerRoutes()
             const auto value=m_calculationRuntime->point(project,point);
             if(value&&m_calculationHistoryWriter)m_calculationHistoryWriter->submit(calculatedPointJson(*value));
         });
-        m_health.addCheck("calculation-history",[this]{return HealthCheckResult{
-            m_calculationHistoryWriter&&m_calculationHistoryWriter->healthy()?QStringLiteral("ok"):QStringLiteral("degraded"),
-            QStringLiteral("rejected=%1; last=%2; stats=%3").arg(m_calculationHistoryWriter?m_calculationHistoryWriter->rejectedCount():0)
-                .arg(m_calculationHistoryWriter?m_calculationHistoryWriter->lastFailureCode():QString{})
-                .arg(QString::fromUtf8(QJsonDocument(m_calculationHistoryWriter?m_calculationHistoryWriter->statistics():QJsonObject{}).toJson(QJsonDocument::Compact)))};});
+        registerCalculationHistoryHealthCheck();
         m_calculatedPointWebSocketApi=std::make_unique<CalculatedPointWebSocketApi>(*m_calculationHttpApi,*m_calculationRuntime,allowedOrigins);
         m_transport->addWebSocketRoute("/api/v1/calculations/subscribe",
             [this](const transport::HttpRequest &r){return m_calculatedPointWebSocketApi->canAccept(r);},
@@ -1643,79 +1525,7 @@ void Application::registerRoutes()
             return HealthCheckResult{m_equipmentHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_equipmentHttpApi->inFlight()).arg(m_equipmentHttpApi->rejectedCount())};
         });
-        m_alarmHttpApi = std::make_unique<AlarmHttpApi>(*m_authentication, policy,
-            createMySqlAlarmHttpBackendFactory(m_config.identity, m_secrets),
-            [this](alarm::AlarmRule rule, alarm::AlarmAcknowledgement ack, quint64 expected, std::function<bool()> authorize) {
-                using Result = persistence::DbResult<alarm::AlarmRuntimeRecord>;
-                if (!m_alarmPipeline) return QtFuture::makeReadyValueFuture(Result::failure({
-                    persistence::DbErrorCode::Unavailable, QStringLiteral("告警工作线程未运行"), QStringLiteral("ALARM_PIPELINE_UNAVAILABLE"), true}));
-                if(rule.calculation&&m_calculatedAlarms)return m_calculatedAlarms->acknowledge(std::move(rule),std::move(ack),expected,std::move(authorize));
-                return m_alarmPipeline->acknowledge(std::move(rule), std::move(ack), expected, std::move(authorize));
-            }, [this](const alarm::AlarmRule &rule) {
-                if(rule.calculation)return m_calculatedAlarms&&m_calculatedAlarms->current(rule);
-                if(m_forwardIngress){const auto route=m_forwardIngress->partitionedPointRoute(rule.nodeId,rule.projectId);
-                    if(route){if(!*route||(*route)->revisionId()!=rule.configRevision)return false;
-                        const auto read=(*route)->read({rule.pointId},1);
-                        if(!read||read->points.size()!=1||!read->points[0].value
-                            ||read->points[0].view.availability()!=realtime::PartitionAvailability::Current
-                            ||read->points[0].value->bindingId!=rule.bindingId||read->points[0].value->channelId!=rule.channelId)return false;}}
-                return m_alarmPipeline&&m_alarmPipeline->current(rule);
-            },
-            [this](const alarm::AlarmRule &rule) { return m_forwardIngress ? m_forwardIngress->nodeConnection(rule.nodeId) : ForwardNodeConnectionObservation{}; },
-            [this](const alarm::AlarmRule &rule) { return m_alarmPipeline ? m_alarmPipeline->inhibitionStatus(rule) : alarm::AlarmInhibitionStatus::Unknown; },
-            [this](const alarm::AlarmRule &rule) { return m_forwardIngress ? m_forwardIngress->channelState(rule.nodeId,rule.projectId,rule.configRevision,rule.channelId) : ForwardChannelStateMonitor::unknown(); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/draft"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->draft(request); });
-        m_transport->addAsyncRoute(QStringLiteral("PUT"), QStringLiteral("/api/v1/alarms/draft"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->saveDraft(request); });
-        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v2/alarms/shelve"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->maintenance(request); });
-        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/alarms/shelve"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->shelve(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/states"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->states(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/events"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->events(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v2/alarms/history-export"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->historySnapshotExport(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/history-export"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->historyExport(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/history"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->history(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/recovery"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->recovery(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/anchors"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->anchors(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/alarms/anchor-replay"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->anchorReplay(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v2/alarms/anchor-replay"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->checkpointReplay(request); });
-        m_health.addCheck(QStringLiteral("alarm-anchor-ingress"),[this] {
-            if (!m_forwardIngress) return HealthCheckResult{QStringLiteral("ok"),QStringLiteral("Forward 入口未启用")};
-            return HealthCheckResult{m_forwardIngress->rejectedAlarmAnchors() || m_forwardIngress->failedAlarmAnchors()
-                ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("pending=%1; rejected=%2; failed=%3").arg(m_forwardIngress->pendingAlarmAnchors())
-                    .arg(m_forwardIngress->rejectedAlarmAnchors()).arg(m_forwardIngress->failedAlarmAnchors())};
-        });
-        m_transport->addAsyncRoute(QStringLiteral("POST"), QStringLiteral("/api/v1/alarms/ack"),
-            [this](const transport::HttpRequest &request) { return m_alarmHttpApi->acknowledge(request); });
-        m_health.addCheck(QStringLiteral("alarm-pipeline"), [this] {
-            return HealthCheckResult{m_alarmPipeline && m_alarmPipeline->failureCount() == 0
-                && m_alarmPipeline->rejectedCount() == 0 ? QStringLiteral("ok") : QStringLiteral("degraded"),
-                m_alarmPipeline ? QStringLiteral("pending=%1; committed=%2; failures=%3; rejected=%4")
-                    .arg(m_alarmPipeline->pendingJobs()).arg(m_alarmPipeline->committedCount())
-                    .arg(m_alarmPipeline->failureCount()).arg(m_alarmPipeline->rejectedCount())
-                    : QStringLiteral("告警处理未运行")};
-        });
-        m_health.addCheck(QStringLiteral("alarm-event-recovery"), [this] {
-            if (!m_alarmEventRecovery)
-                return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("告警隔离重建未启动")};
-            return HealthCheckResult{m_alarmEventRecovery->healthy() ? QStringLiteral("ok") : QStringLiteral("degraded"),
-                QStringLiteral("processedEvents=%1; recordedEvidence=%2; failureCount=%3")
-                    .arg(m_alarmEventRecovery->processedEvents())
-                    .arg(m_alarmEventRecovery->recordedSamples())
-                    .arg(m_alarmEventRecovery->failureCount())};
-        });
+        registerAlarmRoutes(policy);
         if (m_businessProfile.graphicalScreens()) {
         m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/screens/draft"),
             [this](const transport::HttpRequest &request) { return m_screenHttpApi->draft(request); });
@@ -1737,9 +1547,7 @@ void Application::registerRoutes()
             m_transport->addAsyncRoute("GET", "/api/v1/auxiliary/locations/points",
                 [this](const auto &request) { return m_screenHttpApi->locationPoints(request); });
         }
-        for (const auto &method : {QStringLiteral("GET"), QStringLiteral("PUT")})
-            m_transport->addAsyncRoute(method, QStringLiteral("/api/v1/history/selection"),
-                [this](const transport::HttpRequest &request) { return m_screenHttpApi->historySelection(request); });
+        registerHistorySelectionRoutes();
         m_health.addCheck(m_businessProfile.graphicalScreens() ? QStringLiteral("screen-tasks") : QStringLiteral("auxiliary-location-tasks"), [this] {
             return HealthCheckResult{m_screenHttpApi->rejectedCount() ? QStringLiteral("degraded") : QStringLiteral("ok"),
                 QStringLiteral("inFlight=%1; rejected=%2").arg(m_screenHttpApi->inFlight()).arg(m_screenHttpApi->rejectedCount())};
@@ -1772,148 +1580,8 @@ void Application::registerRoutes()
                 if (!m_publicationDispatch) return QtFuture::makeReadyValueFuture(false);
                 return m_publicationDispatch->nodeOnline(std::move(projectId), std::move(nodeId));
             });
-        m_historyQueryHttpApi = std::make_unique<HistoryQueryHttpApi>(
-            *m_authentication,
-            [settings = m_config.identity, secrets = m_secrets](
-                const HistoryQuery &query)
-                -> persistence::DbResult<QVector<history::HistorySample>> {
-                using Result = persistence::DbResult<QVector<history::HistorySample>>;
-                auto repository = connectHistoryRepository(settings, secrets);
-                if (!repository) return Result::failure(repository.error());
-                return repository.value()->query(query.projectId, query.pointId,
-                    query.from, query.through, query.limit, query.after);
-            });
-        if (m_businessProfile.fullScada()) {
-        m_reportHttpApi = std::make_unique<ReportHttpApi>(*m_authentication, AuthenticationHttpPolicy{allowedOrigins}, m_config.identity, m_secrets);
-        for(const auto &path:{"/api/v1/reports","/api/v1/reports/task","/api/v1/reports/catalog","/api/v1/reports/catalog/projects","/api/v1/reports/rows","/api/v1/reports/download","/api/v1/reports/print"})
-            m_transport->addAsyncRoute("GET",QString::fromLatin1(path),[this](const auto &request){return m_reportHttpApi->handle(request);});
-        m_transport->addAsyncRoute("POST","/api/v1/reports",[this](const auto &request){return m_reportHttpApi->handle(request);});
-        }
-        m_historyQueryHttpApi->setEventReader(createMySqlEventHistoryReader(m_config.identity, m_secrets));
-        m_historyQueryHttpApi->setSnapshotReaders(
-            createMySqlHistorySnapshotReader(m_config.identity, m_secrets),
-            createMySqlEventHistorySnapshotReader(m_config.identity, m_secrets));
-        m_historyQueryHttpApi->setExportAuditor(createMySqlHistoryExportAuditor(m_config.identity, m_secrets));
-        m_historyQueryHttpApi->setRetentionBackend(createMySqlHistoryRetentionBackend(m_config.identity, m_secrets), allowedOrigins);
-        m_historyQueryHttpApi->setRetentionTaskBackend(createMySqlHistoryRetentionTaskBackend(m_config.identity,m_secrets));
-        m_transport->addAsyncRoute("GET","/api/v1/history/retention/tasks",[this](const auto &request){return m_historyQueryHttpApi->retentionTasks(request);});
-        m_transport->addAsyncRoute("POST","/api/v1/history/retention/tasks",[this](const auto &request){return m_historyQueryHttpApi->retentionTasks(request);});
-        m_transport->addAsyncRoute("GET", "/api/v1/history/retention",
-            [this](const auto &request) { return m_historyQueryHttpApi->retention(request); });
-        m_transport->addAsyncRoute("POST", "/api/v1/history/retention",
-            [this](const auto &request) { return m_historyQueryHttpApi->retention(request); });
-        m_transport->addAsyncRoute("GET", "/api/v1/history/points-export",
-            [this](const auto &request) { return m_historyQueryHttpApi->exportPoints(request); });
-        m_transport->addAsyncRoute("GET", "/api/v1/history/events-export",
-            [this](const auto &request) { return m_historyQueryHttpApi->exportEvents(request); });
-        m_transport->addAsyncRoute("GET", "/api/v1/history/aggregate",
-            [this](const auto &request) { return m_historyQueryHttpApi->aggregate(request); });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/history/events"),
-            [this](const transport::HttpRequest &request) {
-                return m_historyQueryHttpApi->queryEvents(request);
-            });
-        m_health.addCheck(QStringLiteral("event-history-recovery"), [this] {
-            if (!m_eventHistoryRecovery)
-                return HealthCheckResult{QStringLiteral("failed"), QStringLiteral("事件历史恢复未启动")};
-            return HealthCheckResult{m_eventHistoryRecovery->healthy() ? QStringLiteral("ok") : QStringLiteral("degraded"),
-                QStringLiteral("processedEvents=%1; recordedSamples=%2; failureCount=%3")
-                    .arg(m_eventHistoryRecovery->processedEvents())
-                    .arg(m_eventHistoryRecovery->recordedSamples())
-                    .arg(m_eventHistoryRecovery->failureCount())};
-        });
-        m_health.addCheck(QStringLiteral("history-queries"), [this] {
-            if (!m_historyQueryHttpApi)
-                return HealthCheckResult{QStringLiteral("failed"),
-                    QStringLiteral("历史查询入口未装配")};
-            return HealthCheckResult{
-                m_historyQueryHttpApi->rejectedCount() > 0
-                    ? QStringLiteral("degraded") : QStringLiteral("ok"),
-                QStringLiteral("inFlight=%1; rejected=%2")
-                    .arg(m_historyQueryHttpApi->inFlight())
-                    .arg(m_historyQueryHttpApi->rejectedCount())};
-        });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), kHistoryPointPath,
-            [this](const transport::HttpRequest &request) {
-                return m_historyQueryHttpApi->query(request);
-            });
-        m_transport->addAsyncRoute(QStringLiteral("GET"), kHistoryTrendsPath,
-            [this](const transport::HttpRequest &request) {
-                return m_historyQueryHttpApi->trends(request);
-            });
-        {
-            m_realtimePointSetHttpApi = std::make_unique<RealtimePointSetHttpApi>(
-                *m_authentication, [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress ? m_forwardIngress->displayPointView(nodeId, projectId)
-                        : realtime::PointPartitionView{};
-                });
-            m_realtimePointSetHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
-                return m_forwardIngress ? m_forwardIngress->partitionedPointRoute(node, project)
-                    : std::optional<std::shared_ptr<realtime::PartitionedPointStore>>{};
-            });
-        if (m_businessProfile.graphicalScreens()) {
-            m_screenWebSocketApi=std::make_unique<ScreenWebSocketApi>(*m_screenHttpApi,*m_realtimePointSetHttpApi,allowedOrigins);
-            m_transport->addWebSocketRoute(QStringLiteral("/api/v1/screens/subscribe"),
-                [this](const transport::HttpRequest &r){return m_screenWebSocketApi->canAccept(r);},
-                [this](const transport::HttpRequest &r,transport::IWebSocketPeer *p){m_screenWebSocketApi->accept(r,p);});
-        }
-            m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/summary"),
-                [this](const transport::HttpRequest &request) { return m_realtimePointSetHttpApi->summarize(request); });
-            m_realtimePointSetWebSocketApi = std::make_unique<RealtimePointSetWebSocketApi>(
-                *m_realtimePointSetHttpApi, m_forwardIngress.get(), allowedOrigins);
-            m_transport->addAsyncRoute(QStringLiteral("GET"), QStringLiteral("/api/v1/realtime/points/set"),
-                [this](const transport::HttpRequest &request) { return m_realtimePointSetHttpApi->latestPoints(request); });
-            m_transport->addWebSocketRoute(QStringLiteral("/api/v1/realtime/points/set/subscribe"),
-                [this](const transport::HttpRequest &request) { return m_realtimePointSetWebSocketApi->canAccept(request); },
-                [this](const transport::HttpRequest &request, transport::IWebSocketPeer *peer) {
-                    m_realtimePointSetWebSocketApi->accept(request, peer);
-                });
-            m_health.addCheck(QStringLiteral("realtime-point-sets"), [this] {
-                return HealthCheckResult{QStringLiteral("ok"),
-                    QStringLiteral("active=%1; resyncRequired=%2")
-                        .arg(m_realtimePointSetWebSocketApi->activeSubscriptions())
-                        .arg(m_realtimePointSetWebSocketApi->resyncCount())};
-            });
-        }
-        if (m_forwardIngress) {
-            m_realtimePointHttpApi = std::make_unique<RealtimePointHttpApi>(
-                *m_authentication,
-                [this](QStringView nodeId, QStringView projectId) {
-                    return m_forwardIngress->displayPointView(nodeId, projectId);
-                });
-            m_realtimePointHttpApi->setPartitionedReader([this](QStringView node, QStringView project) {
-                return m_forwardIngress->partitionedPointRoute(node, project);
-            });
-            m_transport->addAsyncRoute(
-                QStringLiteral("GET"), kRealtimePointPath,
-                [this](const transport::HttpRequest &request) {
-                    return m_realtimePointHttpApi->latestPoint(request);
-                });
-            m_realtimePointWebSocketApi =
-                std::make_unique<RealtimePointWebSocketApi>(
-                    *m_realtimePointHttpApi, *m_forwardIngress);
-            m_health.addCheck(QStringLiteral("realtime-subscriptions"), [this] {
-                return HealthCheckResult{QStringLiteral("ok"),
-                    QStringLiteral("active=%1; resyncRequired=%2")
-                        .arg(m_realtimePointWebSocketApi->activeSubscriptions())
-                        .arg(m_realtimePointWebSocketApi->resyncCount())};
-            });
-            m_transport->addWebSocketRoute(
-                kRealtimeSubscribePath,
-                [allowedOrigins](const transport::HttpRequest &request) {
-                    const QString origin = request.headers.value(
-                        QStringLiteral("origin")).trimmed();
-                    return request.method == QStringLiteral("GET")
-                        && !origin.isEmpty() && !origin.contains(u',')
-                        && request.query.size() <= 240
-                        && request.headers.value(QStringLiteral("cookie")).size()
-                               <= 8192
-                        && allowedOrigins.contains(origin);
-                },
-                [this](const transport::HttpRequest &request,
-                       transport::IWebSocketPeer *peer) {
-                    m_realtimePointWebSocketApi->accept(request, peer);
-                });
-        }
+        registerHistoryRoutes(allowedOrigins);
+        registerRealtimeRoutes(allowedOrigins);
         m_transport->addAsyncRoute(
             QStringLiteral("GET"), kProjectDirectoryPath,
             [this](const transport::HttpRequest &request) {

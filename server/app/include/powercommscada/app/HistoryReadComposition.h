@@ -3,6 +3,8 @@
 #include "powercommscada/app/SecretProvider.h"
 #include "powercommscada/app/HistoryQueryHttpApi.h"
 namespace powercommscada::app {
+HistoryQueryHttpApi::Reader createMySqlHistoryReader(
+    const AppConfig::IdentitySettings &, std::shared_ptr<const ISecretProvider>);
 HistoryQueryHttpApi::SnapshotReaderFactory createMySqlHistorySnapshotReader(
     const AppConfig::IdentitySettings &, std::shared_ptr<const ISecretProvider>);
 HistoryQueryHttpApi::SnapshotEventReaderFactory createMySqlEventHistorySnapshotReader(

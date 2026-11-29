@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <QDeadlineTimer>
+#include <QSet>
 #include <QTimer>
 #include <QString>
 
@@ -25,6 +26,7 @@ class BoundedDraftArtifactWorker;
 class IPackageRecoveryRuntimeGuard;
 }
 namespace powercommscada::app {
+struct AuthenticationHttpPolicy;
 class ISecretProvider;
 class ScopeRuntime;
 class ForwardNodeTrustRuntime;
@@ -117,6 +119,15 @@ private:
     void stopServices();
     void stopNetworkJournal();
     void registerRoutes();
+    void registerRealtimeRoutes(const QSet<QString> &allowedOrigins);
+    void registerRealtimeHealthChecks();
+    void registerHistoryRoutes(const QSet<QString> &allowedOrigins);
+    void registerHistorySelectionRoutes();
+    void registerHistoryBatchHealthCheck();
+    void registerCalculationHistoryHealthCheck();
+    void registerAlarmRoutes(const AuthenticationHttpPolicy &policy);
+    void registerAlarmObservationRecoveryRoutes(const AuthenticationHttpPolicy &policy);
+    void registerCalculatedAlarmHealthCheck();
     void stopPointCheckpoints();
     void stopHistoryBatches();
 
