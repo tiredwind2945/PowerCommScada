@@ -8,6 +8,8 @@
 
 ## 构建与校验
 
+已部署程序可以导出为可回退的程序归档。固定源码、构建环境和正式入口回归见[程序归档与源码重建](REPRODUCE.md)。
+
 ```sh
 export QT_ROOT=/path/to/Qt/6.10/gcc_64
 cmake --preset linux -DCMAKE_BUILD_TYPE=Release
