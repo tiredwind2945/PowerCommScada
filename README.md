@@ -1,14 +1,120 @@
 # PowerCommSCADA
 
-当前普通安装入口为 `install/bin/install.py`：安装时确定业务并完成数据库初始化，重新安装会提示并删除指定实例目录的全部旧数据。日常登录只认证；使用方法见[安装说明](packaging/product/ONE-CLICK.md)及[ADR-0012](docs/architecture/ADR-0012-安装确定业务与全量重装.md)。
+PowerCommSCADA 面向变电站采集转发、电力辅控和集控。三种业务共用一套 React Web，安装时选定实例业务，日常登录只验证账号。服务端采用 C++17 和 Qt 6。SCADA Server 提供 Web 入口和业务 API，Forward 独立执行采集与转发。通信协议和采集编排复用外部 `PowerCommFramework`。
 
-采集转发、电力辅控和集控共用的模块化产品仓库。C++17 / Qt6 服务端统一构建 **Forward + SCADA Server** 两个独立进程，平台提供唯一 Web 管理入口；协议与采集编排复用外部 `PowerCommFramework`。
+## 业务模式
 
-转发、辅控、集控均默认 `combined`，也可按 `center` / `node` 分机部署。平台持有正式工程和发布权威，Forward 保存已应用运行子集；草稿、已发布版本与节点实际版本分别呈现。见 [ADR-0009](docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md)。
+| 安装业务 | Web 工作区 | 普通安装的数据存储 |
+| --- | --- | --- |
+| 采集转发 `forward` | 采集通道、点表、转发目标、实时点值及通信诊断 | 本机 SQLite |
+| 电力辅控 `auxiliary` | 五步建站、设备配置与位置、站区和楼层监控、告警及控制记录 | 实例专属 MySQL |
+| 集控 `central` | 采集配置、图形组态与运行画面、实时点表、告警和历史 | 实例专属 MySQL |
+
+辅控从「设置本站」进入建站，依次导入点表、配置设备、导入图纸，再「检查并启用」。设备配置和位置共用工作区，支持从 PDF 生成楼层底图与待复核的设备位置。运行时在站区总览和子系统位置视图中查看设备状态。实际设备操作须满足服务端启用、权限和控制许可条件。 [辅控建站](docs/verification/建站下一步合并保存草稿-2026-11-28.md) · [设备位置与 PDF](docs/verification/设备位置接入PDF快速生成-2026-11-27.md) · [控制启用条件](docs/interfaces/协议控制显式启用.md)
+
+受管采集节点可同时接入 IEC 104 和 IEC 61850 MMS。MMS 通道使用站级 SCL 选择接入点、报告实例和测点，点值保留可用的源时标和品质。节点可按工程配置向上级系统转发 IEC 104 数据。 [MMS 纳管契约](docs/interfaces/IEC61850纳管契约.md) · [协议验证记录](docs/verification/IEC61850采集接入-2026-11-27.md)
+
+## 界面截图
+
+### 采集转发 · 实时数据
+
+本机实例接入 IEC 104 模拟装置，实时点表显示遥测、遥信、数据质量和接收时间。
+
+![采集转发实时点表，左侧列出采集通道，右侧显示点值和数据质量](docs/images/product/forward-realtime.png)
+
+### 电力辅控 · 运行监控
+
+以下截图来自辅控评审实例。架构图和原理图分别展示环境监控的参考架构与参考回路。
+
+**站区鸟瞰**
+
+![辅控站区鸟瞰，显示主变区、楼层入口、站区照明和告警摘要](docs/images/product/auxiliary-birdseye.png)
+
+**分系统总览**
+
+![辅控分系统总览，以卡片展示各子系统的设备数、数据可用情况和异常状态](docs/images/product/auxiliary-overview.png)
+
+**二层平面图**
+
+![辅控二层平面图，显示房间轮廓和按位置聚合的环境监测设备](docs/images/product/auxiliary-floor-plan.png)
+
+**环境监控架构图**
+
+![环境监控参考架构图，展示监控层、通信层、控制层和设备层](docs/images/product/auxiliary-architecture.png)
+
+**环境监控原理图**
+
+![环境监控参考原理图，展示供电、控制器、回路与通道](docs/images/product/auxiliary-schematic.png)
+
+**安全防卫位置视图**
+
+![安全防卫位置视图，显示一层平面图上的设备位置及侧边设备目录](docs/images/product/auxiliary-security-monitoring.png)
+
+## 数据流向
+
+### 辅控和集控的受管采集
+
+```mermaid
+flowchart TD
+    DEVICE["现场设备 / IED"] -->|IEC 104 或 IEC 61850 MMS| FORWARD["Forward 采集节点"]
+    FORWARD -->|按配置经 IEC 104 转发| UPSTREAM["上级系统"]
+    FORWARD -->|内部双向 TLS 上送点值和 SOE| INGEST
+
+    subgraph SCADA["SCADA Server"]
+        INGEST["接收与校验"] --> RT["实时点库（内存）"]
+        INGEST --> PROCESS["历史、事件与告警处理"]
+        PROCESS -->|按策略持久化| DB[("SCADA 业务库")]
+        RT -->|实时点集快照| HTTP["HTTP API"]
+        RT --> WS["WebSocket 订阅接口"]
+        DB -->|历史、事件、告警与工程数据| HTTP
+        HTTP -->|保存草稿、检查及发布| CONFIG["工程配置与发布"]
+        CONFIG -->|保存草稿与版本| DB
+    end
+
+    HTTP <-->|HTTP 请求与响应| WEB["浏览器"]
+    WS -->|WebSocket 实时推送| WEB
+    CONFIG -. 经 TLS 下发已发布运行配置 .-> FORWARD
+```
+
+- **实时点表和辅控设备值**先通过 HTTP 读取点集快照，再通过 `/api/v1/realtime/points/set/subscribe` 接收更新。断线重连时重新读取快照。 [运行数据接口](contracts/http/v1/runtime-data-browser.md)
+- **集控组态画面**通过 `/api/v1/screens/subscribe` 接收测点快照和后续增量。 [集控画面接口](docs/interfaces/集控高密度接线图.md)
+- **工程草稿、历史和告警**走 HTTP。辅控监控页每 15 秒读取告警状态。工程保存、发布、节点实际生效是三个状态，节点配置随发布流程下发。 [受管部署与发布](docs/architecture/ADR-0009-统一管理入口与纳管采集部署.md)
+
+### 本机采集转发
+
+```mermaid
+flowchart TD
+    DEVICE["现场设备"] --> FORWARD["Forward 采集进程"]
+    FORWARD -->|按配置转发| UPSTREAM["上级系统"]
+    FORWARD <-->|Unix 套接字| LOCAL["本机 Web 服务"]
+    LOCAL <-->|读写配置| DB[("本机 SQLite")]
+    LOCAL <-->|HTTP 查询与配置| WEB["浏览器"]
+    LOCAL -->|WebSocket 实时推送| WEB
+```
+
+浏览器通过 `/api/forward-local/v1/realtime` 接收本机点表快照和增量。通道、转发配置及其发布通过本机 HTTP API 管理。 [本机服务路由](server/app/src/composition/LocalForwardMain.cpp)
+
+## 安装与运维
+
+普通安装支持 Linux 本机同机部署，默认使用 systemd 用户服务和回环端口 `18080`。采集转发使用 SQLite。辅控和集控需要本机 MySQL，由安装器创建实例专属数据库。辅控新装默认启用 PDF 导入和 OCR，使用包内依赖及模型，宿主需要匹配的 Python 和 bubblewrap。 [安装说明](packaging/product/ONE-CLICK.md) · [部署 v5](contracts/deployment/v5/README.md)
+
+**安装器用于全新安装。对已有实例目录再次执行会清空该实例的工程、数据库、账号和凭据。** 使用完整包内的 `install/bin/install.py`，或运行单文件安装器。以下示例使用新建的辅控实例目录。
+
+```sh
+python3 .build/delivery-artifacts/powercommscada-linux-dev.pyz \
+  --business auxiliary \
+  --directory "$HOME/powercommscada-auxiliary" \
+  --port 18080
+```
+
+服务管理、日志和临时进程模式见[运行维护](packaging/product/ONE-CLICK.md#运行维护)和[本机运维工具](tools/ops/README.md)。中心与节点分机部署使用独立的[场景部署流程](packaging/product/README.md)。
+
+- **辅控工程备份**在「采集配置 → 工程备份与还原」中导出已保存草稿或已发布版本。导入 ZIP 后在目标工程创建新草稿，检查并发布后生效。 [工程备份与还原](docs/verification/辅控工程轻量备份与还原-2026-11-27.md)
+- **实例级维护备份**按适用环境执行，可将副本恢复到待启用核查状态。 [实例备份与恢复核查](docs/interfaces/普通ZIP备份恢复最小操作说明.md)
 
 ## 构建与测试
 
-需要 Qt 6.10、ZLIB、OpenSSL 3.x Crypto 和匹配的外部 Framework。`QT_ROOT` 指向本机 Qt 套件；依赖版本和校验入口见 [packaging](packaging/README.md)。
+源码构建需要 CMake 3.22+、支持 C++17 的编译器、Qt 6.10+、ZLIB、OpenSSL 3.x Crypto 和匹配的 PowerCommFramework。Web 构建需要 npm，以及 Node.js 20.19 或更新的 20.x 版本，或 Node.js 22.12+。`QT_ROOT` 指向 Qt 安装目录。外部 Framework 源码默认查找同级的 `powercommframework`，可通过 CMake 参数 `-DPOWERCOMMFRAMEWORK_SOURCE_DIR=...` 指定。 [依赖锁与校验](packaging/dependencies/README.md)
 
 ```sh
 cmake --preset linux
@@ -16,7 +122,7 @@ cmake --build --preset linux
 ctest --preset linux
 ```
 
-Linux 默认 Debug，输出 `.build/linux`；发布构建显式使用 Release。Windows 配置预设为 `windows`，构建/测试预设为 `windows-debug`、`windows-release`，输出 `.build/windows`。当前可用环境与待验边界以专项验证记录为准。
+Linux 预设使用 Ninja，默认 Debug，输出 `.build/linux`。Windows 配置预设为 `windows`，构建和测试预设为 `windows-debug`、`windows-release`，输出 `.build/windows`。 [测试入口和环境要求](tests/README.md)
 
 ```sh
 npm --prefix web ci
@@ -25,45 +131,36 @@ npm --prefix web run build
 npm --prefix web run verify:build
 ```
 
-正式 Web 手动构建输出 `web/dist/scada`；CMake 输出 `.build/linux/web/scada` 并嵌入服务。开发预览独立，详见 [Web 说明](web/README.md)。
+手动构建的正式 Web 输出到 `web/dist/scada`。CMake 在构建目录下生成 `web/scada` 并嵌入服务。 [Web 开发与预览](web/README.md) · [本机开发启动](tools/dev/README.md)
 
-## 交付与本地工具
-
-唯一交付目录为 [packaging](packaging/README.md)。Linux 开发包入口：
+## 生成 Linux 开发包
 
 ```sh
 ./packaging/package-linux-dev.sh
 ```
 
-输出 `.build/delivery-artifacts/powercommscada-linux-dev.tar.gz`。开发包不是正式发布验收；安装、升级和恢复使用同目录下的产品交付工具。开发启动和页面预览归 [tools/dev](tools/dev/README.md)，本机维护归 [tools/ops](tools/ops/README.md)，原生 CLI 源码归 `server/tools`。
+脚本使用独立的 `.build/linux-package` 目录构建 Release 开发包，在 `.build/delivery-artifacts/` 下生成两份产物。
 
-三业务备份恢复当前按最小范围冻结：提供限定环境的维护备份、待启用恢复核查和启用前回退，不提供恢复副本的业务启用。见[最小操作说明](docs/interfaces/普通ZIP备份恢复最小操作说明.md)。
+- `powercommscada-linux-dev.tar.gz` 是完整软件包。
+- `powercommscada-linux-dev.pyz` 是内置完整包的单文件安装器。
+
+正式发布须通过产品打包器的发布门禁。 [产品交付说明](packaging/product/README.md)
 
 ## 目录职责
 
 | 目录 | 内容 |
 | --- | --- |
-| `server` | 服务端领域模块、应用装配、Forward 与原生 CLI |
-| `web/app`、`web/hosts` | 唯一外壳及平台宿主装配 |
-| `web/workspaces` | 工程、监控和维护流程组合 |
-| `web/features`、`web/shared` | 业务能力及基础共享组件 |
-| `web/dev` | 工程评审、原型与独立预览，排除于正式产物 |
-| `contracts` | 跨端版本化契约、schema、共享识别规则 |
-| `config` | 脱敏示例配置 |
-| `tests` | 单元、契约、集成、E2E、验收 runner 和测试支撑 |
-| `tools` | 开发辅助与运维工具 |
-| `packaging` | 唯一打包、安装、升级及部署检查入口 |
-| `docs/architecture` | 当前架构、职责和 ADR |
-| `docs/plans` | 实施计划、范围与验收追溯 |
-| `docs/verification` | 按轮次保留的实现、评审和验证证据 |
-
-Repository 接口归所属领域，公共数据库边界和适配实现见 [持久化说明](server/persistence/README.md)。完整目录规则与协作约定见 [AGENTS.md](AGENTS.md)，本轮变化见[目录收敛记录](docs/verification/项目目录职责收敛-2026-11-02.md)。
+| `server` | 应用装配、业务内核、Forward、持久化适配和原生 CLI |
+| `web/app`、`web/hosts` | 登录、路由、统一外壳和服务端宿主适配 |
+| `web/workspaces`、`web/features`、`web/shared` | 工程与运行工作区、业务功能和共享组件 |
+| `web/dev` | 工程评审、原型和独立开发预览 |
+| `contracts`、`config` | 版本化接口和数据格式、示例配置 |
+| `install/bin`、`packaging` | 普通安装入口、打包及部署实现 |
+| `tools`、`tests` | 开发运维工具与单元、集成、浏览器和验收测试 |
+| `docs` | 架构决策、接口、实施计划和验证记录 |
 
 ## 设计与验证依据
 
-- [需求基线](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)：内容版本 v1.1，保留原文件名。
-- [架构视图](docs/architecture/架构视图.md)与 [ADR 索引](docs/architecture/README.md)。
-- [实施评审与计划](docs/plans/实施评审与计划.md)：当前范围、顺序与待决策事项。
-- [文档导航](docs/README.md)、[测试入口](tests/README.md)与[验证记录](docs/verification/README.md)。
-
-控制默认关闭；导入只生成待确认工程，激活另行授权。真实设备、真实数据库、Windows、systemd、容量和长稳各自以对应实测记录为准，目录整理与 Linux 构建通过不提升产品成熟度声明。旧概览中的阶段记录保留于[历史快照](docs/verification/项目概览历史-2026-11-02.md)。
+- 产品范围与实施顺序见[需求基线](docs/PowerCommSCADA_需求设计_完整合订版_v1.0.md)和[实施计划](docs/plans/README.md)。
+- 服务边界和设计决定见[架构视图](docs/architecture/架构视图.md)、[持久化说明](server/persistence/README.md)和 [ADR 索引](docs/architecture/README.md)。
+- 现场设备、数据库、平台与容量的实际验收范围见[专项验证记录](docs/verification/README.md)。其他说明见[文档导航](docs/README.md)和[协作约定](AGENTS.md)。
